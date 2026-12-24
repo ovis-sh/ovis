@@ -11,6 +11,8 @@ const en = {
   asideFailed: { unsupported: "This agent can't take side questions.", no_conversation: "There's no saved conversation to ask about yet.", conversation: "The agent is in another conversation now. Ask again with /btw.", unsure: "It is not certain which conversation the agent is in right now. Try again in a moment.", busy: "Too many side questions at once. Try again in a moment.", too_slow: "No answer came in time.", failed: "The agent could not answer.", offline: "Couldn't reach this PC." },
   copyMarkdown: "Copy as markdown", copyPlain: "Copy as plain text", plain: "Plain text", copyMessage: "Copy message", copyTable: "Copy table as Markdown", copyCsv: "Copy table as CSV", notCopied: "Couldn't copy. Select the text and copy it manually.", yesterdayAt: (time: string) => `yesterday at ${time}`,
   picture: "Picture", pictureOf: (n: number, all: number) => all === 1 ? "Picture" : `Picture ${n} of ${all}`, diagram: "Diagram", enlarge: "Enlarge diagram", larger: "Zoom in", smaller: "Zoom out", fit: "Fit to screen",
+  plan: "Plan", behind: "Background tasks", planAndBehind: "Plan and background tasks", doneOf: (done: number, all: number) => `${done} of ${all} done`, run: (n: number) => n === 1 ? "1 background task" : `${n} background tasks`,
+  noneRuns: "Nothing running right now", ended: (n: number) => `${n} recently ended`, states: { runs: "running", now: "running", open: "waiting", done: "done", failed: "failed", cancelled: "cancelled", lost: "lost" },
   goLater: "They go with your next message, not with this one", goFirst: "They go first in your next message, each as a quote", removeComments: "Remove all comments", removeComment: "Remove comment",
 };
 type Words = typeof en;
@@ -25,6 +27,8 @@ const ko: Words = {
   asideFailed: { unsupported: "이 에이전트는 곁가지 질문을 지원하지 않습니다.", no_conversation: "아직 물어볼 저장된 대화가 없습니다.", conversation: "에이전트가 이제 다른 대화를 하고 있습니다. /btw로 다시 물어보세요.", unsure: "에이전트가 지금 어느 대화를 하는지 확실하지 않습니다. 잠시 뒤 다시 하세요.", busy: "곁가지 질문이 한꺼번에 너무 많습니다. 잠시 뒤 다시 하세요.", too_slow: "제시간에 답이 오지 않았습니다.", failed: "에이전트가 답하지 못했습니다.", offline: "이 PC에 연결하지 못했습니다." },
   copyMarkdown: "마크다운으로 복사", copyPlain: "일반 텍스트로 복사", plain: "일반 텍스트", copyMessage: "메시지 복사", copyTable: "표를 Markdown으로 복사", copyCsv: "표를 CSV로 복사", notCopied: "복사하지 못했습니다. 텍스트를 선택해 직접 복사하세요.", yesterdayAt: (time) => `어제 ${time}`,
   picture: "사진", pictureOf: (n, all) => all === 1 ? "사진" : `사진 ${all}장 중 ${n}번째`, diagram: "다이어그램", enlarge: "다이어그램 확대", larger: "확대", smaller: "축소", fit: "화면에 맞추기",
+  plan: "계획", behind: "백그라운드 작업", planAndBehind: "계획과 백그라운드 작업", doneOf: (done, all) => `${all}개 중 ${done}개 완료`, run: (n) => `백그라운드 작업 ${n}개`,
+  noneRuns: "지금 실행 중인 작업이 없어요", ended: (n) => `최근 끝난 작업 ${n}개`, states: { runs: "실행 중", now: "하는 중", open: "대기", done: "완료", failed: "실패", cancelled: "취소됨", lost: "끊김" },
   goLater: "이 메시지가 아니라 다음 메시지와 함께 보냅니다", goFirst: "다음 메시지 앞에 각각 인용으로 붙여 보냅니다", removeComments: "코멘트 모두 삭제", removeComment: "코멘트 삭제",
 };
 

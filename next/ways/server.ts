@@ -1,7 +1,7 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
-import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
+import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -18,6 +18,9 @@ export class ScriptedPc {
   readonly details = new Map<string, Detail>();
   readonly #terminals = new Map<string, ScriptedTerminal>();
   commands: Commands["commands"] = [];
+  /** By pane, what goes on beside the answer, and how often somebody asked. */
+  readonly work = new Map<string, Work>();
+  worked = 0;
   /** What was asked beside a conversation, and what is answered to it, once `answering` is over. */
   readonly asides: AsideQuestion[] = [];
   aside: AsideAnswer = { failed: "failed" };
@@ -232,7 +235,7 @@ export class ScriptedPc {
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|aside|seen|changes|model|find)(?:\/(.+))?$/.exec(path) ?? [];
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|aside|seen|changes|model|find|work)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
@@ -247,6 +250,7 @@ export class ScriptedPc {
       return new Response(`  ${JSON.stringify(this.aside)}`, { headers: { "content-type": "application/x-ndjson" } });
     }
     if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(), below = `${query.get("below") ?? "/home/me/shop"}/`; return Response.json({ files: [...this.files.keys()].filter((path) => path.startsWith(below)).map((path) => path.slice(below.length)).filter((path) => path.toLowerCase().includes(named) && !(query.has("plain") && /(?:^|\/)\./.test(path))) } satisfies NamedFiles); }
+    if (what === "work") { this.worked += 1; return Response.json(this.work.get(pane) ?? { tasks: [], plan: [] }); }
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
     if (what === "find") {
       const find = Find.parse(await request.json());

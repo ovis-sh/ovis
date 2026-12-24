@@ -16,7 +16,7 @@ import { shows, use, used } from "./used.ts";
 import { fetch, isOwn } from "./way.ts";
 import { t } from "./chat/words.ts";
 
-const useAside = later(() => import("./chat/aside.tsx")), useShots = later(() => import("./chat/shots.tsx"));
+const useAside = later(() => import("./chat/aside.tsx")), useShots = later(() => import("./chat/shots.tsx")), useGoing = later(() => import("./chat/going.tsx"));
 
 /** So much pasted text comes as a file, which `NAMED` tells from others: that can be put into the box after all. */
 const LONG_SIGNS = 1_500, LONG_LINES = 25, NAMED = /^pasted-text(?:-\d+)?\.txt$/;
@@ -66,7 +66,7 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
   /** Why what was typed to a question went nowhere. */
   const [refused, setRefused] = useState<string | null>(null);
   const empty = !draft.text.trim() && draft.files.length === 0;
-  const comments = useComments(draftKey), passage = usePassage(), shots = useShots(draft.files.some(isPicture));
+  const comments = useComments(draftKey), passage = usePassage(), shots = useShots(draft.files.some(isPicture)), going = useGoing(pane.agent !== null);
   // none goes before somebody could see that it waits
   const waiting = (text: string) => asked || !passage ? [] : goWith(draftKey, text), carried = waiting(draft.text), nothing = empty && carried.length === 0;
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
@@ -287,9 +287,10 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
           enterKeyHint={settings.enterSends ? "send" : "enter"} autoCapitalize="sentences" role="combobox" aria-expanded={menu.length > 0} aria-controls="commands"
           onChange={(event) => { write(event.target.value); setCaret(event.target.selectionStart); }} onSelect={(event) => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} onPaste={onPaste}
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} />
-        <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-2 touch:px-1 touch:pt-1.5">
+        <div className="@container flex items-center gap-2 px-2.5 pt-1.5 pb-2 touch:px-1 touch:pt-1.5">
           <button type="button" {...use("composer_attach")} className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
+          {going && pane.agent && <going.Going at={at} pane={pane} />}
           {(left <= FEW_LEFT || stopped) && <span className="min-w-0 truncate text-xs text-dim" role="status">{stopped ?? (left > 0 ? t.signsLeft(left) : t.noneLeft(MOST))}</span>}
           <span className="flex min-w-0 flex-1 justify-end"><ModelPill control={model} pane={pane} /></span>
           {/* one of the two, as before: with something to send Escape still stops */}
