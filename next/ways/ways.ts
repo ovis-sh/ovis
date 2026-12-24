@@ -1485,8 +1485,8 @@ export const WAYS: Ways = {
     await see(page.getByRole("link", { name: "Open in the old Ovis" }));
     await page.getByRole("button", { name: "Load again" }).tap();
     await see(page.getByRole("log", { name: "Chat" }));
-    // or before anything of it is drawn
-    await page.addInitScript("const media = matchMedia; globalThis.matchMedia = (of) => { if (of.includes('scheme')) throw new Error('no theme'); return media(of); }");
+    // or before anything of it is drawn. The small script before it, which is a `currentScript`, may ask
+    await page.addInitScript("const media = matchMedia; globalThis.matchMedia = (of) => { if (of.includes('scheme') && !document.currentScript) throw new Error('no theme'); return media(of); }");
     await page.reload();
     await see(page.getByText("Ovis stopped on a mistake of its own."));
     await see(page.getByText("no theme"));
@@ -1557,6 +1557,102 @@ export const WAYS: Ways = {
     pc.change("export", { status: "done", since: Date.now() });
     for (let i = 0; i < 20; i++) { await Bun.sleep(100); pc.change("retry", { said: `Step ${i}` }); }
     equal(pc.looked, 1);
+  } },
+
+  "a light page is light from its first picture on": { async walk({ page, open }) {
+    // the page without what draws it
+    await page.route(/\/assets\/index-[^/]*\.js$/, (route) => route.abort());
+    const colour = (): Promise<string> => page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()"), [light, dark] = ["#fbfcfd", "#15171b"];
+    await page.emulateMedia({ colorScheme: "light" });
+    await open();
+    equal(await colour(), light);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.reload();
+    equal(await colour(), dark);
+    // and not where somebody has a dark theme for the light side, their own or one of ours
+    for (const [kept, wanted] of [[{ settings: { theme: "light" } }, light], [{ themes: { lightTheme: "tokyo-night" } }, dark], [{ "custom-themes": { light: "a" }, "custom-theme-rows": { light: { id: "custom:a", mode: "dark" } } }, dark], [{ themes: {}, "custom-themes": {} }, light]] as const) {
+      await page.evaluate((kept) => { for (const [name, value] of Object.entries(kept)) localStorage.setItem(`ovis:${name}`, JSON.stringify(value)); }, kept);
+      await page.reload();
+      equal(await colour(), wanted);
+    }
+  } },
+
+  "a theme that somebody brought to the old client is here as well, also in the terminal": { async walk({ page, open }) {
+    const names = "bg bg-panel bg-elevated bg-hover bg-input border border-strong text text-dim text-strong accent accent-tint primary primary-text notice scrim shadow-card shadow-drawer status-working status-working-tint status-blocked status-blocked-tint status-done status-done-tint syntax-function syntax-keyword syntax-string syntax-number syntax-type syntax-variable syntax-meta".split(" ");
+    const vars = { ...Object.fromEntries(names.map((name) => [name, "#aabbcc"])), bg: "#102030", "bg-panel": "#203040", "shadow-card": "0 0 0 1px var(--border)" }, terminal = { background: "#112233", foreground: "#ddeeff", cursor: "#ddeeff", selectionBackground: "#33445580" };
+    const rows = (more: object): string => JSON.stringify({ dark: { id: "custom:0123abcd", mode: "dark", vars: { ...vars, ...more }, terminal } });
+    await page.addInitScript(([themes, rows]) => { localStorage.setItem("ovis:settings", '{"theme":"dark","darkTheme":"codex"}'); localStorage.setItem("ovis:custom-themes", themes!); if (!localStorage.getItem("ovis:custom-theme-rows")) localStorage.setItem("ovis:custom-theme-rows", rows!); }, [JSON.stringify({ themes: [], dark: "0123abcd", light: null }), rows({})]);
+    await open("/next/pane/pay/terminal");
+    const terminalIs = (color: string): Promise<void> => until(async () => await page.locator("section.terminal").evaluate((box) => getComputedStyle(box).backgroundColor) === color);
+    await terminalIs("rgb(17, 34, 51)");
+    equal(await page.evaluate("getComputedStyle(document.querySelector('.pane')).backgroundColor"), "rgb(32, 48, 64)");
+    equal(await page.locator('meta[name="theme-color"]').getAttribute("content"), "#0d1a27");
+    // one with something else than a colour in it is not drawn at all
+    await page.evaluate((rows) => { localStorage.setItem("ovis:custom-theme-rows", rows); }, rows({ text: "url(https://example.invalid/)" }));
+    await page.reload();
+    await see(page.locator("section.terminal"));
+    await Bun.sleep(300);
+    equal(await page.locator("html").getAttribute("data-palette"), "codex");
+    equal(await page.evaluate("document.documentElement.style.getPropertyValue('--own-bg')"), "");
+  } },
+
+  "on a PC where nothing was begun yet, the guide for the first run comes once, from today's screens": { async walk({ page, pc, first, open }) {
+    pc.gone(...[...pc.entities.keys()].filter((key) => !key.startsWith("pc")));
+    const asked: string[] = [];
+    // right after somebody was let in there
+    await page.addInitScript("sessionStorage['ovis:next-unlock'] ??= Date.now()");
+    await page.route("**/?today=*", (route) => { asked.push(new URL(route.request().url()).search); return route.fulfill({ contentType: "text/html", body: "The guide" }); });
+    await open("/next/");
+    if (first) { await see(page.getByText("The guide")); await open("/next/"); }
+    await see(page.getByText("Nothing is open on this PC."));
+    deepEqual(asked, first ? ["?today=%2F"] : []);
+  } },
+
+  "a PC that went back to an Ovis from before these screens opens its own, with what still waits here in the message box": { async walk({ page, pc, open }) {
+    await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
+    await page.context().addInitScript(`globalThis.databases = []; const open = IDBFactory.prototype.open; IDBFactory.prototype.open = function (...of) { const asked = open.apply(this, of); asked.addEventListener("success", () => { databases.push(asked.result); }); return asked; };`);
+    await open("/next/pane/export");
+    await see(box(page));
+    await until(() => page.evaluate<boolean>("localStorage['ovis:pane-lifetime:local'] === 'first'"));
+    const other = await page.context().newPage(), words = "sent while it was away\n\n[shot.png]\n\na long paste\nand more\n\n[pasted-text.txt]";
+    await other.goto(new URL("/next/pane/retry", page.url()).href);
+    await see(box(other));
+    pc.off = true;
+    pc.cut();
+    await page.locator("input[type=file]").setInputFiles([{ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") }, { name: "pasted-text.txt", mimeType: "text/plain", buffer: Buffer.from("a long paste") }]);
+    await write(page, "sent while it was away");
+    await see(page.getByText("sent while it was away"));
+    // more than the box of the earlier ones sends stays a file
+    await page.locator("input[type=file]").setInputFiles([{ name: "pasted-text.txt", mimeType: "text/plain", buffer: Buffer.from("long".repeat(5_000)) }]);
+    await write(page, "and more");
+    await see(page.getByText("and more"));
+    await write(other, "from the other window");
+    await see(other.getByText("from the other window"));
+    // as Safari does under a page that slept
+    for (const tab of [page, other]) await tab.evaluate("for (const one of databases) one.close()");
+    pc.old = true;
+    // once, though both windows hear of it
+    for (const tab of [page, other]) await see(tab.getByText("The earlier screens"));
+    equal(new URL(page.url()).searchParams.get("pane"), "export");
+    deepEqual(await page.evaluate("[localStorage['ovis:composer-draft:export'], localStorage['ovis:composer-draft:retry']]"), [words, "from the other window"]);
+    // brought up to date again, it does not send that by itself
+    pc.old = false;
+    pc.off = false;
+    await open("/next/pane/export");
+    await until(async () => await box(page).inputValue() === words);
+    // these windows of WebKit are private ones, whose disk takes no files
+    if (page.context().browser()!.browserType().name() === "chromium") await see(page.getByRole("button", { name: /shot\.png/ }));
+    await Bun.sleep(500);
+    deepEqual(pc.typed, []);
+  } },
+
+  "a link of the old client to a PC with an Ovis from before these screens opens it there": { async walk({ page, pcs, open }) {
+    pcs.get("hatch")!.old = true;
+    await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
+    await open("/next/pc/hatch/pane/flag/terminal?ws=landing");
+    await see(page.getByText("The earlier screens"));
+    const { searchParams } = new URL(page.url());
+    deepEqual(["machine", "pane", "view"].map((name) => searchParams.get(name)), ["hatch", "flag", "terminal"]);
   } },
 
   "what somebody left in the old client goes on here, and what they leave here goes on there": { async walk({ page, open }) {
