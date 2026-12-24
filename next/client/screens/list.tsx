@@ -37,8 +37,6 @@ export const useListMenu = later(() => import("./list-menu.tsx"));
 
 /** A row that opens something, and is lit while that is open. */
 const OPENS = "hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong";
-/** A row "Workspaces" with the "+" stands over them; else that stands beside the search. */
-const HEADED = false;
 
 /** The workspaces of every PC with their worktrees, and below them every agent. `chosen` is the pane shown beside it, and `hide` folds the list away. */
 export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenProps & { chosen?: string | undefined; hide?: (() => void) | undefined }) {
@@ -116,7 +114,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
     <section tabIndex={-1} className="list flex h-full min-h-0 flex-col border-hair bg-chrome pl-safe text-sm outline-none max-wide:border-r touch:text-base" aria-label={t.workspaces}>
       {narrow && <Restarted pcs={all} />}
       {menu && <menu.ListMenu {...{ pcs: all, fold }} chosen={covered ? undefined : chosen} isOpen={word ? undefined : isOpen} />}
-      <div className={`flex flex-none items-center gap-1 px-2 pt-2 touch:pt-2.5 ${HEADED ? "pb-1" : "pb-2"}`}>
+      <div className="flex flex-none items-center gap-1 px-2 py-2 touch:pt-2.5">
         <label className="flex h-7.5 min-w-0 flex-1 cursor-text items-center gap-2 rounded-md bg-row-hover px-2 text-faint outline-accent has-[input:focus]:outline-1 touch:h-11">
           <img src={sheep} alt="" width={16} height={16} className="flex-none" />
           <input ref={field} type="search" data-sought={wanted === null ? undefined : ""} className="h-full min-w-0 flex-1 bg-transparent text-text outline-none placeholder:text-faint touch:text-lg" value={wanted ?? ""} placeholder={t.searchOvis} aria-label={t.search}
@@ -129,11 +127,10 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
             }} />
           {keys && !wanted && <kbd aria-hidden className={`flex-none font-sans touch:hidden ${SMALL}`}>{keys}</kbd>}
         </label>
-        {!HEADED && plus}
+        {plus}
         {hide && <button type="button" {...use("sidebar_by_button")} className={`${BUTTON} text-dim`} aria-label={t.hideList} title={t.hideList} onClick={hide}><PanelLeft size={16} /></button>}
       </div>
       <div className="flex min-h-0 flex-1 basis-0 flex-col" style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
-        {HEADED && <div className="flex h-7.5 flex-none items-center justify-between pr-2 pl-4 text-dim touch:h-11"><h2 className={SMALL}>{t.workspaces}</h2>{plus}</div>}
         <div className="scrolls min-h-0 flex-1 pb-2 pl-2">
           {(word || !many) && nothing && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
           {!word && !many && nothing && plus && <a className={`${ROW} ${OPENS} min-h-7 touch:min-h-11`} href={`${HOME}/new`}><span className={SIGN}><Plus size={16} className="text-dim" /></span>{t.newWork}</a>}
