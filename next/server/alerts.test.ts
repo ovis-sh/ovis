@@ -303,6 +303,11 @@ it("knows whose last alert the push service refused, until that takes one or the
   put(question({ id: "q2", about: "pwd" }));
   await pass(12);
   expect(refused()).toBe(false);
+  // gone for good: a page that stays open hears of it as well
+  status = 410;
+  put(question({ id: "q3", about: "id" }));
+  await pass(12);
+  expect([refused(), refused("d2"), ovis.push.devices()]).toEqual([true, false, []]);
 });
 
 it("tells a device that changed over once of each question, whichever screens it was told by, and nothing once those have it again", async () => {

@@ -39,7 +39,7 @@ const settings = (back: string, open = "menu"): string => {
   return `/s/${on}/#${new URLSearchParams({ settings: open, today: nextHome(page) + back }).toString()}`;
 };
 // before they were looked after at this start, the PC may not know this device yet
-const troubled = async () => { const pc = stayed ? await (await (await pcs).find(page))?.connected() : undefined; return pc && (await import("./alerts.ts")).troubled(pc); };
+const troubled = async () => { const pc = tried ? await (await (await pcs).find(page))?.connected() : undefined; return pc && (await import("./alerts.ts")).troubled(pc); };
 Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
 stillReady(page);
 
@@ -63,12 +63,13 @@ function show(place: string, replace = false): void {
 }
 
 /** What today's page does for the alerts at each of its starts, and a phone that opens here would never do again: once the PC is there, and whenever somebody comes back and finds them otherwise. */
-let stayed = false;
+let stayed = false, tried = false;
 const stay = async (): Promise<void> => {
   const transport = await (await (await pcs).find(page))?.connected();
   if (!transport) return;
   countBack(page, true);
-  await (await import("./alerts.ts")).stayRegistered(page, transport);
+  // where that fails, the line that says so has to look
+  await (await import("./alerts.ts")).stayRegistered(page, transport).finally(() => { tried = true; });
   stayed = true;
 };
 const lookAfter = async (): Promise<void> => { if (settled && !document.hidden && (!stayed || await (await import("./alerts.ts")).isAmiss())) await stay(); };

@@ -2837,8 +2837,21 @@ export const WAYS: Ways = {
     const line = page.getByRole("status").getByText("The push service refused the last alert to this device.");
     await see(line);
     deepEqual(told, ["PUT https://push.example/1"]);
+    // put away it stays so where the PC cannot say how it is, until it was over
+    while (await line.count() > 0) { await page.getByRole("status").getByRole("button", { name: "Dismiss" }).tap({ timeout: 1_000 }).catch(() => {}); await Bun.sleep(200); }
+    const look = async (): Promise<void> => { const answer = page.waitForResponse(/\/v1\/alerts\?/); await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); }); await answer; await Bun.sleep(200); };
+    pc.alertsFail = true;
+    await look();
+    pc.alertsFail = false;
+    await look();
+    equal(await line.count(), 0);
+    pc.refusedAlert = "https://push.example/0";
+    await look();
+    pc.refusedAlert = "https://push.example/1";
+    await look();
+    await see(line);
     // a tap in the moment it comes is meant for what stood there
-    while (await line.count() > 0) { await line.getByRole("button", { name: /^Turn/ }).tap(); await Bun.sleep(200); }
+    while (await line.count() > 0) { await line.getByRole("button", { name: /^Turn/ }).tap({ timeout: 1_000 }).catch(() => {}); await Bun.sleep(200); }
     deepEqual(told.slice(1), ["DELETE https://push.example/1", "PUT https://push.example/2"]);
     equal(await page.getByRole("button", { name: "Turn alerts on again" }).count(), 0);
   } },

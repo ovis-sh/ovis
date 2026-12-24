@@ -32,7 +32,8 @@ export async function stayRegistered(serverId: string, pc: Transport): Promise<v
 export async function troubled(pc: Transport): ReturnType<NonNullable<Way["troubled"]>> {
   setTransport(pc);
   await refreshPushHealth(loadSettings().alertsOn);
-  const { problem } = readPushHealth().health;
+  const { checked, health: { problem } } = readPushHealth();
+  if (!checked) return undefined;
   // who said no to the phone knows that
   return problem === null || problem === "permission" ? null : problem === "rejected" ? "refused" : "unmade";
 }

@@ -79,7 +79,7 @@ export async function alertTrouble(): Promise<"unmade" | "refused" | null | unde
   const subscription = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
   if (!subscription) return null;
   const answer = await fetch(where(subscription.endpoint), { signal: within(READY_MS) });
-  return answer.ok && (await answer.json() as AlertKey).refused ? "refused" : null;
+  return !answer.ok ? undefined : (await answer.json() as AlertKey).refused ? "refused" : null;
 }
 
 /** Gives this device's address up, here and at the PC. */

@@ -93,6 +93,8 @@ export class ScriptedPc {
   /** What it tells whoever uses it, and whether the push service refused its last alert to the device that asks. */
   notices: Notices = { devices: [] };
   refusedAlert: string | null = null;
+  /** It cannot say whether that is so now. */
+  alertsFail = false;
 
   /** What the sign-in that somebody follows shows now, and all that was asked of it. */
   signIn = { url: null as string | null, user_code: null as string | null, wants_code: false, ended: false, succeeded: undefined as boolean | undefined, account: null as string | null };
@@ -210,7 +212,7 @@ export class ScriptedPc {
     // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go
     if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$|notices$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
     if (path === "/v1/notices") return Response.json(this.notices satisfies Notices);
-    if (path === "/v1/alerts" && this.refusedAlert) return request.method === "GET" ? Response.json({ key: "", ...query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey) : new Response(null, { status: 204 });
+    if (path === "/v1/alerts" && this.refusedAlert) return this.alertsFail ? new Response(null, { status: 503 }) : request.method === "GET" ? Response.json({ key: "", ...query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey) : new Response(null, { status: 204 });
     if (path === "/v1/agents") return Response.json({ takes: true, agents: this.agents } satisfies Agents);
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
     if (path === "/v1/worktrees") return Response.json({ worktrees: this.trees } satisfies Worktrees);

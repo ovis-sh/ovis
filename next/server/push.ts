@@ -82,7 +82,7 @@ export class Push {
     return "taken";
   }
 
-  /** Whether the push service refused the last alert to this address of `owner`, or of anybody for the person at this PC. */
+  /** Whether the push service refused the last alert to this address of `owner`, or of anybody for the person at this PC; one that is gone was refused for good. */
   refused = (address: string, owner: string | null): boolean => this.#all().some((device) => device.endpoint === address && device.refused === true && (owner === null || device.owner === owner));
 
   /** `owner` ends its own; the person at this PC ends any. Whether that one had been told here. */
@@ -104,7 +104,7 @@ export class Push {
         // subscribed anew meanwhile: that one is not gone
         if (this.#all().find((one) => one.endpoint === endpoint)?.keys.auth !== device.keys.auth) continue;
         const others = this.#all().filter((one) => one.endpoint !== endpoint), gone = others.filter((one) => one.gone);
-        this.#put([...others.filter((one) => !one.gone), ...gone.slice(1 - MOST_GONE), { ...device, gone: true }]);
+        this.#put([...others.filter((one) => !one.gone), ...gone.slice(1 - MOST_GONE), { ...device, gone: true, refused: true }]);
         return false;
       }
       if (status !== null && status !== 429 && status < 500) {
