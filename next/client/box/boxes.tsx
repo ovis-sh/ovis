@@ -28,7 +28,7 @@ export function Boxes({ pc, pane: beside, workspace, boxes, busy }: { pc: PcView
       className="peer relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-1 before:w-2 after:absolute after:top-1/2 after:-left-0.5 after:h-9 after:w-1 after:-translate-y-1/2 after:rounded-full hover:after:bg-accent focus-visible:after:bg-accent active:after:bg-accent" />
     {/* a page in a box would take the pointer from the edge */}
     <div style={{ width: size === null ? "50%" : `clamp(25%, 100% - ${size}px, 75%)` }} className="flex flex-none flex-col overflow-y-auto bg-chrome pr-0.75 peer-active:pointer-events-none">
-      {boxes.map((box) => <OneBox key={`${workspace}|${box.id}`} pc={pc} pane={paneOf(pc, box.pane) ?? beside} workspace={workspace} box={box} busy={busy} />)}
+      {boxes.map((box) => <OneBox key={box.id} pc={pc} pane={paneOf(pc, box.pane) ?? beside} workspace={workspace} box={box} busy={busy} />)}
     </div>
   </>;
 }
