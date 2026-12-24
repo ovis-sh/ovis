@@ -52,6 +52,11 @@ export class List {
     return () => { if (this.#listeners.delete(listener) && wantsLimits) this.#wantLimits -= 1; };
   }
 
+  /** As it was at the last reading. */
+  pane(id: string): Pane | undefined {
+    return this.#entities.get(`pane:${id}`)?.entity as Pane | undefined;
+  }
+
   all(): Event {
     // what the host says does not wait for the runtime to be read
     return { type: "all", entities: [...this.#entities.values()].map(({ entity }) => entity.kind === "pc" ? { ...entity, ...this.told() } : entity) };
