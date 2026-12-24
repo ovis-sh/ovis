@@ -36,7 +36,7 @@ export interface Apart {
 /** So many entries of so many chats are kept on the device. */
 const KEPT_ENTRIES = 50, KEPT_CHATS = 20;
 /** What entries tell since: those kept before are read anew. */
-const FORM = 3;
+const FORM = 4;
 /** One question to the PC may hold up the next so long. */
 const PATIENCE_MS = 20_000;
 /** And so long what was asked for ahead of all of them (ahead.ts). */

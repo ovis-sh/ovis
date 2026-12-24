@@ -415,5 +415,8 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
 
 export type Named = Omit<About, "title" | "at"> & { title?: string | null | undefined };
 
+/** What a program put between tags of its own. */
+export const unescaped = (text: string): string => text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
+
 /** A title in one line, as long as one is read. */
 export const titled = (text: string): string => text.trim().replace(/\s+/g, " ").slice(0, 200);
