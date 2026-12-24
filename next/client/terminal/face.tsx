@@ -11,6 +11,7 @@ import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { openedIn } from "../outbox.ts";
 import { linkTo, pcOf } from "../pcs.ts";
+import { fitting, photo } from "../photo.ts";
 import { handOver, leave, typesAhead } from "../typed-ahead.ts";
 import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
@@ -136,7 +137,7 @@ function Over({ box, quote, again, children }: { box: TerminalBox; quote: ((text
   return <>
     <Notices box={box} line={line} shown={shown} again={again}>{children}{copy !== null && <Said><span className="min-w-0 flex-1 truncate">{t.wantsCopy}</span><button type="button" className={`${SMALL} bg-hover`} onClick={() => void box.copy(copy)}>{t.copy}</button><button type="button" className={`${SMALL} text-dim`} onClick={() => box.uncopied()}>{t.dismiss}</button></Said>}
       {marked && quote && <button type="button" className="pointer-events-auto flex min-h-8.5 items-center gap-2 self-center rounded-lg border border-hair-strong bg-raised px-3 text-sm font-medium text-strong shadow-card" onMouseDown={(event) => event.preventDefault()} onClick={() => quote(marked)}><Quote size={16} />{t.quote}</button>}</Notices>
-    {note !== null && <p className="pointer-events-none absolute inset-x-0 bottom-3 z-10 mx-auto w-max max-w-[90%] truncate rounded-full border border-hair-strong bg-raised px-3 py-1.5 text-sm shadow-card" role="status">{note}</p>}
+    {note !== null && <p className="pointer-events-none absolute inset-x-0 bottom-3 z-10 mx-auto w-max max-w-[90%] rounded-2xl border border-hair-strong bg-raised px-3 py-1.5 text-center text-sm shadow-card [overflow-wrap:anywhere]" role="status">{note}</p>}
     {above && <button type="button" className={ROUND} aria-label={t.toEnd} title={t.toEnd} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
       // a glide that a finger stops takes the click with it in Chromium. One from a keyboard has none of the pointer's
       onPointerUp={() => box.toEnd()} onClick={({ detail }) => { if (detail === 0) box.toEnd(); }}><ArrowDown size={18} /></button>}
@@ -278,17 +279,20 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   const upload = async (files: readonly File[], there = to): Promise<void> => {
     if (files.length === 0 || !box) return;
     if (shown.question !== null) return box.note(t.asksSecret);
+    const { fit, large } = fitting(files), tell = (trouble = ""): void => { const all = [trouble, large && t.tooLarge(large)].filter(Boolean); if (all.length > 0) box.note(all.join(" · ")); };
+    if (fit.length === 0) return tell();
     box.note(t.uploading);
     try {
-      const paths = await Promise.all(files.map(async (file) => {
-        const answer = await fetch(`${at}/files?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+      const paths = await Promise.all(fit.map(async (file) => {
+        const body = await photo(file), answer = await fetch(`${at}/files?name=${encodeURIComponent(body.name)}`, { method: "POST", body });
         const { path } = Uploaded.parse(await answer.json());
         // a line break in it would be an Enter
         if (!answer.ok || CONTROL.test(path)) throw new Error(path);
         return `'${path.replaceAll("'", "'\\''")}'`;
       }));
+      tell();
       put.current(`${paths.join(" ")} `, there);
-    } catch { box.note(t.notUploaded); }
+    } catch { tell(t.notUploaded); }
   };
   const paste = async (): Promise<void> => {
     let text: string, pictures: File[];
