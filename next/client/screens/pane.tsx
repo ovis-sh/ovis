@@ -1,10 +1,14 @@
 import { CircleHelp, Ellipsis, ExternalLink, Link, type LucideIcon, Menu, MessageCircle, Monitor, SquareTerminal } from "lucide-react";
-import { type ComponentType, useEffect, useRef, useSyncExternalStore } from "react";
+import { type ComponentType, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
 import { Card } from "../card.tsx";
+import { ChatBox } from "../chat/chat.tsx";
+import type { Acts } from "../chat/entries.tsx";
+import { ChatReader } from "../chat/reader.ts";
 import { copy } from "../chat/code.tsx";
 import type { ScreenProps } from "../main.tsx";
 import { More } from "../more.tsx";
+import type { Sent } from "../outbox.ts";
 import icon from "../icon.png";
 import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
@@ -55,7 +59,7 @@ export function PaneScreen(props: ScreenProps) {
       { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
     ]} />;
   return (
-    <main className="pane flex h-full min-w-0 flex-col bg-panel">
+    <main className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]">
       <header className="flex-none border-b border-hair bg-chrome pt-safe">
         <div className="flex h-12.75 items-center gap-2 px-safe-3 wide:h-10.25">
           {narrow && !covered && <a className={`back ${TOOL}`} href="/next/" aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
@@ -100,16 +104,24 @@ function Strip({ pc, workspace, pane, face, read }: { pc: PcView; workspace: Wor
   );
 }
 
-function Chat(props: FaceProps) {
-  const { pc, pane, outbox } = props, { address } = pc;
+function Chat({ pc, pane, outbox, drafts }: FaceProps) {
+  const { address } = pc, draftKey = `${address}|${pane.id}`;
+  const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);
+  const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
   const question = questionIn(pc, pane.id);
-  const answered = question && all.findLast((item) => item.address === address && item.pane === pane.id && item.what.kind === "answer" && item.what.question.id === question.id);
+  const act = useMemo((): Acts => ({
+    forget: ({ request }) => outbox.forget(request),
+    again: ({ request, what }) => { outbox.forget(request); outbox.send(address, pane.id, what.kind === "message" ? { ...what, ...reader.end() } : what); },
+    edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
+  }), [outbox, drafts, reader, address, pane.id, draftKey]);
+  const send = (what: Sent["what"]): void => outbox.send(address, pane.id, what);
+  const answered = question && sent.findLast(({ what }) => what.kind === "answer" && what.question.id === question.id);
+  const answer = (options: string[], text: string | null): void => { if (question) send({ kind: "answer", question, options, text }); };
   return (
     <>
-      <OldTerminal {...props} />
-      {question && <Card key={question.id} question={question} sent={answered} answer={(options, text) => outbox.send(address, pane.id, { kind: "answer", question, options, text })}
-        terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
+      <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} sent={sent} carded={question?.id} act={act} />
+      {question && <Card key={question.id} question={question} sent={answered} answer={answer} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
     </>
   );
 }
