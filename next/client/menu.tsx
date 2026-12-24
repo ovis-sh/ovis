@@ -1,11 +1,14 @@
 import { Menu } from "@base-ui/react/menu";
-import { type ReactElement, type ReactNode, useState } from "react";
+import { Fragment, type ReactElement, type ReactNode, useState } from "react";
 import type { Choice } from "./more.tsx";
 
 const POPUP = "max-h-(--available-height) max-w-96 min-w-52 overflow-y-auto rounded-lg border border-hair-strong bg-pop p-1 shadow-menu outline-none";
 
 interface Rows { choices: readonly Choice[]; row: string; inside: (choice: Choice) => ReactNode }
-const Items = ({ choices, row, inside }: Rows) => choices.map((choice) => <Menu.Item key={choice.label} className={`${row} min-h-8.5 touch:min-h-11 gap-2 text-sm data-highlighted:bg-hover`} {...choice.uses} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Menu.Item>);
+const Items = ({ choices, row, inside }: Rows) => choices.map((choice, index) => <Fragment key={`${choice.part} ${choice.label}`}>
+  {choice.part !== undefined && index > 0 && <Menu.Separator className="-mx-1 my-1 h-px bg-hair" />}{choice.part && <p className="px-2 pt-1.5 pb-1 text-xs text-dim">{choice.part}</p>}
+  <Menu.Item className={`${row} min-h-8.5 touch:min-h-11 gap-2 text-sm data-highlighted:bg-hover`} {...choice.uses} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Menu.Item>
+</Fragment>);
 
 /** A moment later: Base UI looks first what had the focus, and what the menu began gives it back to that. */
 const first = (menu: HTMLElement | null): void => { requestAnimationFrame(() => menu?.querySelector<HTMLElement>("[role=menuitem]")?.focus()); };
@@ -28,12 +31,12 @@ export function PointMenu({ x, y, title, place, keys, onClose, ...rows }: Rows &
 }
 
 /** The menu of `More` at its button, for a mouse. */
-export function PcMenu({ button, tapped, ...rows }: Rows & { tapped: boolean; button: ReactElement }) {
+export function PcMenu({ button, tapped, align = "end", ...rows }: Rows & { tapped: boolean; align?: "start" | "end" | undefined; button: ReactElement }) {
   return (
     <Menu.Root defaultOpen={tapped}>
       <Menu.Trigger render={button} />
       <Menu.Portal>
-        <Menu.Positioner align="end" sideOffset={1}>
+        <Menu.Positioner align={align} sideOffset={1}>
           <Menu.Popup className={POPUP}><Items {...rows} /></Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
