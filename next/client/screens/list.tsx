@@ -159,7 +159,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
       <footer className="flex-none px-safe-3 pb-safe">
         <div className="relative flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
           <a className={`${TOOL} text-dim`} href={today()} aria-label={t.settings} title={t.settings}><Settings size={18} /></a>
-          {pcs.some(({ watch }) => !watch) && <a className={`${TOOL} text-dim`} href={`${HOME}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={18} /></a>}
+          {!own.watch && <a className={`${TOOL} text-dim`} href={`${HOME}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={18} /></a>}
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
           <AlertSwitch />
           {wanted !== null ? <input ref={field} autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={(event) => setWanted(event.target.value)}

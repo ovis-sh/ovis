@@ -76,7 +76,10 @@ const en = {
   // new work
   newWork: "New work", newIn: (name: string) => `New tab in ${name}`, newHere: "New tab here", pc: "PC", folder: "Folder", browse: "Browse", recentFolders: "Folders that are open", agent: "Agent", onlyTerminal: "Terminal only", lookingForAgents: "Looking for the agents on this PC…",
   goOnWith: "Go on with an earlier conversation", openNow: "open now", start: "Start", startAnyway: "Start all the same", starting: "Starting…", maybeStarted: "No answer from the PC. It may have started all the same: look in the list first.", startedAndGone: "It started, but its terminal is not there. It may have ended at once.",
-  maybeClosed: "No answer from the PC. It may be closed already.", goneWorkspace: "This workspace is not open any more.", closeWorkspace: "Close the workspace", closeWhat: (name: string) => `Close ${name}?`, closesAll: (n: number) => `${n === 1 ? "The terminal in it ends" : `All ${n} terminals in it end`}, with the agents and programs that run there. Files and conversations stay.`,
+  maybeClosed: "No answer from the PC. It may be closed already.", goneWorkspace: "This workspace is not open any more.", closeWorkspace: "Close the workspace", closing: "Closing…", closeWhat: (name: string) => `Close ${name}?`, closesAll: (n: number) => `${n === 1 ? "The terminal in it ends" : `All ${n} terminals in it end`}, with the agents and programs that run there. Files and conversations stay.`,
+  // a note on a changed line
+  lineAt: { added: (n: number) => `Added line ${n}`, removed: (n: number) => `Removed line ${n}`, unchanged: (n: number) => `Unchanged line ${n}` }, pickLine: "Pick a line to add a note.", pickByKeys: "Arrow keys pick one, Enter writes.", addNote: "Add a note", note: "Note",
+  aboutThisLine: "What should the agent know about this line?", addToMessage: "Add to next message", noteAdded: (chat: string) => `Note added. It goes first in your next message to “${chat}”.`, noteNotKept: "This note could not be saved on this device.",
   close: "Close", pin: "Keep it here", unpin: "Do not keep it here", widthOfBoxes: "Width of the boxes. Drag it, or double-click to put it back",
   webPage: "Web page", reload: "Load again", whichPage: "Address on this PC", onlyLocalPages: "Only a page this PC serves opens here, such as localhost:5173.", notFramed: "This page comes over http, and a browser does not show it inside Ovis, which came over https.", onOtherPc: (name: string) => `Only ${name} itself reaches this page.`,
   save: "Save", saving: "Saving…", notSaved: "Not saved.", dropEdit: "Drop what you changed?",
@@ -158,7 +161,9 @@ const ko: Words = {
   changedFiles: (n) => `바뀐 파일 ${n}`, unchanged: (n) => `그대로인 줄 ${n}개`, sideBySide: "채팅과 터미널 나란히",
   newWork: "새 작업", newIn: (name) => `${name}에 새 탭`, newHere: "여기에 새 탭", pc: "PC", folder: "폴더", browse: "찾아보기", recentFolders: "열려 있는 폴더", agent: "에이전트", onlyTerminal: "터미널만", lookingForAgents: "이 PC에 있는 에이전트를 찾는 중…",
   goOnWith: "이전 대화 이어서 하기", openNow: "열려 있음", start: "시작", startAnyway: "그래도 시작", starting: "시작하는 중…", maybeStarted: "PC가 답하지 않았어요. 그래도 시작됐을 수 있으니 먼저 목록을 보세요.", startedAndGone: "시작했지만 터미널이 보이지 않아요. 바로 끝났을 수 있어요.",
-  maybeClosed: "PC가 답하지 않았어요. 이미 닫혔을 수도 있어요.", goneWorkspace: "이 워크스페이스는 이제 없어요.", closeWorkspace: "워크스페이스 닫기", closeWhat: (name) => `${name} 닫기`, closesAll: (n) => `안에 있는 터미널 ${n}개와 거기서 돌던 에이전트, 프로그램이 모두 끝나요. 파일과 대화 기록은 남아요.`,
+  maybeClosed: "PC가 답하지 않았어요. 이미 닫혔을 수도 있어요.", goneWorkspace: "이 워크스페이스는 이제 없어요.", closeWorkspace: "워크스페이스 닫기", closing: "닫는 중…", closeWhat: (name) => `${name} 닫기`, closesAll: (n) => `안에 있는 터미널 ${n}개와 거기서 돌던 에이전트, 프로그램이 모두 끝나요. 파일과 대화 기록은 남아요.`,
+  lineAt: { added: (n) => `추가된 줄 ${n}`, removed: (n) => `삭제된 줄 ${n}`, unchanged: (n) => `변경 없는 줄 ${n}` }, pickLine: "메모할 줄을 선택하세요.", pickByKeys: "화살표 키로 고르고 Enter로 씁니다.", addNote: "메모 추가", note: "메모",
+  aboutThisLine: "이 줄에 대해 에이전트가 알아야 할 점은?", addToMessage: "다음 메시지에 추가", noteAdded: (chat) => `메모를 추가했습니다. “${chat}”에 보내는 다음 메시지 맨 앞에 들어갑니다.`, noteNotKept: "이 기기에 메모를 저장할 수 없습니다.",
   close: "닫기", pin: "여기에 고정", unpin: "고정 풀기", widthOfBoxes: "상자 너비. 끌어서 바꾸고, 두 번 누르면 처음대로",
   webPage: "웹 페이지", reload: "다시 불러오기", whichPage: "이 PC에서의 주소", onlyLocalPages: "이 PC가 띄운 페이지만 여기서 열려요. 예: localhost:5173", notFramed: "http로 오는 페이지라서, https로 연 Ovis 안에는 브라우저가 보여 주지 않아요.", onOtherPc: (name) => `${name}에서만 열리는 페이지예요.`,
   save: "저장", saving: "저장하는 중…", notSaved: "저장하지 못했어요.", dropEdit: "고친 내용을 버릴까요?",

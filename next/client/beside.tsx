@@ -1,14 +1,14 @@
-import { PanelLeft, PanelLeftOpen, Search, Settings, Terminal } from "lucide-react";
+import { PanelLeft, PanelLeftOpen, Plus, Search, Settings, Terminal } from "lucide-react";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Edge, useSize } from "./edge.tsx";
 import { press, useKey, written } from "./keys.ts";
 import { Logo, Mark, StatusSign, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
-import { isAway, isOn, linkTo, panesOf, shownOf, workspacesOf } from "./pcs.ts";
+import { isAway, isOn, linkTo, ownOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { isRead, type ReadMarks } from "./read.ts";
 import { recall, remember } from "./remember.ts";
-import { today } from "./way.ts";
+import { HOME, today } from "./way.ts";
 import { t } from "./words.ts";
 
 interface StripProps { pcs: readonly PcView[]; read: ReadMarks; chosen: string | undefined }
@@ -58,6 +58,7 @@ function Strip({ pcs, read, chosen, unfold }: StripProps & { unfold: () => void 
         })))}
       </ul>
       {line}
+      {!ownOf(pcs).watch && <a className={`${TOOL} text-dim`} href={`${HOME}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>}
       <button type="button" className={`${TOOL} text-dim`} aria-label={t.search} title={[t.search, written("search")].filter(Boolean).join(" ")} onClick={find}><Search size={16} /></button>
       <a className={`${TOOL} text-dim`} href={today()} aria-label={t.settings} title={t.settings}><Settings size={16} /></a>
     </nav>

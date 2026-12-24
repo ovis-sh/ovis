@@ -133,7 +133,7 @@ export function PaneScreen(props: ScreenProps) {
           {more}
         </div>
       </header>
-      {closing && workspace && <Ask title={t.closeWhat(workspace.name)} text={[closing.failed, t.closesAll(workspace.panes.length)].filter(Boolean).join(" ")} yes={t.close} act={() => void close(workspace.id)} onClose={() => setClosing(null)} />}
+      {closing && workspace && <Ask title={t.closeWhat(workspace.name)} text={[closing.failed, t.closesAll(workspace.panes.length)].filter(Boolean).join(" ")} yes={closing.sent ? t.closing : t.close} busy={!!closing.sent} act={() => void close(workspace.id)} onClose={() => setClosing(null)} />}
       {narrow && strip}
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col"><Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /></div>

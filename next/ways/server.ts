@@ -124,7 +124,7 @@ export class ScriptedPc {
     if (path === "/v1/layout") {
       if (this.delayMs) await Bun.sleep(this.delayMs);
       const made = this.#layout(Change.parse(await request.json()));
-      return this.loseNext > 0 ? (this.loseNext -= 1, new Response("<h1>504</h1>", { status: 504 })) : made;
+      return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
     const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen|changes|model)(?:\/(.+))?$/.exec(path) ?? [];

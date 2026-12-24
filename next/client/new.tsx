@@ -9,7 +9,7 @@ import type { ScreenProps } from "./main.tsx";
 import { within } from "./outbox.ts";
 import { Mark, TOOL, useNow } from "./parts.tsx";
 import { isSaid, type PcView } from "./pc.ts";
-import { linkTo, paneOf, panesOf, workspacesOf } from "./pcs.ts";
+import { linkTo, ownOf, paneOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { fetch, HOME } from "./way.ts";
 import { age, t } from "./words.ts";
@@ -26,13 +26,14 @@ const FIELD = "h-10 w-full rounded-md border border-line-strong bg-input px-3 te
 /** New work: an agent, or a plain terminal, in a workspace of its own in some folder, or in a new tab of the workspace its address names. */
 export function NewWork({ pcs, at, covered }: ScreenProps) {
   const [address, setAddress] = useState(at["pc"] !== undefined ? `/pc/${encodeURIComponent(at["pc"])}` : at["workspace"] !== undefined ? "" : null);
-  // a PC this device may only watch starts nothing for it
-  const may = pcs.filter(({ watch }) => !watch), pc = may.find((one) => one.address === address), workspace = pc && workspacesOf(pc).find(({ id }) => id === at["workspace"]);
+  // nothing starts for a device that may only watch
+  const may = ownOf(pcs).watch ? [] : pcs.filter(({ watch }) => !watch), shown = shownOf(may), pc = may.find((one) => one.address === address), workspace = pc && workspacesOf(pc).find(({ id }) => id === at["workspace"]);
   const named = at["workspace"] === undefined || workspace;
   // where nobody chose it is the first one, and stays that one: when it is gone somebody has to choose
-  if (address === null && may[0]) setAddress(may[0].address);
+  const first = shown.find((one) => !isSaid(one)) ?? shown[0];
+  if (address === null && first) setAddress(first.address);
   // one that is off, or whose Ovis is too old for this, is not offered, but whoever had chosen it keeps what they wrote
-  const offered = may.filter((one) => one === pc || !isSaid(one));
+  const offered = may.filter((one) => one === pc || (shown.includes(one) && !isSaid(one)));
   const choice = at["workspace"] === undefined && offered.length > (pc ? 1 : 0) && <Field label={t.pc}><div className="flex flex-wrap gap-2" role="group" aria-label={t.pc}>
     {offered.map((one) => <button key={one.address} type="button" aria-pressed={one === pc} className={CHOICE} onClick={() => setAddress(one.address)}>{one.name || one.address}</button>)}
   </div></Field>;
@@ -63,8 +64,8 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
   const [state, setState] = useState<{ sending?: true; pane?: string; failed?: string; maybe?: Change }>({});
-  const { pane: made = null, failed, maybe } = state, starting = state.sending || made !== null, stands = made !== null && paneOf(pc, made) !== undefined;
-  const live = pc.connection === "live", choose = <T,>(pick: (value: T) => void) => (value: T): void => { pick(value); setState({}); }, setFolder = choose(pickFolder), setPicked = choose(pickAgent);
+  const { pane: made = null, failed, maybe } = state, starting = state.sending || (made !== null && pc.connection === "live"), stands = made !== null && paneOf(pc, made) !== undefined;
+  const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, pickFolder), setPicked = choose(agent, pickAgent);
   // the terminal is shown as soon as the PC tells of it, but not to somebody who has left: they find it in the list
   useEffect(() => { if (made !== null && covered) setState({}); else if (stands) go(linkTo(pc, made!), true); });
   // one that ended at once is never told of
@@ -76,14 +77,15 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
 
   const start = async (change: Change): Promise<void> => {
     setState({ sending: true });
-    const wanted = resumed(change), path = talksIn(folder);
+    // what may have been started once may be so still, whatever comes of this
+    const again = change === maybe ? { maybe } : {}, wanted = resumed(change), path = talksIn(folder);
     // it may be open by now, where another device went on with it or an agent changed to it
     const talks = wanted && path ? await get<Conversations>(pc, path).catch(() => null) : { conversations: [] };
-    if (!talks) return setState({ failed: t.connection.lost, ...maybe ? { maybe } : {} });
+    if (!talks) return setState({ failed: t.connection.lost, ...again });
     const open = talks.conversations.find((one) => one.pane !== null && keyOf(one) === wanted);
     if (open) return setState({ pane: open.pane! });
     const outcome = await ask(pc.address, change);
-    setState("unsure" in outcome ? { failed: t.maybeStarted, maybe: change } : "failed" in outcome ? outcome : { pane: outcome.pane ?? "" });
+    setState("unsure" in outcome ? { failed: t.maybeStarted, maybe: change } : "failed" in outcome ? { ...outcome, ...again } : { pane: outcome.pane ?? "" });
   };
   const begin = (chosen: Start | undefined): void => void start({ ...workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...chosen ? { start: chosen } : {} });
   // terminals that are in no workspace have no folder in common
@@ -194,12 +196,13 @@ function Browse({ pc, at, onPick }: { pc: PcView; at: string; onPick: (folder: s
   }, [pc.address, at, live]);
   // a name on Linux may hold a `\`
   const windows = folder !== null && /^(?:[a-z]:|\\\\)/i.test(folder.path), slash = windows ? "\\" : "/";
-  const above = folder && (windows ? /^(.*[\\/])[^\\/]+[\\/]?$/ : /^(.*\/)[^/]+\/?$/).exec(folder.path)?.[1];
+  // out of one that cannot be read too
+  const above = folder && (windows ? /^(.*[\\/])[^\\/]+[\\/]?$/ : /^(.*\/)[^/]+\/?$/).exec(why ? at : folder.path)?.[1];
   // those of the folder before go nowhere while the next one is on its way
-  return <fieldset disabled={of !== at} className="max-h-72 overflow-y-auto overscroll-contain rounded-md border border-line p-1">
-    {why && <p className="p-2 text-sm text-dim" role="alert">{t.noFile[why as keyof typeof t.noFile] ?? t.noFile.failed}</p>}
+  return <fieldset disabled={of !== at && !why} className="max-h-72 min-w-0 overflow-y-auto overscroll-contain rounded-md border border-line p-1">
+    {why && <p className="p-2 text-sm text-dim" role="status">{t.noFile[why as keyof typeof t.noFile] ?? t.noFile.failed}</p>}
+    {above && <button type="button" className={`${ROW} pl-2 text-dim`} onClick={() => onPick(above.length > 1 && !/^[a-z]:\\$/i.test(above) ? above.slice(0, -1) : above)}><FolderIcon size={16} className="flex-none" />{t.folderAbove}</button>}
     {!why && folder && <>
-      {above && <button type="button" className={`${ROW} pl-2 text-dim`} onClick={() => onPick(above.length > 1 && !/^[a-z]:\\$/i.test(above) ? above.slice(0, -1) : above)}><FolderIcon size={16} className="flex-none" />{t.folderAbove}</button>}
       {folder.entries.filter((entry) => entry.folder && !entry.name.startsWith(".")).map(({ name }) => <button key={name} type="button" className={`${ROW} pl-2`} onClick={() => onPick(`${folder.path.replace(windows ? /[\\/]$/ : /\/$/, "")}${slash}${name}`)}><FolderIcon size={16} className="flex-none text-dim" /><span className="truncate">{name}</span></button>)}
       {folder.cut && <p className="p-2 text-sm text-dim">{t.andMore}</p>}
     </>}
