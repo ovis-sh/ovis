@@ -20,7 +20,7 @@ export class ScriptedTerminal {
   typed = "";
   /** The size it has, which somebody on a PC gave it. */
   grid = { columns: 100, rows: 30 };
-  /** The sizes somebody wanted, and `own` where one gave it back. */
+  /** The sizes somebody wanted, `own` where one gave it back, and `alone` where it is for the PC once somebody looks there. */
   readonly sizes: string[] = [];
   /** What it typed it does not say. */
   quiet = false;
@@ -81,6 +81,10 @@ export class ScriptedTerminal {
     if (!now) return;
     if (typeof message === "string") {
       const word = ViewerWord.parse(JSON.parse(message));
+      if (word.type === "alone") {
+        this.sizes.push("alone");
+        now.wish = word.wish;
+      }
       if (word.type === "size" || word.type === "own") {
         if (word.wish !== undefined || this.#sizer === viewer) this.#wants(viewer, word.type === "size" ? { columns: word.columns, rows: word.rows } : null);
         now.wish = word.wish ?? now.wish;

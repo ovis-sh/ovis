@@ -59,14 +59,22 @@ export class Outbox {
     return () => { this.#changed.delete(changed); };
   };
 
-  /** It is over once the message is written down, or cannot be. */
+  /** It is over once the message cannot go with this page any more: it is written down, or where it cannot be, settled. */
   send(address: string, pane: string, what: Sent["what"]): Promise<void> {
     const sent: Sent = { request: uuid(), address, pane, made: Date.now(), what, state: "sending" };
     this.#items = [...this.#items, sent];
     this.#tell();
     // on its way only once it is written down, or a page that dies now would forget it
     this.#writing.add(sent.request);
-    return keep(`sent:${sent.request}`, sent).then(() => { this.#writing.delete(sent.request); this.#work(); });
+    return keep(`sent:${sent.request}`, sent).then((kept) => { this.#writing.delete(sent.request); this.#work(); if (!kept) return this.#settled(sent.request); });
+  }
+
+  #settled(request: string): Promise<void> {
+    return new Promise((resolve) => {
+      const look = (): void => { if (!this.#items.some((sent) => sent.request === request && isOpen(sent))) { this.#changed.delete(look); resolve(); } };
+      this.#changed.add(look);
+      look();
+    });
   }
 
   forget(request: string): void {
