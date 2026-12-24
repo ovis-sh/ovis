@@ -12,6 +12,8 @@ export interface Way {
    * files are called is not theirs to read. What is kept on the device is kept by the address of its PC, and not by this.
    */
   readonly home: string;
+  /** The app this client stands in, as the counts name its screens (`ios-app`). A browser's page has none, and tells itself what it is. */
+  readonly app?: string;
   /** A PC hands out this page: its worker brings the alerts, and a page that a program there serves is under the same name. */
   readonly served: boolean;
   /** As the browser's own. The body is read while it still comes: that of `/v1/events` has no end. An answer 503 says that no PC was reached, and that none has heard of it. */
@@ -37,9 +39,11 @@ const browsers: Way = {
 };
 
 const way = (globalThis as { readonly ovisWay?: Way }).ovisWay ?? browsers;
-export const { home: HOME, served: SERVED, openSocket, address, download, openAlone, today } = way;
+export const { home: HOME, app: APP, served: SERVED, openSocket, address, download, openAlone, today } = way;
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
-export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init);
+export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
+/** What is done is counted by how wide the window is (`Told` in next/protocol/v1.ts), and as today's client measures it. */
+export const width = (): "narrow" | "wide" => matchMedia("(max-width: 640px)").matches ? "narrow" : "wide";
 
 /** The address of the screen that `href` leads to, which begins with HOME; `location.href` has that of the one shown. */
 export function screenAt(href: string): string {
