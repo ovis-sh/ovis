@@ -78,6 +78,8 @@ export function keepLine(line: boolean): void {
 /** Keeps whether the lines of a wider terminal are broken here, for the old client too. */
 export function keepWrap(wraps: boolean): void {
   terminalSettings.wide = wraps ? "wrap" : "original";
+  // as it is now: the old client may have said something since
+  const mode = saved(MODE_KEY);
   if (mode === "original" || mode === "wrap") remember(MODE_KEY, JSON.stringify(terminalSettings.wide));
   else remember(SIDEWAYS_KEY, JSON.stringify(wraps));
 }

@@ -165,6 +165,18 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
   // the engine empties its field when the focus goes, and would lose the last word of a keyboard that composes
   on("blur", () => term.commitComposition(), true);
 
+  /** the keyboard holds a word */
+  let composing = false;
+  on("compositionstart", () => { composing = true; }, true);
+  on("compositionend", () => { composing = false; }, true);
+  /** The keyboard begins a new word, and stays up. */
+  const letGo = (): void => { term.blur(); term.focus(); };
+  /** What is being composed goes out as it is, and the keyboard has done with it: it would come once more with its next letter. */
+  const commit = (): void => {
+    term.commitComposition();
+    if (composing) letGo();
+  };
+
   // A phone's keyboard keeps a word to itself until it is whole, and Safari a Korean syllable. With Ctrl or Alt held its
   // first letter is the key, and counts as sent; the keyboard then begins a new word, and stays up.
   on("input", (event) => {
@@ -178,17 +190,13 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
       term.input(letter);
       term.markCompositionSent();
     }
-    term.blur();
-    term.focus();
+    letGo();
   });
 
   // an iPhone repeats a held ⌫ only in a field that has text and wraps
   const field = term.textarea!;
   if (keyboardNeedsText(navigator)) {
     field.style.whiteSpace = "pre-wrap";
-    let composing = false;
-    on("compositionstart", () => { composing = true; }, true);
-    on("compositionend", () => { composing = false; }, true);
     const keep = (event: Event): void => {
       if (composing || ((event instanceof KeyboardEvent || event instanceof InputEvent) && event.isComposing)) return;
       if (event.type !== "input") restoreDeleteRepeatCaret(field);
@@ -202,20 +210,18 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
 
   const type = (bytes: string): void => {
     // a syllable still being composed comes before it
-    term.commitComposition();
+    commit();
     raw = true;
     try { term.input(bytes); } finally { raw = false; }
   };
   const paste = (pasted: string): void => {
-    term.commitComposition();
+    commit();
     pasting = true;
     try { term.paste(pasted); } finally { pasting = false; }
   };
   const press = (key: string, held: StickyModifiers): void => type(keyBytes(key, held, modes()));
   return {
-    type, paste, press,
-    /** What is being composed goes out as it is. */
-    commit: (): void => term.commitComposition(),
+    type, paste, press, commit,
     /** A whole line, and the Enter that ends it. */
     send: (line: string): void => {
       const from = cursorRow(term);

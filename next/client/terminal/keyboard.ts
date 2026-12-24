@@ -28,6 +28,8 @@ const measure = (): void => {
   if (!view || view.scale > 1.01) return;
   const up = window.innerHeight - view.height > LEAST_PX;
   keyboard.measure(up);
+  // the engine reads it there
+  document.documentElement.toggleAttribute("data-keyboard", up);
   if (wasUp && !up) ask(false);
   wasUp = up;
 };
@@ -56,8 +58,15 @@ export function hushKeyboard(): (() => void) | null {
 
 /** So long after a finger was lifted its click has come, if one does. */
 const CLICKED_MS = 300;
-/** A tap on a key leaves the keyboard down. */
-export function keepKeyboard(): void {
-  const back = hushKeyboard(), over = new AbortController();
-  if (back) for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, () => { over.abort(); setTimeout(back, CLICKED_MS); }, { capture: true, signal: over.signal });
+let back: (() => void) | null = null, clicked: ReturnType<typeof setTimeout> | undefined;
+const pressing = new Set<number>();
+/** A tap on a key leaves the keyboard down, also of several fingers one after another. */
+export function keepKeyboard(pointer: number): void {
+  clearTimeout(clicked);
+  back ??= hushKeyboard();
+  if (back) pressing.add(pointer);
 }
+for (const type of ["pointerup", "pointercancel"] as const) window.addEventListener(type, ({ pointerId }) => {
+  if (!pressing.delete(pointerId) || pressing.size > 0) return;
+  clicked = setTimeout(() => { back?.(); back = null; }, CLICKED_MS);
+}, true);

@@ -123,16 +123,21 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   term.open(host);
   // an Android keyboard shows its strip of words unless the field says this
   term.textarea?.setAttribute("autocomplete", "off");
+  /** the person moved the view: it stays until they type or ask for the end */
+  let moved = false;
   // a prompt that was printed and not read yet counts for the key that is typed now
   const isSecret = (): boolean => { reads.now(); return secret !== null; };
-  const typing = attachTyping(term, host, isSecret, { ...options, typed: (bytes) => { inputs++; options.typed(bytes); } });
+  const typing = attachTyping(term, host, isSecret, { ...options, typed: (bytes) => {
+    inputs++;
+    // a report of the mouse is no typing
+    if (!(bytes[0] === 27 && bytes[1] === 91 && (bytes[2] === 60 || bytes[2] === 77))) moved = false;
+    options.typed(bytes);
+  } });
   off.push(typing.detach);
   const grid = term.element!.querySelector<HTMLElement>(".xterm-screen")!;
 
   // ── The part of a grid larger than its box that shows ──
   let folds = false;
-  /** the person moved the view: it stays until they type or ask for the end */
-  let moved = false;
   const larger = (): boolean => grid.offsetHeight > host.clientHeight + 1 || grid.offsetWidth > host.clientWidth + 1;
   const boundInput = (): void => {
     const box = host.getBoundingClientRect(), at = grid.getBoundingClientRect();
@@ -176,8 +181,11 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     },
     onPan: () => { moved = true; },
   });
-  // lines that fitted are broken once the box is narrower than they are
-  const boxes = new ResizeObserver(() => { fold.sync(); follow(); });
+  const boxes = new ResizeObserver((changes) => {
+    // lines that fitted are broken once the box is narrower than they are
+    if (changes.some(({ target }) => target === host)) fold.sync();
+    follow();
+  });
   boxes.observe(host);
   boxes.observe(grid);
   on(host, "scroll", boundInput, { passive: true });
@@ -273,7 +281,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     follow();
   });
   term.onRender(options.drawn);
-  term.onResize(() => { fold.sync(); follow(); });
+  term.onResize(follow);
 
   const oneRow = (): boolean => oneRowWheel(options.agent(), term.options.scrollback > 0, term.isAlternate, term.mouseTrackingMode);
   const swipes = (): "browser" | "wheel" | "here" | "nothing" =>
@@ -363,7 +371,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
         scroller.scrollTop += pixels;
         return scroller.scrollTop !== scrollTop;
       }
-      term.scrollPixels(pixels);
+      term.scrollPixels(pixels, true);
       return pixels < 0 ? text.viewportY > 0 : text.viewportY < text.baseY;
     },
     /** Moves the part of a larger grid that shows; false when it was at its end. */
@@ -390,6 +398,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
       const width = text.getLine(range.end.row)?.getCell(range.end.col)?.getWidth() === 2 ? 2 : 1;
       term.select(range.start.col, range.start.row, touchSelectionLength(range, term.cols, width));
     },
+    /** The row in which what is marked ends, which goes up with all others as the oldest lines go; null with nothing marked. */
+    get markEnds() { return text.getSelectionPosition()?.end.y ?? null; },
     /** the marked text as it is copied, "" with none */
     marked: (): string => text.hasSelection() ? marked() : "",
     /** what shows and up to 600 lines above it as plain text, for a phone to mark by itself */

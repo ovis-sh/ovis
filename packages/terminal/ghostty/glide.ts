@@ -32,9 +32,9 @@ export class Glide {
   constructor(private readonly host: GlideHost) {}
 
   /** scrolls `pixels` toward the bottom, on a view whose rows are `cellH` pixels tall */
-  scroll(pixels: number, cellH: number): void {
+  scroll(pixels: number, cellH: number, atOnce = false): void {
     this.left += pixels;
-    if (this.cancel === null && Math.abs(this.left) <= GLIDE_PAST_ROWS * cellH) {
+    if (this.cancel === null && (atOnce || Math.abs(this.left) <= GLIDE_PAST_ROWS * cellH)) {
       this.host.step(this.left);
       this.left = 0;
     } else this.glide();

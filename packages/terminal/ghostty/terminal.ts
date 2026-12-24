@@ -967,13 +967,17 @@ export class GhosttyTerminal {
     this.moveView(Math.max(0, Math.min(max, this.fromBottom - amount)));
   }
 
-  /** Scrolls the history by pixels, toward the bottom when positive: the rows move with it between whole rows (glide.ts). */
-  scrollPixels(pixels: number): void {
+  /**
+   * Scrolls the history by pixels, toward the bottom when positive: the rows move with it between whole rows (glide.ts).
+   * `atOnce`: under a finger, which nothing glides after.
+   */
+  scrollPixels(pixels: number, atOnce = false): void {
     if (!this.vt || this.vt.alternate() || !(pixels !== 0) || !Number.isFinite(pixels)) return;
     const cellH = this.dims?.cell.height ?? 0;
     if (!(cellH > 0)) return;
     this.redraw.end();
-    this.glide.scroll(pixels, cellH);
+    if (atOnce) this.glide.stop();
+    this.glide.scroll(pixels, cellH, atOnce);
   }
 
   /**
