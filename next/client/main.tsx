@@ -20,6 +20,7 @@ import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useChat, usePaneMenu } from "./screens/pane.tsx";
+import { useOrder } from "./screens/tabs.tsx";
 import { recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
@@ -229,7 +230,7 @@ start().catch((error: unknown) => { console.error(error); root.render(<Broke as=
 setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
-  for (const part of [useNote, useListMenu, usePaneMenu, useBroken]) part.want();
+  for (const part of [useNote, useListMenu, usePaneMenu, useOrder, useBroken]) part.want();
 }, navigator.serviceWorker?.controller ? 0 : 3_000);
 // it keeps this page for a time without a connection
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(({ active }) => active?.postMessage({ keep: `${HOME}/` })).catch((error: unknown) => { console.warn(error); });

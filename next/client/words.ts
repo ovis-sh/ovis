@@ -59,7 +59,7 @@ const en = {
   },
   quickReplies: ["continue", "commit and push", "retry"],
   // tabs and splits
-  tab: (n: number) => `Tab ${n}`, newTab: "New tab", renameTab: "Rename tab", closeTab: "Close tab", closePane: "Close pane", renamePane: "Rename pane", splitRight: "Split right", splitDown: "Split down", zoomPane: "Zoom pane", unzoomPane: "Unzoom pane", resizeSplit: "Resize split",
+  tab: (n: number) => `Tab ${n}`, newTab: "New tab", moreTabs: (n: number) => `${n} more tabs`, renameTab: "Rename tab", closeTab: "Close tab", closePane: "Close pane", renamePane: "Rename pane", splitRight: "Split right", splitDown: "Split down", zoomPane: "Zoom pane", unzoomPane: "Unzoom pane", resizeSplit: "Resize split",
   tabActions: (name: string) => `Actions for ${name}`, paneActions: (name: string) => `Pane actions for ${name}`, notDone: "Not done.", maybeDone: "No answer from the PC. It may have been done all the same.",
   closesAgent: "Its agent, and every command still running in it, ends with it.", closesWorkspace: (name: string) => `It is the last tab of ${name}: the workspace closes with it, and everything in it ends.`,
 };
@@ -113,7 +113,7 @@ const ko: Words = {
     outside: "이 터미널의 폴더 아래에 있는 파일만 고칠 수 있어요.", no_repository: "Git 저장소가 아닌 폴더예요.", not_trusted: "다른 사용자의 폴더라서 Git이 믿지 않아요.", no_base: "견주어 볼 메인 브랜치가 없어요.", too_slow: "Git이 제때 대답하지 않았어요.", read_only: "이 기기는 보기만 할 수 있어요.",
   },
   quickReplies: ["계속", "커밋하고 푸시", "다시"],
-  tab: (n) => `탭 ${n}`, newTab: "새 탭", renameTab: "탭 이름 바꾸기", closeTab: "탭 닫기", closePane: "패널 닫기", renamePane: "패널 이름 바꾸기", splitRight: "오른쪽으로 분할", splitDown: "아래로 분할", zoomPane: "패널 확대", unzoomPane: "패널 확대 해제", resizeSplit: "분할 경계 크기 조절",
+  tab: (n) => `탭 ${n}`, newTab: "새 탭", moreTabs: (n) => `탭 ${n}개 더 보기`, renameTab: "탭 이름 바꾸기", closeTab: "탭 닫기", closePane: "패널 닫기", renamePane: "패널 이름 바꾸기", splitRight: "오른쪽으로 분할", splitDown: "아래로 분할", zoomPane: "패널 확대", unzoomPane: "패널 확대 해제", resizeSplit: "분할 경계 크기 조절",
   tabActions: (name) => `${name} 메뉴`, paneActions: (name) => `${name} 패널 메뉴`, notDone: "하지 못했어요.", maybeDone: "PC가 답하지 않았어요. 그래도 됐을 수 있어요.",
   closesAgent: "그 안의 에이전트와 실행 중인 명령도 함께 끝나요.", closesWorkspace: (name) => `${name}의 마지막 탭이에요. 워크스페이스도 함께 닫히고 그 안의 것이 모두 끝나요.`,
 };

@@ -1,5 +1,5 @@
-import { Columns2, Ellipsis, Pencil, Plus, Rows2, SquareTerminal, Terminal, X } from "lucide-react";
-import { type ComponentProps, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ChevronDown, Columns2, Ellipsis, Pencil, Plus, Rows2, SquareTerminal, Terminal, X } from "lucide-react";
+import { type ComponentProps, type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Change, Pane, Tab, Workspace } from "../../protocol/v1.ts";
 import { go } from "../go.ts";
@@ -122,48 +122,93 @@ export const nameOfTab = (pc: PcView, tab: Tab, place: number, agent = panesIn(t
 
 const PRESSING = ["blocked", "working", "done"] as const;
 
+/** What puts the tabs in another order, with a mouse and by the keys; main.tsx fetches it after the first picture. */
+export const useOrder = later(() => import("./order.ts"));
+
+/** Which of `tabs` are out of sight in `row`, or stand there only in part. */
+function useOutOfSight(row: RefObject<HTMLElement | null>, tabs: string): readonly string[] {
+  const [out, setOut] = useState<readonly string[]>([]);
+  useEffect(() => {
+    const missing = new Set<string>();
+    const sight = new IntersectionObserver((seen) => {
+      for (const { target, intersectionRatio } of seen) missing[intersectionRatio < .95 ? "add" : "delete"]((target as HTMLElement).dataset["tab"]!);
+      setOut([...missing]);
+    }, { root: row.current, threshold: .95 });
+    for (const tab of row.current!.children) sight.observe(tab);
+    return () => sight.disconnect();
+  }, [tabs]);
+  return out;
+}
+
 /** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
 export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout }) {
-  const seen = useSyncExternalStore(read.subscribe, read.panes), narrow = useNarrow();
-  const tabs = useRef<HTMLElement>(null), were = viewed();
-  useEffect(() => { tabs.current?.querySelector("[data-on]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [pane.id]);
+  const seen = useSyncExternalStore(read.subscribe, read.panes), narrow = useNarrow(), row = useRef<HTMLDivElement>(null), were = viewed(), order = useOrder(false);
+  const tabs = tabsOf(pc, workspace).flatMap((tab, place) => {
+    const ids = panesIn(tab.shape), on = ids.includes(pane.id), panes = ids.flatMap((id) => paneOf(pc, id) ?? []), front = on ? pane : paneOf(pc, lastOf(pc.address, ids, were)!);
+    if (!front) return [];
+    const states = panes.filter(({ agent }) => agent).map((one) => isRead(seen, `${pc.address}|${one.id}`, one) ? "idle" : one.status);
+    const agent = front.agent ? front : panes.find((one) => one.agent), background = panes.every((one) => one.status !== "working" || one.background);
+    return [{ tab, ids, on, panes, front, agent, label: nameOfTab(pc, tab, place, agent), sign: away ? null : <StatusSign status={PRESSING.find((state) => states.includes(state)) ?? "idle"} failed={panes.some((one) => one.failed)} background={background} /> }];
+  });
+  const out = useOutOfSight(row, tabs.map(({ tab }) => `${pc.address} ${tab.id}`).join()), rest = narrow ? [] : tabs.filter(({ tab }) => out.includes(tab.id));
+  /** Somebody looks along the row; until then the open tab stays in sight, also when the row gets less room. */
+  const looks = useRef(false);
+  const bring = (): void => { looks.current = false; row.current!.querySelector("[data-on]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); };
+  useEffect(() => { bring(); }, [pane.id]);
+  useEffect(() => {
+    const on = row.current!, sizes = new ResizeObserver(() => { if (!looks.current) bring(); }), stop = new AbortController(), { signal } = stop;
+    sizes.observe(on);
+    on.addEventListener("touchmove", () => { looks.current = true; }, { signal, passive: true });
+    // a mouse has a wheel that goes up and down. What goes sideways too comes from a trackpad, and the browser follows that by itself
+    on.addEventListener("wheel", (event) => {
+      if (event.ctrlKey || on.scrollWidth <= on.clientWidth) return;
+      looks.current = true;
+      if (event.deltaX !== 0) return;
+      event.preventDefault();
+      on.scrollLeft += event.deltaY * [1, 20, on.clientWidth][event.deltaMode]!;
+    }, { signal, passive: false });
+    return () => { stop.abort(); sizes.disconnect(); };
+  }, []);
+  const put = useRef<(tab: string, before: string | null) => void>(undefined);
+  put.current = (tab, before) => void layout.change({ do: "place_tab", tab, before });
+  useEffect(() => order?.orders(row.current!, layout.may && ((tab, before) => put.current!(tab, before))), [order, layout.may]);
   return (
-    <nav ref={tabs} className="flex flex-none gap-1 overflow-x-auto bg-chrome [scrollbar-width:none] max-wide:border-b max-wide:border-line max-wide:px-safe-3" aria-label={workspace.name}>
-      {tabsOf(pc, workspace).map((tab, place) => {
-        const ids = panesIn(tab.shape), on = ids.includes(pane.id), panes = ids.flatMap((id) => paneOf(pc, id) ?? []), front = on ? pane : paneOf(pc, lastOf(pc.address, ids, were)!);
-        if (!front) return null;
-        const states = panes.filter(({ agent }) => agent).map((one) => isRead(seen, `${pc.address}|${one.id}`, one) ? "idle" : one.status);
-        const status = PRESSING.find((state) => states.includes(state)) ?? "idle", background = panes.every((one) => one.status !== "working" || one.background);
-        const key = `tab:${tab.id}`, agent = front.agent ? front : panes.find((one) => one.agent), label = nameOfTab(pc, tab, place, agent);
-        const choices: Choice[] = [
-          ...narrow && panes.length > 1 ? panes.map((one, at): Choice => ({ icon: SquareTerminal, label: one.title, hint: `${at + 1}/${panes.length}`, href: linkTo(pc, one.id), replace: true })) : [],
-          ...layout.may ? [
-            { icon: Pencil, label: t.renameTab, act: () => layout.name(key) },
-            ...narrow || tab.fixed ? [] : splits(front.id, layout),
-            ...narrow && panes.length > 1 ? [{ icon: X, label: t.closePane, act: () => layout.close(tab, front.id) }] : [],
-            { icon: X, label: t.closeTab, act: () => layout.close(tab) },
-          ] : [],
-        ];
-        return (
-          <div key={`${pc.address} ${tab.id}`} ref={joins} data-on={on || undefined}
-            data-menu={layout.may ? key : undefined}
-            className="group flex h-11 max-w-56 flex-none items-center text-sm text-dim data-on:bg-tab data-on:font-semibold data-on:text-strong wide:h-7.25 wide:min-w-30 wide:rounded-sm wide:border wide:border-transparent wide:tracking-tight wide:hover:bg-row-hover wide:data-on:border-hair-strong wide:data-on:shadow-edge">
-            {layout.naming === key ? <span className="flex w-40 px-1.5"><Naming label={t.renameTab} name={label} onName={(name) => { layout.name(null); if (name) void layout.change({ do: "name_tab", tab: tab.id, name }); }} /></span> : <>
-              <a href={linkTo(pc, front.id)} data-replace aria-current={on ? "page" : undefined} onMouseDown={(event) => { if (event.button !== 1) event.preventDefault(); }} onDoubleClick={layout.may ? () => layout.name(key) : undefined}
-                // the second press of a double one could close the next tab. Linux pastes with this button into what has the focus, which is this link by then
-                onAuxClick={layout.may ? (event) => { if (event.button !== 1) return; event.preventDefault(); if (event.detail < 2) layout.close(tab); } : undefined} className="flex h-full min-w-0 flex-1 items-center gap-1 pl-2 wide:gap-1.5">
-                {agent ? <Mark agent={agent.agent} size={14} /> : !narrow && <Terminal size={14} className="flex-none" aria-hidden />}<span className="truncate">{label}</span>
-                {panes.length > 1 && <small className="flex-none text-xs font-normal text-dim tabular-nums">{ids.indexOf(front.id) + 1}/{ids.length}</small>}
-                <span className="grid flex-none place-items-center empty:hidden wide:ml-auto">{!away && <StatusSign status={status} failed={panes.some((one) => one.failed)} background={background} />}</span>
-              </a>
-              {choices.length > 0 && (!narrow || on) && <span className="flex-none wide:-mr-1 wide:w-0 wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto"><More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} /></span>}
-              {layout.may && !narrow && on && <button type="button" className={SMALL} aria-label={t.closeTab} title={t.closeTab} onClick={() => layout.close(tab)}><X size={14} /></button>}
-              {!(on && layout.may) && <span className="w-2 flex-none" />}
-            </>}
-          </div>
-        );
-      })}
-      {layout.may && <button type="button" className={`${TOOL} wide:size-7.25`} aria-label={t.newTab} title={t.newTab} onClick={() => void layout.change({ do: "new_tab", workspace: workspace.id })}><Plus size={16} /></button>}
+    <nav className="flex bg-chrome max-wide:flex-none max-wide:border-b max-wide:border-line wide:items-center" aria-label={workspace.name}>
+      <div ref={row} className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none] max-wide:px-safe-3">
+        {tabs.map(({ tab, ids, on, panes, front, agent, label, sign }) => {
+          const key = `tab:${tab.id}`, named = layout.naming === key;
+          const choices: Choice[] = [
+            ...narrow && panes.length > 1 ? panes.map((one, at): Choice => ({ icon: SquareTerminal, label: one.title, hint: `${at + 1}/${panes.length}`, href: linkTo(pc, one.id), replace: true })) : [],
+            ...layout.may ? [
+              { icon: Pencil, label: t.renameTab, act: () => layout.name(key) },
+              ...narrow || tab.fixed ? [] : splits(front.id, layout),
+              ...narrow && panes.length > 1 ? [{ icon: X, label: t.closePane, act: () => layout.close(tab, front.id) }] : [],
+              { icon: X, label: t.closeTab, act: () => layout.close(tab) },
+            ] : [],
+          ];
+          return (
+            <div key={`${pc.address} ${tab.id}`} ref={joins} data-on={on || undefined} data-tab={tab.id} data-fixed={tab.fixed}
+              data-menu={layout.may ? key : undefined}
+              className={`group relative flex h-11 max-w-56 flex-none items-center text-sm text-dim data-drawn:opacity-55 data-on:bg-tab data-on:font-semibold data-on:text-strong data-line:before:absolute data-line:before:inset-y-1 data-line:before:w-0.5 data-line:before:bg-accent data-[line=after]:before:right-0 data-[line=before]:before:left-0 wide:h-7.25 wide:min-w-30 wide:rounded-sm wide:border wide:border-transparent wide:tracking-tight wide:hover:bg-row-hover wide:data-on:border-hair-strong wide:data-on:shadow-edge ${named ? "" : "wide:shrink"}`}>
+              {named ? <span className="flex w-40 px-1.5"><Naming label={t.renameTab} name={label} onName={(name) => { layout.name(null); if (name) void layout.change({ do: "name_tab", tab: tab.id, name }); }} /></span> : <>
+                <a href={linkTo(pc, front.id)} data-replace title={narrow ? undefined : label} aria-current={on ? "page" : undefined} onMouseDown={(event) => { if (event.button !== 1) event.preventDefault(); }} onDoubleClick={layout.may ? () => layout.name(key) : undefined}
+                  // the second press of a double one could close the next tab. Linux pastes with this button into what has the focus, which is this link by then
+                  onAuxClick={layout.may ? (event) => { if (event.button !== 1) return; event.preventDefault(); if (event.detail < 2) layout.close(tab); } : undefined} className="flex h-full min-w-0 flex-1 items-center gap-1 pl-2 wide:gap-1.5">
+                  {agent ? <Mark agent={agent.agent} size={14} /> : !narrow && <Terminal size={14} className="flex-none" aria-hidden />}<span className="truncate">{label}</span>
+                  {panes.length > 1 && <small className="flex-none text-xs font-normal text-dim tabular-nums">{ids.indexOf(front.id) + 1}/{ids.length}</small>}
+                  <span className="grid flex-none place-items-center empty:hidden wide:ml-auto">{sign}</span>
+                </a>
+                {choices.length > 0 && (!narrow || on) && <span className="flex-none wide:-mr-1 wide:w-0 wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto"><More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} /></span>}
+                {layout.may && !narrow && on && <button type="button" className={SMALL} aria-label={t.closeTab} title={t.closeTab} onClick={() => layout.close(tab)}><X size={14} /></button>}
+                {!(on && layout.may) && <span className="w-2 flex-none" />}
+              </>}
+            </div>
+          );
+        })}
+      </div>
+      {layout.may && <button type="button" className={`${TOOL} wide:ml-1 wide:size-7.25`} aria-label={t.newTab} title={t.newTab} onClick={() => void layout.change({ do: "new_tab", workspace: workspace.id })}><Plus size={16} /></button>}
+      {rest.length > 0 && <More label={t.moreTabs(rest.length)} look="flex h-7.25 flex-none items-center gap-0.5 rounded-sm px-1.5 text-xs text-dim tabular-nums hover:bg-hover hover:text-strong aria-expanded:bg-hover touch:h-11" trigger={<><ChevronDown size={14} />{rest.length}</>}
+        choices={rest.map(({ front, agent, label, sign, on }): Choice => ({ icon: agent ? () => <Mark agent={agent.agent} size={16} /> : Terminal, label, sign, ...on ? { on, act: bring } : { href: linkTo(pc, front.id), replace: true } }))} />}
     </nav>
   );
 }

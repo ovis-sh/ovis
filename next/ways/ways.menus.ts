@@ -263,6 +263,103 @@ export const MENU_WAYS: Ways = {
     equal(page.context().pages().length, 1);
   } },
 
+  "more tabs than there is room for: each is in reach of a mouse, and + stays": { ...PC, async walk({ page, pc, open }) {
+    const more = Array.from({ length: 9 }, (_, n) => `more${n}`), ids = ["pay", "export", "retry", ...more];
+    pc.put(...more.flatMap((id, n) => [{ kind: "pane" as const, id, agent: null, status: "unknown" as const, title: `Logs ${n}`, folder: "/home/me/shop" }, { kind: "tab" as const, id: `${id}-tab`, name: `Logs ${n}`, shape: { pane: id }, alone: null }]),
+      { ...SHOP, panes: ids, tabs: ids.map((id) => `${id}-tab`) });
+    await open("/next/pane/pay/terminal");
+    const strip = page.getByRole("navigation", { name: "checkout-api" }), rest = strip.getByRole("button", { name: /more tabs$/ });
+    /** The tabs that stand in the row with the whole of their width. */
+    const whole = (): Promise<string[]> => strip.evaluate((strip) => {
+      const box = strip.firstElementChild!.getBoundingClientRect();
+      return [...strip.querySelectorAll<HTMLElement>("[data-tab]")].filter((tab) => { const { left, right } = tab.getBoundingClientRect(); return left >= box.left - 1 && right <= box.right + 1; }).map((tab) => tab.dataset["tab"]!);
+    });
+    const counted = (): Promise<boolean> => whole().then(async (tabs) => tabs.length > 0 && await rest.innerText() === String(ids.length - tabs.length));
+    const inWindow = async (on: Locator): Promise<boolean> => { const { x, width } = (await on.boundingBox())!; return x > 0 && x + width < 1200; };
+    await see(rest);
+    await until(counted);
+    ok(await inWindow(strip.getByRole("button", { name: "New tab" })));
+    ok(!(await whole()).includes("more8-tab"));
+    await row(page, "tab", "pay-tab").hover();
+    await page.mouse.wheel(0, 3000);
+    await until(async () => (await whole()).includes("more8-tab") && await counted());
+    ok(await inWindow(strip.getByRole("button", { name: "New tab" })));
+    // the first ones are in the menu now, and one that is chosen there comes into sight
+    await rest.click();
+    ok(!await entry(page, "Logs 8").isVisible());
+    await entry(page, "결제 중복 막기").click();
+    await until(async () => (await whole()).includes("pay-tab"));
+    await rest.click();
+    await entry(page, "Logs 7").click();
+    await page.waitForURL("**/pane/more7/terminal");
+    await until(async () => (await whole()).includes("more7-tab"));
+    // a window with room for all has no such button
+    pc.put(SHOP);
+    await gone(rest);
+  } },
+
+  "a tab is drawn to another place with a mouse, or goes there by the keys": { ...PC, async walk({ page, pc, open }) {
+    pc.onChange = (change) => {
+      if (change.do !== "place_tab") return null;
+      const { tabs } = pc.entities.get("workspace:checkout") as Workspace, others = tabs!.filter((tab) => tab !== change.tab);
+      others.splice(change.before === null ? others.length : others.indexOf(change.before), 0, change.tab);
+      pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, tabs: others });
+      return null;
+    };
+    await open("/next/pane/pay/terminal");
+    const tab = (id: string): Locator => page.locator(`[data-tab="${id}-tab"]`), order = (): Promise<string[]> => page.locator("[data-tab]").evaluateAll((tabs) => tabs.map((tab) => (tab as HTMLElement).dataset["tab"]!));
+    await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/order-') && responseEnd > 0)"));
+    await Bun.sleep(200);
+    const draw = async (from: string, onto: string, part: number): Promise<void> => {
+      const box = (await tab(onto).boundingBox())!;
+      await page.mouse.move(...await middle(tab(from)));
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * part, box.y + 10, { steps: 5 });
+    };
+    await draw("export", "pay", .2);
+    await see(page.locator("[data-tab='pay-tab'][data-line=before]"));
+    // Escape leaves it where it was, and so does letting go of it somewhere else
+    await page.keyboard.press("Escape");
+    await until(async () => await page.locator("[data-line]").count() === 0);
+    await page.mouse.up();
+    await draw("export", "pay", .2);
+    await page.mouse.move(600, 500);
+    await page.mouse.up();
+    deepEqual(pc.layouts, []);
+    await draw("export", "pay", .2);
+    await page.mouse.up();
+    await until(async () => (await order()).join() === "export-tab,pay-tab,retry-tab");
+    await draw("export", "retry", .8);
+    await see(page.locator("[data-tab='retry-tab'][data-line=after]"));
+    await page.mouse.up();
+    await until(async () => (await order()).join() === "pay-tab,retry-tab,export-tab");
+    // one that is drawn is not opened, and one that is pressed is
+    ok(page.url().endsWith("/pane/pay/terminal"));
+    await tab("export").getByRole("link").click();
+    await page.waitForURL("**/pane/export/terminal");
+    await tab("export").getByRole("link").focus();
+    await page.keyboard.press("Alt+Shift+ArrowLeft");
+    await until(async () => (await order()).join() === "pay-tab,export-tab,retry-tab");
+    await page.keyboard.press("Alt+Shift+ArrowLeft");
+    await until(async () => (await order()).join() === "export-tab,pay-tab,retry-tab");
+    await page.keyboard.press("Alt+Shift+ArrowLeft");
+    await page.keyboard.press("End");
+    ok(await tab("retry").getByRole("link").evaluate((link) => link === document.activeElement));
+    await page.keyboard.press("ArrowLeft");
+    ok(await tab("pay").getByRole("link").evaluate((link) => link === document.activeElement));
+    deepEqual(pc.layouts, [{ do: "place_tab", tab: "export-tab", before: "pay-tab" }, { do: "place_tab", tab: "export-tab", before: null }, { do: "place_tab", tab: "export-tab", before: "retry-tab" }, { do: "place_tab", tab: "export-tab", before: "pay-tab" }]);
+    // a device that may only watch moves nothing
+    pc.layouts.length = 0;
+    pc.watch = true;
+    await page.reload();
+    await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/order-') && responseEnd > 0)"));
+    await Bun.sleep(200);
+    await draw("export", "retry", .8);
+    await page.mouse.up();
+    equal(await page.locator("[data-line]").count(), 0);
+    deepEqual(pc.layouts, []);
+  } },
+
   "a tab goes to another workspace, with who looks at it and what they wrote, and a pane comes in beside another one": { ...PC, async walk({ page, pc, first, open }) {
     pc.gone("question:q1");
     pc.onChange = (change) => {
