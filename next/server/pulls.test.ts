@@ -23,6 +23,7 @@ function scripted(name: string, branches: object, spoken: object): { gh: string;
   chmodSync(gh, 0o755);
   return { gh, asked: () => readFileSync(log, "utf8").trim().split("\n") };
 }
+/** What `is` asks for is asked for each time: `gh` has written down a question before the look that asked it is over, and until then no other begins. */
 const until = async (is: () => boolean): Promise<void> => { while (!is()) await Bun.sleep(20); };
 const told = (pulls: Pulls, all: readonly Workspace[], marks = new Map<string, string>()): unknown[] => pulls.place(all, marks).map((one) => one.pulls?.map(({ number, state }) => `${number} ${state}`).join(", "));
 
@@ -35,8 +36,7 @@ it.skipIf(process.platform === "win32")("asks once for all branches of a reposit
   expect(asked()).toHaveLength(1);
   expect(asked()[0]).toContain('b1:pullRequests(headRefName:"od\\"d",last:5)');
   now.mockImplementation(() => real() + 61_000);
-  told(pulls, all);
-  await until(() => asked().length > 1);
+  await until(() => { told(pulls, all); return asked().length > 1; });
   told(pulls, all);
   expect(asked()).toHaveLength(2);
 });
@@ -63,25 +63,21 @@ it.skipIf(process.platform === "win32")("tells those that were spoken of in a wo
   expect(numbers(asked()[0]!)).toEqual(["a 7", "a 8", "no 1"]);
   runs(5, "gh pr create", "https://github.com/c/d/pull/5");
   now.mockImplementation(() => real() + 61_000);
-  told(pulls, all, marks);
-  await until(() => asked().length > 1);
+  await until(() => { told(pulls, all, marks); return asked().length > 1; });
   expect(numbers(asked()[1]!)).toEqual(["c 5", "a 7", "a 8", "no 1"]);
   // a person's own command, which has not answered yet when it is read
   const typed = (minute: number, content: string): void => appendFileSync(record, `${JSON.stringify({ type: "user", uuid: `t${minute}`, timestamp: at(minute), message: { role: "user", content } })}\n`);
   typed(6, "<bash-input>gh pr create --fill</bash-input>");
   now.mockImplementation(() => real() + 122_000);
-  told(pulls, all, marks);
-  await until(() => asked().length > 2);
+  await until(() => { told(pulls, all, marks); return asked().length > 2; });
   typed(7, "<bash-stdout>https://github.com/c/d/pull/6</bash-stdout><bash-stderr></bash-stderr>");
   now.mockImplementation(() => real() + 183_000);
-  told(pulls, all, marks);
-  await until(() => asked().length > 3);
+  await until(() => { told(pulls, all, marks); return asked().length > 3; });
   expect(numbers(asked()[3]!)[0]).toBe("c 6");
   // its record is not found for now, and then another agent is there
   for (const [at, agent, left] of [[244_000, { records }, 5], [305_000, {}, 0]] as const) {
     other = agent;
     now.mockImplementation(() => real() + at);
-    // the last look may still be going on
     await until(() => { const [now] = told(pulls, all, new Map([["p", `${at}`]])); return left ? asked().length === left : now === undefined; });
   }
 });
