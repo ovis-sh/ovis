@@ -3,7 +3,6 @@ import { Marked, type Token, type Tokens } from "marked";
 import cjkFriendly from "marked-cjk-friendly";
 import { createContext, Fragment, memo, type ReactNode, useContext } from "react";
 import { addressIn } from "../address.ts";
-import { Kind } from "../kind.tsx";
 import { later } from "../later.ts";
 import { placed, withoutPart } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
@@ -39,14 +38,14 @@ export type AsHtml = (tokens: readonly Token[], show: (token: Token) => ReactNod
 const isHtml = ({ type }: Token): boolean => type === "html";
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const html = useContext(Html);
+  const html = useContext(Html), own = useContext(Own);
   // thousands of quotes in quotes are too deep for the stack; one such answer must not take the chat with it
   try {
     const tokens = reader.lexer(text), links = JSON.stringify(tokens.links);
     // what only says where a link leads is not shown, but for one that no link takes: some write their sources so
     const all = text.toLowerCase(), taken = (token: Token): boolean => token.type === "def" && all.split(`[${token["tag"]}]`).length > 2;
     const show = (token: Token): ReactNode => <Block token={token} links={links} />, shown = tokens.some(isHtml) ? html(tokens.filter((token) => !taken(token)), show, { linked, pictured }) : undefined;
-    return <Shared.Provider value={sharedEnds(filesIn(tokens))}>{shown === undefined ? tokens.map((token, i) => !taken(token) && <Fragment key={i}>{show(token)}</Fragment>) : shown}</Shared.Provider>;
+    return <Shared.Provider value={sharedEnds(filesIn(tokens, own))}>{shown === undefined ? tokens.map((token, i) => !taken(token) && <Fragment key={i}>{show(token)}</Fragment>) : shown}</Shared.Provider>;
   } catch { return <p className="whitespace-pre-wrap">{text}</p>; }
 });
 
@@ -55,11 +54,12 @@ const Block = memo(function Block({ token }: { token: Token; links: string }) {
   try { return block(token); } catch { return <p className="whitespace-pre-wrap">{token.raw}</p>; }
 }, (a, b) => a.token.type === b.token.type && a.token.raw === b.token.raw && a.links === b.links);
 
-const apart = (tokens: readonly Token[], show: (token: Token) => ReactNode): ReactNode => tokens.map((token, i) => <Fragment key={i}>{show(token)}</Fragment>);
-const each = (tokens: readonly Token[] | undefined, show: (token: Token) => ReactNode): ReactNode => tokens?.some(isHtml) ? <Tagged tokens={tokens} show={show} /> : tokens && apart(tokens, show);
-function Tagged({ tokens, show }: { tokens: readonly Token[]; show: (token: Token) => ReactNode }) { const shown = useContext(Html)(tokens, show, { linked, pictured }); return shown === undefined ? apart(tokens, show) : shown; }
+type Show = (token: Token, before?: Token) => ReactNode;
+const apart = (tokens: readonly Token[], show: Show): ReactNode => tokens.map((token, i) => <Fragment key={i}>{show(token, tokens[i - 1])}</Fragment>);
+const each = (tokens: readonly Token[] | undefined, show: Show): ReactNode => tokens?.some(isHtml) ? <Tagged tokens={tokens} show={show} /> : tokens && apart(tokens, show);
+function Tagged({ tokens, show }: { tokens: readonly Token[]; show: Show }) { const shown = useContext(Html)(tokens, show, { linked, pictured }); return shown === undefined ? apart(tokens, show) : shown; }
 const blocks = (tokens: readonly Token[]): ReactNode => each(tokens, block);
-const inline = (tokens: readonly Token[] | undefined, text = ""): ReactNode => tokens ? each(tokens, words) : pathsIn(plain(text)).map((part, i) => typeof part === "string" ? part : <OfThePc key={i} path={part.path} />);
+const inline = (tokens: readonly Token[] | undefined, text = "", before?: Token): ReactNode => tokens ? each(tokens, words) : pathsIn(plain(text), goesOn(before)).map((part, i) => typeof part === "string" ? part : <OfThePc key={i} path={part.path} />);
 
 function block(token: Token): ReactNode {
   switch (token.type) {
@@ -126,9 +126,9 @@ function table(all: Tokens.Table): ReactNode {
   );
 }
 
-function words(token: Token): ReactNode {
+function words(token: Token, before?: Token): ReactNode {
   switch (token.type) {
-    case "text": return inline(token.tokens, token["text"]);
+    case "text": return inline(token.tokens, token["text"], before);
     case "maths": return <Formula tex={token["text"]} block={false} written={token.raw} />;
     case "escape": return token["text"];
     case "strong": return <strong>{inline(token.tokens)}</strong>;
@@ -186,35 +186,43 @@ export const Live = createContext(true);
 const Within = createContext(false);
 /** What the files that this text names have in common at their ends (paths.ts). */
 const Shared = createContext("");
+/** Whether a person wrote it, who names a file with an `@` before it. */
+export const Own = createContext(false);
+/** Whether the text behind this may go on with its last word, as in `src/__tests__/a.ts`, whose middle is strong. */
+const goesOn = (before: Token | undefined): boolean => before !== undefined && !/^(?:br|checkbox)$/.test(before.type) && !isBreak(before);
+/** For the moment in which the browser takes it, a copy shows the whole of what is shortened. */
+document.addEventListener("copy", () => { const { classList } = document.documentElement; classList.add("copying"); setTimeout(() => classList.remove("copying")); }, true);
 /** A file or a folder of the PC; a press opens it. `children`: what a link to it says in words of its own; `within`: how it stands in the words of a link. */
 function OfThePc({ path, within = path, children }: { path: string; within?: ReactNode; children?: ReactNode }) {
-  // as a person names one to an agent: `@src/a.ts`
-  const whole = path.replace(/^@/, ""), file = useContext(BoxAddress)(whole), shared = useContext(Shared);
-  if (useContext(Within)) return within;
-  const said = children ? <><Kind of={whole} />{children}</> : <FileName path={path} shared={shared} />;
+  const own = useContext(Own), whole = askedOf(path, own) ?? path, file = useContext(BoxAddress)(whole), shared = useContext(Shared);
+  if (useContext(Within) || askedOf(path, own) === null) return within;
+  const said = <>{whole !== path && <span className="whole">@</span>}<FileName path={whole} shared={shared} words={children} /></>;
   return file === null ? <span className="file" title={whole}>{said}</span> : <a className="file" href={file} title={whole} aria-label={children ? undefined : whole}>{said}</a>;
 }
+/** The file that `@a.ts` means, which only a person says so: elsewhere `@mock.patch` is a word of a program, for which this is null, and `@types/` a folder of that name. */
+const askedOf = (path: string, own: boolean): string | null => own ? path.replace(/^@/, "") : /^@[^\\/]*$/.test(path) ? null : path;
 const isNamed = (code: string): boolean => isPath(code) || isFolder(code), isFar = (href: string): boolean => /^(?:https?:|mailto:)/i.test(href);
 /** The path that the words of a link are the name of, `[a.ts:3](/shop/src/a.ts)`; null where they say something of their own. */
 function nameIn(written: string | undefined, path: string | null): string | null {
-  if (!written || path === null) return null;
+  if (written === undefined || path === null) return null;
+  if (!written.trim()) return path;
   const said = placed(written.replace(/^(`+) ?([^]*?) ?\1$/, "$2").replace(/^\.\//, "")), of = placed(path);
   return of.path !== said.path && !of.path.endsWith(`/${said.path}`) ? null : of.line === null && said.line !== null ? `${path}:${said.line}` : path;
 }
 /** The files that a text names, but for those that its links name in words of their own. */
-function filesIn(tokens: Token[]): string[] {
+function filesIn(tokens: Token[], own: boolean): string[] {
   const files: string[] = [];
   void reader.walkTokens(tokens, (token: Token) => {
-    if (token.type === "codespan" && isNamed(token["text"])) files.push(token["text"]);
-    else if (token.type === "text" && !token.tokens) for (const part of pathsIn(token["text"])) { if (typeof part !== "string") files.push(part.path); }
-    else if (token.type === "link" && !isFar(token["href"])) { const name = nameIn(token["text"], pathIn(token["href"])); if (name) files.push(name); }
+    const named = token.type === "text" && !token.tokens ? pathsIn(token["text"]) : token.type === "codespan" && isNamed(token["text"]) ? [{ path: String(token["text"]) }] : [];
+    for (const part of named) { const path = typeof part === "string" ? null : askedOf(part.path, own); if (path) files.push(path); }
+    if (token.type === "link" && !isFar(token["href"])) { const name = nameIn(token["text"], pathIn(token["href"])); if (name) files.push(name); }
   });
   return files;
 }
 /** The file that a link leads to; null where it leads elsewhere. */
 function pathIn(path: string): string | null {
   // what else has a scheme leads to another program or another PC, and `#part` to a place in the same text; `a.ts:12` is a file
-  if (/^(?:(?!file:\/\/(?:localhost)?\/|[^:]+\.[a-z\d]+:\d+(?::\d+)?$)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return null;
+  if (/^(?:(?!file:\/\/(?:localhost)?\/|[^:]+\.[a-z\d]+:\d+(?:[:-]\d+)?$)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return null;
   let plain = withoutPart(path).replace(/^file:\/\/(?:localhost)?/i, "");
   try { plain = decodeURIComponent(plain); } catch { /* a percent sign of its own */ }
   // file:///C:/a.ts

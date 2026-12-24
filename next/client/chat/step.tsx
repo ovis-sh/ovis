@@ -2,11 +2,11 @@ import { Check, Circle, LoaderCircle, X } from "lucide-react";
 import { type ReactNode, useContext, useRef, useState } from "react";
 import type { Detail } from "../../protocol/v1.ts";
 import { withoutPart } from "../box/files.ts";
-import { Kind } from "../kind.tsx";
 import { t } from "./words.ts";
 import { type Asked, askedIn, chosenIn, NOTED } from "./asked.ts";
 import { CopyButton } from "./code.tsx";
 import { isDrawing } from "./drawing.tsx";
+import { FileName } from "./file-name.tsx";
 import { BoxAddress, Linked } from "./linked.tsx";
 import { more as words } from "./more-words.ts";
 import { upTo } from "./scroll.ts";
@@ -20,7 +20,7 @@ const APART = "border-t-2 border-panel";
 
 /** The file a step worked on, by its whole path, at the head of what it did there. */
 function File({ path, more = "" }: { path: string; more?: string }) {
-  const address = useContext(BoxAddress)(withoutPart(path)), said = <><Kind of={path} />{path}</>;
+  const address = useContext(BoxAddress)(withoutPart(path)), said = <FileName path={path} words={path} />;
   return <p className="px-3 py-2 break-all">{address === null ? <span className="file">{said}</span> : <a className="file hover:underline" href={address}>{said}</a>}<span className="text-dim">{more}</span></p>;
 }
 

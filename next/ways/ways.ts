@@ -1637,11 +1637,14 @@ export const WAYS: Ways = {
 
   "a file named in an answer is the sign of its kind and its bare name, and a copy has the whole path": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.another("pay", talk({ type: "text", text: "Look at `src/api/index.ts:12`, src/web/index.ts and docs/plan.md로, also `next/client/`.\n\n[plan.md](/work/docs/plan.md:3) and [what comes next](docs/plan.md), [`cart.ts`](https://example.com/cart.ts)" }));
+    pc.another("pay", talk({ type: "text", text: "Look at `src/api/index.ts:12`, src/web/index.ts and docs/plan.md로, also `next/client/`.\n\n[plan.md](/work/docs/plan.md:3) and [what comes next](docs/plan.md), [`cart.ts`](https://example.com/cart.ts)" },
+      // what only begins as a file keeps all its words, and so does the middle that Markdown takes for strong ones
+      { type: "text", text: "Run `vendor/bin/phpunit tests/a.php` on **src**/pay/a.ts, a `res.json` of TypeScript/Node.js" }));
     await open();
     const files = page.locator(".says .file");
     await until(async () => await files.count() === 6);
     deepEqual(await bare(files), ["api/index.ts:12", "web/index.ts", "plan.md", "client/", "plan.md:3", "what comes next"]);
+    equal(await page.locator(".says").last().innerText(), "Run vendor/bin/phpunit tests/a.php on src/pay/a.ts, a res.json of TypeScript/Node.js");
     deepEqual(await Promise.all((await files.all()).map((one) => one.getAttribute("title"))), ["src/api/index.ts:12", "src/web/index.ts", "docs/plan.md", "next/client/", "/work/docs/plan.md:3", "docs/plan.md"]);
     // nothing of the folder has any room, and each has its sign
     for (const whole of await page.locator(".says .file .whole").all()) equal(await whole.evaluate((folder) => folder.getBoundingClientRect().width), 0);
@@ -4897,7 +4900,7 @@ export async function tap(what: Locator): Promise<void> {
 }
 
 /** What is to be read of each file: its name, without its sign and the folder that is there for a copy. */
-const bare = (files: Locator): Promise<string[]> => files.evaluateAll((all) => all.map((file) => [...file.childNodes].filter((part) => !/^(?:whole|kind)$/.test((part as unknown as Element).className ?? "")).map(({ textContent }) => textContent).join("")));
+const bare = (files: Locator): Promise<string[]> => files.locator(".name").allTextContents();
 
 async function write(page: Page, text: string): Promise<void> {
   await box(page).fill(text);
