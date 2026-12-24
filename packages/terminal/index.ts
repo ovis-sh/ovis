@@ -255,9 +255,9 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     if (event.button !== 0 || !press) return;
     pressed = null;
     if (text.hasSelection()) {
-      // two presses on an empty place mark blanks alone: what was copied before stays
+      // blanks alone, as of two presses on an empty place, are nothing marked: what was copied before stays, and Ctrl+C is a key
       const words = marked();
-      if (words) options.marked(words);
+      if (words) options.marked(words); else term.clearSelection();
       return;
     }
     const cell = cellAt(event);

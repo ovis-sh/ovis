@@ -201,6 +201,8 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   };
   /** All it was typed goes through first, and its last size. It is there for a moment longer where herdr does not answer. */
   const letGo = async (): Promise<void> => {
+    // said before its first screen, the size it leaves behind is lost
+    await ready.promise;
     if (gone) return;
     if (!same(grid, own)) resize(own);
     hold.leave();

@@ -2,8 +2,9 @@ import { expect, it } from "bun:test";
 import { join } from "node:path";
 import type { Find } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
+import { sizeOf } from "./herdr-holds.ts";
 import { LIVE, type Live, until } from "./live.fixture.ts";
-import type { Terminal } from "./terminal.ts";
+import type { Grid, Terminal } from "./terminal.ts";
 
 /** Prints 90 lines and, in these modes, `ready`; then shows every byte it is typed. */
 const program = (modes: string): string[] =>
@@ -95,6 +96,22 @@ for (const { name, here, start } of LIVE) {
 }
 
 const [herdr] = LIVE;
+it.skipIf(!herdr.here)("herdr 1 has a pane's own size back, however soon who wanted another one leaves", async () => {
+  await using live = await herdr.start();
+  const left = new Map<number, Grid>();
+  // its first screen comes after about 250 ms
+  for (const ms of [20, 30, 40, 50, 70, 90]) {
+    const pane = await live.open(live.root, ["cat"]), { processes: [cat] } = await until(() => live.runtime.running(pane), ({ processes }) => processes[0]?.argv[0] === "cat");
+    left.set(cat!.pid, await sizeOf(cat!.pid));
+    const phone = await live.runtime.open(pane, { columns: 57, rows: 13 }, false);
+    await Bun.sleep(ms);
+    await phone.leave();
+  }
+  // a size that is still on its way would be there by then
+  await Bun.sleep(700);
+  for (const [pid, own] of left) expect(await sizeOf(pid)).toEqual(own);
+}, 30_000);
+
 /** `prints` runs in a pane, and what is found there is read from the screen herdr then shows. */
 async function finds(live: Live, prints: string, then: string) {
   const pane = await live.open(live.root, ["sh", "-c", `stty size > size; ${prints}`]);
