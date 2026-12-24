@@ -217,11 +217,20 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await open("/next/pane/export");
     await see(page.getByText("This device can only watch."));
     await Bun.sleep(500);
-    equal(pc.looked, 0);
+    equal(pc.forbidden, 0);
     // and it may again
     pc.watch = false;
     pc.cut();
     await see(box(page));
+    // what waited for a connection is not tried for ever where it may no more
+    pc.off = true;
+    pc.cut();
+    await write(page, "Ship it");
+    await see(page.getByText("No connection. Goes out as soon as there is one."));
+    Object.assign(pc, { off: false, watch: true });
+    await see(page.getByText("Not sent."));
+    equal(await page.getByRole("button", { name: "Try again" }).count(), 0);
+    equal(pc.forbidden, 1);
   } },
 
   "a dialog Ovis cannot read leads to the terminal": { async walk({ page, pc, open }) {

@@ -99,7 +99,7 @@ export function Card({ question, sent, answer, watch, terminal }: {
       </header>
       {!folded && <>
         {about && <pre className={`${panel} px-3 py-2 text-xs/normal break-words whitespace-pre-wrap`} tabIndex={0}><Drawing text={about} /></pre>}
-        {options.length === 0 && !write && !watch && <p className="px-2 pb-1 text-sm text-dim">{t.answerInTerminal} {terminal}</p>}
+        {options.length === 0 && !write && <p className="px-2 pb-1 text-sm text-dim">{watch ? t.unreadable : t.answerInTerminal} {terminal}</p>}
         {options.length > 0 && <div className={`${panel} divide-y divide-hair overflow-hidden`} role={many ? "group" : undefined}>
           {options.map(({ id, label, detail }, i) => {
             const on = (out?.options ?? (many ? chosen : [])).includes(id), kind = kinds[i];

@@ -22,6 +22,8 @@ export class ScriptedPc {
   readonly uploads: { name: string; size: number }[] = [];
   /** How often it was told that somebody looked at a pane. */
   looked = 0;
+  /** What was asked of it that a device which may only watch is refused. */
+  forbidden = 0;
   /** How often each request came. */
   readonly asked = new Map<string, number>();
   /** The device may only look. */
@@ -84,14 +86,13 @@ export class ScriptedPc {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
     if (path === "/v1/events") return this.#events();
-    if (path === "/v1/files") return this.#file(request, query);
     if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
     if (path === "/v1/load") return Response.json(this.load);
+    if (this.watch && !/^\/v1\/panes\/[^/]+\/chat/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+    if (path === "/v1/files") return this.#file(request, query);
     const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen|changes)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
-    if (this.watch && what === "seen") this.looked += 1;
-    if (this.watch && what !== "chat") return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 });
     if (this.delayMs) await Bun.sleep(this.delayMs);
     if (what === "chat") return entry ? Response.json({ text: this.details.get(decodeURIComponent(entry)) ?? "" }) : this.#chat(pane, query);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);

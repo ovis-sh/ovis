@@ -120,7 +120,8 @@ function ToolRow({ tool, working, detail }: { tool: Tool; working: boolean; deta
 }
 
 /** What can be done with something sent from here. */
-export interface Acts { forget(sent: Sent): void; again(sent: Sent): void; edit(sent: Sent): void }
+/** `again`: null where this device may only watch. */
+export interface Acts { forget(sent: Sent): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void }
 
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;
@@ -143,9 +144,9 @@ function MessageRow({ sent, act }: { sent: Sent; act: Acts }) {
     <div className="mine">
       <div className={`${BUBBLE} ${isOpen(sent) ? "opacity-65" : ""}`}><Said text={sent.what.text} /><Files names={sent.what.files.map(({ name }) => name)} /></div>
       <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}
-        {sent.state === "refused" && <><button type="button" className={DO} onClick={() => act.again(sent)}>{t.tryAgain}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
+        {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{t.tryAgain}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
         {sent.state === "waiting" && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
-        {sent.state === "unclear" && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
+        {(sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
       </p>
     </div>
   );
