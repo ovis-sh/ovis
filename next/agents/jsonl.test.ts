@@ -108,6 +108,15 @@ it("tells at the end of a turn which files it changed, however long the turn was
   expect(changed(await records.read(file, { files: true })).at(-1)).toEqual(["/shop/c.ts"]);
 });
 
+it("tells of a file how it was before the turn and how it is after it", async () => {
+  const added = { added: "/shop/a.ts" }, changed = "/shop/a.ts", deleted = { deleted: "/shop/a.ts" };
+  const after = async (...edits: unknown[]) => (await records.read(record(line(said("go")), ...edits.map((edit) => line({ type: "edited", edits: [edit] })), line({ type: "over" })), { files: true }))!.entries[1];
+  expect(await after(added, changed)).toMatchObject({ changed: ["/shop/a.ts"], added: ["/shop/a.ts"] });
+  expect(await after(changed, deleted)).toMatchObject({ changed: ["/shop/a.ts"], deleted: ["/shop/a.ts"] });
+  expect(await after(added, deleted)).toBeUndefined();
+  expect(await after(deleted, added)).toEqual({ type: "files", id: expect.any(String), at: null, changed: ["/shop/a.ts"] });
+});
+
 it("knows what its last turn started in the background and has not ended, and looks further back for its beginning", async () => {
   const starts = (name: string): string[] => [line(call(name)), line({ ...answer(name), background: name })], ended = (name: string): string => line({ type: "ended", background: name }), done = (): string => line(said("done", "text"));
   const goesOn = async (...lines: string[]): Promise<boolean> => (await records.read(record(...lines)))!.background === true;

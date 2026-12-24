@@ -13,7 +13,10 @@ export type Told =
   // `during`: it begins no turn, as one got it on its way or nothing is done for it. `call`: a call that is told as its words
   // `same`: the id of a note that several lines tell, each time the whole of it as known by then: it is one entry
   | Without<Exclude<Entry, Tool | { type: "files" }>, "id"> & { during?: true; call?: string; same?: string }
-  /** `edits`: the files it changes if it goes well; only whole paths among them count, as nobody knows the folder of the others. */
+  /**
+   * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
+   * is told. Only whole paths among them count, as nobody knows the folder of the others.
+   */
   | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined }
   /** `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of what was asked for. */
   | { type: "answer"; call: string; ok: boolean | null; text: string; background?: string | undefined; edits?: unknown[] | undefined }
@@ -122,21 +125,28 @@ export const givenOf = (input: Json): string => Object.entries(input).map(([key,
 
 /** The files a turn changes, taken together over what its lines tell one after the other. */
 class Edits {
-  #files = new Set<string>();
+  #files = new Map<string, "added" | "changed" | "deleted">();
   #calls = new Map<string, unknown[]>();
 
-  /** Where a turn ends, what it changed. */
-  take(item: Told): string[] {
+  /** Where a turn ends, what it changed; null before that, and where it changed nothing. */
+  take(item: Told): Pick<Extract<Entry, { type: "files" }>, "changed" | "added" | "deleted"> | null {
     if (item.type === "call" && item.edits) this.#calls.set(item.call, item.edits);
     const edits = item.type === "edited" ? item.edits : item.type === "answer" && item.ok !== false ? item.edits ?? this.#calls.get(item.call) ?? [] : [];
     // a program may give the same id to a later call
     if (item.type === "answer") this.#calls.delete(item.call);
-    for (const path of edits) if (typeof path === "string" && isAbsolute(path)) this.#files.add(path);
-    if (!isEnd(item)) return [];
-    const files = [...this.#files];
+    for (const edit of edits as (Json | string | undefined)[]) {
+      const { added, deleted }: Json = Object(edit), path: unknown = added ?? deleted ?? edit, what = added ? "added" : deleted ? "deleted" : "changed";
+      if (typeof path !== "string" || !isAbsolute(path)) continue;
+      const before = this.#files.get(path);
+      // what counts is how the file was before the turn and how it is after it
+      if (before === "added" && what === "deleted") this.#files.delete(path);
+      else this.#files.set(path, before === "added" ? "added" : before === "deleted" && what === "added" ? "changed" : what);
+    }
+    if (!isEnd(item)) return null;
+    const files = [...this.#files], of = (what: string): string[] => files.flatMap(([path, is]) => is === what ? [path] : []), added = of("added"), deleted = of("deleted");
     this.#files.clear();
     this.#calls.clear();
-    return files;
+    return files.length > 0 ? { changed: files.map(([path]) => path), ...added.length > 0 && { added }, ...deleted.length > 0 && { deleted } } : null;
   }
 }
 const isEnd = (item: Told): boolean => item.type === "over" || (item.type === "user" && !item.during);
@@ -166,7 +176,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
   for (const line of lines) {
     for (const [index, item] of tell(line.value).entries()) {
       const id = `${line.at}.${index}`, changed = edits.take(item);
-      if (earlier && changed.length > 0) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, changed });
+      if (earlier && changed) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, ...changed });
       if (item.type === "over" || item.type === "edited") continue;
       if (item.type === "answer") {
         const asked = open.get(item.call);

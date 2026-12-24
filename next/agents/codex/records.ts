@@ -24,7 +24,7 @@ function newest({ folder, processes, session }: Running): string[] {
 const CONTEXT = /^\s*(?:# AGENTS\.md instructions[^]*<\/INSTRUCTIONS>\s*$|<(?:environment_context|permissions instructions|turn_aborted|subagent_notification|skill|image|\/image|user_instructions)\b)/;
 
 const ASIDE = "request_user_input_async";
-const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", edits: Object.entries(changes).map(([path, change]) => change["move_path"] ?? path) }];
+const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", edits: Object.entries(changes).map(([path, { type, move_path }]) => type === "add" ? { added: path } : type === "delete" ? { deleted: path } : move_path ?? path) }];
 
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null, payload: Json = line["payload"] ?? {};

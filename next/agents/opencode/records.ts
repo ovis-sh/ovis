@@ -57,9 +57,9 @@ function tell(line: Json): Told[] {
 }
 /** Its patch names the files as seen from the conversation's folder; an edit names them as the model did. */
 const editedBy = ({ name, state }: Json, folder: string): unknown[] | undefined => {
-  const paths: unknown[] = /^(?:edit|write|multiedit)$/.test(name) ? [state?.input?.path ?? state?.input?.filePath]
-    : /patch$/.test(name) ? ((state?.metadata?.files ?? []) as Json[]).map((file) => file["movePath"] ?? file["filePath"] ?? file["file"]) : [];
-  return paths.map((path) => typeof path === "string" ? resolve(folder, path) : path);
+  const whole = (path: unknown): unknown => typeof path === "string" ? resolve(folder, path) : path;
+  return /^(?:edit|write|multiedit)$/.test(name) ? [whole(state?.input?.path ?? state?.input?.filePath)]
+    : /patch$/.test(name) ? ((state?.metadata?.files ?? []) as Json[]).flatMap(({ type, status, movePath, filePath, file }) => patched(status ?? type, whole(filePath ?? file), whole(movePath))) : undefined;
 };
 const outputOf = (state: Json): string => ((state["content"] ?? []) as Json[]).map((item) => item["type"] === "text" ? item["text"] : `[${item["type"]}]`).join("\n");
 

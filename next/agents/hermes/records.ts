@@ -25,6 +25,9 @@ const parsed = (json: string): Json | null => {
 const inputOf = (given: string | Json): Json => typeof given === "string" ? parsed(given) ?? { arguments: given } : given;
 
 const EDITS = /^(?:write_file|patch)$/;
+/** A patch says in its first list all that it touched, and in the others which of those it made or took away. */
+const editedBy = ({ no_change, files_modified: all, files_created: added = [], files_deleted: deleted = [] }: Json): unknown[] | undefined =>
+  no_change ? [] : Array.isArray(all) ? all.map((path) => added.includes(path) ? { added: path } : deleted.includes(path) ? { deleted: path } : path) : undefined;
 
 /** What a row says to a person. One of a shape that is not known says nothing, and keeps nobody from reading the others. */
 const tell = (row: Json): Told[] => { try { return saidBy(row); } catch { return []; } };
@@ -52,7 +55,7 @@ function saidBy(row: Json): Told[] {
     case "tool": {
       // under the answer, one line of JSON, Hermes may write what else the model should know. A service that is connected answers with a list
       const said = parsed(text) ?? parsed(text.split("\n")[0]!), code = said?.["exit_code"], failed = [said, ...Array.isArray(said?.["results"]) ? said["results"] as (Json | null)[] : []].some((one) => one?.["error"]);
-      return [{ type: "answer", call: row["tool_call_id"], ok: !code && !failed && !/^\[Tool execution (?:cancelled|skipped)/.test(text), text: typeof code === "number" ? [said!["output"], said!["error"]].filter(Boolean).join("\n") : text, edits: said?.["no_change"] ? [] : Array.isArray(said?.["files_modified"]) ? said["files_modified"] : undefined }];
+      return [{ type: "answer", call: row["tool_call_id"], ok: !code && !failed && !/^\[Tool execution (?:cancelled|skipped)/.test(text), text: typeof code === "number" ? [said!["output"], said!["error"]].filter(Boolean).join("\n") : text, edits: editedBy(said ?? {}) }];
     }
     default: return [];
   }
