@@ -24,6 +24,11 @@ it("knows the new screen of every link of today's that one can show", () => {
   ]);
 });
 
+it("opens a PC of the browser's own account or pairings there once their list has it", () => {
+  const [nas, desk] = ["0123456789abcdef0123456789abcdef", "f".repeat(32)] as const, to = (id: string) => newAddress(new URL(`/?machine=shell-pc-${id}&ws=w1-shop&pane=w1%3Ap2&view=terminal`, "https://pc.example"), (server) => server === nas);
+  expect([to(nas), to(desk)]).toEqual([`/next/pc/${nas}/pane/w1%3Ap2/terminal?ws=w1-shop`, null]);
+});
+
 it("opens the new screens first only for a language that they have", () => {
   const first = (language: string | undefined, ...browser: string[]): boolean => spoken(language === undefined ? null : JSON.stringify({ language }), browser);
   expect([first(undefined, "ko-KR", "en"), first(undefined, "fr-FR"), first("en", "ja-JP"), first("system", "en-US", "ja")]).toEqual([true, true, true, true]);

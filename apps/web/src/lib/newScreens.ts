@@ -8,6 +8,7 @@
  * in front of it, and whoever goes back to today's on a desk has not asked for that on their phone.
  */
 import { LANGUAGE_SETTINGS, resolveLanguage } from "./i18n/language.ts";
+import { SHOWN } from "./nextKept.ts";
 import { goTo, inBuild, NEW_PAGE, newHere, nextAddress, nextHome } from "./nextShell.ts";
 import { SETTINGS_STORAGE_KEY } from "./themeBoot.ts";
 
@@ -45,17 +46,20 @@ function setVisit(to: string | null): void {
   if (to === null) delete document.documentElement.dataset["visit"]; else document.documentElement.dataset["visit"] = to;
 }
 
+/** A PC that this browser reaches by itself, by its account or a pairing: whether the new screens had it in their list the last time (next/shown.ts). */
+const has = (server: string): boolean => kept(device, SHOWN)?.includes(`"server_id":"${server}"`) === true;
+const OWN = "shell-pc-";
+
 /** Where the new screens show what today's address does; null where only these can. With the workspace that it names beside the pane, by which those see whether it is still the same one (next/client/with-old.ts). */
-export function newAddress({ pathname, search, hash }: Pick<URL, "pathname" | "search" | "hash">): string | null {
+export function newAddress({ pathname, search, hash }: Pick<URL, "pathname" | "search" | "hash">, listed = has): string | null {
   const want = new URLSearchParams(search);
   // what follows a # is a token to unlock with, a PC to pair with or a sign-in
   if (!/^\/(?:index\.html)?$/.test(pathname) || hash.length > 1 || ONLY_HERE.some((name) => want.get(name))) return null;
-  const machine = want.get("machine") || "local", pane = want.get("pane"), file = want.get("file");
-  // a PC of the browser's own account, which a page that a PC serves cannot show there yet
-  if (machine.startsWith("shell-pc-")) return null;
+  const named = want.get("machine") || "local", machine = named.startsWith(OWN) ? named.slice(OWN.length) : named, pane = want.get("pane"), file = want.get("file");
+  if (machine !== named && !listed(machine)) return null;
   if (!pane) return file ? null : `${HOME}/`;
-  const pc = machine === "local" ? "" : `/pc/${encodeURIComponent(machine)}`, named = want.get("ws");
-  return `${HOME}${pc}/pane/${encodeURIComponent(pane)}${file ? `/file/${encodeURIComponent(file)}` : want.get("view") === "terminal" ? "/terminal" : ""}${named ? `?ws=${encodeURIComponent(named)}` : ""}`;
+  const pc = machine === "local" ? "" : `/pc/${encodeURIComponent(machine)}`, ws = want.get("ws");
+  return `${HOME}${pc}/pane/${encodeURIComponent(pane)}${file ? `/file/${encodeURIComponent(file)}` : want.get("view") === "terminal" ? "/terminal" : ""}${ws ? `?ws=${encodeURIComponent(ws)}` : ""}`;
 }
 
 /** Goes on to the new screens, unless these are wanted on this device, in this window or for this address. True once it is on its way. */
