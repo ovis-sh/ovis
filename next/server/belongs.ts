@@ -14,7 +14,7 @@ const LONG = 12, HEAD = 40;
  * lines decide: those of a conversation that was left stand further up, and one line alone may be anybody's. Where lines
  * of two records begin alike, a place is only that one's which goes on there as the terminal does. `known` is the one
  * that agreed last, `just` when that was only a moment ago. `ahead`: it is `known`, though a fork of it has more of what is
- * there. `thin`: so little is there that the program itself knows better, where it tells. `said` stands in the line for
+ * there. `thin`: so little speaks for it that the program itself knows better, where it tells. `said` stands in the line for
  * messages and is no evidence: any conversation may have had the same words.
  */
 export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = ""): { at: number; ahead: boolean; thin: boolean } {
@@ -69,7 +69,7 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
   // may have the same words ("go on") and be ahead by them: the pane is in that one only if its newest line is there too
   if (best === known || !just || !agrees || found[best]!.ends) return told(best);
   const shown = [...found[best]!.places.keys()], shared = shown.filter((at) => found[known]!.places.has(at)).length;
-  return shared * 2 >= shown.length ? told(known, shared < shown.length) : told(best);
+  return shared * 2 >= shown.length ? { at: known, ahead: shared < shown.length, thin: true } : told(best);
 }
 
 /** Whether `part`, a dialog's own shortened view with its headings and line numbers, is one of `whole`. */

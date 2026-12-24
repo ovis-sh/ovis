@@ -117,11 +117,28 @@ it("follows an agent at work into the conversation it began, and into none that 
     expect(await of("q")).toBe("other");
     terminals["p"] = terminals["q"]!;
     expect(await of("p")).toBe("new");
-    // its turn is over, and its own record not there yet; where that stays so, it did go to the other one
+    // its turn is over after a while, and its own record not there yet; where that stays so, it did go to the other one
+    setSystemTime(Date.now() + 4_000);
+    expect(await of("p")).toBe("new");
     status = "idle";
     expect(await of("p")).toBe("new");
     expect((await chats.find("p")).chat?.sure).toBe(false);
     setSystemTime(Date.now() + 4_000);
     expect(await of("p")).toBe("other");
+
+    // two begin with the same words, and each is taken for the other until they say something else
+    status = "working";
+    write("x", 6, "Read the plan and build it");
+    write("y", 7, "Read the plan and build it");
+    terminals["r"] = terminals["s"] = "Read the plan and build it";
+    expect(await of("r")).toBe("y");
+    write("x", 8, "Read the plan and build it");
+    expect(await of("s")).toBe("x");
+    write("x", 9, "Read the plan and build it", "The door comes first.");
+    write("y", 9, "Read the plan and build it", "The window comes first.");
+    terminals["r"] += "\nThe door comes first.";
+    terminals["s"] += "\nThe window comes first.";
+    for (const pane of ["r", "s", "r"]) await of(pane);
+    expect([await of("r"), await of("s")]).toEqual(["x", "y"]);
   } finally { setSystemTime(); rmSync(home, { recursive: true, force: true }); }
 });

@@ -49,7 +49,7 @@ it("tells two agents that gave the same long answer apart by what was said befor
   }
   // one that has all that is there, and less besides, is no more this pane's than the known one
   const three = ["Read the plan", "Build the shop"], more = [...three, "The door is drawn otherwise", "And so is the window"];
-  expect(belongs(shown(...three), [[...three, "Something that is not there"], more], 1, true)).toMatchObject({ at: 1, ahead: false });
+  expect(belongs(shown(...three), [[...three, "Something that is not there"], more], 1, true)).toEqual({ at: 1, ahead: false, thin: true });
 });
 
 it("takes no row that anybody may have for a conversation where its newest line alone has no room", () => {
