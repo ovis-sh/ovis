@@ -2435,10 +2435,10 @@ export const WAYS: Ways = {
       return found.length ? [x[0], y[0], x.at(-1), y.at(-1)] : null;
     })()`);
     // while the PC cannot be reached nothing is said of the file, and it is there when somebody asks again
-    await page.route((url) => url.searchParams.has("v"), (route) => route.abort());
+    pc.unanswered = (asked) => asked.has("v");
     await open(`/next/pane/pay/file/${encodeURIComponent(file)}`);
-    await see(page.getByText("The PC cannot be reached."));
-    await page.unrouteAll();
+    await see(page.getByText("No connection."));
+    pc.unanswered = null;
     await page.getByRole("button", { name: "More" }).tap();
     await page.getByText("Load again", { exact: true }).tap();
     await see(sheet(1).getByText("This is page 1"));
