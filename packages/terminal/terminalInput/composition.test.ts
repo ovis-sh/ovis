@@ -277,9 +277,16 @@ it("Safari consumes the late Backspace for an already applied deletion from a Ha
 });
 
 for (const held of ["", "한 "]) {
-  it(`Safari on a Mac types the second of two quick spaces, of which macOS makes a full stop (in the field: "${held}")`, () => {
+  it(`Safari on a Mac types the second of two quick spaces, of which macOS makes a full stop, and what follows it (in the field: "${held}")`, () => {
     const { textarea, sent } = appleEditor("MacIntel", "AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15");
     const space = (keyCode: number) => dispatch(textarea, "keydown", { key: " ", keyCode });
+    const put = (inputType: string, data: string) => {
+      dispatch(textarea, "beforeinput", { inputType, data, isComposing: false });
+      const { value, selectionStart: from, selectionEnd: to } = textarea;
+      textarea.value = value.slice(0, from) + data + value.slice(to);
+      textarea.selectionStart = textarea.selectionEnd = from + data.length;
+      dispatch(textarea, "input", { inputType, data, isComposing: false });
+    };
     space(32);
     dispatch(textarea, "keypress", { key: " ", charCode: 32 });
     dispatch(textarea, "keyup", { key: " ", keyCode: 32 });
@@ -291,8 +298,11 @@ for (const held of ["", "한 "]) {
     space(229);
     dispatch(textarea, "keyup", { key: " ", keyCode: 32 });
     jest.runAllTimers();
-    dispatch(textarea, "keydown", { key: "d", keyCode: 68 });
-    expect(sent).toEqual([" ", " ", "d"]);
+    put("insertText", "ㅎ");
+    textarea.selectionStart -= 1;
+    put("insertReplacementText", "하");
+    dispatch(textarea, "keydown", { key: "Enter", keyCode: 13 });
+    expect(sent).toEqual([" ", " ", "하", "\r"]);
   });
 }
 
