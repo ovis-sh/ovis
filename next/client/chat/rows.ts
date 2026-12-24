@@ -21,7 +21,7 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   const over = (): void => {
     const { id, at } = turn[0] ?? {}, end = turn.at(-1)?.at, start = since ?? at;
     if (whole && work && start && end && end > start) work.took = end - start;
-    const said = turn.flatMap((entry) => entry.type === "text" && !entry.update ? [entry.text] : []);
+    const said = turn.flatMap((entry) => entry.type === "text" && !entry.update && entry.text !== "" ? [entry.text] : []);
     if (whole && said.length > 0) rows.push({ kind: "foot", id: `foot:${id}`, text: said.join("\n\n"), at: at ?? null });
     turn = [];
     whole = true;

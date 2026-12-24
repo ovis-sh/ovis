@@ -939,7 +939,7 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, []);
   } },
 
-  "pictures somebody sent, a tool answered with or a reply names are shown, and a press makes them large": { async walk({ page, pc, open }) {
+  "pictures somebody sent, a tool answered with, the agent drew or a reply names are shown, and a press makes them large": { async walk({ page, pc, open }) {
     const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     pc.files.set("/home/me/shop/shots/new.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"/>');
     const said = talk({ type: "user", text: "what is on this?", pictures: 2 }, { type: "tool", name: "Read", summary: "shots/old.png", pictures: 1 }, { type: "text", text: "Now it is ![the new page](shots/new.svg) and not ![gone](shots/gone.png) nor ![elsewhere](https://pictures.invalid/a.png)" });
@@ -962,6 +962,12 @@ export const WAYS: Ways = {
     await see(large);
     await page.goBack();
     await large.waitFor({ state: "hidden" });
+    // what the agent drew stands among its words
+    const drawn = talk({ type: "user", text: "draw a till" }, { type: "text", text: "", pictures: 1 }, { type: "text", text: "There it is." });
+    pc.pictures.set(`${drawn[1]!.id}/0`, dot);
+    pc.another("count", drawn);
+    await see(chat.getByText("There it is."));
+    await until(async () => await wide(chat.getByRole("button", { name: "Picture", exact: true }).locator("img")) === 1);
     deepEqual(asked, []);
   } },
 

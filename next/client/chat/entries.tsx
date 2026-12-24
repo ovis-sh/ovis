@@ -49,7 +49,7 @@ function RowIn({ row, live = null, reader, act }: RowProps) {
         <div className={`${BUBBLE} m-0 min-w-0`}><Said text={entry.text} /><Files names={entry.files} /></div><Foot text={entry.text} at={entry.at} own />
       </div>}
     </>;
-    case "text": return <div className="says"><Markdown text={entry.text} /></div>;
+    case "text": return <>{entry.text !== "" && <div className="says"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
     case "note": return <NoteRow note={entry} />;
     case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
   }
@@ -59,8 +59,8 @@ type Reader = Pick<ChatReader, "detail" | "picture">;
 
 const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx")), useStep = later(() => import("./step.tsx"));
 const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly { name: string; file: Blob }[] = [];
-/** The pictures in what somebody said or a tool answered. Their room is there before them. */
-function Pictures({ of: { id, pictures = 0 }, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" }>; reader: Reader; look?: string }) {
+/** The pictures in what somebody said or a tool answered, and those that the agent drew. Their room is there before them. */
+function Pictures({ of: { id, pictures = 0 }, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" | "text" }>; reader: Reader; look?: string }) {
   const part = useShots(pictures > 0);
   return pictures > 0 && <div className={`${SHOTS} ${look}`}>{part && <part.Shots urls={Array.from({ length: pictures }, (_, n) => reader.picture(id, n))} />}</div>;
 }

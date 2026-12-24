@@ -65,6 +65,10 @@ export function picturesOf(content: unknown): { pictures?: Picture[] } {
   return pictures.length > 0 ? { pictures } : {};
 }
 
+/** A picture that is told without its kind, by how its bytes begin; none where that is no picture a browser draws. */
+const BEGINS = { iVBORw0KGgo: "image/png", "/9j/": "image/jpeg", R0lGOD: "image/gif", UklGR: "image/webp" };
+export const pictureOf = (data: unknown): { pictures?: Picture[] } => { const [, type] = typeof data === "string" ? Object.entries(BEGINS).find(([head]) => data.startsWith(head)) ?? [] : []; return type ? { pictures: [{ type, data: data as string }] } : {}; };
+
 /** How a task in the background ended, where that was not well. */
 export const endedOf = (status: unknown): Pick<NoteKind, "ended"> =>
   status === "completed" ? {} : { ended: status === "failed" || status === "error" ? "failed" : "cancelled" };
@@ -212,7 +216,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       if (earlier && changed) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, ...changed });
       if (item.type === "over" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
       // its place is there before its words are
-      if (item.type === "text" && !item.text.trim()) continue;
+      if (item.type === "text" && !item.text.trim() && !item.pictures) continue;
       if (item.type === "answer") {
         const asked = open.get(item.call);
         if (asked) Object.assign(asked.entry, { ok: item.ok }, item.pictures && { pictures: item.pictures.length });

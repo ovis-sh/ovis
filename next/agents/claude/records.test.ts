@@ -52,6 +52,14 @@ it("tells its plan step by step, and how what it started has ended", async () =>
   expect((await work(now(16, "2", "in_progress", "completed"), created(17, "4", "Paint"))).plan).toEqual([["Paint", "open", null, null]]);
 });
 
+it("shows the files that Claude hands over among its words", async () => {
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`), hands = (input: Json): Json => line({ type: "assistant", cwd: "/shop", message: { content: [{ type: "tool_use", id: "t1", name: "SendUserFile", input }] } });
+  writeFileSync(file, [hands({ files: ["out/new page.png", "/tmp/100% [a].pdf"], caption: " Both of them " }), hands({ files: [] }), hands({ files: 3 })].map((value) => `${JSON.stringify(value)}\n`).join(""));
+  expect((await records.read(file))!.entries).toMatchObject([
+    { type: "tool", name: "SendUserFile" }, { type: "text", text: "Both of them\n\n![new page.png](</shop/out/new page.png>)\n\n[100% \\[a\\].pdf](</tmp/100%25 [a].pdf>)" }, { type: "tool" }, { type: "tool" },
+  ]);
+});
+
 const pointer = notice('Agent "Price the path" finished', "This agent's report was delivered to you as a message from \"a1\" (its SubagentHandback call). Read it there; it is not repeated here.\n");
 const body = "[Subagent hand-back] The text below is the final report of a subagent.\n  **No.** The path is not cheaper.";
 const handback = (): Json => user(`Another Claude session sent a message:\n${body}`, { isMeta: true, origin: { kind: "peer", from: "a1", senderTaskId: "a1", name: "general-purpose", body } });
