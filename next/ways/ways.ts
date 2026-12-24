@@ -1,4 +1,4 @@
-import { deepEqual, equal, ok } from "node:assert/strict";
+import { deepEqual, doesNotMatch, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Entry, Limit, Pane, Pc, Question, Shape, Tab, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
@@ -1332,6 +1332,65 @@ export const WAYS: Ways = {
     // the key that finds in the terminal
     await page.keyboard.press("ControlOrMeta+Shift+KeyF");
     await see(field);
+    // whoever only looked goes on where they were
+    await page.keyboard.press("Escape");
+    await gone(field);
+    await page.getByRole("combobox").focus();
+    await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+    await see(field);
+    await page.keyboard.press("Escape");
+    await gone(field);
+    await page.keyboard.type("on I go");
+    equal(await page.getByRole("combobox").inputValue(), "on I go");
+  } },
+
+  "what was found far up is there at once, and what is left out in between comes from both sides": { async walk({ page, pc, open }) {
+    const { line, all, holes, find, held, read } = await farUp(page, pc, open);
+    await find();
+    await see(page.getByRole("button", { name: /left out/ }).or(page.locator("[data-gap]").getByText("Loading…")));
+    // the line was cut once, and not all of the nine pages on the way were read
+    ok(read.pages >= 2 && read.pages <= 5, `${read.pages} pages`);
+    equal(holes(await all()), 1);
+    pc.say("pay", { type: "text", id: "news", at: Date.now(), text: "Said meanwhile" });
+    await until(async () => await page.getByText("Said meanwhile").count() === 1);
+    ok(await inView(line(312)));
+    // down from what was found, and up from the end, more comes in without a jump
+    for (const side of ["above", "below"]) {
+      const release = held();
+      // what was on its way
+      for (let had = NaN; had !== (had = (await all()).length);) await Bun.sleep(500);
+      const lines = await all(), hole = lines.findIndex((line, i) => i > 0 && line !== lines[i - 1]! + 1);
+      ok(hole >= 0, "they met already");
+      const at = line(side === "above" ? lines[hole - 1]! : lines[hole]!);
+      // from the end, or from what was found
+      await show(line(side === "above" ? 312 : 799));
+      await Bun.sleep(100);
+      await show(at);
+      const before = await rest(at);
+      equal((await all()).length, lines.length);
+      release();
+      await until(async () => (await all()).length > lines.length);
+      const then = await rest(at);
+      ok(Math.abs(then - before) <= 2, `from ${side} ${before}, and then ${then}`);
+    }
+  } },
+
+  "what was found far up is one with the rest once all in between was read, and is left behind by who goes to the newest": { async walk({ page, pc, open }) {
+    const { line, all, holes, find, held, read } = await farUp(page, pc, open);
+    await find();
+    // left while the page before that part is on its way
+    const release = held(), { pages } = read;
+    await page.evaluate("document.querySelector('.row').scrollIntoView()");
+    await until(() => read.pages > pages);
+    await page.getByRole("button", { name: "To the newest" }).tap();
+    await until(() => inView(line(799)));
+    release();
+    await Bun.sleep(500);
+    deepEqual([holes(await all()), await line(312).count()], [0, 0]);
+    await find();
+    await until(() => page.evaluate<boolean>("(() => { const gap = document.querySelector('[data-gap]'); gap?.scrollIntoView({ block: 'center' }); return !gap; })()"));
+    const lines = await all();
+    deepEqual([holes(lines), lines.at(-1)], [0, 799]);
   } },
 
   "an answer is seen while it is written, and the record's takes its place without a jump or a line twice": { async walk({ page, pc, pcs, open }) {
@@ -1838,10 +1897,10 @@ export const WAYS: Ways = {
     const quiet = layers;
     all("working");
     await until(async () => await working.count() >= before + ids.length);
-    // over one whole breath
-    let most = 0;
-    for (let i = 0; i < 10; i += 1) { await Bun.sleep(200); most = Math.max(most, layers); }
-    ok(most <= quiet + 2, `${most} layers, and ${quiet} while they rested`);
+    // over one whole breath; rows that change their places have one each until they are there
+    let least = Infinity;
+    for (let i = 0; i < 10; i += 1) { await Bun.sleep(200); least = Math.min(least, layers); }
+    ok(least <= quiet + 2, `${least} layers, and ${quiet} while they rested`);
   } },
 
   "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pc, pcs, open }) {
@@ -2126,6 +2185,76 @@ export const WAYS: Ways = {
     pc.files.set("/home/me/shop/wide.md", "once more");
     pc.change("pay", { status: "working" });
     await until(async () => await box.getByRole("textbox", { name: "wide.md" }).inputValue() === "once more");
+  } },
+
+  "a README with HTML in it reads as a page and not as tags, nothing of it runs or is loaded, and no tag takes the words after it": { async walk({ page, pc, open }) {
+    const box = page.locator("article"), away: string[] = [], file = (text: string): unknown => pc.files.set("/home/me/shop/README.md", text);
+    page.on("request", (request) => { if (request.url().includes(".example")) away.push(request.url()); });
+    pc.files.set("/home/me/shop/docs/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="60"/>');
+    file(`<h1 align="center">
+  <img src="docs/logo.svg" width="120" alt="Logo"><br>checkout-api
+</h1>
+
+<!-- nobody reads this -->
+<div align="center">
+
+**Takes** the money.
+
+<a href="https://badges.example/ci"><img src="https://badges.example/ci.svg" alt="CI passes"></a>
+</div>
+
+<details>
+<summary>How it <em>works</em></summary>
+
+- One answer for each key
+
+</details>
+
+<table><tr><th>Kept for</th><td align="right" colspan="2">24&nbsp;h</td></tr></table>
+
+Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
+
+<script>document.title = "ran";</script><style>article { display: none }</style>
+<img src="https://away.example/a.png" alt="far" onerror="document.title = 'ran'"><iframe src="https://away.example/"></iframe>
+<p id="root" class="fixed" style="position: fixed" onclick="document.title = 'ran'"><a href="javascript:document.title='ran'">Sign in</a></p>
+`);
+    await open("/next/pane/pay/file/README.md");
+    const align = (what: Locator): Promise<string> => what.evaluate((element) => getComputedStyle(element).textAlign), logo = box.getByRole("button", { name: "Logo" });
+    await see(logo.locator("img"));
+    equal((await logo.boundingBox())!.width, 120);
+    deepEqual([await align(box.getByRole("heading", { name: "checkout-api" })), await align(box.getByText("Takes", { exact: true })), await align(box.getByRole("cell", { name: "24" }))], ["center", "center", "right"]);
+    deepEqual([await box.getByRole("cell", { name: "24" }).getAttribute("colspan"), await box.locator("kbd").allInnerTexts(), await box.locator("a a").count()], ["2", ["Ctrl", "C"], 0]);
+    equal(await box.getByRole("link", { name: "CI passes" }).getAttribute("href"), "https://badges.example/ci");
+    const folded = box.getByText("One answer for each key");
+    equal(await folded.isVisible(), false);
+    await box.getByText("How it works").tap();
+    await see(folded);
+    await box.getByText("Sign in").tap();
+    doesNotMatch(await box.innerText(), /[<>]|nobody|ran/);
+    deepEqual([await box.locator("script, style, iframe, #root, .fixed, [onclick], [href^=javascript]").count(), away], [0, []]);
+    doesNotMatch(await page.title(), /ran/);
+
+    // a tag that would take what follows it for its own, or all of the page
+    file("A page has a <title> of its own.\n\n<b>Bold</b> it is.\n");
+    await open("/next/pane/pay/file/README.md");
+    await see(box.getByText("A page has a <title> of its own."));
+    await see(box.locator("b", { hasText: "Bold" }));
+    file('<div title="open>\n\nThe end of it.\n');
+    await open("/next/pane/pay/file/README.md");
+    await see(box.getByText("The end of it."));
+    await see(box.getByText('<div title="open>'));
+    file('Run `ovis` add <name>, it gives a Promise<void>.\n\n<a href="https://x.example">\n\nSee [the docs](docs/a.md). <img src="https://x.example/py.svg" width="16" alt="Python">\n\nNever put\n<script> tags there.\n\nThe last of it.\n');
+    await open("/next/pane/pay/file/README.md");
+    await see(box.getByText("add <name>, it gives a Promise<void>."));
+    await see(box.getByText("The last of it."));
+    ok((await box.getByRole("link", { name: "the docs" }).getAttribute("href"))!.includes("/file/"));
+    ok((await box.getByRole("link", { name: "Python" }).boundingBox())!.width > 40);
+    deepEqual(away, []);
+    // in a chat they are what the words are about
+    pc.chats.set("pay", talk({ type: "text", text: "Put <b>it</b> in\n\n<details>\n\nthere" }));
+    await open("/next/pane/pay");
+    await see(page.getByText("Put <b>it</b> in"));
+    await see(page.getByText("<details>"));
   } },
 
   "an edit stays with its file: the pane goes to another folder, and a second box on it saves first": { async walk({ page, pc, open }) {
@@ -3723,6 +3852,38 @@ async function rest(line: Locator): Promise<number> {
   let at = NaN;
   await until(async () => { const was = at; at = await top(); await Bun.sleep(300); return was === at && at === await top(); });
   return at;
+}
+
+/** A chat of 800 lines with "The cause" in line 312. The first page before the newest is not answered; `held` keeps all of them back until its answer is called. */
+async function farUp(page: Page, pc: ScriptedPc, open: Way["open"]) {
+  pc.gone("question:q1");
+  pc.chats.set("pay", talk(...Array.from({ length: 800 }, (_, i) => ({ type: i % 10 === 0 ? "user" as const : "text" as const, text: `Line ${i}. ${i === 312 ? "The cause of it." : "More words of it. ".repeat(1 + i % 5)}` }))));
+  const read = { pages: 0 }, fetch = pc.fetch.bind(pc);
+  let gate = Promise.resolve();
+  pc.fetch = async (request, path, query, behind) => {
+    if (!path.endsWith("/chat") || !query.has("before")) return fetch(request, path, query, behind);
+    const first = (read.pages += 1) === 1;
+    await gate;
+    return first ? new Response(null, { status: 502 }) : fetch(request, path, query, behind);
+  };
+  await open();
+  const line = (i: number): Locator => page.getByText(`Line ${i}.`, { exact: false }).first();
+  await see(line(799));
+  return {
+    read, line,
+    held: (): (() => void) => { const { promise, resolve } = Promise.withResolvers<void>(); gate = promise; return resolve; },
+    all: async (): Promise<number[]> => (await page.locator(".row").allTextContents()).flatMap((text) => /Line (\d+)\./.exec(text)?.slice(1).map(Number) ?? []),
+    holes: (lines: readonly number[]): number => lines.filter((line, i) => i > 0 && line !== lines[i - 1]! + 1).length,
+    find: async (): Promise<void> => {
+      await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+      const field = page.getByRole("combobox", { name: "Search conversation" });
+      await field.fill("the cause");
+      await see(page.getByRole("option"));
+      await field.press("Enter");
+      await gone(field);
+      await until(() => inView(line(312)));
+    },
+  };
 }
 
 /** Until the device has kept something by this name that has all these words. */
