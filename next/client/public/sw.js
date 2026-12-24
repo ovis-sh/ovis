@@ -134,7 +134,7 @@ async function takeBack(alert) {
   if (await watched() || shown.length > mine.length) return mine.forEach((old) => old.close());
   await quiet({ ...alert, ...mine[0]?.data }, ALERT_WORDS[alert.language].elsewhere);
   // the push is over before: the browser looks then whether something is there, and holds the next push until then
-  setTimeout(async () => { for (const old of await self.registration.getNotifications({ tag: alert.tag })) if (old.data?.mark === alert.mark) old.close(); }, OVER_MS);
+  setTimeout(() => { void self.registration.getNotifications({ tag: alert.tag }).then((all) => { for (const old of all) if (old.data?.mark === alert.mark) old.close(); }); }, OVER_MS);
 }
 
 /** Answers from the alert. Whoever does not hear that it arrived is told so. */
