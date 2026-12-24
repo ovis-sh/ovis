@@ -75,8 +75,8 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
   const live: Live = known && status ? { status, since: pane.since } : null;
   // the line that says so: the work it does now, or what led to its question
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
-  // it waits for the first word
-  const begins = view && rows.length === 0 && resting && drafts ? pane.agent : null;
+  // it waits for the first word of who may say it. A question of its own comes first
+  const empty = view && rows.length === 0, begins = empty && status !== "blocked" && drafts ? pane.agent : null;
   const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = newest !== undefined && newest.id !== last && nameOf(newest) !== last;
   return (
     <div className="chat relative min-h-0 flex-1">
@@ -86,6 +86,7 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
           {view?.from === "screen" && pane.agent && <p className={note}>{t.fromScreen}</p>}
           {!view && !failed && <p className={note}>{connected ? t.loading : t.connection.lost}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
+          {empty && !begins && <p className={note}>{t.empty}</p>}
           {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{where} · {pane.folder}</p></div>}
           <div ref={content} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setOver(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
             {rows.map((row, i) => {

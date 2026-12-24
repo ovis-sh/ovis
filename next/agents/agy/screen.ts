@@ -147,4 +147,4 @@ export function written(screen: Screen): string | null {
   return isMode ? "" : words;
 }
 
-export const unsaid = (terminal: string): boolean => unsaidUnder(terminal, /^(?: *[▄▀]+)* *Antigravity CLI \d/, /^ *(?:>|[✦●•■⎿])(?: |$)/);
+export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^(?: *[▄▀]+)* *Antigravity CLI \d[\d.]*$/, /^ *(?:>(?! *\/)(?: |$)|[✦●■] )/);

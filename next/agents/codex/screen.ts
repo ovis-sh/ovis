@@ -147,5 +147,5 @@ function composer(lines: readonly string[]): [from: number, to: number] | null {
   return [at, end];
 }
 
-/** What `/status` prints begins with its name too, in a frame. */
-export const unsaid = (terminal: string): boolean => unsaidUnder(terminal, /^ *>_ OpenAI Codex \(v\d/, /^ *[›»!•■▸](?: |$)/);
+/** What went wrong at its start is to be read, but not how much of the allowance is left, nor that there is something to look at. */
+export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^ *>_ OpenAI Codex \(v\d[^)]*\)$/, /^ *(?:[›»!](?! *\/)(?: |$)|■|⚠(?! \d|.*\b(?:limit|left)\b))/);

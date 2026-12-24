@@ -5,12 +5,12 @@ import type { Screen } from "./agent.ts";
 export const linesOf = (screen: Screen): string[] => Bun.stripANSI(screen).split(/\r?\n/).map((line) => line.trimEnd());
 
 /**
- * Whether nothing stands under the last `head` a program has put up but its own line: `words` is how a line begins that
- * somebody said, or that came of it, and that line begins so too.
+ * What stands under the last `head` a program has put up, where nobody has said anything there; null where somebody has.
+ * `prompt` is how a line begins on which somebody did, or that came of it. The program's own line begins so too.
  */
-export function unsaidUnder(terminal: string, head: RegExp, words: RegExp): boolean {
-  const lines = linesOf(terminal), at = lines.findLastIndex((line) => head.test(line));
-  return at >= 0 && lines.slice(at).filter((line) => words.test(line)).length <= 1;
+export function unsaidUnder(terminal: string, head: RegExp, prompt: RegExp): string | null {
+  const lines = linesOf(terminal), at = lines.findLastIndex((line) => head.test(line)), since = lines.slice(at);
+  return at >= 0 && since.filter((line) => prompt.test(line)).length <= 1 ? since.join("\n") : null;
 }
 
 const characters = (text: string): string[] => Array.from(new Intl.Segmenter().segment(text), ({ segment }) => segment);

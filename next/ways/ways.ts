@@ -1765,7 +1765,9 @@ export const WAYS: Ways = {
     await open("/next/pane/count");
     await see(replies);
     equal(await asks.count(), 0);
-    pc.another("count", []);
+    pc.onMessage = () => pc.another("count", []);
+    await page.getByRole("combobox").fill("/clear");
+    await page.getByRole("button", { name: "Send" }).tap();
     await see(asks);
     await see(page.getByText("/home/me/stock"));
     equal(await replies.count(), 0);

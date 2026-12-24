@@ -235,5 +235,5 @@ export function suggestion(screen: Screen): string | null {
   return grey && !HINT.test(grey) ? grey : null;
 }
 
-/** Its name stands beside its picture, or in the frame around both. It puts that up anew for `/clear`. */
-export const unsaid = (terminal: string): boolean => unsaidUnder(terminal, /^(?: *[▐▛█▜▌▝▘]+ +|╭─+ )Claude Code v\d/, /^ ?(?:[❯●⏺✻]| *⎿)/);
+/** Its name stands beside its picture, or in the frame around both. It puts that up anew for `/clear`. What it does by a name nobody has said to it. */
+export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^(?: *[▐▛█▜▌▝▘]+ +|╭─+ )Claude Code v\d[\d.]*(?: ─*╮)?$/, /^ ?(?:❯(?! *\/)|[●⏺])/);

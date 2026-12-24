@@ -46,20 +46,20 @@ export class Chats {
     const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
     // herdr says for seconds of an agent at work that it does not know what that does, and so it does of one at rest
     const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked" || (status === "unknown" && last?.pid === pid && last?.busy === true);
-    // what stands further up and agrees with a record was another conversation then
-    const unsaid = !busy && agent.unsaid?.(terminal) === true;
-    const paths = unsaid ? [] : [...new Set([...await records.of(running), ...known ? [known] : []])];
+    const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
     const lines = await Promise.all(paths.map(async (path) => [...await this.#linesOf(records, path), ...this.writes.get(path)?.split("\n") ?? []]));
-    const { at: shown, ahead } = belongs(terminal, lines, paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS, said);
+    // where nobody has said anything since it started, what stands further up is of another conversation
+    const since = agent.unsaid?.(terminal) ?? null;
+    const { at: shown, ahead } = belongs(since ?? terminal, lines, paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS, said);
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same
     const agrees = paths[shown], stays = busy && agent?.staysAtWork === true, sameStatus = stays && status !== "unknown" && last?.mark === mark;
     const held = agrees ?? (sameStatus ? known : undefined);
     // such an answer can take minutes, and after a start of ours no look came before it: then the program itself may tell
-    const own = held === undefined && !unsaid && agent.staysAtWork && (busy || status === "unknown") ? await records.own?.(running, paths) : undefined;
+    const own = held === undefined && agent.staysAtWork && (busy || status === "unknown") ? await records.own?.(running, paths) : undefined;
     const record = held ?? own ?? (stays && last?.busy && at - last.at < CLOSE_MS ? known : undefined);
     // one that looked later may be done before this one: what it saw stays
     if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || own || !last ? mark : last.mark, busy, at });
-    return { terminal, folder: running.folder, agent, program, ...unsaid && { unsaid }, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, agrees: agrees !== undefined && !ahead, sure: (agrees !== undefined && !ahead) || sameStatus || own !== undefined } : null };
+    return { terminal, folder: running.folder, agent, program, ...!record && since !== null && { unsaid: true as const }, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, agrees: agrees !== undefined && !ahead, sure: (agrees !== undefined && !ahead) || sameStatus || own !== undefined } : null };
   }
 
   async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {

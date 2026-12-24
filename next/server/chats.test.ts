@@ -21,12 +21,12 @@ it("knows a conversation that nobody has begun, also under what is left of anoth
       running: async () => ({ folder: "/shop", processes: [], session: null }),
     });
     const found: unknown[] = [];
-    for (const [shows, does] of [[[head, line], "idle"], [[head, said, line], "idle"], [[head, said, "$ claude", head, line], "idle"], [[head, line], "working"], [["$ claude"], "idle"]] as const) {
+    for (const [shows, does] of [[[head, line], "idle"], [[head, said, line], "idle"], [[head, said, "$ claude", head, line], "idle"], [[head, line], "working"], [[head, "❯ 1. Yes, I trust this folder"], "idle"], [["$ claude"], "idle"]] as const) {
       [terminal, status] = [shows.join("\n"), does];
       const { from, conversation, entries } = await chats.read("p");
       found.push([from, conversation !== null, entries.length]);
     }
-    expect(found).toEqual([["record", false, 0], ["record", true, 2], ["record", false, 0], ["screen", false, 1], ["screen", false, 1]]);
+    expect(found).toEqual([["record", false, 0], ["record", true, 2], ["record", false, 0], ["record", false, 0], ["screen", false, 1], ["screen", false, 1]]);
   } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
