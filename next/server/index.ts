@@ -33,6 +33,8 @@ export interface Next {
   fetch(request: Request, until?: Until, owner?: string | null, types?: boolean): Promise<Response | null>;
   /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. */
   socket(url: URL, types: boolean, until?: Until): Wired | null;
+  /** The devices this one tells of what waits. The host has alerts of its own for the earlier screens, and one device is told by one of the two: by the one that it subscribed with last. */
+  alerts: { has(endpoint: string): boolean; drop(endpoint: string): void };
   /** Ends what it started beside the terminals; over once nothing of it is left. */
   stop(): Promise<void>;
 }
@@ -266,7 +268,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   return {
-    stop: () => asides.stop(),
+    alerts: { has: (endpoint) => push?.has(endpoint) ?? false, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
+    stop() { alerts?.stop(); return asides.stop(); },
     socket({ pathname, searchParams }, types, until) {
       const [, pane, what] = PANE.exec(pathname) ?? [];
       return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types, until) : null;

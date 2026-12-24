@@ -160,6 +160,14 @@ export function ensurePushSubscription(alerts?: AlertPrefs): Promise<string | nu
   return request;
 }
 
+/**
+ * The new screens (next/client/alerts.ts) subscribe with the same worker, so a device has one endpoint, and the PC alerts it
+ * for those that did so last. That is this app now: the worker's own part for them tells the PC no new endpoint any more.
+ */
+async function fromNewScreens(): Promise<void> {
+  try { if (await caches.has("ovis-next")) await (await caches.open("ovis-next")).delete("/v1/alerts"); } catch {}
+}
+
 async function subscribeDevice(alerts?: AlertPrefs, handedOver: Recovered | null = null): Promise<string | null> {
   if (!pushSupported() || notificationState() !== "granted") return null;
   if (appPush()) return subscribeApp(alerts);
@@ -175,6 +183,7 @@ async function subscribeDevice(alerts?: AlertPrefs, handedOver: Recovered | null
   }
   subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
   if (handedOver !== null && handedOver.endpoint === subscription.endpoint && handedOver.alerts === alertsKey(alerts)) return subscription.endpoint;
+  await fromNewScreens();
   try {
     await registerPushSubscription(subscription.toJSON(), alerts);
   } catch (error) {

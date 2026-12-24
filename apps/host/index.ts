@@ -745,6 +745,7 @@ export function createServer(
     browserControls,
     tailscaleBinary: options.tailscaleBinary,
   };
+  push.besideNew(services.next.alerts);
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
   accountMove?.resume();
   accountMailbox.start();

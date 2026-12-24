@@ -284,3 +284,20 @@ it("tries again while the push service is busy, and lets go of a device that is 
   // the way into the PC's own network
   for (const endpoint of ["http://push.example/x", "https://192.168.0.1/admin", "https://[::1]/", "https://2130706433/", "https://router/", "https://printer.local/"]) expect(ovis.push.subscribe({ ...browser("x").device, endpoint }, null)).toBe("invalid");
 });
+
+it("tells a device nothing of what waited before it subscribed, and nothing once the earlier screens have it", async () => {
+  const ovis = await start(pane("working")), first = await subscribe(ovis, "first");
+  put(pane("blocked"), question());
+  await pass(11);
+  const second = await subscribe(ovis, "second");
+  await pass(11);
+  expect([first.length, second.length]).toEqual([1, 0]);
+  put(question({ about: "bun lint" }));
+  await pass(11);
+  expect([first.length, second.length]).toEqual([3, 1]);
+  ovis.push.drop("https://push.example/second");
+  ovis.push.drop("https://push.example/nobody");
+  put(question({ about: "bun run build" }));
+  await pass(11);
+  expect([ovis.push.has("https://push.example/first"), second.length]).toEqual([true, 1]);
+});

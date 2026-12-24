@@ -119,15 +119,18 @@ export class Alerts {
     if (wanted && this.#before === undefined) {
       try { this.#before = JSON.parse(readFileSync(this.file, "utf8")) as Told[]; } catch { this.#before = []; /* the first start, or what waits is told once more */ }
       this.#timer = setInterval(() => this.#tell(), 1_000);
-    } else if (!wanted && this.#before) {
-      clearInterval(this.#timer);
-      this.#before = undefined;
-      for (const { leave } of this.#callers.values()) leave();
-      this.#callers.clear();
-    }
+    } else if (!wanted) this.stop();
     if (wanted) this.#listen(this.sources());
     // nobody says when one that is kept out now is let in again
     if (!wanted && this.push.known()) setTimeout(() => this.follow(), 60_000).unref();
+  }
+
+  /** Listens to no list any more: nobody wants alerts, or Ovis ends. */
+  stop(): void {
+    clearInterval(this.#timer);
+    this.#before = undefined;
+    for (const { leave } of this.#callers.values()) leave();
+    this.#callers.clear();
   }
 
   /** Begins with the PCs that are new in the list, and ends with those that are gone from it. */
@@ -168,8 +171,9 @@ export class Alerts {
       // between two tries it may have been answered, muted, or no more wished for
       const alertFor = ({ wishes, language, answers }: Listener): Alert | null => caller.calls.get(call.pane.id) === call && !call.pane.quiet && wants(wishes) ? alertOf(of, call, { language, answers: answers && !caller.watch }, since) : null;
       for (const device of devices) {
-        const early = call.kind === "finished" && device.wishes.finished === "always" ? LONG_MS - SHORT_MS : 0;
-        if (call.to.includes(device.endpoint) || !wants(device.wishes) || now < call.due - early) continue;
+        const due = call.due - (call.kind === "finished" && device.wishes.finished === "always" ? LONG_MS - SHORT_MS : 0);
+        // what waited before it subscribed, it was told by the earlier screens or is looking at
+        if (call.to.includes(device.endpoint) || !wants(device.wishes) || now < due || due < device.since) continue;
         call.to.push(device.endpoint);
         this.#keep();
         void this.push.send(device.endpoint, alertFor, call.kind !== "finished").then((taken) => { if (taken && since !== undefined) this.counts!.alert("delivered", since); });

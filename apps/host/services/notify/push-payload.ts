@@ -306,6 +306,8 @@ export interface PushService {
   onTerminalsLost(machineId?: string): Promise<void>;
   onFailed(paneId: string, machineId?: string, failedBeforeQueuedTurn?: true): Promise<void>;
   mutesChanged(): void;
+  /** The alerts of the new screens (next/server/push.ts), which come to the same subscription: a device is told by the one that it subscribed with last. */
+  besideNew(alerts: { has(endpoint: string): boolean; drop(endpoint: string): void }): void;
   settled(): Promise<void>;
 }
 

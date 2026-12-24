@@ -21,8 +21,8 @@ const Keys = z.object({ publicKey: z.string(), privateKey: z.string() });
 /** `owner`: who subscribed it, as the host knows them; null for the person at this PC. `gone`: its push service said so, and a browser may still hand that address over. */
 const Device = z.extend(AlertDevice, { owner: z.nullable(z.string()), gone: z.optional(z.boolean()) });
 type Device = z.infer<typeof Device>;
-/** `answers`: it may also answer. */
-export type Listener = Device & { answers: boolean };
+/** `answers`: it may also answer. `since`: when it subscribed, 0 for one that already had when Ovis was started. */
+export type Listener = Device & { answers: boolean; since: number };
 
 /** What a device may do now; null: it is not let in any more. */
 export type Access = "all" | "watch" | null;
@@ -31,6 +31,7 @@ export type Access = "all" | "watch" | null;
 export class Push {
   #devices: Device[] | undefined;
   #topics = new Map<string, Map<string, number>>();
+  #since = new Map<string, number>();
 
   /** `folder` has the key pair all devices of this PC subscribed with. */
   constructor(private readonly folder: string, private readonly access: (owner: string | null) => Access) {}
@@ -58,11 +59,15 @@ export class Push {
 
   /** The devices that may be told now. */
   devices(): Listener[] {
-    return this.#all().flatMap((device) => { const access = device.gone ? null : this.access(device.owner); return access ? [{ ...device, answers: access === "all" }] : []; });
+    return this.#all().flatMap((device) => { const access = device.gone ? null : this.access(device.owner); return access ? [{ ...device, answers: access === "all", since: this.#since.get(device.endpoint) ?? 0 }] : []; });
   }
 
   /** Whether any device wants alerts, let in now or not. */
   known(): boolean { return this.#all().some(({ gone }) => !gone); }
+
+  /** Whether this device is told here; `drop`: it is told elsewhere from now on, whoever owned it. */
+  has = (endpoint: string): boolean => this.#all().some((device) => !device.gone && device.endpoint === endpoint);
+  drop(endpoint: string): void { if (this.has(endpoint)) this.#put(this.#all().filter((device) => device.gone || device.endpoint !== endpoint)); }
 
   subscribe(device: AlertDevice, owner: string | null): "taken" | "invalid" | "gone" {
     // a browser has only addresses with https here; anything else would have this PC knock on doors in its own network
@@ -70,6 +75,7 @@ export class Push {
     if (protocol !== "https:" || isIP(hostname.replace(/^\[|\]$/g, "")) || !/\.(?!local$|localhost$|internal$)[a-z][a-z\d-]*$/i.test(hostname)) return "invalid";
     if (Buffer.from(device.keys.p256dh, "base64url").length !== 65 || Buffer.from(device.keys.auth, "base64url").length !== 16) return "invalid";
     if (this.#all().some(({ endpoint, gone }) => gone && endpoint === device.endpoint)) return "gone";
+    if (!this.has(device.endpoint)) this.#since.set(device.endpoint, Date.now());
     this.#put([...this.#all().filter(({ endpoint }) => endpoint !== device.endpoint), { ...device, owner }]);
     return "taken";
   }

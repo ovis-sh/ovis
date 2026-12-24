@@ -87,6 +87,7 @@ export function createPushService(options: PushServiceOptions): PushService {
   const deviceName = (held: PushSubscriptionRecord): string => samePhoneApp(held, held) ? `phone:${keyFingerprint(held.keys)}` : endpointHash(held.endpoint);
   const deliveryPath = join(options.stateDir, "push-delivery.json");
   let deliveries: Map<string, DeliveryRecord> | null = null;
+  let newScreens: Parameters<PushService["besideNew"]>[0] | undefined;
 
   /** Created on first need: a server nobody subscribes to never writes a key. */
   function keys(): { publicKey: string; privateKey: string } {
@@ -495,7 +496,7 @@ export function createPushService(options: PushServiceOptions): PushService {
   /** Who hears of a question this pane asks now, by what the book names them. */
   function questionTo(machineId: string, paneId: string): string[] {
     if (muted(machineId, paneId)) return [];
-    const to = wanting(({ alerts = DEFAULT_ALERTS }) => alertPcAllowed(alerts, ...pcKeys(machineId)) && delayFor(alerts, "blocked", null) !== null);
+    const to = wanting(({ endpoint, alerts = DEFAULT_ALERTS }) => !newScreens?.has(endpoint) && alertPcAllowed(alerts, ...pcKeys(machineId)) && delayFor(alerts, "blocked", null) !== null);
     return [...new Set(to.map(deviceName))];
   }
 
@@ -531,7 +532,8 @@ export function createPushService(options: PushServiceOptions): PushService {
   // that shows none), so a device's alert choices are applied here, not on the device.
   const wants = (subscription: PushSubscriptionRecord, kind: AlertKind, machineId: string): boolean => {
     const prefs = subscription.alerts ?? DEFAULT_ALERTS;
-    return alertKindAllowed(prefs, kind) && alertPcAllowed(prefs, ...pcKeys(machineId));
+    // the new screens tell their devices what a pane asks, and that it finished or failed, but never that one ended
+    return (kind === "ended" || !newScreens?.has(subscription.endpoint)) && alertKindAllowed(prefs, kind) && alertPcAllowed(prefs, ...pcKeys(machineId));
   };
 
   const delayFor = alertDelays(timing);
@@ -749,6 +751,7 @@ export function createPushService(options: PushServiceOptions): PushService {
         ...(browser === undefined ? {} : { browser_keys: browser }) });
       if (retiredUnwritten) persistRetired();
       persist(next);
+      newScreens?.drop(subscription.endpoint);
       // the record of the subscription this replaces (another owner, other keys) is not the new one's
       const identity = identityOf({ ...subscription, device_id: deviceId });
       const replacedHashes = new Set(over.map((held) => endpointHash(held.endpoint)));
@@ -778,6 +781,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const next = without((_, held) => ends(held));
       if (next) persist(next);
       else if (stale) persist(new Map(store()));
+      newScreens?.drop(endpoint);
       // an explicit goodbye takes the endpoint's history with it, but never its retired mark: this route proves
       // neither owner nor keys, and a mark it cleared would let anyone register a retired endpoint again with
       // keys of their own (#1038). The mark goes only with its owner's revocation
@@ -1067,6 +1071,8 @@ export function createPushService(options: PushServiceOptions): PushService {
         urgency: "high", to, wanted: (subscription) => wants(subscription, "ended", machineId), inUse: windowInUse,
       });
     },
+
+    besideNew(alerts) { newScreens = alerts; },
 
     mutesChanged() {
       for (const entry of [...unsent]) {
