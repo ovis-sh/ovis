@@ -84,7 +84,8 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     // a reload in them closes them, and the setup guide is opened from them in today's
     await page.getByRole("link", { name: "Settings" }).tap();
     await page.getByRole("tab", { name: "Appearance" }).waitFor();
-    await page.waitForFunction(() => (history.state as Record<string, unknown> | null)?.["ovis:settings"] !== undefined);
+    // they have an entry of their own by then, and the one under it no longer asks for them
+    await page.waitForFunction(() => (history.state as Record<string, unknown> | null)?.["ovis:settings"] !== undefined && !location.search.includes("settings="));
     await page.reload();
     await at(page, "/next/");
     await page.getByRole("link", { name: "Settings" }).tap();
