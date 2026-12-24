@@ -220,7 +220,8 @@ function events(list: List, until: Until | undefined, limits: { wanted: boolean;
     wake();
     for (const stop of ends.splice(0)) stop();
   };
-  const all = (): Event => only(list.all(), limits.shown());
+  let shown = limits.shown();
+  const all = (): Event => only(list.all(), shown = limits.shown());
   /** Undone at the end, or at once where the end came first. */
   const atEnd = (stop: () => void): void => { if (open) ends.push(stop); else stop(); };
   const tell = (text: () => string): void => {
@@ -230,10 +231,13 @@ function events(list: List, until: Until | undefined, limits: { wanted: boolean;
   };
   const body = new ReadableStream<Uint8Array>({
     async start(stream) {
-      const pulse = setInterval(() => { if (!due) tell(() => ":\n\n"); }, PULSE_MS);
+      const pulse = setInterval(() => {
+        // somebody turned it on or off for all: nothing of that is news of the list
+        if (!due) tell(shown === limits.shown() ? () => ":\n\n" : () => line(all()));
+      }, PULSE_MS);
       atEnd(() => clearInterval(pulse));
       if (until) atEnd(until(() => { if (open) stream.close(); end(); }));
-      atEnd(await list.listen((event) => tell(due ? () => line(all()) : () => line(only(event, limits.shown()))), limits.wanted));
+      atEnd(await list.listen((event) => tell(due ? () => line(all()) : () => line(only(event, shown))), limits.wanted));
     },
     async pull(stream) {
       while (open && !due) await new Promise<void>((resolve) => { wake = resolve; });
@@ -248,7 +252,7 @@ function events(list: List, until: Until | undefined, limits: { wanted: boolean;
 /** The same without the accounts, where they are not `shown`. */
 function only(event: Event, shown: boolean): Event {
   if (shown) return event;
-  return event.type === "all" ? { ...event, entities: event.entities.filter(({ kind }) => kind !== "limit") } : { ...event, put: event.put.filter(({ kind }) => kind !== "limit") };
+  return event.type === "all" ? { ...event, entities: event.entities.filter(({ kind }) => kind !== "limit") } : { ...event, put: event.put.filter(({ kind }) => kind !== "limit"), gone: event.gone.filter((key) => !key.startsWith("limit:")) };
 }
 
 const line = (event: Event): string => `data: ${JSON.stringify(event)}\n\n`;

@@ -59,6 +59,8 @@ export class Limits {
     const hidden = this.hidden();
     if (!hidden) {
       this.#say("none is read: usage is off, no device that listens shows it, or the list of removed accounts cannot be read");
+      // whoever wants it next need not wait
+      this.#looked = 0;
       return [];
     }
     if (!this.#reading && Date.now() - this.#looked >= LOOK_MS) {
@@ -130,9 +132,9 @@ export class Limits {
       }
       this.#known.set(id, { ...from, limit: { ...limit, problem }, next: Date.now() + wait, soonest: Date.now() + quiet });
     }));
-    const known = [...this.#known.values()], problems = known.flatMap(({ limit }) => limit.problem ?? []);
+    const hidden = [...accounts.values()].filter((sources) => this.#isHidden(sources.flatMap(({ names }) => names))).length, problems = [...this.#known.values()].flatMap(({ limit }) => limit.problem ?? []);
     this.#say([
-      `${accounts.size} found, ${own.length} on this PC and ${hub?.length ?? 0} in the hub`, `${accounts.size - known.length} hidden`,
+      `${accounts.size} found, ${own.length} on this PC and ${hub?.length ?? 0} in the hub`, `${hidden} hidden`,
       ...[...new Set(problems)].sort().map((problem) => `${problems.filter((one) => one === problem).length} ${problem}`), ...notes.sort(),
     ].join("; "));
   }
