@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Pc } from "../../../../next/protocol/v1.ts";
+import type { Pc, Pin } from "../../../../next/protocol/v1.ts";
 import { until } from "../../../../next/server/live.fixture.ts";
 import { type Machine, paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { createServer } from "../../index.ts";
@@ -55,7 +55,15 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   // a pane there is muted here, where today's Ovis keeps that too, and by nobody who may only watch
   const mute = async (headers: Record<string, string>, path = "/v1/mute") => (await fetch(a.base + path, { method: "POST", headers, body: JSON.stringify({ pane: "p", pc: id, on: true }) })).status;
   expect([await mute(watcher), await mute(signedIn, `/pc/${id}/v1/mute`), await mute(signedIn)]).toEqual([403, 404, 204]);
-  expect((await (await fetch(`${a.base}/api/preferences`, { headers: signedIn })).json() as { muted_panes: string[] }).muted_panes).toEqual([paneStorageId(id, "p")]);
+  const kept = async () => await (await fetch(`${a.base}/api/preferences`, { headers: signedIn })).json() as { muted_panes: string[]; pins: string[] };
+  expect((await kept()).muted_panes).toEqual([paneStorageId(id, "p")]);
+  // so is what is pinned, and everybody is told of it
+  const pin = async (headers: Record<string, string>, pin: Pin, path = "/v1/pin") => (await fetch(a.base + path, { method: "POST", headers, body: JSON.stringify({ pin, on: true }) })).status, there = { pc: id, kind: "workspace", id: "w1" } as const, here = { kind: "pane", id: "w2:p1" } as const;
+  expect([await pin(watcher, here), await pin(signedIn, here, `/pc/${id}/v1/pin`), await pin(signedIn, there), await pin(signedIn, here)]).toEqual([403, 404, 204, 204]);
+  expect((await kept()).pins).toEqual([`${id}:workspace:w1`, "local:w2:p1"]);
+  expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).pins).toEqual([there, here]);
+  // one of a pane that is not there goes with the next change, but none of another PC
+  expect([await pin(signedIn, there), (await kept()).pins]).toEqual([204, [`${id}:workspace:w1`]]);
 
   await b.app.stop();
   await until(async () => await status("/v1/load") === 503);

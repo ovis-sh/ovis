@@ -3,13 +3,18 @@ import type { Workspace } from "../protocol/v1.ts";
 
 // it belongs to a browser: what it reads of one while it loads
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
-const { branchNote, nameOf, treeOf } = await import("./workspaces.ts");
+const { branchNote, nameOf, pinnedFirst, treeOf } = await import("./workspaces.ts");
 
 const on = (name: string, repo?: string, linked = false, branch?: string): Workspace => ({ kind: "workspace", id: name, name, panes: [], tabs: [], branch, ...repo ? { repo: { id: repo, linked } } : {} });
 
 it("hangs each worktree under the nearest workspace on its main checkout before it, else the first, else nowhere", () => {
   const tree = treeOf([on("early", "a", true), on("a1", "a"), on("alone", "b", true), on("w1", "a", true), on("daily"), on("a2", "a"), on("w2", "a", true)]);
   expect(tree.map(({ workspace, under }) => [workspace.name, ...under.map(({ name }) => name)])).toEqual([["a1", "early", "w1"], ["alone"], ["daily"], ["a2", "w2"]]);
+});
+
+it("puts what is pinned first, a workspace with its worktrees and a pinned worktree by itself", () => {
+  const tree = pinnedFirst(treeOf([on("shop", "a"), on("w1", "a", true), on("w2", "a", true), on("daily"), on("notes")]), ["notes", "w2", "gone", "daily"]);
+  expect(tree.map(({ workspace, under }) => [workspace.name, ...under.map(({ name }) => name)])).toEqual([["notes"], ["w2"], ["daily"], ["shop", "w1"]]);
 });
 
 it("names a worktree without what was added to its name, and its branch only where that says more", () => {

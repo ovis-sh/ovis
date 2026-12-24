@@ -1,5 +1,5 @@
 import { panesIn } from "../protocol/shape.ts";
-import type { Pane, Pc, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
+import type { Pane, Pc, Pin, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
 import { onHidden, settings, touch } from "./settings.ts";
@@ -110,6 +110,14 @@ export const isOn = ({ connection, brief }: PcView): boolean => connection === "
 export const isAway = (pcs: readonly PcView[], pc: PcView): boolean => !isOn(pc) && pc.connection !== "connecting" && (isSaid(pc) || pcs.some(isOn));
 /** Why there is nothing to see of a pane of `pc`, which may not be in the list. */
 export const whyNone = (pcs: readonly PcView[], pc = ownOf(pcs)): string => isOn(pc) ? t.gone : t.connection[pc.connection];
+
+/** What is pinned, in its order, each with the PC it is on: the one the page belongs to keeps that for all of them, as in today's Ovis. */
+export const pinsIn = (pcs: readonly PcView[]): (Pin & { on: PcView })[] => (pcOf(ownOf(pcs))?.pins ?? []).flatMap((pin) => {
+  const on = pcs.find(({ id }) => id === (pin.pc ?? null));
+  return on ? [{ ...pin, on }] : [];
+});
+/** The id today's Ovis has for a pane, which is another one once it went to another workspace. */
+export const todays = ({ id, own }: Pane): string => own ?? id;
 
 export const pcOf = ({ entities }: PcView): Pc | undefined => entities.get("pc") as Pc | undefined;
 export const paneOf = ({ entities }: PcView, id: string): Pane | undefined => entities.get(`pane:${id}`) as Pane | undefined;

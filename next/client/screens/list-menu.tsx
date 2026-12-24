@@ -1,12 +1,14 @@
-import { Bell, BellOff, Bot, ChevronDown, ChevronRight, FolderOpen, GitBranch, History, Pencil, Trash2, X } from "lucide-react";
+import { Bell, BellOff, Bot, ChevronDown, ChevronRight, FolderOpen, GitBranch, History, Pencil, Pin, PinOff, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
-import type { Mute, Tab, Workspace } from "../../protocol/v1.ts";
+import type { Mute, PinChange, Tab, Workspace } from "../../protocol/v1.ts";
 import { AskedMenu, type Subject, useAsked } from "../asked.tsx";
+import type { Choice } from "../more.tsx";
 import type { PcView } from "../pc.ts";
-import { linkToNew, paneOf, tabOf, tabsOf, workspacesOf } from "../pcs.ts";
+import { linkToNew, ownOf, paneOf, pcOf, pinsIn, tabOf, tabsOf, todays, workspacesOf } from "../pcs.ts";
 import { Rename } from "../rename.tsx";
-import { isReached } from "../way.ts";
+import { used } from "../used.ts";
+import { isOwn, isReached } from "../way.ts";
 import { t } from "../words.ts";
 import { nameOf, treeOf } from "../workspaces.ts";
 import { CloseWorkspace } from "./close.tsx";
@@ -24,14 +26,22 @@ export function ListMenu({ pcs, chosen, isOpen, fold }: { pcs: readonly PcView[]
   const workspace = pc && workspacesOf(pc).find((one) => pane ? one.panes.includes(pane.id) : one.id === id), tab = pc && pane && tabOf(pc, pane);
   const shown = chosen?.startsWith(`${address}|`) ? chosen.slice(address!.length + 1) : undefined, layout = useLayout(pc, workspace, pc && shown !== undefined ? paneOf(pc, shown) : undefined);
   const [ofPc, tell, asksOfPc] = usePcChoices(pcs, layout);
-  const under = pc && workspace ? treeOf(workspacesOf(pc)).find((branch) => branch.workspace === workspace)?.under ?? [] : [];
+  const pins = pinsIn(pcs).filter(({ on }) => on === pc), under = pc && workspace ? treeOf(workspacesOf(pc)).find((branch) => branch.workspace === workspace)?.under ?? [] : [];
 
   const subject = (): Subject | null => {
     if (!pc) return null;
     if (kind === "pc") return { title: pc.name, choices: ofPc(pc) };
     if (!workspace) return null;
+    /** The PC the page belongs to keeps the pins of all of them, as for today's page. */
+    const pinned = (kind: "workspace" | "pane", id: string, pin: string, unpin: string): Choice[] => {
+      const is = pins.find((one) => one.kind === kind && one.id === id);
+      // of an agent that is locked today's Ovis does not take it away either, and what is no workspace gets none here
+      if (!pcOf(ownOf(pcs))?.pins || is?.locked || (!is && kind === "workspace" && workspace.loose)) return [];
+      return [{ icon: is ? PinOff : Pin, label: is ? unpin : pin, act: () => void tell("/v1/pin", "POST", { pin: { kind, id, ...pc.id !== null && { pc: pc.id } }, on: !is } satisfies PinChange).then((done) => { if (done && isOwn(pc.address)) used(kind === "pane" ? "agent_pin" : "workspace_pin"); }) }];
+    };
     const begin = { icon: Bot, label: words.newAgentTab, href: linkToNew(pc, workspace.id) };
     if (kind === "workspace") return { title: nameOf(workspace), place: <span className="font-mono">{[workspace.branch, workspace.folder].filter(Boolean).join(" · ")}</span>, choices: [
+      ...pinned("workspace", workspace.id, words.pinWorkspace, words.unpinWorkspace),
       begin,
       // nor is it named here where somebody else says which tab a terminal is in
       ...workspace.loose || tabsOf(pc, workspace).every(({ fixed }) => fixed) ? [] : [{ icon: Pencil, label: words.renameWorkspace, act: () => rename(workspace) }],
@@ -39,17 +49,18 @@ export function ListMenu({ pcs, chosen, isOpen, fold }: { pcs: readonly PcView[]
       ...workspace.loose ? [] : [{ icon: X, label: under.length > 0 ? words.closeGroup : t.closeWorkspace, ends: true as const, act: () => setCloses(key) }],
       ...workspace.worktrees === "starts" ? [{ icon: GitBranch, label: words.newWorktree, href: `${linkToNew(pc, workspace.id)}/worktree` }, { icon: FolderOpen, label: words.openWorktree, href: `${linkToNew(pc, workspace.id)}/worktrees` }] : [],
       ...workspace.worktrees === "deletes" ? [{ icon: Trash2, label: words.deleteWorktree, ends: true as const, act: () => setDeletes(key) }] : [],
-      ...under.length > 0 && isOpen ? [{ icon: isOpen(key) ? ChevronDown : ChevronRight, label: isOpen(key) ? words.fold : words.unfold, act: () => fold(key) }] : [],
+      // a pinned one stands elsewhere
+      ...isOpen && under.some(({ id }) => !pins.some((one) => one.kind === "workspace" && one.id === id)) ? [{ icon: isOpen(key) ? ChevronDown : ChevronRight, label: isOpen(key) ? words.fold : words.unfold, act: () => fold(key) }] : [],
     ] };
     const panes = tab ? panesIn(tab.shape).length : 0;
     if (!pane) return null;
     // a PC calls for those behind it too, and knows each pane as today's Ovis does
-    const itself = isReached(pc.address), mute = pane.agent ? [{ icon: pane.quiet ? Bell : BellOff, label: pane.quiet ? words.unmute : words.mute, act: () => void tell(`${itself ? pc.address : ""}/v1/mute`, "POST", { pane: pane.own ?? pane.id, on: !pane.quiet, ...!itself && { pc: pc.id! } } satisfies Mute) }] : [];
+    const itself = isReached(pc.address), own = pane.agent ? [...pinned("pane", todays(pane), words.pinAgent, words.unpinAgent), { icon: pane.quiet ? Bell : BellOff, label: pane.quiet ? words.unmute : words.mute, act: () => void tell(`${itself ? pc.address : ""}/v1/mute`, "POST", { pane: todays(pane), on: !pane.quiet, ...!itself && { pc: pc.id! } } satisfies Mute) }] : [];
     const [next, ...rest] = [...tab ? toWorkspace(pc, layout, workspace, tab, pane.title) : [], begin, ...tab ? [
       { icon: Pencil, label: t.renameTab, act: () => rename(tab) },
       { icon: X, label: panes > 1 ? words.closePanes(panes) : t.closeTab, ends: true as const, act: () => layout.close(tab) },
     ] : []];
-    return { title: pane.title, place: nameOf(workspace), choices: [...mute, { ...next!, ...mute.length > 0 && { part: "" } }, ...rest] };
+    return { title: pane.title, place: nameOf(workspace), choices: [...own, { ...next!, ...own.length > 0 && { part: "" } }, ...rest] };
   };
   return <>
     {asked?.open && <AskedMenu asked={asked} subject={subject()} onClose={close} />}

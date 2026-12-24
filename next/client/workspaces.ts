@@ -18,6 +18,15 @@ export function treeOf(workspaces: readonly Workspace[]): Branch[] {
   return workspaces.flatMap((workspace, at) => parents[at] === undefined ? [{ workspace, under: workspaces.filter((_, i) => parents[i] === at) }] : []);
 }
 
+/** The pinned ones first, in the order of `pins`: a workspace with its worktrees, a worktree by itself. */
+export function pinnedFirst(branches: readonly Branch[], pins: readonly string[]): Branch[] {
+  const isPinned = ({ id }: Workspace): boolean => pins.includes(id), place = ({ workspace }: Branch): number => isPinned(workspace) ? pins.indexOf(workspace.id) : pins.length;
+  return [
+    ...branches.map(({ workspace, under }) => ({ workspace, under: under.filter((other) => !isPinned(other)) })),
+    ...branches.flatMap(({ under }) => under.filter(isPinned)).map((workspace) => ({ workspace, under: [] })),
+  ].sort((a, b) => place(a) - place(b));
+}
+
 /** A worktree's name without what was added to make it unlike others, `worktree-brave-valley-7fc6`: only where both ends are there, for any other name is somebody's own. */
 export const nameOf = ({ name, repo }: Workspace): string => (repo?.linked && /^worktree-(.+)-[0-9a-f]{4}$/.exec(name)?.[1]) || name;
 

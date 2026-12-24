@@ -1,0 +1,48 @@
+import type { Host } from "../../../next/server/index.ts";
+import { sidebarPinKey } from "../../../packages/protocol/attention.ts";
+import { LOCAL_MACHINE } from "../../../packages/protocol/machines.ts";
+import { type PreferencesChange, type SharedPreferences, sharedPreferencesBody } from "../../../packages/protocol/preferences.ts";
+
+type Pins = NonNullable<Host["pins"]>;
+type Pin = ReturnType<Pins["all"]>[number];
+interface Kept { get(): SharedPreferences; set(change: PreferencesChange): unknown }
+
+const WORKSPACE = "workspace:";
+/** As today's list names them (apps/web/src/lib/sidebarPins.ts). */
+const keyOf = ({ kind, id, pc = LOCAL_MACHINE }: Pin): string => sidebarPinKey(pc, kind === "workspace" ? WORKSPACE + id : id);
+
+function pinOf(key: string): Pin | null {
+  const at = key.indexOf(":"), pc = key.slice(0, at), rest = key.slice(at + 1), workspace = rest.startsWith(WORKSPACE), id = workspace ? rest.slice(WORKSPACE.length) : rest;
+  return at < 1 || id === "" ? null : { ...pc !== LOCAL_MACHINE && { pc }, kind: workspace ? "workspace" : "pane", id };
+}
+
+/** The pins that today's list keeps for all devices, for the new client (next/). */
+export function nextPins(kept: Kept): Pins {
+  const now = (): readonly string[] => kept.get().pins ?? [];
+  return {
+    all() {
+      const { agentLocks, lockedAgents } = kept.get().settings, locked: readonly unknown[] = agentLocks === true && Array.isArray(lockedAgents) ? lockedAgents : [];
+      return now().flatMap((key) => { const pin = pinOf(key); return pin ? { ...pin, ...locked.includes(key) && { locked: true } } : []; });
+    },
+    pin(pin, on, gone) {
+      const key = keyOf(pin), others = now().filter((one) => { const other = pinOf(one); return one === key || !other || !gone(other); });
+      // one that is pinned already keeps its place
+      const pins = !on ? others.filter((one) => one !== key) : others.includes(key) ? others : [...others, key], wanted = sharedPreferencesBody({ settings: {}, pins });
+      // what is not read back would leave nothing pinned
+      if (!wanted) throw new Error("No more can be pinned");
+      if (pins.join("\n") === now().join("\n")) return;
+      // a lock goes with its pin, as in today's list: whoever gets the id, or is pinned again, is not locked by it
+      const { lockedAgents } = kept.get().settings, locks = Array.isArray(lockedAgents) ? lockedAgents.filter((one) => one !== key && pins.includes(one as string)) : [];
+      kept.set({ ...wanted, settings: Array.isArray(lockedAgents) && locks.length < lockedAgents.length ? { lockedAgents: locks } : {} });
+    },
+  };
+}
+
+/** An agent keeps its pin and its lock where herdr gives it another id. What was kept under that id was of a pane that is gone. */
+export function carryPin(kept: Kept, pc: string, from: string, to: string): void {
+  if (from === to) return;
+  const before = sidebarPinKey(pc, from), after = sidebarPinKey(pc, to), { pins, settings } = kept.get();
+  const carried = (list: unknown): string[] | undefined => Array.isArray(list) && (list.includes(before) || list.includes(after)) ? list.filter((key) => key !== after).map((key) => key === before ? after : key) : undefined;
+  const pinned = carried(pins), locked = carried(settings.lockedAgents);
+  if (pinned || locked) kept.set({ settings: locked ? { lockedAgents: locked } : {}, ...pinned && { pins: pinned } });
+}

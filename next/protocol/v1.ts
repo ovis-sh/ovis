@@ -32,6 +32,10 @@ export type OtherPc = z.infer<typeof OtherPc>;
 export const Stopped = z.object({ restart: id, panes: z.array(z.object({ pane: id, agent: z.object({ id, name: z.string() }), at: time })) });
 export type Stopped = z.infer<typeof Stopped>;
 
+/** What stands first in the list: a workspace, or the agent of a pane, of the PC `pc` where it is not the one that tells it. `id` is the one today's Ovis has for it. */
+export const Pin = z.object({ pc: z.optional(id), kind: z.enum(["workspace", "pane"]), id, /** Told of an agent that today's Ovis lets nobody close: with the pin it would lose that too. */ locked: z.optional(z.boolean()) });
+export type Pin = z.infer<typeof Pin>;
+
 export const Pc = z.object({
   kind: z.literal("pc"),
   name: z.string(),
@@ -47,6 +51,8 @@ export const Pc = z.object({
   /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
   usage: z.optional(z.nullable(z.boolean())),
   stopped: z.optional(Stopped),
+  /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
+  pins: z.optional(z.array(Pin)),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -283,6 +289,9 @@ export type Seen = z.infer<typeof Seen>;
 /** POST /v1/mute, of a PC this device reaches by itself, which calls for its own panes and for those of the PCs behind it: whether nobody wants to hear of `pane`, by the id today's Ovis has for it, of the PC `pc` where it is not its own. The pane is `quiet` then. */
 export const Mute = z.object({ pane: id, pc: z.optional(id), on: z.boolean() });
 export type Mute = z.infer<typeof Mute>;
+/** POST /v1/pin, of the PC whose `Pc.pins` that is: pins it behind the others, or no more. */
+export const PinChange = z.object({ pin: Pin, on: z.boolean() });
+export type PinChange = z.infer<typeof PinChange>;
 
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:

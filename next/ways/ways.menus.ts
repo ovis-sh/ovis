@@ -466,6 +466,41 @@ export const MENU_WAYS: Ways = {
     equal(await page.evaluate("localStorage.getItem('ovis:next-last')"), null);
   } },
 
+  "a workspace and an agent are pinned from their row and stand first, one of another PC too, until they are not": { ...PC, async walk({ page, pc, open }) {
+    const pins = () => (pc.entities.get("pc") as Pc).pins, agents = page.locator(".agents"), pinned = agents.getByRole("region", { name: "Pinned" }).locator(".title");
+    const shows = async (names: Locator, wanted: string[]): Promise<void> => { await until(async () => (await names.allTextContents()).slice(0, wanted.length).join() === wanted.join()); };
+    pc.put({ ...pc.entities.get("pc") as Pc, pins: [] });
+    pc.change("count", { parent: "retry" });
+    await open("/next/pane/pay");
+    const pick = async (kind: string, id: string, does: string): Promise<void> => { equal((await menuOf(page, row(page, kind, id)))[0], does); await entry(page, does).click(); };
+    await pick("agent", "/pc/mini|flag", "Pin agent");
+    await shows(pinned, ["--retry 옵션"]);
+    // its helper goes along, and nobody stands there twice
+    await pick("agent", "|retry", "Pin agent");
+    await shows(pinned, ["--retry 옵션", "재시도 테스트", "재고 세기"]);
+    equal(await agents.getByText("재시도 테스트").count(), 1);
+    // a worktree stands by itself, a workspace with those that are left
+    await pick("workspace", "|stock", "Pin workspace");
+    await pick("workspace", "|checkout", "Pin workspace");
+    const list = page.locator(".pc").first();
+    await shows(list.locator(".title"), ["brave-valley", "checkout-api", "환불 화면"]);
+    await until(async () => await list.getByRole("img", { name: "Pinned" }).count() === 2);
+    deepEqual(pins(), [{ kind: "pane", id: "flag", pc: "mini" }, { kind: "pane", id: "retry" }, { kind: "workspace", id: "stock" }, { kind: "workspace", id: "checkout" }]);
+    await page.evaluate("localStorage.setItem('ovis:next-agent-order', JSON.stringify({ by: 'workspace' }))");
+    await page.reload();
+    await shows(pinned, ["--retry 옵션", "재시도 테스트", "재고 세기"]);
+    await see(pinned.first().locator("..").getByText("cli-tools"));
+    await pick("agent", "/pc/mini|flag", "Unpin agent");
+    await shows(pinned, ["재시도 테스트", "재고 세기"]);
+    await see(agents.getByRole("region", { name: "cli-tools" }).getByText("--retry 옵션"));
+    await pick("workspace", "|checkout", "Unpin workspace");
+    await until(async () => await list.getByRole("img", { name: "Pinned" }).count() === 1);
+    // with the pin of one that is locked in today's Ovis the lock would go
+    pc.put({ ...pc.entities.get("pc") as Pc, pins: [{ kind: "pane", id: "retry", locked: true }] });
+    await until(async () => await list.getByRole("img", { name: "Pinned" }).count() === 0);
+    equal((await menuOf(page, row(page, "agent", "|retry")))[0], "Mute alerts");
+  } },
+
   "a link in a chat opens and is copied from its own menu, beside that of the pane": { ...PC, async walk({ page, open }) {
     await open("/next/pane/pay");
     const link = page.locator(".scroller a[href*=\"/file/\"]").first();
