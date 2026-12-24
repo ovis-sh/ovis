@@ -13,11 +13,12 @@ import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, paneOf, tabsOf } from "../pcs.ts";
 import { isRead } from "../read.ts";
-import { HOME, screenAt } from "../way.ts";
+import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
 import { lastOf, viewed } from "../workspaces.ts";
 
 const useSure = later(() => import("../sure.tsx"));
+const useAhead = later(() => import("../typed-ahead.ts"));
 export function Ask(asked: ComponentProps<NonNullable<ReturnType<typeof useSure>>["Sure"]>) {
   const part = useSure();
   return part && <part.Sure {...asked} />;
@@ -46,18 +47,30 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   const [made, setMade] = useState<{ pane: string; from: string } | null>(null), [naming, name] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null), [asked, setAsked] = useState<{ tab: Tab; pane: string | undefined; ending: string } | null>(null);
   /** What is being closed, tabs and panes, until the PC says that it is gone: it does not count for what is left. */
-  const [going, setGoing] = useState<readonly string[]>([]);
+  const [going, setGoing] = useState<readonly string[]>([]), ahead = useAhead();
   // the pane it made is opened as soon as the PC tells of it, for somebody who still is where it was asked for
   useEffect(() => {
     if (!made || !pc || (made.from === screenAt(location.href) && !paneOf(pc, made.pane))) return;
     setMade(null);
-    if (made.from === screenAt(location.href)) go(linkTo(pc, made.pane, "terminal"), true);
+    if (made.from !== screenAt(location.href)) return ahead?.letGo(made.from);
+    const link = linkTo(pc, made.pane, "terminal");
+    go(link, true, ahead?.leadTo(`${pc.address}/v1/panes/${encodeURIComponent(made.pane)}`, made.from, screenAt(link)) === false);
   });
+  // one that ended at once is never told of
+  const live = pc?.connection === "live";
+  useEffect(() => {
+    if (!made || !live) return;
+    const timer = setTimeout(() => { setMade(null); ahead?.letGo(made.from); setFailed(t.startedAndGone); }, 10_000);
+    return () => clearTimeout(timer);
+  }, [made, live, ahead]);
   useEffect(() => () => setAsked(null), [pc?.address, shown?.id]);
 
   const change = async (what: Change): Promise<boolean | null> => {
     setFailed(null);
-    const from = screenAt(location.href), outcome = await ask(pc!.address, what);
+    const from = screenAt(location.href), makes = what.do === "new_tab" || what.do === "split";
+    if (makes) ahead?.typeAhead(from);
+    const outcome = await ask(pc!.address, what);
+    if (makes && !("pane" in outcome && outcome.pane)) ahead?.letGo(from);
     if ("unsure" in outcome) setFailed(t.maybeDone);
     else if ("failed" in outcome) setFailed(`${t.notDone} ${outcome.failed}`);
     else if (outcome.pane !== null) setMade({ pane: outcome.pane, from });
@@ -83,7 +96,6 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
     if (here && to) go(to, true);
     const done = await change(what), stays = screenAt(location.href) === (to ? screenAt(to) : back);
     if (!done) setGoing((all) => all.filter((one) => !gone.includes(one)));
-    if (here && stays && done && !to) go(`${HOME}/`, true);
     // where nobody can say, the neighbour stays: going back could lead to what is gone
     if (here && stays && done === false && to) go(back, true);
   };
@@ -206,7 +218,7 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
           );
         })}
       </div>
-      {layout.may && <button type="button" className={`${TOOL} wide:ml-1 wide:size-7.25`} aria-label={t.newTab} title={t.newTab} onClick={() => void layout.change({ do: "new_tab", workspace: workspace.id })}><Plus size={16} /></button>}
+      {layout.may && <button type="button" className={`${TOOL} wide:ml-1 wide:size-7.25`} aria-label={t.newTab} title={t.newTab} onMouseDown={(event) => event.preventDefault()} onClick={() => void layout.change({ do: "new_tab", workspace: workspace.id })}><Plus size={16} /></button>}
       {rest.length > 0 && <span data-rest className="flex-none"><More label={t.moreTabs(rest.length)} look="flex h-7.25 flex-none items-center gap-0.5 rounded-sm px-1.5 text-xs text-dim tabular-nums hover:bg-hover hover:text-strong aria-expanded:bg-hover touch:h-11" trigger={<><ChevronDown size={14} />{rest.length}</>}
         choices={rest.map(({ front, agent, label, sign, on }): Choice => ({ icon: agent ? () => <Mark agent={agent.agent} size={16} /> : Terminal, label, sign, ...on ? { on, act: () => bring() } : { href: linkTo(pc, front.id), replace: true } }))} /></span>}
     </nav>

@@ -7,6 +7,7 @@ import { AGENTS, agentOf } from "../agents/index.ts";
 import { type Agents, type Change, Conversation, type Conversations, type Start } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
 import type { Chats } from "./chats.ts";
+import { besideFiles } from "./names.ts";
 import { writePrivate } from "./private.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Turns } from "./turns.ts";
@@ -191,7 +192,7 @@ export async function conversations(runtime: Runtime, chats: Chats, folder: stri
       // one that cannot be read is not offered
       const about = await (async () => { const said = await records.about(record); return said && (await Promise.all([said.folder, ...said.others ?? []].map(real))).includes(here) ? said : null; })().catch(() => null);
       if (!about) return [];
-      const { data } = Conversation.safeParse({ ...about, agent: { id, name }, pane: null });
+      const { data } = Conversation.safeParse({ ...about, title: besideFiles(about.title, about.folder) || about.title, agent: { id, name }, pane: null });
       return data ? [{ ...data, record }] : [];
     }));
   })()] : []))).flat(2).sort((a, b) => b.at - a.at).slice(0, MOST);

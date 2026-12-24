@@ -66,7 +66,7 @@ const RESIZED_MS = 1_000;
 const HISTORY_LINES = 5_000;
 /** What moves the old lines where herdr 1 keeps them: a step of the wheel as a program is told of it, 64 up and 65 down, or a whole screen with a key. */
 const WHEEL = /^\p{Cc}\[(?:<6([45]);|([56])~)/u;
-const SETTLED_MS = 100, NOTE_MS = 2_000;
+const SETTLED_MS = 100, NOTE_MS = 2_000, SIGN_MS = 60;
 /** What was marked can be quoted for so long after a move of the mouse has taken the mark away. */
 const MOVED_MS = 10_000;
 const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
@@ -264,7 +264,7 @@ export class TerminalBox {
   uncopied(): void { this.#show({ copy: null }); }
   note(note: string): void {
     clearTimeout(this.#noting);
-    this.#noting = setTimeout(() => this.#show({ note: null }), NOTE_MS);
+    this.#noting = setTimeout(() => this.#show({ note: null }), Math.max(NOTE_MS, note.length * SIGN_MS));
     this.#show({ note });
   }
   /** The terminal gets the size of this screen, for everybody who looks at it; or the one it has without this one. */

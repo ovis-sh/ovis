@@ -1,27 +1,20 @@
 import { useState } from "react";
 import type { Workspace } from "../../protocol/v1.ts";
-import { go } from "../go.ts";
 import { change } from "../layout.ts";
 import type { PcView } from "../pc.ts";
 import { Sure } from "../sure.tsx";
-import { HOME } from "../way.ts";
 import { words } from "./menu-words.ts";
 
-/** Asks, and deletes the checkout a workspace is on. One with changes in it is refused, and only then can be deleted all the same. Nobody stays at `shown`, a pane that is gone then. */
-export function DeleteWorktree({ pc, workspace, shown, onClose }: { pc: PcView; workspace: Workspace; shown: string | undefined; onClose: () => void }) {
+/** Asks, and deletes the checkout a workspace is on. One with changes in it is refused, and only then can be deleted all the same. */
+export function DeleteWorktree({ pc, workspace, onClose }: { pc: PcView; workspace: Workspace; onClose: () => void }) {
   // what somebody was asked about is what goes, whatever becomes of the workspace meanwhile
-  const [{ id, name, checkout: folder = "", panes }] = useState(workspace), [sent, setSent] = useState(false), [dirty, setDirty] = useState(false), [failed, setFailed] = useState<string | null>(null), [waits, setWaits] = useState(false);
+  const [{ id, name, checkout: folder = "" }] = useState(workspace), [sent, setSent] = useState(false), [dirty, setDirty] = useState(false), [failed, setFailed] = useState<string | null>(null), [waits, setWaits] = useState(false);
   const remove = async (): Promise<void> => {
     if (sent) return;
-    const at = location.href;
     setSent(true);
     setFailed(null);
     const outcome = await change(pc.address, { do: "delete_worktree", workspace: id, folder, ...dirty && { force: true } });
-    if ("pane" in outcome) {
-      onClose();
-      if (location.href === at && shown !== undefined && panes.includes(shown)) go(`${HOME}/`, true);
-      return;
-    }
+    if ("pane" in outcome) return onClose();
     if ("code" in outcome && outcome.code === "dirty") {
       setDirty(true);
       // the second click of a double one is no answer to what the button says now
