@@ -170,7 +170,7 @@ if (import.meta.main) {
   results.push({ title: SETTING_USES, rows: settingUses(rowsOf(SETTING_USE)) });
   const shown = results.filter(({ title }) => ![...QUERIES, SETTINGS_TABLE_QUERY, ...SETTINGS_QUERIES, FEATURES_COLUMN_QUERY, FEATURES_QUERY, SCREENS_COLUMN_QUERY, SCREENS_QUERY].find((query) => query.title === title)?.hidden);
   const heading = "Telemetry report";
-  const note = `Run at ${new Date().toISOString()}. Counts are a trend, not an audit (apps/telemetry/README.md).${keepsSettings ? "" : " This database has no setting_states table yet: nothing is known of any setting."}${keepsFeatures ? "" : " Its counts have no host column yet: nothing is known of any feature."}${keepsScreens ? " Every table of buttons and features that does not name the new screens is of today's alone." : " Nor a column for the new screens."}`;
+  const note = `Run at ${new Date().toISOString()}. Counts are a trend, not an audit (apps/telemetry/README.md).${keepsSettings ? "" : " This database has no setting_states table yet: nothing is known of any setting."}${keepsFeatures ? "" : " Its counts have no host column yet: nothing is known of any feature."}${keepsScreens ? " Every table of buttons and features that does not name the new screens is of today's alone, except for host, which is the PC's own whatever was open." : " Nor a column for the new screens."}`;
   writeFileSync(out, [`# ${heading}\n\n${note}`, ...shown.map(({ title, rows }) => `## ${title}\n\n${table(rows)}`)].join("\n\n") + "\n");
   if (page) writeFileSync(page, html(`${heading} · ${note}`, shown));
   console.log(`telemetry report: ${shown.length} tables written to ${out}${page ? ` and ${page}` : ""}`);
