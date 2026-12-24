@@ -1,0 +1,197 @@
+import { ArrowUp, ChevronsRight, File as FileIcon, Plus, Square, X } from "lucide-react";
+import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Commands, type Pane, type Question } from "../protocol/v1.ts";
+import { askedIn, FRESH_MS } from "./card.tsx";
+import type { Drafts } from "./drafts.ts";
+import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
+import { settings } from "./settings.ts";
+import { t } from "./words.ts";
+
+/** Where a keyboard is at hand a pane is opened to write to it. */
+const typing = matchMedia("(pointer: fine) and (min-width: 769px)");
+
+type Command = Commands["commands"][number];
+
+/** The commands that begin with what was typed after a `/`, those that only contain it after them. */
+function matching(commands: readonly Command[], text: string): Command[] {
+  const typed = /^\/(\S*)$/.exec(text)?.[1]?.toLowerCase();
+  if (typed === undefined) return [];
+  const at = ({ name }: Command): number => name.toLowerCase().indexOf(typed);
+  return [...commands.filter((command) => at(command) === 0), ...commands.filter((command) => at(command) > 0)];
+}
+
+/** The question above the box, which then takes its answer: a number, or words where the question takes some. */
+interface Asked { question: Question; answered: Sent | undefined; answer: (options: string[], text: string | null) => void }
+
+/** The options that `text` names by their numbers, or null when it is something else. */
+function numbered({ options, many }: Question, text: string): string[] | null {
+  const picked = text.trim().split(/[\s,]+/).map((word) => /^\d+$/.test(word) ? options[Number(word) - 1]?.id : undefined);
+  return picked.length > 0 && picked.every((id) => id !== undefined) && (many || picked.length === 1) ? [...new Set(picked)] as string[] : null;
+}
+
+/** On a phone the end of the chat runs on under the box, `--over` deep, which lets it through like frosted glass; not with anything between them. */
+const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transparent,var(--panel)_2rem)]";
+const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 contrast-more:bg-raised contrast-more:backdrop-filter-none";
+
+/** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
+export function Composer({ address, pane, drafts, draftKey, asked, send }: { address: string; pane: Pane; drafts: Drafts; draftKey: string; asked: Asked | undefined; send: (text: string, files: readonly File[]) => void }) {
+  const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
+  const given = useSyncExternalStore(drafts.subscribe, drafts.given);
+  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
+  const [marked, setMarked] = useState(0);
+  const [closed, setClosed] = useState("");
+  /** Why what was typed to a question went nowhere. */
+  const [refused, setRefused] = useState<string | null>(null);
+  const empty = !draft.text.trim() && draft.files.length === 0;
+  const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
+
+  const [commands, setCommands] = useState<readonly Command[]>([]);
+  const slash = !asked && draft.text.startsWith("/");
+  useEffect(() => {
+    if (!slash) return;
+    let here = true;
+    // an agent without a list has no menu; the command is typed as before
+    fetch(`${at}/commands`).then(async (answer) => { if (answer.ok && here) setCommands(Commands.parse(await answer.json()).commands); }).catch(() => {});
+    return () => { here = false; setCommands([]); };
+  }, [at, slash, pane.agent?.id]);
+  const menu = useMemo(() => closed === draft.text ? [] : matching(commands, draft.text), [commands, draft.text, closed]);
+  const chosen = Math.min(marked, menu.length - 1);
+
+  const composing = useRef(false);
+  // what came from elsewhere is put into the box; what was typed there already stands in it, and what is being composed wins
+  useLayoutEffect(() => {
+    const { text } = drafts.of(draftKey);
+    if (!composing.current && box.current!.value !== text) box.current!.value = text;
+  }, [given, drafts, draftKey]);
+  // grows with its words where the browser does not do so by itself
+  useLayoutEffect(() => {
+    if (CSS.supports("field-sizing", "content")) return;
+    box.current!.style.height = "auto";
+    box.current!.style.height = `${box.current!.scrollHeight}px`;
+  }, [draft.text, given]);
+
+  const write = (text: string, files = drafts.of(draftKey).files): void => { setMarked(0); setClosed(""); setRefused(null); drafts.write(draftKey, { text, files, to: empty ? asked?.question.id : draft.to }); };
+  // a question takes no files, and they must not go out with the message after it
+  const attach = (files: Iterable<File>): void => asked ? setRefused(t.why.question) : write(box.current!.value, [...drafts.of(draftKey).files, ...files]);
+  const put = (text: string): void => { box.current!.value = text; write(text); box.current!.focus(); };
+
+  // as on the card: what was sent just as the question came was not meant for it, nor an answer for what stood here once it went
+  const since = useRef(0), before = useRef<string>(undefined), content = asked && askedIn(asked.question);
+  useLayoutEffect(() => {
+    if (content !== before.current) since.current = Date.now();
+    before.current = content;
+    setRefused(null);
+  }, [content]);
+  const range = asked && (asked.question.options.length > 1 ? `1–${asked.question.options.length}` : "1");
+  const hint = !asked ? t.messageTo(pane.agent?.name ?? t.terminal) : asked.question.options.length === 0 ? t.typeAnswer
+    : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
+
+  const reply = ({ question, answered, answer }: Asked): void => {
+    const field = box.current!, picked = numbered(question, field.value);
+    if ((answered && !isTrouble(answered)) || !field.value.trim()) return;
+    // begun before the question came, or put here to be mended: it is a message, and no answer to it
+    if (drafts.of(draftKey).to !== question.id) return setRefused(t.why.question);
+    if (!picked && !question.write) return setRefused(t.chooseFirst(range!));
+    answer(picked ?? [], picked ? null : field.value.trim());
+    field.value = "";
+    write("");
+  };
+
+  const submit = (): void => {
+    if (Date.now() - since.current < FRESH_MS) return;
+    const field = box.current!;
+    // a syllable still being put together goes into the box first; else the keyboard would write it into the emptied one
+    if (composing.current) { composing.current = false; field.blur(); field.focus(); setTimeout(submit); return; }
+    if (asked) return reply(asked);
+    const { files, to } = drafts.of(draftKey);
+    if (!field.value.trim() && files.length === 0) return;
+    // an answer whose question is gone: said once, and then it is a message for whoever sends it again
+    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); return setRefused(t.answerGone); }
+    send(field.value, files);
+    field.value = "";
+    write("", []);
+  };
+
+  /** A double tap sends once, also where another chip has come under the finger. */
+  const tapped = useRef(0);
+  const chip = (text: string): void => {
+    if (Date.now() - tapped.current < 1_000) return;
+    tapped.current = Date.now();
+    send(text, []);
+  };
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    // Enter that ends a syllable or picks a Chinese character. Safari says so only by the number
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (menu.length > 0) {
+      const pick = event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && menu[chosen]!.name !== draft.text.slice(1));
+      const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+      if (step) setMarked((chosen + step + menu.length) % menu.length);
+      else if (pick) put(`/${menu[chosen]!.name} `);
+      else if (event.key === "Escape") setClosed(draft.text);
+      if (step || pick || event.key === "Escape") return event.preventDefault();
+    }
+    if (event.key !== "Enter" || event.shiftKey || event.altKey) return;
+    if (settings.enterSends || event.metaKey || event.ctrlKey) { event.preventDefault(); submit(); }
+  };
+  const onPaste = (event: ClipboardEvent): void => {
+    const files = event.clipboardData.files;
+    // text that also comes as a picture of itself, as from a spreadsheet, is text
+    if (files.length === 0 || event.clipboardData.getData("text/plain")) return;
+    event.preventDefault();
+    attach(files);
+  };
+  const onDrop = (event: DragEvent): void => {
+    if (event.dataTransfer.files.length === 0) return;
+    event.preventDefault();
+    attach(event.dataTransfer.files);
+  };
+
+  // what goes on in the background is no turn, and nothing here ends it
+  const working = pane.status === "working" && !pane.background;
+  const { suggestion } = pane, replies = settings.quickReplies ?? t.quickReplies;
+  const offers = empty && !asked && (suggestion || replies.length > 0);
+  const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
+  const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
+  return (
+    <form className={`composer relative mx-auto w-full max-w-211 flex-none px-safe-3 pb-safe ${asked || offers || refused ? "" : OVER}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
+      {menu.length > 0 && <ul className="absolute inset-x-3 bottom-full z-10 mb-1 max-h-[40vh] overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-pop p-1 shadow-menu" role="listbox" id="commands">{menu.map(({ name, about }, i) => (
+        <li key={name} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
+          className="flex min-h-8.5 cursor-pointer items-center gap-3 rounded-lg px-3 aria-selected:bg-hover touch:min-h-11"
+          onMouseDown={(event) => event.preventDefault()} onClick={() => put(`/${name} `)}><b className="flex-none font-mono text-sm font-medium text-strong">/{name}</b><span className="truncate text-xs text-dim">{about}</span></li>
+      ))}</ul>}
+      {offers && <div className="flex gap-2 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
+        {suggestion && <button type="button" className={chips} onClick={() => chip(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
+        {replies.map((text, i) => <button key={i} type="button" className={chips} onClick={() => chip(text)}>{text}</button>)}
+      </div>}
+      {refused && <p className="px-3 pb-2 text-xs text-notice" role="alert">{refused}</p>}
+      <div className={`mb-4 rounded-2xl border border-line-strong bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
+        {draft.files.length > 0 && <ul className="flex flex-wrap gap-1.5 px-3 pt-3">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs"><FileIcon size={14} className="flex-none text-dim" /><span className="truncate">{file.name}</span>
+          <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}</ul>}
+        <textarea ref={box} rows={1} autoFocus={typing.matches} placeholder={hint} aria-label={hint} className="block max-h-[40vh] min-h-11 w-full resize-none bg-transparent px-4 pt-4 pb-1 text-[length:max(var(--chat-size),0.9375rem)]/6 text-strong outline-none [field-sizing:content] touch:px-3 touch:pt-3 touch:pb-0 touch:text-[length:max(16px,var(--chat-size))]"
+          enterKeyHint={settings.enterSends ? "send" : "enter"} autoCapitalize="sentences" role="combobox" aria-expanded={menu.length > 0} aria-controls="commands"
+          onChange={(event) => write(event.target.value)} onKeyDown={onKeyDown} onPaste={onPaste}
+          onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} />
+        <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-2 touch:px-1 touch:pt-1.5">
+          <button type="button" className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
+          <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
+          {/* the plan, the model and its effort stand here once a PC tells them */}
+          <span className="flex-1" />
+          {working && <Stop at={at} round={round} />}
+          {(!empty || !working) && <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} disabled={empty} onMouseDown={(event) => event.preventDefault()}><i className={`${round} group-disabled:opacity-70`}><ArrowUp size={16} /></i></button>}
+        </div>
+      </div>
+    </form>
+  );
+}
+
+/** Ends what the agent does now. It is worth nothing later, so without a connection it only says so. */
+function Stop({ at, round }: { at: string; round: string }) {
+  const [said, setSaid] = useState<string | null>(null);
+  const stop = async (): Promise<void> => {
+    setSaid(t.stopping);
+    const receipt = await act(`${at}/stop`, { request: uuid() }).catch(() => navigator.onLine ? { result: "unclear" } : null);
+    setSaid(!receipt ? t.noConnection : receipt.result === "delivered" ? null : t.stopUnclear);
+  };
+  return <><span className="min-w-0 truncate text-xs text-dim" role="status">{said}</span><button type="button" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} disabled={said === t.stopping} onClick={() => void stop()}><i className={`${round} group-disabled:opacity-70`}><Square size={16} /></i></button></>;
+}

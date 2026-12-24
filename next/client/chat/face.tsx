@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { addressOf, linkToFile } from "../box/files.ts";
 import { Card } from "../card.tsx";
+import { Composer } from "../composer.tsx";
 import type { Sent } from "../outbox.ts";
 import { linkTo, questionIn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
@@ -30,6 +31,9 @@ export function Chat({ pc, pane, outbox, drafts }: FaceProps) {
     <BoxAddress.Provider value={box}>
       <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} />
       {question && <Card key={question.id} question={question} sent={answered} answer={answer} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
+      {/* a dialog that only the terminal can answer leaves nothing to write */}
+      {pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} drafts={drafts} draftKey={draftKey} asked={question && { question, answered, answer }}
+        send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
     </BoxAddress.Provider>
   );
 }
