@@ -27,7 +27,7 @@ export interface Shown {
   above: boolean;
   /** Marked by a finger: what, and where its ends are. */
   marks: { text: string; at: Handles | null } | null;
-  /** Marked by the mouse, which has copied it; not where `marks` has it. */
+  /** Marked by the mouse, which has copied it; not where `marks` has it. It stays until the next press or key, as herdr 1 hears of each move of the mouse, and that alone takes the mark away. */
   marked: string;
   /** The keys of the key bar that are held for the next one. */
   latch: ModifierLatch;
@@ -153,7 +153,9 @@ export class TerminalBox {
     // turned, or in a window made narrow, it has other letters where nobody chose them
     const turned = (): void => { this.#wanted = settings.size; this.view.look({ lineHeight: settings.lineHeight }); this.#fit(); };
     smallScreen.addEventListener("change", turned);
-    this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned));
+    const pressed = ({ button }: MouseEvent): void => { if (button === 0) this.#forget(); };
+    host.addEventListener("mousedown", pressed, true);
+    this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => host.removeEventListener("mousedown", pressed, true));
     if (touch) this.#touch = attachTouch(box, this.view, {
       size: () => this.#wanted,
       resize: (size, done) => { this.#wanted = size; this.#fit(); if (done) keepSize(size); },
@@ -226,7 +228,8 @@ export class TerminalBox {
   unfind(): void { this.#finder.end(); }
   /** The size of letters somebody chose, whatever it takes to show a larger terminal whole. */
   get size(): number { return this.#wanted; }
-  unmark(): void { this.view.mark(null); this.#look(); }
+  unmark(): void { this.view.mark(null); this.#forget(); this.#look(); }
+  #forget(): void { if (this.#shown.marked) this.#show({ marked: "" }); }
   async copy(text: string): Promise<void> {
     // a finger held on an empty place marks a blank
     if (!text) return;
@@ -308,8 +311,10 @@ export class TerminalBox {
     if (this.#closed) return void this.line.type(bytes, false);
     // who types looks at the newest line, and what still glides would leave it
     if (!mouse) { this.#touch?.stop(); this.#finder.drop(); }
+    const said = new TextDecoder().decode(bytes);
+    if (!mouse || WHEEL.test(said)) this.#forget();
     if (!this.line.type(bytes, this.#shown.question !== null)) return;
-    const [, turned, page] = this.opened.keeps ? [] : WHEEL.exec(new TextDecoder().decode(bytes)) ?? [];
+    const [, turned, page] = this.opened.keeps ? [] : WHEEL.exec(said) ?? [];
     if (turned || page) this.#up = Math.max(0, this.#up + (turned === "4" || page === "5" ? 1 : -1) * (page ? Math.ceil(this.view.rows / (this.view.oneRow ? 1 : HERDR_MOUSE_SCROLL_LINES)) : 1));
     // who types is taken to the newest line by the runtime too
     else if (bytes[0] !== 0x1b) { this.#up = 0; this.#jumped = false; }
@@ -359,8 +364,7 @@ export class TerminalBox {
   /** After something was drawn. */
   #look = (): void => {
     this.#finder.drawn();
-    const { above, marks, marked } = this.#shown;
-    if (marked && this.view.markEnds === null) this.#show({ marked: "" });
+    const { above, marks } = this.#shown;
     const text = touch ? this.view.marked() : "", now = this.opened.keeps ? this.view.behind > 0 : this.#up > 0;
     if (text || marks) this.#show({ above: now, marks: text ? { text: this.#marking ? "" : text, at: this.view.handles(this.box) } : null });
     else if (now !== above) this.#show({ above: now });

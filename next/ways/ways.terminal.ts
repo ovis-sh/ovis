@@ -1271,15 +1271,24 @@ export const TERMINAL_WAYS: Ways = {
   "a mouse quotes what it marked in a terminal in the message to its agent, where somebody may write one": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const terminal = pc.terminal("pay"), { title } = pc.entities.get("pane:pay") as Pane, quote = page.getByRole("button", { name: "Quote in message" });
-    terminal.print("see the harbour from here\r\n$ ");
+    // herdr 1 is told of each move of the mouse, which takes the mark away
+    terminal.print(`${MOUSE}\x1b[?1003hsee the harbour from here\r\n$ `);
     await open(TERMINAL);
     await shows(page, "harbour");
-    // its button goes along with the mark
-    await page.mouse.dblclick(...await drawnAt(page, "harbour"));
-    await see(quote);
-    await page.mouse.click(...await drawnAt(page, "see"));
+    const at = await drawnAt(page, "harbour"), beside = await drawnAt(page, "see");
+    const mark = async (): Promise<void> => {
+      await page.mouse.dblclick(...at);
+      await page.mouse.move(600, 400, { steps: 5 });
+      await see(quote);
+    };
+    // the next press or key says that nobody wants it
+    await mark();
+    await page.mouse.click(...beside);
     await gone(quote);
-    await page.mouse.dblclick(...await drawnAt(page, "harbour"));
+    await mark();
+    await page.keyboard.press("Shift+Tab");
+    await gone(quote);
+    await mark();
     await quote.click();
     await open("/next/pane/pay");
     equal(await box(page).inputValue(), `${title}:\n\`\`\`\nharbour\n\`\`\`\n`);
@@ -1291,7 +1300,7 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.dblclick(...await drawnAt(page, "harbour"));
     await until(async () => await face(page).locator(".xterm-selection div").count() > 0);
     equal(await quote.count(), 0);
-    equal(terminal.typed.replace(REPORTS, ""), "");
+    equal(terminal.typed.replace(REPORTS, ""), "\x1b[Z");
   } },
 
   "a finger that stays on a word marks it, and the whole text is there for the phone to mark": { async walk({ page, pc, open }) {
