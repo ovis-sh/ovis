@@ -115,7 +115,7 @@ export class Terminals {
     if (there) this.#size(place, place.sizes && (fit === "always" || first));
     // herdr-core gives the size to whoever types. A window of herdr 1 would show the pane as small as it is here
     if (place.sizes && fit === "alone" && this.runtime.kind === "herdr") place.alone = setInterval(() => {
-      if (room.sizing.at(-1) === place) void this.runtime.watched(pane).then((watched) => { if (watched && place.alone) { stopWatching(place); this.#size(place, false); } }, () => {});
+      if (room.sizing.at(-1) === place) void this.runtime.watched(pane).then((watched) => { if (watched && place.alone) this.#size(place, false); }, () => {});
     }, WATCH_MS);
     return place;
   }
@@ -197,6 +197,7 @@ export class Terminals {
   #size(place: Place, sizes: boolean): void {
     const { room } = place, sized = room.sizing.at(-1) === place;
     place.sizes = sizes;
+    if (!sizes) stopWatching(place);
     room.sizing = [...room.sizing.filter((other) => other !== place), ...sizes ? [place] : []];
     if ((sizes || sized) && room.places.size) void room.terminal.then((terminal) => terminal.size(room.sizing.at(-1)?.grid ?? null), () => {});
   }
@@ -217,7 +218,6 @@ export class Terminals {
   /** Its place goes, once all that it sent is typed. */
   #giveUp(viewer: Viewer, place: Place | null): void {
     if (!place) return;
-    stopWatching(place);
     place.look?.leave();
     void viewer.last.then(() => {
       const { room } = place;
