@@ -217,7 +217,7 @@ export class Terminals {
       this.#size(place, false);
       if (room.places.size) return;
       if (this.#rooms.get(room.pane) === room) this.#rooms.delete(room.pane);
-      const gone = room.terminal.then((terminal) => terminal.leave(), () => {}).then(() => { if (this.#leaving.get(room.pane) === gone) this.#leaving.delete(room.pane); });
+      const gone = room.terminal.then((terminal) => terminal.leave()).catch(() => {}).then(() => { if (this.#leaving.get(room.pane) === gone) this.#leaving.delete(room.pane); });
       this.#leaving.set(room.pane, gone);
     });
   }
