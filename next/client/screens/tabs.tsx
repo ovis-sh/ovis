@@ -145,7 +145,7 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
           ] : [],
         ];
         return (
-          <div key={tab.id} ref={joins} data-on={on || undefined}
+          <div key={`${pc.address} ${tab.id}`} ref={joins} data-on={on || undefined}
             data-menu={layout.may ? key : undefined}
             className="group flex h-11 max-w-56 flex-none items-center text-sm text-dim data-on:bg-tab data-on:font-semibold data-on:text-strong wide:h-7.25 wide:min-w-30 wide:rounded-sm wide:border wide:border-transparent wide:tracking-tight wide:hover:bg-row-hover wide:data-on:border-hair-strong wide:data-on:shadow-edge">
             {layout.naming === key ? <span className="flex w-40 px-1.5"><Naming label={t.renameTab} name={label} onName={(name) => { layout.name(null); if (name) void layout.change({ do: "name_tab", tab: tab.id, name }); }} /></span> : <>

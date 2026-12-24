@@ -82,6 +82,6 @@ const there = new WeakSet<Element>();
 /** The `ref` of a tab or of a line in a list: one that comes to others is not there from one moment to the next. All of them at once are. */
 export function joins(one: HTMLElement | null): void {
   if (!one) return;
-  if ([...one.parentElement!.children].some((other) => there.has(other)) && !still()) one.animate([{ opacity: 0, transform: "scale(.97)" }, {}], { duration: 120, easing: "ease-out" });
+  if ([...one.parentElement!.children].some((other) => there.has(other)) && !still()) one.animate([{ opacity: 0 }, {}], { duration: 120, easing: "ease-out" });
   queueMicrotask(() => there.add(one));
 }

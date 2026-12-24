@@ -135,7 +135,7 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .c-var { color: var(--s-variable); } .c-section { color: var(--s-meta); } .c-insert { color: var(--done); } .c-deleted, .c-err { color: var(--blocked); }
 
 /* What opens over the page comes out of its button. It is gone at once: a movement would keep the focus until its end. */
-.shadow-menu[data-open] { transform-origin: var(--transform-origin, center); transition: opacity .12s ease-out, scale .12s ease-out; }
-.shadow-menu[data-starting-style] { opacity: 0; scale: .97; }
+.shadow-menu[data-open] { transform-origin: var(--transform-origin, center); animation: opens .12s ease-out; }
+@keyframes opens { from { opacity: 0; scale: .97; } }
 /* what goes round without an end would flicker instead */
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
