@@ -200,6 +200,15 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         case "close_tab": await keepsWorktrees(({ tab_id }) => tab_id === change.tab); await act("tab.close", { tab_id: change.tab }); break;
         case "name": await act("pane.rename", { pane_id: change.pane, label: change.name || null }); break;
         case "name_tab": await act("tab.rename", { tab_id: change.tab, label: change.name }); break;
+        case "name_workspace": await act("workspace.rename", { workspace_id: change.workspace, label: change.name }); break;
+        case "place_tab": {
+          const { tabs } = Snapshot.parse(await ask("session.snapshot")).snapshot, own = tabs.find(({ tab_id }) => tab_id === change.tab)?.workspace_id;
+          const order = tabs.filter(({ workspace_id }) => workspace_id === own).map(({ tab_id }) => tab_id), at = change.before === null ? order.length : order.indexOf(change.before);
+          if (!own || at < 0) throw new Error("There is no such tab any more");
+          // herdr counts the places between the tabs as they stand before this one leaves its own
+          await act("tab.move", { tab_id: change.tab, insert_index: at });
+          break;
+        }
         case "share": await act("layout.set_split_ratio", { tab_id: change.tab, path: change.path, ratio: change.share }); break;
         case "alone": await act("pane.zoom", { pane_id: change.pane, mode: change.on ? "on" : "off" }); break;
       }

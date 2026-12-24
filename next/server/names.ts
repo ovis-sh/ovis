@@ -29,7 +29,7 @@ export class Names {
       // beside an agent a terminal is not what its tab was named for
       const byTab = tab && (pane.agent || "pane" in tab.shape) ? tab.name : null;
       const title = given || byTab || topic || folderName(pane.folder);
-      return { ...pane, title, ...topic && topic !== title ? { topic } : {} };
+      return { ...pane, title, ...given ? { named: true as const } : {}, ...topic && topic !== title ? { topic } : {} };
     });
   }
 

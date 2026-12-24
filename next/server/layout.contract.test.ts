@@ -58,6 +58,14 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
   expect(await change({ do: "name_tab", tab: (await shown()).tabs[1]!.id, name: "Logs" })).toBe("(a|60(b/30c)) Logsd");
   expect((await runtime.read()).panes.map(({ folder }) => folder)).toEqual([root, root, root, root]);
 
+  // a tab goes before another one, or behind them all
+  const tabs = (await shown()).tabs.map(({ id }) => id);
+  expect(await change({ do: "place_tab", tab: tabs[1]!, before: tabs[0]! })).toBe("Logsd (a|60(b/30c))");
+  expect(await change({ do: "place_tab", tab: tabs[1]!, before: null })).toBe("(a|60(b/30c)) Logsd");
+  expect(await runtime.change({ do: "place_tab", tab: tabs[1]!, before: "gone" }).then(() => null, (error: Error) => error.message)).not.toBeNull();
+  await change({ do: "name_workspace", workspace, name: "Till" });
+  expect((await runtime.read()).workspaces[0]!.name).toBe("Till");
+
   const given = async () => (await runtime.read()).panes.find(({ id }) => id === first)!.given;
   await change({ do: "name", pane: first, name: "Main" });
   expect(await given()).toBe("Main");
