@@ -10,8 +10,10 @@ function own(line: Json): Told[] {
     }
     case "omo-senpi:wake": {
       const { details } = line, groups: Json[] = Array.isArray(details) ? details : details?.producerDetails ?? [];
-      return groups.filter(({ customType }) => customType === "senpi-task.completion").flatMap(({ details }) => (details as Json[]).flatMap((task) =>
-        [{ type: "note", at: timeOf(line), text: String(task["final_response"] ?? task["error"] ?? "").trim(), of: "task", title: String(task["name"] ?? task["task_id"]), ...endedOf(task["status"]) }]));
+      // a task that ended twice before OmO woke: as it ended last
+      const tasks = new Map(groups.filter(({ customType }) => customType === "senpi-task.completion").flatMap(({ details }) => details as Json[]).map((task) => [task["task_id"], task]));
+      return [...tasks.values()].map((task) =>
+        ({ type: "note", at: timeOf(line), text: String(task["final_response"] ?? task["error"] ?? "").trim(), of: "task", title: String(task["name"] ?? task["task_id"]), ...endedOf(task["status"]) }));
     }
     case "extension-user-message": return answered(line, line["content"]) ?? tell(line);
   }
