@@ -1,9 +1,10 @@
 import { ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Search, Settings } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Limit, Pane, Status, Workspace } from "../../protocol/v1.ts";
+import { Edge, useSize } from "../edge.tsx";
 import type { ScreenProps } from "../main.tsx";
 import { isTrouble, type Sent } from "../outbox.ts";
-import { Logo, Mark, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
+import { Mark, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, panesOf, pcOf, workspacesOf } from "../pcs.ts";
 import { isRead } from "../read.ts";
@@ -31,6 +32,8 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
   const [wanted, setWanted] = useState<string | null>(null);
   const [isOpen, fold] = useFolds();
   const narrow = useNarrow();
+  /** How high the folders are above the agents, once somebody moved the edge between them. */
+  const [height, resize] = useSize("ovis:next-folders-height", "ovis:sidebar-split");
   const many = pcs.length > 1;
 
   const word = wanted?.trim().toLowerCase() ?? "";
@@ -96,9 +99,8 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
 
   if (pcs[0]!.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href="/">{t.openOvis}</a></section>;
   return (
-    <section className="list flex h-full min-h-0 flex-col border-r border-hair bg-chrome" aria-label={t.workspaces}>
-      {!narrow && <header className="flex h-10.5 flex-none items-center border-b border-hair px-3.5"><Logo height={20} /></header>}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-3 py-2">
+    <section className="list flex h-full min-h-0 flex-col border-hair bg-chrome max-wide:border-r" aria-label={t.workspaces}>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-3 py-2" style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
         {trees.every(({ branches }) => branches.length === 0) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
         {trees.map(({ pc, branches }) => {
           const shut = many && !word && !isOpen(`pc:${pc.address}`);
@@ -121,7 +123,9 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
           </section>;
         })}
       </div>
-      {everyone.length > 0 && <section className="agents max-h-2/5 flex-none overflow-y-auto overscroll-contain px-safe-3 before:mb-2 before:block before:border-t before:border-hair-strong" onPointerEnter={hold} onPointerLeave={({ pointerType }) => { if (pointerType !== "touch") letGo(0); }} onTouchEnd={() => letGo(1_000)} onTouchCancel={() => letGo(1_000)}>
+      {everyone.length > 0 && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen("agents", !narrow)) fold("agents"); }}
+        className="relative mx-3 h-6 flex-none cursor-row-resize touch:h-11 outline-none before:absolute before:inset-x-0 before:top-1/2 before:h-px before:bg-line hover:before:bg-line-strong focus-visible:before:bg-accent active:before:bg-accent touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
+      {everyone.length > 0 && <section className={`agents overflow-y-auto overscroll-contain px-safe-3 ${height && agents ? "min-h-22.5 flex-1" : "max-h-2/5 flex-none"}`} onPointerEnter={hold} onPointerLeave={({ pointerType }) => { if (pointerType !== "touch") letGo(0); }} onTouchEnd={() => letGo(1_000)} onTouchCancel={() => letGo(1_000)}>
         {/* folded, it still says at once that somebody asks, whose row may be far down the list */}
         <h2><Fold open={agents} onClick={() => fold("agents")}>{t.agents}{!agents && asking.length > 0 && <b className="ml-auto min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg" role="img" aria-label={t.needYou(asking.length)}>{asking.length}</b>}</Fold></h2>
         {agents && <ul>{busy.map(agent)}</ul>}
