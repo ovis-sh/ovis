@@ -42,7 +42,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
 
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
-  useLayoutEffect(() => { if (resting) reader.rest(); }, [reader, resting, view?.unsure]);
+  useLayoutEffect(() => { if (resting) reader.rest(); }, [reader, resting, view?.unsure, view?.writing]);
   const writing = view?.writing, record = view?.entries ?? NONE, entries = useMemo(() => writing ? [...record, writing] : record, [record, writing]);
   // what is written now is no answer yet that somebody copies
   const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: resting && !writing && view?.from === "record", thinking: settings.thinking }), [entries, sent, resting, writing, carded, view?.from]);

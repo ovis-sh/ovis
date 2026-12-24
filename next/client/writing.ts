@@ -4,9 +4,8 @@ import { fetch, isReached } from "./way.ts";
 
 /** What the agent of a pane writes now, and after which entry of its conversation. */
 export type Words = Pick<Writing, "conversation" | "after" | "text">;
-
-/** The name of this page's streams of events. */
-export const READER = Math.random().toString(36).slice(2);
+/** Nobody tells what it writes. */
+const UNTOLD: Words = { conversation: null, after: null, text: "" };
 
 /** The chats on the screen, by the address of their PC and their pane. */
 const looks = new Map<string, { address: string; pane: string; hear: (words: Words) => void }>();
@@ -21,6 +20,7 @@ export function look(address: string, pane: string, hear: (words: Words) => void
   return () => {
     if (looks.get(key) !== one) return;
     looks.delete(key);
+    hear(UNTOLD);
     say();
   };
 }
@@ -30,44 +30,68 @@ export function say(): void { for (const one of open) one.say(); }
 
 /** What the agents of the PC at an address write, and those of the PCs behind it, as its stream of events tells it. */
 export class Writings {
-  /** The stream that is open, and what it was told last of the chats on the screen. */
-  #stream: { told: string } | null = null;
-  /** What it has told of each, which it goes on from. */
-  readonly #texts = new Map<string, string>();
-  #said: Promise<unknown> = Promise.resolve();
+  /** The stream that is open or asked for. `told` is what its PC heard last of the chats on the screen, `texts` what it has told of each, which it goes on from. */
+  #stream: { name: string; open: boolean; told: string; said: Promise<unknown>; hears: Map<string, (words: Words) => void>; texts: Map<string, string> } | null = null;
+  /** The name of the last one that was open. */
+  #before = "";
+  #due = false;
 
   constructor(private readonly at: string) {}
 
-  /** The stream begins, or it ended: a new one knows nothing yet. */
-  streams(now: boolean): void {
-    if (now === (this.#stream !== null)) return;
-    this.#stream = now ? { told: "" } : null;
-    this.#texts.clear();
-    if (now) open.add(this); else open.delete(this);
+  /** Another stream is asked for with what this answers: nothing that was said to the last one counts for it. */
+  begins(): string {
+    const name = Math.random().toString(36).slice(2);
+    this.#stream = { name, open: false, told: body(name, []), said: Promise.resolve(), hears: new Map(), texts: new Map() };
+    return `reader=${name}&before=${this.#before}`;
+  }
+  /** It has spoken, so its PC knows the name. */
+  opened(): void {
+    if (!this.#stream || this.#stream.open) return;
+    this.#stream.open = true;
+    this.#before = this.#stream.name;
+    open.add(this);
+    this.say();
+  }
+  ended(): void {
+    this.#stream = null;
+    open.delete(this);
     this.say();
   }
 
-  /** One after the other, as the last word counts. A PC with an older Ovis knows nothing of that. */
+  /** Tells the PC of the chats, once for all that changes at a time, and each time it is something else: a chat that comes back is told anew. A PC with an older Ovis knows nothing of that. */
   say(): void {
-    this.#said = this.#said.then(async () => {
-      const behind = this.#behind(""), panes = document.hidden ? [] : [...looks.values()].flatMap(({ address, pane }) =>
-        address === this.at ? { pane } : address.startsWith(behind) && !isReached(address) ? { pc: decodeURIComponent(address.slice(behind.length)), pane } : []).slice(-MOST_LOOKS);
-      const to = this.#stream, now = JSON.stringify({ reader: READER, panes });
-      if (!to || now === to.told || (!to.told && panes.length === 0)) return;
-      const answer = await fetch(`${this.at}/v1/look`, { method: "POST", body: now, signal: within(10_000) });
-      if (answer.status >= 500) throw new Error(`The look was answered ${answer.status}`);
-      to.told = now;
-    }).catch(() => { setTimeout(() => this.say(), 3_000); });
+    if (this.#due) return;
+    this.#due = true;
+    queueMicrotask(() => {
+      this.#due = false;
+      const stream = this.#stream, behind = this.#behind(""), here = [...looks].flatMap(([key, { address, pane, hear }]) =>
+        address === this.at ? { key, hear, chat: { pane } } : address.startsWith(behind) && !isReached(address) ? { key, hear, chat: { pc: decodeURIComponent(address.slice(behind.length)), pane } } : []);
+      const seen = here.slice(-MOST_LOOKS).filter(() => stream?.open && !document.hidden);
+      for (const one of here) if (!seen.includes(one)) one.hear(UNTOLD);
+      if (!stream) return;
+      stream.hears = new Map(seen.map(({ key, hear }) => [key, hear]));
+      const now = body(stream.name, seen.map(({ chat }) => chat));
+      stream.said = stream.said.then(async () => {
+        if (this.#stream !== stream || now === stream.told) return;
+        // without an answer nobody knows whether it was heard
+        stream.told = "";
+        const answer = await fetch(`${this.at}/v1/look`, { method: "POST", body: now, signal: within(10_000) });
+        if (answer.status >= 500) throw new Error(`The look was answered ${answer.status}`);
+        stream.told = now;
+      }).catch(() => { setTimeout(() => this.say(), 3_000); });
+    });
   }
 
   /** An event that is none of the list. */
   hear(event: unknown): void {
-    const { data } = Writing.safeParse(event);
-    if (!data) return;
-    const key = `${data.pc === undefined ? this.at : this.#behind(data.pc)}|${data.pane}`, text = (this.#texts.get(key) ?? "").slice(0, data.keep) + data.text;
-    this.#texts.set(key, text);
-    looks.get(key)?.hear({ conversation: data.conversation, after: data.after, text });
+    const { data } = Writing.safeParse(event), stream = this.#stream;
+    if (!data || !stream) return;
+    const key = `${data.pc === undefined ? this.at : this.#behind(data.pc)}|${data.pane}`, text = (stream.texts.get(key) ?? "").slice(0, data.keep) + data.text;
+    stream.texts.set(key, text);
+    stream.hears.get(key)?.({ conversation: data.conversation, after: data.after, text });
   }
 
   #behind(pc: string): string { return `${this.at}/pc/${encodeURIComponent(pc)}`; }
 }
+
+const body = (reader: string, panes: readonly { pc?: string; pane: string }[]): string => JSON.stringify({ reader, panes });

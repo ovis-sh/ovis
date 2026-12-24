@@ -1,7 +1,7 @@
 import { Entity, Event, keyOf, known, type OtherPc, type Pc } from "../protocol/v1.ts";
 import { Stream } from "../protocol/stream.ts";
 import { fetch, type Reached } from "./way.ts";
-import { READER, Writings } from "./writing.ts";
+import { Writings } from "./writing.ts";
 
 /** What the client knows of a PC, and what the list of the PC the page came from says of it. A lost connection leaves `entities` as they were, and `seen` says of when they are. */
 export interface PcView extends Pick<OtherPc, "server" | "way" | "update"> {
@@ -54,12 +54,12 @@ export class PcConnection {
     this.#place();
     this.#writings = new Writings(of.address);
     // of the PCs this device reaches by itself only the first is asked for others: the same ones may stand behind each
-    const asked = [...of.id === null ? ["others"] : [], `reader=${READER}`, ...usage ? ["usage"] : []].join("&");
-    this.#stream = new Stream((signal) => fetch(`${of.address}/v1/events?${asked}`, { signal }), {
+    const asked = `${of.id === null ? "others&" : ""}${usage ? "usage&" : ""}`;
+    this.#stream = new Stream((signal) => fetch(`${of.address}/v1/events?${asked}${this.#writings.begins()}`, { signal }), {
       word: () => { for (const view of this.#known.values()) if (view.connection === "live") view.seen = Date.now(); },
-      event: (said) => { this.#hear(said); this.#writings.streams(true); },
+      event: (said) => { this.#writings.opened(); this.#hear(said); },
       end: (answer) => {
-        this.#writings.streams(false);
+        this.#writings.ended();
         const out = answer?.status === 401 || answer?.status === 403;
         for (const view of [...this.#known.values()]) {
           if (view.address === of.address && answer?.status === 409) this.#lose(view.address, "update");
@@ -84,7 +84,7 @@ export class PcConnection {
 
   close(): void {
     this.#stream.close();
-    this.#writings.streams(false);
+    this.#writings.ended();
     for (const timer of this.#brief.values()) clearTimeout(timer);
   }
 
