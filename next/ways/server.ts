@@ -36,6 +36,9 @@ export class ScriptedPc {
   onAnswer: (question: Question, answer: Answer) => void = (question) => { this.gone(keyOf(question)); };
   onMessage: (pane: string, message: Message) => void = () => {};
 
+  /** What a person is told who wants the limits read again. */
+  onRead: () => void = () => {};
+
   #receipts = new Map<string, Receipt>();
   #readers = new Set<{ tell(event: Event): void; end(): void }>();
   #conversation = new Map<string, number>();
@@ -78,6 +81,7 @@ export class ScriptedPc {
     if (this.hung) return new Promise(() => {});
     if (path === "/v1/events") return this.#events();
     if (path === "/v1/files") return this.#file(request, query);
+    if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
     if (path === "/v1/load") return Response.json(this.load);
     const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen|changes)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });

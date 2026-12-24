@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Question } from "../protocol/v1.ts";
+import type { Limit, Question } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import { push } from "./shop.ts";
 
@@ -386,6 +386,38 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await stand("README.md", `localhost:${served.port}`);
   } },
 
+  "what is left of the accounts: the short of it below the list, all of it on a press": { async walk({ page, pc, open }) {
+    await open("/next/");
+    const strip = page.getByRole("button", { name: /^Subscription usage/ }), usage = page.getByRole("dialog", { name: "Subscription usage" }), list = page.getByRole("dialog", { name: "Workspaces" });
+    await see(strip.getByText("62%"));
+    await strip.tap();
+    await until(async () => await usage.getByRole("listitem").count() === 5);
+    // an account that two PCs have is there once, with what was read last
+    deepEqual(await usage.getByRole("listitem").evaluateAll((cards) => cards.map((card) => card.getAttribute("aria-label"))), ["Claude · sam@example.com", "Codex · sam@work.example", "Codex · sam@example.com", "Cursor · sam@example.com", "Antigravity · sam@example.com"]);
+    const claude = usage.getByRole("listitem", { name: "Claude" }), agy = usage.getByRole("listitem", { name: "Antigravity" });
+    equal(await claude.getByRole("meter", { name: "Weekly" }).getAttribute("aria-valuetext"), "39% left");
+    await see(claude.getByText(/^2h 2[345]m$/));
+    await see(claude.getByText("$12.19 / $15.39"));
+    await claude.getByRole("button", { name: "Model limits" }).tap();
+    equal(await claude.getByRole("meter", { name: "Sonnet" }).getAttribute("aria-valuetext"), "88% left");
+    await see(agy.getByText("Sign-in expired. Open Antigravity to renew it."));
+    // read before it started anew: nobody knows what is left of it now
+    await see(agy.getByText("Reset since last read"));
+    await usage.getByRole("button", { name: "Most left" }).tap();
+    await until(async () => await usage.getByRole("listitem", { name: "Codex" }).first().getAttribute("aria-label") === "Codex · sam@example.com");
+    await usage.getByRole("button", { name: "Remaining" }).tap();
+    equal(await claude.getByRole("meter", { name: "Weekly" }).getAttribute("aria-valuetext"), "61%");
+    pc.onRead = () => { const known = pc.entities.get("limit:claude|sam@example.com|") as Limit; pc.put({ ...known, windows: known.windows.map((window) => ({ ...window, used: .9 })) }); };
+    await usage.getByRole("button", { name: "Refresh" }).tap();
+    await see(strip.getByText("90%"));
+    await page.keyboard.press("Escape");
+    await until(async () => await usage.count() === 0);
+    ok(await list.isVisible());
+    // what somebody chose stays chosen
+    await page.reload();
+    await see(strip.getByText("90%"));
+  } },
+
   "a PC that is off stays readable, with the time it was seen": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("cli-tools"));
@@ -472,7 +504,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.locator(".list"));
     equal(await width(), 256);
     equal(await height(), low + 16);
-    await page.getByRole("button", { name: "Hide the list" }).click();
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
     await until(async () => await page.locator(".list").count() === 0);
     await page.reload();
     await page.getByRole("link", { name: /^내보내기 버튼/ }).click();
@@ -480,7 +512,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     // who waits elsewhere is said once, at the foot
     await see(page.locator("footer").getByRole("link", { name: /1/ }));
     equal(await page.getByRole("button", { name: "More" }).locator("b").count(), 0);
-    await page.getByRole("button", { name: "Show the list" }).click();
+    await page.getByRole("button", { name: "Show workspace list" }).click();
     equal(await width(), 256);
   } },
 
@@ -496,7 +528,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
     await at("/pane/refund");
     // as a Korean keyboard says it, with the list folded
-    await page.getByRole("button", { name: "Hide the list" }).click();
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
     await page.evaluate(`dispatchEvent(new KeyboardEvent("keydown", { key: "ㅏ", code: "KeyK", shiftKey: true, [/Mac/.test(navigator.platform) ? "metaKey" : "ctrlKey"]: true, cancelable: true }))`);
     await see(search(page));
     await page.keyboard.type("재고");

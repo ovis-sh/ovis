@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Search, Settings } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Limit, Pane, Status, Workspace } from "../../protocol/v1.ts";
+import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
 import { Edge, useSize } from "../edge.tsx";
 import { go } from "../go.ts";
 import { useKey } from "../keys.ts";
@@ -13,6 +13,7 @@ import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { remember } from "../remember.ts";
 import { saved } from "../settings.ts";
+import { Usage } from "../usage.tsx";
 import { age, clock, t } from "../words.ts";
 import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
 
@@ -57,7 +58,6 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   const places = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => placesOf(pc, workspace)));
   /** Finished and looked at on this device is as good as at rest. */
   const statusOf = ({ pc, pane }: Place): Status => isRead(seen, `${pc.address}|${pane.id}`, pane) ? "idle" : pane.status;
-  const limits = pcs.flatMap(({ entities }) => [...entities.values()].filter((entity): entity is Limit => entity.kind === "limit"));
   const everyone = places.filter(({ pane }) => pane.agent), asking = everyone.filter((place) => statusOf(place) === "blocked");
   const atRest = (place: Place): boolean => statusOf(place) === "idle" && !place.pane.failed;
   // what is looked for shows also where it was folded away
@@ -146,7 +146,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
         {agents && <ul>{ready.filter(isShown).map(agent)}</ul>}
       </section>}
       <footer className="flex-none px-safe-3 pb-safe">
-        <div className="flex h-12.5 items-center gap-1 touch:h-15">
+        <div className="flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
           <a className={`${TOOL} text-dim`} href="/" aria-label={t.settings} title={t.settings}><Settings size={18} /></a>
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
           {wanted !== null ? <input ref={field} autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={(event) => setWanted(event.target.value)}
@@ -156,7 +156,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
               if (opens) go(linkTo(found.pc, found.pane.id));
               if (opens || key === "Escape") setWanted(null);
             }} />
-            : <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connections pcs={pcs} />{limits.length > 0 && <p className="flex gap-3 text-xs text-dim" title={t.left}>{limits.map((limit) => <Left key={limit.id} limit={limit} />)}</p>}</div>}
+            : <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connections pcs={pcs} /><Usage pcs={pcs} /></div>}
         </div>
       </footer>
     </section>
@@ -205,12 +205,4 @@ function State({ place, status, sent }: { place: Place; status: Status; sent: re
   if (openIn(sent, place)) return <small className="flex-none text-xs">{t.unsent}</small>;
   // nobody tells the status of a plain terminal
   return place.pane.agent && <span className="grid w-3 flex-none place-items-center"><StatusSign status={status} failed={place.pane.failed} /></span>;
-}
-
-/** The part of an account's allowance that is left, of the window that ends it first. */
-function Left({ limit }: { limit: Limit }) {
-  // nothing is known yet, or no more
-  if (limit.windows.length === 0) return null;
-  const left = Math.round(100 * (1 - Math.max(0, ...limit.windows.map(({ used }) => used))));
-  return <span className={`flex items-center gap-1 tabular-nums ${left <= 20 ? "text-notice" : ""}`} title={limit.account}><Mark agent={{ id: limit.agent, name: limit.agent }} size={13} />{left}%</span>;
 }
