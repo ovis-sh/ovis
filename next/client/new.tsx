@@ -11,7 +11,7 @@ import { Mark, TOOL, useNow } from "./parts.tsx";
 import { isSaid, type PcView } from "./pc.ts";
 import { linkTo, ownOf, paneOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
-import { fetch, HOME } from "./way.ts";
+import { fetch, HOME, isOwn } from "./way.ts";
 import { age, t } from "./words.ts";
 import { viewed } from "./workspaces.ts";
 
@@ -29,13 +29,13 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
   // nothing starts for a device that may only watch
   const may = ownOf(pcs).watch ? [] : pcs.filter(({ watch }) => !watch), shown = shownOf(may), pc = may.find((one) => one.address === address), workspace = pc && workspacesOf(pc).find(({ id }) => id === at["workspace"]);
   const named = at["workspace"] === undefined || workspace;
-  // where nobody chose it is the first one, and stays that one: when it is gone somebody has to choose
-  const first = shown.find((one) => !isSaid(one)) ?? shown[0];
+  // where nobody chose it is the one this address is of, or else the first one, and stays that one: when it is gone somebody has to choose
+  const there = shown.filter((one) => !isSaid(one)), first = there.find((one) => isOwn(one.address)) ?? there[0] ?? shown[0];
   if (address === null && first) setAddress(first.address);
   // one that is off, or whose Ovis is too old for this, is not offered, but whoever had chosen it keeps what they wrote
   const offered = may.filter((one) => one === pc || (shown.includes(one) && !isSaid(one)));
-  // the only one there is needs no name, but one that stands in for a PC that is off does
-  const choice = at["workspace"] === undefined && offered.length > 0 && (!pc || shown.length > 1) && <Field label={t.pc}><div className="flex flex-wrap gap-2" role="group" aria-label={t.pc}>
+  // the only one there is needs no name, but one that stands in for a PC that is off or hidden does
+  const choice = at["workspace"] === undefined && offered.length > 0 && (!pc || may.length > 1) && <Field label={t.pc}><div className="flex flex-wrap gap-2" role="group" aria-label={t.pc}>
     {offered.map((one) => <button key={one.address} type="button" aria-pressed={one === pc} className={CHOICE} onClick={() => setAddress(one.address)}>{one.name || one.address}</button>)}
   </div></Field>;
   return (

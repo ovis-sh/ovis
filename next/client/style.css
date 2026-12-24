@@ -66,7 +66,12 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* ── The chat ── */
 .scroller { overflow-anchor: none; }
 /* what is far off the screen costs nothing until it comes near; its last height is remembered */
-.row { content-visibility: auto; contain-intrinsic-size: auto 7rem; }
+/* a diagram that is measured in the page has words of this class */
+.row:not(tspan) { content-visibility: auto; contain-intrinsic-size: auto 7rem; }
+/* with a mouse the time and the copies of what it is on, with a finger those of what was tapped */
+.foot { opacity: 0; }
+.row[data-over] .foot, .foot:focus-within { opacity: 1; }
+@media (pointer: coarse) { .row:not([data-over]) .foot:not(:focus-within) { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); } }
 /* what takes two cells of a terminal does so here */
 .wide { display: inline-block; width: 2ch; text-align: center; }
 
@@ -86,16 +91,21 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .says strong { color: var(--strong); font-weight: 600; }
 /* in the room before the first word, so that no line ends between the two */
 .says .web { position: relative; padding-left: 1.18em; }
-.web > svg { position: absolute; top: .16em; left: 0; width: .9em; height: .9em; color: var(--dim); }
+.says .chip { padding: 0 .4em 0 1.45em; border-radius: 6px; background: var(--raised); color: var(--strong); font-family: --theme(--font-mono); font-size: .87em; text-decoration: none; }
+.chip:hover { background: var(--hover); }
+.says .chip > svg { top: .3em; left: .35em; }
+.web > svg { position: absolute; top: .16em; left: 0; width: .9em; height: .9em; }
+.web > svg:not([class*="text-"]) { color: var(--dim); }
 .says a { color: var(--accent); text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 4px; }
 .says hr { width: 32%; margin: 1rem auto; border-top: 1px solid var(--line); }
 .says blockquote { padding: .5rem .75rem; border-left: 3px solid var(--line-strong); border-radius: 0 6px 6px 0; color: var(--dim); }
-:is(.says :not(pre), .me) > code { padding: 2px 6px; border-radius: 6px; background: var(--code-word); color: var(--strong); font-size: .87em; -webkit-box-decoration-break: slice; }
-.me > code { background: var(--hover); }
+:is(.says :not(pre)) > code { padding: 2px 6px; border-radius: 6px; background: var(--code-word); color: var(--strong); font-size: .87em; -webkit-box-decoration-break: slice; }
+.me :not(pre) > code { background: var(--hover); }
 .says table { width: 100%; border-collapse: collapse; font-size: .8125rem; }
 .says :is(th, td) { min-width: 5rem; padding: .5rem; border-bottom: 1px solid var(--line); overflow-wrap: normal; text-align: left; vertical-align: top; }
 .says th { background: var(--raised); color: var(--strong); font-weight: 600; }
 .says img { max-width: 100%; max-height: 60vh; }
+.katex-mathml { -webkit-user-select: none; user-select: none; }
 
 /* ── A file ── */
 .part { content-visibility: auto; }

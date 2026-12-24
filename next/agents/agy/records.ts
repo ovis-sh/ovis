@@ -16,7 +16,7 @@ const beside = new Map<string, boolean>();
 async function isBeside(path: string): Promise<boolean> {
   const known = beside.get(path);
   if (known !== undefined) return known;
-  const head = await Bun.file(path).slice(0, 1_000).text().catch(() => ""), is = head.includes(`"content":"<USER_REQUEST>\\n${BESIDE}`);
+  const head = await Bun.file(path).slice(0, 1_000).text().catch(() => ""), is = head.split(`"content":"<USER_REQUEST>\\n`)[1]?.startsWith(BESIDE) ?? false;
   if (is || head.length > 500) beside.set(path, is);
   return is;
 }

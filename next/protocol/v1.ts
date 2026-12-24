@@ -117,6 +117,8 @@ export const Pane = z.object({
    * gave work to, as after a long turn however short it was.
    */
   finish: z.optional(z.enum(["held", "told", "long"])),
+  /** herdr 1: nothing is above what its agent shows. The wheel goes to the agent then, and does not move old lines of herdr's. */
+  whole: z.optional(z.boolean()),
 });
 export type Pane = z.infer<typeof Pane>;
 
@@ -254,7 +256,8 @@ export type Receipt = z.infer<typeof Receipt>;
 /** One entry of a conversation. `detail`: there is more to ask for when it is opened. */
 export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("user"), id, at: z.nullable(time), text: z.string(), files: z.array(z.string()) }),
-  z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string() }),
+  // `update`: said on the way, as far as the record tells it from the answer
+  z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean() }),
   // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells
@@ -332,8 +335,8 @@ export type AsideQuestion = z.infer<typeof AsideQuestion>;
 export const AsideAnswer = z.union([z.object({ answer: z.string(), retold: z.optional(z.literal(true)) }), z.object({ failed: z.enum(["unsupported", "no_conversation", "conversation", "unsure", "busy", "too_slow", "failed"]) })]);
 export type AsideAnswer = z.infer<typeof AsideAnswer>;
 
-/** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/` and one of these names. */
-export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string() })) });
+/** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/`, or this `sign`, and one of these names; or has it anywhere, where it counts `inside`. */
+export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) })) });
 export type Commands = z.infer<typeof Commands>;
 
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
@@ -467,8 +470,9 @@ export type Found = z.infer<typeof Found>;
  *          seen, nothing more comes until it has; and so much again where it was so far behind that a whole new screen begins
  *   size   what the viewer has room for now. The terminal gets that size too where it has the one of this viewer. With `wish`
  *          it is to have it from now on, whoever looks, until the viewer leaves or says "own", or another one that wants a
- *          size types or says so. By looking alone, or by typing alone, nobody changes it
+ *          size types, presses the mouse or says so. By looking alone, or by typing alone, nobody changes it
  *   own    this viewer wants no size any more
+ *   alone  it wants the one it has only as long as nobody looks on the PC itself: for a viewer that nobody uses just now
  *   there  asks a PC that has been quiet for long whether it is there. `typed` is the answer
  *   looks  the colours here and the pixels of a cell, for a program that asks: it is told those of who typed last, where
  *          the runtime knows how
@@ -477,7 +481,7 @@ const colour = z.string().check(z.regex(/^#[0-9a-f]{6}$/i)), pixels = z.int().ch
 export const ViewerWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("seen"), frames: z.int() }),
   z.object({ type: z.literal("size"), columns: cells, rows: cells, wish: z.optional(z.int()) }),
-  z.object({ type: z.literal("own"), wish: z.int() }),
+  z.object({ type: z.enum(["own", "alone"]), wish: z.int() }),
   z.object({ type: z.literal("there") }),
   z.object({ type: z.literal("looks"), text: colour, back: colour, cursor: colour, cell: z.tuple([pixels, pixels]) }),
 ]);

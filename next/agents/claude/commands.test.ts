@@ -24,7 +24,7 @@ it("lists the skills and command files of the person, the project and the plugin
   try {
     const all = await commands(join(root, "shop"));
     expect(all.filter(({ name }) => ["deploy", "hidden", "not-here", "review", "git:commit", "above", "hud:setup", "off:setup"].includes(name))).toEqual([
-      { name: "deploy", about: "Mine" }, { name: "git:commit", about: "" }, { name: "hud:setup", about: "Set it up" },
+      { name: "deploy", about: "Mine", inside: true }, { name: "git:commit", about: "", inside: true }, { name: "hud:setup", about: "Set it up", inside: true },
     ]);
     expect(all).toContainEqual({ name: "compact", about: expect.any(String) });
   } finally {
