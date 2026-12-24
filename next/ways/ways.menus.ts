@@ -345,6 +345,10 @@ export const MENU_WAYS: Ways = {
     await row(page, "tab", "more8-tab").hover();
     await page.mouse.wheel(0, 3000);
     await until(async () => (await whole()).includes("more8-tab") && !(await whole()).includes("export-tab"));
+    // what stands beside it takes a little of its room, such as a number of two figures: the last tab is not cut
+    await strip.evaluate((strip) => { strip.querySelector<HTMLElement>("[data-rest]")!.style.paddingLeft = "8px"; });
+    await until(async () => (await whole()).includes("more8-tab"));
+    await strip.evaluate((strip) => { strip.querySelector<HTMLElement>("[data-rest]")!.style.paddingLeft = ""; });
     const before = (await row(page, "tab", "more7-tab").boundingBox())!;
     await page.mouse.move(...await middle(row(page, "tab", "more8-tab")));
     await page.mouse.down();
@@ -357,6 +361,33 @@ export const MENU_WAYS: Ways = {
     pc.put(SHOP);
     await page.setViewportSize({ width: 1500, height: 800 });
     await gone(rest);
+  } },
+
+  "a tab goes one place further with each press of the keys, also while a PC is slow to answer": { ...PC, async walk({ page, pc, open }) {
+    const more = ["one", "two"], ids = ["pay", "export", "retry", ...more];
+    pc.put(...more.flatMap((id) => [{ kind: "pane" as const, id, agent: null, status: "unknown" as const, title: id, folder: "/home/me/shop" }, { kind: "tab" as const, id: `${id}-tab`, name: id, shape: { pane: id }, alone: null }]),
+      { ...SHOP, panes: ids, tabs: ids.map((id) => `${id}-tab`) });
+    places(pc);
+    pc.delayMs = 700;
+    await open("/next/pane/pay/terminal");
+    const order = (): Promise<string> => page.locator("[data-tab]").evaluateAll((tabs) => tabs.map((tab) => (tab as HTMLElement).dataset["tab"]!.replace("-tab", "")).join(" "));
+    await movable(page);
+    await row(page, "tab", "pay-tab").getByRole("link").focus();
+    for (let n = 0; n < 3; n++) await page.keyboard.press("Alt+Shift+ArrowRight");
+    // it stands there at once, and the PC hears of each, one after the other
+    await until(async () => await order() === "export retry one pay two");
+    equal(pc.layouts.length, 0);
+    await until(() => pc.layouts.length === 3);
+    await Bun.sleep(1_500);
+    equal(await order(), "export retry one pay two");
+    deepEqual((pc.entities.get("workspace:checkout") as Workspace).tabs, ["export", "retry", "one", "pay", "two"].map((id) => `${id}-tab`));
+    // where it is not known to be done, they stand as the PC has them
+    pc.loseNext = 1;
+    pc.onChange = () => null;
+    await page.keyboard.press("Alt+Shift+ArrowLeft");
+    await until(async () => await order() === "export retry pay one two");
+    await until(async () => await order() === "export retry one pay two");
+    await see(page.getByRole("alert"));
   } },
 
   "a tab is drawn to another place with a mouse, or goes there by the keys": { ...PC, async walk({ page, pc, open }) {

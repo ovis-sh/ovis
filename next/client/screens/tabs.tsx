@@ -143,7 +143,10 @@ const useOrder = later(() => import("./order.ts"));
 /** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
 export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout }) {
   const seen = useSyncExternalStore(read.subscribe, read.panes), narrow = useNarrow(), row = useRef<HTMLDivElement>(null), were = viewed(), part = useOrder(false);
-  const tabs = tabsOf(pc, workspace).flatMap((tab, place) => {
+  /** The order somebody gave them here, until the PC tells it: over a slow line the next press goes on from there. It is of these tabs only. */
+  const [given, give] = useState<readonly string[]>([]), told = tabsOf(pc, workspace), place = (tab: Tab): number => given.indexOf(`${pc.address} ${tab.id}`), asked = useRef<Promise<void>>(Promise.resolve());
+  const stand = given.length === told.length && told.every((tab) => place(tab) >= 0) ? [...told].sort((a, b) => place(a) - place(b)) : told;
+  const tabs = stand.flatMap((tab, place) => {
     const ids = panesIn(tab.shape), on = ids.includes(pane.id), panes = ids.flatMap((id) => paneOf(pc, id) ?? []), front = on ? pane : paneOf(pc, lastOf(pc.address, ids, were)!);
     if (!front) return [];
     const states = panes.filter(({ agent }) => agent).map((one) => isRead(seen, `${pc.address}|${one.id}`, one) ? "idle" : one.status);
@@ -166,7 +169,14 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
   useEffect(() => {
     const on = row.current!, stop = new AbortController(), { signal } = stop;
     let width = 0;
-    const sizes = new ResizeObserver(() => { width = on.clientWidth; if (!looks.current) bring(); measure(); });
+    const sizes = new ResizeObserver(() => {
+      const { left, right } = on.getBoundingClientRect(), before = left + width + 1;
+      width = on.clientWidth;
+      // what stands beside the row takes room of it, be it for a longer number: the last tab that was in sight is not cut
+      if (on.scrollLeft > 0) bring([...on.children].findLast((tab) => { const at = tab.getBoundingClientRect(); return at.right > right + 1 && at.right <= before; }) ?? null);
+      if (!looks.current) bring();
+      measure();
+    });
     sizes.observe(on);
     on.addEventListener("scroll", () => {
       const open = on.querySelector("[data-on]")?.getBoundingClientRect(), { left, right } = on.getBoundingClientRect();
@@ -182,7 +192,14 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
     return () => { stop.abort(); sizes.disconnect(); };
   }, []);
   const put = useRef<(tab: string, before: string | null, keys: boolean) => void>(undefined);
-  put.current = (tab, before, keys) => { byKeys.current = keys; void layout.change({ do: "place_tab", tab, before }); };
+  put.current = (tab, before, keys) => {
+    const others = stand.flatMap(({ id }) => id === tab ? [] : id), at = before === null ? others.length : others.indexOf(before), now = [...others.slice(0, at), tab, ...others.slice(at)].map((id) => `${pc.address} ${id}`);
+    const over = (): void => give((last) => last === now ? [] : last);
+    byKeys.current = keys;
+    give(now);
+    // one after the other, as each goes on from the one before. The PC tells the order beside its answer, and maybe a moment after it
+    asked.current = asked.current.then(async () => { if (await layout.change({ do: "place_tab", tab, before })) setTimeout(over, 1_000); else over(); });
+  };
   useEffect(() => part?.orders(row.current!, layout.may && ((...given) => put.current!(...given))), [part, layout.may]);
   return (
     <nav className="flex bg-chrome max-wide:flex-none max-wide:border-b max-wide:border-line wide:items-center" aria-label={workspace.name}>
