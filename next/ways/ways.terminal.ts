@@ -94,12 +94,14 @@ const chosen = (page: Page, all: Record<string, unknown>): Promise<unknown> => p
 /** A finger that stays on a word, and lets go. */
 const hold = async (page: Page, word: string): Promise<void> => fingers(page, [{ 1: await wordAt(page, word) }], 700);
 
-/** What was measured before the letters were here is in the end as with a page that has them from its start. */
-const lettersLate = (measured: (terminal: ScriptedTerminal) => string | undefined): Ways[string]["walk"] => async ({ page, pc, open }) => {
-  // what stands in for them until then has another width on every machine
-  await chosen(page, { settings: { terminalFontFamily: '"Ovis Mono", serif' } });
+/** What was measured before the letters were here is in the end as with a page that has them from its start. `before`: the font that stands in for them, where some machines have one as wide as they are. */
+const lettersLate = (measured: (terminal: ScriptedTerminal) => string | undefined, before?: string): Ways[string]["walk"] => async ({ page, pc, open }) => {
+  if (before) await chosen(page, { settings: { terminalFontFamily: `"Ovis Mono", ${before}` } });
   const terminal = pc.terminal("pay"), letters = pc.hold(/\/JetBrainsMono-/), opened = open(TERMINAL);
   await until(() => !!measured(terminal));
+  // its first screen brings a measure of its own
+  terminal.print("$ here it is");
+  await shows(page, "$ here it is");
   const others = measured(terminal);
   letters();
   await opened;
@@ -131,7 +133,7 @@ export const TERMINAL_WAYS: Ways = {
 
   "letters that come late to a phone get the room they need": { walk: lettersLate(({ cell }) => cell) },
 
-  "a terminal that is there before its letters gets the size they have": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, walk: lettersLate(({ sizes }) => sizes.at(-1)) },
+  "a terminal that is there before its letters gets the size they have": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, walk: lettersLate(({ sizes }) => sizes.at(-1), "Times, serif") },
 
   "the terminal opens from a chat, and back is where one was in it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
