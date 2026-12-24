@@ -9,7 +9,7 @@ export function saved(key: string): unknown {
 }
 
 const record = saved("ovis:settings");
-const all = typeof record === "object" && record !== null ? record as Record<string, unknown> : {};
+export const all = typeof record === "object" && record !== null ? record as Record<string, unknown> : {};
 const oneOf = <T extends string>(name: string, words: readonly T[]): T | null => words.find((word) => word === all[name]) ?? null;
 const size = all["chatFontSize"];
 const replies = all["quickReplies"];
@@ -20,7 +20,7 @@ const filters = saved("ovis:alert-filters");
 const heard = typeof filters === "object" && filters !== null ? filters as Record<string, unknown> : {};
 const own = all["shortcutOverrides"];
 
-const touch = matchMedia("(pointer: coarse)").matches;
+export const touch = matchMedia("(pointer: coarse)").matches;
 
 export const settings = {
   // the oldest records name a palette and no theme: Ovis was dark then
@@ -29,6 +29,8 @@ export const settings = {
   /** What is left of the accounts is shown on this device, where nobody said it for all of them. */
   usage: all["showUsage"] === true,
   pcLoad: saved("ovis:pc-load") !== false,
+  /** What a pane shows that was not looked at yet; null as the device is. */
+  opensWith: oneOf("defaultView", ["chat", "terminal"]),
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
   /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
   quickReplies: Array.isArray(replies) ? replies.filter((text): text is string => typeof text === "string" && text.trim() !== "") : null,

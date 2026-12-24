@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type { Alert, AlertWishes, Entity, Event, Pane, Question } from "../protocol/v1.ts";
 import { keyOf } from "../protocol/v1.ts";
 import { plain } from "../protocol/plain.ts";
+import type { Counts } from "./counts.ts";
 import type { List } from "./list.ts";
 import { writePrivate } from "./private.ts";
 import type { Push } from "./push.ts";
@@ -33,9 +34,9 @@ export class Alerts {
   #begun = false;
 
   /**
-   * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now.
+   * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now. `counts` hears of each call that a device was sent.
    */
-  constructor(private readonly push: Push, private readonly file: string, private readonly list: Pick<List, "listen">, private readonly busy: () => boolean) {}
+  constructor(private readonly push: Push, private readonly file: string, private readonly list: Pick<List, "listen">, private readonly busy: () => boolean, private readonly counts?: Pick<Counts, "alert" | "now">) {}
 
   /** The list is listened to while a device wants alerts, and never otherwise. To be called when that may have changed. */
   follow(): Promise<void> {
@@ -106,7 +107,8 @@ export class Alerts {
         if (call.to.includes(device.endpoint) || !wants(device.wishes) || now < call.due - early) continue;
         call.to.push(device.endpoint);
         this.#keep();
-        void this.push.send(device.endpoint, alertOf(call, device), { lasting: call.kind !== "finished", still: () => this.#calls.get(call.pane.id) === call });
+        const since = this.counts?.now().since ?? undefined;
+        void this.push.send(device.endpoint, alertOf(call, device, since), { lasting: call.kind !== "finished", still: () => this.#calls.get(call.pane.id) === call }).then((taken) => { if (taken && since !== undefined) this.counts!.alert("delivered", since); });
       }
     }
   }
@@ -147,8 +149,8 @@ const WORDS = {
   ko: { finished: "다 끝났어요.", failed: "오류로 멈췄어요", question: "답을 기다려요", yes: "예", no: "아니요" },
 };
 
-function alertOf({ kind, mark, pane, question }: Call, { language, answers }: { language: "en" | "ko"; answers: boolean }): Alert {
-  const words = WORDS[language], base = { language, tag: pane.id, mark, pane: pane.id, title: short(pane.title || pane.agent?.name || "Ovis", 200) };
+function alertOf({ kind, mark, pane, question }: Call, { language, answers }: { language: "en" | "ko"; answers: boolean }, since: number | undefined): Alert {
+  const words = WORDS[language], base = { language, tag: pane.id, mark, pane: pane.id, title: short(pane.title || pane.agent?.name || "Ovis", 200), since };
   if (!question) return { kind: "call", ...base, text: short(pane.said ?? (words[kind]), MOST_TEXT) };
   const whole = [question.text, question.about ?? ""].map((text) => text.trim()).filter(Boolean).join("\n");
   const fits = whole.length <= MOST_TEXT && whole.split("\n").length <= MOST_LINES && !/[\p{Cc}\p{Cf}]/u.test(whole.replaceAll("\n", ""));

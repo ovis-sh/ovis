@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { recall, remember } from "../remember.ts";
+import { HOME } from "../way.ts";
 
 /**
  * What a box shows: the end of its address (`file/…`, `changes`, `web/…`), of the pane it was opened from; or `face`, the
@@ -9,10 +10,10 @@ export interface Place { pane: string; at: string }
 /** A box beside a pane, on a PC. `was`: what stood in it before, the last one last. */
 export interface Open extends Place { id: number; pinned?: boolean; was: readonly Place[] }
 
-const BOX = /^\/next((?:\/pc\/[^/]+)?)\/pane\/([^/]+)\/(file\/[^/]+|changes|web\/[^/]+)$/;
+const BOX = /^((?:\/pc\/[^/]+)?)\/pane\/([^/]+)\/(file\/[^/]+|changes|web\/[^/]+)$/;
 /** The box an address leads to, and the address of its PC. */
 export function placeOf(path: string): Place & { pc: string } | null {
-  const [, pc, pane, at] = BOX.exec(path) ?? [];
+  const [, pc, pane, at] = path.startsWith(HOME) && BOX.exec(path.slice(HOME.length)) || [];
   return pane === undefined ? null : { pc: pc!, pane: decodeURIComponent(pane), at: at! };
 }
 
