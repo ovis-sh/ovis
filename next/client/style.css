@@ -31,18 +31,25 @@
 /* what a finger presses is 44px, what a mouse does 34 */
 @custom-variant touch (@media (pointer: coarse));
 /* the edges a phone's own bars and corners take */
-@utility pt-safe { padding-top: env(safe-area-inset-top, 0px); }
+@utility pt-safe { padding-top: var(--top); }
 @utility pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
 @utility px-safe-* { padding-right: calc(--spacing(--value(integer)) + env(safe-area-inset-right, 0px)); padding-left: calc(--spacing(--value(integer)) + env(safe-area-inset-left, 0px)); }
 
 @font-face { font-family: "Ovis Mono"; src: url("./fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-display: swap; }
 
 /* how much larger than usual somebody wants the words of the app and of the chat (settings.ts), and how wide a chat may be: with its pane, between two ends */
-:root { --ui: 1; --chat: 1; --chat-ui: var(--ui); --chat-size: calc(.9375rem * var(--chat)); --chat-width: max(820px, min(60rem, 71.43%)); }
+:root { --ui: 1; --chat: 1; --top: env(safe-area-inset-top, 0px); --chat-ui: var(--ui); --chat-size: calc(.9375rem * var(--chat)); --chat-width: max(820px, min(60rem, 71.43%)); }
 @media (pointer: coarse), (max-width: 768px) { :root { --chat-size: calc(1rem * var(--chat)); } }
 [data-chat="narrow"] { --chat-width: 820px; }
 [data-chat="wide"] { --chat-width: 72rem; }
 [data-chat="full"] { --chat-width: 100%; }
+/* the installed app of a PC without its title bar: that stays free for the window's own buttons, and moves the window */
+@media (display-mode: window-controls-overlay) {
+  :root { --top: env(titlebar-area-height, 0px); }
+  body::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--top); -webkit-app-region: drag; app-region: drag; }
+  /* over the whole window: there a drag moves the picture */
+  .still { -webkit-app-region: no-drag; app-region: no-drag; }
+}
 
 html { height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {

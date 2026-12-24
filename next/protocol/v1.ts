@@ -375,7 +375,10 @@ export type Commands = z.infer<typeof Commands>;
 export const Finds = z.object({ conversation: z.string(), before: z.nullable(z.string()), finds: z.array(z.object({ entry: z.string(), mine: z.boolean(), at: z.nullable(z.number()), lead: z.string(), words: z.string(), rest: z.string() })) });
 export type Finds = z.infer<typeof Finds>;
 
-/** GET /v1/panes/:pane/files?named=: the files below its folder that somebody means by these letters, by their paths from there, the likeliest first. */
+/**
+ * GET /v1/panes/:pane/files?named=: the files below its folder, or the one that `below` names, that somebody means by
+ * these letters, by their paths from there, the likeliest first: 20 of them, or as many as `most` says, up to 100; `plain`: without what begins with a dot.
+ */
 export const NamedFiles = z.object({ files: z.array(z.string()) });
 export type NamedFiles = z.infer<typeof NamedFiles>;
 
@@ -551,7 +554,9 @@ export type ViewerWord = z.infer<typeof ViewerWord>;
  * `Range` asks for a part, as it must of a text too long to show (413), and `&download` for a file to keep.
  *
  * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
- * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written.
+ * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written. With `If-None-Match: *` it
+ * makes an empty file, or with `&folder` a folder, and those on the way to it (201), or says that the name is taken (409).
+ * `Allow` names PUT for a folder in which this may be done.
  */
 export const Folder = z.object({
   /** Where it really is. */

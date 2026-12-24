@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { type FileHandle, lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { type FileHandle, lstat, mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import type { Folder } from "../protocol/v1.ts";
@@ -51,7 +51,7 @@ export class Files {
   /** The folder's entries, or the file, whole or the part that `range` wants, `until` the right to it ends. `folder` is the pane's, for a path that begins nowhere. */
   async read(path: string, folder: string, { range = null, download = false, until }: { range?: string | null; download?: boolean; until?: Until | undefined } = {}): Promise<Response> {
     const real = await this.reach(path, folder);
-    if ((await lstat(real)).isDirectory()) return Response.json(await list(real), { headers: { "cache-control": "no-store" } });
+    if ((await lstat(real)).isDirectory()) return Response.json(await list(real), { headers: { "cache-control": "no-store", allow: await this.#editable(join(real, "new"), folder) ? "GET, PUT" : "GET" } });
     const file = await this.#open(real, constants.O_RDONLY);
     let streams = false;
     try {
@@ -114,11 +114,34 @@ export class Files {
     return await saved;
   }
 
+  /** Makes an empty file, or a folder, where nothing stands yet, with the folders on the way to it, and answers the tag of a file. Only below the pane's folder, as for an edit. */
+  async make(path: string, folder: string, what: "file" | "folder", access?: AbortSignal): Promise<string | null> {
+    const named = placeOf(path, folder), missing = [basename(named)];
+    if (WINDOWS) await onThisPc(named, folder);
+    let above = dirname(named);
+    for (; dirname(above) !== above && !await lstat(above).catch(() => null); above = dirname(above)) missing.unshift(basename(above));
+    const real = join(await this.reach(above, folder), ...missing), parent = dirname(real);
+    if (isSecret(named) || (await namesOf(real)).some(isSecret)) throw secret();
+    // Windows writes some names as others, and some of them are devices
+    if (WINDOWS && missing.some((name) => /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name))) throw new Refused(400, "invalid", "Windows has no such name");
+    if (!await this.#editable(real, folder)) throw new Refused(403, "outside", "Only below the pane's folder something can be made");
+    if (access?.aborted) throw revoked();
+    try {
+      if (missing.length > 1) await mkdir(parent, { recursive: true });
+      if (await realpath(parent) !== parent) throw new Refused(409, "moved", "The folder was replaced just now");
+      if (access?.aborted) throw revoked();
+      if (what === "folder") await mkdir(real); else await (await open(real, "wx")).close();
+      return what === "folder" ? null : tagOf(new Uint8Array());
+    } catch (error) {
+      // a file on the way to it, or one of its own name
+      if (["EEXIST", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new Refused(409, "exists", "Something of this name is there already");
+      throw error;
+    }
+  }
+
   /** Where `path` really leads, if a person may go there. */
   async reach(path: string, folder: string): Promise<string> {
-    const written = path === "~" ? homedir() : /^~[\\/]/.test(path) ? join(homedir(), path.slice(2)) : path;
-    if (!written || /\p{Cc}/u.test(written) || (!isAbsolute(written) && !isAbsolute(folder))) throw new Refused(400, "invalid", "This is no path");
-    const named = resolve(folder, written);
+    const named = placeOf(path, folder);
     if (isSecret(named)) throw secret();
     if (WINDOWS) await onThisPc(named, folder);
     const real = await realpath(named), names = await namesOf(real);
@@ -143,7 +166,10 @@ export class Files {
   /** Not in Git's own folder, whose hooks are programs, and nowhere while the pane stands above the folders with keys. */
   async #editable(real: string, folder: string): Promise<boolean> {
     if (!isAbsolute(folder)) return false;
-    const own = await realpath(folder), above = await Promise.all(homes().map(async (home) => inside(own, await realpath(home).catch(() => home))));
+    const own = await realpath(folder).catch(() => null);
+    // an agent's folder may be gone while its terminal is still there
+    if (own === null) return false;
+    const above = await Promise.all(homes().map(async (home) => inside(own, await realpath(home).catch(() => home))));
     return own !== real && inside(own, real) && !above.includes(true) && !(await namesOf(real)).some((name) => parts(name).includes(".git"));
   }
 
@@ -161,6 +187,13 @@ export class Files {
       throw error;
     }
   }
+}
+
+/** What a person wrote as a path, from its root. */
+function placeOf(path: string, folder: string): string {
+  const written = path === "~" ? homedir() : /^~[\\/]/.test(path) ? join(homedir(), path.slice(2)) : path;
+  if (!written || /\p{Cc}/u.test(written) || (!isAbsolute(written) && !isAbsolute(folder))) throw new Refused(400, "invalid", "This is no path");
+  return resolve(folder, written);
 }
 
 /** What stands at `path`, by the disk's own numbers; null for nothing. */
@@ -196,7 +229,9 @@ async function onThisPc(path: string, folder: string): Promise<void> {
   let at = root;
   for (const name of path.slice(root.length).split("\\")) {
     at = join(at, name);
-    if ((await lstat(at)).isSymbolicLink()) throw new Refused(403, "link", "Ovis follows no links on Windows");
+    const there = await lstat(at).catch(() => null);
+    if (!there) return;
+    if (there.isSymbolicLink()) throw new Refused(403, "link", "Ovis follows no links on Windows");
   }
 }
 

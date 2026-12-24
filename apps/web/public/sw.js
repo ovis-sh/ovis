@@ -68,12 +68,16 @@ async function fileFor(path) {
   }
 }
 
+/** The page of the new screens (next/) in a PC's scope of the hosted shell is another one than today's, and kept beside it. */
+const NEXT_PAGE = "/next/";
+const pageOf = (pathname) => RELAY_RESOURCES && /^\/s\/[^/]+\/next\/$/.test(pathname) ? NEXT_PAGE : "/";
+
 /**
- * The shell just fetched becomes this cache's "/" once the cache holds every file that shell
+ * The page just fetched becomes this cache's `page` once the cache holds every file that shell
  * starts with: the worker before may have answered them, and a network that drops before the
  * page asks again must not leave a shell without them.
  */
-async function keepShell(response, spare) {
+async function keepShell(response, spare, page = "/") {
   const html = await response.clone().text();
   const cache = await caches.open(CACHE);
   for (const path of shellFiles(html)) {
@@ -82,14 +86,19 @@ async function keepShell(response, spare) {
     if (!file) return;
     await cache.put(path, file);
   }
-  await cache.put("/", response);
+  await cache.put(page, response);
   const files = await caches.open(FILES);
   // "ovis-next" is the cache of the new screens' part of this worker (next/client/sw.js)
   const names = (await caches.keys()).filter((name) => name !== CACHE && name !== FILES && name !== spare && name !== "ovis-next");
+  const retired = [];
   for (const name of names) {
     const old = await caches.open(name);
-    const oldShell = await old.match("/");
+    // the other page stays with its files until it was fetched anew itself; a build without the new screens fetches none
+    const other = page === "/" ? NEXT_PAGE : "/", comes = page !== "/" || html.includes('<meta name="ovis-next"');
+    if (comes && (await old.match(other)) && !(await cache.match(other))) continue;
+    const oldShell = await old.match(page);
     const starts = new Set(oldShell ? shellFiles(await oldShell.text()) : []);
+    retired.push(name);
     for (const request of await old.keys()) {
       const path = new URL(request.url).pathname;
       const into = isLongLived(path) ? files
@@ -99,11 +108,11 @@ async function keepShell(response, spare) {
       if (file && !isPage(file)) await into.put(request, file);
     }
   }
-  await Promise.all(names.map((name) => caches.delete(name)));
+  await Promise.all(retired.map((name) => caches.delete(name)));
 }
 
-async function cachedShell() {
-  return (await keptShell())?.response;
+async function cachedShell(page) {
+  return (await keptShell(page))?.response;
 }
 
 const FRESH_SHELL = "/__ovis-fresh-shell";
@@ -118,9 +127,9 @@ function keptRecently(response) {
   return Number.isFinite(at) && Date.now() - at < KEPT_SHELL_MS;
 }
 
-async function keptShell() {
+async function keptShell(page = "/") {
   for (const name of [CACHE, ...(await caches.keys()).filter((name) => name !== CACHE && name !== FILES)]) {
-    const response = await (await caches.open(name)).match("/");
+    const response = await (await caches.open(name)).match(page);
     if (response) return { response, cache: name };
   }
   return null;
@@ -130,7 +139,8 @@ async function keptShell() {
 const RELAY_RESOURCES = null;
 
 if (RELAY_RESOURCES) self.addEventListener("message", (event) => {
-  if (event.data?.type === "ovis-relay-resources-v1") event.ports[0]?.postMessage({ type: "ovis-relay-resources-v1" });
+  // what this worker knows and one from before does not: a PC's files by an address, and the page of the new screens
+  if (event.data?.type === "ovis-relay-resources-v1" || event.data?.type === "ovis-next") event.ports[0]?.postMessage({ type: event.data.type });
 });
 
 /** A page of this PC's app: its scope on this origin, not its render host or a file under `~`. */
@@ -260,14 +270,15 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     event.respondWith(
       (async () => {
+        const page = pageOf(url.pathname);
         let kept = null;
         try {
           const fresh = RELAY_RESOURCES ? await takeFreshRequest() : false;
-          kept = RELAY_RESOURCES && !fresh ? await keptShell() : null;
+          kept = RELAY_RESOURCES && !fresh ? await keptShell(page) : null;
         } catch (err) { }
         if (kept && keptRecently(kept.response)) {
           event.waitUntil(fetch(request)
-            .then((response) => (response.ok ? keepShell(response, kept.cache) : undefined))
+            .then((response) => (response.ok ? keepShell(response, kept.cache, page) : undefined))
             .catch(() => undefined));
           return kept.response;
         }
@@ -275,12 +286,13 @@ self.addEventListener("fetch", (event) => {
         try {
           response = await fetch(request);
         } catch (err) {
-          return (await cachedShell()) || Response.error();
+          // today's page stands in for the new one where that is not kept yet
+          return (await cachedShell(page)) || (await cachedShell("/")) || Response.error();
         }
         if (response.ok) {
           // not awaited: the page gets its shell as it comes, and the worker lives until the
           // copy is kept (a put reads the whole body).
-          event.waitUntil(keepShell(response.clone()).catch(() => undefined));
+          event.waitUntil(keepShell(response.clone(), undefined, page).catch(() => undefined));
         }
         return response;
       })(),

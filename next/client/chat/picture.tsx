@@ -115,7 +115,7 @@ export function Viewer({ src, name, at, close }: { src: string; name: string; at
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) history.back(); }}>
       <Dialog.Portal>
-        <Dialog.Popup className="fixed inset-0 z-30 bg-bg text-text outline-none" onKeyDown={onKeyDown}>
+        <Dialog.Popup className="still fixed inset-0 z-30 bg-bg text-text outline-none" onKeyDown={onKeyDown}>
           <Dialog.Title className="sr-only">{name}</Dialog.Title>
           <div ref={stage} className="absolute inset-0 cursor-grab touch-none overflow-hidden select-none active:cursor-grabbing" onPointerMove={onPointerMove} onPointerUp={up} onPointerCancel={up}
             onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY }); }}
@@ -123,7 +123,7 @@ export function Viewer({ src, name, at, close }: { src: string; name: string; at
             onWheel={({ clientX: x, clientY: y, deltaY }) => zoom(Math.exp(-Math.max(-100, Math.min(100, deltaY)) / 300), { x, y })}>
             <img ref={image} src={src} alt={name} draggable={false} onLoad={begin} className="absolute top-0 left-0 max-w-none" style={view ? { width: image.current!.naturalWidth * view.scale, transform: `translate(${view.x}px, ${view.y}px)` } : { visibility: "hidden" }} />
           </div>
-          <div className="absolute top-[calc(.75rem+env(safe-area-inset-top,0px))] right-[calc(.75rem+env(safe-area-inset-right,0px))] flex items-center rounded-lg border border-hair-strong bg-pop p-1 shadow-menu">
+          <div className="absolute top-[calc(.75rem+var(--top))] right-[calc(.75rem+env(safe-area-inset-right,0px))] flex items-center rounded-lg border border-hair-strong bg-pop p-1 shadow-menu">
             <button type="button" className={TOOL} aria-label={more.smaller} onClick={() => zoom(1 / STEP, middle())}><Minus size={16} /></button>
             <span className="min-w-12 text-center font-mono text-xs text-dim">{Math.round((view?.scale ?? 1) * 100)}%</span>
             <button type="button" className={TOOL} aria-label={more.larger} onClick={() => zoom(STEP, middle())}><Plus size={16} /></button>

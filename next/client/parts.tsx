@@ -23,7 +23,7 @@ export const SettingsLink = ({ size }: { size: number }) => <a className={`${TOO
   onClick={(event) => { if (!FIRST_HERE || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); location.replace(event.currentTarget.href); }}><Settings size={size} /></a>;
 
 /** Where a phone's header ends. */
-export const UNDER = "top-[calc(3.25rem+env(safe-area-inset-top,0px))]";
+export const UNDER = "top-[calc(3.25rem+var(--top))]";
 
 /** The name of the app, for dark and for light. */
 export const Logo = ({ height }: { height: number }) => <>{[["for-dark", logoDark], ["for-light", logoLight]].map(([kind, src]) => <img key={kind} className={`${kind} flex-none`} style={{ height }} src={src} alt="Ovis" />)}</>;
