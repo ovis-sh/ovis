@@ -33,9 +33,9 @@ it("says that an error ended the turn, and with which words", async () => {
 
 it("tells the new last words of an agent that worked while nobody was there, and keeps those of one that was read", async () => {
   let words = "", looks = 0;
-  const rests = new Rests({ screen: async () => "" } as unknown as Runtime, { last: async () => { looks++; return words ? [{ ...said, text: words }] : []; } } as unknown as Chats);
+  const rests = new Rests({ screen: async () => "" } as unknown as Runtime, { last: async () => { looks++; return words ? [asked, { ...said, text: words }] : [asked]; } } as unknown as Chats);
   const now = async (status: Pane["status"], mark: string): Promise<string | undefined> => (await rests.of([{ ...pane, status }], new Map([["p", mark]])))[0]!.said;
-  // its record is not there yet
+  // its record does not have them yet
   expect(await now("done", "1")).toBeUndefined();
   words = "One";
   await now("done", "1");

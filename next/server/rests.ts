@@ -20,7 +20,7 @@ const WAIT_MS = 500;
 interface Known {
   /** The runtime's mark of it: a change that nobody was there to see counts too. */
   mark: string; agent: string; looks: number; looking: boolean; more: More;
-  /** It rested before anybody asked, so its last line is long said: once that is found it is looked at no more. */
+  /** It rested before anybody asked, so its last line is long said: once its record ends with that it is looked at no more. */
   old: boolean;
   /** Each `since` told of it, for the record may tell a better one within the first seconds. */
   told: Set<number | null>;
@@ -109,11 +109,12 @@ export class Rests {
       known.looking = true;
       this.#looking += 1;
       // of a pane that ends just now nothing can be read
-      void this.#read(pane).then((more) => { known.more = more; if (known.old && more.since) known.looks = LOOKS; }, () => { known.looks -= 1; }).finally(() => { known.looking = false; this.#looking -= 1; looked(); this.#look(); });
+      void this.#read(pane).then(({ more, ends }) => { known.more = more; if (known.old && ends) known.looks = LOOKS; }, () => { known.looks -= 1; }).finally(() => { known.looking = false; this.#looking -= 1; looked(); this.#look(); });
     }
   }
 
-  async #read({ id, agent, status }: Pane): Promise<More> {
+  /** `ends`: its record ends with its own words, so there is no more to come. */
+  async #read({ id, agent, status }: Pane): Promise<{ more: More; ends: boolean }> {
     const resting = status !== "working", known = agentOf(agent!.id);
     const [entries, screen] = await Promise.all([this.chats.last(id), resting && known?.suggestion ? this.runtime.screen(id) : null]);
     const last = entries.findLast(({ type }) => type !== "files"), failed = resting && last?.type === "note" && last.failed === true;
@@ -121,7 +122,7 @@ export class Rests {
     const since = (resting ? last : entries.findLast(({ type }) => type === "user"))?.at;
     const said = resting ? lineOf(failed ? last : entries.findLast(({ type }) => type === "text")) : undefined;
     const suggestion = screen === null ? null : known!.suggestion!(screen);
-    return { ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {} };
+    return { more: { ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {} }, ends: failed || last?.type === "text" };
   }
 }
 
