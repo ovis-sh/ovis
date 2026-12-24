@@ -5,7 +5,7 @@ import { Edge, useSize } from "./edge.tsx";
 import { press, useKey, written } from "./keys.ts";
 import { Logo, Mark, StatusSign, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
-import { isAway, isOn, linkTo, ownOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
+import { canBegin, isAway, isOn, linkTo, ownOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { isRead, type ReadMarks } from "./read.ts";
 import { recall, remember } from "./remember.ts";
 import { use } from "./used.ts";
@@ -21,11 +21,14 @@ export function Beside({ list, children, ...strip }: StripProps & { list: ReactN
   const [folded, setFolded] = useState(() => recall(FOLDED) === "1");
   const [width, resize] = useSize("ovis:next-list-width", "ovis:sidebar-width");
   const fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };
+  // on the PC of what is open beside the list
+  const { pcs, chosen } = strip, on = shownOf(pcs).find((pc) => canBegin(pcs, pc) && chosen?.startsWith(`${pc.address}|`));
+  const plus = !ownOf(pcs).watch && <a className={`${TOOL} text-dim`} href={`${HOME}${on?.address ?? ""}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
   return (
     <div className="flex h-full">
-      {list && (folded ? <Strip {...strip} unfold={fold(false)} /> : <>
+      {list && (folded ? <Strip {...strip} plus={plus} unfold={fold(false)} /> : <>
         <div className="flex flex-none flex-col border-r border-hair bg-chrome" style={{ width: `min(${width ?? 320}px, 50vw)` }}>
-          <header className="flex h-10.5 flex-none items-center justify-between pr-2 pl-3.5"><Logo height={20} />
+          <header className="flex h-10.5 flex-none items-center pr-2 pl-3.5"><Logo height={20} /><span className="flex-1" />{plus}
             <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.hideList} title={t.hideList} onClick={fold(true)}><PanelLeft size={16} /></button></header>
           <div className="min-h-0 flex-1">{list}</div>
         </div>
@@ -39,7 +42,7 @@ export function Beside({ list, children, ...strip }: StripProps & { list: ReactN
 }
 
 /** Every pane as its mark, one press away. */
-function Strip({ pcs, read, chosen, unfold }: StripProps & { unfold: () => void }) {
+function Strip({ pcs, read, chosen, plus, unfold }: StripProps & { plus: ReactNode; unfold: () => void }) {
   const seen = useSyncExternalStore(read.subscribe, read.panes);
   // the list knows how to look for something, once it is there
   const find = (): void => { flushSync(unfold); press("search"); };
@@ -48,6 +51,7 @@ function Strip({ pcs, read, chosen, unfold }: StripProps & { unfold: () => void 
   return (
     <nav className="flex w-11 flex-none flex-col items-center gap-1 border-r border-hair bg-chrome py-2 touch:w-13" aria-label={t.workspaces}>
       <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={t.showList} onClick={unfold}><PanelLeftOpen size={16} /></button>
+      {plus}
       {line}
       <ul className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]">
         {shownOf(pcs).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace).map((pane) => {
@@ -59,7 +63,6 @@ function Strip({ pcs, read, chosen, unfold }: StripProps & { unfold: () => void 
         })))}
       </ul>
       {line}
-      {!ownOf(pcs).watch && <a className={`${TOOL} text-dim`} href={`${HOME}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>}
       <button type="button" className={`${TOOL} text-dim`} aria-label={t.search} title={[t.search, written("search")].filter(Boolean).join(" ")} onClick={find}><Search size={16} /></button>
       <a className={`${TOOL} text-dim`} href={today()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}><Settings size={16} /></a>
     </nav>

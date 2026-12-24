@@ -29,8 +29,8 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
   // nothing starts for a device that may only watch
   const may = ownOf(pcs).watch ? [] : pcs.filter(({ watch }) => !watch), shown = shownOf(may), pc = may.find((one) => one.address === address), workspace = pc && workspacesOf(pc).find(({ id }) => id === at["workspace"]);
   const named = at["workspace"] === undefined || workspace;
-  // where nobody chose it is the first one, and stays that one: when it is gone somebody has to choose
-  const first = shown.find((one) => !isSaid(one)) ?? shown[0];
+  // where nobody chose it is the one this address is of, or else the first one, and stays that one: when it is gone somebody has to choose
+  const there = shown.filter((one) => !isSaid(one)), first = there.find((one) => one.address === "") ?? there[0] ?? shown[0];
   if (address === null && first) setAddress(first.address);
   // one that is off, or whose Ovis is too old for this, is not offered, but whoever had chosen it keeps what they wrote
   const offered = may.filter((one) => one === pc || (shown.includes(one) && !isSaid(one)));
