@@ -70,8 +70,8 @@ const inputOf = ({ CommandLine, Path, toolSummary, ...rest }: Json): Json => ({
   ...CommandLine === undefined ? {} : { command: CommandLine }, ...Path === undefined ? {} : { path: Path }, ...toolSummary === undefined ? {} : { description: toolSummary }, ...rest,
 });
 
-export const records = jsonlRecords({
+export const records: Records = { ...jsonlRecords({
   of, tell, about,
   // going back to an earlier message counts on from its step
   place: (line) => ({ id: String(line["step_index"]), parent: line["step_index"] > 0 ? String(line["step_index"] - 1) : null, prompt: line["type"] === "USER_INPUT" }),
-});
+}), anywhere: true };

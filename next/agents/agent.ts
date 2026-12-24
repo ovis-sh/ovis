@@ -145,7 +145,7 @@ export interface Records {
   mark(record: string): Promise<string>;
   /** What a person knows the conversation by who wants to go on with it; null for one nobody said anything in, or a helper's. */
   about(record: string): Promise<About | null>;
-  /** A conversation goes on in any folder, and not only in the one it was begun in. */
+  /** A conversation may be open in another folder than the one it is looked for in. */
   anywhere?: true;
 }
 

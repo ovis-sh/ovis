@@ -6,7 +6,8 @@ import { type Json, jsonlRecords, type NoteKind, patched, type Told } from "../j
 
 /** A file's folder is named after the one pi ran in, `/` as `-`: whole in pi's own, from the home folder on in omp's. */
 const inFolder = (name: string, folder: string): boolean =>
-  folder.replace(/[/\\:]/g, "-").endsWith(`-${name.replace(/^-+|-+$/g, "")}`);
+  // on Windows no `-` stands before the whole of one, and letters are the same in either case
+  `-${folder.replace(/[/\\:]/g, "-")}`.toLowerCase().endsWith(`-${name.replace(/^-+|-+$/g, "")}`.toLowerCase());
 
 /** The one herdr names, then those of this folder, then all others, the newest first. */
 const of = (sessions: string): Records["of"] => async ({ folder, session, past }) => {

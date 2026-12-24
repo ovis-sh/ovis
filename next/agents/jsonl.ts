@@ -221,6 +221,16 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
   return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes }, ...runs && { runs } };
 }
 
+async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
+  // whoever reads a pipe waits for somebody who writes
+  await using file = await open(record, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  const own = await file.stat();
+  if (!own.isFile()) throw new Error("This is no ordinary file");
+  return await read(file, own.size);
+}
+/** All of a small file beside a record. */
+export const beside = (path: string): Promise<string> => reading(path, async (file, size) => { if (size > 1_000_000) throw new Error("This is too large"); return await file.readFile("utf8"); });
+
 /** `about`: what the first and the last lines of a file say of it. Without a title it is called by the first words of the person's. */
 export function jsonlRecords({ of, tell: told, place: placed = () => null, about = () => null }: {
   of: Records["of"]; tell: (line: Json) => Told[]; place?: (line: Json) => Place | null;
@@ -243,13 +253,6 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       to = more[0]?.at ?? to;
     }
     return told;
-  };
-  const reading = async <Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> => {
-    // whoever reads a pipe waits for somebody who writes
-    await using file = await open(record, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    const own = await file.stat();
-    if (!own.isFile()) throw new Error("This is no ordinary file");
-    return await read(file, own.size);
   };
   return {
     of,

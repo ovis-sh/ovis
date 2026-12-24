@@ -1,14 +1,14 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { type Json, jsonlRecords, patched, type Told } from "../jsonl.ts";
+import { beside, type Json, jsonlRecords, patched, type Told } from "../jsonl.ts";
 
 const HOME = process.env["GROK_HOME"] || join(homedir(), ".grok");
 
 /** The conversation Grok says this process is in, then the one herdr or its command names, then the newest of its folder. */
 const of: Records["of"] = async ({ folder, processes, session, past }) => {
-  const open: Json[] = await readFile(join(HOME, "active_sessions.json"), "utf8").then(JSON.parse).catch(() => []);
+  const open: Json[] = await beside(join(HOME, "active_sessions.json")).then(JSON.parse).catch(() => []);
   const names = [
     ...processes.flatMap(({ pid }) => open.filter((own) => own["pid"] === pid).sort((a, b) => Date.parse(b["opened_at"]) - Date.parse(a["opened_at"])).map((own) => String(own["session_id"]))), session,
     ...processes.flatMap(({ argv }) => argv.filter((_, at) => /^(?:-r|--resume|-s|--session-id)$/.test(argv[at - 1] ?? ""))),
@@ -16,7 +16,7 @@ const of: Records["of"] = async ({ folder, processes, session, past }) => {
   const sessions = join(HOME, "sessions");
   const found = await Promise.all((await readdir(sessions).catch(() => [])).map(async (group) => {
     // a long folder's group has a short name, and the folder in a file; where that is missing only the conversations tell it
-    const here = group === encodeURIComponent(folder) || !group.startsWith("%") && await readFile(join(sessions, group, ".cwd"), "utf8").then((cwd) => cwd.trim() === folder, () => past === true);
+    const here = group === encodeURIComponent(folder) || !group.startsWith("%") && await beside(join(sessions, group, ".cwd")).then((cwd) => cwd.trim() === folder, () => past === true);
     const ids = await readdir(join(sessions, group)).catch(() => []);
     return await Promise.all(ids.filter((id) => here || names.includes(id)).map(async (id) => {
       const path = join(sessions, group, id, "updates.jsonl");
@@ -69,7 +69,7 @@ const textOf = (blocks: readonly Json[]): string => blocks.map((block) => block[
 export const records = jsonlRecords({
   of, tell,
   async about(record) {
-    const { info, generated_title: title } = JSON.parse(await readFile(join(dirname(record), "summary.json"), "utf8")) as Json;
+    const { info, generated_title: title } = JSON.parse(await beside(join(dirname(record), "summary.json"))) as Json;
     return { resume: info.id, folder: info.cwd, title };
   },
   place: ({ params }) => {

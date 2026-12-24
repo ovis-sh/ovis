@@ -25,6 +25,11 @@ export async function change(runtime: Runtime, wanted: Change, turns: Turns, acc
     if (!(await stat(folder).catch(() => null))?.isDirectory()) throw new Error(`There is no folder ${wanted.folder}`);
     wanted = { ...wanted, folder };
   }
+  // herdr-core would take this folder by itself, and then nobody knew whether the shell is still in it
+  if (wanted.do === "new_tab" && start && !wanted.folder && runtime.kind === "herdr-core") {
+    const { workspace } = wanted, { folder } = (await runtime.read()).workspaces.find(({ id }) => id === workspace) ?? {};
+    if (folder) wanted = { ...wanted, folder };
+  }
   const pane = await runtime.change(wanted, access);
   // what somebody else types there already comes after it, and not into the same line
   if (pane && command) await turns.take(pane, () => begin(runtime, pane, command, "folder" in wanted ? wanted.folder : undefined, access));
