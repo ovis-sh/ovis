@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { addressOf, linkToFile } from "../box/files.ts";
+import { isLocalPage } from "../box/pages.ts";
 import { Card } from "../card.tsx";
 import { Composer } from "../composer.tsx";
 import { useModel } from "../model.tsx";
@@ -22,7 +23,8 @@ export function Chat({ pc, pane, outbox, drafts }: FaceProps) {
   const asks = questionIn(pc, pane.id), model = useModel(address, pane, reader, asks?.id);
   // what its program asks about a change made here its PC answers itself
   const question = asks && model.asks(asks.id) ? undefined : asks;
-  const box = useCallback((named: string, whole?: boolean): string => (whole ? linkToFile : addressOf)(pc, pane.id, named), [address, pane.id]);
+  // a device that may only watch is given no files
+  const box = useCallback((named: string, whole?: boolean): string | null => pc.watch && (whole || !isLocalPage(named)) ? null : (whole ? linkToFile : addressOf)(pc, pane.id, named), [address, pane.id, pc.watch]);
   const act = useMemo((): Acts => ({
     forget: ({ request }) => outbox.forget(request),
     again: pc.watch ? null : ({ request, what }) => { outbox.forget(request); outbox.send(address, pane.id, what.kind === "message" && reader.view() ? { ...what, ...reader.end() } : what); },
