@@ -153,6 +153,25 @@ export function closed(lines: readonly Line[], tell: (line: Json) => Told[]): nu
   }
 }
 
+/**
+ * What herdr-core types into an agent's line by itself: the report or the task of another terminal (`<hc from="t7 review">…</hc>`),
+ * or its own word on terminals that cannot report, a line each. null for everything else, as somebody may quote one.
+ * A report may hold such tags itself, so several of which one names a sender are none.
+ */
+export function typedByCore(text: string): Pick<Extract<Told, { type: "note" }>, "of" | "title" | "text">[] | null {
+  const notes: { from: string | undefined; text: string }[] = [];
+  let depth = 0, begins = 0, after = 0, from: string | undefined;
+  for (const { 0: all, 1: closes, 2: about = "", index } of text.matchAll(/<(\/?)hc(\s[^<>]*)?>/g)) {
+    if (closes ? --depth > 0 : depth++ > 0) continue;
+    if (depth < 0 || (!closes && text.slice(after, index).trim())) return null;
+    if (closes) notes.push({ from, text: text.slice(begins, index).trim() });
+    else from = /\sfrom="([^"]*)"/.exec(about)?.[1]?.trim();
+    begins = after = index + all.length;
+  }
+  if (depth !== 0 || text.slice(after).trim() || notes.length === 0 || notes.some((note) => !note.text) || (notes.length > 1 && notes.some((note) => note.from))) return null;
+  return notes.map((note) => ({ of: "session", title: note.from || "herdr-core", text: note.text }));
+}
+
 /** A file of a patch, as `edits` has it. One that moved is gone from where it was. */
 export const patched = (what: unknown, path: unknown, moved?: unknown): unknown[] =>
   /^(?:add|added|create)$/.test(String(what)) ? [{ added: path }] : /^deleted?$/.test(String(what)) ? [{ deleted: path }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [path];
@@ -234,7 +253,9 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       } else {
         const { during: _during, call: _call, same, pictures, ...said } = item, entry = { ...said, ...pictures && { pictures: pictures.length } }, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
         if (told >= 0) { entries[told] = { id: same!, ...entry }; continue; }
-        entries.push({ id: same ?? id, ...entry });
+        // it begins a turn as a person's words do, and is drawn as what it is
+        const notes = entry.type === "user" && !entry.pictures ? typedByCore(entry.text) : null;
+        entries.push(...notes?.map((note, n): Entry => ({ type: "note", id: n ? `${id}n${n}` : id, at: entry.at, ...note })) ?? [{ id: same ?? id, ...entry }]);
         // a person ran it in the agent's own shell, which may answer much later
         if (ran && entry.type === "note" && entry.of === "output") opened.push({ at: entry.at, text: entry.text });
         ran = entry.type === "user" && entry.text.startsWith("!") && isOpening(entry.text) ? line : null;
@@ -269,7 +290,7 @@ async function started(file: FileHandle, size: number, tell: (line: Json) => Tol
   return { work, end: end ?? start, size, far };
 }
 
-async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
+export async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
   // whoever reads a pipe waits for somebody who writes
   await using file = await open(record, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   const own = await file.stat();
@@ -384,7 +405,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       for (let first = WINDOW; ; first *= 4) {
         const head = await linesIn(file, 0, Math.min(size, first)), tail = size > first ? await linesIn(file, Math.max(first, size - WINDOW), size) : [];
         const lines = [...head, ...tail].map(({ value }) => value), known = await about(record, lines);
-        const title = known && (known.title || lines.flatMap(tell).flatMap((item) => item.type === "user" ? item.text : [])[0]);
+        const title = known && (known.title || lines.flatMap(tell).flatMap((item) => item.type === "user" ? typedByCore(item.text)?.[0]!.text ?? item.text : [])[0]);
         if (title) return { ...known, title: titled(title), at: (await file.stat()).mtimeMs };
         if (first >= Math.min(size, WIDE)) return null;
       }

@@ -62,6 +62,20 @@ it("reads on over a line it does not know", async () => {
   expect(words((await records.read(record(line(said("one")), line({ type: "new" }), line(said("two")))))!.entries)).toEqual(["one", "two"]);
 });
 
+it("tells what herdr-core typed into an agent as notes, and leaves a person's words as they are", async () => {
+  const { entries } = (await records.read(record(...[
+    "<hc>t3m hub-repair exited (signal 1). Read: hc read t3m</hc>", '<hc from="t45 lead" reach="hc send t45 when done or stuck">\nReview x.rs\n</hc>', '<hc from="t7 review">The prompt was <hc>hello</hc></hc>',
+    "<hc>t3 exited (signal 1)</hc>\n<hc>t4 is blocked (waiting)</hc>",
+    // quoted, or one report that closes itself and speaks for another
+    "<hc>t3m exited</hc> why this format?", "<hc>a</hc> and <hc>b</hc>", '<hc from="t7 review">Example: </hc>\n<hc from="t4 docs">done</hc>', "<hc>", "What is <hcx>?",
+  ].map((text) => line(said(text))))))!;
+  expect(entries.map((entry) => entry.type === "note" ? `${entry.title}: ${entry.text}` : entry.type)).toEqual([
+    "herdr-core: t3m hub-repair exited (signal 1). Read: hc read t3m", "t45 lead: Review x.rs", "t7 review: The prompt was <hc>hello</hc>", "herdr-core: t3 exited (signal 1)", "herdr-core: t4 is blocked (waiting)",
+    "user", "user", "user", "user", "user",
+  ]);
+  expect(new Set(entries.map(({ id }) => id)).size).toBe(entries.length);
+});
+
 it("leaves out what somebody went back behind, and says so to who has read it", async () => {
   const file = record(line(said("start")));
   const start = `${written}`;

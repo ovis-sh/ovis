@@ -1,5 +1,5 @@
 import type { Records } from "../agents/agent.ts";
-import type { Finds } from "../protocol/v1.ts";
+import { type Finds, isSaid } from "../protocol/v1.ts";
 
 /** One answer reads on so long, and has so many; its `before` goes on from there. */
 const LONG_MS = 400, MANY = 50;
@@ -23,7 +23,7 @@ function prose(text: string): string {
   }).join(" ").replace(/\s+/g, " ").trim();
 }
 
-/** The newest first of what somebody wrote and of the answers that hold `words`, in this order and whatever blanks are between them. */
+/** The newest first of what somebody wrote, of what came from another agent and of the answers that hold `words`, in this order and whatever blanks are between them. */
 export async function search(records: Records, record: string, words: string, before?: string): Promise<Omit<Finds, "conversation">> {
   const pattern = new RegExp(words.trim().split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join(" "), "iu");
   const finds: Finds["finds"] = [], ends: string[] = [], until = Date.now() + LONG_MS;
@@ -31,9 +31,9 @@ export async function search(records: Records, record: string, words: string, be
     const page = await records.read(record, at === undefined ? {} : { before: at });
     if (at !== undefined) ends.push(at);
     for (const entry of (page?.entries ?? []).toReversed()) {
-      if ((entry.type !== "user" && entry.type !== "text") || (entry.type === "text" && entry.update)) continue;
+      if (!isSaid(entry) || (entry.type === "text" && entry.update)) continue;
       // what a person wrote stands there as they wrote it
-      const text = entry.type === "user" ? entry.text.replace(/\s+/g, " ").trim() : prose(entry.text), found = pattern.exec(text);
+      const text = entry.type !== "text" ? entry.text.replace(/\s+/g, " ").trim() : prose(entry.text), found = pattern.exec(text);
       if (!found) continue;
       const { index, 0: { length } } = found, end = index + length;
       const lead = index <= LEAD ? text.slice(0, index) : `…${text.slice(index - LEAD, index).replace(/^\S*\s/, "")}`;
