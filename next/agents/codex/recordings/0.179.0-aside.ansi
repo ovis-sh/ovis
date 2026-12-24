@@ -11,7 +11,6 @@
   [0m[38;2;148;226;213m• [0mThe one with big photos
   [0m[38;2;148;226;213m• [0mThe one with the menu first
  
-[0m[38;2;99;168;248m? What should the shop be called?[0m
  
  
  
@@ -27,14 +26,15 @@
  
  
  
-[0m[1m[38;2;128;128;128m• [0m[2mWorking (1s • [0m[1mesc[0m[2m to interrupt)[0m
+ 
+[0m[1m[38;2;231;231;231m• [0m[2mWorking (12s • [0m[1mesc[0m[2m to interrupt)[0m
  
 [0m[2m• [0mQueued follow-up inputs
-[0m[2m  ? [0m[1m[38;2;99;168;248m2 questions[0m
+[0m[2m  ? [0m[1m[38;2;99;168;248m1 question[0m[2m · 18s[0m
     [0m[1mshift+←[0m[2m to answer[0m
  
 [0m[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
 [0m[1m›[0m [0m[2mAsk Codex to do anything[0m
 [0m[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
-  [0m[38;2;246;226;183mGPT-6.3-Astra default[0m · [0m[38;2;171;223;167m~/shop [0m· [0m[38;2;243;139;168mSend the report[0m
-  [0m[1m←[0m for agents · [0m[1m?[0m for shortcuts
+  [0m[38;2;246;226;183mGPT-6.3-Astra default[0m · [0m[38;2;171;223;167m~/shop [0m· [0m[38;2;249;226;175mSend the report[0m
+  [0m[1m← [0mfor agents · [0m[1m? [0mfor shortcuts

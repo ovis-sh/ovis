@@ -62,7 +62,8 @@ export class Questions {
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
       if (told) keep(this.#last, pane, { mark: state.mark, asked: told });
       const read = told ?? (state.status === "blocked" ? UNREADABLE : null);
-      if (!read) return { state, agent, screen, question: null };
+      // herdr calls it blocked for a question that it goes on without
+      if (!read) return { state: told === false && state.status === "blocked" ? { ...state, status: "working" } : state, agent, screen, question: null };
       const { cut, ...asked } = read, question = this.#question(pane, state, asked);
       // nobody may answer the whole who saw only a part of it
       if (cut) Object.assign(question, whole === null ? UNREADABLE : { about: whole });
