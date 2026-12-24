@@ -4851,14 +4851,24 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(said.getByText("Alerts need an address with https"));
   } },
 
-  // only Chromium lets a test allow notifications
-  "a page that is open shows its alerts by itself where no push brings them, and takes them back": { on: "chromium", async walk({ page, pc, pcs, open }) {
-    await page.context().grantPermissions(["notifications"]);
-    // as Brave does until somebody allows that
-    await page.addInitScript(() => { PushManager.prototype.subscribe = () => Promise.reject(new DOMException("Registration failed", "AbortError")); });
+  "a page that is open shows its alerts by itself where no push brings them, and takes them back": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
+    await page.addInitScript(() => {
+      let up: { title: string; body: string; tag: string; data: object; close(): void }[] = [];
+      Object.assign(globalThis, { Notification: class { static permission = "granted"; }, PushManager: class {} });
+      const one = { scope: "", active: { postMessage() {} }, update: () => Promise.resolve(),
+        // as in Brave until somebody allows it there
+        pushManager: { getSubscription: () => Promise.resolve(null), subscribe: () => Promise.reject(new DOMException("Registration failed", "AbortError")) },
+        getNotifications: ({ tag }: { tag?: string } = {}) => Promise.resolve(up.filter((shown) => tag === undefined || shown.tag === tag)),
+        showNotification: (title: string, given: { body: string; tag: string; data: object }) => { const shown = { title, ...given, close: () => { up = up.filter((other) => other !== shown); } }; up = [...up.filter(({ tag }) => tag !== given.tag), shown]; return Promise.resolve(); },
+      };
+      for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
+    });
     await elsewhere(page, open);
     const shown = (): Promise<unknown> => page.evaluate("navigator.serviceWorker.getRegistration('/').then((one) => one.getNotifications()).then((all) => all.map(({ title, body, data }) => [title, body, data.pc ?? '', data.pane]))");
     await until(async () => await page.evaluate("localStorage.getItem('ovis:next-alerts')") === "failed");
+    // and it says so, and the bell is not lit
+    await see(page.locator(".list").getByText("Alerts come only while this page is open"));
+    equal(await page.locator(".pane header").getByRole("button", { name: "Alerts on this device" }).getAttribute("aria-pressed"), "false");
     // while somebody sees the page its own note tells them
     asks(pc, "refund");
     await see(note(page));
