@@ -24,7 +24,7 @@ it("tells a call again once its answer has come, and nothing of what was taken b
   row("tool", JSON.stringify({ output: "no rule", exit_code: 2, error: null }), "a");
   const next = (await records.read(record, { after: first.after }))!;
   expect(next.entries.at(-1)).toMatchObject({ id: "2.1", ok: false });
-  expect(await records.detail(record, "2.1")).toBe("command: make\n\nno rule");
+  expect(await records.detail(record, "2.1")).toEqual({ given: { command: "make" }, answer: "no rule" });
   const mark = await records.mark(record);
   row("user", "wrong");
   expect(await records.mark(record)).not.toBe(mark);

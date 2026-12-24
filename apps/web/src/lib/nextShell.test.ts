@@ -16,7 +16,7 @@ it("leads from today's address of a pane to the same one on the new screens, whi
 });
 
 it("leaves today's page what only that can do, and the PCs without the new screens", () => {
-  for (const own of ["#offer=x", "#settings=devices", "?file=a.md", "#read=a.md", "#new=1"]) expect(leads(at + own)).toBeNull();
+  for (const own of ["#offer=x", "#settings=devices", "?file=a.md", "#read=a.md", "#new=1", "?pane=p1#offer=x"]) expect(leads(at + own)).toBeNull();
   expect(leads(`https://app.test/s/${OTHER}/`)).toBeNull();
   expect(leads("https://app.test/#my-pcs")).toBeNull();
 });
@@ -124,4 +124,12 @@ it("opens today's page at each start where somebody chose that on this device, u
   (await load()).openNext();
   await (await load()).goOnToNext(PC, has, null);
   expect(went).toEqual(Array(2).fill(`/s/${PC}/next/#/pc/${PC}/pane/w1%3Ap2`));
+});
+
+it("stays with today's page that somebody asked for also in a browser that keeps nothing", async () => {
+  const went = todays("#today=&machine=local&pane=p1");
+  stand("sessionStorage", { getItem: () => null, setItem: () => { throw new Error("no storage"); } });
+  (await load()).openNext();
+  await (await load()).goOnToNext(PC, has, "");
+  expect(went).toEqual([]);
 });

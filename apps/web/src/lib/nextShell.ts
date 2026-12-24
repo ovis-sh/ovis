@@ -39,7 +39,7 @@ const OTHER_PC = "shell-pc-";
 
 /** This page is on its way to the new one, which it is told to more than once while that loads; or it stays, as somebody uses it by now. */
 let gone = false, stayed = false;
-/** Or it stays as the new one did not show anything the last time. The first script finds that and the app is to know, each with a copy of this file: it stands on the page. */
+/** Or it stays as the new one did not show anything the last time, or as somebody asked for it in a browser that keeps nothing. The first script finds that and the app is to know, each with a copy of this file: it stands on the page. */
 const FAILED = "nextFailed";
 
 /** Whether this build has the new screens. */
@@ -112,7 +112,8 @@ let forPane: boolean | null = "location" in globalThis && asked(location).has("p
 /** Where the new screens show what today's address `url` does; null where today's page is the one to open. */
 export function nextAddress(url: string, isReady: (serverId: string) => boolean): string | null {
   const place = new URL(url), id = /^\/s\/([^/]+)\/$/.exec(place.pathname)?.[1];
-  if (!id || !SERVER_ID_PATTERN.test(id) || !isReady(id)) return null;
+  // a fragment behind a query is a link to pair with or a sign-in
+  if (!id || !SERVER_ID_PATTERN.test(id) || !isReady(id) || (place.search.length > 1 && place.hash.length > 1)) return null;
   const want = asked(place), pane = want.get("pane"), file = want.get("file");
   // a link to pair with, a sign-in, a setting, a file in a tab of its own or a form is today's page's own
   if ([...want.keys()].some((name) => !["machine", "ws", "pane", "view", "file", "sidebar", "picked"].includes(name)) || (file && !pane)) return null;
@@ -133,7 +134,7 @@ export function openNext(): void {
   const today = new URLSearchParams(location.hash.slice(1));
   if (today.has("today")) {
     const from = today.get("today")!;
-    try { sessionStorage.setItem(STAY, NEW_PAGE.test(from) ? from : "1"); } catch { /* it goes on at the next load */ }
+    try { sessionStorage.setItem(STAY, NEW_PAGE.test(from) ? from : "1"); } catch { document.documentElement.dataset[FAILED] = "1"; }
     today.delete("today");
     const rest = today.toString();
     history.replaceState(history.state, "", location.pathname + (rest && `#${rest}`));

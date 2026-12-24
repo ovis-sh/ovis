@@ -25,7 +25,7 @@ export function Note({ pcs, news, outbox }: { pcs: readonly PcView[]; news: News
   const items = useSyncExternalStore(news.subscribe, news.items), item = items[0], all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const place = useRef<HTMLDivElement>(null);
   return (
-    <div ref={place} role="status" className="absolute inset-x-3 top-[calc(4rem+env(safe-area-inset-top,0px))] z-1 mx-auto max-w-85 wide:top-13.5 wide:max-w-99">
+    <div ref={place} role="status" className="absolute inset-x-3 top-[calc(4rem+var(--top))] z-1 mx-auto max-w-85 wide:top-[calc(3.375rem+var(--top))] wide:max-w-99">
       {item && <One key={item.key} {...{ item, news, outbox, place }} sent={item.question && answerTo(all, item.address, item.question)} pc={pcs.find(({ address }) => address === item.address)} many={pcs.length > 1} others={items.length - 1} />}
     </div>
   );

@@ -23,10 +23,13 @@ export const SettingsLink = ({ size, on }: { size: number; on: boolean }) => <a 
   onClick={(event) => { if (!FIRST_HERE || (!SERVED && !on) || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); location.replace(settingsAt()); }}><Settings size={size} /></a>;
 
 /** Where a phone's header ends. */
-export const UNDER = "top-[calc(3.25rem+env(safe-area-inset-top,0px))]";
+export const UNDER = "top-[calc(3.25rem+var(--top))]";
 
 /** The name of the app, for dark and for light. */
 export const Logo = ({ height }: { height: number }) => <>{[["for-dark", logoDark], ["for-light", logoLight]].map(([kind, src]) => <img key={kind} className={`${kind} flex-none`} style={{ height }} src={src} alt="Ovis" />)}</>;
+
+/** What an agent is called in its own chat, where "Code" says nothing more. */
+export const shortOf = ({ id, name }: { id: string; name: string }): string => id === "claude" ? "Claude" : name;
 
 /** The marks of the agents most people have. The others come with the first of them. */
 const MARKS = marksOf(import.meta.glob<string>("./marks/{claude,codex,agy,pi,opencode,omp,grok,copilot,cursor,amp}.svg", { query: "?raw", import: "default", eager: true }));
