@@ -27,7 +27,7 @@ const inputOf = (given: string | Json): Json => typeof given === "string" ? pars
 const EDITS = /^(?:write_file|patch)$/;
 /** A patch says in its first list all that it touched, and in the others which of those it made or took away. */
 const editedBy = ({ no_change, files_modified: all, files_created: added = [], files_deleted: deleted = [] }: Json): unknown[] | undefined =>
-  no_change ? [] : Array.isArray(all) ? all.map((path) => added.includes(path) ? { added: path } : deleted.includes(path) ? { deleted: path } : path) : undefined;
+  no_change ? [] : Array.isArray(all) ? all.map((path) => added.includes(path) === deleted.includes(path) ? path : added.includes(path) ? { added: path } : { deleted: path }) : undefined;
 
 /** What a row says to a person. One of a shape that is not known says nothing, and keeps nobody from reading the others. */
 const tell = (row: Json): Told[] => { try { return saidBy(row); } catch { return []; } };

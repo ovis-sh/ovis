@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Running } from "../agent.ts";
-import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, patched, type Told } from "../jsonl.ts";
 
 const HOME = process.env["CODEX_HOME"] ?? join(homedir(), ".codex");
 
@@ -24,7 +24,7 @@ function newest({ folder, processes, session }: Running): string[] {
 const CONTEXT = /^\s*(?:# AGENTS\.md instructions[^]*<\/INSTRUCTIONS>\s*$|<(?:environment_context|permissions instructions|turn_aborted|subagent_notification|skill|image|\/image|user_instructions)\b)/;
 
 const ASIDE = "request_user_input_async";
-const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", edits: Object.entries(changes).map(([path, { type, move_path }]) => type === "add" ? { added: path } : type === "delete" ? { deleted: path } : move_path ?? path) }];
+const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", edits: Object.entries(changes).flatMap(([path, { type, move_path }]) => patched(type, path, move_path)) }];
 
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null, payload: Json = line["payload"] ?? {};

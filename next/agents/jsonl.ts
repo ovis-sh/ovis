@@ -123,6 +123,10 @@ const firstLine = (value: unknown): string | null => typeof value === "string" &
 export const givenOf = (input: Json): string => Object.entries(input).map(([key, value]) =>
   typeof value !== "string" ? `${key}: ${JSON.stringify(value, null, 1)}` : value.includes("\n") ? `${key}:\n${value}` : `${key}: ${value}`).join("\n");
 
+/** A file of a patch, as `edits` has it. One that moved is gone from where it was. */
+export const patched = (what: unknown, path: unknown, moved?: unknown): unknown[] =>
+  what === "add" ? [{ added: path }] : what === "delete" ? [{ deleted: path }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [path];
+
 /** The files a turn changes, taken together over what its lines tell one after the other. */
 class Edits {
   #files = new Map<string, "added" | "changed" | "deleted">();

@@ -23,15 +23,15 @@ const RECORDS: Record<string, Json[]> = {
     claude({ role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done" }] }),
   ],
   codex: [
-    codex({ type: "item_completed", item: { type: "FileChange", id: "1", status: "completed", changes: { "/shop/a.ts": { type: "add", content: "" }, "/shop/old.ts": { type: "update", move_path: "/shop/b.ts" } } } }),
+    codex({ type: "item_completed", item: { type: "FileChange", id: "1", status: "completed", changes: { "/shop/a.ts": { type: "add", content: "" }, "/shop/b.ts": { type: "update", move_path: null } } } }),
     codex({ type: "item_completed", item: { type: "FileChange", id: "2", status: "failed", changes: { "/shop/not.ts": { type: "add", content: "" } } } }),
     codex({ type: "task_complete" }),
   ],
   omo: [
-    pi({ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "1", name: "edit", arguments: { path: "/shop/b.ts" } }, { type: "toolCall", id: "2", name: "write", arguments: { path: "/shop/not.ts" } }] }),
-    pi({ role: "toolResult", toolCallId: "1", toolName: "edit", content: [], details: { diff: "" } }),
+    pi({ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "4", name: "edit", arguments: { path: "/shop/b.ts" } }, { type: "toolCall", id: "2", name: "write", arguments: { path: "/shop/not.ts" } }] }),
+    pi({ role: "toolResult", toolCallId: "3", toolName: "apply_patch", content: [], details: { result: { appliedFiles: ["/shop/a.ts"], details: { appliedOperations: [{ preview: { filePath: "/shop/a.ts", operation: "add" } }] } } } }),
+    pi({ role: "toolResult", toolCallId: "4", toolName: "edit", content: [], details: { diff: "" } }),
     pi({ role: "toolResult", toolCallId: "2", toolName: "write", content: [], isError: true }),
-    pi({ role: "toolResult", toolCallId: "3", toolName: "apply_patch", content: [], details: { result: { appliedFiles: ["/shop/a.ts", "/shop/b.ts"], summaries: ["add: /shop/a.ts", "update: /shop/b.ts"] } } }),
     pi({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Done" }] }),
   ],
   omp: [
@@ -55,5 +55,5 @@ const RECORDS: Record<string, Json[]> = {
 it.each(Object.entries(RECORDS))("tells which files a turn of %s changed", async (id, lines) => {
   const file = join(folder, `${id}.jsonl`);
   writeFileSync(file, lines.map((line) => `${JSON.stringify({ timestamp: "2026-12-24T10:00:00Z", ...line })}\n`).join(""));
-  expect((await agentOf(id)!.records!.read(file, { files: true }))!.entries.at(-1)).toMatchObject({ type: "files", changed: expect.arrayContaining(["/shop/a.ts", "/shop/b.ts"]), added: ["/shop/a.ts"] });
+  expect((await agentOf(id)!.records!.read(file, { files: true }))!.entries.at(-1)).toMatchObject({ type: "files", changed: ["/shop/a.ts", "/shop/b.ts"], added: ["/shop/a.ts"] });
 });

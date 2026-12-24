@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../protocol/v1.ts";
-import { type Json, jsonlRecords, type Told } from "./jsonl.ts";
+import { type Json, jsonlRecords, patched, type Told } from "./jsonl.ts";
 
 const records = jsonlRecords({
   of: () => Promise.resolve([]),
@@ -114,6 +114,8 @@ it("tells of a file how it was before the turn and how it is after it", async ()
   expect(await after(added, changed)).toMatchObject({ changed: ["/shop/a.ts"], added: ["/shop/a.ts"] });
   expect(await after(changed, deleted)).toMatchObject({ changed: ["/shop/a.ts"], deleted: ["/shop/a.ts"] });
   expect(await after(added, deleted)).toBeUndefined();
+  // a new one that moves was never where it began
+  expect(await after(added, ...patched("update", "/shop/a.ts", "/shop/b.ts"))).toMatchObject({ changed: ["/shop/b.ts"], added: ["/shop/b.ts"] });
   expect(await after(deleted, added)).toEqual({ type: "files", id: expect.any(String), at: null, changed: ["/shop/a.ts"] });
 });
 

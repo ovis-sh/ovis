@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { join, resolve } from "node:path";
 import type { Records, Stretch } from "../agent.ts";
 import { homedir } from "../homes.ts";
-import { endedOf, givenOf, type Json, type Line, type NoteKind, PAGE, rowsBefore, stretch, type Told } from "../jsonl.ts";
+import { endedOf, givenOf, type Json, type Line, type NoteKind, PAGE, patched, rowsBefore, stretch, type Told } from "../jsonl.ts";
 
 /**
  * OpenCode 2 keeps all conversations in one database. A message is a row, counted up in `seq`, which is never given
