@@ -2,7 +2,7 @@ import { type Handles, HERDR_MOUSE_SCROLL_LINES, type Link, type ModifierLatch, 
 import { copy } from "../copy.ts";
 import { touch } from "../settings.ts";
 import { t } from "./words.ts";
-import { type Grid, TerminalConnection } from "./connection.ts";
+import { type Grid, isHere, TerminalConnection } from "./connection.ts";
 import { type Count, Finder } from "./finder.ts";
 import { keyboardIsUp, keyboardTakes } from "./keyboard.ts";
 import { colorsNow, keepSize, keepWrap, SIZES, smallScreen, terminalSettings as settings } from "./settings.ts";
@@ -15,6 +15,8 @@ export interface Shown {
   grid: Grid | null;
   /** It has the size of another screen, and no more room here or less. */
   foreign: boolean;
+  /** Another program on the PC gives it that size, and nobody here can. */
+  theirs: boolean;
   /** Somebody here asked for this screen's size while others look at it. */
   asked: boolean;
   /** The lines of a wider terminal are broken here; else it is moved sideways. */
@@ -62,8 +64,6 @@ const HISTORY_LINES = 5_000;
 /** What moves the old lines where herdr 1 keeps them: a step of the wheel as a program is told of it, 64 up and 65 down, or a whole screen with a key. */
 const WHEEL = /^\p{Cc}\[(?:<6([45]);|([56])~)/u;
 const SETTLED_MS = 100, NOTE_MS = 2_000;
-/** Somebody looks at this page, and at no other window. */
-const isHere = (): boolean => !document.hidden && document.hasFocus();
 const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
 
 /** The fonts it is measured with; a slow line must not hold the terminal back for long. */
@@ -75,7 +75,7 @@ export class TerminalBox {
   readonly view: TerminalView;
   readonly line: TerminalConnection;
   readonly #finder: Finder;
-  #shown: Shown = { ready: false, grid: null, foreign: false, asked: false, wraps: settings.wide !== "original", question: null, above: false, marks: null, latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
+  #shown: Shown = { ready: false, grid: null, foreign: false, theirs: false, asked: false, wraps: settings.wide !== "original", question: null, above: false, marks: null, latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
   #changed = new Set<() => void>();
   #off: (() => void)[] = [];
   /** The size of letters a person wants, and the one they have to be for a larger terminal to fit. */
@@ -226,6 +226,8 @@ export class TerminalBox {
   get size(): number { return this.#wanted; }
   unmark(): void { this.view.mark(null); this.#look(); }
   async copy(text: string): Promise<void> {
+    // a finger held on an empty place marks a blank
+    if (!text) return;
     this.#show({ copy: null });
     const typing = document.activeElement === this.view.field, done = await copy(text);
     if (this.#closed) return;
@@ -269,7 +271,7 @@ export class TerminalBox {
     };
     const used = (): void => {
       if (lent && this.#sizes) {
-        if (this.#shown.foreign) this.#taken = performance.now();
+        if (this.#shown.foreign && !this.#shown.theirs) this.#taken = performance.now();
         this.line.size(this.#room);
       }
       lent = false;
@@ -312,9 +314,9 @@ export class TerminalBox {
     this.#look();
   }
 
-  #screen = async (grid: Grid, yours: boolean, bytes: Uint8Array): Promise<void> => {
-    this.#show({ grid });
-    this.#mine = yours;
+  #screen = async (grid: Grid, whose: "yours" | "theirs" | null, bytes: Uint8Array): Promise<void> => {
+    this.#show({ grid, theirs: whose === "theirs" });
+    this.#mine = whose === "yours";
     this.#taken = -Infinity;
     if (!this.#jumped) this.#up = 0;
     this.#fit();

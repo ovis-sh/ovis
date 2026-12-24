@@ -15,11 +15,11 @@ import { t } from "./words.ts";
 import { look } from "../writing.ts";
 import { ChatBox } from "./chat.tsx";
 import { type Acts, RowView } from "./entries.tsx";
-import { BoxAddress, PictureAddress } from "./markdown.tsx";
+import { BoxAddress, Live, PictureAddress } from "./markdown.tsx";
 import { ChatReader } from "./reader.ts";
 
 /** The chat of a pane, with the question that waits and the box a message is written in. */
-export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceProps) {
+export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }: FaceProps) {
   const { address } = pc, connected = pc.connection === "live", draftKey = `${address}|${pane.id}`;
   const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
   const seen = !behind && !covered;
@@ -39,6 +39,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceP
   const unsaid = useSyncExternalStore(reader.subscribe, () => reader.view()?.entries.length === 0);
   const act = useMemo((): Acts => ({
     forget: ({ request }) => outbox.forget(request),
+    recorded: (sent, entry) => outbox.recorded(sent, entry),
     again: pc.watch ? null : ({ request, what }) => { outbox.forget(request); void outbox.send(address, pane.id, what.kind === "message" && reader.view() ? { ...what, ...reader.end() } : what); },
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
   }), [outbox, drafts, reader, address, pane.id, draftKey, pc.watch]);
@@ -51,14 +52,14 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceP
     void send({ kind: "answer", question, options, text });
   };
   return (
-    <BoxAddress.Provider value={box}><PictureAddress.Provider value={picture}>
+    <BoxAddress.Provider value={box}><PictureAddress.Provider value={picture}><Live.Provider value={pc.connection === "live"}>
       {/* one can still answer and write, and sees what did not go */}
-      <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{sent.filter((one) => isOpen(one) || isTrouble(one)).map((sent) => <RowView key={sent.request} row={{ kind: "sent", id: sent.request, sent }} reader={reader} act={act} />)}</div>}><ChatBox reader={reader} pane={pane} where={pc.name} connected={connected} known={connected || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} /></Held>
+      <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{sent.filter((one) => isOpen(one) || isTrouble(one)).map((sent) => <RowView key={sent.request} row={{ kind: "sent", id: sent.request, sent }} reader={reader} act={act} />)}</div>}><ChatBox reader={reader} pane={pane} where={pc.name} connected={connected} known={connected || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} offer={offer} /></Held>
       {question && <Card key={question.id} question={question} behind={behind} sent={answered} answer={answer} watch={pc.watch} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace {...use(...viewed("terminal", "pane", pane.agent))}>{t.seeTerminal}</a>} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
       {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} front={front} unsaid={unsaid} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
         send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
-    </PictureAddress.Provider></BoxAddress.Provider>
+    </Live.Provider></PictureAddress.Provider></BoxAddress.Provider>
   );
 }

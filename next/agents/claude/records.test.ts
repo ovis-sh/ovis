@@ -1,5 +1,6 @@
 import { afterAll, expect, it } from "bun:test";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Json } from "../jsonl.ts";
@@ -31,8 +32,25 @@ async function shown(...lines: Json[]): Promise<{ notes: object[]; background: u
   }
   const whole = (await records.read(file))!;
   expect(entries).toEqual(whole.entries);
-  return { notes: whole.entries.filter(({ type }) => type === "note").map((entry) => ({ ...entry, id: undefined, at: undefined })), background: (await records.work!(file)).background };
+  return { notes: whole.entries.filter(({ type }) => type === "note").map((entry) => ({ ...entry, id: undefined, at: undefined })), background: (await records.work!(file)).goesOn().background };
 }
+
+it("tells its plan step by step, and how what it started has ended", async () => {
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`), at = (second: number): string => new Date(second * 1_000).toISOString(), answer = (second: number, toolUseResult: Json): Json => user([{ type: "tool_result", tool_use_id: `t${second}`, content: "" }], { timestamp: at(second), toolUseResult });
+  const asks = (second: number, description: string): Json => line({ type: "assistant", timestamp: at(second), message: { content: [{ type: "tool_use", id: `t${second}`, name: "Bash", input: { command: "x", description } }] } });
+  const ends = (second: number, id: string, status: string): Json => ({ type: "queue-operation", timestamp: at(second), content: `<task-notification>\n<task-id>${id}</task-id>\n<status>${status}</status>\n<summary>Background command "x" ${status}</summary>\n</task-notification>` });
+  const work = async (...lines: Json[]) => { appendFileSync(file, lines.map((value) => `${JSON.stringify(value)}\n`).join("")); const now = await records.work!(file, true), plan = now.plan; return { tasks: now.tasks().map(({ title, state, began, ended }) => [title, state, began, ended]), plan: plan.map(({ title, state, began, ended }) => [title, state, began, ended]) }; };
+  expect(await work(user("go", { permissionMode: "default" }), asks(1, "Test"), answer(1, { backgroundTaskId: "b1" }), asks(2, "Serve"), answer(2, { backgroundTaskId: "b2" }), ends(9, "b1", "failed"))).toEqual({ tasks: [["Serve", "runs", 2_000, null], ["Test", "failed", 1_000, 9_000]], plan: [] });
+  const created = (second: number, id: string, subject: string): Json => answer(second, { task: { id, subject } }), now = (second: number, taskId: string, from: string, to: string): Json => answer(second, { success: true, taskId, statusChange: { from, to } });
+  expect(await work(answer(11, { message: "Stopped", task_id: "b2" }), created(12, "1", "Read"), created(12, "2", "Mend"), created(12, "3", "Sweep"), now(13, "1", "pending", "in_progress"), now(14, "1", "in_progress", "completed"), now(14, "2", "pending", "in_progress"), now(15, "3", "pending", "deleted")))
+    .toEqual({ tasks: [["Serve", "cancelled", 2_000, 11_000], ["Test", "failed", 1_000, 9_000]], plan: [["Read", "done", 13_000, 14_000], ["Mend", "now", 14_000, null]] });
+  // a watch tells what it sees, and that its time is over
+  const sees = (second: number, event: string): Json => ({ type: "queue-operation", timestamp: at(second), content: `<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "log"</summary>\n<event>${event}</event>\n</task-notification>` });
+  expect((await work(asks(15, "Watch"), answer(15, { taskId: "m1", timeoutMs: 1_000, persistent: false }), sees(16, "[Monitor said so]"))).tasks[0]).toEqual(["Watch", "runs", 15_000, null]);
+  expect((await work(sees(17, "[Monitor expired after 5m with 1 event delivered. Re-arm it if you still need the watch.]"))).tasks[0]).toEqual(["Watch", "done", 15_000, 17_000]);
+  // a step after the last one was done begins another plan
+  expect((await work(now(16, "2", "in_progress", "completed"), created(17, "4", "Paint"))).plan).toEqual([["Paint", "open", null, null]]);
+});
 
 const pointer = notice('Agent "Price the path" finished', "This agent's report was delivered to you as a message from \"a1\" (its SubagentHandback call). Read it there; it is not repeated here.\n");
 const body = "[Subagent hand-back] The text below is the final report of a subagent.\n  **No.** The path is not cheaper.";
@@ -68,4 +86,38 @@ it("takes a task for ended by its notice, whatever its report quotes", async () 
   expect((await shown(user(notice('Agent "Look" failed: Error opening "a" for reading', "", "failed")))).notes).toMatchObject([{ title: "Look", text: 'Error opening "a" for reading' }]);
   expect(await shown(user(notice('Agent "Look" is waiting on its own background work', "", "failed")))).toMatchObject({ notes: [{ title: "Look", ended: "failed" }], background: undefined });
   expect(await shown(user(notice('Agent "Look" is waiting on its own background work', "")))).toEqual({ notes: [], background: true });
+  // it goes on by a message after its end
+  expect(await shown(user(notice('Agent "Look" finished', "Seen")), user([{ type: "tool_result", tool_use_id: "t2", content: "Resuming agent look" }], { toolUseResult: { success: true, resumedAgentId: "a1" } }))).toMatchObject({ background: true });
+});
+
+it("says how full its memory is only by the size Claude Code told for this conversation and this model", async () => {
+  const home = process.env["HOME"], project = join(folder, "projects", "p"), kept = join(folder, ".herdr", "statusline-context"), session = crypto.randomUUID(), file = join(project, `${session}.jsonl`);
+  for (const place of [project, kept]) mkdirSync(place, { recursive: true });
+  process.env["HOME"] = folder;
+  try {
+    const answer = (model: string, input: number): Json => line({ type: "assistant", message: { model, content: [{ type: "text", text: "ok" }], usage: { input_tokens: 2, cache_creation_input_tokens: 1_000, cache_read_input_tokens: input, output_tokens: 900 } } });
+    let after = "0", known = {};
+    /** All of it, which is the same for whoever has followed it from its beginning. */
+    const read = async (...lines: Json[]) => {
+      appendFileSync(file, lines.map((value) => `${JSON.stringify(value)}\n`).join(""));
+      const part = (await records.read(file, { after }))!, { runs } = (await records.read(file))!;
+      after = part.after;
+      expect(known = { ...known, ...part.runs }).toEqual(runs!);
+      return runs;
+    };
+    expect(await read(user("go", { permissionMode: "plan" }), answer("claude-opus-5-6", 40_000))).toMatchObject({ context: null, plans: true });
+    const before = await records.mark(file);
+    writeFileSync(join(kept, `${createHash("sha256").update(realpathSync(folder)).digest("hex").slice(0, 16)}-${session}.json`), JSON.stringify({ session_id: session, model: "claude-opus-5-6", window: 1_000_000 }));
+    // it may come later than the answer, which somebody has seen by then
+    expect(await records.mark(file)).not.toBe(before);
+    expect(await read()).toMatchObject({ context: { used: 41_002, window: 1_000_000 } });
+    expect(await read({ type: "permission-mode", permissionMode: "default" })).toMatchObject({ context: { used: 41_002, window: 1_000_000 }, plans: false });
+    // a subagent has a memory of its own, and another model may have another size
+    expect(await read({ ...answer("claude-opus-5-6", 900_000), isSidechain: true })).toMatchObject({ context: { used: 41_002 } });
+    expect(await read(answer("claude-haiku-4-5", 50_000))).toMatchObject({ context: null });
+    expect(await read(answer("claude-opus-5-6", 50_000))).toMatchObject({ context: { used: 51_002 } });
+    expect(await read(line({ type: "user", message: { role: "user", content: "<local-command-stdout>Set model to `claude-opus-5-6` and saved as your default for new sessions</local-command-stdout>" } }))).toMatchObject({ model: { id: "claude-opus-5-6" }, context: null });
+    // after it was shortened nobody knows until the next answer
+    expect(await read(answer("claude-opus-5-6", 50_000), line({ type: "system", subtype: "compact_boundary", content: "Conversation compacted" }))).toMatchObject({ context: null });
+  } finally { process.env["HOME"] = home; }
 });

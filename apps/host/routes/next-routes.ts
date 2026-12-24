@@ -1,9 +1,12 @@
 import type { AlertDevice } from "../../../next/protocol/v1.ts";
-import type { AlertPrefs } from "../../../packages/protocol/notify-policy.ts";
+import { isDone, type Wired } from "../../../next/server/terminals.ts";
+import { type AlertPrefs, isAlertLanguage } from "../../../packages/protocol/notify-policy.ts";
 import { jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { connectionData } from "../core/index.ts";
+import { type FrameRecorder } from "../services/access/audit-log.ts";
 import { nextPath } from "../services/access/auth.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
+import { decoded } from "../services/access/next-audit.ts";
 import { cameBy } from "../services/next-counts.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { passOn, passOnSocket } from "../services/machines/next-pcs.ts";
@@ -14,7 +17,7 @@ const OPEN = "open";
 /** The owner of an alert, as the devices of this PC and its own alerts name it. */
 export const deviceOf = (owner: string | null): string | null | undefined => owner === OPEN ? undefined : owner;
 /** What a device wishes to hear of, as today's alerts and as the new ones name it. */
-export const choicesOf = ({ wishes: { questions, permissions = questions, finished, failed, workers = false, off = [] }, language }: AlertDevice): AlertPrefs => ({ input: questions, permission: permissions, done: finished, error: failed, workers, pcs_off: off, language });
+export const choicesOf = ({ wishes: { questions, permissions = questions, finished, failed, workers = false, off = [] }, language }: AlertDevice): AlertPrefs => ({ input: questions, permission: permissions, done: finished, error: failed, workers, pcs_off: off, ...isAlertLanguage(language) && { language } });
 export const wishesOf = ({ input, permission = input, done, error = true, workers = false, pcs_off: off = [] }: AlertPrefs): AlertDevice["wishes"] => ({ questions: input, permissions: permission, finished: done, failed: error, workers, off });
 
 /** What the owner of an alert may do now, for next/server: a device paired to watch gets the alert, never its buttons. While a removal could not be written nobody knows whose it was, and only this PC itself is let in. */
@@ -25,7 +28,7 @@ export const alertAccess = (devices: Pick<DeviceStore, "gated" | "failsClosed" |
  * The one door from this host to the new Ovis (next/server), of this PC or behind `/pc/:id` of another one. Who may come
  * in is decided before it, as for every route here; next/ itself knows neither devices nor tokens.
  */
-export function nextRoutes({ request, url, pathname, ctx, permissions, loopback, requestIngress }: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
+export function nextRoutes({ request, url, pathname, ctx, permissions, loopback, requestIngress, actor }: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { next, devices, core: { machines } } = ctx.services, path = nextPath(pathname);
   if (path === null) return NO_ROUTE;
   const pc = pathname === path ? null : pathname.split("/")[2]!;
@@ -33,14 +36,16 @@ export function nextRoutes({ request, url, pathname, ctx, permissions, loopback,
   const until = permissions.streamLifetime(devices), owner = permissions.alertOwner === undefined ? OPEN : permissions.alertOwner;
   // only `upgrade` knows whether it can be one: what comes through the relay has no header that says so
   const relay = pc === null ? next.socket(url, !permissions.readOnly, until, owner)
-    : machines && isTerminal(path) ? passOnSocket(machines, pc, path + url.search, permissions.readOnly) : null;
+    : machines && lookedAt(path) ? passOnSocket(machines, pc, path + url.search, permissions.readOnly) : null;
   // nor does another page draw a file of another PC, which cannot see who asks
   if ((relay || pc !== null) && !sameOrigin(request)) return failure(403, "invalid_origin", "Another page asks for this");
-  if (relay && ctx.upgrade(request, { data: connectionData({ relay, ...permissions.terminalGrant() }) })) return undefined;
+  const looked = relay && actor && lookedAt(path);
+  const wired = looked ? heard(relay, ctx.services.auditLog.frames(actor), { pane_id: decoded(looked), ...pc === null ? {} : { machine_id: pc } }, url.searchParams.has("take"), permissions.readOnly || url.searchParams.has("watches")) : relay;
+  if (wired && ctx.upgrade(request, { data: connectionData({ relay: wired, ...permissions.terminalGrant() }) })) return undefined;
   ctx.timeout(request, 60);
   if (pc !== null) {
     // a device of this PC is called by this PC, about every PC of the list: another one does not know whom to stop calling, who is here, nor what it counts
-    if (path === "/v1/alerts" || path === "/v1/here" || path === "/v1/look" || path === "/v1/mute" || path === "/v1/counts" || path === "/v1/alerts/opened" || !machines) return failure(404, "not_found", "Only this PC itself has that");
+    if (path === "/v1/alerts" || path === "/v1/here" || path === "/v1/look" || path === "/v1/mute" || path === "/v1/pin" || path === "/v1/counts" || path === "/v1/alerts/opened" || !machines) return failure(404, "not_found", "Only this PC itself has that");
     return passOn(machines, pc, path + url.search, request, permissions.readOnly, until);
   }
   if (path === "/v1/counts") {
@@ -51,4 +56,17 @@ export function nextRoutes({ request, url, pathname, ctx, permissions, loopback,
 }
 
 const failure = (status: number, code: string, message: string): Response => jsonResponse({ error: { code, message } }, status);
-const isTerminal = (path: string): boolean => /^\/v1\/panes\/[^/]+\/terminal$/.test(path);
+/** The pane whose terminal the socket at `path` is of. */
+const lookedAt = (path: string): string | undefined => /^\/v1\/panes\/([^/]+)\/terminal$/.exec(path)?.[1];
+
+/** The same connection, and the log of remote actions hears that somebody types there or takes the terminal, not what. */
+function heard(relay: Wired, record: FrameRecorder, where: { pane_id: string; machine_id?: string }, takes: boolean, watches: boolean): Wired {
+  return {
+    bind(wire) { relay.bind(wire); if (takes && !watches) record({ type: "take-over", ...where }, false); },
+    message(message) {
+      relay.message(message);
+      if (typeof message !== "string" && isDone(message)) record({ type: "input", ...where, text: "" }, false, watches);
+    },
+    close: (code) => relay.close(code),
+  };
+}

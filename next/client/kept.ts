@@ -4,7 +4,7 @@
  */
 const tabs = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("ovis-next");
 
-const store: Promise<IDBDatabase | null> = new Promise((resolve) => {
+const opened = (): Promise<IDBDatabase | null> => new Promise((resolve) => {
   // Safari has left such a request without any answer
   setTimeout(() => resolve(null), 1_500);
   try {
@@ -14,12 +14,18 @@ const store: Promise<IDBDatabase | null> = new Promise((resolve) => {
     asked.onerror = () => resolve(null);
   } catch { resolve(null); }
 });
+let store = opened();
 
 async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStore) => Pick<IDBRequest<T>, "result">): Promise<T | undefined> {
-  const open = await store;
-  if (!open) return undefined;
+  const had = store, open = await had;
+  let all: IDBTransaction | undefined;
+  try { all = open?.transaction("kept", mode); } catch {
+    // Safari closes a database under a page that slept, and then refuses at once
+    if (store === had) store = opened();
+    all = (await store)?.transaction("kept", mode);
+  }
+  if (!all) return undefined;
   return new Promise((resolve) => {
-    const all = open.transaction("kept", mode);
     const asked = ask(all.objectStore("kept"));
     all.oncomplete = () => resolve(asked.result);
     all.onabort = () => { console.warn(all.error); resolve(undefined); };
@@ -41,14 +47,19 @@ export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
 /** Keeps `value`, or forgets the key where there is none, and tells the other tabs. What cannot be kept holds nothing up, and gives false. `over`: only where it holds for what is there now. */
 export async function keep(key: string, value: unknown, over?: (now: unknown) => boolean): Promise<boolean> {
   if (!await store) return false;
-  const put = (all: IDBObjectStore): void => { if (value === undefined) all.delete(key); else all.put(value, key); };
-  // Safari closes a database under a page that slept, and then refuses at once
+  let stands = true;
+  const put = (all: IDBObjectStore): void => {
+    // a private window of Safari takes no file, and calls that done after a commit
+    if (value === undefined) all.delete(key); else all.put(value, key).onerror = () => { stands = false; };
+    // Safari may freeze a page that is left with this still open, and no page after it could read (Safari 14 has no commit)
+    (all.transaction as Partial<IDBTransaction>).commit?.();
+  };
   try {
     const done = await run<true>("readwrite", (all) => {
       if (over) { const now: IDBRequest<unknown> = all.get(key); now.onsuccess = () => { if (over(now.result)) put(all); }; } else put(all);
       return { result: true };
     });
-    if (!done) return false;
+    if (!done || !stands) return false;
   } catch (error) { console.warn(error); return false; }
   tabs?.postMessage(key);
   return true;
