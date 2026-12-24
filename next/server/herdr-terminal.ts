@@ -9,8 +9,8 @@ const MODES = new RegExp(`${"\x1b"}\\[(?:\\?(\\d+)[hl]|([<>])[\\d;]*([um])|\\d* 
 const CUT = new RegExp(`${"\x1b"}(?:\\[[<=>?]?[\\d;]*[$ ]?)?$`);
 /** How long a whole screen is waited for before it is asked for again, and herdr's window needs to give its panes their sizes. */
 const AGAIN_MS = 300, LAID_OUT_MS = 250;
-/** How long a hold's first screen is waited for with what is typed. */
-const READY_MS = 2_000;
+/** How long a hold's first screen is waited for with what is typed, and then for a word that herdr did not let it in. */
+const READY_MS = 2_000, LET_IN_MS = 4_000;
 /** How often it is seen whether herdr's window has given the pane another place. */
 const LOOK_MS = 2_000;
 
@@ -24,7 +24,7 @@ export type Took = (part: string, update?: Grid & { whole: boolean }) => void;
 export interface Hold {
   /** Settles once it is over, by itself or let go of, and all it had to say has been given on. */
   over: Promise<unknown>;
-  /** Throws where the command cannot have got it. */
+  /** Throws where the command cannot have got it. herdr has it only if it has let the command in. */
   type(bytes: Uint8Array): void | Promise<void>;
   size(grid: Grid): void;
   /** Has the whole screen painted once more. */
@@ -57,7 +57,7 @@ function isWhole(update: string, { columns, rows }: Grid): boolean {
   for (let at = 1; at < parts.length; at += 3) {
     const row = Number(parts[at]), column = Number(parts[at + 1]), text = Bun.stripANSI(parts[at + 2]!), { length } = text.replace(/[\u1100-\u{10ffff}]/gu, "  ");
     if (length === 0) continue;
-    if (row > rows || column + text.replace(/[^ -~]/gu, "").length > columns + 1) return false;
+    if (row > rows || column + text.replace(/[\u1100-\u{10ffff}]|\p{M}|\p{Cf}/gu, "").length > columns + 1) return false;
     if (column <= (next.get(row) ?? 1)) next.set(row, column + length);
   }
   return Array.from({ length: rows }, (_, row) => next.get(row + 1) ?? 0).every((end) => end > columns);
@@ -112,6 +112,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   };
   const show = (update: string, says?: Grid & { whole: boolean }): void => {
     ready.resolve();
+    letIn.resolve(true);
     keep(update);
     // painted before the size it has now
     if (says && !same(says, grid)) return;
@@ -129,6 +130,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     }
   };
   const took: Took = (part, says) => {
+    if (says) return show(part, says);
     for (rest += part; rest;) {
       const begin = rest.indexOf(BEGIN);
       if (begin === 0) {
@@ -136,7 +138,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
         if (done < 0) return;
         const update = rest.slice(0, done + DONE.length);
         rest = rest.slice(update.length);
-        show(update, says);
+        show(update);
         continue;
       }
       const between = begin < 0 ? rest.replace(CUT, "") : rest.slice(0, begin);
@@ -151,17 +153,22 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
 
   /** Settles when it reads what is typed: at its start it would throw it away. No screen comes while a program stops in the middle of an update. */
   let ready = Promise.withResolvers<void>();
+  /** Settles with whether herdr let it in, as far as it says so: by a screen, or by its end without one. */
+  let letIn = Promise.withResolvers<boolean>();
   const start = (takes: boolean): Hold => {
     // who waits for the one before looks again
     ready.resolve();
     const { promise, resolve } = ready = Promise.withResolvers();
     void Promise.race([promise, Bun.sleep(READY_MS)]).then(resolve);
+    const inside = letIn = Promise.withResolvers();
+    void Bun.sleep(LET_IN_MS).then(() => inside.resolve(true));
     rest = words = "";
     modes.clear();
     gone = false;
     const started = asked.hold(grid, takes, took);
     void started.over.then(() => {
       gone = true;
+      inside.resolve(false);
       if (!moving) end(/taken over|already has an attached client/.test(words) ? "taken" : undefined);
     });
     return started;
@@ -226,7 +233,9 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       await ready.promise;
     } while (moving);
     if (over) throw new Error("herdr's terminal is over");
+    const { promise } = letIn;
     await hold.type(pastes(bytes));
+    if (!await promise) throw new Error("herdr did not let anybody in to type");
   };
   const looking = setInterval(() => void seePlace(), LOOK_MS);
   const stop = (): void => {

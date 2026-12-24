@@ -96,15 +96,17 @@ function said(part: string, rows: number): object | null {
     return part === UP || part === DOWN ? { type: "terminal.scroll", direction: part === UP ? "up" : "down", lines: Math.max(1, rows - 1), source: "page_key" }
       : { type: "terminal.input", bytes: Buffer.from(part, "latin1").toString("base64") };
   }
-  const bits = Number(code), button = ["left", "middle", "right"][bits & 3];
+  const bits = Number(code), moves = (bits & 32) !== 0, which = bits & 3 | (bits & 192) >> 4, button = ["left", "middle", "right"][which];
   const at = { column: Number(column) - 1, row: Number(row) - 1, modifiers: (bits & 4 ? 1 : 0) | (bits & 16 ? 2 : 0) | (bits & 8 ? 4 : 0) };
-  if (bits & 64) return (bits & 3) > 1 ? null : { type: "terminal.scroll", direction: bits & 1 ? "down" : "up", lines: WHEEL, source: "wheel", ...at };
-  return { type: "terminal.mouse", action: end === "m" ? "up" : !(bits & 32) ? "down" : button ? "drag" : "move", ...button ? { button } : {}, ...at };
+  if (moves) return { type: "terminal.mouse", ...button ? { action: "drag", button } : { action: "move" }, ...at };
+  if (which === 4 || which === 5) return { type: "terminal.scroll", direction: which === 4 ? "up" : "down", lines: WHEEL, source: "wheel", ...at };
+  // it has no word for a wheel that is turned sideways, nor for a fourth button
+  return which > 3 ? null : { type: "terminal.mouse", action: end === "m" || !button ? "up" : "down", ...button ? { button } : {}, ...at };
 }
 
 /**
  * `herdr terminal session control`, for Windows, where there is no attach: the same screens and keys, a line of JSON each.
- * Pictures, and a program's wish for more keys than a plain terminal has, do not come this way.
+ * Pictures, a wheel turned sideways, and a program's wish for more keys than a plain terminal has do not come this way.
  */
 export function controlling(command: readonly string[], socket: string, terminal: string): Holds {
   return (grid, take, took) => {

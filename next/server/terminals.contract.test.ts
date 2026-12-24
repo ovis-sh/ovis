@@ -299,7 +299,12 @@ it.skipIf(!LIVE[0].here)("herdr: opens a pane by the name it had in another work
 
 it.skipIf(!LIVE_ON_WINDOWS.here)("herdr as on Windows: opens a pane that has all of its tab for now in that size, and one its window has no room for", async () => {
   await using live = await LIVE_ON_WINDOWS.start();
-  const pane = await live.open(live.root, ["sh"]);
+  const pane = await live.open(live.root, ["sh"]), other = (fit: object) => look(new Terminals(live.runtime, new Turns()), pane, fit);
+  // a row less than its place is no border there: somebody left it so
+  await other({ columns: "60", rows: "39", fit: "always" }).size();
+  const after = other({ take: "1" });
+  expect(await after.size()).toBe("119x40");
+  after.leave();
   await live.runtime.change({ do: "split", pane, to: "right" });
   await live.runtime.change({ do: "alone", pane, on: true });
   await ask(live.socket, "pane.send_text", { pane_id: pane, text: "stty size > size\r" });

@@ -164,13 +164,14 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       /**
        * herdr tells the rows, and the place it has for the pane, which a scrollbar and maybe borders take from. While no
        * window of its own is open, other rows than that place has are what somebody left who looked: the place is the size
-       * to go by. With one the rows count: of two windows it tells the places in the one in front.
+       * to go by. With one the rows count: of two windows it tells the places in the one in front. Borders are where there
+       * are several panes, and only a window shows whether somebody wants them around a single one.
        */
       const size = async (): Promise<Grid> => {
-        const { scroll, area, rect: { width, height } } = await stands(), rows = scroll?.viewport_rows ?? 0;
+        const { scroll, area, rect: { width, height, panes } } = await stands(), rows = scroll?.viewport_rows ?? 0, open = hasWindow(area);
         // a pane that shares a border with the one under it has only its upper one
-        const framed = rows === height - 2 || rows === height - 1;
-        return { columns: width - (framed ? 3 : 1), rows: rows && (framed || hasWindow(area)) ? rows : height };
+        const framed = (open || panes > 1) && (rows === height - 2 || rows === height - 1);
+        return { columns: width - (framed ? 3 : 1), rows: rows && (framed || open) ? rows : height };
       };
       return await herdrTerminal({
         hold: (windows ? controlling : attaching)(command, socket, terminal), size: () => windows ? size() : sizeOf(shell),

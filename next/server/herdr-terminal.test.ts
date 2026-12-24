@@ -26,3 +26,15 @@ it("is over for who looks where herdr cannot hold it again, so that they come ag
   expect(holds).toBe(2);
   await terminal.leave();
 });
+
+it("does not say that herdr has what was typed where herdr then lets nobody in", async () => {
+  const over = Promise.withResolvers<void>();
+  let got = 0;
+  const terminal = await herdrTerminal({
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "",
+    // a program that is slow to answer reads its input all the same
+    hold: () => ({ over: over.promise, type() { got++; setTimeout(over.resolve, 100); }, size() {}, paint() {}, leave() {}, kill() {} }),
+  }, null, false);
+  expect(await terminal.type(Buffer.from("rm x\r")).catch(() => "nobody knows")).toBe("nobody knows");
+  expect(got).toBe(1);
+});
