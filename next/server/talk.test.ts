@@ -5,6 +5,7 @@ import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Input, Runtime, State } from "./runtime.ts";
 import { Talk } from "./talk.ts";
+import { Turns } from "./turns.ts";
 
 /** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
 function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({})) {
@@ -14,7 +15,7 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
     kind: "herdr", read: none, history: none, running: none, open: none, watched: none, seen: none, screen: async () => screen(typed.length),
     state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { typed.push(input); },
   };
-  const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null));
+  const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns());
   return {
     typed, stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null })).result,
@@ -28,6 +29,11 @@ it("stops an agent also where the runtime does not know what it does, and does n
   expect(await stop()).toBe("unclear");
   expect(typed).toEqual([{ key: "esc" }]);
 }, 10_000);
+
+it("presses no key to stop an agent whose turn is over while its command goes on", async () => {
+  const { stop, typed } = pane("claude", () => "", () => ({ status: "working", background: true }));
+  expect([await stop(), typed]).toEqual(["delivered", []]);
+});
 
 it("lets 2 s pass before it presses again what stops an agent, as twice quits Hermes", async () => {
   // it works until a key comes, and again after what the test puts in

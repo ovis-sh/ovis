@@ -37,6 +37,13 @@ export interface Agent {
    * nobody knows, and a message is typed without a look.
    */
   input?(screen: Screen): "empty" | "draft" | null;
+  /**
+   * What tells that its turn has ended while something it started in it goes on, and wakes it when it ends: `told`, its
+   * words to the runtime beside its status; or, where the runtime does not hand those on, `shown`, its screen at rest,
+   * null while something covers that. The screen counts what an earlier turn started too, which nobody waits for: a
+   * record's `background` leaves that out.
+   */
+  background?: { told(words: string): boolean; shown(screen: Screen): boolean | null };
   /** The next message it proposes by itself. */
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */
@@ -107,9 +114,10 @@ export interface Records {
   of(running: Running): Promise<string[]>;
   /**
    * A stretch of a record: the newest entries, those before `before`, or what came after `after`. null when what stood
-   * before `after` is not so any more, as somebody went back to an earlier message: read the newest again.
+   * before `after` is not so any more, as somebody went back to an earlier message: read the newest again. With `turn` the
+   * newest go back to where the last turn began, if that is not too far.
    */
-  read(record: string, from?: { before?: string } | { after: string }): Promise<Stretch | null>;
+  read(record: string, from?: { before?: string; turn?: boolean } | { after: string }): Promise<Stretch | null>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<string | null>;
   /** Another one whenever the record has changed: cheap enough to ask of every candidate, every second. */
@@ -134,4 +142,8 @@ export interface Stretch {
   before: string | null;
   /** Where to go on: at the oldest call that has no answer yet, else at the end. */
   after: string;
+  /** Something that its last turn started in the background goes on; "unknown" where none is seen that does, and these entries do not go back to the turn's beginning. */
+  background?: true | "unknown";
+  /** When it goes on by itself, as its last turn set. */
+  wakes?: number;
 }

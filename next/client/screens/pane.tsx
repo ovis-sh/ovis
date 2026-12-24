@@ -1,8 +1,8 @@
 import { CircleHelp, Ellipsis, ExternalLink, GitBranch, GitPullRequest, Link, type LucideIcon, Menu, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
-import { Card } from "../card.tsx";
 import { copy } from "../chat/code.tsx";
+import { Chat } from "../chat/face.tsx";
 import { go } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
@@ -11,7 +11,7 @@ import { More } from "../more.tsx";
 import icon from "../icon.png";
 import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, paneOf, panesOf, pcOf, questionIn, waitingAfter, workspacesOf } from "../pcs.ts";
+import { linkTo, paneOf, panesOf, pcOf, waitingAfter, workspacesOf } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { settings } from "../settings.ts";
@@ -70,7 +70,7 @@ export function PaneScreen(props: ScreenProps) {
       { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
     ]} />;
   return (
-    <main className="pane flex h-full min-w-0 flex-col bg-panel">
+    <main className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]">
       <header className="flex-none border-b border-hair bg-chrome pt-safe">
         <div className="flex h-12.75 items-center gap-2 px-safe-3 wide:h-10.25">
           {narrow && !covered && <a className={`back ${TOOL}`} href="/next/" aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
@@ -109,25 +109,11 @@ function Strip({ pc, workspace, pane, face, read }: { pc: PcView; workspace: Wor
       {panesOf(pc, workspace).map((other) => (
         <a key={other.id} ref={other === pane ? here : undefined} href={linkTo(pc, other.id, face)} data-replace aria-current={other === pane ? "page" : undefined}
           className="flex h-11 max-w-56 flex-none items-center gap-1 px-2 text-sm text-dim aria-[current]:bg-tab aria-[current]:font-semibold aria-[current]:text-strong wide:h-7.25 wide:min-w-30 wide:gap-1.5 wide:rounded-sm wide:border wide:border-transparent wide:tracking-tight wide:hover:bg-row-hover wide:aria-[current]:border-hair-strong wide:aria-[current]:shadow-edge">
-          {other.agent && <span className="grid flex-none place-items-center empty:hidden wide:order-last wide:ml-auto"><StatusSign status={isRead(seen, `${pc.address}|${other.id}`, other) ? "idle" : other.status} failed={other.failed} /></span>}
+          {other.agent && <span className="grid flex-none place-items-center empty:hidden wide:order-last wide:ml-auto"><StatusSign status={isRead(seen, `${pc.address}|${other.id}`, other) ? "idle" : other.status} failed={other.failed} background={other.background} /></span>}
           <Mark agent={other.agent} size={14} /><span className="truncate">{other.title}</span>
         </a>
       ))}
     </nav>
-  );
-}
-
-function Chat(props: FaceProps) {
-  const { pc, pane, outbox } = props, { address } = pc;
-  const all = useSyncExternalStore(outbox.subscribe, outbox.items);
-  const question = questionIn(pc, pane.id);
-  const answered = question && all.findLast((item) => item.address === address && item.pane === pane.id && item.what.kind === "answer" && item.what.question.id === question.id);
-  return (
-    <>
-      <OldTerminal {...props} />
-      {question && <Card key={question.id} question={question} sent={answered} answer={(options, text) => outbox.send(address, pane.id, { kind: "answer", question, options, text })}
-        terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
-    </>
   );
 }
 

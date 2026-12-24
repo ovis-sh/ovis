@@ -10,6 +10,8 @@ import * as z from "zod/mini";
 const id = z.string();
 /** Milliseconds since 1970, by the PC's clock. */
 const time = z.number();
+/** Columns or rows of a terminal, also as an address says them. */
+const cells = z.coerce.number().check(z.int(), z.gte(1), z.lte(1_000));
 
 // ── What a PC tells by itself: GET /v1/events ────────────────────────────────────────────────────────────────────────
 
@@ -57,6 +59,8 @@ export const Pane = z.object({
   /** The agent that runs in it; null for a plain terminal. */
   agent: z.nullable(z.object({ id, name: z.string() })),
   status: Status,
+  /** Told with `working`: its turn has ended, and what it started in the background goes on, which wakes it when it ends. It has not finished before that. */
+  background: z.optional(z.boolean()),
   title: z.string(),
   folder: z.string(),
   /** Another one whenever its chat has something new: read on from there. Told for the panes whose chat was read last. */
@@ -97,7 +101,7 @@ export type Question = z.infer<typeof Question>;
 
 /**
  * What is used of one account's allowance, as its program says it. An account that a hub or another PC has too is known
- * by the same id everywhere.
+ * by the same id everywhere. GET /v1/limits has them read again now, and answers when that is done.
  */
 export const Limit = z.object({
   kind: z.literal("limit"),
@@ -162,7 +166,7 @@ export type Message = z.infer<typeof Message>;
 export const Uploaded = z.object({ path: z.string() });
 export type Uploaded = z.infer<typeof Uploaded>;
 
-/** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: it is at rest. */
+/** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: its turn is over; what it started in the background goes on. */
 export const Stop = z.object({ request });
 export type Stop = z.infer<typeof Stop>;
 
@@ -229,14 +233,63 @@ export const Detail = z.object({ text: z.string() });
 export type Detail = z.infer<typeof Detail>;
 
 /**
- * The words on the WebSocket /v1/panes/:pane/terminal. Binary frames are the terminal's own bytes: output one way, what
- * was typed the other. `size` goes both ways: what the viewer has room for, and what the terminal has.
+ * What opens the WebSocket /v1/panes/:pane/terminal, in its address. Binary frames on it are the terminal's own bytes:
+ * what it prints one way, what somebody types the other. Text frames are the words below.
+ *
+ *   viewer         an id this viewer makes up and keeps while it shows the terminal, over every connection it needs for that
+ *   seen           how many frames of the screen it has shown so far: the binary ones, `screen` and `shown`. It comes back
+ *   columns, rows  what it has room for. `fit`: the terminal is to have that size, "always", or "alone": where nobody
+ *                  else looks when it is opened, and as long as nobody does on the PC itself
+ *   history        so many lines of what is above the screen, where whoever looks keeps them (herdr-core). herdr 1 keeps them
+ *                  itself for all who look, and the wheel moves them there
+ *   take           from whoever has the terminal open, where the runtime gives it to one only (`end`, "taken")
+ */
+export const TerminalQuery = z.object({
+  viewer: id, seen: z.optional(z.coerce.number().check(z.int(), z.gte(0))),
+  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")),
+  history: z._default(z.coerce.number().check(z.int(), z.gte(0), z.lte(100_000)), 0),
+});
+export type TerminalQuery = z.input<typeof TerminalQuery>;
+
+/**
+ * What the server says there.
+ *
+ *   here    the first word. `goes_on`: what follows comes after the frames the viewer has seen; else a whole new screen
+ *           comes, and frames are counted from 0. `typed`: so many of its bytes are typed, over all its connections. What it
+ *           had sent beyond that is not, and is to be sent again. null: this server does not know the viewer, as it is new
+ *           or the server is. What had been sent may be typed or not, which only the person can tell from the screen, and
+ *           bytes are counted from 0
+ *   typed   so many are typed by now
+ *   screen  here begins a whole new screen of this size: the terminal was opened, or its size has changed. `yours`: it has
+ *           it because this viewer wants it, and not because another one does or it had it before
+ *   shown   and here it is whole. A viewer shows it in one step, and nothing flickers
+ *   end     the program is over; or the pane is not there; or somebody else has the terminal now. A connection that closes
+ *           without this was lost, and the viewer comes back
  */
 export const TerminalWord = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("size"), columns: z.number(), rows: z.number() }),
-  z.object({ type: z.literal("end"), why: z.enum(["exited", "closed", "taken"]) }),
+  z.object({ type: z.literal("here"), typed: z.nullable(z.number()), goes_on: z.boolean() }),
+  z.object({ type: z.literal("typed"), bytes: z.number() }),
+  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean() }),
+  z.object({ type: z.literal("shown") }),
+  z.object({ type: z.literal("end"), why: z.enum(["exited", "gone", "taken"]) }),
 ]);
 export type TerminalWord = z.infer<typeof TerminalWord>;
+
+/**
+ * What a viewer says there.
+ *
+ *   seen   how many frames of the screen it has shown, as in the address. Once more than 256 KiB have come beyond what it has
+ *          seen, nothing more comes until it has
+ *   size   the terminal is to have this size. It has it until the viewer leaves or says "own", or another one that wants a
+ *          size types or says so. By looking alone, or by typing alone, nobody changes it
+ *   own    this viewer wants no size any more
+ */
+export const ViewerWord = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("seen"), frames: z.int() }),
+  z.object({ type: z.literal("size"), columns: cells, rows: cells }),
+  z.object({ type: z.literal("own") }),
+]);
+export type ViewerWord = z.infer<typeof ViewerWord>;
 
 /**
  * GET /v1/files?path=&pane=: a folder's entries as this in JSON, a file as its bytes with its `ETag`, no file as JSON; a

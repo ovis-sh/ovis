@@ -27,7 +27,7 @@ export const AHEAD = 256 * 1024;
 
 /** A pane's terminal, held open for all who look at it. */
 export interface Terminal {
-  /** A whole screen first, with up to so many lines of what is above it where the runtime has them, and then all that changes. */
+  /** A whole screen first, and then all that changes. With up to so many lines of what is above it, where the runtime does not move those itself for all who look. */
   look(reader: Reader, history: number): Look;
   /** Types it as it is. Resolved once the runtime has it; when it fails, nobody knows whether it arrived. */
   type(bytes: Uint8Array): Promise<void>;
