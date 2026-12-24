@@ -125,8 +125,8 @@ export class TerminalBox {
   /** What it says now, on its way; null once that is here. */
   #hearing: Promise<readonly string[]> | null = null;
   #hasMark = false;
-  /** The last that was copied. */
-  #copied = "";
+  /** The last that was copied: `all` of it, once that is there. */
+  #copied: { readonly all: string | Promise<string> } = { all: "" };
   #touch: ReturnType<typeof attachTouch> | null = null;
   /** Two taps paste, as the paste button does. */
   pastes = (): void => {};
@@ -152,11 +152,15 @@ export class TerminalBox {
       link: opened.link,
       said: () => this.#said,
       longer: () => this.#long ? this.#long.text : "",
-      marked: (text, as) => { this.#look(); this.#marked(text, as); },
+      marked: (text, as, copying) => { this.#look(); void this.#marked(text, as, copying); },
       // the other way to copy takes the focus, in the middle of what somebody types: that is for a tap
       copies: (text) => { if (settings.copies) void (async () => navigator.clipboard.writeText(text))().catch(() => this.#show({ copy: { text } })); },
       secret: (question) => this.#show({ question }),
-      drawn: () => { this.#frame ||= requestAnimationFrame(() => { this.#frame = 0; this.#long?.drawn(); this.#look(); }); },
+      drawn: () => {
+        // before a key can come: without the mark Ctrl+C is the program's
+        queueMicrotask(() => this.#long?.drawn());
+        this.#frame ||= requestAnimationFrame(() => { this.#frame = 0; this.#look(); });
+      },
       broke: (again) => {
         if (again) return this.line.again();
         this.line.close();
@@ -268,6 +272,7 @@ export class TerminalBox {
   /** Back to the newest line, whatever still glides. */
   toEnd(): void {
     this.#touch?.stop();
+    this.#long?.drop();
     this.view.toEnd();
     if (this.#finder.drop() || this.#jumped) return this.#finder.toEnd();
     const { left, top, width, height } = this.box.getBoundingClientRect(), at = { clientX: left + width / 2, clientY: top + height / 2 };
@@ -280,7 +285,7 @@ export class TerminalBox {
   unfind(): void { this.#finder.end(); }
   /** The size of letters somebody chose, whatever it takes to show a larger terminal whole. */
   get size(): number { return this.#wanted; }
-  unmark(): void { this.view.mark(null); this.#forget(); this.#look(); }
+  unmark(): void { this.#long?.drop(); this.view.mark(null); this.#forget(); this.#look(); }
   #offer(marked: string, late?: Promise<string>): void {
     this.#forget();
     if (touch || !this.opened.agent() || !this.line.line().types) return;
@@ -303,32 +308,33 @@ export class TerminalBox {
       return said;
     });
   }
-  #marked(text: string, as: Taken): void {
+  #marked(text: string, as: Taken, copying = false): void {
     // a press of Ctrl+C in the midst of it: it is copied once it is let go of
     if (this.#long?.held) return;
-    if (this.#long?.longer) return void this.#markedLong(text, this.#long.end());
+    if (this.#long?.longer) return void this.#markedLong(text, this.#long.end(), copying);
     // only of several lines can one be a part of another
     const late = text.includes("\n") ? this.#hearing?.then(as) : undefined;
     this.#offer(text, late);
     void this.copy(text, late);
   }
   /** Not all of it shows, and the PC has the rest: `text` is what is copied where that does not come. */
-  async #markedLong(text: string, { text: comes, moved, keep }: Ended): Promise<void> {
+  async #markedLong(text: string, { text: comes, moved, keep }: Ended, copying: boolean): Promise<void> {
     const whole = comes.then(async (said) => said && this.view.taken(said.text, said.col)(await (this.#hearing ?? this.#said)));
-    const early = await this.copy(text, whole.then((all) => all ?? text)), all = await whole;
+    // Safari gives up what is still to come once anything touches the clipboard, as the browser's own copy does at its end
+    if (copying) await new Promise((done) => setTimeout(done));
+    const done = this.copy(text, whole.then((all) => all ?? text)), mine = this.#copied, early = await done, all = await whole;
     if (all !== null) keep(all);
     // something else was marked or copied since
-    if (this.#closed || this.#copied !== text) return;
+    if (this.#closed || this.#copied !== mine) return;
     this.#offer(all ?? text);
     if (all === null ? moved() : early) this.note(t.partCopied);
     if (all !== null && early) this.#show({ copy: { text: all, all: true } });
   }
   /** Whether `text` is there by now, and not what comes `late`. */
   async copy(text: string, late?: Promise<string>): Promise<boolean> {
-    this.#copied = text;
-    const isLast = (): boolean => this.#copied === text;
+    const mine = this.#copied = { all: late ?? text }, isLast = (): boolean => this.#copied === mine;
     this.#show({ copy: null });
-    const typing = document.activeElement === this.view.field, done = await (late ? copyLate(text, late.then((now) => isLast() ? now : this.#copied), isLast) : copy(text));
+    const typing = document.activeElement === this.view.field, done = await (late ? copyLate(text, late.then((now) => isLast() ? now : this.#copied.all), isLast) : copy(text));
     if (this.#closed || done === null) return false;
     // without HTTPS a copy takes the focus, and the keyboard with it. Who is somewhere else by now stays there
     if (typing && document.activeElement === document.body) this.view.focus();
@@ -407,7 +413,8 @@ export class TerminalBox {
     // who types looks at the newest line, and what still glides would leave it
     if (!mouse) { this.#touch?.stop(); this.#finder.drop(); }
     const said = new TextDecoder().decode(bytes);
-    if (!mouse || WHEEL.test(said)) { this.#forget(); this.#long?.drop(); }
+    this.#long?.drop();
+    if (!mouse || WHEEL.test(said)) this.#forget();
     // where the program hears of each move of the mouse, as herdr 1 does, that takes the mark away: on the way to the button too
     else if (this.#shown.marked) this.#moved ??= setTimeout(() => this.#forget(), MOVED_MS);
     if (!this.line.type(bytes, this.#shown.question !== null)) return;

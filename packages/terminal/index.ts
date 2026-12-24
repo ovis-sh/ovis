@@ -70,7 +70,7 @@ export interface TerminalOptions extends Look, TypingOptions {
   /** the text of a mark that is longer than the screen, as it was copied; "" with none, null where only a part of it is here */
   longer: () => string | null;
   /** the person marked `text` with the mouse and let go; `as` is how it is copied once it is known what the agent has said */
-  marked: (text: string, as: Taken) => void;
+  marked: (text: string, as: Taken, copying?: boolean) => void;
   /** the program copies `text` (OSC 52) */
   copies: (text: string) => void;
   /** the question for a password on the screen, whose answer is not shown; null once it is answered */
@@ -282,7 +282,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     if (!text.hasSelection()) return;
     if (options.longer() !== null) return copyMarked(event, marked());
     event.preventDefault();
-    options.marked(marked(), taken());
+    options.marked(marked(), taken(), true);
   });
   term.onSelectionChange(options.drawn);
 

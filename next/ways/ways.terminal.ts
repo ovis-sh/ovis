@@ -85,15 +85,15 @@ const drawnAt = async (page: Page, word: string): Promise<At> => {
   await until(async () => (at = await wordAt(page, word).catch(() => null)) !== null);
   return at!;
 };
-/** A terminal of herdr 1 with 200 lines, of which it keeps the old ones and shows what is asked for. `taken`: the last copy, once there are so many. */
+/** A terminal of herdr 1 with 200 lines, of which it keeps the old ones and shows what is asked for. `taken`: the last copy, once there are so many. As in Safari one that is still to come is lost with any that ends meanwhile. */
 async function oldLines(page: Page, pc: ScriptedPc) {
-  await page.addInitScript(`globalThis.taken = []; Object.defineProperty(navigator, "clipboard", { value: {
-    writeText: async (text) => { taken.push(text); }, write: async ([item]) => { if (globalThis.old) throw new Error("not here"); taken.push(await (await item.getType("text/plain")).text()); },
+  await page.addInitScript(`globalThis.taken = []; globalThis.touched = 0; addEventListener("copy", () => { touched += 1; }); Object.defineProperty(navigator, "clipboard", { value: {
+    writeText: async (text) => { taken.push(text); }, write: async ([item]) => { if (globalThis.old) throw new Error("not here"); const before = touched, text = await (await item.getType("text/plain")).text(); if (touched !== before) throw new Error("changed"); taken.push(text); },
   } }); localStorage["ovis:terminal-display-mode"] = '"original"';`);
   const terminal = pc.terminal("pay"), all = Array.from({ length: 200 }, (_, row) => `row ${row}`), now = { behind: 0, above: 180 };
   let printed = all.length;
   terminal.grid = { columns: 60, rows: 20 };
-  const draw = (): void => terminal.print(`${MOUSE}\x1b[H${all.slice(now.above - now.behind).slice(0, 20).map((row) => `\x1b[2K${row}`).join("\r\n")}`);
+  const draw = (): void => terminal.print(`${MOUSE}\x1b[?1003h\x1b[H${all.slice(now.above - now.behind).slice(0, 20).map((row) => `\x1b[2K${row}`).join("\r\n")}`);
   const print = (many: number): void => {
     for (let i = 0; i < many; i++) all.push(`row ${printed++}`);
     now.above += many;
@@ -1926,6 +1926,79 @@ export const TERMINAL_WAYS: Ways = {
     await page.getByRole("link", { name: /내보내기 버튼/ }).first().click();
     pc.delayMs = 0;
     equal(await taken(5), upTo(last));
+  } },
+  "a long mark in a terminal goes as any other does, and is whole however it began, whoever has the keyboard and as long as it is held": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const { all, now, taken, draw } = await oldLines(page, pc), terminal = pc.terminal("pay"), marks = face(page).locator(".xterm-selection div");
+    await open(TERMINAL);
+    await shows(page, "row 199");
+    const screen = (await face(page).locator(".xterm-screen").boundingBox())!, top = screen.y - 30, x = screen.x + 4.2 * screen.width / 60, line = (many: number): number => screen.y + (many + 0.5) * screen.height / 20;
+    const press = async (clicks = 1, behind = 0): Promise<void> => {
+      now.behind = behind;
+      draw();
+      await shows(page, `row ${199 - behind}`);
+      const asked = pc.reached.length;
+      await page.mouse.move(x, line(15));
+      if (clicks > 1) await page.mouse.click(x, line(15));
+      await page.mouse.down({ clickCount: clicks });
+      await until(() => pc.reached.length >= asked + clicks);
+    };
+    const whole = (last: string): string => [...all.slice(now.above - now.behind, 195), last].join("\n");
+    const rests = (): Promise<void> => until(async () => { const asked = pc.reached.length; await Bun.sleep(150); return pc.reached.length === asked; });
+
+    // the keyboard is somewhere else, and comes to the terminal with the press
+    await page.evaluate("document.body.append(Object.assign(document.createElement('input'), { id: 'other', style: 'position: fixed; left: 0; top: 0' })); document.getElementById('other').focus()");
+    await press();
+    await page.mouse.move(x, top);
+    await until(() => now.behind >= 25);
+    // Ctrl+C while it is held, long after the last lines came, takes nothing of it away
+    await page.mouse.move(x, line(5));
+    await rests();
+    await Bun.sleep(1_100);
+    await page.keyboard.press("Control+C");
+    await Bun.sleep(100);
+    await page.mouse.up();
+    const first = now.above - now.behind + 5;
+    equal(await taken(1), [all[first]!.slice(4), ...all.slice(first + 1, 195), "row"].join("\n"));
+
+    // the word of a second press belongs to it, also where only the wheel moves
+    await press(2);
+    await page.mouse.wheel(0, -400);
+    await until(() => now.behind > 0);
+    await rests();
+    await page.mouse.up();
+    const word = await taken(2);
+    ok(word.endsWith("\nrow 194\nrow 195"), word);
+
+    // a move of the mouse and Ctrl+C take it away for good, and the next Ctrl+C is the program's
+    for (const goes of [() => page.mouse.move(x, line(3)), () => page.keyboard.press("Control+C")]) {
+      const many = await page.evaluate<number>("taken.length");
+      await press();
+      await page.mouse.move(x, top);
+      await until(() => now.behind >= 5);
+      await page.mouse.up();
+      equal(await taken(many + 1), whole("row"));
+      ok(await marks.count() > 0);
+      await goes();
+      await until(async () => await marks.count() === 0);
+      await Bun.sleep(300);
+      equal(await marks.count(), 0);
+    }
+    ok(!terminal.typed.includes("\x03"));
+    await page.keyboard.press("Control+C");
+    await until(() => terminal.typed.includes("\x03"));
+
+    // at the very oldest line, of which herdr lets go
+    const many = await page.evaluate<number>("taken.length");
+    await press(1, 150);
+    await page.mouse.move(x, top);
+    await until(() => now.behind === now.above);
+    await rests();
+    all.splice(0, 50);
+    now.behind = now.above -= 50;
+    draw();
+    await page.mouse.up();
+    ok((await taken(many + 1)).split("\n").length <= 20);
+    await see(page.getByText("Only what shows is copied"));
   } },
   "a file's name and an address in the output are links, the address without the Korean right behind it": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");

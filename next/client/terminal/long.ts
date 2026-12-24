@@ -26,6 +26,8 @@ interface Mark {
   edge: number; turned: number;
   /** When the PC told of its last step. */
   went: number;
+  /** Whatever takes it away from now on is meant to. */
+  left: boolean;
   /** What stood in each cell of the screen when it began. */
   readonly cells: readonly (readonly string[])[];
   /** All of it, as it was copied. */
@@ -61,19 +63,27 @@ export class LongMark {
     host.addEventListener("wheel", this.#wheel, { ...how, passive: false });
     window.addEventListener("mousemove", this.#move, how);
     window.addEventListener("mouseup", ({ button }) => { if (button === 0) this.#held = false; }, how);
-    window.addEventListener("blur", () => { this.#held = false; }, how);
+    // it hears of every field that is left, too
+    window.addEventListener("blur", ({ target }) => { if (target === window) this.#held = false; }, how);
+    // with Ctrl+C an ordinary one goes, once it is copied
+    host.addEventListener("copy", () => this.drop(), how);
   }
   close(): void { this.#held = false; this.#over.abort(); }
 
-  /** Whether not all of the last mark shows, or that is just coming. */
-  get longer(): boolean { return this.#mark !== null && (this.#mark.moved || this.#going !== null); }
+  /** Whether not all of what is marked shows, or that is just coming. */
+  get longer(): boolean { return this.#mark !== null && (this.#mark.moved ? this.#stands : this.#going !== null); }
   /** All of it as it was copied, for as long as it stands there as it was left; null where that is not known, and "" with nothing of that kind. */
-  get text(): string | null { const mark = this.#mark; return mark?.moved && JSON.stringify(this.view.range) === this.#drawn ? mark.text : ""; }
-  get held(): boolean { return this.#held; }
+  get text(): string | null { const mark = this.#mark; return mark?.moved && this.#stands ? mark.text : ""; }
+  get #stands(): boolean { return JSON.stringify(this.view.range) === this.#drawn; }
+  /** It goes on, with the button. */
+  get held(): boolean { return this.#held && this.longer; }
   /** Something is drawn: the lines of its last step may have come only now. */
-  drawn(): void { const mark = this.#mark; if (mark?.moved && !this.view.range && performance.now() - mark.went < COMES_MS) this.#show(mark); }
-  /** Somebody typed or went elsewhere: that takes it away, and what is still on its way does not bring it back. */
-  drop(): void { if (!this.#held) this.#mark = null; }
+  drawn(): void {
+    const mark = this.#mark;
+    if (mark?.moved && !this.#over.signal.aborted && !this.view.range && (this.#held || performance.now() - mark.went < COMES_MS)) this.#show(mark);
+  }
+  /** Somebody typed, copied or went elsewhere: that takes it away as any other, and what is still on its way does not bring it back. */
+  drop(): void { if (!this.#held && this.#mark) this.#mark.left = true; }
 
   /** Also a box that closes meanwhile gets it: who goes to another pane goes there to paste. */
   end(): Ended {
@@ -85,23 +95,21 @@ export class LongMark {
     await Promise.race([this.#going, new Promise((done) => { signal.addEventListener("abort", done); })]);
     for (let again = false; mark.base !== null && !mark.lost; again = true) {
       const [start, end] = endsOf(mark), { top, behind } = mark, said = await this.#ask({ read: { start, end } }, signal);
-      if (!said?.text) return null;
-      if (said.above - said.behind === top) {
+      if (!said?.text || !this.#hears(mark, said)) return null;
+      if (mark.top === top) {
         const text = tidied(mark, end.row === mark.base + mark.from.row && end.col === mark.from.col, said.text);
         return text === null ? null : { text, col: start.col };
       }
       // a program that prints has put other lines there since the last step. Whoever else moved them did it nobody knows when
-      if (again || behind > 0 || said.behind > 0 || !this.#hears(mark, said)) return null;
+      if (again || behind > 0 || said.behind > 0) return null;
       if (this.#mark === mark) this.#show(mark);
     }
     return null;
   }
 
   #press = (event: MouseEvent): void => {
-    if (event.button !== 0) return;
-    this.#mark = null;
-    if (!event.isTrusted || !this.may(event)) return;
-    const at = this.view.cellAt(event), mark: Mark = this.#mark = { from: at, at, base: null, top: 0, above: 0, behind: 0, columns: this.view.columns, moved: false, lost: false, edge: 0, turned: 0, went: 0, cells: this.view.cells(), text: null };
+    if (event.button !== 0 || !event.isTrusted || !this.may(event)) return;
+    const at = this.view.cellAt(event), mark: Mark = this.#mark = { from: at, at, base: null, top: 0, above: 0, behind: 0, columns: this.view.columns, moved: false, lost: false, edge: 0, turned: 0, went: 0, left: false, cells: this.view.cells(), text: null };
     this.#held = true;
     void this.#ask({}).then((said) => {
       if (said && this.#hears(mark, said)) mark.base = mark.top;
@@ -158,7 +166,7 @@ export class LongMark {
       await new Promise((done) => setTimeout(done));
       if (this.#mark !== mark) return false;
       const drawn = this.view.range;
-      if (drawn) mark.from = isBefore(mark.at, mark.from) ? drawn.end : drawn.start;
+      if (drawn) mark.from = isBefore(mark.at, mark.from) || (lines < 0 && !isBefore(mark.from, mark.at)) ? drawn.end : drawn.start;
     }
     const said = await this.#ask({ by: lines });
     if (!said) return false;
@@ -178,7 +186,7 @@ export class LongMark {
 
   /** Marks the part that shows. */
   #show(mark: Mark): void {
-    if (mark.lost) return;
+    if (mark.lost || mark.left) return;
     const [start, end] = endsOf(mark), { top } = mark, last = this.view.rows - 1;
     this.view.mark({
       start: start.row < top ? { row: 0, col: 0 } : { row: start.row - top, col: start.col },
@@ -212,13 +220,21 @@ const SAME = 80;
 export function tidied({ from: { row, col }, cells }: Pick<Mark, "from" | "cells">, up: boolean, text: string): string | null {
   const rows = up ? cells.slice(0, row + 1) : cells.slice(row), seen = rows.map((cells, at) => (up ? cells.slice(0, at === row ? col + 1 : undefined) : cells.slice(at === 0 ? col : 0)).join("").trimEnd()).join("\n");
   const { letters, ends } = lettersOf(text), there = lettersOf(seen).letters;
-  if (!up) { const head = there.slice(0, Math.min(SAME, letters.length)); return letters.startsWith(head) ? text : null; }
-  const tail = there.slice(-Math.min(SAME, letters.length)), at = letters.indexOf(tail);
-  if (letters.endsWith(tail)) return text;
+  if (!there) return text;
+  // lines that are all alike are told apart by the rest of what stood there
+  const parts = [SAME, there.length].map((many) => { const length = Math.min(many, letters.length); return up ? there.slice(there.length - length) : there.slice(0, length); });
+  if (!up) return letters.startsWith(parts[there.includes(parts[0]!, 1) ? 1 : 0]!) ? text : null;
   // twice there, nobody knows which one it was
-  if (at < 0 || letters.includes(tail, at + 1)) return null;
-  const end = ends[at + tail.length - 1]!, signs = /[^\p{L}\p{N}]*$/u.exec(seen.trimEnd())![0];
-  return text.slice(0, end) + (text.startsWith(signs, end) ? signs : "");
+  const part = parts.find((part) => letters.includes(part) && letters.indexOf(part) === letters.lastIndexOf(part));
+  if (!part) return null;
+  const last = letters.indexOf(part) + part.length, signs = /[^\p{L}\p{N}]*$/u.exec(seen)![0].replace(/\s+/g, "");
+  let end = ends[last - 1]!;
+  for (const sign of signs) {
+    const at = end + text.slice(end).search(/\S/);
+    if (at < end || !text.startsWith(sign, at)) return last === letters.length ? text : text.slice(0, ends[last - 1]);
+    end = at + sign.length;
+  }
+  return text.slice(0, end);
 }
 /** Letters and digits alone, and where in the text each ends: blanks and signs are not everywhere told alike. */
 function lettersOf(text: string): { letters: string; ends: number[] } {
