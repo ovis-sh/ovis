@@ -2854,11 +2854,13 @@ export const WAYS: Ways = {
     let bring = (): void => {};
     const asked = new Promise<void>((done) => { bring = done; });
     await page.context().route(({ pathname }) => /\/assets\/menu-(?!words)/.test(pathname), async (route) => { await asked; await route.continue(); });
-    await open("/next/pane/export");
+    // the page is not all there before its menu is
+    const opened = open("/next/pane/export");
     const pcs = page.getByRole("button", { name: "PCs: 쓰래드리퍼" });
     await pcs.hover();
     await page.mouse.down();
     bring();
+    await opened;
     await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd }) => /\\/assets\\/menu-(?!words)/.test(name) && responseEnd > 0)`));
     await Bun.sleep(300);
     await page.mouse.up();
