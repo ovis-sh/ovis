@@ -50,6 +50,10 @@ export class ScriptedPc {
   /** What a person is told who wants the limits read again. */
   onRead: () => void = () => {};
 
+  /** What the sign-in that somebody follows shows now, and all that was asked of it. */
+  signIn = { url: null as string | null, user_code: null as string | null, wants_code: false, ended: false, succeeded: undefined as boolean | undefined, account: null as string | null };
+  readonly signIns: string[] = [];
+
   #receipts = new Map<string, Receipt>();
   #readers = new Set<{ tell(event: Event): void; end(): void }>();
   #conversation = new Map<string, number>();
@@ -120,6 +124,13 @@ export class ScriptedPc {
     if (what === "model") await this.changing;
     if (this.loseNext > 0) { this.loseNext -= 1; return new Response(null, { status: 504 }); }
     return Response.json(receipt);
+  }
+
+  async login(request: Request, path: string): Promise<Response> {
+    if (request.method === "GET") return Response.json(this.signIn);
+    const asked = await request.json() as Record<string, unknown>;
+    this.signIns.push([path, ...Object.values(asked)].filter(Boolean).join(" "));
+    return path || !asked["follow"] ? path ? new Response(null, { status: 204 }) : Response.json({ pane_id: "pay" }) : Response.json({ login_id: "one" });
   }
 
   async #file(request: Request, query: URLSearchParams): Promise<Response> {
@@ -223,6 +234,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams) ?? new Response(null, { status: 502 });
       // the first one hands out the page too
       if (pcs().get("")!.off) return new Response(null, { status: 502 });
+      if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const file = Bun.file(join(dist, normalize(pathname)));
       if (pathname.startsWith("/next/assets/")) return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
       if (pathname === "/next/sw.js") return new Response(Bun.file(join(dist, "next", "sw.js")));

@@ -11,7 +11,7 @@ export interface Agent {
   id: string;
   /** What a person reads. */
   name: string;
-  /** The names herdr and herdr-core have for it, where they differ from `id`. */
+  /** The names herdr, herdr-core and the Herdr app have for it, where they differ from `id`. */
   reportedAs?: readonly string[];
   /** The agent it is built on, where a runtime takes it for that one, and how its own command is told from that one's. */
   builtOn?: { id: string; runs(argv: readonly string[]): boolean };
@@ -89,6 +89,8 @@ export interface Account {
   ids: readonly string[];
   /** What tells its owner from the next one at the same place, where the first id does not: a digest of its key, say. */
   whose?: string;
+  /** By this name the old Ovis signs the program in to it again, which tells of a page to do that on. */
+  renew?: string;
   /** Its address, or another name to know it by. */
   name: string;
   /** Whose allowance it uses, where one person has more than one. */
@@ -128,9 +130,10 @@ export interface Records {
   /**
    * A stretch of a record: the newest entries, those before `before`, or what came after `after`. null when what stood
    * before `after` is not so any more, as somebody went back to an earlier message: read the newest again. With `turn` the
-   * newest go back to where the last turn began, if that is not too far.
+   * newest go back to where the last turn began, if that is not too far. With `files` a turn that ends tells what it
+   * changed, for which more of the record is read.
    */
-  read(record: string, from?: { before?: string; turn?: boolean } | { after: string }): Promise<Stretch | null>;
+  read(record: string, from?: ({ before?: string; turn?: boolean } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<string | null>;
   /** Another one whenever the record has changed: cheap enough to ask of every candidate, every second. */

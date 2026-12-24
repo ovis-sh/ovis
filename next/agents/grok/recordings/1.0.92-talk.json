@@ -55,6 +55,14 @@
    "type": "text",
    "at": 1798048036974,
    "text": "Result was: \"The file /home/someone/.cache/nxa-tmp/w/g-grok-ses-1798048022392/b.txt has been created.\""
+  },
+  {
+   "type": "files",
+   "id": "9347.0f",
+   "at": 1798048036974,
+   "changed": [
+    "/home/someone/.cache/nxa-tmp/w/g-grok-ses-1798048022392/b.txt"
+   ]
   }
  ],
  "shown": [

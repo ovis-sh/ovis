@@ -88,7 +88,7 @@ it("writes only text, and only below the pane's folder", async () => {
 
 it("answers over /v1 with the tag to save with, refuses a stale one with the new tag, and other pages altogether", async () => {
   const none = (): never => { throw new Error("Only files"); };
-  const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, open: none, watched: none, seen: none, running: async () => ({ folder: shop, processes: [], session: null }) };
+  const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, change: none, open: none, watched: none, seen: none, running: async () => ({ folder: shop, processes: [], session: null }) };
   const next = createNext(runtime), ask = async (init: RequestInit = {}) => (await next.fetch(new Request("http://pc/v1/files?pane=p&path=src/pay.ts", init)))!;
   const etag = (await ask()).headers.get("etag")!, save = (tag: string, body: string) => ask({ method: "PUT", headers: { "if-match": tag }, body });
   const saved = await save(etag, "new\n"), stale = await save(etag, "old\n");
