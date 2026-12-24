@@ -731,7 +731,8 @@ export class GhosttyTerminal {
 
   oscStringState(): OscStringState { return this.stream.oscStringState(); }
 
-  reset(): void {
+  /** `keepsTyping`: it goes on showing the same pane, and a word that is being composed for it stays */
+  reset(keepsTyping = false): void {
     this.historyRevision++;
     this.resets++;
     this.escPending = false;
@@ -740,7 +741,7 @@ export class GhosttyTerminal {
     this.mayHavePartialUtf8 = false;
     this.pictures.reset();
     this.selection?.clearSelection();
-    this.inputLayer?.reset();
+    if (!keepsTyping) this.inputLayer?.reset();
     this.fromBottom = 0;
     this.glide.stop();
     this.subRow = 0;

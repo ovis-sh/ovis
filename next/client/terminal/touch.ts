@@ -1,11 +1,9 @@
-import { type Cell, createTouchFling, createTouchWheelPacer, createVelocityTracker, edgeScrollDelta, extendTouchRange, finalStep, type Range, type TerminalView, wheelSteps } from "../../../packages/terminal/index.ts";
+import { type Cell, createTouchFling, createTouchWheelPacer, createVelocityTracker, edgeScrollDelta, extendTouchRange, finalStep, FLING_SLOP_PX, type Range, type TerminalView, TOUCH_GLIDE_STEP_INTERVAL_MS, wheelSteps } from "../../../packages/terminal/index.ts";
 import { hushKeyboard } from "./keyboard.ts";
 import { SIZES } from "./settings.ts";
 
-/** A finger that moved less has not moved yet; one held so long marks. */
-const SLOP_PX = 8, HOLD_MS = 450;
-/** A glide by single lines ends before they come one by one. */
-const STEP_MS = 90;
+/** A finger held so long marks. */
+const HOLD_MS = 450;
 /** How often the old lines move while a mark is held at the edge. */
 const EDGE_MS = 60;
 
@@ -15,7 +13,8 @@ export interface TouchDoes {
   resize: (size: number, done: boolean) => void;
   /** a finger marks, or has let go of what is marked */
   marks: (active: boolean) => void;
-  tapped: () => void;
+  /** whether the tap was for this alone, and no click for the program */
+  tapped: () => boolean;
 }
 
 interface At { clientX: number; clientY: number }
@@ -55,14 +54,19 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
     if (!mark) return;
     const { at: { clientX, clientY }, off } = mark;
     view.mark(marked = extendTouchRange(mark.anchor, view.cellAt({ clientX: clientX - off.clientX, clientY: clientY - off.clientY })));
-    const beyond = edgeScrollDelta(clientY, box.getBoundingClientRect(), view.cell[1] / devicePixelRatio);
-    mark.edge ??= beyond ? setTimeout(() => {
+    if (beyond() === 0) {
+      clearTimeout(mark.edge);
+      mark.edge = undefined;
+    } else mark.edge ??= setTimeout(() => {
       if (!mark) return;
       mark.edge = undefined;
-      if (!view.pan(0, beyond) && (view.swipes === "browser" || view.swipes === "here")) view.scroll(beyond);
+      const by = beyond();
+      if (!view.pan(0, by) && (view.swipes === "browser" || view.swipes === "here")) view.scroll(by);
       follow();
-    }, EDGE_MS) : undefined;
+    }, EDGE_MS);
   };
+  /** How far the old lines are to move, as the finger is at an edge. */
+  const beyond = (): number => mark ? edgeScrollDelta(mark.at.clientY, box.getBoundingClientRect(), view.cell[1] / devicePixelRatio) : 0;
   const begin = (anchor: Range | Cell, at: At, off: At = { clientX: 0, clientY: 0 }): void => {
     stop();
     mark = { anchor, at, off };
@@ -98,7 +102,7 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
   /** The browser makes no click of this. */
   const take = (event: TouchEvent): void => {
     if (!event.cancelable) return;
-    if (event.type === "touchend") hushKeyboard()();
+    if (event.type === "touchend") hushKeyboard()?.();
     event.preventDefault();
   };
 
@@ -151,7 +155,7 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
     if (!stroke || !touch) return;
     const { clientX, clientY } = touch, across = clientX - stroke.x, down = clientY - stroke.y, at = { clientX, clientY }, before = stroke.at;
     if (!mark && stroke.way === "none") {
-      if (Math.hypot(across, down) < SLOP_PX) return;
+      if (Math.hypot(across, down) < FLING_SLOP_PX) return;
       clearTimeout(stroke.hold);
       const upright = Math.abs(down) >= Math.abs(across), table = (event.target as Element).closest(".terminal-fold-table");
       if (stroke.grabbed) begin(stroke.grabbed.anchor, at, stroke.grabbed.off);
@@ -172,7 +176,8 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
     if (event.type === "touchcancel") cancel();
     if (pinch?.ids.some(gone)) {
       take(event);
-      does.resize(pinch.now, true);
+      // the size as it was is nobody's choice
+      if (pinch.now !== pinch.size) does.resize(pinch.now, true);
       pinch = null;
     }
     if (stroke && gone(stroke.id)) {
@@ -180,20 +185,22 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
       clearTimeout(hold);
       stroke = null;
       if (mark) { take(event); letGo(); }
-      else if (way === "none" && !caught && !grabbed) does.tapped();
+      else if (way === "none" && !caught && !grabbed) { if (does.tapped()) take(event); }
       else if (way === "down") throwOn(speed.release(event.timeStamp), at);
     }
-    if (event.touches.length === 0) followOn(null);
+    if (![...event.touches].some(({ target }) => followed.has(target))) followOn(null);
   };
   const throwOn = (velocity: number, at: At): void => {
+    const { swipes } = view;
     let glided = false;
     fling.start(velocity, (pixels) => {
       glided ||= pixels !== 0;
-      return move(pixels, at);
+      // thrown in one program, it does not go on in the next one
+      return view.swipes === swipes && move(pixels, at);
     }, () => {
       // what is left of a step is rounded, but no single line comes late after a glide of them
       if (view.swipes === "wheel" && !(glided && view.oneRow)) turn(finalStep(rest, view.wheelStep), at);
-    }, view.swipes === "wheel" && view.oneRow ? view.wheelStep / STEP_MS : undefined);
+    }, view.swipes === "wheel" && view.oneRow ? view.wheelStep / TOUCH_GLIDE_STEP_INTERVAL_MS : undefined);
   };
 
   /** What fingers were put down on. It is told of them as long as they are there, also when it is drawn anew under them and the box hears no more of it. */
@@ -215,8 +222,13 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
   for (const [type, listener] of [["touchstart", start], ["touchmove", moved], ["touchend", lifted], ["touchcancel", lifted]] as const) box.addEventListener(type, listener, { passive: false, signal });
   // one beside the box ends what one in it does
   document.addEventListener("touchstart", ({ target }) => { if (!isOurs(target)) cancel(); }, { capture: true, passive: true, signal });
-  // Android has a menu for a finger that is held, and Safari enlarges the page
-  box.addEventListener("contextmenu", (event) => { if (stroke) event.preventDefault(); }, { signal });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) cancel(); }, { signal });
+  // Android has a menu for a finger that is held, for which the engine would take what stands in its field; and Safari enlarges the page
+  box.addEventListener("contextmenu", (event) => {
+    if (!stroke) return;
+    event.stopPropagation();
+    if (!(event.target as Element).closest(".terminal-fold")) event.preventDefault();
+  }, { capture: true, signal });
   for (const type of ["gesturestart", "gesturechange"]) box.addEventListener(type, (event) => event.preventDefault(), { passive: false, signal });
   return {
     /** Nothing glides on. */

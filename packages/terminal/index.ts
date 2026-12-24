@@ -7,7 +7,7 @@ import { codexTranscriptRow } from "./codexTranscript.ts";
 import { hyperlinkProvider } from "./ghostty/hyperlinks.ts";
 import type { RendererTheme } from "./ghostty/renderer.ts";
 import { SettledCursor } from "./ghostty/settledCursor.ts";
-import { GhosttyTerminal } from "./ghostty/terminal.ts";
+import { GhosttyTerminal, TERMINAL_FAILED_EVENT, type TerminalFailure } from "./ghostty/terminal.ts";
 import { layoutScroll } from "./layoutScroll.ts";
 import { isMacPlatform } from "./platform.ts";
 import { createSecretScreen, throttledReads } from "./secretScreen.ts";
@@ -28,11 +28,12 @@ import { HERDR_MOUSE_SCROLL_LINES } from "./wheelSteps.ts";
  * can take its place behind this interface. The old client uses the files beside this one directly.
  */
 
+export { looksLikeKey } from "../protocol/secret-prompt.ts";
 export { extendTouchRange, edgeScrollDelta } from "./touchSelection.ts";
-export { createTouchFling, createVelocityTracker } from "./touchFling.ts";
+export { createTouchFling, createVelocityTracker, FLING_SLOP_PX, TOUCH_GLIDE_STEP_INTERVAL_MS } from "./touchFling.ts";
 export { createTouchWheelPacer } from "./touchWheelPacer.ts";
 export { finalStep, wheelSteps } from "./wheelSteps.ts";
-export { type KeyBarItem, keyBarFloats, keyBarItemId, keyBarItemLabel, keyBarStepItems, recordedKeyBar, storedKeyBar } from "./keyBar.ts";
+export { type KeyBarItem, keyBarFloats, keyBarItemId, keyBarItemLabel, recordedKeyBar, storedKeyBar } from "./keyBar.ts";
 export { createKeyRepeat, isRepeatableKeyBarItem } from "./keyRepeat.ts";
 export { KeyboardControlStore } from "./keyboardControl.ts";
 export { clearSentHistory, sentHistory, setSentHistoryRecording, subscribeSentHistory } from "./sentHistory.ts";
@@ -63,6 +64,8 @@ export interface TerminalOptions extends Look, TypingOptions {
   secret: (question: string | null) => void;
   /** something was drawn: new output, another part of the history, another mark */
   drawn: () => void;
+  /** the engine broke down, and what it showed is gone. `again`: a new one is there, and waits for the whole screen */
+  broke: (again: boolean) => void;
 }
 
 export interface Screen {
@@ -116,6 +119,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   term.registerLinkProvider(terminalFileLinkProvider(() => viewRows(term), openFile, names));
   for (const type of ["keydown", "keyup", "mousemove"] as const) on(window, type, names.update, { capture: true });
   on(window, "blur", names.reset);
+  on(host, TERMINAL_FAILED_EVENT as "error", (event) => options.broke((event as unknown as CustomEvent<TerminalFailure>).detail.restarting));
   term.open(host);
   // an Android keyboard shows its strip of words unless the field says this
   term.textarea?.setAttribute("autocomplete", "off");
@@ -172,7 +176,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     },
     onPan: () => { moved = true; },
   });
-  const boxes = new ResizeObserver(() => follow());
+  // lines that fitted are broken once the box is narrower than they are
+  const boxes = new ResizeObserver(() => { fold.sync(); follow(); });
   boxes.observe(host);
   boxes.observe(grid);
   on(host, "scroll", boundInput, { passive: true });
@@ -258,6 +263,9 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     secret = now;
     options.secret(now);
   };
+  // the browser moves the old lines without drawing them anew
+  on(host, "scroll", options.drawn, { capture: true, passive: true });
+
   term.onWriteParsed(() => {
     settled.observe();
     if (asking.idle()) reads.read(readSecret);
@@ -275,7 +283,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     /** Shows `screen` in place of what is there, without an empty frame between. */
     show: ({ columns, rows, bytes, history }: Screen): Promise<void> => new Promise((done) => {
       term.write("", () => {
-        term.reset();
+        // a syllable that is being composed goes to the same program
+        term.reset(true);
         typing.reset();
         term.options.scrollback = history;
         term.resize(columns, rows);
@@ -321,6 +330,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     paste: typing.paste,
     /** Types a whole line and ends it with Enter. */
     send: typing.send,
+    /** Types what a keyboard is composing, before something changes what that would mean. */
+    commit: typing.commit,
     focus: (): void => term.focus(),
     blur: (): void => term.blur(),
     /** the field the keyboard types in */
@@ -346,6 +357,12 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     get wheelStep() { return (oneRow() ? 1 : HERDR_MOUSE_SCROLL_LINES) * grid.offsetHeight / term.rows; },
     /** Moves the old lines kept here, down when positive; false at their end. */
     scroll: (pixels: number): boolean => {
+      const scroller = term.nativeScrollActive ? grid.querySelector(".ghostty-text") : null;
+      if (scroller) {
+        const { scrollTop } = scroller;
+        scroller.scrollTop += pixels;
+        return scroller.scrollTop !== scrollTop;
+      }
       term.scrollPixels(pixels);
       return pixels < 0 ? text.viewportY > 0 : text.viewportY < text.baseY;
     },

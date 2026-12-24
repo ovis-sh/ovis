@@ -214,6 +214,8 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
   const press = (key: string, held: StickyModifiers): void => type(keyBytes(key, held, modes()));
   return {
     type, paste, press,
+    /** What is being composed goes out as it is. */
+    commit: (): void => term.commitComposition(),
     /** A whole line, and the Enter that ends it. */
     send: (line: string): void => {
       const from = cursorRow(term);

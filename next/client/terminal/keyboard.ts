@@ -45,17 +45,19 @@ export function toggleKeyboard(field: HTMLElement): void {
   else keyboard.settled("hide", document.activeElement === document.body || document.activeElement === null);
 }
 
-/** Android brings the keyboard back for a field that has the focus, with every touch the page takes for itself. Until what this returns is called, the field wants none. */
-export function hushKeyboard(): () => void {
+/** Android brings the keyboard back for a field that has the focus, with every touch the page takes for itself. Until what this returns is called, the field wants none; null where that is so anyway. */
+export function hushKeyboard(): (() => void) | null {
   const field = document.activeElement;
-  if (keyboardIsUp() || !(field instanceof HTMLElement) || !field.matches("textarea, input") || field.inputMode === "none") return () => {};
+  if (keyboardIsUp() || !(field instanceof HTMLElement) || !field.matches("textarea, input") || field.inputMode === "none") return null;
   const before = field.inputMode;
   field.inputMode = "none";
   return () => void setTimeout(() => { field.inputMode = before; });
 }
 
+/** So long after a finger was lifted its click has come, if one does. */
+const CLICKED_MS = 300;
 /** A tap on a key leaves the keyboard down. */
 export function keepKeyboard(): void {
   const back = hushKeyboard(), over = new AbortController();
-  for (const type of ["click", "pointercancel"]) document.addEventListener(type, () => { over.abort(); back(); }, { signal: over.signal });
+  if (back) for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, () => { over.abort(); setTimeout(back, CLICKED_MS); }, { capture: true, signal: over.signal });
 }

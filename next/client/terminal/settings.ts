@@ -27,6 +27,8 @@ export const smallScreen = matchMedia("(max-width: 768px), (pointer: coarse) and
 let size = chosenSize();
 
 const font = all["terminalFontFamily"];
+/** What somebody could choose to keep of the old lines. */
+const HISTORY_MB = [2, 5, 10, 20, 50];
 const speed = within(all["terminalWheelSpeed"], 1, 10);
 const MODE_KEY = "ovis:terminal-display-mode", SIDEWAYS_KEY = "ovis:mirror-wrap";
 const mode = saved(MODE_KEY);
@@ -39,11 +41,11 @@ export const terminalSettings = {
     '"Ovis Mono"', "ui-monospace", "Menlo", "Consolas", '"Noto Sans Mono CJK KR"', '"D2Coding"', "monospace", '"Malgun Gothic"'].join(", "),
   get size(): number { return size ?? (smallScreen.matches ? 13 : 14); },
   get lineHeight(): number { return lineHeight ?? (smallScreen.matches ? 1 : 1.1); },
-  wheelSpeed: speed ?? 1,
+  wheelSpeed: Math.round(speed ?? 1),
   pictures: chosen("ovis:terminal-pictures", true),
   /** Whether a program may put something on the clipboard. */
   copies: all["paneClipboard"] !== false,
-  history: (within(saved("ovis:terminal-scrollback-mb"), 0, 1_000) ?? 10) * 1_000_000,
+  history: (HISTORY_MB.find((size) => size === saved("ovis:terminal-scrollback-mb")) ?? 10) * 1_000_000,
   /**
    * What a terminal larger than this screen does: `fit` gets the size of this screen for everybody, `original` is moved
    * sideways, `wrap` has its lines broken here. A phone makes nobody's terminal small by opening it, and `fit` is no choice
@@ -59,6 +61,8 @@ export const terminalSettings = {
   /** With a line to type in, the key bar stands behind a button beside that line. */
   foldBar: chosen("ovis:terminal-fold-key-bar", false),
   haptics: chosen("ovis:key-bar-haptics", false),
+  /** The key bar's button for files, which it has only where somebody turned it on. */
+  attaches: chosen("ovis:terminal-attach-button", false),
   bar: items,
   floats: keyBarFloats(items, custom === "lean" ? "lean" : "full"),
 };
