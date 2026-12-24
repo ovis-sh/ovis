@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Records, Stretch } from "../agent.ts";
-import { givenOf, type Json, type Line, PAGE, stretch, type Told } from "../jsonl.ts";
+import { endsIn, givenOf, type Json, type Line, PAGE, stretch, type Told } from "../jsonl.ts";
 
 /**
  * OpenCode 2 keeps all conversations in one database. A message is a row, counted up in `seq`, which is never given
@@ -35,11 +35,12 @@ function tell(line: Json): Told[] {
       const content = (line["content"] ?? []) as Json[];
       return [
         ...content.map((block): Told => block["type"] === "tool"
-          ? { type: "call", at: block["time"]?.created ?? at, call: block["id"], name: block["name"], input: block["state"]?.input ?? {} }
+          ? { type: "call", at: block["time"]?.created ?? at, call: block["id"], name: block["name"], input: block["state"]?.input ?? {}, edits: editedBy(block) }
           : { type: block["type"] === "reasoning" ? "thinking" : "text", at, text: block["text"] ?? "" }),
         ...content.flatMap(({ id, state }): Told[] => state?.status === "completed" ? [{ type: "answer", call: id, ok: !state.metadata?.exit, text: outputOf(state) }]
           : state?.status === "error" ? [{ type: "answer", call: id, ok: false, text: state.error?.message ?? "" }] : []),
         ...line["error"]?.type === "aborted" ? [] : note(line["error"]?.message).map((told) => ({ ...told, failed: true as const })),
+        ...line["time"]?.completed && line["finish"] !== "tool-calls" ? [{ type: "over" as const }] : [],
       ];
     }
     // a command of the person's own, behind `!`
@@ -51,8 +52,12 @@ function tell(line: Json): Told[] {
     default: return [];
   }
 }
+const editedBy = ({ name, state }: Json): unknown[] | undefined => /^(?:edit|write|multiedit)$/.test(name) ? [state?.input?.path ?? state?.input?.filePath]
+  : /patch$/.test(name) ? ((state?.metadata?.files ?? []) as Json[]).map((file) => file["movePath"] ?? file["filePath"]) : undefined;
 const outputOf = (state: Json): string => ((state["content"] ?? []) as Json[]).map((item) => item["type"] === "text" ? item["text"] : `[${item["type"]}]`).join("\n");
 
+/** So many rows back what a turn changed is looked for. */
+const EARLIER = 400;
 interface Row { id: string; seq: number; type: string; data: string }
 
 function conversation<Result>(record: string, read: (rows: (from: number, to: number, most: number) => Line[]) => Result): Result {
@@ -79,7 +84,7 @@ export const records: Records = {
   of,
   read: (record, from = {}) => Promise.resolve(conversation(record, (rows) => {
     const page = (lines: readonly Line[], before: string | null, next = 0, seen = -1): Stretch => {
-      const last = lines.at(-1), told = stretch(lines, tell, before, last?.end ?? next);
+      const last = lines.at(-1), told = stretch(lines, tell, before, last?.end ?? next, endsIn(lines, tell) ? rows(0, lines[0]!.at, EARLIER).flatMap(({ value }) => tell(value)) : []);
       // the answer still being written is read again
       const writing = last?.value["type"] === "assistant" && !last.value["time"]?.completed ? last.at : Infinity;
       return { ...told, after: `${Math.min(Number(told.after), writing)}.${last?.at ?? seen}` };

@@ -39,7 +39,7 @@ function tell(line: Json): Told[] {
     }
     case "agent_message_chunk": return text("text", update["content"].text);
     case "agent_thought_chunk": return text("thinking", update["content"].text);
-    case "tool_call": return [{ type: "call", at, call: update["toolCallId"], name: update["_meta"]?.["x.ai/tool"]?.name ?? update["title"], input: update["rawInput"] ?? {} }];
+    case "tool_call": return [{ type: "call", at, call: update["toolCallId"], name: update["_meta"]?.["x.ai/tool"]?.name ?? update["title"], input: update["rawInput"] ?? {}, edits: update["kind"] === "edit" || /replace|write|edit|create/.test(update["_meta"]?.["x.ai/tool"]?.name) ? [update["rawInput"]?.file_path] : [] }];
     case "tool_call_update": {
       const { status, content, rawOutput: raw } = update;
       if (status !== "completed" && status !== "failed") return [];
@@ -50,7 +50,7 @@ function tell(line: Json): Told[] {
     }
     // what the model's service answered in the place of a reply
     case "retry_state": return update["type"] === "failed" && typeof update["message"] === "string" && update["message"] ? [{ type: "note", at, text: update["message"].trim(), failed: true }] : [];
-    case "turn_completed": return update["stop_reason"] === "cancelled" ? text("note", "Turn cancelled") : [];
+    case "turn_completed": return [...update["stop_reason"] === "cancelled" ? text("note", "Turn cancelled") : [], { type: "over" }];
     case "auto_compact_completed": return text("note", ["Conversation summarized", update["summary_preview"]].filter(Boolean).join("\n\n"));
     default: return [];
   }

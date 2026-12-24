@@ -1,5 +1,6 @@
 /** Records an agent keeps as a file of JSON values, one per line, only ever added to: the entries, read from its end. */
 import { type FileHandle, open, stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import type { Entry } from "../protocol/v1.ts";
 import type { Records, Stretch } from "./agent.ts";
 
@@ -10,10 +11,14 @@ type Tool = Extract<Entry, { type: "tool" }>;
 /** What one line of a record tells: an entry, a call of a tool, or the answer to an earlier call. */
 export type Told =
   // `during`: it begins no turn, as one got it on its way or nothing is done for it. `call`: a call that is told as its words
-  | Without<Exclude<Entry, Tool>, "id"> & { during?: true; call?: string }
-  | { type: "call"; call: string; at: number | null; name: string; input: Json }
+  | Without<Exclude<Entry, Tool | { type: "files" }>, "id"> & { during?: true; call?: string }
+  /** `edits`: the files it changes if it goes well; only whole paths among them count, as nobody knows the folder of the others. */
+  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined }
   /** `background`: it started this, which goes on until it is told as `ended`. */
-  | { type: "answer"; call: string; ok: boolean | null; text: string; background?: string | undefined }
+  | { type: "answer"; call: string; ok: boolean | null; text: string; background?: string | undefined; edits?: unknown[] | undefined }
+  | { type: "edited"; edits: unknown[] }
+  /** The turn ends here. One that does not say so ends with the next message. */
+  | { type: "over" }
   | { type: "ended"; background: string }
   /** It goes on by itself at this time. */
   | { type: "wakes"; at: number };
@@ -105,14 +110,38 @@ const firstLine = (value: unknown): string | null => typeof value === "string" &
 export const givenOf = (input: Json): string => Object.entries(input).map(([key, value]) =>
   typeof value !== "string" ? `${key}: ${JSON.stringify(value, null, 1)}` : value.includes("\n") ? `${key}:\n${value}` : `${key}: ${value}`).join("\n");
 
-/** The entries these lines tell. */
-export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number): Stretch {
+/** The files a turn changes, taken together over what its lines tell one after the other. */
+class Edits {
+  #files = new Set<string>();
+  #calls = new Map<string, unknown[]>();
+
+  /** Where a turn ends, what it changed. */
+  take(item: Told): string[] {
+    if (item.type === "call" && item.edits) this.#calls.set(item.call, item.edits);
+    const edits = item.type === "edited" ? item.edits : item.type === "answer" && item.ok !== false ? [...this.#calls.get(item.call) ?? [], ...item.edits ?? []] : [];
+    for (const path of edits) if (typeof path === "string" && isAbsolute(path)) this.#files.add(path);
+    if (!isEnd(item)) return [];
+    const files = [...this.#files];
+    this.#files.clear();
+    return files;
+  }
+}
+const isEnd = (item: Told): boolean => item.type === "over" || (item.type === "user" && !item.during);
+/** Whether a turn ends in these lines: only then does it matter what the lines before them tell of it. */
+export const endsIn = (lines: readonly Line[], tell: (line: Json) => Told[]): boolean => lines.some(({ value }) => tell(value).some(isEnd));
+
+/** The entries these lines tell. `earlier`: what the lines before them tell, back to where the turn began that they go on with. */
+export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] = []): Stretch {
   const entries: Entry[] = [], shown: string[] = [];
   const open = new Map<string, { entry: Tool; line: number }>(), background = new Set<string>();
   let begins = before === null, wakes = 0;
+  const edits = new Edits();
+  for (const item of earlier) edits.take(item);
   for (const line of lines) {
     for (const [index, item] of tell(line.value).entries()) {
-      const id = `${line.at}.${index}`;
+      const id = `${line.at}.${index}`, changed = edits.take(item);
+      if (changed.length > 0) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, changed });
+      if (item.type === "over" || item.type === "edited") continue;
       if (item.type === "answer") {
         const asked = open.get(item.call);
         if (asked) asked.entry.ok = item.ok;
@@ -151,6 +180,15 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
   /** A line of a shape that is not known tells nothing, and keeps nobody from reading the others. */
   const tell = (line: Json): Told[] => { try { return told(line); } catch { return []; } };
   const place = (line: Json): Place | null => { try { return placed(line); } catch { return null; } };
+  /** What the lines before `lines` tell of the turn that goes on and ends in these. */
+  const earlier = async (file: FileHandle, lines: readonly Line[]): Promise<Told[]> => {
+    if (!endsIn(lines, tell)) return [];
+    const at = lines[0]!.at;
+    for (let window = WINDOW; ; window *= 4) {
+      const told = (await linesIn(file, Math.max(0, at - window), at)).flatMap(({ value }) => tell(value));
+      if (window >= Math.min(at, TURN) || told.some(isEnd)) return told;
+    }
+  };
   const reading = async <Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> => {
     await using file = await open(record);
     return await read(file, (await file.stat()).size);
@@ -165,7 +203,8 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
         let window = WINDOW, near = await linesIn(file, Math.max(0, after - window), size);
         while (window < after && !near.some(({ at }) => at < after)) near = await linesIn(file, Math.max(0, after - (window *= 4)), size);
         const lines = standing(near, place, after);
-        return lines && stretch(lines.filter(({ at }) => at >= after), tell, null, near.at(-1)?.end ?? after);
+        const next = lines?.filter(({ at }) => at >= after);
+        return next ? stretch(next, tell, null, near.at(-1)?.end ?? after, await earlier(file, next)) : null;
       }
       const end = from.before === undefined ? size : Number(from.before);
       let page: Stretch | undefined;
@@ -177,11 +216,11 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
         if (!lines) continue;
         const first = start === 0 ? 0 : closed(lines, tell);
         const before = start === 0 ? null : String(first > 0 ? lines[first - 1]!.end : lines[0]?.at ?? start);
-        const read = stretch(lines.slice(first), tell, before, all.at(-1)?.end ?? start);
+        const own = lines.slice(first), read = stretch(own, tell, before, all.at(-1)?.end ?? start, await earlier(file, own));
         if (start === 0) return read;
         if (read.entries.length < PAGE) continue;
         page = read;
-        if (!from.turn || window >= TURN || lines.slice(first).some(({ value }) => tell(value).some((told) => told.type === "user" && !told.during))) return page;
+        if (!from.turn || window >= TURN || own.some(({ value }) => tell(value).some((told) => told.type === "user" && !told.during))) return page;
       }
     }),
     detail: (record, entry) => reading(record, async (file, size) => {

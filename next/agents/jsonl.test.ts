@@ -89,6 +89,23 @@ it("goes back to the beginning, to a message far above, and to one on a way that
   expect(words((await records.read(file))!.entries)).toEqual(["one", "build null", "back again"]);
 });
 
+it("tells at the end of a turn which files it changed, however long the turn was and wherever reading began", async () => {
+  const edits = (name: string, ...paths: string[]): string[] => [line({ ...call(name), edits: paths }), line(answer(name))], over = (): string => line({ type: "over" });
+  const changed = (read: { entries: Entry[] } | null): string[][] => read!.entries.flatMap((entry) => entry.type === "files" ? [entry.changed] : []);
+  const wide = Array.from({ length: 60 }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, "x".repeat(9_000)))]).flat();
+  const file = record(line(said("go")), ...edits("one", "/shop/a.ts", "/shop/b.ts"), ...wide, ...edits("two", "/shop/a.ts", "relative.ts"),
+    line({ ...call("three"), edits: ["/shop/not.ts"] }), line({ ...answer("three"), ok: false }), line({ ...said("and the docs"), during: true }));
+  const { after } = (await records.read(file))!;
+  expect(changed(await records.read(file))).toEqual([]);
+  appendFileSync(file, line(said("done", "text")) + over());
+  expect(changed(await records.read(file, { after }))).toEqual([["/shop/a.ts", "/shop/b.ts"]]);
+  expect(changed(await records.read(file))).toEqual([["/shop/a.ts", "/shop/b.ts"]]);
+  // a turn that says nothing of its end has ended by the next message, and its files are told before that
+  appendFileSync(file, line(said("next")) + edits("four", "/shop/c.ts").join("") + line(said("last")));
+  expect(words((await records.read(file))!.entries.slice(-4))).toEqual(["next", "four true", "", "last"]);
+  expect(changed(await records.read(file)).at(-1)).toEqual(["/shop/c.ts"]);
+});
+
 it("knows what its last turn started in the background and has not ended, and looks further back for its beginning", async () => {
   const starts = (name: string): string[] => [line(call(name)), line({ ...answer(name), background: name })], ended = (name: string): string => line({ type: "ended", background: name }), done = (): string => line(said("done", "text"));
   const goesOn = async (...lines: string[]): Promise<boolean> => (await records.read(record(...lines)))!.background === true;

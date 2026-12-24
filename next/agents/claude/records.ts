@@ -66,7 +66,7 @@ function tell(line: Json): Told[] {
       return blocks.flatMap((block): Told[] => {
         if (block["type"] !== "tool_result") return block["type"] === "text" ? said(block["text"], line["origin"]) : [];
         const ok = block["is_error"] !== true, result = ok ? line["toolUseResult"] : undefined;
-        return [{ type: "answer", call: block["tool_use_id"], ok, text: textOf(block["content"]), background: startedBy(result) }, ...changedBy(result)];
+        return [{ type: "answer", call: block["tool_use_id"], ok, text: textOf(block["content"]), background: startedBy(result), edits: editedBy(result) }, ...changedBy(result)];
       });
     // a message that was sent while Claude worked
     case "attachment": return line["attachment"]?.type === "queued_command" ? said(textOf(line["attachment"].prompt), line["attachment"].origin) : [];
@@ -78,7 +78,8 @@ function tell(line: Json): Told[] {
       if (!text.trim()) return [];
       // what the API refused, and what Claude Code says in the model's place
       if (line["isApiErrorMessage"]) return note(text).map((told) => ({ ...told, failed: true }));
-      return [{ type: block["type"] === "text" || line["thinkingDisplay"] === "updates" ? "text" : "thinking", at, text }];
+      const isLast = block["type"] === "text" && /^(?:end_turn|stop_sequence)$/.test(line["message"].stop_reason);
+      return [{ type: block["type"] === "text" || line["thinkingDisplay"] === "updates" ? "text" : "thinking", at, text }, ...isLast ? [{ type: "over" as const }] : []];
     });
     case "system": return line["subtype"] === "local_command" ? note(printed(line["content"])) : note(line["content"]);
     default: return [];
@@ -88,6 +89,7 @@ function tell(line: Json): Told[] {
 /** What a tool started that goes on: a command, a watch, a subagent or a workflow. */
 const startedBy = (result: Json | undefined): string | undefined =>
   result?.["backgroundTaskId"] ?? (result?.["persistent"] !== undefined || result?.["status"] === "async_launched" ? result["taskId"] ?? result["agentId"] : undefined);
+const editedBy = (result: Json | undefined): unknown[] | undefined => result?.["structuredPatch"] ? [result["filePath"]] : result?.["updated_file"] ? [result["notebook_path"]] : undefined;
 const over = (background: unknown): Told[] => typeof background === "string" ? [{ type: "ended", background }] : [];
 /** What a tool stopped, or when it lets Claude go on by itself: 0 where no more. */
 const changedBy = (result: Json | undefined): Told[] =>
