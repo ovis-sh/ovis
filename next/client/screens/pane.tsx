@@ -20,7 +20,7 @@ import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
-import { HOME, today } from "../way.ts";
+import { HOME, screenAt, today } from "../way.ts";
 import { t } from "../words.ts";
 
 const useBoxes = later(() => import("../box/boxes.tsx"));
@@ -64,7 +64,7 @@ export function PaneScreen(props: ScreenProps) {
   const open = pc?.watch ? kept.filter(({ id, at }) => !/^(?:file\/|changes$)/.test(at) || busy.current.has(id)) : kept;
   /** On a PC a link to a box of this workspace opens it beside, and the address stays. */
   function openBeside(event: MouseEvent): void {
-    const link = (event.target as Element).closest<HTMLAnchorElement>(`a[href^='${HOME}/']`), place = link && placeOf(link.pathname);
+    const link = (event.target as Element).closest<HTMLAnchorElement>(`a[href^='${HOME}/']`), place = link && placeOf(screenAt(link.href));
     if (narrow || !place || place.pc !== pc?.address || !workspace?.panes.includes(place.pane) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const { at } = place, of = paneOf(pc, place.pane);

@@ -1,4 +1,4 @@
-import { HOME } from "./way.ts";
+import { HOME, screenAt } from "./way.ts";
 
 /** The screen this one was opened from, kept with its place in the browser's history: to go there is to go back, so that a phone's own back leads out and not through the list again. */
 export const cameFrom = (): string | undefined => (history.state as { from?: string } | null)?.from;
@@ -8,10 +8,10 @@ let changed = (): void => {};
 
 /** Goes to a screen; with `replace` it is another face of the same place. */
 export function go(href: string, replace = false): void {
-  const { pathname } = new URL(href, location.href);
-  if (leaving || pathname === location.pathname) return;
-  if (pathname === cameFrom()) { leaving = true; return history.back(); }
-  if (replace) history.replaceState(history.state, "", href); else history.pushState({ from: location.pathname }, "", href);
+  const screen = screenAt(href), here = screenAt(location.href);
+  if (leaving || screen === here) return;
+  if (screen === cameFrom()) { leaving = true; return history.back(); }
+  if (replace) history.replaceState(history.state, "", href); else history.pushState({ from: here }, "", href);
   changed();
 }
 

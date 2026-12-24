@@ -21,7 +21,7 @@ import { List } from "./screens/list.tsx";
 import { PaneScreen } from "./screens/pane.tsx";
 import { recall, remember } from "./remember.ts";
 import { followTheme, settings } from "./settings.ts";
-import { HOME } from "./way.ts";
+import { HOME, screenAt, SERVED } from "./way.ts";
 import { language, t } from "./words.ts";
 import { view } from "./workspaces.ts";
 import "./style.css";
@@ -49,7 +49,7 @@ const LAST = "ovis:next-last";
 
 function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
   const pcs = useSyncExternalStore(all.subscribe, all.views);
-  const path = useSyncExternalStore(onNavigate, () => location.pathname.slice(HOME.length));
+  const path = useSyncExternalStore(onNavigate, () => screenAt(location.href).slice(HOME.length));
   const narrow = useNarrow();
   const find = (path: string) => SCREENS.flatMap(([pattern, Screen]) => { const at = match(pattern, path); return at ? [{ Screen, at, path }] : []; })[0];
   const here = find(path);
@@ -135,4 +135,4 @@ setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
 }, navigator.serviceWorker?.controller ? 0 : 3_000);
-if (import.meta.env.PROD) void navigator.serviceWorker?.register("/next/sw.js").catch((error: unknown) => { console.warn(error); });
+if (import.meta.env.PROD && SERVED) void navigator.serviceWorker?.register("/next/sw.js").catch((error: unknown) => { console.warn(error); });

@@ -28,17 +28,23 @@ it("next/ imports itself and npm packages, never the old code", () => {
     "Code in next/ imports nothing from apps/, packages/, scripts/ or server/, and each of its folders only what scripts/next-boundary.test.ts says. Write what it needs in next/, smaller; do not reach over for it:");
 });
 
-/** A line of the client that asks a PC, or names a screen, past next/client/way.ts. */
+/**
+ * A line of the client that asks a PC, opens something of it or names a screen past next/client/way.ts. The worker of a
+ * page that a PC has served is that PC's own part (`SERVED`), and so are the lines that name its script and its scope.
+ */
 const passes = (code: string): string[] => code.split("\n").filter((line, i, all) =>
-  /\bnew (?:WebSocket|EventSource)\(|\b(?:window|globalThis|self)\.fetch\b|[`"']\/next\/(?!sw\.js|["'])/.test(line)
-  || /(?<![.\w#])fetch\(/.test(line) && !all.some((other) => /^import \{[^}]*\bfetch\b[^}]*\} from "[./]+\/way\.ts";$/.test(other)));
+  /\bnew (?:\w+\.)?(?:WebSocket|EventSource|XMLHttpRequest)\b|\b(?:window|globalThis|self)\.fetch\b|\bsendBeacon\b/.test(line)
+  || /[`"']\/next\b/.test(line.replace(/\b(?:register|getRegistration|endsWith)\("\/next\/(?:sw\.js)?"\)/g, ""))
+  || /(?<![.\w#"'|])fetch\b(?!["':])/.test(line) && !all.some((other) => /^import \{(?:[^}]*,)? fetch(?:,[^}]*)? \} from "[./]+\/way\.ts";$/.test(other)));
 
 it("the client of next/ reaches a PC by next/client/way.ts alone, so that the phone apps can hand in their own way", () => {
-  const code = files("next/client/**/*.{ts,tsx}").filter((file) => !/\/way\.ts$|\.test\.ts$|\/node_modules\/|vite\.config\.ts$/.test(file));
+  const code = files("next/client/**/*.{ts,tsx}").filter((file) => file !== "next/client/way.ts" && !/\.test\.ts$|\/node_modules\/|vite\.config\.ts$/.test(file));
   fail(code.flatMap((file) => passes(stripComments(read(file))).map((line) => `${file}: ${line.trim()}`)),
     "Import `fetch`, `openSocket` and the rest from next/client/way.ts, and begin the address of a screen with its HOME:");
-  expect(passes("void fetch(url);\nnew WebSocket(url);\nwindow.fetch(url);\ngo(`/next/pane/1`);\nthis.fetch(url);")).toHaveLength(4);
-  expect(passes('import { fetch, HOME } from "./way.ts";\nvoid fetch(url);\nnavigator.serviceWorker.register("/next/sw.js");')).toEqual([]);
+  const past = ["void fetch(url);", "const ask = fetch;", "new WebSocket(url);", "new window.WebSocket(url);", "window.fetch(url);", 'go("/next/");', "go(`/next${address}/pane/${pane}`);", `a[href^='/next/']`];
+  expect(passes([...past, "this.fetch(url);"].join("\n"))).toEqual(past);
+  expect(passes('import { fetch as ask, HOME } from "./way.ts";\nvoid fetch(url);')).toContain("void fetch(url);");
+  expect(passes('import { fetch, HOME } from "./way.ts";\nvoid fetch(url);\nserviceWorker.register("/next/sw.js");')).toEqual([]);
 });
 
 it("tells an import that stays from one that reaches over", () => {
