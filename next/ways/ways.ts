@@ -4891,6 +4891,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await bell.count(), 0);
   } },
 
+  "where another page looks after the alerts, what is wrong with them is not told of this one": { async walk({ page, open }) {
+    // as in the apps and on app.ovis.sh
+    await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, served: false, troubled: () => Promise.resolve("unmade") });`);
+    await open("/next/");
+    await see(page.getByText("This device gets no alerts: its push subscription could not be made."));
+    await page.getByRole("link", { name: /^landing/ }).tap();
+    await see(page.getByRole("button", { name: "More", exact: true }));
+    equal(await page.getByRole("button", { name: "Alerts on this device" }).count(), 0);
+  } },
+
   "a page that is open shows its alerts by itself where no push brings them, and takes them back": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
     const mini = pcs.get("mini")!, context = page.context();
     await context.addInitScript(() => {
