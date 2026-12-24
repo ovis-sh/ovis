@@ -6,6 +6,7 @@ import { t } from "./words.ts";
 import { type Grid, isHere, TerminalConnection } from "./connection.ts";
 import { type Count, Finder } from "./finder.ts";
 import { keyboardIsUp, keyboardTakes } from "./keyboard.ts";
+import { addKorean } from "./korean.ts";
 import { colorsNow, keepSize, keepWrap, SIZES, smallScreen, terminalSettings as settings } from "./settings.ts";
 import { attachTouch } from "./touch.ts";
 
@@ -89,9 +90,11 @@ async function copyLate(text: string, late: Promise<string>, isLast: () => boole
   } catch { return came || !isLast() ? null : copy(text); }
 }
 
-/** The fonts it is measured with; a slow line must not hold the terminal back for long. */
-export const fontsReady = (): Promise<unknown> =>
-  Promise.race([Promise.all(["400", "700"].map((weight) => document.fonts.load(`${weight} ${settings.size}px "Ovis Mono"`))).catch(() => {}), new Promise((done) => setTimeout(done, 1_500))]);
+/** The fonts it is measured with are here. `document.fonts.check` says so in Safari while they are still on their way. */
+let here = false;
+const fonts = (): Promise<void> => Promise.all([addKorean(), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
+/** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
+export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
 
 /** One terminal on the page: the engine that draws it, its connection, the fingers on it, and how it fits the room there is. */
 export class TerminalBox {
@@ -183,6 +186,12 @@ export class TerminalBox {
     // turned, or in a window made narrow, it has other letters where nobody chose them
     const turned = (): void => { this.#wanted = settings.size; this.view.look({ lineHeight: settings.lineHeight }); this.#fit(); };
     smallScreen.addEventListener("change", turned);
+    if (!here) void fonts().then(() => {
+      if (!here || this.#closed) return;
+      // the same font once more changes nothing
+      for (const font of ["monospace", settings.font]) this.view.look({ font });
+      this.#fit();
+    });
     // another mark may stand in the place of this one before anything is drawn
     const pressed = ({ target }: MouseEvent): void => {
       if (!host.contains(target as Node)) return;

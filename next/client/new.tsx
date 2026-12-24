@@ -11,9 +11,10 @@ import type { ScreenProps } from "./main.tsx";
 import { within } from "./outbox.ts";
 import { Mark, TOOL, useNow } from "./parts.tsx";
 import { isSaid, type PcView } from "./pc.ts";
-import { agentsFace, linkTo, linkToNew, ownOf, paneOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
+import { agentsFace, linkTo, linkToNew, ownOf, paneOf, pcOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { oldName, recall, remember } from "./remember.ts";
-import { saved, startsWith } from "./settings.ts";
+import { saved } from "./settings.ts";
+import { startsWith } from "./starts.ts";
 import { fetch, HOME, isOwn } from "./way.ts";
 import { age, language, t } from "./words.ts";
 import { viewed } from "./workspaces.ts";
@@ -62,7 +63,7 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
           <h1 className="min-w-0 truncate font-semibold tracking-tight text-strong">{!workspace ? t.newWork : tree ? treeWords[tree === "make" ? "makeIn" : "openIn"](workspace.name) : t.newIn(workspace.name)}</h1>
         </div>
       </header>
-      {/* its folders are known once it has told them */ pc && pc.seen !== null && named ? <Form key={pc.address} pc={pc} workspace={workspace} covered={covered} earlier={at["for"] === "earlier"} {...{ tree, setTree }}>{choice}</Form>
+      {/* its folders are known once it has told them */ pc && pc.seen !== null && named ? <Form key={pc.address} pc={pc} own={ownOf(pcs)} workspace={workspace} covered={covered} earlier={at["for"] === "earlier"} {...{ tree, setTree }}>{choice}</Form>
         : choice && pcs[0]!.seen !== null ? <div className="mx-auto w-full max-w-176 px-safe-4 py-5">{choice}</div>
         : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null || pc?.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? t.goneWorkspace : t.onlyWatches}</p>}
     </main>
@@ -73,7 +74,7 @@ const CHOICE = "flex min-h-9 max-w-full items-center gap-2 rounded-md border bor
 
 const Field = ({ label, children }: { label: string; children: ReactNode }) => <section className="flex min-w-0 flex-col gap-2"><h2 className="text-sm text-dim">{label}</h2>{children}</section>;
 
-function Form({ pc, workspace, covered, earlier, tree: wants, setTree, children }: { tree: Making; setTree: (tree: Making) => void; pc: PcView; workspace: Workspace | undefined; covered: boolean; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
+function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, children }: { tree: Making; setTree: (tree: Making) => void; pc: PcView; own: PcView; workspace: Workspace | undefined; covered: boolean; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
   const known = recent(pc);
   const [folder, pickFolder] = useState(workspace ? workFolder(pc, workspace) : known[0] ?? "~"), [browsing, setBrowsing] = useState(false), [every, showEvery] = useState(false), [pressed, setPressed] = useState(false), [meant, setMeant] = useState<string | null>(null);
   // work begun now would begin beside the folder somebody just gives a name
@@ -86,13 +87,17 @@ function Form({ pc, workspace, covered, earlier, tree: wants, setTree, children 
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
   const [state, setState] = useState<{ sending?: true; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>({});
-  const { pane: made = null, failed, maybe } = state, starting = state.sending || (made !== null && pc.connection === "live"), stands = made !== null && paneOf(pc, made) !== undefined;
+  const { pane: made = null, failed } = state, starting = state.sending || (made !== null && pc.connection === "live"), stands = made !== null && paneOf(pc, made) !== undefined;
   const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, (one: string) => { pickFolder(one); setPressed(false); setMeant(null); }), setPicked = choose(agent, (agent: string | null) => { pickAgent(agent); plan({ ...planned, agent: agent ?? undefined }); });
   /** What an agent is started with: as in the settings, but for what was chosen here, and only what this PC knows of it. */
-  const kept = startsWith(agent ?? ""), one = agents?.find(({ id }) => id === agent), permission = may?.agent === agent ? may!.permission : kept.permission;
-  const allowed: Pick<Start, "permission"> = one?.permissions?.includes(permission) ? { permission } : {};
+  const kept = startsWith(agent ?? "", pcOf(own)?.settings, pcOf(pc)?.settings), one = agents?.find(({ id }) => id === agent);
+  const permits = (id: string | null, permission: string): Pick<Start, "permission"> => agents?.find((one) => one.id === id)?.permissions?.includes(permission) ? { permission } : {};
+  const allowed = permits(agent, may?.agent === agent ? may!.permission : kept.permission);
   // a conversation that is gone on with keeps its own, unless somebody chose here what it may do
   const runs = { ...takes && LaunchModel.safeParse(kept.model).success && { model: kept.model }, ...one?.efforts?.includes(kept.effort) && { effort: kept.effort } };
+  // nor is it begun as the settings said before, where somebody chose otherwise in them since
+  const asked = state.maybe && "start" in state.maybe ? state.maybe.start : undefined, now: Partial<Start> = { ...allowed, ...runs };
+  const maybe = !asked || asked.resume !== undefined || (["permission", "model", "effort"] as const).every((name) => asked[name] === now[name]) ? state.maybe : undefined;
   // the terminal is shown as soon as the PC tells of it, but not to somebody who has left: they find it in the list
   useEffect(() => { if (made !== null && covered) { setState({}); setMay(null); setName(""); setPlanned(newTree()); } else if (stands) go(linkTo(pc, made!, state.agent ? agentsFace() : undefined), true); });
   // one that ended at once is never told of
@@ -172,14 +177,14 @@ function Form({ pc, workspace, covered, earlier, tree: wants, setTree, children 
             </select>
             <p className="text-sm text-dim">{WORDS.once}</p>
           </Field>}</>}
-          {live && !tree && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && allowed })} />}
+          {live && !tree && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && permits(agent.id, may.permission) })} />}
           {takes && !tree && <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={80} placeholder={workspace ? undefined : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); setState({}); }} autoComplete="off" /></Field>}
         </fieldset>
       </div>
       <footer className="flex-none border-t border-hair bg-chrome pb-safe">
         <div className="mx-auto flex max-w-176 items-center gap-3 px-safe-4 py-2.5">
           <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : t.starting : failed ? <span className="text-blocked">{failed}</span> : !live ? t.connection[pc.connection] : unmade ? WORDS.nameFirst : tree && !from && treeWords.notNow}</p>
-          {tree !== "open" && <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || unmade || (!folder && asks) || agent === null || (tree === "make" && !(from && planned.branch.trim()))}>{maybe ? t.startAnyway : tree ? treeWords.create : t.start}</button>}
+          {tree !== "open" && <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || /* its settings are not known yet */ own.connection === "connecting" || unmade || (!folder && asks) || agent === null || (tree === "make" && !(from && planned.branch.trim()))}>{maybe ? t.startAnyway : tree ? treeWords.create : t.start}</button>}
         </div>
       </footer>
     </form>

@@ -3,14 +3,14 @@ import { agentOf } from "../agents/index.ts";
 import type { GoesOn } from "../agents/work.ts";
 import type { Chat, Detail, Entry, Finds, Runs, Work } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
-import type { Runtime } from "./runtime.ts";
+import type { Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
 
 /**
  * A pane's terminal, and the record that agrees with it, where one does; `sure` unless it only did a
  * moment ago, or a fork of it has more of what is there: words said just now, or the pane has gone on in that one.
  */
-interface Found { terminal: string; pids?: string; folder: string; agent: Agent | undefined; /** Names the program that runs, where that can be told. */ program: string | undefined; /** Nobody has said anything in it yet, so no record is its own. */ unsaid?: true; chat: { conversation: string; records: Records; record: string; sure: boolean; /** The terminal shows something of it now. */ agrees: boolean } | null }
+interface Found { terminal: string; folder: string; processes: Running["processes"]; agent: Agent | undefined; /** Names the program that runs, where that can be told. */ program: string | undefined; /** Nobody has said anything in it yet, so no record is its own. */ unsaid?: true; chat: { conversation: string; records: Records; record: string; sure: boolean; /** The terminal shows something of it now. */ agrees: boolean } | null }
 
 export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined; /** Nobody looks on. */ once?: boolean }
 
@@ -48,8 +48,8 @@ export class Chats {
     const agent = state && agentOf(state.agent), records = agent?.records;
     const pid = running.processes[0]?.pid, program = programOf(agent, pid);
     // the records of another machine are not on this PC, nor is what its program can be asked
-    if (this.runtime.elsewhere) return { terminal, folder: running.folder, agent: agent ?? undefined, program: undefined, chat: null };
-    if (!state || !records) return { terminal, folder: running.folder, agent: agent ?? undefined, program, chat: null };
+    if (this.runtime.elsewhere) return { terminal, folder: running.folder, processes: running.processes, agent: agent ?? undefined, program: undefined, chat: null };
+    if (!state || !records) return { terminal, folder: running.folder, processes: running.processes, agent: agent ?? undefined, program, chat: null };
     const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
     // herdr says for seconds of an agent at work that it does not know what that does, and so it does of one at rest
     const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked" || (status === "unknown" && last?.pid === pid && last?.busy === true);
@@ -70,7 +70,7 @@ export class Chats {
     const record = own ?? held ?? (stays && last?.busy && just ? known : undefined);
     // one that looked later may be done before this one: what it saw stays, as does what was known at rest before one that is not believed yet
     if ((own || !isTaken || sameStatus) && (this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, wants: isTaken ? paths[shown] : undefined, pid, mark: agrees || own || !last ? mark : last.mark, busy, at });
-    return { terminal, pids: running.processes.map(({ pid }) => pid).join(), folder: running.folder, agent, program, ...!record && since !== null && { unsaid: true as const }, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, agrees: shows, sure: shows || sameStatus || own !== undefined } : null };
+    return { terminal, folder: running.folder, processes: running.processes, agent, program, ...!record && since !== null && { unsaid: true as const }, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, agrees: shows, sure: shows || sameStatus || own !== undefined } : null };
   }
 
   async read(pane: string, { conversation, before, after, once }: From = {}): Promise<Chat> {
@@ -98,26 +98,27 @@ export class Chats {
 
   /** The end of its record, with `work` what goes on there too; no entries where no record agrees with its terminal, which leaves that open. */
   async last(pane: string, work: boolean): Promise<{ entries: readonly Entry[] } & GoesOn> {
-    const { pids, chat } = await this.find(pane);
+    const { processes, chat } = await this.find(pane);
     if (!chat) return { entries: [], background: "unknown" };
     const { records, record } = chat, mark = `${record} ${await records.mark(record)}`, kept = this.#ends.get(pane);
     const { entries } = kept?.mark === mark ? kept : (await records.read(record))!;
     this.#ends.set(pane, { mark, entries });
     const told = work ? await records.work?.(record) : undefined;
-    return { entries, ...told?.goesOn(told.goesOn().background === true ? await this.#startOf(pane, pids) : 0) };
+    return { entries, ...told?.goesOn(told.goesOn().background === true ? await this.#startOf(pane, processes) : 0) };
   }
 
-  /** What its agent has beside its answer, by its record. What ended a day ago nobody asks for. */
-  async work(pane: string): Promise<Work> {
-    const { pids, chat } = await this.find(pane), told = await chat?.records.work?.(chat.record, true), now = Date.now();
+  /** What its agent has beside its answer, by its record; with `pages` also those it put on the web. What ended a day ago nobody asks for. */
+  async work(pane: string, { pages: wanted = false } = {}): Promise<Work> {
+    const { processes, chat } = await this.find(pane), told = await chat?.records.work?.(chat.record, true), now = Date.now();
     if (!told) return { tasks: [], plan: [] };
-    const tasks = told.tasks(told.tasks().some(({ state }) => state === "runs") ? await this.#startOf(pane, pids) : 0);
-    return { plan: told.plan, tasks: tasks.filter(({ state, ended }) => state === "runs" || (ended ?? now) > now - RECENT_MS) };
+    const tasks = told.tasks(told.tasks().some(({ state }) => state === "runs") ? await this.#startOf(pane, processes) : 0);
+    const pages = wanted ? await chat?.records.pages?.(chat.record) ?? [] : [];
+    return { ...pages.length > 0 && { pages }, plan: told.plan, tasks: tasks.filter(({ state, ended }) => state === "runs" || (ended ?? now) > now - RECENT_MS) };
   }
 
   /** When the first of the pane's programs began, asked once for each: what goes on in the background ends with it. 0 where nobody tells. */
-  async #startOf(pane: string, pids = ""): Promise<number> {
-    const known = this.#starts.get(pane), at = known?.pids === pids ? known.at : pids ? await startOf(pids) : 0;
+  async #startOf(pane: string, processes: Running["processes"]): Promise<number> {
+    const pids = processes.map(({ pid }) => pid).join(), known = this.#starts.get(pane), at = known?.pids === pids ? known.at : pids ? await startOf(pids) : 0;
     this.#starts.set(pane, { pids, at });
     return at;
   }
