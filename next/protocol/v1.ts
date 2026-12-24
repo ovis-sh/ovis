@@ -53,6 +53,8 @@ export const Pc = z.object({
   /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
   usage: z.optional(z.nullable(z.boolean())),
   stopped: z.optional(Stopped),
+  /** What somebody chose there for all their devices, by the names today's settings have. What nobody chose is not among it. */
+  settings: z.optional(z.looseObject({})),
   /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
   pins: z.optional(z.array(Pin)),
 });
@@ -302,7 +304,8 @@ export type PinChange = z.infer<typeof PinChange>;
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
  *   delivered  the program took it. `back`, of a stop: the messages that the agent then put back into its line, unread, each
- *              with its files as lines
+ *              with its files as lines. `opened`, of a command: a view of the program's own has come in place of
+ *              that line, which only the terminal shows
  *   gone       the question is not on the screen any more; `now` is the one that is, if any. Nothing was typed
  *   refused    nothing of it was typed, and why: a question waits; somebody's own words stand in the line for messages; that
  *              line is not on the screen, as another view is open in the terminal; no agent runs there; the pane has gone
@@ -311,7 +314,7 @@ export type PinChange = z.infer<typeof PinChange>;
  *   unclear    it was typed and nothing shows that it was taken: look at the terminal
  */
 export const Receipt = z.discriminatedUnion("result", [
-  z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))) }),
+  z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))), opened: z.optional(z.literal(true)) }),
   z.object({ request, result: z.literal("gone"), now: z.nullable(Question) }),
   z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"]), draft: z.optional(z.string()) }),
   z.object({ request, result: z.literal("unclear") }),
@@ -437,8 +440,11 @@ export type Task = z.infer<typeof Task>;
 /** A step of the plan an agent keeps: still open, what it does now, or done. */
 export const Step = z.object({ title: z.string(), state: z.enum(["open", "now", "done"]), began: z.nullable(time), ended: z.nullable(time) });
 export type Step = z.infer<typeof Step>;
-/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan. Both empty where nothing says so. */
-export const Work = z.object({ tasks: z.array(Task), plan: z.array(Step) });
+/** A page that an agent has put on the web. */
+export const Page = z.object({ url: z.string(), title: z.nullable(z.string()), at: z.nullable(time) });
+export type Page = z.infer<typeof Page>;
+/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan, both empty where nothing says so; with `?pages`, for which more is read, also those it has put on the web, the last one first. */
+export const Work = z.object({ tasks: z.array(Task), plan: z.array(Step), pages: z.optional(z.array(Page)) });
 export type Work = z.infer<typeof Work>;
 
 /** GET /v1/panes/:pane/chat/:entry/:n?conversation= is the picture `n` of an entry that has `pictures`: a PNG, a JPEG, a GIF or a WebP. */
@@ -640,6 +646,11 @@ export type ViewerWord = z.infer<typeof ViewerWord>;
  * path that begins nowhere is from the folder of the pane. `Allow` names PUT where the file may be edited from this pane.
  * `Range` asks for a part, as it must of a text too long to show (413), and `&download` for a file to keep.
  *
+ * Where there is none, `error.files` has what may be meant, ten at most: what is written so with its letters taken apart,
+ * as a Mac does, or with `&named=`, the path as an agent wrote it, the files below the pane's folder that end in it;
+ * `error.more` says that there are more of them. With `&meant`, as for a picture in a text, one that is alone is
+ * answered itself.
+ *
  * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
  * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written. With `If-None-Match: *` it
  * makes an empty file, or with `&folder` a folder, and those on the way to it (201), or says that the name is taken (409).
@@ -760,5 +771,5 @@ export const Counting = z.object({ untold: z.boolean(), since: z.nullable(z.numb
 export type Counting = z.infer<typeof Counting>;
 
 /** Every refusal of a request, with an HTTP status that fits. `message` is for a person, in English. */
-export const Failure = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
+export const Failure = z.object({ error: z.object({ code: z.string(), message: z.string(), files: z.optional(z.array(z.string())), more: z.optional(z.boolean()) }) });
 export type Failure = z.infer<typeof Failure>;

@@ -11,7 +11,8 @@ import { useNow } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { spent } from "../words.ts";
 import { t } from "./words.ts";
-import { BoxAddress, Markdown } from "./markdown.tsx";
+import { BoxAddress } from "./linked.tsx";
+import { Markdown } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
 import type { ChatReader } from "./reader.ts";
 import { isPicture, type Kind, kindOf, type Row } from "./rows.ts";
@@ -227,10 +228,10 @@ const DO = "min-h-8.5 px-2 font-medium text-accent touch:min-h-11";
 
 /** Whether it went, and what can still be done with it. */
 function Went({ sent, act }: { sent: Sent; act: Acts }) {
-  const said = sent.state === "refused" ? t.why[sent.why ?? "failed"] : saidOf(sent) ?? t.delivered;
+  const said = sent.state === "refused" ? t.why[sent.why ?? "failed"] : saidOf(sent) ?? (sent.opened ? t.opensThere : t.delivered);
   return <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}{sent.draft?.trim() && <q className="block max-h-24 overflow-y-auto break-words text-text">{sent.draft}</q>}
     {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{sent.draft === undefined ? t.tryAgain : t.clearAndSend}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
-    {sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input") && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
+    {(sent.opened || (sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input"))) && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
     {sent.state === "waiting" && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
     {(sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
   </p>;

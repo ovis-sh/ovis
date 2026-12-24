@@ -10,7 +10,7 @@ export const isDrawing = (text: string): boolean => /[\u2500-\u259f]/.test(text)
  * Text as it is, and where something is drawn in it, text whose columns stand as in a terminal. No font on a phone has Hangul exactly twice as wide as a line, so each wide
  * sign is given a box of two cells; it is copied and selected as before.
  */
-export function Drawing({ text }: { text: string }) {
-  if (!isDrawing(text)) return <>{text}</>;
+export function Drawing({ text, drawn = isDrawing(text) }: { text: string; /** Whether it is part of something drawn. */ drawn?: boolean }) {
+  if (!drawn) return <>{text}</>;
   return <>{text.split(WIDE).map((part, i) => i % 2 ? <span key={i} className="wide">{part}</span> : <Fragment key={i}>{part}</Fragment>)}</>;
 }
