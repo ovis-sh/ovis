@@ -22,6 +22,7 @@ const said: Entry = { type: "text", id: "2", at: 2_000, text: "I looked.\n\n- **
 it("tells since when an agent rests, its last words and what it proposes", async () => {
   expect(await told([asked, said], "idle")).toEqual({ ...pane, status: "idle", since: 2_000, said: "Done: see the test", suggestion: expect.stringMatching(/\w/) });
   expect(await told([asked, said], "idle", 3_000)).toMatchObject({ since: 3_000 });
+  expect(await told([asked, { ...said, text: "Here:\n\n![report \\[1\\].png](</tmp/report (1).png>)" }], "idle")).toMatchObject({ said: "report [1].png" });
 });
 
 it("tells of an agent at work only since when: its words are not the last ones yet", async () => {
