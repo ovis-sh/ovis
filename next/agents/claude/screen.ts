@@ -171,14 +171,14 @@ export function press(screen: Screen, { options, text }: Choice): Press | null {
 }
 
 /** The box a message is typed into: the rows between the screen's last two rules, and none where a dialog has its place. */
-function box(screen: Screen): Cell[] | null {
+function box(screen: Screen): Cell[][] | null {
   const raw = screen.split(/\r?\n/), plain = linesOf(screen);
   const isRule = (line: string): boolean => openingRule(line) !== null || /^─{2,} .*─$/.test(line);
   const end = plain.findLastIndex(isRule);
   const top = plain.findLastIndex((line, at) => at < end && isRule(line));
   if (top < 0 || !/^[❯!]/.test(plain[top + 1]!)) return null;
   const width = openingRule(plain[end]!) ?? Infinity;
-  return raw.slice(top + 1, end).flatMap((line) => {
+  return raw.slice(top + 1, end).map((line) => {
     let column = 0;
     return cells(line).filter(({ char }) => (column += Bun.stringWidth(char)) <= width);
   });
@@ -186,13 +186,13 @@ function box(screen: Screen): Cell[] | null {
 
 /** What an editor beside Claude has selected is told in the box, and is nothing typed. */
 const SIGN = /^❯\s?(?:\[⧉ [^\]]+\])?/;
-export const written = (screen: Screen): string | null => box(screen)?.map(({ char }) => char).join("").replace(SIGN, "").trim() ?? null;
+export const written = (screen: Screen): string | null => box(screen)?.map((row) => row.map(({ char }) => char).join("")).join("\n").replace(SIGN, "").trim() ?? null;
 
 /** Its tip for a new conversation, and how to get at the messages that wait. */
 const HINT = /^(?:Try "[^"]*"$|Press\s+up\s+to\s+edit\b)/;
 /** Claude's own words in the empty box, null when somebody typed there; undefined where that cannot be told. */
 function greyIn(screen: Screen): string | null | undefined {
-  const found = box(screen);
+  const found = box(screen)?.flat();
   if (!found) return undefined;
   const text = found.map(({ char }) => char).join("");
   if (text.startsWith("!")) return null;

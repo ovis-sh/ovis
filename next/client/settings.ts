@@ -1,3 +1,4 @@
+import { ONE_SIDED } from "./one-sided.ts";
 import { recall, remember } from "./remember.ts";
 import { PAGE } from "./way.ts";
 
@@ -112,9 +113,6 @@ export function lastOpen(id: string): string | undefined {
   return Array.isArray(kept) ? kept.find((entry): entry is [string, string] => Array.isArray(entry) && entry[0] === `pc:${id}:${id}` && typeof entry[1] === "string")?.[1] : undefined;
 }
 
-/** The themes that are only dark or only light. Somebody can choose one for the other as well, and then has it as it is. */
-const ONE_SIDED: Readonly<Record<string, "dark" | "light">> = { "catppuccin-latte": "light", "tokyo-night": "dark", "tokyo-night-day": "light" };
-
 /**
  * The theme somebody chose for light or for dark; one this client has no colours for is Codex. A record from before
  * there was one for each has its palette, and Amber where it names none.
@@ -131,19 +129,44 @@ function noto(): string {
   return ['"Noto Sans"', ...regions.split(" ").flatMap((region) => [`"Noto Sans ${region}"`, `"Noto Sans CJK ${region}"`]), "sans-serif"].join(", ");
 }
 
-/** Light or dark, as chosen or as the device is, and the colours, sizes and fonts chosen. */
-export function followTheme(): void {
-  const dark = matchMedia("(prefers-color-scheme: dark)");
-  const paint = (): void => {
-    const mode = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode);
-    // both halves of a pair have one name here
-    Object.assign(document.documentElement.dataset, { theme: ONE_SIDED[name] ?? mode, palette: name.replace(/-(?:latte|day)$/, "") });
-    // a phone's own bars take the colour of the header beside them, and their signs what stands out on it
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim());
+/** The terminal's colours of a theme somebody brought along, once the page is drawn in it (own-theme.ts). */
+export const brought: { terminal?: Readonly<Record<string, string>> } = {};
+
+/** Both halves of a pair have one name in palettes.css. */
+const paletteOf = (theme: string): string => theme.replace(/-(?:latte|day)$/, "");
+
+/** Light or dark, as chosen or as the device is, and the colours, sizes and fonts chosen. Over once the page has its colours. */
+export function followTheme(): Promise<void> {
+  const dark = matchMedia("(prefers-color-scheme: dark)"), { style, dataset } = document.documentElement;
+  let shown: "dark" | "light" | undefined;
+  // a phone's own bars, or that of the installed app's window, take the colour of the header beside them, and their signs what stands out on it
+  const bars = (): void => { document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim()); };
+  const paint = async (): Promise<void> => {
+    const first = !shown, mode = shown = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode), palette = paletteOf(name);
+    const own = (saved("ovis:custom-themes") as Record<string, unknown> | null)?.[mode], theme = ONE_SIDED[name] ?? mode;
+    // the style that every page has knows Codex alone: a page that opens has at least its right side, and an open one turns once it has all of the other
+    const plain = (): void => { Object.assign(dataset, { theme, palette: "codex" }); bars(); };
+    if (first) plain();
+    try {
+      if (palette !== "codex") await import("./palettes.css");
+      // a theme file somebody brought along
+      const brings = typeof own === "string" ? await import("./own-theme.ts") : null;
+      if (shown !== mode) return;
+      Object.assign(dataset, { theme, palette });
+      brings?.draw(mode, String(own));
+      bars();
+    } catch (error) {
+      if (shown !== mode) return;
+      plain();
+      console.warn(error);
+      setTimeout(() => { if (shown === mode) void paint(); }, 10_000);
+    }
   };
-  dark.addEventListener?.("change", paint);
-  paint();
-  const { style, dataset } = document.documentElement, { uiFont, chatFont } = settings;
+  // the colours of the other side are here before the device turns to it
+  if (!settings.theme && (["dark", "light"] as const).some((mode) => paletteOf(chosen(mode)) !== "codex")) import("./palettes.css").catch(() => {});
+  dark.addEventListener?.("change", () => void paint());
+  const drawn = paint();
+  const { uiFont, chatFont } = settings;
   // ours draw the letters that a chosen font has not
   const withOurs = (font: string): string => `${font}, ${getComputedStyle(document.body).fontFamily}`;
   if (settings.uiScale !== 1) style.setProperty("--ui", String(settings.uiScale));
@@ -152,4 +175,5 @@ export function followTheme(): void {
   if (settings.chatWidth) dataset["chat"] = settings.chatWidth;
   if (uiFont) style.setProperty("--font-ui", uiFont === "system-ui" ? "system-ui, sans-serif" : uiFont === '"Noto Sans"' ? noto() : withOurs(uiFont));
   if (chatFont) style.setProperty("--font-chat", withOurs(chatFont));
+  return drawn;
 }

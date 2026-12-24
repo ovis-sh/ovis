@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { join } from "node:path";
+import { unpacker } from "../protocol/unpack.ts";
 import type { TerminalQuery, TerminalWord, ViewerWord } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { HERDR, type Live, LIVE, LIVE_ON_WINDOWS, until } from "./live.fixture.ts";
@@ -13,8 +14,8 @@ type Say = Extract<TerminalWord, { type: "screen" }>;
 
 /** Somebody who looks at a terminal, and says so long after each part to have seen it, or `together` with those that came meanwhile: what it is told, and what was printed since its last whole screen began. */
 function look(terminals: Terminals, pane: string, query: Partial<Record<keyof TerminalQuery, string>> = {}, types = true, seesAfterMs = 0, together = false) {
-  let waits = false;
-  const words: TerminalWord[] = [], decoder = new TextDecoder();
+  let waits = false, silent = false;
+  const words: TerminalWord[] = [], decoder = new TextDecoder(), unpack = query.packed ? unpacker() : (bytes: Uint8Array) => bytes;
   const seen = { words, text: "", bytes: 0, frames: Number(query.seen ?? 0), closed: undefined as number | undefined };
   let refuse = (): void => {};
   const wired = terminals.connect(pane, new URLSearchParams({ viewer: crypto.randomUUID(), columns: "90", rows: "30", ...query }), types, (end) => { refuse = end; return () => {}; })!;
@@ -26,10 +27,10 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
       if (word?.type === "here" && !word.goes_on) seen.frames = 0;
       if (word?.type === "screen") seen.text = "";
       if (typeof message !== "string") {
-        seen.text += decoder.decode(message, { stream: true });
+        seen.text += decoder.decode(unpack(message), { stream: true });
         seen.bytes += message.length;
       }
-      if (word && word.type !== "screen" && word.type !== "shown") return;
+      if (word && word.type !== "screen" && word.type !== "shown" || silent) return;
       const frames = ++seen.frames;
       if (together && waits) return;
       waits = true;
@@ -47,6 +48,8 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
     type: (text: string) => wired.message(new TextEncoder().encode(text)),
     /** herdr goes over blank cells instead of printing them. */
     shows: (text: string) => until(() => Bun.stripANSI(seen.text).replace(/\s/g, ""), (shown) => shown.includes(text.replace(/\s/g, ""))),
+    /** Nothing arrives there any more, which nobody here knows. */
+    dies: () => { silent = true; },
     leave: () => wired.close(1000), lose: () => wired.close(), refuse: () => refuse(),
   };
 }
@@ -284,6 +287,46 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     five.leave();
   }, 30_000);
 
+  it("packs what is printed for who can read that, and goes on so on the next connection, which may begin with one letter", async () => {
+    const pane = await shell(), plain = look(terminals, pane), viewer = "phone-2", one = look(terminals, pane, { viewer, packed: "1" });
+    await Promise.all([plain.size(), one.size()]);
+    plain.type("seq 1 3000; echo 가''나''다\r");
+    await Promise.all([plain.shows("가나다"), one.shows("가나다")]);
+    expect(one.bytes).toBeLessThan(plain.bytes / 2);
+    one.lose();
+    const two = look(terminals, pane, { viewer, packed: "1", seen: String(one.frames), mark: one.mark });
+    await until(() => two.words.length, Boolean);
+    expect(two.words[0]).toMatchObject({ goes_on: true, packed: true });
+    plain.type("x");
+    await two.shows("x");
+    for (const viewer of [plain, two]) viewer.leave();
+  }, 30_000);
+
+  it("sends no more ahead than a connection takes, also of what cannot be packed, and so all that was missed when it comes back", async () => {
+    const pane = await shell(), viewer = "phone-2", one = look(terminals, pane, { viewer, packed: "1" });
+    await one.size();
+    one.type("seq 1 3000; echo 가''나''다\r");
+    await one.shows("가나다");
+    one.dies();
+    const before = one.bytes, query = { viewer, packed: "1", seen: String(one.frames), mark: one.mark } as const;
+    one.type("head -c 3000000 /dev/urandom | base64; echo 라''마''바\r");
+    // it waits to hear that somebody has seen it
+    await until(async () => { const now = one.bytes; await Bun.sleep(300); return now > before && now === one.bytes; }, Boolean);
+    expect(one.bytes - before).toBeLessThan(700_000);
+    one.lose();
+    // as the host does it, in the middle of what is sent at once
+    let parts = 0;
+    const cut = terminals.connect(pane, new URLSearchParams({ columns: "90", rows: "30", ...query }), true)!;
+    cut.bind({ send: (message) => { if (typeof message !== "string" && ++parts === 2) cut.close(); }, close: () => {} });
+    await until(() => parts, (parts) => parts > 1);
+    // whoever is told all at once has not seen it while that is still sent
+    const two = look(terminals, pane, query, true, 1);
+    await two.shows("라마바");
+    expect(two.words[0]).toMatchObject({ goes_on: true });
+    expect(parts).toBe(2);
+    two.leave();
+  }, 30_000);
+
   it("does not know what a viewer had typed before it began, also when the viewer misses the first time it is told", async () => {
     const pane = await shell(), viewer = "phone-2", one = look(terminals, pane, { viewer, fit: "always" });
     await one.size();
@@ -365,26 +408,73 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
 });
 
 const core = LIVE[1];
-for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: says when somebody else has the terminal, and takes it when asked to`, async () => {
+for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: looks on and types while another program has the terminal, and takes it when asked to or once that one has left`, async () => {
   await using live = await start();
-  const pane = await live.open(live.root, ["sh"]);
+  const pane = await live.open(live.root, ["sh"]), own = live.runtime.own?.(pane) ?? pane;
   // two servers, as the old Ovis and the new one are
-  const [here, there] = [new Terminals(live.runtime, new Turns()), new Terminals(live.runtime, new Turns())];
+  const [here, there, third] = [new Terminals(live.runtime, new Turns()), new Terminals(live.runtime, new Turns()), new Terminals(live.runtime, new Turns())];
+  const last = (viewer: ReturnType<typeof look>): Say | undefined => viewer.words.findLast((word): word is Say => word.type === "screen");
   const one = look(there, pane, { fit: "always" });
   await one.size();
+  const two = look(here, pane, { columns: "50", rows: "20", fit: "always" });
+  // also what is typed at once
+  two.type("echo fr''om two\r");
+  await Promise.all([one.shows("from two"), two.shows("from two")]);
+  // on Windows nobody can tell what size the other one gave it
+  const sized = name === LIVE[0].name;
+  expect(last(two)).toMatchObject({ ...sized && { columns: 90, rows: 30 }, yours: false, theirs: true });
+  expect(last(one)).toEqual({ type: "screen", columns: 90, rows: 30, yours: true });
+  // the lines above are turned to by the wheel, and typing goes back to the end
+  const above = async (): Promise<number | undefined> => (await ask(live.socket, "pane.get", { pane_id: own }) as { pane: { scroll?: { offset_from_bottom: number } } }).pane.scroll?.offset_from_bottom;
+  one.type("clear; seq 1 200 | sed 's/^/line /'\r");
+  await two.shows("line 200");
+  two.type("\x1b[<64;4;4M");
+  await until(above, (lines) => lines === 3);
+  two.type("cl''ear; echo a''gain\r");
+  await Promise.all([one.shows("again"), two.shows("again")]);
+  expect(await above()).toBe(0);
+  // the other one gives it another size
+  one.say({ type: "size", columns: 70, rows: 25 });
+  if (sized) await until(() => last(two)?.rows, (rows) => rows === 25);
+  one.type("echo fr''om one\r");
+  await two.shows("from one");
+  one.leave();
+  expect(await until(two.size, (size) => size === "50x20")).toBe("50x20");
+  expect(last(two)).toEqual({ type: "screen", columns: 50, rows: 20, yours: true });
+
   // one who may only look takes it from nobody
-  for (const [query, types] of [[{}, true], [{ take: "1" }, false]] as const) {
-    const two = look(here, pane, query, types);
-    // also where they type at once
-    two.type("not here\r");
-    await until(() => two.closed, Boolean);
-    expect(two.words.at(-1)).toEqual({ type: "end", why: "taken" });
+  const guest = look(there, pane, { take: "1" }, false);
+  await guest.shows("from one");
+  expect(last(guest)).toMatchObject({ theirs: true });
+  guest.leave();
+  const three = look(third, pane, { columns: "60", rows: "22", fit: "always", take: "1" });
+  expect(await until(three.size, (size) => size === "60x22")).toBe("60x22");
+  await until(() => last(two)?.theirs);
+  // and lets go of it when it is asked for that: whoever comes next has it at once
+  expect(await here.giveWay(own)).toBe(false);
+  two.leave();
+  expect(await third.giveWay(own)).toBe(true);
+  const four = look(there, pane, { columns: "40", rows: "15", fit: "always" });
+  expect(await four.size()).toBe("40x15");
+  await until(() => last(three)?.theirs);
+  three.type("exit\r");
+  for (const viewer of [three, four]) {
+    await until(() => viewer.closed, Boolean);
+    expect(viewer.words.at(-1)).toEqual({ type: "end", why: "exited" });
   }
-  const three = look(here, pane, { take: "1" });
-  await three.size();
-  await until(() => one.closed, Boolean);
-  expect(one.words.at(-1)).toEqual({ type: "end", why: "taken" });
-  three.leave();
+}, 60_000);
+
+it.skipIf(!LIVE[0].here)("herdr: gives a program its own keys and pastes while another one has the terminal", async () => {
+  await using live = await LIVE[0].start();
+  const pane = await live.open(live.root, ["sh", "-c", "printf '\\033[?1049h'; stty raw -echo; exec cat -vt"]);
+  const one = look(new Terminals(live.runtime, new Turns()), pane);
+  await one.size();
+  const two = look(new Terminals(live.runtime, new Turns()), pane);
+  await two.size();
+  // it has the whole screen, and turns its pages itself. The wheel it may not have asked for, nor the marks of a paste that is only a word
+  for (const typed of ["\x1b[6~", "\x1b[<64;4;4M", "\x1b[200~word\x1b[201~", "\x1b[200~ta\tb\x1b[201~"]) two.type(typed);
+  await two.shows("^[[6~word^[[200~ta^Ib^[[201~");
+  for (const viewer of [one, two]) viewer.leave();
 }, 30_000);
 
 for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: types into a program that stops in the middle of an update of the screen, and as much as anybody types at once`, async () => {
