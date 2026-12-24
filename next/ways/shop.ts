@@ -77,7 +77,7 @@ export function shop(): Map<string, ScriptedPc> {
     ...workspace("refund", "환불 화면", ["refund"], { repo: { id: "/home/me/shop/.git", linked: true }, branch: "feat/refund-page", pull: { number: 482, url: "https://github.com/me/shop/pull/482", state: "failing" } }),
     pane("pay", claude, "blocked", "결제 중복 막기", { since: now - 20_000 }),
     pane("export", codex, "done", "내보내기 버튼", { since: now - 8 * MINUTE, said: "끝났어요. 테스트 6개가 통과했습니다." }),
-    pane("retry", claude, "working", "재시도 테스트", { since: now - 4 * MINUTE }),
+    pane("retry", claude, "working", "재시도 테스트", { topic: "Backoff in the payment client", since: now - 4 * MINUTE }),
     pane("count", codex, "idle", "재고 세기", { since: now - 3 * 60 * MINUTE }),
     pane("log", null, "unknown", "로그"),
     pane("refund", pi, "working", "환불 단추 만들기", { since: now - 2 * MINUTE }),
