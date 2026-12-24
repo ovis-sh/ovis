@@ -6,15 +6,15 @@ import { press, question, written } from "./screen.ts";
 /** Asks what it offers: no message, no session, and neither hooks nor servers of the person's are started. */
 const ASK = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--settings", '{"disableAllHooks":true}'];
 
-/** `claude-opus-5-6` is Opus 5.6. Another provider's names stay as they are. */
+/** `claude-opus-5-6` is Opus 5.6, and `[1m]` behind it one with the greater context. Another provider's names stay as they are. */
 export const modelOf = (id: string): NonNullable<Runs["model"]> => {
-  const [, family, major, minor] = /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id) ?? [];
-  return { id, name: family ? `${family[0]!.toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}` : id };
+  const [, family, major, minor, large] = /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/.exec(id) ?? [];
+  return { id, name: family ? `${family[0]!.toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}${large ? " (1M context)" : ""}` : id };
 };
 /** The other way, for where Claude Code writes only the name. */
 const named = (name: string): NonNullable<Runs["model"]> | undefined => {
   const [, family, version] = /^([A-Z][a-z]+) (\d{1,2}(?:\.\d{1,2})?)(?: \(.*\))*$/.exec(name) ?? [];
-  return family ? modelOf(`claude-${family.toLowerCase()}-${version!.replace(".", "-")}`) : /^[\w.:/[\]-]+$/.test(name) ? modelOf(name) : undefined;
+  return family ? modelOf(`claude-${family.toLowerCase()}-${version!.replace(".", "-")}${name.includes("(1M context)") ? "[1m]" : ""}`) : /^[\w.:/[\]-]+$/.test(name) ? modelOf(name) : undefined;
 };
 
 /** What the answer to `/model` or `/effort` sets. Any other answer, as that it stays with what it has, sets nothing. */
