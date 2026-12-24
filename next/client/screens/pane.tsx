@@ -83,7 +83,7 @@ export function PaneScreen(props: ScreenProps) {
   /** For what opens another face: which one, and whose. */
   const views = (face: string) => pane && use(...viewed(kind(face), "header", pane.agent));
   // a device that may only watch is given no files
-  const boxes = pc && pane && !pc.watch ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || "."), uses: !address && use("files_by_button") }] : [];
+  const boxes = pc && pane && !pc.watch ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || "."), uses: !address && use(narrow ? "files_by_menu" : "files_by_button") }] : [];
   const more = pc && pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],

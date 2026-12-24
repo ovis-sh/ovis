@@ -43,6 +43,8 @@ let at = width();
 let heard = false;
 /** The PC takes nothing from this device, or has nobody who counts. */
 let over = false;
+/** Somebody has to see the notice still, as far as the PC knows. */
+let untold = false;
 /** What the PC knows to have been shown today, on this width. */
 let known = new Set<string>(), knownFor = "";
 
@@ -81,7 +83,8 @@ async function tell(more: Pick<Told, "seen" | "off"> = {}): Promise<boolean> {
   if (before === since) { for (const name of now) knows.add(name); } else { uses.length = 0; shown.clear(); known.clear(); }
   if (came.over && since !== null && more.seen === undefined) used("to_next");
   came.over = false;
-  if (counting.untold) show();
+  untold = counting.untold;
+  if (untold) show();
   // it took nothing that came with the old one
   return before !== null && since !== null && before !== since ? tell() : true;
 }
@@ -95,7 +98,7 @@ function show(): void {
   createRoot(box).render(<Notice />);
 }
 
-/** What is counted, said before anything is. It counts as seen only once all of it stood where somebody looks, with nothing over it. */
+/** What is counted, said before anything is. It counts as seen only once all of it stood where somebody looks, with nothing over it. While somebody is asked something it is not there: it must hide no word of that. */
 function Notice() {
   const line = useRef<HTMLElement>(null), [closed, setClosed] = useState(false), [failed, setFailed] = useState(false), [asks, setAsks] = useState(false);
   useEffect(() => {
@@ -106,7 +109,7 @@ function Notice() {
       const free = width > 0 && [[left + inset, top + inset], [right - inset, top + inset], [left + inset, bottom - inset], [right - inset, bottom - inset], [(left + right) / 2, (top + bottom) / 2]].every(([x, y]) => line.current!.contains(document.elementFromPoint(x!, y!)));
       if (sent || !free || document.hidden) return;
       sent = true;
-      void tell({ seen: NOTICE }).then((heard) => { if (heard) clearInterval(timer); else sent = false; });
+      void tell({ seen: NOTICE }).then((heard) => { if (heard && !untold) clearInterval(timer); else sent = false; });
     }, 1_000);
     return () => clearInterval(timer);
   }, [closed]);
@@ -119,7 +122,7 @@ function Notice() {
     setClosed(heard);
   };
   return (
-    <section ref={line} role="status" aria-label={WORDS.label} className="fixed inset-x-3 top-[calc(4rem+env(safe-area-inset-top,0px))] mx-auto max-w-99 rounded-xl border border-hair-strong bg-pop py-2 pr-2 pl-4 text-sm text-text shadow-menu">
+    <section ref={line} role="status" aria-label={WORDS.label} className="fixed inset-x-3 [body:has(.note,.card)_&]:hidden top-[calc(4rem+env(safe-area-inset-top,0px))] mx-auto max-w-99 rounded-xl border border-hair-strong bg-pop py-2 pr-2 pl-4 text-sm text-text shadow-menu">
       <div className="flex items-start gap-2"><p className="flex-1 py-1.5" role={failed ? "alert" : undefined}>{failed ? WORDS.failed : WORDS.told}</p>
         <button type="button" className={`${TOOL} text-dim`} aria-label={WORDS.dismiss} title={WORDS.dismiss} onClick={() => setClosed(true)}><X size={16} /></button></div>
       <div className="flex items-center gap-4"><a className="flex min-h-8.5 items-center text-accent touch:min-h-11" href={WHAT} target="_blank" rel="noreferrer">{WORDS.what}</a>
@@ -133,8 +136,9 @@ document.addEventListener("visibilitychange", () => void tell());
 window.addEventListener("resize", () => { if (at !== width()) { void tell(); at = width(); } });
 let looks = 0;
 setInterval(() => {
-  if (document.hidden) return;
-  look();
+  if (document.hidden || over) return;
+  // while nothing is counted nothing is kept
+  if (since === null) { uses.length = 0; shown.clear(); } else look();
   if (++looks % LOOKS === 0 && (!heard || uses.length > 0 || newly().length > 0 || !knownFor.startsWith(new Date().toISOString().slice(0, 10)))) void tell();
 }, LOOK_MS);
 void tell();
