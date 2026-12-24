@@ -2274,15 +2274,19 @@ export const WAYS: Ways = {
       equal(await may.inputValue(), permission);
     }
     equal(await page.getByText(/^Starts with/).count(), 0);
-    chosen(pc, { claudeLaunchMode: "default", claudeLaunchModel: "", codexLaunchMode: "readOnly" });
+    chosen(pc, { claudeLaunchMode: "default", claudeLaunchModel: "", codexLaunchMode: "readOnly", agentPermissions: { pi: "on" }, agentModels: {} });
     await until(async () => await may.inputValue() === "readOnly");
     await claude.tap();
 
     // on another PC the settings of this one hold, and what nobody chose in them is as that one was told
-    chosen(mini, { claudeLaunchMode: "bypassPermissions", claudeLaunchModel: "opus", claudeLaunchEffort: "high", codexLaunchMode: "fullAccess", codexLaunchModel: "gpt" });
+    chosen(mini, { claudeLaunchMode: "bypassPermissions", claudeLaunchModel: "opus", claudeLaunchEffort: "high", codexLaunchMode: "fullAccess", codexLaunchModel: "gpt", agentPermissions: { agy: "on" }, agentModels: { agy: { model: "flash", effort: "" } } });
     await page.getByRole("button", { name: "맥미니" }).tap();
     await see(may);
     equal(await may.inputValue(), "");
+    // also what was put back to what the agent does by itself, which stands nowhere
+    await agy.tap();
+    equal(await may.inputValue(), "");
+    equal(await page.getByText(/^Starts with/).count(), 0);
     await codex.tap();
     await see(page.getByText("Starts with gpt, as in your settings."));
     equal(await may.inputValue(), "readOnly");

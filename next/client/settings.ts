@@ -77,9 +77,10 @@ export const settings = {
 
 /** What `all` says of how an agent is started; nothing of what stands nowhere in it. */
 function startIn(all: Record<string, unknown>, agent: string): Partial<Record<"permission" | "model" | "effort", string>> {
-  const of = (key: string): unknown => { const kept = fields(all[key]); return Object.hasOwn(kept, agent) ? kept[agent] : undefined; };
+  // the choices of all others stand in one map: whoever is not in it was left at, or put back to, what the agent does by itself
+  const of = (key: string): unknown => all[key] === undefined ? undefined : fields(all[key])[agent] ?? "";
   // the two that today's client knew first have keys of their own, and a word for no choice
-  const first = agent === "claude" || agent === "codex", { model, effort } = first ? { model: all[`${agent}LaunchModel`], effort: all[`${agent}LaunchEffort`] } : fields(of("agentModels"));
+  const first = agent === "claude" || agent === "codex", { model, effort } = first ? { model: all[`${agent}LaunchModel`], effort: all[`${agent}LaunchEffort`] } : all["agentModels"] === undefined ? {} : { model: "", effort: "", ...fields(of("agentModels")) };
   const mode = all[`${agent}LaunchMode`], permission = !first ? of("agentPermissions") : mode === "default" ? "" : mode;
   return Object.fromEntries(Object.entries({ permission, model, effort }).filter(([, word]) => typeof word === "string"));
 }
