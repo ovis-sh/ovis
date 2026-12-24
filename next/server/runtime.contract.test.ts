@@ -20,7 +20,7 @@ const expected = (root: string, status: string) => [
 ];
 
 /** Shows two made-up workspaces, `Shop` with an agent that waits, and answers what makes it go on working, and then end. */
-async function furnish(live: Live): Promise<(state: "working" | "idle") => Promise<unknown>> {
+async function furnish(live: Live): Promise<(state: "working" | "idle" | "unknown") => Promise<unknown>> {
   const { root, socket, runtime } = live;
   for (const folder of ["shop", "api"]) mkdirSync(join(root, folder));
   if (runtime.kind === "herdr") {
@@ -122,6 +122,28 @@ describe("the list of a real runtime", () => {
     expect((await shop(list)).status).toBe("idle");
     // hc tells its other programs, herdr has no word for it
     expect((await shop(other)).status).toBe(name === "herdr" ? "done" : "idle");
+  }, 60_000);
+
+  it.skipIf(!herdr!.here)("herdr: the agent that its own window left in front finishes like any other", async () => {
+    await using live = await herdr!.start();
+    const goOn = await furnish(live), list = new List(live.runtime, "test");
+    const shop = async (): Promise<Pane> => { await list.refresh(); return (list.all() as { entities: Entity[] }).entities.find((entity) => entity.kind === "pane" && entity.agent !== null) as Pane; };
+    const { id } = await shop();
+    await ask(live.socket, "pane.focus", { pane_id: id });
+    await goOn("working");
+    await until(shop, ({ status }) => status === "working");
+    await goOn("idle");
+    expect((await live.runtime.state(id))?.status).toBe("idle");
+    const { since = null } = await until(shop, ({ status }) => status === "done");
+    await list.seen(id, since);
+    expect((await shop()).status).toBe("idle");
+    // it does not finish once more by what herdr says of it at rest
+    await goOn("unknown");
+    await until(async () => (await live.runtime.state(id))?.status, (status) => status === "unknown");
+    expect((await shop()).status).toBe("idle");
+    await goOn("idle");
+    await until(async () => (await live.runtime.state(id))?.status, (status) => status === "idle");
+    expect((await shop()).status).toBe("idle");
   }, 60_000);
 
   for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: leaves nothing of a trial behind, not even a program that goes on without its terminal`, async () => {

@@ -4,7 +4,7 @@ import { commands } from "./commands.ts";
 import { limits } from "./limits.ts";
 import { models, runs } from "./models.ts";
 import { records } from "./records.ts";
-import { input, press, question } from "./screen.ts";
+import { input, press, question, unsaid } from "./screen.ts";
 import { tells } from "./tells.ts";
 
 export const codex: Agent = {
@@ -17,7 +17,7 @@ export const codex: Agent = {
   },
   efforts: Object.fromEntries(["low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => [effort, ["-c", `model_reasoning_effort=${effort}`]])),
   signIn: ["codex", "login"],
-  question, press, input,
+  question, press, input, unsaid,
   runs, models, commands, limits, aside, records, tells, staysAtWork: true,
   queueKey: "tab",
   // "<name> | <folder>", or the folder alone; and in turns "[ ! ] Action Required" and "[ . ] Action Required"

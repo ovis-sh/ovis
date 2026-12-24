@@ -70,20 +70,25 @@ function arrived({ what, state, unsure }: Sent, entries: readonly Entry[], taken
   return entries.slice(from).find((entry) => entry.type === "user" && !taken.has(entry) && (isMine(words(entry.text)) || (!mine && pictures > 0 && entry.pictures === pictures)));
 }
 
+/** What stands in a chat for an agent of which no record is found: it is no conversation yet. */
+const SCREEN = "terminal";
+
 /**
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
- * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered and never shows up there, as `/model`, goes once the agent is `resting`.
+ * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered and never shows up there, as `/model`, goes once the agent is `resting`,
+ * and `/clear` as soon as nothing is left of the conversation it was said in, with all that was said there before it.
  * A key that went into a dialog only where that went wrong: the dialog showed itself what came of it.
  */
 export function shown(sent: readonly Sent[], entries: readonly Entry[], resting: boolean, conversation: string | null = null, now = Date.now()): Sent[] {
   const since = entries.find(({ at }) => at !== null)?.at ?? Infinity, taken = new Set<Entry>();
-  return sent.filter((item) => {
+  const cleared = entries.length > 0 ? -1 : sent.findLastIndex(({ state, what }) => state === "delivered" && what.kind === "message" && what.after !== null && what.after !== SCREEN);
+  return sent.filter((item, i) => {
     if (item.what.kind === "answer") return item.what.question.screen ? isTrouble(item) : item.state !== "delivered" || askedAt(item) >= since;
     // what arrived in another conversation stands there, and is not the same words said again in this one
     if (item.state === "delivered" && conversation !== null && item.what.conversation !== null && item.what.conversation !== conversation) return false;
     const entry = arrived(item, entries, taken);
     if (entry) taken.add(entry);
-    return !entry && !(item.state === "delivered" && resting && now - item.settled! > GONE_MS);
+    return !entry && !(item.state === "delivered" && resting && (now - item.settled! > GONE_MS || i <= cleared));
   });
 }
 const GONE_MS = 20_000;

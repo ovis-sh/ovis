@@ -30,3 +30,14 @@ it("shows what was sent until the record has it, and not where another conversat
   expect(left([...all, sent("again", "b", "b1")], [...here, entry("b2", 2, { type: "user", text: "Go on" })])).toEqual(["again"]);
   expect(left([sent("no", "a", "a9", "refused")], here)).toEqual(["no"]);
 });
+
+it("shows no word of a conversation that /clear has emptied, and one that nobody has answered yet stays", () => {
+  const said = (request: string, text: string, after: string | null): Sent => ({ request, address: "", pane: "p", made: 1, settled: 1, state: "delivered", what: { kind: "message", text, files: [], conversation: after, after } }) as Sent;
+  const first = said("1", "count the bolts", null), clear = said("2", "/clear", "answer"), next = said("3", "count the nuts", null);
+  const left = (...sent: Sent[]): string[] => shown(sent, [], true, null, 2).map(({ request }) => request);
+  expect(left(first)).toEqual(["1"]);
+  expect(left(first, clear)).toEqual([]);
+  expect(left(first, clear, next)).toEqual(["3"]);
+  // said while the agent was still starting, and its screen stood there
+  expect(left(said("4", "count the bolts", "terminal"))).toEqual(["4"]);
+});
