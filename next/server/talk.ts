@@ -171,8 +171,8 @@ export class Talk {
     const { request, conversation, text, files } = given;
     // each file as its path on a line of its own: that every agent reads
     const said = [text.trimEnd(), ...files].filter(Boolean).join("\n");
-    // "@src/a" last leaves the agent's list of files open, and Enter would take one of those; behind "\" it is a new line
-    const words = /(?:^|\s)@\S+$|\\$/.test(said) ? `${said} ` : said;
+    // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
+    const words = /(?:^|\s)[@$]\S*$|\\$/.test(said) ? `${said} ` : said;
     let typed = false;
     try {
       let before = await this.#look(pane);
@@ -202,6 +202,8 @@ export class Talk {
         const holds = line(now);
         // many lines may fill the terminal, and leave nothing by which the line is known: then the screen ends with them
         if (holds === "draft") {
+          // the line has them and nothing else. The screen may hold them no more often than before: "? for shortcuts" goes as "?" comes
+          if (bare(draftIn(now) ?? "") === bare(words)) return true;
           // what somebody typed since the last look would go with them: then they stand in a row, but do not begin one
           const [hold, begin] = rows(now.screen, words);
           return !tail(words) || (more(shown(now.screen, words), old) && (hold <= held0 || begin > began0));

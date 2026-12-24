@@ -154,6 +154,14 @@ it("presses no Enter where somebody typed into the line just before the words we
   }
 }, 20_000);
 
+it("sends what ends in the name of a skill or a file with the agent's list of those closed, and words that its screen showed before", async () => {
+  const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));
+  for (const [words, goes] of [["Look with $review", "Look with $review "], ["$", "$ "], ["see @", "see @ "], ["It is $5 now", "It is $5 now"], ["?", "?"], ["do anything", "do anything"]] as const) {
+    const { message, typed } = pane("codex", (after) => after === 1 ? draft!.replace("leftover 글", goes) : idle!, (after) => ({ mark: after > 1 ? "3" : "1" }));
+    expect([await message(words), ...typed]).toEqual(["delivered", { text: goes }, { key: "enter" }]);
+  }
+}, 20_000);
+
 it("presses no Enter where a dialog came up in place of the line, also one that looks like a line with words in it", async () => {
   const idle = await recorded("codex/recordings/0.179.0-input-idle.ansi");
   const dialog = "\x1b[1m  Hooks need review\x1b[0m\n  1 hook is new or changed.\n\n› 1. Review hooks\n  2. Trust all and continue\n\n  enter confirm · esc skip";
