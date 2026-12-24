@@ -1,7 +1,8 @@
 import { meant } from "../protocol/old-link.ts";
 import type { Drafts } from "./drafts.ts";
+import { inWords } from "./earlier.ts";
 import { go } from "./go.ts";
-import { isOpen, type Outbox } from "./outbox.ts";
+import { isOpen, type Outbox, PASTED } from "./outbox.ts";
 import { linkTo, ownOf, pcOf, type Pcs, workspacesOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { HOME, screenAt, today, visit } from "./way.ts";
@@ -37,10 +38,10 @@ function toEarlier(): void {
 export async function leave(outbox: Outbox, drafts: Drafts): Promise<void> {
   // what the screens have still to write down as they go
   await new Promise((resolve) => { setTimeout(resolve, 100); });
-  for (const { request, address, pane, what } of outbox.items().filter(isOpen)) if (await outbox.take(request)) {
-    // that box cannot have files: they wait in the one of these screens, and their names say so there
-    const files = what.kind === "message" ? what.files.map(({ file }) => file) : [], text = [what.text, ...files.map(({ name }) => `[${name}]`)].filter(Boolean).join("\n");
-    if (text) drafts.add(`${address}|${pane}`, { text, files });
+  for (const { request, address, pane, what } of outbox.items().filter(isOpen)) {
+    // that box cannot have files: they wait in the one of these screens, and their names say so there. A long paste is text again
+    const files = what.kind === "message" ? what.files.map(({ file }) => file) : [], text = await inWords({ text: what.text ?? "", files });
+    if (await outbox.take(request) && text) drafts.add(`${address}|${pane}`, { text, files: files.filter(({ name }) => !PASTED.test(name)) });
   }
   await drafts.saved();
   toEarlier();

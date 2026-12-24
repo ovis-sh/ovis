@@ -1494,12 +1494,12 @@ export const WAYS: Ways = {
     await open("/next/pane/export");
     await see(box(page));
     await until(() => page.evaluate<boolean>("localStorage['ovis:pane-lifetime:local'] === 'first'"));
-    const other = await page.context().newPage(), words = "sent while it was away\n[shot.png]";
+    const other = await page.context().newPage(), words = "sent while it was away\n\n[shot.png]\n\na long paste";
     await other.goto(page.url());
     await see(box(other));
     pc.off = true;
     pc.cut();
-    await page.locator("input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") });
+    await page.locator("input[type=file]").setInputFiles([{ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") }, { name: "pasted-text.txt", mimeType: "text/plain", buffer: Buffer.from("a long paste") }]);
     await write(page, "sent while it was away");
     await see(page.getByText("sent while it was away"));
     pc.old = true;
