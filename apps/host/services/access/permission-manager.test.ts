@@ -97,5 +97,7 @@ it("adds a PC by its address only for this PC itself or a device paired with it 
 it("lets a device that may only watch have alerts of the new Ovis, and type nothing there", () => {
   expect(refusal(watch, "/v1/alerts", "PUT")).toBeUndefined();
   expect(refusal(watch, "/v1/here", "POST")).toBeUndefined();
+  // counted as one that opened Ovis, as in today's
+  expect(refusal(watch, "/v1/counts", "POST")).toBeUndefined();
   expect(refusal(watch, "/v1/panes/p/answer", "POST")).toBe("read_only");
 });
