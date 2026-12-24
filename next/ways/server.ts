@@ -99,6 +99,9 @@ export class ScriptedPc {
   readonly lines = new Map<string, string>();
   back: { request: string; text: string }[] = [];
   #put = { stop: "", line: "" };
+  /** The commands that open a view of their own, and the panes where one is open. */
+  opens = new Set<string>();
+  readonly viewing = new Set<string>();
   /** Every change asked of its tabs, and what happens then: the pane it made. */
   readonly layouts: Change[] = [];
   /** What it was told of the PCs it keeps: which, and what was to be done with it. */
@@ -390,11 +393,13 @@ export class ScriptedPc {
       if (open) return { request, result: "refused", why: "question" };
       const message = Message.parse(body);
       if (message.conversation && message.conversation !== this.#conversationOf(pane)) return { request, result: "refused", why: "conversation" };
+      if (this.viewing.has(pane)) return { request, result: "refused", why: "no_input" };
       const held = this.lines.get(pane);
       if (held !== undefined && held !== message.over && (message.stop !== this.#put.stop || held !== this.#put.line)) return { request, result: "refused", why: "draft", draft: held };
       if (this.lines.delete(pane)) this.typed.push(`${pane} clears ${held}`);
       this.typed.push(`${pane} gets ${[message.text, ...message.files].join(" ")}`);
       this.onMessage(pane, message);
+      if (this.opens.has(message.text)) return this.viewing.add(pane), { request, result: "delivered", opened: true };
     } else if (what === "model") {
       const to = body as ModelChange, runs = this.runs.get(pane);
       if (open) return { request, result: "refused", why: "question" };

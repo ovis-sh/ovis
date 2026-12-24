@@ -27,6 +27,8 @@ export interface Sent {
   draft?: string | undefined;
   /** Of a message: its conversation and the entry it was there, once the record had it. Somebody may take it back there later. */
   entry?: string;
+  /** A command: it opened a view of its own in the terminal. */
+  opened?: true | undefined;
   settled?: number;
 }
 
@@ -47,6 +49,12 @@ export const isTrouble = ({ state }: Sent): boolean => state === "expired" || st
 
 /** A key for a dialog is of this moment, and words for one may be a secret: they are not written down. */
 const isKept = ({ what }: Sent): boolean => what.kind !== "answer" || !what.question.screen;
+
+/** Of what was sent to a pane, the command whose view may stand in its terminal: the last thing that went in, and not long ago. */
+export function openedIn(sent: readonly Sent[], now = Date.now()): Sent | undefined {
+  const last = sent.findLast(({ state }) => state === "delivered");
+  return last?.opened && now - last.settled! < 10 * 60_000 ? last : undefined;
+}
 
 /** Everything that was sent from this device and not forgotten yet. It outlives the page, so a tap is never lost. */
 export class Outbox {
@@ -153,7 +161,7 @@ export class Outbox {
       const receipt = await ask(sent, open, () => { unsure = false; }).catch(() => null);
       // it was not done now, but an earlier try may have been
       if (receipt?.result === "refused" && receipt.why === "failed" && this.#items.find((item) => item.request === request)?.unsure) return this.#settle(request, { state: "unclear" });
-      if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : {} });
+      if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : receipt.result === "delivered" ? { opened: receipt.opened } : {} });
       if (!open()) return;
       this.#change(request, { state: "waiting", ...unsure ? { unsure } : {} });
       await new Promise<void>((resolve) => {
