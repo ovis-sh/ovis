@@ -19,9 +19,18 @@ const cells = z.coerce.number().check(z.int(), z.gte(1), z.lte(1_000));
 export const Status = z.enum(["working", "blocked", "done", "idle", "unknown"]);
 export type Status = z.infer<typeof Status>;
 
+/**
+ * Another PC, which this one passes requests on to: it answers all of /v1 under /pc/:id. `server` is what a PC is by
+ * itself, whatever it is called and whoever names it. `way`: how it is reached, `address` where somebody typed its
+ * address. `update`: a newer Ovis can be put on it from here, by today's /api/machines/:id/update; that was `offered`, `runs`, or `failed` the last time.
+ */
+export const OtherPc = z.object({ id, name: z.string(), server: z.optional(z.string()), way: z.optional(z.string()), update: z.optional(z.enum(["offered", "runs", "failed"])) });
+export type OtherPc = z.infer<typeof OtherPc>;
+
 export const Pc = z.object({
   kind: z.literal("pc"),
   name: z.string(),
+  server: z.optional(z.string()),
   runtime: z.enum(["herdr", "herdr-core"]),
   /** The runtime's version, null until it answered once. */
   version: z.nullable(z.string()),
@@ -29,8 +38,7 @@ export const Pc = z.object({
   problem: z.nullable(z.string()),
   /** The workspaces in the order to show them. */
   workspaces: z.array(id),
-  /** The other PCs this one passes requests on to: each answers all of /v1 under /pc/:id. */
-  others: z.optional(z.array(z.object({ id, name: z.string() }))),
+  others: z.optional(z.array(OtherPc)),
   /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
   usage: z.optional(z.nullable(z.boolean())),
 });
@@ -356,8 +364,8 @@ export type Changed = z.infer<typeof Changed>;
 
 /**
  * What opens the WebSocket /v1/panes/:pane/terminal, in its address. Binary frames on it are the terminal's own bytes:
- * what it prints one way, what somebody types the other, a paste in brackets whole in one of them. Text frames are the
- * words below.
+ * what it prints one way, what somebody types the other, a key, a report of the mouse and a paste in brackets each whole
+ * in one of them. Text frames are the words below.
  *
  *   viewer         an id this viewer makes up and keeps while it shows the terminal, over every connection it needs for that
  *   seen           how many frames of the screen it has shown so far: the binary ones, `screen` and `shown`. It comes back
