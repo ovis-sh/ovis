@@ -698,6 +698,113 @@ export const WAYS: Ways = {
     ok(!page.url().includes("terminal"));
   } },
 
+  "a message that the agent took and never wrote down says so, and gives its words back": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.clock.install();
+    await open();
+    await write(page, "Look into the refunds");
+    await until(() => pc.typed.length === 1);
+    await write(page, "/compact");
+    await until(() => pc.typed.length === 2);
+    pc.change("pay", { status: "working" });
+    await page.clock.fastForward("00:30");
+    const row = page.locator(".mine", { hasText: "Look into the refunds" });
+    // while it works, it may still come to it, also where its record is not found for a moment
+    await see(row.getByText("Delivered"));
+    pc.unread.add("pay");
+    pc.change("pay", { chat: "unread" });
+    await see(page.getByText("Only the terminal"));
+    await Bun.sleep(300);
+    pc.unread.delete("pay");
+    pc.change("pay", { chat: "read" });
+    await see(row.getByText("Delivered"));
+    // it makes its conversation shorter at rest, and keeps what is said meanwhile
+    pc.waits.add("pay");
+    pc.change("pay", { status: "done" });
+    await Bun.sleep(300);
+    const reads = async (fails = false): Promise<void> => {
+      pc.off = fails;
+      const asked = page.waitForRequest(/\/panes\/pay\/chat/);
+      await page.clock.fastForward("00:21");
+      await (await asked).response();
+      await Bun.sleep(300);
+      pc.off = false;
+    };
+    await reads();
+    await see(row.getByText("Delivered"));
+    pc.waits.delete("pay");
+    await reads(true);
+    await see(row.getByText("Delivered"));
+    // the connection comes back too, and the agent has to rest from then on
+    const missing = row.getByText("Not in the conversation. If the agent showed an error, it is in the terminal.");
+    await until(async () => { await page.clock.fastForward("00:21"); await Bun.sleep(300); return missing.isVisible(); });
+    await see(row.getByRole("link", { name: "See the terminal" }));
+    await gone(page.locator(".mine", { hasText: "/compact" }));
+    await page.reload();
+    await row.getByRole("button", { name: "Edit" }).tap();
+    equal(await box(page).inputValue(), "Look into the refunds");
+    await gone(row);
+  } },
+
+  "a message that was in the conversation once is not called missing again, also after somebody took it back": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "done" });
+    // the call that has no answer yet stands last
+    pc.chats.get("pay")!.pop();
+    await page.clock.install();
+    await open();
+    await write(page, "Look into the refunds");
+    await until(() => pc.typed.length === 1);
+    await page.clock.fastForward("00:20");
+    await Bun.sleep(300);
+    await page.clock.fastForward("00:03");
+    const missing = page.getByText("Not in the conversation."), undelivered = page.getByText("Not delivered");
+    await see(missing);
+    await page.locator("a.back").tap();
+    await see(undelivered);
+    // somebody gives it to the agent in the terminal
+    const before = [...pc.chats.get("pay")!];
+    pc.say("pay", { type: "user", id: "again", at: Date.now(), text: "Look into the refunds", files: [] }, { type: "text", id: "done", at: Date.now(), text: "Three of them were paid twice." });
+    await page.goBack();
+    await gone(missing);
+    await see(page.getByText("Look into the refunds"));
+    pc.chats.set("pay", before);
+    pc.say("pay", { type: "text", id: "undone", at: Date.now(), text: "I took that back." });
+    await page.reload();
+    await see(page.getByText("I took that back."));
+    await gone(page.getByText("Look into the refunds"));
+    await page.clock.fastForward("00:30");
+    await Bun.sleep(300);
+    await gone(missing);
+    await page.locator("a.back").tap();
+    await see(page.locator(".agents"));
+    await gone(undelivered);
+  } },
+
+  "a message that the agent went on without while nobody looked is found out in older entries": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "done" });
+    pc.chats.get("pay")!.pop();
+    await page.clock.install();
+    await open();
+    for (const [i, text] of ["Look into the refunds", "And into the invoices"].entries()) {
+      await write(page, text);
+      await until(() => pc.typed.length === i + 1);
+    }
+    await see(page.locator(".mine", { hasText: "invoices" }).getByText("Delivered"));
+    await page.goto("about:blank");
+    pc.say("pay", { type: "user", id: "invoices", at: Date.now(), text: "And into the invoices", files: [] }, ...Array.from({ length: 2 * pc.page }, (_, i): Entry => ({ type: "text", id: `more${i}`, at: Date.now(), text: `Invoice ${i} is right.` })));
+    await open();
+    await see(page.getByText(`Invoice ${2 * pc.page - 1} is right.`));
+    await Bun.sleep(300);
+    for (let i = 0; i < 2; i++) {
+      await page.clock.fastForward("00:21");
+      await Bun.sleep(300);
+    }
+    await see(page.locator(".mine", { hasText: "Look into the refunds" }).getByText("Not in the conversation."));
+    await gone(page.locator(".mine", { hasText: "invoices" }).getByText(/Not in|Delivered/));
+  } },
+
   "nobody who has gone on writing, or waited for a connection, is led away for a command": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "done" });
@@ -1724,6 +1831,27 @@ export const WAYS: Ways = {
     await page.bringToFront();
     const still = await rest(line);
     ok(Math.abs(still - mine) <= 2, `${mine}, and after the other window ${still}`);
+  } },
+
+  "an agent that its own work woke is at it since then, and not since its status is the same": { async walk({ page, pc, open }) {
+    const MINUTE = 60_000, ago = (minutes: number): number => Date.now() - minutes * MINUTE;
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: ago(18 * 60) });
+    pc.chats.set("pay", talk({ type: "user", text: "Watch the build", at: ago(18 * 60) }, { type: "tool", name: "Bash", summary: "bun run build", ok: true, at: ago(18 * 60 - 1) }, { type: "text", text: "I watch it.", ends: true, at: ago(17 * 60) }));
+    await open();
+    // nothing tells yet when the end of a command woke it, nor that it did
+    await see(page.getByText("Working…"));
+    equal(await page.getByText(/^· \d+[hms]/).count(), 0);
+    pc.say("pay", { type: "tool", id: "woken", name: "Bash", summary: "cat log", ok: true, detail: true, at: ago(3.5) }, { type: "tool", id: "then", name: "Bash", summary: "bun test", ok: null, detail: true, at: ago(2) });
+    const working = page.getByText(/^· (?:\d+h ?)?\d+m ?\d*s?$/);
+    await see(working);
+    match(await working.innerText(), /^· 3m/);
+    // the turn before is told by itself
+    await see(page.getByText(/^Worked 1h/));
+    // what was sent just now is not in the record yet, and what stands there is over
+    pc.say("pay", { type: "text", id: "said", at: ago(1), text: "It passed." });
+    pc.change("pay", { status: "working", since: ago(0) });
+    await until(async () => /^· \d+s$/.test(await page.getByText(/^· \d+s$/).innerText().catch(() => "")));
   } },
 
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
@@ -4174,6 +4302,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("menuitem", { name: /#479 A retry waits longer each time.*Merged/ }));
   } },
 
+  "a list that was folded while Ovis was updated has what is left of the accounts": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-list-folded", "1"); });
+    // no worker keeps the files, as at an address without https, and what nobody waits for comes without the wait of a first visit
+    await page.addInitScript("Object.defineProperty(navigator, 'serviceWorker', { value: { controller: {}, addEventListener() {}, register: () => new Promise(() => {}) } })");
+    await open();
+    // it is listed there once it has come
+    await until(() => page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => name.includes("/usage-"))));
+    pc.lacks = /\/usage-/;
+    await page.getByRole("button", { name: "Show workspace list" }).click();
+    await page.getByRole("button", { name: /^Subscription usage/ }).click();
+    await see(page.getByRole("dialog", { name: "Subscription usage" }));
+  } },
+
   "the list beside the chat keeps the sizes it was drawn to, and folds to a strip": { size: { width: 1280, height: 700 }, async walk({ page, open }) {
     await page.addInitScript(() => { localStorage.setItem("ovis:sidebar-width", "400"); });
     await open("/next/pane/pay");
@@ -4493,32 +4634,87 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "of two windows one sounds, also where nobody looks, and none where somebody has the pane open": { async walk({ page, pc, pcs, open }) {
     const context = page.context();
-    // what is played is written down instead
+    // a browser with much to do is slow to hand on what one window tells another
     await context.addInitScript(() => {
-      localStorage.setItem("ovis:settings", JSON.stringify({ alertSound: true, alertDone: "always" }));
-      const played: number[] = [], param = { setValueAtTime() {}, exponentialRampToValueAtTime() {} };
-      const node = { connect: (next: unknown) => next, gain: param };
-      Object.assign(globalThis, { played, AudioContext: class {
-        state = "running"; currentTime = 0; destination = node;
-        createGain() { return node; }
-        createOscillator() { const tone = { ...node, frequency: { value: 0 }, start() { played.push(tone.frequency.value); }, stop() {} }; return tone; }
-      } });
+      globalThis.BroadcastChannel = class extends BroadcastChannel { override postMessage(said: unknown): void { setTimeout(() => super.postMessage(said), 1_000); } };
     });
+    await context.addInitScript(played);
     await open("/next/pane/export");
     const other = await context.newPage();
     await other.goto(new URL("/next/", page.url()).href);
     for (const each of [page, other]) { await see(each.locator("body")); await each.keyboard.press("Shift"); }
     await see(other.getByText("landing"));
-    const heard = async (): Promise<number[]> => (await Promise.all([page, other].map((each) => each.evaluate(() => (globalThis as unknown as { played: number[] }).played)))).flat();
     asks(pcs.get("mini")!, "flag");
-    await until(async () => (await heard()).length > 0);
-    await Bun.sleep(400);
-    deepEqual(await heard(), [660, 880]);
+    await until(async () => (await heard(page, other)).length > 0);
+    await Bun.sleep(1_500);
+    deepEqual(await heard(page, other), [660, 880]);
     pc.change("export", { status: "working", since: Date.now() - 1_000 });
     await Bun.sleep(200);
     pc.change("export", { status: "done", since: Date.now() });
-    await Bun.sleep(600);
-    deepEqual(await heard(), [660, 880]);
+    await Bun.sleep(2_500);
+    deepEqual(await heard(page, other), [660, 880]);
+  } },
+
+  "of two windows one sounds also where the browser keeps nothing": { async walk({ page, pcs, open }) {
+    const context = page.context();
+    await context.addInitScript(`Object.defineProperty(globalThis, "indexedDB", { get() { throw new Error("denied"); } })`);
+    await context.addInitScript(played);
+    await context.addInitScript(`globalThis.said = 0; new BroadcastChannel("ovis-next-sound").onmessage = () => { said += 1; }`);
+    // each waits until both have said a word, however long that takes here
+    await page.clock.install();
+    await open("/next/");
+    const other = await context.newPage();
+    await other.goto(page.url());
+    for (const each of [page, other]) { await see(each.getByText("landing")); await each.keyboard.press("Shift"); }
+    await page.clock.pauseAt(Date.now() + 60_000);
+    asks(pcs.get("mini")!, "flag");
+    for (const each of [page, other]) await until(async () => { await page.clock.runFor(1); return await each.evaluate<number>("said") > 0; });
+    deepEqual(await heard(page, other), []);
+    await page.clock.runFor(1_000);
+    await until(async () => (await heard(page, other)).length > 0);
+    await page.clock.runFor(2_000);
+    deepEqual(await heard(page, other), [660, 880]);
+  } },
+
+  "a window that still asks what the browser keeps is silent once another one sounded": { async walk({ page, pc, pcs, open }) {
+    // it takes for ever to write
+    await page.addInitScript(`const { transaction } = IDBDatabase.prototype; IDBDatabase.prototype.transaction = function (name, mode) { return mode === "readwrite" ? { objectStore: () => ({ get: () => ({}), put: () => ({}), delete: () => ({}) }) } : transaction.call(this, name, mode); }`);
+    await page.addInitScript(played);
+    await page.addInitScript(`globalThis.others = new BroadcastChannel("ovis-next-sound"); others.onmessage = ({ data }) => { others.said = data; }`);
+    await page.clock.install();
+    await open("/next/");
+    await see(page.getByText("landing"));
+    await page.keyboard.press("Shift");
+    await page.clock.pauseAt(Date.now() + 60_000);
+    for (const [one, pane, isOther] of [[pcs.get("mini")!, "flag", true], [pc, "export", false]] as const) {
+      await page.evaluate("others.said = undefined");
+      asks(one, pane);
+      await until(async () => { await page.clock.runFor(1); return await page.evaluate("others.said !== undefined"); });
+      await page.clock.runFor(1_000);
+      if (isOther) await page.evaluate("others.postMessage([others.said[0], -1])");
+      // what is told between windows comes when it comes
+      await Bun.sleep(300);
+      await page.clock.runFor(1_500);
+      await Bun.sleep(100);
+      deepEqual(await heard(page), isOther ? [] : [660, 880]);
+    }
+  } },
+
+  "work that does not say when it ended is heard each time": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    await page.addInitScript(played);
+    await open("/next/");
+    await see(page.getByText("landing"));
+    await page.keyboard.press("Shift");
+    for (const times of [1, 2]) {
+      pc.change("export", { status: "working", since: undefined });
+      await Bun.sleep(300);
+      pc.change("export", { status: "done", since: undefined });
+      await until(async () => { await page.clock.runFor(200); return (await heard(page)).length === times * 2; });
+      // the other one comes later than what may still be the same
+      await page.clock.fastForward("01:05");
+      await see(page.getByText("landing"));
+    }
   } },
 
   "the alerts of the device are turned on in the bar of a pane, and in its menu on a phone": { async walk({ page, open }) {
@@ -4764,6 +4960,18 @@ async function elsewhere(page: Page, open: Way["open"]): Promise<void> {
   await open("/next/pane/count");
   await see(page.getByRole("heading", { name: "재고 세기" }));
 }
+/** Runs in a page before its own scripts: sounds are on, and what would be played is written down instead. */
+function played(): void {
+  localStorage.setItem("ovis:settings", JSON.stringify({ alertSound: true, alertDone: "always" }));
+  const all: number[] = [], param = { setValueAtTime() {}, exponentialRampToValueAtTime() {} };
+  const node = { connect: (next: unknown) => next, gain: param };
+  Object.assign(globalThis, { heard: all, AudioContext: class {
+    state = "running"; get currentTime() { return Date.now() / 1_000; } destination = node;
+    createGain() { return node; }
+    createOscillator() { const tone = { ...node, frequency: { value: 0 }, start() { all.push(tone.frequency.value); }, stop() {} }; return tone; }
+  } });
+}
+const heard = async (...pages: Page[]): Promise<number[]> => (await Promise.all(pages.map((each) => each.evaluate<number[]>("heard")))).flat();
 const note = (page: Page): Locator => page.getByRole("region", { name: "News from other panes" });
 /** The agent of `pane` asks something, with the id of the pane and a `?`. */
 function asks(pc: ScriptedPc, pane: string, more: Partial<Question> = {}): void {
