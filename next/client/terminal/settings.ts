@@ -1,6 +1,6 @@
 import { type Colors, type KeyBarItem, keyBarFloats, recordedKeyBar, storedKeyBar } from "../../../packages/terminal/index.ts";
 import { remember } from "../remember.ts";
-import { all, saved, touch } from "../settings.ts";
+import { all, brought, saved, touch } from "../settings.ts";
 
 /** The settings of the terminal a person made in the old client, from where it keeps them, and read as it reads them (its lib/settings.ts). */
 const within = (value: unknown, least: number, most: number): number | null => typeof value === "number" && Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : null;
@@ -115,6 +115,7 @@ const COLORS: Readonly<Record<string, string>> = {
 };
 export function colorsNow(): Colors {
   const { theme = "dark", palette = "codex" } = document.documentElement.dataset;
+  if (brought.terminal && palette.startsWith("own-")) return brought.terminal;
   const given = (COLORS[`${palette} ${theme}`] ?? COLORS[`codex ${theme}`]!).split(" ");
   return Object.fromEntries(given.map((color, i) => [NAMES[i], color]));
 }

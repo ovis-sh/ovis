@@ -421,6 +421,16 @@ export type Finds = z.infer<typeof Finds>;
 export const NamedFiles = z.object({ files: z.array(z.string()) });
 export type NamedFiles = z.infer<typeof NamedFiles>;
 
+/** Something an agent started that goes on beside its answer: a command, a helper. `lost`: its program is another one by now, and took it along. */
+export const Task = z.object({ id, title: z.string(), state: z.enum(["runs", "done", "failed", "cancelled", "lost"]), began: z.nullable(time), ended: z.nullable(time) });
+export type Task = z.infer<typeof Task>;
+/** A step of the plan an agent keeps: still open, what it does now, or done. */
+export const Step = z.object({ title: z.string(), state: z.enum(["open", "now", "done"]), began: z.nullable(time), ended: z.nullable(time) });
+export type Step = z.infer<typeof Step>;
+/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan. Both empty where nothing says so. */
+export const Work = z.object({ tasks: z.array(Task), plan: z.array(Step) });
+export type Work = z.infer<typeof Work>;
+
 /** GET /v1/panes/:pane/chat/:entry/:n?conversation= is the picture `n` of an entry that has `pictures`: a PNG, a JPEG, a GIF or a WebP. */
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
 export const Detail = z.object({ given: z.looseObject({}), answer: z.nullable(z.string()) });
@@ -621,7 +631,7 @@ export type ViewerWord = z.infer<typeof ViewerWord>;
  * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
  * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written. With `If-None-Match: *` it
  * makes an empty file, or with `&folder` a folder, and those on the way to it (201), or says that the name is taken (409).
- * `Allow` names PUT for a folder in which this may be done.
+ * `Allow` names PUT for a folder in which this may be done. A folder for new work is made without a pane, and `Allow` of one read without a pane says whether it may.
  */
 export const Folder = z.object({
   /** Where it really is. */
@@ -668,7 +678,8 @@ export type Load = z.infer<typeof Load>;
 
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
-const language = z.enum(["en", "ko"]);
+/** What a device speaks, as `en`. One that is newer than its PC may speak what that has no words for: it hears English then. */
+const language = z.string();
 /** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. `workers`: also of an agent whose finish another agent has heard of (`Pane.finish`). `off`: the PCs it wants to hear nothing of, each by its `server` or its name; one that leaves this out hears of the PC alone that it asks. */
 export const AlertWishes = z.object({ questions: z.boolean(), permissions: z.optional(z.boolean()), finished: z.enum(["off", "long", "always"]), failed: z.boolean(), workers: z.optional(z.boolean()), off: z.optional(z.array(z.string())) });
 export type AlertWishes = z.infer<typeof AlertWishes>;
