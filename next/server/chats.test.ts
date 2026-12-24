@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, it, setSystemTime } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,13 +46,13 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     const words = ["Fix the login", "The login works again."];
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
     writeFileSync(join(home, "projects/-shop/a.jsonl"), words.map((text, at) => `${JSON.stringify({ type: at ? "assistant" : "user", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
-    let terminal = "", background = false, status: "working" | "unknown" | "blocked" | "idle" = "working", mark = "1", processes: { pid: number; argv: string[] }[] = [];
+    let terminal = "", background = false, status: "working" | "unknown" | "blocked" | "idle" = "working", mark = "1", processes: { pid: number; argv: string[] }[] = [], session: string | null = null;
     const none = (): never => { throw new Error("Only looks"); };
     const runtime: Runtime = {
       kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
       state: async () => ({ agent: "claude", status, background, mark, since: 1 }),
       history: async () => terminal,
-      running: async () => ({ folder: "/shop", processes, session: null }),
+      running: async () => ({ folder: "/shop", processes, session }),
     };
     for (const [known, over, from] of [[true, false, "record"], [true, true, "screen"], [undefined, false, "screen"]] as const) {
       Object.assign(claude, { staysAtWork: known });
@@ -62,6 +63,9 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
       terminal = "Ask anything…";
       expect([known, over, (await chats.read("p")).from]).toEqual([known, over, from]);
     }
+    // only of a chat that somebody looks at the list tells what is new
+    const looks = new Chats(runtime), marked = async (once: boolean): Promise<string[]> => { await looks.read("p", { once }); return [...(await looks.marks(["p"])).keys()]; };
+    expect([await marked(true), await marked(false)]).toEqual([[], ["p"]]);
     // a long answer fills the screen, and herdr does not know for a while what the agent does
     Object.assign(claude, { staysAtWork: true });
     background = false;
@@ -116,6 +120,11 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     // but not where that is only a row or two of many
     writeFileSync(join(home, "projects/-shop/a.jsonl"), [...Array.from({ length: 10 }, (_, at) => `Something else, number ${at}, that is nowhere on this terminal`), ...terminal.split("\n")].map((text, at) => `${JSON.stringify({ type: "assistant", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
     expect((await anew.find("p")).chat).toMatchObject({ sure: true, record: expect.stringMatching(`${id}.jsonl$`) });
+    // herdr may still name the one before, which says the same
+    const both = [...Array.from({ length: 12 }, (_, at) => `Step ${at} is done`), ...terminal.split("\n")];
+    for (const [name, said] of [["before", both], [id, [...both, "sed -n 1,20p a.ts"]]] as const) writeFileSync(join(home, `projects/-shop/${name}.jsonl`), said.map((text, at) => `${JSON.stringify({ type: "assistant", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+    [session, terminal] = ["before", both.slice(-6).join("\n")];
+    expect((await new Chats(runtime).find("p")).chat?.record).toEndWith(`${id}.jsonl`);
   } finally {
     agent?.kill();
     Object.assign(claude, { staysAtWork: stays });
@@ -176,6 +185,68 @@ it("follows an agent at work into the conversation it began, and into none that 
     for (const pane of ["r", "s", "r"]) await of(pane);
     expect([await of("r"), await of("s")]).toEqual(["x", "y"]);
   } finally { setSystemTime(); rmSync(home, { recursive: true, force: true }); }
+});
+
+it("shows each of two agents its own conversation where the last message is longer than the screen", async () => {
+  const home = mkdtempSync(join(tmpdir(), "chats-")), before = process.env["CODEX_HOME"], list = new Database(join(home, "state_5.sqlite"));
+  process.env["CODEX_HOME"] = home;
+  try {
+    list.run("CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, source TEXT, archived INTEGER, updated_at INTEGER)");
+    const idOf = (name: string): string => `01a2a9bf-0000-7000-8000-${name.padStart(12, "0")}`, exchange = ["Thanks, now run the tests too", "They all pass."];
+    const long = (of: string): string => Array.from({ length: 200 }, (_, at) => `${of} ${at}`).join(", "), rows = (line: string): string => line.match(/.{1,120}/g)!.join("\n");
+    /** What was said in it, last at that time. */
+    const write = (name: string, at: number, folder: string, ...said: string[]): void => {
+      const path = join(home, `rollout-${idOf(name)}.jsonl`);
+      writeFileSync(path, said.map((text, n) => `${JSON.stringify({ type: "response_item", payload: { type: "message", id: `${n}`, role: n % 2 ? "assistant" : "user", content: [{ type: "text", text }] } })}\n`).join(""));
+      list.run("DELETE FROM threads WHERE id = ?", [idOf(name)]);
+      list.run("INSERT INTO threads VALUES (?, ?, ?, 'cli', 0, ?)", [idOf(name), path, folder, at]);
+    };
+    const none = (): never => { throw new Error("Only looks"); }, panes: Record<string, { folder: string; named: string | null; said: string[] }> = {};
+    const runtime: Runtime = {
+      kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
+      state: async () => ({ agent: "codex", status: "idle", background: false, mark: "1", since: 1 }),
+      // a screen, and nothing of what stood above it
+      history: async (pane) => [...panes[pane]!.said.map(rows).join("\n\n").split("\n").slice(-30), "", "› Ask Codex to do anything", "  gpt-6 · /shop"].join("\n"),
+      running: async (pane) => ({ folder: panes[pane]!.folder, processes: [], session: panes[pane]!.named && idOf(panes[pane]!.named!) }),
+    };
+    const of = async (chats: Chats, pane: string): Promise<string> => /0*([a-z\d]+)\.jsonl$/.exec((await chats.find(pane)).chat?.record ?? "none.jsonl")![1]!;
+    write("a", 9, "/old", "hi", "Hello!", ...exchange);
+    for (const [name, folder] of [["b", "/shop"], ["c", "/blog"]] as const) {
+      panes[name] = { folder, named: name, said: ["Fix it", "What is wrong?", long(`${folder} says`), "I see."] };
+      write(name, 1, folder, ...panes[name]!.said);
+    }
+    const chats = new Chats(runtime);
+    for (const named of [true, false]) {
+      for (const name of ["b", "c"]) panes[name]!.named = named ? name : null;
+      expect([await of(chats, "b"), await of(chats, "c")]).toEqual(["b", "c"]);
+    }
+    for (const name of ["b", "c"]) {
+      panes[name]!.said.push(...exchange);
+      write(name, 2, panes[name]!.folder, ...panes[name]!.said);
+    }
+    for (const named of ["its own", null, "c"]) {
+      for (const name of ["b", "c"]) panes[name]!.named = named === "its own" ? name : named;
+      expect([named, await of(chats, "b"), await of(chats, "c")]).toEqual([named, "b", "c"]);
+      if (named === "its own") expect([await of(new Chats(runtime), "b"), await of(new Chats(runtime), "c")]).toEqual(["b", "c"]);
+    }
+    // word for word the same: only what is named can tell them apart, also of a pane nobody has looked at
+    for (const name of ["b", "c"]) {
+      panes[name] = { ...panes[name]!, named: name, said: ["Build it", long("Both say"), ...exchange] };
+      write(name, 3, "/shop", ...panes[name]!.said);
+    }
+    expect([await of(new Chats(runtime), "b"), await of(new Chats(runtime), "c")]).toEqual(["b", "c"]);
+    // one goes on in another conversation, and the one before stays named for a while
+    write("d", 4, "/shop", "Read the plan", long("The plan"), "Go on", "It is done.");
+    panes["b"]!.said = ["Read the plan", long("The plan"), "Go on", "It is done."];
+    expect(await of(chats, "b")).toBe("d");
+    // where the screen shows nothing of any, the terminal, and not the one that is named
+    panes["b"]!.said = [long("Nobody wrote this down")];
+    expect([await of(chats, "b"), await of(new Chats(runtime), "b")]).toEqual(["none", "none"]);
+  } finally {
+    list.close();
+    if (before === undefined) delete process.env["CODEX_HOME"]; else process.env["CODEX_HOME"] = before;
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 it("tells the end of a pane's record and what goes on after it, both anew once it has more", async () => {
