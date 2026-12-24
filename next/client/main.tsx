@@ -139,23 +139,6 @@ function Over({ open, alone, onClose, children }: { open: boolean; /** Nothing i
     onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose(); }}><div className={`h-full ${width}`}>{children}</div></div>;
 }
 
-/**
- * An app of an iPad's home screen that stands in a window has the buttons of that window over its top left corner, since
- * iPadOS 26, and nothing tells the page. It is one when it is narrower than the screen; that Safari knows anchors tells
- * the version. The buttons keep their size at any zoom of the page.
- */
-function leaveWindowButtons(): void {
-  const view = window.visualViewport, alone = matchMedia("(display-mode: standalone)");
-  if (!view || !("ongesturestart" in window) || navigator.maxTouchPoints < 2 || !CSS.supports("anchor-name: --a")) return;
-  const fit = (): void => {
-    const upright = screen.orientation?.type.startsWith("portrait") ?? innerHeight > innerWidth, across = (upright ? Math.min : Math.max)(screen.width, screen.height);
-    const inWindow = alone.matches && view.width * view.scale < across - Math.max(1, view.scale) - 1;
-    if (inWindow) document.documentElement.style.setProperty("--top", `${Math.ceil(36 / view.scale)}px`); else document.documentElement.style.removeProperty("--top");
-  };
-  view.addEventListener("resize", fit);
-  fit();
-}
-
 /** The part of the window a keyboard leaves free, which a phone's browser does not take off the page by itself. */
 function followKeyboard(): void {
   const view = window.visualViewport;
@@ -178,7 +161,8 @@ async function start(): Promise<void> {
   document.documentElement.lang = language;
   followTheme();
   followKeyboard();
-  leaveWindowButtons();
+  // an iPad, which may have an app in a window
+  if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});
   // somebody tapped an alert, which may be while this still starts
   navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) go(data.open); });
   // and a phone app that shows this page says it so, as it does to today's. Whoever hands in the way hears it themselves
@@ -189,11 +173,13 @@ async function start(): Promise<void> {
   });
   const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open()]);
   const all = new Pcs(before, settings.usage);
+  drafts.follow(all.views());
 
   let live = "", onIcon: number | undefined;
   all.subscribe(() => {
     const pcs = all.views();
     read.follow(pcs);
+    drafts.follow(pcs);
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); fetchChat(); }
