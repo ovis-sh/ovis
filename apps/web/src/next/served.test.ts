@@ -20,6 +20,8 @@ it("sends what is of the page's PC, and of those it passes on to, the browser's 
     fetch: async (url) => { near.push(url); return new Response(); }, today: (pc = "", pane) => `${pc} ${pane}`,
   });
   expect(way.pcs!.list()).toMatchObject([{ address: "", id: null, name: "" }, { address: `/pc/${STUDIO}`, id: `shell-pc-${STUDIO}`, name: "Studio", server: STUDIO }]);
+  // the page's own is tried again every few seconds anyway
+  expect(way.pcs!.list().map(({ again }) => again !== undefined)).toEqual([false, true]);
   await way.fetch("/v1/events");
   await way.fetch("/pc/attic/v1/load");
   // also one that is not in the list any more, whose message still waits here: it is told that none has heard of it

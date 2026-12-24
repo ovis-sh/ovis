@@ -52,7 +52,7 @@ export class Shown<Page extends string | null = string> {
     if (this.#tell()) remember(SHOWN, pcs);
   }
 
-  /** Why one is not reached now, where that is not for the PC; undefined once it is, or where nobody knows. */
+  /** Why one is not reached now; undefined once it is, or where nobody knows. */
   because(serverId: string, cause: Reached["cause"]): void {
     this.#causes.set(serverId, cause);
     this.#tell();

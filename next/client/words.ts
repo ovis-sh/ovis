@@ -11,9 +11,9 @@ const en = {
   runtimeOff: { herdr: "herdr is not running. Start it on the PC.", "herdr-core": "herdr-core is not running. Open the Herdr app on the PC." },
   // why a PC is not reached
   away: {
-    pc: "No answer. Is the PC awake and Ovis on?", network: "This device has no network.", relay: "Relay not reached. Check your network.", turned_away: "Turned away by the relay. Check again in a minute.", places: "Open in too many windows.",
-    refused: "That PC removed this PC's access. Add it again with a new pairing link.", signed_out: "That PC does not let this device in any more.",
-  }, signInThere: "Sign in again", checkAgain: "Check again", checking: "Checking…",
+    pc: "No answer. Is the PC awake and Ovis on?", network: "This device seems to have no network.", relay: "Relay not reached. Check your network.", places: "Open in too many windows.", other: "It cannot be opened from here just now.",
+    refused: "That PC removed this PC's access. Add it again with a new pairing link.", shut: "This device is not let in there.",
+  }, seeWhy: "See why", checkAgain: "Check again", checking: "Checking…",
   workspaces: "Workspaces", worktreesOf: (name: string) => `Worktrees of ${name}`, agents: "Agents", hideList: "Hide workspace list", showList: "Show workspace list", listWidth: "Width of the list. Drag it, or double-click to put it back", agentsHeight: "Height of the agents. Drag it, or double-click to put it back", nothingOpen: "Nothing is open on this PC.",
   nothingFound: "Nothing found.", search: "Search", searchOvis: "Search Ovis", settings: "Settings", back: "Back", backWaiting: (n: number) => `Back, ${n} waiting elsewhere`,
   question: "Question", done: "Done", stopped: "Stopped on an error", terminal: "Terminal", chat: "Chat", notHandedOver: "Not delivered", unsent: "Not sent yet",
@@ -79,9 +79,9 @@ const ko: Words = {
   signIn: "먼저 이 PC에 로그인하세요.", openOvis: "Ovis 열기", runtimeSilent: (what) => `${what}가 대답하지 않아요. 다시 해 보는 중이에요.`,
   runtimeOff: { herdr: "herdr가 꺼져 있어요. PC에서 herdr를 시작하세요.", "herdr-core": "herdr-core가 꺼져 있어요. PC에서 Herdr 앱을 여세요." },
   away: {
-    pc: "대답이 없어요. PC가 깨어 있고 Ovis가 켜져 있나요?", network: "이 기기에 네트워크가 없어요.", relay: "릴레이에 닿지 못했어요. 네트워크를 확인하세요.", turned_away: "릴레이가 연결을 거절했어요. 1분 뒤에 다시 확인하세요.", places: "창을 너무 많이 열었어요.",
-    refused: "그 PC가 이 PC의 접근을 해제했어요. 새 페어링 링크로 다시 추가하세요.", signed_out: "그 PC가 이 기기를 더는 들여보내지 않아요.",
-  }, signInThere: "다시 로그인", checkAgain: "다시 확인", checking: "확인 중…",
+    pc: "대답이 없어요. PC가 깨어 있고 Ovis가 켜져 있나요?", network: "이 기기에 네트워크가 없는 것 같아요.", relay: "릴레이에 닿지 못했어요. 네트워크를 확인하세요.", places: "창을 너무 많이 열었어요.", other: "지금은 여기서 열 수 없어요.",
+    refused: "그 PC가 이 PC의 접근을 해제했어요. 새 페어링 링크로 다시 추가하세요.", shut: "그 PC에는 이 기기로 들어갈 수 없어요.",
+  }, seeWhy: "까닭 보기", checkAgain: "다시 확인", checking: "확인 중…",
   workspaces: "워크스페이스", worktreesOf: (name) => `${name}의 워크트리`, agents: "에이전트", hideList: "워크스페이스 목록 숨기기", showList: "워크스페이스 목록 보이기", listWidth: "목록 너비. 끌어서 바꾸고, 두 번 누르면 처음대로", agentsHeight: "에이전트 칸 높이. 끌어서 바꾸고, 두 번 누르면 처음대로", nothingOpen: "이 PC에 열린 것이 없어요.",
   nothingFound: "찾은 것이 없어요.", search: "찾기", searchOvis: "Ovis에서 찾기", settings: "설정", back: "뒤로", backWaiting: (n) => `뒤로, 다른 곳에서 ${n}개가 기다려요`,
   question: "질문", done: "끝남", stopped: "오류로 멈춤", terminal: "터미널", chat: "채팅", notHandedOver: "전달 안 됨", unsent: "아직 안 보냄",

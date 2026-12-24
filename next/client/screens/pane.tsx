@@ -21,7 +21,7 @@ import { stands } from "../moves.ts";
 import icon from "../icon.png?no-inline";
 import { Mark, TOOL, useNarrow, useRoomy } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { faceOf, isAway, linkTo, linkToNew, paneOf, tabsOf, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
+import { faceOf, isAway, linkTo, linkToNew, paneOf, tabsOf, troubleAt, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { Restarted } from "../restarted.tsx";
@@ -166,7 +166,7 @@ export function PaneScreen(props: ScreenProps) {
       {menu && pc && pane && workspace && <menu.PaneMenu key={`menu ${home}`} {...{ pc, workspace, layout, offered }} shown={pane} />}
       <Restarted pcs={pcs} />
       {narrow && strip}
-      {narrow && pc && pane && <Trouble pc={pc} />}
+      {narrow && pc && pane && shown !== "terminal" && <Trouble pcs={pcs} pc={pc} />}
       {layout.said}
       {pc && pane && <Restarted key={`stopped ${address}|${pane.id}`} pcs={[pc]} pane={pane.id} />}
       {gone && left && <left.Gone href={today(address, at["pane"], shown || "chat")} close={() => drafts.readLeft(address)} />}
@@ -176,7 +176,7 @@ export function PaneScreen(props: ScreenProps) {
             status={!one.agent || away ? null : isRead(seen, `${address}|${one.id}`, one) ? "idle" : one.status} /> : undefined}
           face={(one) => one.unrestored ? <Unrestored pane={one} /> : <Faces {...props} pc={pc} pane={one} shown={faceShown(one)} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} />}
-      </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)} {pc && <Helps pc={pc} />}{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}</p>}
+      </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)} {pc && <Helps pc={troubleAt(pcs, pc).at} />}{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}</p>}
       {!narrow && pc && <footer ref={stands} {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pc.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
         {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span></span>}

@@ -14,7 +14,7 @@ import { pcRefusal } from "../lib/relay/pcRefusals.ts";
 import { asEventStream } from "../lib/relay/relayStreams.ts";
 import { readRemovals, subscribeRemovals } from "../lib/relay/removedPcs.ts";
 import { revokeResourceUrl } from "../lib/relay/resources.ts";
-import { RelayRefusedError, RelayUnreachableError } from "../lib/relay/channel.ts";
+import { RelayUnreachableError } from "../lib/relay/channel.ts";
 import { failureOf } from "../lib/relay/shellState.ts";
 import { compareVersions, parseVersion } from "../lib/relay/skew.ts";
 import { openRelayTransport, type RelayTransport } from "../lib/relay/transport.ts";
@@ -63,14 +63,15 @@ export class PhonePc {
   #failed: { readonly error: unknown; readonly until: number; readonly pause: number } | undefined;
   /** While it is opened: the relay has nobody for this PC, which may still come. */
   #away = Promise.withResolvers<void>();
+  #nobody = false;
   readonly #closed = new AbortController();
   /** Who waits for its connection, told once there is none to wait for any more. */
   readonly #waits = new Set<() => void>();
   readonly #open: OtherPcsDeps["open"];
 
   /** `told` hears of a PC that only today's screens can open: its Ovis is from before the new ones, or it does not let this device in. `because` hears whenever there is another cause why it is not reached. */
-  constructor(readonly candidate: OtherPcCandidate, private readonly told: () => void, open = opens, private readonly because: () => void = () => {}) {
-    this.#open = open((yes) => { if (yes) this.#away.resolve(); });
+  constructor(readonly candidate: OtherPcCandidate, private readonly told: () => void, open = opens, readonly because: () => void = () => {}) {
+    this.#open = open((yes) => { this.#nobody = yes; if (yes) { this.#away.resolve(); this.because(); } });
   }
 
   /** Its transport, once it was reached; null where it cannot be. */
@@ -95,22 +96,27 @@ export class PhonePc {
     for (const look of [...this.#waits]) look();
   }
 
-  /** Why it is not reached, where that is not for the PC. */
+  /** Why it is not reached, as far as that is known (`Reached` in next/client/way.ts). */
   get cause(): Reached["cause"] {
-    const error = this.#failed?.error, found = this.#transport?.unreached;
-    if (this.#transport) return found === "pc" ? undefined : found;
-    return error instanceof RelayRefusedError ? "turned_away" : error instanceof RelayUnreachableError ? "relay" : undefined;
+    if (this.#transport) return this.#transport.unreached;
+    if (this.#nobody) return "pc";
+    if (!this.#failed) return undefined;
+    const { error } = this.#failed, why = failureOf(error, { code: false, paired: true });
+    // it stands for all that nobody knows more of, too
+    if (why === "relay-unreachable") return error instanceof RelayUnreachableError ? "relay" : undefined;
+    return why === "pc-offline" || why === "pc-unresponsive" ? "pc" : "other";
   }
 
   /** Somebody does not want to wait for the next try. */
   again(): void {
-    this.wake();
+    this.#soon();
     if (this.#transport?.route === undefined) this.#transport?.reconnectNow?.();
   }
+  #soon(): void { if (this.#failed) this.#failed = { ...this.#failed, until: 0, pause: AGAIN_MS }; }
 
   /** Somebody looks at the page again. */
   wake(): void {
-    if (this.#failed) this.#failed = { ...this.#failed, until: 0, pause: AGAIN_MS };
+    this.#soon();
     // too many windows had this PC open, and one of them is wanted now
     if (this.#transport?.unreached === "places") this.#transport.reconnectNow?.();
   }
@@ -127,6 +133,7 @@ export class PhonePc {
       if (this.#closed.signal.aborted) return;
       const pause = Math.min(this.#failed ? this.#failed.pause * 2 : AGAIN_MS, LONGEST_MS);
       this.#failed = { error, until: Date.now() + pause, pause };
+      this.#nobody = false;
       this.#gone();
       this.because();
       if (answerFor(error).status !== 503) this.told();
@@ -137,6 +144,7 @@ export class PhonePc {
         .then((opened) => {
           if (this.#closed.signal.aborted) { opened.close(); throw new CarrierDownError(); }
           this.#failed = undefined;
+          this.#nobody = false;
           this.#transport = opened;
           opened.onRouteChange?.(this.because);
           this.because();

@@ -4,11 +4,12 @@ import { createPortal } from "react-dom";
 import { addressIn } from "../address.ts";
 import { looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../../packages/terminal/index.ts";
 import { Uploaded } from "../../protocol/v1.ts";
+import { Helps } from "../away.tsx";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
-import { pcOf } from "../pcs.ts";
+import { isOn, pcOf, troubleAt } from "../pcs.ts";
 import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
@@ -34,7 +35,7 @@ onKeysShown(keepSent);
 keepSent();
 
 /** The face of a pane that is its terminal. */
-export function TerminalFace({ pc, pane, drafts, front, offer }: FaceProps) {
+export function TerminalFace({ pcs, pc, pane, drafts, front, offer }: FaceProps) {
   const room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null);
   // the old client keeps what was sent by the PC's id
   const { address } = pc, { id } = pane, keeps = pcOf(pc)?.runtime === "herdr-core", machine = oldName(address), draftKey = `${address}|${id}|line`;
@@ -79,7 +80,7 @@ export function TerminalFace({ pc, pane, drafts, front, offer }: FaceProps) {
   return (
     <section className="terminal relative flex min-h-0 flex-1 flex-col px-safe-0" style={{ background: colorsNow().background }}>
       <div ref={room} data-finding={(finding > 0 && !keys) || undefined} className="pane-canvas group/canvas relative min-h-0 flex-1 overflow-hidden"><div className="pane-frame h-full"><div ref={host} className="pane-terminal h-full" /></div>
-        {box && <Over box={box} again={() => anew(round + 1)} />}{!keys && bar}{box && offer && <Offers box={box} offer={offer} finds={finds} />}</div>
+        {box && <Over box={box} again={() => anew(round + 1)} trouble={troubleAt(pcs, pc)} />}{!keys && bar}{box && offer && <Offers box={box} offer={offer} finds={finds} />}</div>
       <div className={`relative flex-none ${keys && bar ? "min-h-13" : ""}`}><Under box={box} at={`${address}/v1/panes/${encodeURIComponent(id)}`} pc={machine} drafts={drafts} draftKey={draftKey} room={room} keys={keys} front={front} finding={finding > 0} />{keys && bar}</div>
     </section>
   );
@@ -109,11 +110,11 @@ const SMALL = "min-h-8 flex-none rounded-md px-2.5 text-sm font-medium touch:min
 const ROUND = "absolute right-2 bottom-2 grid size-8.5 place-items-center rounded-full border border-hair-strong bg-raised text-strong shadow-card touch:size-11";
 
 /** What lies over the screen: what is wrong, and the way back to the newest line. */
-function Over({ box, again }: { box: TerminalBox; again: () => void }) {
+function Over({ box, again, trouble }: { box: TerminalBox; again: () => void; trouble: ReturnType<typeof troubleAt> }) {
   const [shown, line] = useBox(box);
   const { above, foreign, asked, copy, note } = shown;
   return <>
-    <Notices box={box} line={line} shown={shown} again={again}>{copy !== null && <Said><span className="min-w-0 flex-1 truncate">{t.wantsCopy}</span><button type="button" className={`${SMALL} bg-hover`} onClick={() => void box.copy(copy)}>{t.copy}</button><button type="button" className={`${SMALL} text-dim`} onClick={() => box.uncopied()}>{t.dismiss}</button></Said>}</Notices>
+    <Notices {...{ box, line, shown, again, trouble }}>{copy !== null && <Said><span className="min-w-0 flex-1 truncate">{t.wantsCopy}</span><button type="button" className={`${SMALL} bg-hover`} onClick={() => void box.copy(copy)}>{t.copy}</button><button type="button" className={`${SMALL} text-dim`} onClick={() => box.uncopied()}>{t.dismiss}</button></Said>}</Notices>
     {note !== null && <p className="pointer-events-none absolute inset-x-0 bottom-3 z-10 mx-auto w-max max-w-[90%] truncate rounded-full border border-hair-strong bg-raised px-3 py-1.5 text-sm shadow-card" role="status">{note}</p>}
     {above && <button type="button" className={ROUND} aria-label={t.toEnd} title={t.toEnd} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
       // a glide that a finger stops takes the click with it in Chromium. One from a keyboard has none of the pointer's
@@ -144,13 +145,13 @@ function Notices({ children, ...given }: Parameters<typeof said>[0] & { children
   </>;
 }
 
-function said({ box, line: { state, since, held, unsure }, shown: { ready, broken }, again }: { box: TerminalBox; line: Line; shown: Shown; again: () => void }): ReactNode {
+function said({ box, line: { state, since, held, unsure }, shown: { ready, broken }, again, trouble: { why, at } }: { box: TerminalBox; line: Line; shown: Shown; again: () => void; trouble: ReturnType<typeof troubleAt> }): ReactNode {
   const words = (text: string): ReactNode => <code className="min-w-0 flex-1 basis-40 truncate rounded-sm bg-code-word px-1.5 py-0.5 text-xs">{text}</code>;
   const button = (label: string, act: () => void, strong = false): ReactNode => <button type="button" className={`${SMALL} ${strong ? "bg-hover text-strong" : "text-dim"}`} onMouseDown={(event) => event.preventDefault()} onClick={act}>{label}</button>;
   if (broken) return <Said><span className="min-w-0 flex-1">{t.notDrawn}</span>{button(t.openAgain, again, true)}</Said>;
   if (state === "opening" || state === "lost" || (state === "live" && !ready)) {
     const gone = Date.now() - since, typed = held ?? unsure;
-    return gone < SAY_MS ? null : <Said><span className="min-w-0 flex-auto">{ready ? t.comesBack : t.opensTerminal} · {t.seconds(Math.floor(gone / 1000))}</span>{typed !== null && words(typed)}</Said>;
+    return gone < SAY_MS ? null : <Said><span className="min-w-0 flex-1">{at.connection !== "connecting" && why || (ready ? t.comesBack : t.opensTerminal)} · {t.seconds(Math.floor(gone / 1000))}</span>{!isOn(at) && <Helps pc={at} look={`${SMALL} text-accent`} />}{typed !== null && words(typed)}</Said>;
   }
   const left = <>
     {unsure !== null && <><span className="basis-full">{t.unsureTyped}</span>{words(unsure)}{button(t.dismiss, () => box.line.sure())}</>}

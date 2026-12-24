@@ -2536,6 +2536,10 @@ export const WAYS: Ways = {
     pc.off = true;
     pc.cut();
     await see(says.filter({ hasText: /^No answer\. Is the PC awake and Ovis on\? · Last seen/ }));
+    await page.evaluate("because('other')");
+    await see(says.filter({ hasText: /^It cannot be opened from here just now\./ }));
+    equal(await page.getByRole("link", { name: "See why" }).count(), 1);
+    // a terminal says it in its own line, and it takes no room of it: that would make it smaller for everybody
     await page.evaluate("because('relay')");
     await see(says.filter({ hasText: /^Relay not reached\. Check your network\./ }));
     await page.evaluate("because('places')");
@@ -2545,7 +2549,7 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Checking…" }).tap({ force: true });
     equal(await page.evaluate("tries"), 1);
     await page.context().setOffline(true);
-    await see(says.filter({ hasText: /^This device has no network\./ }));
+    await see(says.filter({ hasText: /^This device seems to have no network\./ }));
     await page.context().setOffline(false);
     // beside the list a pane says it no second time
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -2562,7 +2566,7 @@ export const WAYS: Ways = {
     await open("/next/pane/log/terminal");
     const main = page.locator("main");
     await see(main.getByText("herdr could not restore this terminal"));
-    await see(main.getByText("Its folder is gone: /home/me/gone. Close this terminal, or bring the folder back and restart herdr."));
+    await see(main.getByText("Its folder is not there: /home/me/gone. Close this terminal, or bring the folder back and restart herdr, which ends everything that runs in it."));
     pc.change("log", { unrestored: "Could not start the saved shell: no such file" });
     await see(main.getByText("Could not start the saved shell: no such file"));
   } },

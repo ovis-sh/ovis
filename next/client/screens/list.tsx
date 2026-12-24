@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, GitBranch, Monitor, PanelLeft, Plus, RotateCw, Settings } from "lucide-react";
+import { ChevronDown, ChevronRight, GitBranch, Monitor, PanelLeft, Plus, Settings } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
 import { Helps } from "../away.tsx";
@@ -20,7 +20,7 @@ import { lastOpen, saved } from "../settings.ts";
 import sheep from "../sheep.svg?no-inline";
 import { Usage } from "../usage.tsx";
 import { use, used } from "../used.ts";
-import { fetch, FIRST_HERE, HOME, isOwn, PAGE, settingsAt, today } from "../way.ts";
+import { fetch, FIRST_HERE, HOME, isOwn, isReached, PAGE, settingsAt, today } from "../way.ts";
 import { clock, t } from "../words.ts";
 import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
 import { Agents } from "./agents.tsx";
@@ -135,7 +135,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
       </div>
       <div className="flex min-h-0 flex-1 basis-0 flex-col" style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
         <div className="scrolls min-h-0 flex-1 pb-2 pl-2">
-          {(word || !many) && nothing && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
+          {(word || !many) && nothing && pcs.some((pc) => pc.seen !== null && (word || !isOn(pc) || !troubleOf(pc))) && <p className="p-2 text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
           {!word && !many && nothing && plus && <a className={`${ROW} ${OPENS} min-h-7 touch:min-h-11`} href={`${HOME}/new`}><span className={SIGN}><Plus size={16} className="text-dim" /></span>{t.newWork}</a>}
           {trees.map(({ pc, branches }) => {
             // as it was folded in the old client, until somebody turns it here
@@ -147,8 +147,8 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
                 {pc.connection === "connecting" && isOn(own) && <small className="min-w-0 truncate text-[1em]">{t.connection.connecting}</small>}
                 <span className="ml-auto flex flex-none items-center gap-2 pl-7 text-dim touch:pl-11"><i role="img" aria-label={t.connection[pc.connection]} className={`size-1.75 rounded-full ${isOn(pc) ? "bg-done" : pc.connection === "connecting" ? "bg-notice" : "bg-line-strong"}`} /><Arrow size={14} className="-mx-px" /></span></button>
                 {isOn(pc) && canBegin(all, pc) && <a className={`${BUTTON} absolute inset-y-0 right-8.5 my-auto text-dim opacity-0 group-focus-within/pc:opacity-100 group-hover/pc:opacity-100 touch:opacity-100`} href={`${HOME}${pc.address}/new`} aria-label={`${t.newWork} · ${pc.name}`} title={t.newWork}><Plus size={14} /></a>}</h3>}
-              {pc.id !== null && <Whereabouts pc={pc} away={isAway(all, pc)} watch={own.watch} />}
-              {!shut && branches.length === 0 && pc.connection === "live" && <p className={`pb-1 pl-8 text-faint ${SMALL}`}>{t.nothingOpen}</p>}
+              {pc.id !== null && <Whereabouts pc={pc} away={isAway(all, pc) || isAlone(pc)} watch={own.watch} />}
+              {!shut && branches.length === 0 && pc.connection === "live" && !troubleOf(pc) && <p className={`pb-1 pl-8 text-faint ${SMALL}`}>{t.nothingOpen}</p>}
               {!shut && <ul className={isOn(pc) ? "" : "opacity-60"}>{branches.map(({ workspace, under }) => {
                 const key = `${pc.address}|${workspace.id}`, open = word !== "" || isUnfolded(pc, workspace), Arrow = open ? ChevronDown : ChevronRight;
                 // the one that is open beside the list stays in sight
@@ -218,8 +218,11 @@ const pullsOf = ({ pulls = [] }: Workspace): string[] => pulls.map(({ number, ti
 function Connection({ pc }: { pc: PcView }) {
   const { connection, brief, seen } = pc, last = connection === "lost" && !brief && seen !== null && t.lastSeen(clock(seen)), said = [troubleOf(pc), last].filter(Boolean).join(" · ");
   return <div className="connection absolute inset-0 z-1 flex items-center bg-chrome pl-1.5 text-xs/tight text-notice not-has-[span]:hidden"><p role="status" className="min-w-0 flex-1">{said && <span className="line-clamp-2" title={said}>{said}</span>}</p>
-    {!isOn(pc) && <Helps pc={pc} look={`${BUTTON} text-dim aria-disabled:opacity-50`}><RotateCw size={16} /></Helps>}</div>;
+    {!isOn(pc) && <Helps pc={pc} look={`${BUTTON} text-dim aria-disabled:opacity-50`} sign />}</div>;
 }
+
+/** This device reaches it by itself, and what keeps it away is no matter of the others. */
+const isAlone = ({ address, connection, cause }: PcView): boolean => isReached(address) && (connection === "signed_out" || (connection === "lost" && cause !== undefined && cause !== "relay"));
 
 /** Why the rows of another PC may not be what it shows now, below its name; and what can be done about it from here. */
 function Whereabouts({ pc, away, watch }: { pc: PcView; away: boolean; /** This device may only look. */ watch: boolean }) {
@@ -231,7 +234,7 @@ function Whereabouts({ pc, away, watch }: { pc: PcView; away: boolean; /** This 
     const taken = await fetch(`/api/machines/${encodeURIComponent(id!)}/update`, { method: "POST", headers: { "x-herdr-machine": "1", "x-herdr-update": "1" } }).then(({ ok }) => ok, () => false);
     if (!taken) setAsked("refused");
   };
-  const why = !away ? isOn(pc) && troubleOf(pc) : update === "runs" ? t.updatesOvis : connection === "update" && (update === "failed" || asked === "refused") ? t.notUpdated : pc.cut ? t.cut : troubleOf(pc);
+  const why = !away ? isOn(pc) && troubleOf(pc) : connection === "update" && (update === "failed" || asked === "refused") ? t.notUpdated : troubleOf(pc);
   const old = away && connection === "update";
   return <div role="status" className={`flex flex-wrap items-center gap-x-2 gap-y-1 pr-2 pb-1 pl-8 text-dim empty:hidden ${SMALL}`}>
     {why && <p className={old ? "w-full" : "min-w-0 flex-1"}>{why}{away && (connection === "lost" || connection === "off") && seen !== null && ` · ${t.lastSeen(clock(seen))}`}</p>}

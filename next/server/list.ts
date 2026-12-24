@@ -131,11 +131,14 @@ export class List {
       this.#take([this.#pc, ...this.runtime.elsewhere ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...known(pane) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
-      this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), off: error instanceof Refusal && error.kind === "not_running" || undefined, ...this.told() };
+      this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), off: this.#isOff(error) || undefined, ...this.told() };
       const now = (pane: Pane): Pane => { const { quiet, finish } = this.known(pane.id); return { ...pane, quiet, finish }; };
       this.#take([this.#pc, ...[...this.#entities.values()].map(({ entity }) => entity.kind === "pane" ? now(entity) : entity).filter(({ kind }) => kind !== "pc" && kind !== "limit"), ...this.limits?.now() ?? []]);
     }
   }
+
+  /** One that is only started anew is there at the next reading. A machine of herdr-core is asked through the core of this PC, which is not its own. */
+  #isOff = (error: unknown): boolean => error instanceof Refusal && error.kind === "not_running" && this.#pc.problem !== null && !this.runtime.elsewhere;
 
   /**
    * Looks for questions where one is told, where one was, and where the runtime cannot tell, as herdr of an agent's first

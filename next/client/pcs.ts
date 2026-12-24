@@ -114,16 +114,24 @@ export const isOn = ({ connection, brief }: PcView): boolean => connection === "
 export const isAway = (pcs: readonly PcView[], pc: PcView): boolean => !isOn(pc) && pc.connection !== "connecting" && (isSaid(pc) || pcs.some(isOn));
 /** Why what is shown of `pc` may be old, or nothing of it is, and what to do; empty while it tells all. */
 export function troubleOf(pc: PcView): string {
-  const { connection, cause } = pc, now = pcOf(pc);
+  const { id, connection, cause, update, cut } = pc, now = pcOf(pc);
   if (isOn(pc)) return !now?.problem ? "" : now.off ? t.runtimeOff[now.runtime] : t.runtimeSilent(now.runtime);
-  if (connection === "lost") {
-    // a page of this very PC needs no network
-    return !navigator.onLine && !(SERVED && /^(?:localhost|127\.|\[::1\])/.test(location.hostname)) ? t.away.network : t.away[cause ?? "pc"];
-  }
-  return connection === "off" ? t.away.pc : connection === "refused" ? t.away.refused : connection === "signed_out" ? pc.id === null ? t.signIn : t.away.signed_out : t.connection[connection];
+  if (cut) return t.cut;
+  if (update === "runs") return t.updatesOvis;
+  if (connection === "signed_out") return id === null ? t.signIn : t.away.shut;
+  if (connection === "refused") return t.away.refused;
+  if (connection !== "lost" && connection !== "off") return t.connection[connection];
+  // on the PC itself its own page needs none, and those behind it do. Some phones say that they have none while they do: what a relay has told is so
+  const none = navigator.onLine === false && (SERVED && /^(?:localhost|127\.|\[::1\])/.test(location.hostname) ? id !== null : connection === "lost");
+  return none && (!cause || cause === "relay") ? t.away.network : t.away[cause ?? "pc"];
 }
-/** Why there is nothing to see of a pane of `pc`, which may not be in the list. */
-export const whyNone = (pcs: readonly PcView[], pc = ownOf(pcs)): string => isOn(pc) ? t.gone : troubleOf(pc);
+/** The same for who looks at something there: with a PC that is lost those behind it are, of which nobody knows more. `at` is the one it is about, which is named then. */
+export function troubleAt(pcs: readonly PcView[], pc: PcView): { why: string; at: PcView } {
+  const { address, connection } = pc, before = (connection === "lost" || connection === "signed_out") && !isReached(address) && pcs.find((other) => address.startsWith(`${other.address}/pc/`) && other !== pc);
+  return before ? { why: `${before.name}: ${troubleOf(before)}`, at: before } : { why: troubleOf(pc), at: pc };
+}
+/** Why there is nothing to see of a pane of `pc`, which may not be in the list. A runtime that does not answer has not said that it is closed. */
+export const whyNone = (pcs: readonly PcView[], pc = ownOf(pcs)): string => troubleAt(pcs, pc).why || t.gone;
 
 export const pcOf = ({ entities }: PcView): Pc | undefined => entities.get("pc") as Pc | undefined;
 export const paneOf = ({ entities }: PcView, id: string): Pane | undefined => entities.get(`pane:${id}`) as Pane | undefined;
