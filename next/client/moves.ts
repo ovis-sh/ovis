@@ -48,9 +48,9 @@ function start(card: HTMLElement, from: Place, to: Place): void {
 
 const still = (): boolean => document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** How much lower `inside` is seen than it stands, while the card it is in is on its way. */
+/** How much lower `inside` is seen than it stands, while the card it is in is on its way: by the same look as where it is seen, as WebKit's clock runs ahead of what it shows. */
 export function offBy(inside: Element): number {
-  for (const [card, { from, to, shown }] of moves) if (card.contains(inside)) return (from.y - to.y) * (1 - (shown.effect?.getComputedTiming().progress ?? 1));
+  for (const [card, { to }] of moves) if (card.contains(inside)) return card.getBoundingClientRect().y - to.y;
   return 0;
 }
 
