@@ -146,10 +146,12 @@ export class CompositionHelper {
   /** The 229 fallback's deferred textarea diff, until it runs or a following key flushes it. */
   private _pendingTextareaChange: ((keepIfUnchanged?: boolean, lineBreak?: boolean) => boolean) | undefined;
   /**
-   * iOS WebKit third-party keyboards deliver keydown(229) in an earlier IPC turn than its
-   * beforeinput/input/keyup, so setTimeout(0) often fires while the textarea is still unchanged.
+   * iOS WebKit third-party keyboards and those of Android (Gboard, Samsung Keyboard) deliver keydown(229)
+   * in an earlier IPC turn than its beforeinput/input/keyup, so setTimeout(0) can fire while the textarea
+   * is still unchanged: often on iOS, for one or two letters in a hundred on Android.
    * Track open 229 keys so delayed edits still diff and forward once.
    */
+  private readonly _editsComeLate: boolean;
   private _open229Keys = 0;
   private _last229KeyAt = 0;
 
@@ -162,6 +164,7 @@ export class CompositionHelper {
     private readonly send: (data: string, committed?: boolean) => void,
     private readonly stdinDisabled: () => boolean,
   ) {
+    this._editsComeLate = platform.isAppleWebKit || platform.isAndroid;
     this._isComposing = false;
     this._compositionPosition = { start: 0, end: 0 };
     this._dataAlreadySent = '';
@@ -319,7 +322,7 @@ export class CompositionHelper {
     this._edited = undefined;
   }
 
-  /** Keep Safari's provisional DOM edits out of Terminal._inputEvent and its 229 fallback. */
+  /** Keep Safari's provisional DOM edits, and one a 229 key's diff waits for, out of Terminal._inputEvent. */
   public input(ev: InputEvent, keyDownSeen = false): boolean {
     this._staged = undefined;
     const value = this._textarea.value;
@@ -329,7 +332,7 @@ export class CompositionHelper {
     const to = from + (data?.length ?? 0);
     this._edited = data && value.substring(from, to) === data ? { value, from, to, caret: to } : undefined;
     if (!this._replacementComposition) {
-      if (this.platform.isAppleWebKit && this._pendingTextareaChange && !ev.isComposing) {
+      if (this._editsComeLate && this._pendingTextareaChange && !ev.isComposing) {
         const lineBreak = ev.inputType === 'insertLineBreak';
         if (this._pendingTextareaChange(this._open229Keys > 0, lineBreak)) {
           if (lineBreak) this._textarea.value = '';
@@ -388,7 +391,7 @@ export class CompositionHelper {
     edited.caret = caret;
     // one key each: the embedder routes a lone arrow as a key in the program's cursor mode
     for (let i = 0; i < crossed; i++) this.send(arrow);
-    // a 229 diff still armed for this key (Apple WebKit) measures from the caret the move left
+    // a 229 diff still armed for this key measures from the caret the move left
     if (this._pendingTextareaChange) {
       this._pendingTextareaChange = undefined;
       this._handleAnyTextareaChanges();
@@ -604,6 +607,8 @@ export class CompositionHelper {
       if (ev.keyCode === 20 || ev.keyCode === 229) {
         // 20 is CapsLock, 229 is Enter
         // Continue composing if the keyCode is the "composition character"
+        // A space right after a syllable: its edit may come only after that commit's deferred send, which then diffs it
+        if (ev.keyCode === 229 && !this._isComposing) this._open229Key();
         return false;
       }
       if (ev.keyCode === 16 || ev.keyCode === 17 || ev.keyCode === 18) {
@@ -618,11 +623,7 @@ export class CompositionHelper {
     if (ev.keyCode === 229) {
       // If the "composition character" is used but gets to this point it means a non-composition
       // character (eg. numbers and punctuation) was pressed when the IME was active.
-      if (this.platform.isAppleWebKit) {
-        this._expireOpen229Keys();
-        this._open229Keys++;
-        this._last229KeyAt = performance.now();
-      }
+      this._open229Key();
       this._handleAnyTextareaChanges();
       return false;
     }
@@ -630,9 +631,16 @@ export class CompositionHelper {
     return true;
   }
 
-  /** Release an open Apple WebKit 229 key once all pending keys have lifted. */
+  private _open229Key(): void {
+    if (!this._editsComeLate) return;
+    this._expireOpen229Keys();
+    this._open229Keys++;
+    this._last229KeyAt = performance.now();
+  }
+
+  /** Release an open 229 key once all pending keys have lifted. */
   public keyup(ev: KeyboardEvent): void {
-    if (!this.platform.isAppleWebKit || this._open229Keys === 0) return;
+    if (!this._editsComeLate || this._open229Keys === 0) return;
     if (MODIFIER_KEYS.includes(ev.keyCode)) return;
     this._open229Keys = Math.max(0, this._open229Keys - 1);
     if (this._open229Keys === 0) this._pendingTextareaChange?.(false);
@@ -712,6 +720,7 @@ export class CompositionHelper {
           } finally {
             this._notePending();
           }
+          if (this._open229Keys > 0 && !this._isComposing && !this._pendingTextareaChange) this._handleAnyTextareaChanges();
         }
       }, 0);
     }
@@ -788,7 +797,7 @@ export class CompositionHelper {
       return true;
     };
     this._pendingTextareaChange = change;
-    setTimeout(() => change(this.platform.isAppleWebKit && this._open229Keys > 0), 0);
+    setTimeout(() => change(this._open229Keys > 0), 0);
   }
 
   /**
