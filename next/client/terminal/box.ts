@@ -152,7 +152,7 @@ export class TerminalBox {
       link: opened.link,
       said: () => this.#said,
       longer: () => this.#long ? this.#long.text : "",
-      marked: (text, as, copying) => { this.#look(); void this.#marked(text, as, copying); },
+      marked: (text, as, copying) => { this.#look(); this.#marked(text, as, copying); },
       // the other way to copy takes the focus, in the middle of what somebody types: that is for a tap
       copies: (text) => { if (settings.copies) void (async () => navigator.clipboard.writeText(text))().catch(() => this.#show({ copy: { text } })); },
       secret: (question) => this.#show({ question }),
