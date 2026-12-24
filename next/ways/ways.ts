@@ -102,10 +102,12 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
 
   "what changed: each file with what Git says of it, and a link in a text on the PC opens its file": { async walk({ page, open }) {
     await open("/next/pane/pay/changes");
+    await see(page.getByRole("heading", { name: /Changed files 3/ }));
     await page.getByRole("button", { name: /payments\.ts/ }).tap();
-    await see(page.getByText("+  if (cached) return cached.response;"));
-    await see(page.getByText(/3 files changed/));
-    await page.getByRole("link", { name: "Files" }).tap();
+    await see(page.locator('[data-s="+"]').getByText("if (cached) return cached.response;"));
+    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByText("Files", { exact: true }).tap();
     await page.getByRole("link", { name: "README.md" }).tap();
     await page.getByRole("link", { name: "처음 답" }).tap();
     await see(page.getByText("const KEEP_MS"));
@@ -115,7 +117,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     const boxes = page.locator("[data-box]"), names = () => page.locator("[data-box] h2 > span").allTextContents(), stand = (...wanted: string[]) => until(async () => String(await names()) === String(wanted));
     using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1>Payments</h1><input aria-label=note>", { headers: { "content-type": "text/html" } }) });
     await open("/next/pane/pay");
-    await page.getByRole("link", { name: "Files" }).click();
+    await page.getByRole("link", { name: "Files", exact: true }).click();
     await boxes.getByRole("link", { name: "README.md" }).click();
     await stand("README.md");
     ok(page.url().endsWith("/next/pane/pay"));
@@ -123,14 +125,14 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await boxes.getByRole("link", { name: "처음 답" }).click();
     await stand("README.md", "idempotency.ts");
     // the next one takes the place of the one that is not pinned, and the arrow brings that back
-    await page.locator("main > header").getByRole("link", { name: "Changes" }).click();
-    await stand("README.md", "shop");
-    await boxes.getByRole("button", { name: "Back" }).click();
+    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await stand("README.md", "Changed files 3");
+    await boxes.nth(1).getByRole("button", { name: "Back" }).click();
     await stand("README.md", "idempotency.ts");
     // one that is being written in stays too
     await boxes.nth(1).getByRole("button", { name: "Edit" }).click();
-    await page.locator("main > header").getByRole("link", { name: "Changes" }).click();
-    await stand("README.md", "idempotency.ts", "shop");
+    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await stand("README.md", "idempotency.ts", "Changed files 3");
     await boxes.nth(2).getByRole("button", { name: "Close" }).click();
     // a page the PC serves, which is not loaded anew because another box closes
     await page.getByRole("button", { name: "More" }).first().click();

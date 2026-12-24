@@ -1,5 +1,6 @@
 import { ChevronLeft } from "lucide-react";
 import { useEffect } from "react";
+import { fixed } from "../box/files.ts";
 import { change, placeOf, withOpen } from "../box/open.ts";
 import { cameFrom, go } from "../go.ts";
 import { later } from "../later.ts";
@@ -17,7 +18,7 @@ export function BoxScreen({ pcs, at }: ScreenProps) {
   const workspace = pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), beside = !narrow && place && workspace && `${pc.address}|${workspace.id}`;
   useEffect(() => {
     if (!beside) return;
-    change(beside, (all) => withOpen(all, place));
+    change(beside, (all) => withOpen(all, { pane: pane.id, at: fixed(pane, place.at) }));
     go(linkTo(pc, place.pane), true);
   }, [beside]);
   if (!place || !pc || !pane || !boxes || beside) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{!place || (pcs[0]!.seen !== null && !(pc && pane)) ? t.gone : t.opening}</main>;

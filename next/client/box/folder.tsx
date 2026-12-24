@@ -1,24 +1,18 @@
 import { ChevronDown, ChevronRight, FileText, Folder as FolderIcon, FolderOpen } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Folder } from "../../protocol/v1.ts";
-import { linkTo } from "../pcs.ts";
 import { t } from "../words.ts";
-import { ChangesList } from "./changes.tsx";
 import { linkToFile, nameOf, read } from "./files.ts";
-import { type BoxProps, Frame, PART_OF_SWITCH, ROW, Switch } from "./frame.tsx";
+import { type BoxProps, Frame, ROW } from "./frame.tsx";
 
-const HERE = "./.";
-
-/** The files of a folder, or with no `folder` what changed in the pane's repository: today's two lists, one tap apart. */
-export function FolderBox({ pc, pane, ends, folder }: BoxProps & { folder?: Folder }) {
-  return <Frame icon={FolderOpen} name={nameOf(folder?.path ?? pane.folder)} {...ends} tools={<Switch label={t.files}>
-    <a data-replace className={PART_OF_SWITCH} href={linkToFile(pc, pane.id, HERE)} aria-current={folder ? "page" : undefined}>{t.files}</a>
-    <a data-replace className={PART_OF_SWITCH} href={linkTo(pc, pane.id, "changes")} aria-current={folder ? undefined : "page"}>{t.changes}</a>
-  </Switch>}>
-    {folder ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-2 py-2 pb-safe">
-      {parentOf(folder.path) && <a className={`${ROW} pl-2 text-dim`} href={linkToFile(pc, pane.id, parentOf(folder.path)!)}><FolderIcon size={16} className="flex-none" />{t.folderAbove}</a>}
+/** The files of a folder, each folder in it opens in its place. */
+export function FolderBox({ pc, pane, ends, folder }: BoxProps & { folder: Folder }) {
+  const above = parentOf(folder.path);
+  return <Frame icon={FolderOpen} name={nameOf(folder.path)} {...ends}>
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-2 py-2 pb-safe">
+      {above && <a className={`${ROW} pl-2 text-dim`} href={linkToFile(pc, pane.id, above)}><FolderIcon size={16} className="flex-none" />{t.folderAbove}</a>}
       <Entries pc={pc} pane={pane} folder={folder} depth={0} />
-    </div> : <ChangesList pc={pc} pane={pane} />}
+    </div>
   </Frame>;
 }
 

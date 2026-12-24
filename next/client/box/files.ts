@@ -5,12 +5,13 @@ import { isLocalPage } from "./pages.ts";
 
 const WHOLE = /^(?:[\\/~]|[a-z]:)/i;
 
-/** The address of the box that shows `path`; one that begins nowhere is from the folder of the pane. A browser takes a lone dot out of an address. */
-export const linkToFile = (pc: PcView, pane: string, path: string): string => linkTo(pc, pane, `file/${encodeURIComponent(/^\.{1,2}$/.test(path) ? `./${path}` : path)}`);
+const linkToNamed = (pc: PcView, pane: string, named: string): string => linkTo(pc, pane, `file/${encodeURIComponent(/^\.{1,2}$/.test(named) ? `./${named}` : named)}`);
+/** The address of the box that shows `path`; one that begins nowhere is from the folder of the pane. A file may be named `notes:12`, which is no line of `notes`. */
+export const linkToFile = (pc: PcView, pane: string, path: string): string => linkToNamed(pc, pane, placed(path).line === null ? path : `${path}#L1`);
 
 /** The address of the box for what a text of the pane names: a page the PC serves, or a file from `folder`. */
 export const addressOf = (pc: PcView, pane: string, named: string, folder = ""): string =>
-  isLocalPage(named) ? linkTo(pc, pane, `web/${encodeURIComponent(named)}`) : linkToFile(pc, pane, folder && !WHOLE.test(named) ? `${folder}/${named}` : named);
+  isLocalPage(named) ? linkTo(pc, pane, `web/${encodeURIComponent(named)}`) : linkToNamed(pc, pane, folder && !WHOLE.test(named) ? `${folder}/${named}` : named);
 
 /** `a.ts:12`, `a.ts:12:5` and `a.ts#L12` are a file and the line in it. */
 export function placed(at: string): { path: string; line: number | null } {
@@ -21,6 +22,11 @@ export const nameOf = (path: string): string => path.replace(/[\\/]+$/, "").spli
 export const folderOf = (path: string): string => path.slice(0, -nameOf(path).length).replace(/[\\/]+$/, "");
 /** The same for each way to write a path from this pane. */
 export const wholePath = (pane: Pane, path: string): string => WHOLE.test(path) ? path : `${pane.folder}/${path.replace(/^(?:\.\/)+/, "")}`;
+
+/** The folder of a file as its pane sees it: without what is before the pane's own. */
+export const placeIn = (pane: Pane, path: string): string => { const folder = folderOf(path); return folder === pane.folder ? "" : pane.folder && folder.startsWith(`${pane.folder}/`) ? folder.slice(pane.folder.length + 1) : folder; };
+/** The end of a box's address, as it leads to the same file from any pane and after a `cd`. */
+export const fixed = (pane: Pane, at: string): string => at.startsWith("file/") && pane.folder ? `file/${encodeURIComponent(wholePath(pane, decodeURIComponent(at.slice("file/".length))))}` : at;
 
 export const urlOf = (pc: string, pane: string, path: string, more: Record<string, string> = {}): string => `${pc}/v1/files?${new URLSearchParams({ path, pane, ...more })}`;
 

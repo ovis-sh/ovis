@@ -1,7 +1,10 @@
 import { useSyncExternalStore } from "react";
 import { recall, remember } from "../remember.ts";
 
-/** What a box shows: the end of its address (`file/…`, `changes`, `web/…`), of the pane it was opened from. */
+/**
+ * What a box shows: the end of its address (`file/…`, `changes`, `web/…`), of the pane it was opened from; or `face`, the
+ * other face of the pane it stands beside: the terminal by its chat, and the chat by its terminal.
+ */
 export interface Place { pane: string; at: string }
 /** A box beside a pane, on a PC. `was`: what stood in it before, the last one last. */
 export interface Open extends Place { id: number; pinned?: boolean; was: readonly Place[] }
@@ -14,7 +17,8 @@ export function placeOf(path: string): Place & { pc: string } | null {
 }
 
 const same = (one: Place, other: Place): boolean => one.at === other.at && one.pane === other.pane;
-const web = ({ at }: Place): boolean => at.startsWith("web/");
+/** Boxes of one kind take each other's place. */
+const kindOf = ({ at }: Place): string => at === "changes" ? "file" : at.split("/")[0]!;
 
 /**
  * The boxes once `place` is open: where it stands already; else in the place of a box of its kind, the one the click came
@@ -23,9 +27,12 @@ const web = ({ at }: Place): boolean => at.startsWith("web/");
 export function withOpen(all: readonly Open[], { pane, at }: Place, { from, busy = [], instead = false }: { from?: number | undefined; busy?: readonly number[]; /** The other face of what it shows: no step to go back to. */ instead?: boolean } = {}): readonly Open[] {
   const place = { pane, at };
   if (all.some((box) => same(box, place))) return all;
-  const free = all.filter((box) => web(box) === web(place) && !box.pinned && !busy.includes(box.id));
+  const free = all.filter((box) => kindOf(box) === kindOf(place) && !box.pinned && !busy.includes(box.id));
   const into = free.find(({ id }) => id === from) ?? free.at(-1);
-  if (!into) return [...all, { ...place, id: Math.max(0, ...all.map(({ id }) => id)) + 1, was: [] }];
+  if (!into) {
+    const box: Open = { ...place, id: Math.max(0, ...all.map(({ id }) => id)) + 1, was: [] };
+    return at === "face" ? [box, ...all] : [...all, box];
+  }
   return all.map((box) => box === into ? { ...box, ...place, was: instead ? box.was : [...box.was, { pane: box.pane, at: box.at }].slice(-20) } : box);
 }
 /** The box `id` as it was a step before. */

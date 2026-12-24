@@ -1,61 +1,95 @@
-import { ExternalLink } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronRight, ExternalLink, GitCompare } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Changes } from "../../protocol/v1.ts";
+import type { Token } from "../chat/code.tsx";
 import { TOOL } from "../parts.tsx";
 import { t } from "../words.ts";
-import { changesOf, folderOf, linkToFile, nameOf, patchOf } from "./files.ts";
-import { type BoxProps, Note, PART_OF_SWITCH, ROW, Switch } from "./frame.tsx";
+import { folderOf, linkToFile, nameOf, patchOf, read } from "./files.ts";
+import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
+import { type Line, Lines, Parts } from "./lines.tsx";
+import { type Hunk, hunksOf } from "./patch.ts";
+import { Source, useColours } from "./source.tsx";
+import { useChanges } from "./use-changes.ts";
 
 type Changed = Changes["files"][number];
-/** Git's letter for what happened to a file, and its colour. */
-const SIGNS: Record<Changed["what"], [letter: string, tint: string]> = {
-  new: ["U", "bg-done-soft text-done"], added: ["A", "bg-done-soft text-done"], changed: ["M", "bg-working-soft text-working"], renamed: ["R", "bg-key text-dim"], deleted: ["D", "bg-blocked-soft text-blocked"], conflict: ["!", "bg-blocked-soft text-blocked"],
+/** Git's letter for what happened to a file, where it is more than a change, and its colour. */
+const SIGNS: Partial<Record<Changed["what"], [letter: string, tint: string]>> = {
+  new: ["U", "text-done"], added: ["A", "text-done"], renamed: ["R", "text-dim"], deleted: ["D", "text-blocked"], conflict: ["!", "text-blocked"],
 };
+const why = (code: string): string => t.noFile[code as keyof typeof t.noFile] ?? t.noFile.failed;
 
-/** What changed in the pane's repository, now or since the branch began; each file opens in its place. */
-export function ChangesList({ pc, pane }: Pick<BoxProps, "pc" | "pane">) {
-  const [branch, setBranch] = useState(false), [found, setFound] = useState<{ of: boolean; changes: Changes | { why: string } } | null>(null);
-  useEffect(() => {
-    const stop = new AbortController();
-    changesOf(pc.address, pane.id, branch, stop.signal).then((changes) => setFound({ of: branch, changes }), () => { if (!stop.signal.aborted) setFound((before) => before ?? { of: branch, changes: { why: "connection" } }); });
-    return () => stop.abort();
-  }, [branch, pc.address, pc.connection === "live", pane.id, pane.status]);
-  const changes = found?.of === branch ? found.changes : null, files = changes && "files" in changes ? changes.files : null;
+/** What changed in the pane's repository, now or since the branch began: the files, and the lines of the one that is chosen. */
+export function ChangesBox({ pc, pane, ends }: BoxProps) {
+  const [branch, setBranch] = useState(false), [chosen, choose] = useState<string | null>(null);
+  const changes = useChanges(pc, pane, branch), files = changes && "files" in changes ? changes.files : null;
+  // the first one is open at once
+  const file = files?.find(({ path }) => path === chosen) ?? files?.[0];
   const count = (which: "added" | "removed"): number => files?.reduce((sum, file) => sum + (file[which] ?? 0), 0) ?? 0;
-  return <>
-    <div className="flex flex-none flex-wrap items-center gap-2 border-b border-hair px-safe-3 py-2 text-sm">
-      <Switch label={t.changes}>{[false, true].map((of) => <button key={String(of)} type="button" className={PART_OF_SWITCH} aria-pressed={branch === of} onClick={() => setBranch(of)}>{of ? t.wholeBranch : t.notCommitted}</button>)}</Switch>
-      {files && <span className="ml-auto text-xs text-dim">{t.filesChanged(files.length)} <b className="font-medium text-done">+{count("added")}</b> <b className="font-medium text-blocked">−{count("removed")}</b></span>}
-    </div>
-    {!changes ? <Note>{t.opening}</Note> : !files ? <Note>{t.noFile[("why" in changes ? changes.why : "failed") as keyof typeof t.noFile] ?? t.noFile.failed}</Note>
-      : files.length === 0 ? <Note>{t.nothingChanged}</Note>
-      : <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-2 py-2 pb-safe">{files.map((file) => <ChangedFile key={file.path} pc={pc} pane={pane} changes={changes as Changes} file={file} />)}{(changes as Changes).cut && <li className="p-2 text-sm text-dim">{t.andMore}</li>}</ul>}
-  </>;
+  return <Frame icon={GitCompare} name={files?.length ? t.changedFiles(files.length) : t.changes} place={files?.length ? <Counts added={count("added")} removed={count("removed")} /> : undefined} {...ends}
+    tools={<Switch label={t.changes}>{[false, true].map((of) => <button key={String(of)} type="button" className={PART_OF_SWITCH} aria-pressed={branch === of} onClick={() => setBranch(of)}>{of ? t.wholeBranch : t.notCommitted}</button>)}</Switch>}>
+    {!changes ? <Note>{t.opening}</Note> : !files || "why" in changes ? <Note>{why("why" in changes ? changes.why : "failed")}</Note> : !file ? <Note>{t.nothingChanged}</Note> : <>
+      <ul className="max-h-[38%] flex-none overflow-y-auto overscroll-contain border-b border-hair px-safe-1.5 pb-1.5" aria-label={t.changes}>{files.map((one) => {
+        const [letter, tint] = SIGNS[one.what] ?? [], on = one === file, href = linkToFile(pc, pane.id, `${changes.root}/${one.path}`);
+        return <li key={one.path} className={`flex items-center rounded-md ${on ? "bg-row" : "hover:bg-row-hover"}`}>
+          <button type="button" className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-2 text-left text-sm touch:min-h-11" aria-current={on || undefined} onClick={() => choose(one.path)}>
+            {/* a long path loses its start: the name says most */}
+            <span className="flex min-w-0 flex-1" title={one.was ? `${one.was} → ${one.path}` : one.path}><span className="min-w-0 truncate text-dim">{folderOf(one.path)}</span><span className="max-w-full flex-none truncate font-medium text-strong">{folderOf(one.path) && <span className="font-normal text-dim">/</span>}{nameOf(one.path)}</span></span>
+            {letter && <b className={`flex-none font-mono text-xs font-semibold ${tint}`} title={t.what[one.what]}>{letter}</b>}
+            {one.added !== null && one.removed !== null && <Counts added={one.added} removed={one.removed} />}
+          </button>
+          {on && one.what !== "deleted" && <a className={`${TOOL} size-8 text-dim`} href={href} aria-label={t.openFile(nameOf(one.path))} title={t.openFile(nameOf(one.path))}><ExternalLink size={14} /></a>}
+        </li>;
+      })}{changes.cut && <li className="p-2 text-sm text-dim">{t.andMore}</li>}</ul>
+      <Patch key={`${changes.from}|${file.path}`} pc={pc} pane={pane} changes={changes} file={file} />
+    </>}
+  </Frame>;
 }
 
-function ChangedFile({ pc, pane, changes: { root, from }, file }: Pick<BoxProps, "pc" | "pane"> & { changes: Changes; file: Changed }) {
-  const { path, what, added, removed } = file, [letter, tint] = SIGNS[what], href = linkToFile(pc, pane.id, `${root}/${path}`);
-  const [open, setOpen] = useState(false), [patch, setPatch] = useState<string | null>(null);
+const Counts = ({ added, removed }: { added: number; removed: number }) => <span className="flex-none font-mono text-xs"><span className="text-done">+{added}</span> <span className="text-blocked">−{removed}</span></span>;
+
+/** The lines of one file that came and went. A long one is folded: what is cut off at the right is lost to whoever reads. */
+function Patch({ pc, pane, changes, file }: Pick<BoxProps, "pc" | "pane"> & { changes: Changes; file: Changed }) {
+  const [found, setFound] = useState<{ patch: string } | { whole: string } | { why: string } | null>(null), path = `${changes.root}/${file.path}`;
+  /** Git knows no lines of a file it was never told of: all of them are new. */
+  const whole = useCallback(async (signal?: AbortSignal): Promise<string | null> => { const now = await read(pc.address, pane.id, path, signal); return now.kind === "text" ? now.text : null; }, [pc.address, pane.id, path]);
   useEffect(() => {
-    if (!open) return;
     const stop = new AbortController();
-    patchOf(pc.address, pane.id, from, file, stop.signal).then(setPatch, (error: Error) => { if (!stop.signal.aborted) setPatch(`\n@@ ${t.noFile[error.message as keyof typeof t.noFile] ?? t.noFile.connection}`); });
+    const asked = file.what === "new" ? whole(stop.signal).then((text) => text === null ? { why: "" } : { whole: text }) : patchOf(pc.address, pane.id, changes.from, file, stop.signal).then((patch) => ({ patch }));
+    asked.then(setFound, (error: Error) => { if (!stop.signal.aborted) setFound({ why: error.message in t.noFile ? error.message : "connection" }); });
     return () => stop.abort();
-  }, [open, pc.address, pane.id, from, path, added, removed]);
-  const row = <><b className={`grid size-5 flex-none place-items-center rounded-xs font-mono text-xs ${tint}`} title={t.what[what]}>{letter}</b><span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="max-w-full flex-none truncate">{nameOf(path)}</span><small className="min-w-0 truncate font-mono text-xs text-dim">{folderOf(path)}</small></span>
-    {added !== null && removed !== null && <span className="flex-none font-mono text-xs"><span className="text-done">+{added}</span> <span className="text-blocked">−{removed}</span></span>}</>;
-  // of a new one all is new: the file itself says it best
-  if (what === "new") return <li><a className={`${ROW} pl-2`} href={href}>{row}</a></li>;
-  return <li>
-    <div className="flex items-center"><button type="button" className={`${ROW} min-w-0 flex-1 pl-2`} aria-expanded={open} onClick={() => setOpen(!open)}>{row}</button>{what !== "deleted" && <a className={`${TOOL} text-dim`} href={href} aria-label={t.openFile(nameOf(path))} title={t.openFile(nameOf(path))}><ExternalLink size={14} /></a>}</div>
-    {open && patch !== null && <Patch text={patch} />}
-  </li>;
+    // read anew with each list, as the number of its lines may be the same after another change
+  }, [changes, whole]);
+  if (!found) return <Note>{t.opening}</Note>;
+  if ("why" in found) return <Note>{found.why ? why(found.why) : t.notShown}</Note>;
+  return "whole" in found ? <Source path={file.path} text={found.whole} wrap line={null} added /> : <Hunks path={file.path} patch={found.patch} whole={file.what === "deleted" ? null : whole} />;
 }
 
-/** What Git writes of one file, without the lines that only name it. */
-function Patch({ text }: { text: string }) {
-  const start = text.search(/^@@/m), lines = (start < 0 ? text : text.slice(start)).replace(/\n$/, "").split("\n");
-  return <pre className="mx-2 mb-2 max-h-[70vh] overflow-auto overscroll-x-contain rounded-lg border border-hair-strong bg-code py-1 text-sm/5"><code className="block w-max min-w-full">{lines.map((line, i) => (
-    <span key={i} className={`block px-3 ${line.startsWith("@@") ? "text-dim" : line.startsWith("+") ? "bg-done-soft" : line.startsWith("-") ? "bg-blocked-soft" : ""}`}>{line || " "}</span>
-  ))}</code></pre>;
+function Hunks({ path, patch, whole }: { path: string; patch: string; whole: (() => Promise<string | null>) | null }) {
+  const hunks = useMemo(() => hunksOf(patch), [patch]);
+  const texts = useMemo(() => hunks.flatMap(({ lines }) => (["-", "+"] as const).map((but) => lines.filter(({ sign }) => sign !== but).map(({ text }) => text).join("\n"))), [hunks]);
+  const colours = useColours(path, texts);
+  if (hunks.length === 0) return <Note>{t.notShown}</Note>;
+  return <Lines most={Math.max(...hunks.map(({ after }) => after))} wrap label={nameOf(path)}>
+    {hunks.map((hunk, i) => <OneHunk key={hunk.from} hunk={hunk} before={hunks[i - 1]?.after ?? 1} now={colours?.[2 * i]} old={colours?.[2 * i + 1]} whole={whole} />)}
+  </Lines>;
+}
+
+/** What changed at one place, and above it what stands unchanged since the place before, once somebody wants to see that. */
+function OneHunk({ hunk: { from, lines }, before, now, old, whole }: { hunk: Hunk; before: number; now: Token[][] | undefined; old: Token[][] | undefined; whole: (() => Promise<string | null>) | null }) {
+  const [between, setBetween] = useState<readonly string[] | null>(null);
+  const line = useMemo(() => {
+    let isNow = 0, wasOld = 0;
+    const all = lines.map(({ text, ...line }): Line => {
+      const at = { now: isNow, old: wasOld };
+      if (line.sign !== "-") isNow++;
+      if (line.sign !== "+") wasOld++;
+      return { ...line, text: (line.sign === "-" ? old?.[at.old] : now?.[at.now]) ?? text };
+    });
+    return (at: number): Line => all[at]!;
+  }, [lines, now, old]);
+  const above = useCallback((at: number): Line => ({ n: before + at, text: between?.[at] ?? "" }), [between, before]);
+  return <>
+    {between ? <Parts count={between.length} line={above} /> : whole && from > before && <button type="button" className="my-1 flex h-7 w-full items-center gap-2 bg-chrome px-3 font-sans text-xs text-dim hover:text-text touch:h-11" onClick={() => { whole().then((text) => { if (text !== null) setBetween(text.split("\n").slice(before - 1, from - 1)); }, () => {}); }}><ChevronRight size={13} />{t.unchanged(from - before)}</button>}
+    <Parts count={lines.length} line={line} />
+  </>;
 }

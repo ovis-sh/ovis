@@ -6,12 +6,14 @@ import { keep, kept } from "../kept.ts";
 import { type Choice, More } from "../more.tsx";
 import { TOOL, useNarrow } from "../parts.tsx";
 import { t } from "../words.ts";
-import { addressOf, folderOf, nameOf, type Opened, placed, read, save, urlOf, wholePath } from "./files.ts";
+import { addressOf, folderOf, nameOf, type Opened, placed, placeIn, read, save, urlOf, wholePath } from "./files.ts";
 import { FolderBox } from "./folder.tsx";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
 import { Source } from "./source.tsx";
 
 type Text = Extract<Opened, { kind: "text" }>;
+/** A longer text is shown as its source, which is drawn part by part. */
+const MOST_READ = 300_000;
 /** What somebody wrote over the text with `tag` and has not saved. It is kept on the device until they save it or drop it. */
 interface Edit { tag: string; text: string }
 
@@ -36,7 +38,7 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
   const shown = opened && opened.kind !== "none" ? url({ v: opened.tag }) : "", name = nameOf(path);
   const download = <a className="text-accent" href={url({ download: "" })} download>{t.download}</a>;
-  return <Frame icon={FileText} name={name} place={folderOf(path)} {...ends} tools={opened && opened.kind !== "none" && <Tools {...given} choices={opened.kind === "other" ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => { window.open(shown, "_blank", "noopener"); } }]} />}>
+  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} {...ends} tools={opened && opened.kind !== "none" && <Tools {...given} choices={opened.kind === "other" ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => { window.open(shown, "_blank", "noopener"); } }]} />}>
     {!opened ? <Note>{t.opening}</Note>
       : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}{opened.why === "too_large" && <><br />{download}</>}</Note>
       : opened.kind === "image" ? <div className="grid min-h-0 flex-1 place-items-center overflow-auto p-4"><img className="max-h-full max-w-full object-contain" src={shown} alt={name} /></div>
@@ -57,11 +59,11 @@ function Tools({ pc, pane, path, choices }: Omit<Given, "ends"> & { choices: rea
 
 function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; line: number | null; onEdit: () => void }) {
   const { pc, pane, path, ends } = given, narrow = useNarrow();
-  const reads = /\.(?:md|markdown)$/i.test(path);
+  const reads = /\.(?:md|markdown)$/i.test(path) && opened.text.length < MOST_READ;
   const [read, setRead] = useState(reads && line === null), [wrap, setWrap] = useState(narrow && /\.(?:md|markdown|txt|log)$/i.test(path));
   // a link in it is from where the file stands
   const from = useCallback((named: string): string => addressOf(pc, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
-  return <Frame icon={FileText} name={nameOf(path)} place={folderOf(path)} {...ends} tools={<>
+  return <Frame icon={FileText} name={nameOf(path)} place={placeIn(pane, path)} {...ends} tools={<>
     {reads && <Switch label={nameOf(path)}>{[true, false].map((as) => <button key={String(as)} type="button" className={PART_OF_SWITCH} aria-pressed={read === as} onClick={() => setRead(as)}>{as ? t.reading : t.source}</button>)}</Switch>}
     {opened.editable && <button type="button" className={TOOL} aria-label={t.edit} title={t.edit} onClick={onEdit}><Pencil size={16} /></button>}
     <Tools {...given} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], { icon: Copy, label: t.copyAll, act: () => void copy(opened.text) }]} />
@@ -95,7 +97,7 @@ function Editor({ opened, edit, write, onSaved, ...given }: Given & { opened: Te
   }
   const leave = (): void => { if (!changed || confirm(t.dropEdit)) write(null); };
 
-  return <Frame icon={Pencil} name={nameOf(path)} place={folderOf(path)} {...ends} tools={<>
+  return <Frame icon={Pencil} name={nameOf(path)} place={placeIn(pane, path)} {...ends} tools={<>
     <button type="button" className="h-8.5 flex-none rounded-md px-3 text-sm text-dim hover:bg-hover touch:h-11" onClick={leave}>{t.cancel}</button>
     <button type="button" className="h-8.5 flex-none rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-9" disabled={state === "saving" || !changed} onClick={() => void store(edit.tag)}>{state === "saving" ? t.saving : t.save}</button>
   </>}>

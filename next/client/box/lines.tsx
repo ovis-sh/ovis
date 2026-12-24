@@ -1,0 +1,48 @@
+import { type CSSProperties, memo, type ReactNode, useEffect, useRef, useState } from "react";
+import type { Token } from "../chat/code.tsx";
+
+/** A line as it is drawn: its number, its text or that in its colours, and whether it came or went. */
+export interface Line { n: number; text: string | readonly Token[]; sign?: "+" | "-" }
+
+/** So many lines are drawn as one part, which costs nothing until it comes near. */
+const PART = 200;
+/** In a longer text a part has no lines before it was near: a phone would stand still over a million of them. */
+const MOST_AT_ONCE = 5_000;
+
+/** The colours of a text, line by line: a comment over several lines is cut where they end. */
+export function byLine(tokens: readonly Token[]): Token[][] {
+  const lines: Token[][] = [[]];
+  for (const { text, type } of tokens) text.split("\n").forEach((part, i) => {
+    if (i > 0) lines.push([]);
+    if (part) lines[lines.length - 1]!.push({ text: part, type });
+  });
+  return lines;
+}
+
+/** A box of lines with numbers and signs that are not copied, for `Parts` of a file with `most` lines. `mark` is the one to show. */
+export function Lines({ most, mark = null, wrap, label, children }: { most: number; mark?: number | null; wrap: boolean; label: string; children: ReactNode }) {
+  const box = useRef<HTMLPreElement>(null);
+  useEffect(() => { if (mark !== null) box.current?.querySelector(`[data-n="${mark}"]`)?.scrollIntoView({ block: "center" }); }, [mark]);
+  return <pre ref={box} tabIndex={0} aria-label={label} className={`lines min-h-0 flex-1 overflow-auto overscroll-contain py-2 text-sm/5 outline-none ${wrap ? "wraps" : ""}`} style={{ "--n": `${Math.max(3, String(most).length)}ch` } as CSSProperties}>{children}</pre>;
+}
+
+/** `count` lines, each as `line` tells it. */
+export const Parts = ({ count, line, mark = null }: { count: number; line: (at: number) => Line; mark?: number | null }) => <>
+  {Array.from({ length: Math.ceil(count / PART) }, (_, i) => <Part key={i} from={i * PART} to={Math.min(count, (i + 1) * PART)} line={line} late={count > MOST_AT_ONCE} mark={mark !== null && mark > i * PART && mark <= (i + 1) * PART ? mark : null} />)}
+</>;
+
+const Part = memo(function Part({ from, to, line, late, mark }: { from: number; to: number; line: (at: number) => Line; late: boolean; mark: number | null }) {
+  const [near, setNear] = useState(!late || mark !== null), own = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (near) return;
+    const watch = new IntersectionObserver((seen) => { if (seen.some(({ isIntersecting }) => isIntersecting)) setNear(true); }, { root: own.current!.closest("pre"), rootMargin: "1500px 0px" });
+    watch.observe(own.current!);
+    return () => watch.disconnect();
+  }, [near]);
+  const height = `${(to - from) * 1.25}rem`;
+  if (!near) return <div ref={own} style={{ height }} />;
+  return <div className="part" style={{ containIntrinsicSize: `auto 100% auto ${height}` }}>{Array.from({ length: to - from }, (_, i) => {
+    const { n, text, sign } = line(from + i);
+    return <div key={i} data-n={n} data-s={sign} className={n === mark ? "bg-accent-soft" : undefined}>{typeof text === "string" ? text : text.map(({ text, type }, i) => type ? <span key={i} className={`c-${type}`}>{text}</span> : text)}{"\n"}</div>;
+  })}</div>;
+});
