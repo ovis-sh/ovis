@@ -18,20 +18,24 @@ export const askedIn = ({ id, text, about, options }: Question): string => JSON.
  * whether it counts.
  */
 export function useRead(content: string) {
-  const [read, setRead] = useState<string | null>(null), [turn, setTurn] = useState(0);
-  const now = `${turn} ${content}`, fresh = read !== now;
+  const [stands, setStands] = useState({ content, read: false });
+  // at once: words that come back are as new as others
+  if (stands.content !== content) setStands({ content, read: false });
+  const fresh = stands.content !== content || !stands.read;
   useEffect(() => {
-    const timer = setTimeout(() => setRead(now), FRESH_MS);
+    if (stands.read) return;
+    const timer = setTimeout(() => setStands({ ...stands, read: true }), FRESH_MS);
     return () => clearTimeout(timer);
-  }, [now]);
+  }, [stands]);
   const began = useRef(true);
   return {
     fresh,
     /** The same words are new again, as where they came to stand under the finger. */
-    anew: (): void => setTurn(turn + 1),
+    anew: (): void => setStands({ content, read: false }),
     begins: {
       onPointerDownCapture: (event: PointerEvent): void => { began.current = !fresh; if (fresh) event.preventDefault(); },
-      onKeyDownCapture: ({ repeat }: KeyboardEvent): void => { began.current = !fresh && !repeat; },
+      // any other key, pressed while one of these is held, begins nothing
+      onKeyDownCapture: ({ key, repeat }: KeyboardEvent): void => { if (key === "Enter" || key === " ") began.current = !fresh && !repeat; },
     },
     isMeant: (): boolean => { const meant = began.current && !fresh; began.current = true; return meant; },
   };

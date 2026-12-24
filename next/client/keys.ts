@@ -46,7 +46,8 @@ export function useKey(key: Key, act: (() => void) | undefined): void {
 /** Does what the key does. */
 export const press = (key: Key): void => acts.get(key)?.();
 
-/** The key as it is written on a keyboard: `Ctrl+Shift+K`, or `⇧⌘K` on a Mac. */
+/** The key as it is written on a keyboard: `Ctrl+Shift+K`, or `⇧⌘K` on a Mac. None is, where somebody chose it for another one. */
 export function written(key: Key): string | undefined {
-  return chordOf(key)?.split("+").map((part) => NAMES[part] ?? (part.length === 1 ? part.toUpperCase() : part)).join(MAC ? "" : "+");
+  const chord = chordOf(key);
+  return chords.get(chord) !== key ? undefined : chord?.split("+").map((part) => NAMES[part] ?? (part.length === 1 ? part.toUpperCase() : part)).join(MAC ? "" : "+");
 }

@@ -447,6 +447,24 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual(pc.typed, []);
   } },
 
+  "a question that came while the list of a phone was open waits for that, and the next one is told beside an answer too late": { async walk({ page, pc, open }) {
+    await elsewhere(page, open);
+    await page.getByRole("link", { name: /^Back/ }).tap();
+    await page.waitForURL("**/next/");
+    asks(pc, "refund");
+    await see(page.locator(".agents h2 b", { hasText: "2" }));
+    equal(await note(page).count(), 0);
+    await page.locator(".workspace").getByRole("link", { name: "brave-valley" }).tap();
+    await see(note(page).getByText("환불 단추 만들기"));
+    pc.next = (request) => { asks(pc, "refund", { id: "q2" }); return { request, result: "gone", now: null }; };
+    await tap(note(page).getByRole("button", { name: "Yes" }));
+    await see(note(page).getByText("Too late"));
+    equal(await note(page).getByRole("button", { name: "Yes" }).count(), 0);
+    await tap(note(page).getByRole("button", { name: "Dismiss" }));
+    await see(note(page).getByRole("button", { name: "Yes" }));
+    deepEqual(pc.typed, []);
+  } },
+
   "long work that ends elsewhere is one line that leaves by itself": { async walk({ page, pc, open }) {
     await elsewhere(page, open);
     pc.change("export", { status: "working", since: Date.now() });

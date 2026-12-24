@@ -1,5 +1,6 @@
 import { Check, CircleHelp, LoaderCircle, TriangleAlert, X } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { plain } from "../protocol/plain.ts";
 import { askedIn, saidOf, useRead } from "./card.tsx";
 import { Drawing } from "./chat/drawing.tsx";
@@ -12,8 +13,8 @@ import { t } from "./words.ts";
 
 /** So long the line of something that needs no answer stays. */
 const HOLD_MS = 3_600;
-/** What one line takes, with the room under it. */
-const LINE_PX = 72;
+/** What one line takes, with the room under it, in the size of the page's letters. */
+const LINE_REM = 4.5;
 /** A finger that goes up this far puts the note away. */
 const SWIPE_PX = 18;
 
@@ -31,10 +32,10 @@ export function Note({ pcs, news, outbox }: { pcs: readonly PcView[]; news: News
 function One({ item: { key, address, pane, question }, sent, news, outbox, place, pc, many, others }: {
   item: Item; sent: Sent | undefined; news: News; outbox: Outbox; place: RefObject<HTMLDivElement | null>; pc: PcView | undefined; many: boolean; others: number;
 }) {
-  const said = sent && saidOf(sent);
+  const said = sent && saidOf(sent), trouble = sent && isTrouble(sent) ? sent : undefined;
   const box = useRef<HTMLElement>(null), words = useRef<HTMLDivElement>(null);
   const { form, whole } = useFit(place, box, words, question ? askedIn(question) : null);
-  const { fresh, begins, isMeant } = useRead(JSON.stringify([question && askedIn(question), form, whole]));
+  const { fresh, begins, isMeant } = useRead(JSON.stringify([question && askedIn(question), form, whole, trouble?.request]));
   useEffect(() => {
     if (question) return;
     const timer = setTimeout(() => news.drop(key), HOLD_MS);
@@ -43,8 +44,8 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
   const from = useRef(0), swiped = useRef(false);
 
   if (form === null) return null;
-  const answers = question && whole ? plain(question) : null;
-  const out = sent && !isTrouble(sent) && sent.what.kind === "answer" ? sent.what.options[0] : undefined;
+  const answers = question && whole && sent?.state !== "gone" ? plain(question) : null;
+  const out = sent && !trouble && sent.what.kind === "answer" ? sent.what.options[0] : undefined;
   const give = (id: string): void => { if (question && out === undefined) outbox.send(address, pane.id, { kind: "answer", question, options: [id], text: null }); };
   const href = `/next${address}/pane/${encodeURIComponent(pane.id)}`;
   const where = pc && [workspacesOf(pc).find(({ panes }) => panes.includes(pane.id))?.name, many && pcOf(pc)?.name].filter(Boolean).join(" · ");
@@ -56,7 +57,8 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
     // a press takes the focus from nobody: who types goes on, and a word that is being composed stays whole
     <section ref={box} aria-label={t.news} className={`note touch-none bg-bg text-text rounded-2xl ${form === "all" ? "p-3" : "px-3 py-1"}`} onMouseDown={(event) => event.preventDefault()}
       {...begins} onPointerDownCapture={(event) => { from.current = event.clientY; swiped.current = false; begins.onPointerDownCapture(event); }}
-      onPointerUp={(event) => { if (event.clientY - from.current < -SWIPE_PX) { swiped.current = true; if (!fresh) news.drop(key); } }}
+      onPointerMove={(event) => { if (event.buttons > 0 && event.clientY - from.current < -SWIPE_PX) swiped.current = true; }}
+      onPointerUp={() => { if (swiped.current && isMeant()) news.drop(key); }}
       onClickCapture={(event) => { if (!isMeant() || swiped.current) { event.preventDefault(); event.stopPropagation(); } }}>
       <header className="flex items-center gap-2.5">
         <a href={href} draggable={false} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 pl-1">
@@ -77,7 +79,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
           {answers && answer(answers.no, t.no, "bg-raised text-strong")}
           <a href={href} draggable={false} className={`${button} ${answers ? "text-dim" : "bg-raised text-strong"}`}>{t.view}</a>
         </div>
-        {said && <p className={`mt-2 px-1 text-xs/normal ${isTrouble(sent) ? "text-blocked" : "text-dim"}`}>{said}</p>}
+        {said && <p className={`mt-2 px-1 text-xs/normal ${trouble ? "text-blocked" : "text-dim"}`}>{said}</p>}
       </>}
     </section>
   );
@@ -85,24 +87,27 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
 
 /**
  * How much of a note there is room for above the message box, or above the question or the keyboard that took its
- * place: all of it, its one line, or nothing. `whole`: every word of what is asked can be seen.
+ * place: all of it, its one line, or nothing. `whole`: every word of what is asked can be seen, also by somebody who has not drawn the page larger than the screen.
  */
 function useFit(place: RefObject<HTMLElement | null>, box: RefObject<HTMLElement | null>, words: RefObject<HTMLElement | null>, content: string | null): { form: "all" | "line" | null; whole: boolean } {
   const [room, setRoom] = useState(Infinity), [size, setSize] = useState({ of: "", height: 0, whole: false });
   const of = `${window.innerWidth} ${content}`, known = size.of === of;
   useLayoutEffect(() => {
-    const screen = place.current!.parentElement!, floors = [...screen.querySelectorAll(".card, .composer")];
+    // a note that comes with its place is there before React names that
+    const top = place.current ?? box.current!.parentElement!, screen = top.parentElement!, floors = [...screen.querySelectorAll(".card, .composer")];
     const measure = (): void => {
-      setRoom(Math.min(screen.getBoundingClientRect().bottom, ...floors.map((floor) => floor.getBoundingClientRect().top)) - place.current!.getBoundingClientRect().top);
+      setRoom(Math.min(screen.getBoundingClientRect().bottom, ...floors.map((floor) => floor.getBoundingClientRect().top)) - top.getBoundingClientRect().top);
       if (!box.current || !words.current) return;
-      const next = { of, height: box.current.offsetHeight, whole: words.current.offsetHeight <= words.current.parentElement!.clientHeight };
+      const next = { of, height: box.current.offsetHeight, whole: words.current.offsetHeight <= words.current.parentElement!.clientHeight && (visualViewport?.scale ?? 1) < 1.01 };
       setSize((now) => now.of === next.of && now.height === next.height && now.whole === next.whole ? now : next);
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    // before the next picture: what grew is never seen under the note
+    const again = (): void => flushSync(measure), observer = new ResizeObserver(again);
+    visualViewport?.addEventListener("resize", again);
     for (const element of [screen, ...floors, box.current, words.current]) if (element) observer.observe(element);
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); visualViewport?.removeEventListener("resize", again); };
   });
-  if (room < LINE_PX) return { form: null, whole: false };
+  if (room < LINE_REM * Number.parseFloat(getComputedStyle(document.documentElement).fontSize)) return { form: null, whole: false };
   return content !== null && (!known || size.height + 8 <= room) ? { form: "all", whole: known && size.whole } : { form: "line", whole: false };
 }

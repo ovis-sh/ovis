@@ -6,6 +6,7 @@ import { copy } from "../chat/code.tsx";
 import { go } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import type { ScreenProps } from "../main.tsx";
+import { answerTo } from "../news.ts";
 import { More } from "../more.tsx";
 import icon from "../icon.png";
 import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
@@ -113,7 +114,7 @@ function Chat(props: FaceProps) {
   const { pc, pane, outbox } = props, { address } = pc;
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const question = questionIn(pc, pane.id);
-  const answered = question && all.findLast((item) => item.address === address && item.pane === pane.id && item.what.kind === "answer" && item.what.question.id === question.id);
+  const answered = question && answerTo(all, address, question);
   return (
     <>
       <OldTerminal {...props} />
