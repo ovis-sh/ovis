@@ -120,7 +120,7 @@ export class List {
   async #read(): Promise<void> {
     try {
       const { version, workspaces, tabs, panes: found, marks } = await this.runtime.read(), panes = this.#names.of(found, tabs);
-      const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces : this.#repos.place(workspaces), this.rests.of(panes, marks), this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]), first = this.#pc.version === null;
+      const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.rests.of(panes, marks), this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]), first = this.#pc.version === null;
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id), ...this.told() };
       const here = new Set(panes.map(({ id }) => id));
       // herdr tells of a closed tab, not of its panes: the host may still name one that ended with it
