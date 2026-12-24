@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, GitBranch, Monitor, PanelLeft, Pin, Plus, Settings } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
 import { Edge, useSize } from "../edge.tsx";
 import { go } from "../go.ts";
@@ -56,7 +56,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   const [height, resize] = useSize("ovis:next-folders-height", "ovis:sidebar-split");
   /** One that stands alone needs no name, but for another one than the PC the page came from. */
   const many = pcs.length > 1 || pcs[0]!.id !== null;
-  const field = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLInputElement>(null), list = useOpenInSight(pcs.some(({ connection }) => connection === "connecting"));
   // a phone's list has to come first
   useKey("search", () => { if (narrow) go(`${HOME}/`); setWanted(wanted ?? ""); field.current?.focus(); field.current?.select(); });
   const searching = wanted !== null, away = narrow && !covered, newHere = useNewHere(NEW_HERE);
@@ -115,7 +115,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   const folds = hide && <button type="button" {...use("sidebar_by_button")} className={`${BUTTON} text-dim`} aria-label={t.hideList} title={t.hideList} onClick={hide}><PanelLeft size={16} /></button>;
   if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-2">{folds && <div className="flex justify-end">{folds}</div>}<p className="p-6">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></p></section>;
   return (
-    <section tabIndex={-1} className="list flex h-full min-h-0 flex-col border-hair bg-chrome pl-safe text-sm outline-none max-wide:border-r touch:text-base" aria-label={t.workspaces}>
+    <section ref={list} tabIndex={-1} className="list flex h-full min-h-0 flex-col border-hair bg-chrome pl-safe text-sm outline-none max-wide:border-r touch:text-base" aria-label={t.workspaces}>
       {narrow && <Restarted pcs={all} />}
       {menu && <menu.ListMenu {...{ pcs: all, fold }} chosen={covered ? undefined : chosen} isOpen={word ? undefined : isUnfolded} />}
       <div className="flex flex-none items-center gap-1 px-2 py-2 touch:pt-2.5">
@@ -211,6 +211,30 @@ function useFolds(): [isOpen: (key: string, usual?: boolean) => boolean, fold: (
   const [chosen, choose] = useState<Readonly<Record<string, boolean>>>(() => { const kept = saved(FOLDS); return kept === null || typeof kept !== "object" || Array.isArray(kept) ? {} : kept as Record<string, boolean>; });
   useEffect(() => { remember(FOLDS, JSON.stringify(chosen)); }, [chosen]);
   return [(key, usual = true) => chosen[key] ?? usual, (key, open) => choose((now) => ({ ...now, [key]: open }))];
+}
+
+/** While the list comes, the rows of what is open are brought into sight in both its halves; `comes` until every PC was heard of, whose rows may push them out again. No row moves for one that is in sight, nor where somebody has scrolled. */
+function useOpenInSight(comes: boolean): RefObject<HTMLElement | null> {
+  const list = useRef<HTMLElement>(null), left = useRef<Map<Element, number> | null>(new Map());
+  useLayoutEffect(() => {
+    if (!left.current || !list.current) return;
+    const bring = (): void => {
+      if (!left.current || !list.current?.offsetHeight) return;
+      for (const half of list.current.querySelectorAll(".scrolls")) {
+        const row = half.querySelector("[aria-current]")?.closest("li > *")?.getBoundingClientRect(), { top, bottom } = half.getBoundingClientRect();
+        if (!row || half.scrollTop !== (left.current.get(half) ?? 0)) continue;
+        if (row.top < top || row.bottom > bottom) half.scrollTop += (row.top + row.bottom - top - bottom) / 2;
+        left.current.set(half, half.scrollTop);
+      }
+      if (!comes) left.current = null;
+    };
+    bring();
+    // that of a phone has no height until its drawer is opened
+    const sizes = new ResizeObserver(bring);
+    sizes.observe(list.current);
+    return () => sizes.disconnect();
+  });
+  return list;
 }
 
 const pullsOf = ({ pulls = [] }: Workspace): string[] => pulls.map(({ number, title }) => `#${number} ${title}`);

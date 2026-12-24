@@ -2845,6 +2845,25 @@ export const WAYS: Ways = {
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
   } },
 
+  "what is open comes into sight in the list once, and only where it is not": { size: { width: 1280, height: 420 }, async walk({ page, pcs, open }) {
+    const halves = page.locator(".list .scrolls"), at = (): Promise<number[]> => halves.evaluateAll((all) => all.map(({ scrollTop }) => scrollTop));
+    const inSight = (): Promise<boolean> => halves.evaluateAll((all) => all.length === 2 && all.every((half) => {
+      const row = half.querySelector("[aria-current]")?.getBoundingClientRect(), { top, bottom } = half.getBoundingClientRect();
+      return row !== undefined && row.top >= top && row.bottom <= bottom;
+    }));
+    await open("/next/pc/hatch/pane/copy");
+    await until(inSight);
+    ok((await at()).every((top) => top > 0));
+    // whoever scrolls back up is left there, whatever comes
+    await halves.evaluateAll((all) => { for (const half of all) half.scrollTop = 0; });
+    pcs.get("hatch")!.change("copy", { title: "첫 화면 그림" });
+    await see(page.locator(".agents").getByText("첫 화면 그림"));
+    deepEqual(await at(), [0, 0]);
+    await open("/next/pane/pay");
+    await until(inSight);
+    deepEqual(await at(), [0, 0]);
+  } },
+
   "the pull requests and the load of the PC stand in the status line, and a pull request is found by its number": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
     await open("/next/pane/refund");
     const line = page.locator("main footer");
