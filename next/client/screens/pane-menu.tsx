@@ -32,18 +32,20 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
         ...several(words.closeOthers, CopyX, tabs.filter((one) => one !== tab)), ...several(words.closeRight, ArrowRightToLine, tabs.slice(at + 1)),
       ] };
     }
-    const link = asked?.on.closest<HTMLAnchorElement>("a[href]"), whole = tab.alone !== null;
+    // the title over a pane is one only for the pane itself
+    const link = asked?.on.closest<HTMLAnchorElement>("a[href]:not(header *)"), whole = tab.alone !== null;
     return pane ? { title: pane.title, choices: [
       ...link ? [{ icon: ExternalLink, label: words.openLink, act: () => link.click() }, { icon: Copy, label: words.copyLink, act: () => void copy(link.href) }] : [],
       ...pane.id === shown.id ? offered : [],
       { icon: Pencil, label: t.renamePane, act: () => rename(pane) },
       ...tab.fixed ? [] : splits(pane.id, layout),
-      ...tab.fixed || panesIn(tab.shape).length < 2 ? [] : [{ icon: whole ? Minimize2 : Maximize2, label: whole ? t.unzoomPane : t.zoomPane, act: () => void layout.change({ do: "alone", pane: pane.id, on: !whole }) }],
+      ...tab.fixed || panesIn(tab.shape).length < 2 ? [] : [{ icon: whole ? Minimize2 : Maximize2, label: whole ? t.unzoomPane : t.zoomPane, act: () => void zoom(pane.id, !whole) }],
       { icon: X, label: t.closePane, ends: true, act: () => layout.close(tab, pane.id) },
     ] } : null;
   };
-  const what = asked?.open ? subject() : null;
 
+  /** One that gets all of the tab is shown then. */
+  const zoom = async (id: string, on: boolean): Promise<void> => { if (await layout.change({ do: "alone", pane: id, on }) && on && id !== shown.id) go(linkTo(pc, id), true); };
   // what is closed is what was asked about, as far as it is still there
   const going = ending ? tabs.filter(({ id }) => ending.tabs.includes(id)) : [], agents = going.filter(({ shape }) => panesIn(shape).some((id) => paneOf(pc, id)?.agent)).length;
   const closeAll = async (stays: Tab): Promise<void> => {
@@ -53,9 +55,9 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
     for (const { id } of going) if (!await layout.change({ do: "close_tab", tab: id })) return;
   };
   return <>
-    {asked && what && <AskedMenu asked={asked} {...what} onClose={close} />}
+    {asked?.open && <AskedMenu asked={asked} subject={subject()} onClose={close} />}
     {renamed && <Rename {...renamed.kind === "tab" ? { title: t.renameTab, label: words.tabName, name: renamed.name ?? nameOfTab(pc, renamed, tabs.findIndex(({ id }) => id === renamed.id)) } : { title: t.renamePane, label: words.paneName, name: renamed.title, empty: true }} save={words.save}
       onName={(name) => void layout.change(renamed.kind === "tab" ? { do: "name_tab", tab: renamed.id, name } : { do: "name", pane: renamed.id, name })} onClose={() => rename(null)} />}
-    {ending && going.length > 0 && <Sure title={words.closeTabs(going.length)} text={words.closesTabs(agents)} yes={words.close} act={() => void closeAll(ending.stays)} onClose={() => end(null)} />}
+    {ending && going.length > 0 && tabs.some(({ id }) => id === ending.stays.id) && <Sure title={words.closeTabs(going.length)} text={words.closesTabs(agents)} yes={words.close} act={() => void closeAll(ending.stays)} onClose={() => end(null)} />}
   </>;
 }

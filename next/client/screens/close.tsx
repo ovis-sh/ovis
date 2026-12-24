@@ -12,7 +12,7 @@ import { words } from "./menu-words.ts";
 /** Asks, and ends all that runs in a workspace, after that in those of its worktrees `under` it. Nobody stays at `shown`, a pane that is gone then. */
 export function CloseWorkspace({ pc, workspace, under = [], shown, onClose }: { pc: PcView; workspace: Workspace; under?: readonly Workspace[]; shown: string | undefined; onClose: () => void }) {
   const [sent, setSent] = useState(false), [failed, setFailed] = useState<string | null>(null);
-  const all = [...under, workspace], ends = all.flatMap((one) => panesOf(pc, one)).length;
+  const all = [...under, workspace], [panes] = useState(() => all.flatMap((one) => one.panes)), ends = all.flatMap((one) => panesOf(pc, one)).length;
   const close = async (): Promise<void> => {
     if (sent) return;
     const from = location.href;
@@ -27,7 +27,7 @@ export function CloseWorkspace({ pc, workspace, under = [], shown, onClose }: { 
     }
     onClose();
     // whoever did not wait for it is elsewhere
-    if (location.href === from && all.some(({ panes }) => shown !== undefined && panes.includes(shown))) go(`${HOME}/`, true);
+    if (location.href === from && shown !== undefined && panes.includes(shown)) go(`${HOME}/`, true);
   };
   return <Sure title={t.closeWhat(workspace.name)} text={[failed, under.length > 0 && words.withWorktrees(under.length), t.closesAll(ends)].filter(Boolean).join(" ")} yes={sent ? t.closing : t.close} busy={sent} act={() => void close()} onClose={onClose} />;
 }

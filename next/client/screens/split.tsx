@@ -3,6 +3,7 @@ import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRe
 import { fair, panesIn, shareAt } from "../../protocol/shape.ts";
 import type { Pane, Shape, Tab } from "../../protocol/v1.ts";
 import { go } from "../go.ts";
+import { asksMenu } from "../keys.ts";
 import { More } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
@@ -63,11 +64,11 @@ export function Panes({ pc, tab, shown, layout, face }: { pc: PcView; tab: Tab |
   );
 }
 
-/** One pane. Whatever in it is pressed or gets the focus makes it the one the address names. */
+/** One pane. Whatever in it is pressed or gets the focus makes it the one the address names; to ask for its menu does not. */
 function Frame({ pc, pane, on, may, area, head, children }: { pc: PcView; pane: Pane; on: boolean; may: boolean; area: Area; head: ReactNode; children: ReactNode }) {
   const choose = (): void => { if (!on) go(linkTo(pc, pane.id), true); };
   return (
-    <section style={css(area)} aria-label={pane.title} data-menu={may ? `pane:${pane.id}` : undefined} onPointerDownCapture={choose} onFocusCapture={choose}
+    <section style={css(area)} aria-label={pane.title} data-menu={may ? `pane:${pane.id}` : undefined} onPointerDownCapture={(event) => { if (!asksMenu(event)) choose(); }} onFocusCapture={choose}
       className={`absolute flex flex-col overflow-hidden ${head ? `rounded-md border ${on ? "border-accent/45" : "border-hair"}` : ""}`}>
       {head}{children}
     </section>

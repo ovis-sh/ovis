@@ -39,9 +39,8 @@ export function ListMenu({ pcs, chosen, isOpen, fold }: { pcs: readonly PcView[]
       { icon: X, label: panes > 1 ? words.closePanes(panes) : t.closeTab, ends: true as const, act: () => layout.close(tab) },
     ] : []] } : null;
   };
-  const what = asked?.open ? subject() : null;
   return <>
-    {asked && what && <AskedMenu asked={asked} {...what} onClose={close} />}
+    {asked?.open && <AskedMenu asked={asked} subject={subject()} onClose={close} />}
     {layout.said}
     {renamed && <Rename title={t.renameTab} label={words.tabName} save={words.save} name={renamed.name ?? pane?.title ?? ""} onName={(name) => void layout.change({ do: "name_tab", tab: renamed.id, name })} onClose={() => rename(null)} />}
     {closes === key && pc && workspace && <CloseWorkspace key={key} {...{ pc, workspace, under, shown }} onClose={() => setCloses(null)} />}

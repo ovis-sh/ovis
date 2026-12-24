@@ -154,6 +154,6 @@ void start();
 setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
-  for (const menu of [useListMenu, usePaneMenu]) menu.get().catch(() => {});
+  for (const menu of [useListMenu, usePaneMenu]) menu.want();
 }, navigator.serviceWorker?.controller ? 0 : 3_000);
 if (import.meta.env.PROD && SERVED) void navigator.serviceWorker?.register("/next/sw.js").catch((error: unknown) => { console.warn(error); });

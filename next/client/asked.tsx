@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { MAC } from "./keys.ts";
+import { asksMenu } from "./keys.ts";
 import { type Choice, inside, row, useMenu, useSheet } from "./more.tsx";
 import { useNarrow } from "./parts.tsx";
 
@@ -24,7 +24,7 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
   const [asked, ask] = useState<Asked | null>(null), before = useRef<Element | null>(null);
   useEffect(() => {
     const stop = new AbortController(), { signal } = stop, early = { capture: true, signal };
-    let by: Asked["by"] = "mouse", marked = false, rests: ReturnType<typeof setTimeout> | undefined, down: Touch | undefined, held = false;
+    let by: Asked["by"] = "mouse", marked = false, rests: ReturnType<typeof setTimeout> | undefined, down: Touch | undefined, held = false, pressed: number | null = null;
     /** What has the menu there. */
     const over = (target: EventTarget | null): HTMLElement | null => {
       const field = target instanceof Element && target.closest("input, textarea, [contenteditable]"), on = target instanceof Element && target.closest<HTMLElement>("[data-menu]");
@@ -34,10 +34,13 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
     const open = (on: HTMLElement, target: EventTarget | null, x: number, y: number): void => { before.current = document.activeElement; ask({ key: on.dataset["menu"]!, on: target as Element, x, y, by, open: true }); };
     const isPane = (on: HTMLElement): boolean => on.dataset["menu"]!.startsWith("pane:");
     const button = (event: MouseEvent): void => {
-      // on a Mac Ctrl and the left one are it too; elsewhere those are for the program
-      if (event.button !== 2 && !(MAC && event.ctrlKey && event.button === 0) || !over(event.target)) return;
-      if (event.type === "mousedown") marked = onMarked(event);
-      if (marked) return;
+      if (event.type === "mousedown") {
+        pressed = null;
+        if (!asksMenu(event) || !over(event.target)) return;
+        marked = onMarked(event);
+        if (marked) return;
+        pressed = event.button;
+      } else if (event.button !== pressed) return;
       event.preventDefault();
       event.stopPropagation();
     };
@@ -50,7 +53,10 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
       if (!on || isPane(on) && (by === "finger" || marked)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (!held) open(on, event.target, event.clientX, event.clientY);
+      if (held) return;
+      // Android may say so before the finger has rested as long as it has to here
+      if (down) { clearTimeout(rests); held = true; }
+      open(on, event.target, event.clientX, event.clientY);
     }, early);
     document.addEventListener("keydown", (event) => {
       const on = event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey) ? over(event.target) : null;
@@ -61,7 +67,7 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
       const { left, bottom } = (event.target as Element).getBoundingClientRect(), box = on.getBoundingClientRect(), within = (at: number, from: number, to: number) => Math.min(Math.max(at, from), to);
       open(on, event.target, within(left, box.left, box.right), within(bottom, box.top, box.bottom));
     }, { signal });
-    const lift = (): void => { clearTimeout(rests); held = false; };
+    const lift = (): void => { clearTimeout(rests); held = false; down = undefined; };
     document.addEventListener("touchstart", ({ target, touches }) => {
       lift();
       const on = over(target);
@@ -90,11 +96,13 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
 /** What the menu says of the thing it is of, and does with it. */
 export interface Subject { title: string; place?: ReactNode; choices: readonly Choice[] }
 
-/** That menu: at the pointer, and for a finger on a phone from below. */
-export function AskedMenu({ asked, title, place, choices, onClose }: Subject & { asked: Asked; onClose: () => void }) {
+/** That menu: at the pointer, and for a finger on a phone from below. It closes where there is no `subject` any more, or nothing to do with it. */
+export function AskedMenu({ asked, subject, onClose }: { asked: Asked; subject: Subject | null; onClose: () => void }) {
   const below = useNarrow() && asked.by === "finger", sheet = useSheet(below), menu = useMenu(!below);
-  // one with nothing in it would only be in the way
-  if (choices.length === 0) return null;
+  const over = !subject || subject.choices.length === 0;
+  useEffect(() => { if (over) onClose(); }, [over]);
+  if (over) return null;
+  const { title, place, choices } = subject;
   if (below) return sheet && <sheet.PhoneMenu label={title} head={<span className="font-sans text-sm font-medium text-strong">{title}</span>} {...{ choices, row, inside, onClose }} />;
   return menu && <menu.PointMenu key={`${asked.x} ${asked.y}`} x={asked.x} y={asked.y} keys={asked.by === "keys"} {...{ title, place, choices, row, inside, onClose }} />;
 }

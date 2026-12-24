@@ -7,6 +7,8 @@ const KEYS = { waiting: ["1", null], search: ["k", "palette"], face: ["j", "togg
 export type Key = keyof typeof KEYS;
 
 export const MAC = /Mac|iP/.test(navigator.platform);
+/** The button that asks for a menu. On a Mac Ctrl and the left one are it too; elsewhere those are for a program in a terminal. */
+export const asksMenu = ({ button, ctrlKey }: { button: number; ctrlKey: boolean }): boolean => button === 2 || (MAC && ctrlKey && button === 0);
 const NAMES: Readonly<Record<string, string>> = MAC ? { ctrl: "⌃", alt: "⌥", shift: "⇧", meta: "⌘" } : { ctrl: "Ctrl", alt: "Alt", shift: "Shift", meta: "Meta" };
 
 /** As the old client keeps a key somebody chose instead: `k` goes with Ctrl or ⌘ and Shift, `ctrl+alt+k` is all of it, null is none. */

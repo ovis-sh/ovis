@@ -7,7 +7,8 @@ const POPUP = "max-h-(--available-height) max-w-96 min-w-52 overflow-y-auto roun
 interface Rows { choices: readonly Choice[]; row: string; inside: (choice: Choice) => ReactNode }
 const Items = ({ choices, row, inside }: Rows) => choices.map((choice) => <Menu.Item key={choice.label} className={`${row} min-h-8.5 touch:min-h-11 gap-2 text-sm data-highlighted:bg-hover`} {...choice.uses} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Menu.Item>);
 
-const first = (menu: HTMLElement | null): void => menu?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+/** A moment later: Base UI looks first what had the focus, and what the menu began gives it back to that. */
+const first = (menu: HTMLElement | null): void => { requestAnimationFrame(() => menu?.querySelector<HTMLElement>("[role=menuitem]")?.focus()); };
 
 /** The menu of a right click, with its corner where the pointer is. Asked for by a key, it stands on its first entry. */
 export function PointMenu({ x, y, title, place, keys, onClose, ...rows }: Rows & { x: number; y: number; title: string; place: ReactNode; keys: boolean; onClose: () => void }) {

@@ -171,6 +171,38 @@ export const MENU_WAYS: Ways = {
     }
   } },
 
+  "whoever types in one pane still does after the menu of another one, what it asks, and one that went away": { ...PC, async walk({ page, pc, open }) {
+    pc.put({ kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "retry" } }, alone: null });
+    pc.onChange = () => null;
+    await open("/next/pane/pay/terminal");
+    const typing = page.getByRole("region", { name: "결제 중복 막기" }).locator("textarea.xterm-helper-textarea"), stays = (): Promise<unknown> => until(() => typing.evaluate((field) => field === document.activeElement));
+    await stays();
+    ok(!(await menuOf(page, row(page, "pane", "retry"))).includes("Find in terminal"));
+    await entry(page, "Close pane").click();
+    await see(asks(page));
+    await page.keyboard.press("Escape");
+    await gone(asks(page));
+    await stays();
+    await page.keyboard.press("ContextMenu");
+    await until(() => entry(page, "Find in terminal").evaluate((first) => first === document.activeElement));
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await see(page.getByRole("dialog"));
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("dialog"));
+    await stays();
+    await menuOf(page, row(page, "agent", "|export"));
+    pc.gone("pane:export");
+    await gone(menu(page));
+    await stays();
+    ok(page.url().endsWith("/next/pane/pay/terminal"));
+    // the one that gets all of the tab is the one that is shown
+    await menuOf(page, row(page, "pane", "retry"));
+    await entry(page, "Zoom pane").click();
+    await until(() => page.url().includes("/pane/retry"));
+    deepEqual(pc.layouts, [{ do: "alone", pane: "retry", on: true }]);
+  } },
+
   "a link in a chat opens and is copied from its own menu, beside that of the pane": { ...PC, async walk({ page, open }) {
     await open("/next/pane/pay");
     const link = page.locator(".scroller a[href*=\"/file/\"]").first();
