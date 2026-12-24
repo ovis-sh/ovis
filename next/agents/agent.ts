@@ -1,4 +1,5 @@
-import type { Answer, Commands, Entry, Limit, Question } from "../protocol/v1.ts";
+import type { Answer, Commands, Entry, Limit, Question, Runs } from "../protocol/v1.ts";
+import type { ModelChoice } from "./models.ts";
 
 /**
  * All that is known about one agent program lives in its folder here, and nowhere else. The rest of next/ asks through
@@ -54,6 +55,10 @@ export interface Agent {
    * key that stops one agent quits another that has just come to rest.
    */
   stop?(screen: Screen): string | null;
+
+  /** The model and the effort it runs, by what its terminal shows and what its record said last. */
+  runs?(screen: Screen, recorded: Runs): Runs;
+  models?: ModelChoice;
 
   /** What it does for a message that starts with `/` and one of these names, in `folder`. */
   commands?(folder: string): Promise<Command[]>;
@@ -145,4 +150,6 @@ export interface Stretch {
   background?: true | "unknown";
   /** When it goes on by itself, as its last turn set. */
   wakes?: number;
+  /** The model and the effort as these lines say them last. */
+  runs?: Runs;
 }

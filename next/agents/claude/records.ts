@@ -2,6 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
+import { modelOf, runsAfter } from "./models.ts";
 import { type Again, endedOf, type Json, jsonlRecords, type NoteKind, type Told } from "../jsonl.ts";
 
 const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
@@ -36,6 +37,11 @@ async function inFolder(folder: string): Promise<{ project: string; name: string
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null;
   const note = (text: unknown, kind: NoteKind & { again?: Again } = {}): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: Bun.stripANSI(text).trim(), ...kind }] : [];
+  /** What a command of the person's own answered. */
+  const answered = (text: string): Told[] => {
+    const words = printed(text), runs = /^\s*<bash/.test(text) || !words ? null : runsAfter(words);
+    return [...note(words, { of: "output" }), ...runs ? [{ type: "runs" as const, runs }] : []];
+  };
   /** Words in the person's place: theirs, or what Claude Code writes there for itself. */
   const said = (text: string, origin: Json | undefined): Told[] => {
     const tagged = (tag: string, from = text): string | undefined => new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`).exec(from)?.[1];
@@ -64,7 +70,7 @@ function tell(line: Json): Told[] {
     const user = (words: string): Told[] => words.trim() ? [{ type: "user", at, text: words.trim(), files: [], ...during && { during } }] : [];
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
-    if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return note(printed(text), { of: "output" });
+    if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return answered(text);
     if (!origin && blocks.length === 1 && /^\[Request interrupted by user[^\]]*\]$/.test(text)) return note(text.slice(1, -1), { of: "stop" });
     // a long paste stands in tags for the model, and without them on the screen
     return user(text.replace(/<pasted_content id="([^"]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="\1">/g, "$2"));
@@ -86,19 +92,22 @@ function tell(line: Json): Told[] {
     case "attachment": return line["attachment"]?.type === "queued_command" ? said(textOf(line["attachment"].prompt), line["attachment"].origin) : [];
     // a notice that waits: it comes once more where Claude reads it, if it does
     case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined) : [];
-    case "assistant": return blocks.flatMap((block): Told[] => {
+    case "assistant": return [...blocks.flatMap((block): Told[] => {
       if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {} }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
       if (!text.trim()) return [];
       // what the API refused, and what Claude Code says in the model's place
       if (line["isApiErrorMessage"]) return note(text).map((told) => ({ ...told, failed: true }));
       return [{ type: block["type"] === "text" || line["thinkingDisplay"] === "updates" ? "text" : "thinking", at, text }];
-    });
+    }), ...ranOn(line)];
     // where a conversation is shortened its summary follows
-    case "system": return line["subtype"] === "local_command" ? note(printed(line["content"]), { of: "output" }) : line["subtype"] === "compact_boundary" ? [] : note(line["content"]);
+    case "system": return line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [] : note(line["content"]);
     default: return [];
   }
 }
+
+/** What an answer ran at. Claude Code signs what it says itself as `<synthetic>`. */
+const ranOn = (line: Json): Told[] => /^<|^$/.test(line["message"]["model"] ?? "") ? [] : [{ type: "runs", runs: { model: modelOf(line["message"]["model"]), ..."effort" in line && { effort: line["effort"] ?? null } } }];
 
 /** What a tool started that goes on: a command, a watch, a subagent or a workflow. */
 const startedBy = (result: Json | undefined): string | undefined =>

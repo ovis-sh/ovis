@@ -1,0 +1,62 @@
+import { homedir } from "node:os";
+import type { Press, Screen } from "./agent.ts";
+import type { ModelChange, Models, Runs } from "../protocol/v1.ts";
+
+/** The models an agent can change to while it rests, by words its own line takes. */
+export interface ModelChoice {
+  /** What the program itself offers. Nothing is said to a model for it. null where it did not say. */
+  list(): Promise<Models["models"] | null>;
+  /** Also keeps what is picked as its default for new sessions. */
+  keeps?: true;
+  /** How the terminal is told; null where this change cannot be made while it runs `runs`. */
+  change(to: ModelChange, runs: Runs, models: Models["models"]): Typed | null;
+}
+export interface Typed {
+  /** Typed into the empty line. */
+  words: string;
+  /** The next key in what that opened; null where nothing of it is on the screen. */
+  press?(screen: Screen): Press | null;
+  /** The program's own word that it did it, looked for in the terminal's text with every run of blanks as one. */
+  done: RegExp;
+}
+
+/** So long a program gets to answer, and so long its list is kept, or that it gave none. */
+const ASK_MS = 20_000, KEPT_MS = 10 * 60_000, MISSED_MS = 30_000;
+
+/**
+ * Asks a program of an agent that is started for this alone, in the home folder, and ended with the first line of its
+ * answer that `read` takes. null where it did not start, or said nothing of the kind in time.
+ */
+export async function askProgram<T>(argv: readonly string[], input: string, read: (line: any) => T | undefined): Promise<T | null> {
+  let child: Bun.Subprocess<"pipe", "pipe", "ignore">;
+  // a group of its own, as some start the real program below themselves
+  try { child = Bun.spawn([...argv], { cwd: homedir(), stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true, windowsHide: true }); } catch { return null; }
+  const end = (): void => { try { process.kill(process.platform === "win32" ? child.pid : -child.pid, "SIGKILL"); } catch { /* it has ended */ } };
+  const over = setTimeout(end, ASK_MS);
+  try {
+    child.stdin.write(input);
+    await child.stdin.flush();
+    let text = "";
+    for await (const part of child.stdout.pipeThrough(new TextDecoderStream())) {
+      const lines = (text + part).split("\n");
+      text = lines.pop()!;
+      for (const line of lines) {
+        let answer: T | undefined;
+        try { answer = read(JSON.parse(line)); } catch { /* another line */ }
+        if (answer !== undefined) return answer;
+      }
+    }
+    return null;
+  } catch { return null; } finally { clearTimeout(over); end(); }
+}
+
+/** `ask`, asked again only after a while. */
+export function keptList<T>(ask: () => Promise<T | null>): () => Promise<T | null> {
+  let known: { list: Promise<T | null>; until: number } | null = null;
+  return () => {
+    if (known && Date.now() < known.until) return known.list;
+    const now = known = { list: ask(), until: Date.now() + KEPT_MS };
+    void now.list.then((list) => { if (!list) now.until = Date.now() + MISSED_MS; });
+    return now.list;
+  };
+}

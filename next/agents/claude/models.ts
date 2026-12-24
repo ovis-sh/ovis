@@ -1,0 +1,52 @@
+import type { Runs } from "../../protocol/v1.ts";
+import type { Screen } from "../agent.ts";
+import { askProgram, keptList, type ModelChoice } from "../models.ts";
+import { press, question } from "./screen.ts";
+
+/** Asks what it offers: no message, no session, and neither hooks nor servers of the person's are started. */
+const ASK = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--settings", '{"disableAllHooks":true}'];
+
+/** `claude-opus-5-6` is Opus 5.6. Another provider's names stay as they are. */
+export const modelOf = (id: string): NonNullable<Runs["model"]> => {
+  const [, family, major, minor] = /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id) ?? [];
+  return { id, name: family ? `${family[0]!.toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}` : id };
+};
+/** The other way, for where Claude Code writes only the name. */
+const named = (name: string): NonNullable<Runs["model"]> | undefined => {
+  const [, family, version] = /^([A-Z][a-z]+) (\d{1,2}(?:\.\d{1,2})?)(?: \(.*\))*$/.exec(name) ?? [];
+  return family ? modelOf(`claude-${family.toLowerCase()}-${version!.replace(".", "-")}`) : /^[\w.:/[\]-]+$/.test(name) ? modelOf(name) : undefined;
+};
+
+/** What the answer to `/model` or `/effort` sets. Any other answer, as that it stays with what it has, sets nothing. */
+export function runsAfter(answer: string): Runs | null {
+  const [, quoted, bare, effort] = /^\s*Set model to (?:`([^`]+)`|(.+?)(?= and saved | for this session| with |$))(?:.* with `(\w+)` effort)?/m.exec(answer) ?? [];
+  const model = named(quoted ?? bare ?? "");
+  if (model) return { model, ...effort && { effort } };
+  const level = /^\s*(?:Set effort level to (\w+)|Effort level set to (auto))/m.exec(answer);
+  return level ? { effort: level[1] ?? null } : null;
+}
+
+/** Its record says it with every answer. Before the first one there is only what stands beside its sign. */
+export function runs(screen: Screen, recorded: Runs): Runs {
+  if (recorded.model) return recorded;
+  const [, name = "", effort] = [...Bun.stripANSI(screen).matchAll(/^▝▜█+▀\s+(\S.*?)(?: with (\w+) effort)? · /gm)].at(-1) ?? [], model = named(name);
+  return model ? { model, effort: effort ?? null, ...recorded } : recorded;
+}
+
+export const models: ModelChoice = {
+  list: keptList(() => askProgram(ASK, `${JSON.stringify({ type: "control_request", request_id: "models", request: { subtype: "initialize" } })}\n`, (line) => {
+    if (line.type !== "control_response") return undefined;
+    // `default` runs one the list names again. An alias may be another model where Claude was started with other settings
+    const listed = (line.response.response.models as any[]).filter(({ value, resolvedModel }) => value !== "default" && resolvedModel);
+    return [...new Map(listed.map(({ resolvedModel: id, supportedEffortLevels }) => [id as string, { ...modelOf(id), efforts: (supportedEffortLevels ?? []) as string[], usual: null }])).values()];
+  })),
+  keeps: true,
+  change(to) {
+    return {
+      words: "model" in to ? `/model ${to.model}` : `/effort ${to.effort}`,
+      // with much said already it asks once more
+      press: (screen) => question(screen)?.text.startsWith("Switch model?") ? press(screen, { options: ["1"], text: null }) : null,
+      done: "model" in to ? /⎿ Set model to / : new RegExp(`⎿ Set effort level to ${to.effort}\\b`),
+    };
+  },
+};
