@@ -207,11 +207,14 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
   const place = `${where} ${shown.question}`, asked = useRef({ place, turn: 0 }), to = asked.current.place === place ? asked.current.turn : asked.current.turn + 1;
   asked.current = { place, turn: to };
   const put = useRef<(text: string, there: number) => void>(() => {});
+  /** Each line of it would be a command at once, from a finger that saw none of it. */
+  const runs = (text: string): boolean => touch && where === "screen" && box !== null && !box.view.brackets && /[\r\n]/.test(text);
   put.current = (text, there) => {
     if (!box || over) return;
     if (there !== to) box.note(shown.question === null ? t.notPut : t.asksSecret);
     else if (hidden !== null) answer.current!.setRangeText(text, answer.current!.selectionStart!, answer.current!.selectionEnd!, "end");
     else if (open) typed.current!.put(text);
+    else if (runs(text)) { toWrite(text); box.note(t.lookFirst); }
     else box.view.paste(text);
   };
   const upload = async (files: readonly File[]): Promise<void> => {
@@ -253,20 +256,22 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
     if (once.current) setLine(once.current = false);
   };
 
-  // files that are pasted or dropped on the screen
-  const files = useRef(upload);
+  // files that are pasted or dropped on the screen, and what the browser's own menu pastes there
+  const files = useRef(upload), looked = useRef(runs);
   files.current = upload;
+  looked.current = runs;
   useEffect(() => {
     const on = room.current!;
     // the line one types in what to find stands there too
     const elsewhere = ({ target }: Event): boolean => (target as Element).closest("form") !== null;
     const pasted = (event: ClipboardEvent): void => {
       if (elsewhere(event)) return;
-      const all = [...event.clipboardData?.files ?? []];
-      if (all.length === 0 || event.clipboardData!.getData("text/plain")) return;
+      const all = [...event.clipboardData?.files ?? []], text = event.clipboardData?.getData("text/plain");
+      if (text ? !looked.current(text) : all.length === 0) return;
       event.preventDefault();
       event.stopPropagation();
-      void files.current(all);
+      if (text) put.current(text, asked.current.turn);
+      else void files.current(all);
     };
     const over = (event: DragEvent): void => event.preventDefault();
     const dropped = (event: DragEvent): void => { event.preventDefault(); if (!elsewhere(event)) void files.current([...event.dataTransfer?.files ?? []]); };

@@ -516,6 +516,11 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   await until(phone.size, (size) => Number(size?.split("x")[0]) > 100);
   expect(phone.words.findLast((word) => word.type === "screen")).toMatchObject({ yours: false });
   expect(await wants.size()).toBe("50x20");
+  // who uses it here has it again, and the window once nobody does
+  phone.say({ type: "size", columns: 45, rows: 22, wish: 1 });
+  await until(phone.size, (size) => size === "45x22");
+  phone.say({ type: "alone", wish: 2 });
+  await until(phone.size, (size) => Number(size?.split("x")[0]) > 100);
   // one who takes it away and wants no size gets that of the window, and not what the other made of it
   const taken = look(new Terminals(live.runtime, new Turns()), second, { take: "1" });
   await until(taken.size, (size) => size?.split("x").every((cells) => Number(cells) > 40) ?? false);

@@ -108,7 +108,7 @@ export class Terminals {
     // what it wants of the size stays as it is, also where a whole new screen begins
     if (place && (goesOn || this.#rooms.get(pane) === place.room)) {
       place.grid = grid;
-      if (types && query.wish > viewer.wish) this.#wants(place, query.fit === "always");
+      if (types && query.wish > viewer.wish) this.#wants(place, query.fit);
       else if (place.room.sizing.at(-1) === place) this.#size(place, true);
       if (!goesOn) {
         place.showing.look?.leave();
@@ -143,15 +143,21 @@ export class Terminals {
       this.#sizeOf(room, terminal);
       return terminal;
     }) };
-    const place: Place = { room, grid, sizes: types && fit !== undefined, alone: fit === "alone", showing: newShowing() };
+    const place: Place = { room, grid, sizes: types && fit !== undefined, alone: false, showing: newShowing() };
     this.#rooms.set(pane, room);
     room.places.add(place);
     if (there) this.#size(place, place.sizes && fit === "always");
-    // herdr-core gives the size to whoever types. A window of herdr 1 would show the pane as small as it is here
-    if (place.sizes && place.alone && this.runtime.kind === "herdr") place.watching = setInterval(() => {
-      if (room.sizing.at(-1) === place) void this.runtime.watched(pane).then((watched) => { if (watched && place.alone) this.#size(place, false); }, () => {});
-    }, WATCH_MS);
+    if (place.sizes && fit === "alone") this.#alone(place);
     return place;
+  }
+
+  /** The size it has goes to who looks on the PC. herdr-core gives it to whoever types; a window of herdr 1 would show the pane as it is here. */
+  #alone(place: Place): void {
+    const { room } = place;
+    place.alone = true;
+    if (this.runtime.kind === "herdr") place.watching = setInterval(() => {
+      if (room.sizing.at(-1) === place) void this.runtime.watched(room.pane).then((watched) => { if (watched && place.alone) this.#size(place, false); }, () => {});
+    }, WATCH_MS);
   }
 
   async #look(viewer: Viewer, place: Place, history: number): Promise<void> {
@@ -233,10 +239,10 @@ export class Terminals {
     if (word?.type === "there") say(viewer, { type: "typed", bytes: viewer.typed });
     if (!types) return;
     if (word?.type === "size") place.grid = { columns: word.columns, rows: word.rows };
-    if (word?.type === "size" || word?.type === "own") {
+    if (word?.type === "size" || word?.type === "own" || word?.type === "alone") {
       if (word.wish !== undefined) {
         viewer.wish = word.wish;
-        this.#wants(place, word.type === "size");
+        this.#wants(place, word.type === "size" ? "always" : word.type === "alone" ? "alone" : undefined);
       } else if (place.room.sizing.at(-1) === place) this.#size(place, true);
     }
     if (word?.type === "looks") {
@@ -254,10 +260,13 @@ export class Terminals {
     return true;
   }
 
-  /** Somebody said so, whoever looks. */
-  #wants(place: Place, sizes: boolean): void {
+  /** Somebody said so, whoever looks. With "alone" it takes the size from nobody, and only keeps what it has. */
+  #wants(place: Place, fit: z.output<typeof TerminalQuery>["fit"]): void {
     stopWatching(place);
-    this.#size(place, sizes);
+    if (fit !== "alone") return this.#size(place, fit !== undefined);
+    if (!place.sizes) return;
+    this.#alone(place);
+    if (place.room.sizing.at(-1) === place) this.#size(place, true);
   }
 
   /** It sizes the terminal from now on; or not any more, and the size goes back to who wanted one before, or to what it is without anybody here. */

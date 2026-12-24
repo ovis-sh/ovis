@@ -393,6 +393,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     press: typing.press,
     /** Pastes, in brackets where the program asked for them. */
     paste: typing.paste,
+    /** Whether the program takes a paste for one, and does not run each line of it. */
+    get brackets(): boolean { return term.modes.bracketedPasteMode; },
     /** Whether what stands on the screen now asks for a password. */
     asks: (): boolean => isSecret(),
     /** Types a whole line and ends it with Enter, for an agent a moment later: `sent` settles then, also after `dispose`. */

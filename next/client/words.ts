@@ -92,7 +92,7 @@ const en = {
   quickReplies: ["continue", "commit and push", "retry"],
   // the terminal
   opensTerminal: "Opening the terminal…", comesBack: "Connection lost. Coming back…", heldTyped: "Typed while there was no connection, and not in the terminal yet:", unsureTyped: "This may or may not have been typed. Look at the terminal:", typeNow: "Type it now", drop: "Drop",
-  notDrawn: "This terminal could not be drawn.", openAgain: "Open it again", asksSecret: "Not typed: the terminal asks for a password", notPut: "Not put in: another field is open by now",
+  notDrawn: "This terminal could not be drawn.", openAgain: "Open it again", asksSecret: "Not typed: the terminal asks for a password", notPut: "Not put in: another field is open by now", lookFirst: "Several lines: look them over, then send",
   exited: "The program in this terminal has ended.", taken: "Another app has this terminal open.", openHere: "Open here",
   wantsCopy: "The program wants to copy to this device.", notCopied: "Not copied: the browser did not allow it", cannotPaste: "Not pasted: the browser did not allow it", noKey: "For Ctrl or Alt keys, switch to the English keyboard or use the key bar's ^C.", uploading: "Uploading…", notUploaded: "The file did not arrive",
   fitHere: "Make the terminal as large as this window", ownSize: "Give the terminal its own size back", forAll: "on the PC too", wraps: "Wrap to screen", ownWidth: "Original width", markStart: "Start of the mark", markEnd: "End of the mark", selectText: "Select text", selectHere: "Select text as in a browser",
@@ -186,7 +186,7 @@ const ko: Words = {
   },
   quickReplies: ["계속", "커밋하고 푸시", "다시"],
   opensTerminal: "터미널을 여는 중…", comesBack: "연결이 끊겼어요. 다시 잇는 중…", heldTyped: "연결이 없을 때 친 글이에요. 아직 터미널에 넣지 않았어요.", unsureTyped: "이 글이 들어갔는지 알 수 없어요. 터미널을 보세요.", typeNow: "지금 입력", drop: "버리기",
-  notDrawn: "이 터미널을 화면에 그리지 못했어요.", openAgain: "다시 열기", asksSecret: "입력하지 않았어요. 터미널이 비밀번호를 묻고 있어요.", notPut: "넣지 않았어요. 그사이 입력하는 칸이 바뀌었어요.",
+  notDrawn: "이 터미널을 화면에 그리지 못했어요.", openAgain: "다시 열기", asksSecret: "입력하지 않았어요. 터미널이 비밀번호를 묻고 있어요.", notPut: "넣지 않았어요. 그사이 입력하는 칸이 바뀌었어요.", lookFirst: "여러 줄이에요. 확인하고 보내세요.",
   exited: "이 터미널의 프로그램이 끝났어요.", taken: "다른 앱이 이 터미널을 열고 있어요.", openHere: "여기서 열기",
   wantsCopy: "프로그램이 이 기기에 복사하려고 해요.", notCopied: "복사하지 못했어요. 브라우저가 막았어요.", cannotPaste: "붙여넣지 못했어요. 브라우저가 막았어요.", noKey: "Ctrl·Alt 조합은 영문 자판으로 바꾸거나 키 바의 ^C를 쓰세요.", uploading: "올리는 중…", notUploaded: "파일을 올리지 못했어요.",
   fitHere: "터미널을 이 창 크기로 맞추기", ownSize: "터미널을 원래 크기로", forAll: "PC에서도", wraps: "화면 폭에 맞춰 줄바꿈", ownWidth: "원래 폭으로 보기", markStart: "선택 시작", markEnd: "선택 끝", selectText: "텍스트 선택", selectHere: "브라우저처럼 길게 눌러 선택하세요",

@@ -725,6 +725,12 @@ export const TERMINAL_WAYS: Ways = {
     equal(terminal.typed, "");
     await fingers(page, [none, none, none, none, none, none, { 1: at }, none, { 1: at }], 60);
     await until(() => terminal.typed === "pasted");
+    // several lines that would run one by one are looked at first
+    await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: async () => "one\ntwo" } }); });
+    await fingers(page, [none, none, none, none, none, none, { 1: at }, none, { 1: at }], 60);
+    await until(async () => await page.getByRole("textbox", { name: "Input line" }).inputValue() === "one\ntwo");
+    equal(terminal.typed, "pasted");
+    await page.getByRole("textbox", { name: "Input line" }).fill("");
     await tap(page.locator(`[data-key='text:"ls":1']`));
     await until(() => terminal.typed === "pastedls\r");
     await tap(page.getByRole("button", { name: "Attach files" }));
@@ -735,7 +741,7 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => terminal.typed.endsWith("hidden\r"));
     await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
     await until(() => used().length > 0);
-    deepEqual(used(), ["terminal_double_tap_paste", "key_bar_own_key", "terminal_attach", "terminal_password_field"]);
+    deepEqual(used(), ["terminal_double_tap_paste", "terminal_double_tap_paste", "key_bar_own_key", "terminal_attach", "terminal_password_field"]);
     ok(pc.told.some(({ shown }) => shown?.includes("terminal_password_field")));
   } },
 
@@ -746,13 +752,33 @@ export const TERMINAL_WAYS: Ways = {
     terminal.print("\x1b[?1002h\x1b[?1006h$ here");
     await open(TERMINAL);
     await shows(page, "here");
-    await leaves(false);
-    await until(() => /x/.test(terminal.sizes.at(-1) ?? ""));
+    await until(() => terminal.sizes.length > 0);
     const size = terminal.sizes.at(-1)!;
-    await leaves(true);
-    await until(() => terminal.sizes.at(-1) === "own");
+    /** Nobody is here, and herdr's window has it. */
+    const lent = async (): Promise<void> => {
+      await leaves(true);
+      await until(() => terminal.sizes.at(-1) === "alone");
+      terminal.grid = { columns: 100, rows: 20 };
+      terminal.redraw();
+      await see(page.getByRole("button", { name: "Make the terminal as large as this window" }));
+    };
+    await leaves(false);
+    await lent();
+    // a mouse on its way over it takes nothing
+    await page.mouse.move(400, 300, { steps: 5 });
+    equal(terminal.sizes.at(-1), "alone");
     await leaves(false);
     await until(() => terminal.sizes.at(-1) === size);
+    terminal.redraw();
+    await gone(page.getByRole("button", { name: "Make the terminal as large as this window" }));
+    await lent();
+    // a press takes it, and is for nothing that stood there
+    terminal.typed = "";
+    await page.mouse.click(...await wordAt(page, "here"));
+    await until(() => terminal.sizes.at(-1) === size);
+    terminal.redraw();
+    await gone(page.getByRole("button", { name: "Make the terminal as large as this window" }));
+    equal(terminal.typed, "");
     const [x, y] = await wordAt(page, "here");
     await page.mouse.move(x, y);
     await page.mouse.down();

@@ -25,7 +25,7 @@ interface At { clientX: number; clientY: number }
 interface Tap extends At { time: number }
 
 /** One finger: where it was put down and is now, and what it does. `caught`: it stopped a glide, and is no tap. `into`: what a swipe goes to there now. `before`: the tap right before it. */
-interface Stroke { id: number; x: number; y: number; at: At; into: string; way: "none" | "down" | "across" | "native"; hold?: ReturnType<typeof setTimeout>; caught: boolean; before: Tap | null; grabbed?: { anchor: Cell; off: At } }
+interface Stroke { id: number; since: number; x: number; y: number; at: At; into: string; way: "none" | "down" | "across" | "native"; hold?: ReturnType<typeof setTimeout>; caught: boolean; before: Tap | null; grabbed?: { anchor: Cell; off: At } }
 
 /**
  * Fingers on a terminal: a swipe moves the old lines and what does not fit, one held marks words, two change the size.
@@ -146,7 +146,7 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
     speed.reset();
     speed.add(event.timeStamp, 0);
     rest = 0;
-    stroke = { id, x: clientX, y: clientY, at, into: view.swipesIn, way: "none", caught, before };
+    stroke = { id, since: event.timeStamp, x: clientX, y: clientY, at, into: view.swipesIn, way: "none", caught, before };
     if (target.closest("[data-mark]")) {
       take(event);
       const grabbed = handle(at);
@@ -214,7 +214,7 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
       pinch = null;
     }
     if (stroke && gone(stroke.id)) {
-      const { way, at, hold, caught, before, grabbed, into } = stroke, time = event.timeStamp;
+      const { since, way, at, hold, caught, before, grabbed, into } = stroke, time = event.timeStamp;
       clearTimeout(hold);
       stroke = null;
       if (mark) { take(event); letGo(); }
@@ -223,7 +223,7 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
           take(event);
           does.twice();
         } else {
-          tap = { ...at, time };
+          if (time - since <= TWICE_MS) tap = { ...at, time };
           if (does.tapped()) take(event);
         }
       }
