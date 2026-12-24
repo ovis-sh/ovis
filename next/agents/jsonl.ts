@@ -18,8 +18,11 @@ export type Told =
    * is told. Only whole paths among them count, as nobody knows the folder of the others.
    */
   | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined }
-  /** `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of what was asked for. */
-  | { type: "answer"; call: string; ok: boolean | null; text: string; background?: string | undefined; edits?: unknown[] | undefined }
+  /**
+   * `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of
+   * what was asked for; or only that this was a file that was not there before.
+   */
+  | { type: "answer"; call: string; ok: boolean | null; text: string; background?: string | undefined; edits?: unknown[] | "added" | undefined }
   | { type: "edited"; edits: unknown[] }
   /** The turn ends here. One that does not say so ends with the next message. */
   | { type: "over" }
@@ -125,7 +128,7 @@ export const givenOf = (input: Json): string => Object.entries(input).map(([key,
 
 /** A file of a patch, as `edits` has it. One that moved is gone from where it was. */
 export const patched = (what: unknown, path: unknown, moved?: unknown): unknown[] =>
-  what === "add" ? [{ added: path }] : what === "delete" ? [{ deleted: path }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [path];
+  /^(?:add|added|create)$/.test(String(what)) ? [{ added: path }] : /^deleted?$/.test(String(what)) ? [{ deleted: path }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [path];
 
 /** The files a turn changes, taken together over what its lines tell one after the other. */
 class Edits {
@@ -135,7 +138,8 @@ class Edits {
   /** Where a turn ends, what it changed; null before that, and where it changed nothing. */
   take(item: Told): Pick<Extract<Entry, { type: "files" }>, "changed" | "added" | "deleted"> | null {
     if (item.type === "call" && item.edits) this.#calls.set(item.call, item.edits);
-    const edits = item.type === "edited" ? item.edits : item.type === "answer" && item.ok !== false ? item.edits ?? this.#calls.get(item.call) ?? [] : [];
+    const asked = item.type === "answer" && this.#calls.get(item.call) || [];
+    const edits = item.type === "edited" ? item.edits : item.type !== "answer" || item.ok === false ? [] : item.edits === "added" ? asked.map((added) => ({ added })) : item.edits ?? asked;
     // a program may give the same id to a later call
     if (item.type === "answer") this.#calls.delete(item.call);
     for (const edit of edits as (Json | string | undefined)[]) {

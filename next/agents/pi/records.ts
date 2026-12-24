@@ -80,10 +80,13 @@ export function tell(line: Json): Told[] {
 
 const EDITS = /^(?:edit|write|apply_patch)$/;
 /** omp and OmO name the files of an edit in its result, each in its own way. */
-const editedBy = ({ path, resolvedPath, op, perFileResults, result }: Json): unknown[] | undefined =>
-  perFileResults?.flatMap((one: Json) => one["isError"] ? [] : patched(one["op"] === "create" ? "add" : one["op"], one["path"]))
-  ?? result?.details?.appliedOperations?.flatMap(({ preview }: Json) => patched(preview.operation, preview.filePath, preview.movePath))
-  ?? (resolvedPath ?? path ? patched(op === "create" ? "add" : op, resolvedPath ?? path) : undefined);
+const editedBy = ({ perFileResults, result, operation, ...details }: Json): unknown[] | "added" | undefined => {
+  if (result?.details?.appliedOperations) return result.details.appliedOperations.flatMap(({ preview }: Json) => patched(preview.operation, preview.filePath, preview.movePath));
+  if (operation === "add") return "added";
+  const files = (perFileResults ?? [details]) as Json[];
+  return files.some(({ path, resolvedPath }) => resolvedPath ?? path)
+    ? files.flatMap(({ isError, op, sourcePath, path, resolvedPath }) => isError ? [] : patched(op, sourcePath ?? resolvedPath ?? path, sourcePath && path)) : undefined;
+};
 
 /** Each line names the one it follows. What works beside the conversation writes lines that nothing follows. */
 const place = (line: Json) => typeof line["id"] !== "string" || line["type"] === "model_usage" ? null : line["type"] === "session" ? { id: "", parent: null, prompt: false } : {

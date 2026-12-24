@@ -42,14 +42,14 @@ it("tells which files a turn changed once it is over, wherever reading began", a
   row("assistant", "", null, edit("b", "patch", "/shop/not.ts"));
   row("tool", `${JSON.stringify({ error: "no match" })}\n\n[Subdirectory context discovered: shop/AGENTS.md]\nUse tabs`, "b");
   row("assistant", "", null, edit("c", "patch", "b.ts"));
-  row("tool", JSON.stringify({ success: true, files_modified: ["/shop/b.ts"] }), "c");
+  row("tool", JSON.stringify({ success: true, files_modified: ["/shop/b.ts", "/shop/old.ts", "/shop/c.ts"], diff: "--- a//shop/b.ts\n+++ b//shop/b.ts\n# Moved: /shop/old.ts -> /shop/c.ts" }), "c");
   // it stood there already
   row("assistant", "", null, edit("d", "patch", "/shop/not.ts"));
   row("tool", JSON.stringify({ success: true, no_change: true, files_modified: ["/shop/not.ts"] }), "d");
   const { entries, after } = (await records.read(record, { files: true }))!;
   expect(entries.some(({ type }) => type === "files")).toBe(false);
   row("assistant", "Done");
-  expect((await records.read(record, { after, files: true }))!.entries).toMatchObject([{ text: "Done" }, { type: "files", changed: ["/shop/a.ts", "/shop/b.ts"] }]);
+  expect((await records.read(record, { after, files: true }))!.entries).toMatchObject([{ text: "Done" }, { type: "files", changed: ["/shop/a.ts", "/shop/b.ts", "/shop/old.ts", "/shop/c.ts"], added: ["/shop/c.ts"], deleted: ["/shop/old.ts"] }]);
 });
 
 it("reads a long conversation page by page, no call apart from its answer", async () => {
