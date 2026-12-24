@@ -108,7 +108,8 @@ function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts
   const follow = (event: FormEvent): void => {
     event.preventDefault();
     if (!next.trim() || !now.said) return;
-    void go(chat, side, next.trim());
+    // one that failed makes room for its next try
+    void go(chat, "failed" in now.said ? { ...side, exchanges: exchanges.slice(0, -1) } : side, next.trim());
   };
   return (
     <section ref={card} aria-label={more.side} className="flex max-h-[50dvh] flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-raised px-3 py-2 text-sm text-text shadow-card">
@@ -139,7 +140,7 @@ function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts
         {long && whole !== n && <button type="button" className="self-start rounded-sm pr-2 text-xs text-dim hover:bg-hover hover:text-text touch:min-h-11" onClick={() => setWhole(n)}>{t.showMore}</button>}
       </>}
       {refused && <p className="text-xs text-notice" role="alert">{refused}</p>}
-      {answers.length > 0 && n < EXCHANGES && <form className="flex items-center rounded-md border border-line-strong bg-input pl-3 focus-within:border-accent" onSubmit={follow}>
+      {answers.length > 0 && (n < EXCHANGES || (now.said && "failed" in now.said)) && <form className="flex items-center rounded-md border border-line-strong bg-input pl-3 focus-within:border-accent" onSubmit={follow}>
         <input className="min-w-0 flex-1 bg-transparent text-base text-text outline-none touch:text-lg" value={next} onChange={({ target }) => set(chat, id, () => ({ next: target.value }))} placeholder={more.followUp} aria-label={more.followUp} maxLength={LONGEST} enterKeyHint="send" />
         <button type="submit" className="grid size-8.5 flex-none place-items-center text-dim hover:text-strong disabled:opacity-40 touch:size-11" aria-label={more.sendFollowUp} title={more.sendFollowUp} disabled={!now.said || !next.trim()}><ArrowUp size={14} /></button>
       </form>}
