@@ -205,6 +205,8 @@ export interface Records {
   work?(record: string, far?: boolean): Promise<Pick<Work, "goesOn" | "tasks" | "plan">>;
   /** The pages it has put on the web, the last one first. All of a record is read for them, once. */
   pages?(record: string): Promise<Page[]>;
+  /** The record of the helper that one of these tasks is: `read`, and all that reads a record, takes it too. null for a task that is none, or has none yet. */
+  helper?(record: string, task: string): Promise<string | null>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<Detail | null>;
   /** The picture `n` of an entry that has `pictures`, which only such records tell. */

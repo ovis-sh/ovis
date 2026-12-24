@@ -8,6 +8,8 @@ import { type Json, jsonlRecords, type Named, planOf, type Told } from "../jsonl
 
 const HOME = join(homedir(), ".gemini", "antigravity-cli");
 export const BRAIN = join(HOME, "brain");
+/** The record of a conversation, in its folder there. */
+const LOG = join(".system_generated", "logs", "transcript_full.jsonl");
 
 /** How a side question begins: never the conversation of a pane, whatever words of one stand in it. */
 export const BESIDE = "<ovis-side-question/>";
@@ -25,7 +27,7 @@ async function isBeside(path: string): Promise<boolean> {
 const of: Records["of"] = async ({ session, folder, past }) => {
   const here = past && inFolder(folder);
   const found = await Promise.all((await readdir(BRAIN).catch(() => [])).filter((name) => !here || here.has(name)).map(async (name) => {
-    const path = join(BRAIN, name, ".system_generated", "logs", "transcript_full.jsonl");
+    const path = join(BRAIN, name, LOG);
     return await stat(path).then(({ mtimeMs }) => ({ path, at: name === session ? Infinity : mtimeMs }), () => null);
   }));
   const newest = found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 60).map(({ path }) => path), aside = await Promise.all(newest.map(isBeside));
@@ -128,8 +130,16 @@ const inputOf = ({ CommandLine, Path, toolSummary, ...rest }: Json): Json => ({
   ...CommandLine === undefined ? {} : { command: CommandLine }, ...Path === undefined ? {} : { path: Path }, ...toolSummary === undefined ? {} : { description: toolSummary }, ...rest,
 });
 
-export const records: Records = { ...jsonlRecords({
+const kept = jsonlRecords({
   of, tell, about, steers: true,
   // going back to an earlier message counts on from its step
   place: (line) => ({ id: String(line["step_index"]), parent: line["step_index"] > 0 ? String(line["step_index"] - 1) : null, prompt: line["type"] === "USER_INPUT" }),
-}), anywhere: true };
+});
+export const records: Records = {
+  ...kept, anywhere: true,
+  async helper(record, task) {
+    // the conversations of everybody lie side by side
+    const isIts = (await kept.work!(record, true)).tasks().some(({ id }) => id === task), path = join(record, "../../../..", task, LOG);
+    return isIts && await stat(path).then(() => true, () => false) ? path : null;
+  },
+};

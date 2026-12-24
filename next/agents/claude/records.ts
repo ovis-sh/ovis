@@ -215,6 +215,9 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 const printed = (text: string): string | null =>
   /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
 
+/** A helper's conversation lies in a file of its own beside that of the agent that started it, and each line of it says that it is one. */
+const helpers = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => tell({ ...line, isSidechain: false }) });
+const isHelper = (record: string): boolean => basename(dirname(record)) === "subagents";
 const kept = jsonlRecords({
   of, tell: (line) => line["isSidechain"] ? [] : [...tell(line), ...planning(line)],
   about(record, lines) {
@@ -236,7 +239,14 @@ export const records: Records = {
   ...kept,
   pages: pagesIn,
   mark: async (record) => `${await kept.mark(record)} ${(await contextOf(record))?.window ?? ""}`,
+  async helper(record, task) {
+    const path = join(record.slice(0, -".jsonl".length), "subagents", `agent-${task}.jsonl`);
+    return /^[\w-]+$/.test(task) && await stat(path).then((file) => file.isFile(), () => false) ? path : null;
+  },
+  detail: (record, entry) => (isHelper(record) ? helpers : kept).detail(record, entry),
+  picture: (record, entry, n) => (isHelper(record) ? helpers : kept).picture!(record, entry, n),
   async read(record, from = {}) {
+    if (isHelper(record)) return await helpers.read(record, from);
     const stretch = await kept.read(record, from), { context, model } = stretch?.runs ?? {};
     if (!stretch || "before" in from) return stretch;
     if (context !== undefined || !("after" in from)) newest.set(record, context ? { used: context.used, model: model?.id } : null);
