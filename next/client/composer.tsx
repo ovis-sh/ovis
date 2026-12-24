@@ -175,7 +175,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     setTimeout(() => composed(then));
   };
   const submit = (): void => {
-    if (!isMeant()) return;
+    if (!isMeant()) return anew();
     const field = box.current!;
     if (composing.current) return composed(submit);
     // whatever it was: with an empty box the way to stop comes in place of this one

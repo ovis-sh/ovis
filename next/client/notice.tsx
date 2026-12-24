@@ -2,7 +2,7 @@ import { X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import type { Notices } from "../protocol/v1.ts";
 import { alertTrouble, turnOn, turnOnAnew } from "./alerts.ts";
-import { useRead } from "./card.tsx";
+import { useMeant } from "./card.tsx";
 import { settingsLink, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { recall, remember } from "./remember.ts";
@@ -105,7 +105,7 @@ export function Notice({ pc, newHere }: { pc: PcView; newHere: boolean }) {
 
   // that these screens are new waits until it is known that nothing weightier is there
   const all: Line[] = found ? [...linesOf(found), { name: NEW, text: <>{WORDS.before}<a className={LINK} href={today()} onClick={(event) => { event.preventDefault(); leaveFor(event.currentTarget.href); }}>{WORDS.back}</a>{WORDS.after}</> }] : [];
-  const line = all.find(({ name }) => !away.includes(name)), { begins, isMeant } = useRead(line?.name ?? "");
+  const line = all.find(({ name }) => !away.includes(name)), { isMeant } = useMeant(line?.name);
   // once it has stood there for a moment it does not come again
   const isNew = line?.name === NEW;
   useEffect(() => {
@@ -114,7 +114,7 @@ export function Notice({ pc, newHere }: { pc: PcView; newHere: boolean }) {
     return () => clearInterval(timer);
   }, [isNew]);
   // a press meant for the line before it does not put this one away unread; the button is at the foot, where it stays though the next line is shorter
-  return line && <p role="status" className="flex flex-none items-end gap-2 border-t border-hair px-safe-3 py-1 text-xs/normal text-dim" {...begins} onClickCapture={(event) => { if (!isMeant()) { event.preventDefault(); event.stopPropagation(); } }}>
+  return line && <p role="status" className="flex flex-none items-end gap-2 border-t border-hair px-safe-3 py-1 text-xs/normal text-dim" onClickCapture={(event) => { if (!isMeant()) { event.preventDefault(); event.stopPropagation(); } }}>
     <span className="min-w-0 flex-1 self-center py-1 wrap-anywhere">{line.text}{line.does && <> {line.does}</>}</span>
     <button type="button" className={`${TOOL} text-dim`} aria-label={WORDS.dismiss} title={WORDS.dismiss} onClick={() => close(line)}><X size={14} /></button>
   </p>;

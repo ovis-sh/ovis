@@ -27,24 +27,24 @@ for (const end of ["click", "keyup", "pointercancel"] as const) document.addEven
 
 /**
  * Whether the press that is under way is meant for `what`: that was on the screen, and stood there for a moment, before the
- * finger or the key came down. One that came too early lets the moment begin anew, so that a run of taps never gets through.
- * `read` is told once somebody can have read it. Undefined is nothing, and not new where one begins with it.
+ * finger or the key came down. `anew` lets that moment begin again, as after a press that came too early to a question: so a
+ * run of taps never gets through. `read` is told once somebody can have read it. Undefined is nothing, and not new where one begins with it.
  */
 export function useMeant(what: unknown, read?: () => void): { isMeant: () => boolean; anew: () => void } {
-  const since = useRef(what === undefined ? -Infinity : Infinity), anew = (): void => { since.current = performance.now(); };
+  const since = useRef(what === undefined ? -Infinity : Infinity), anew = (): void => { if (since.current < Infinity) since.current = performance.now(); };
   useLayoutEffect(() => {
     if (what === undefined && since.current === -Infinity) return;
     since.current = Infinity;
     // the second frame begins once the first is drawn: a slow device takes long for that, and a hidden page does it not at all
     let timer: ReturnType<typeof setTimeout> | undefined, frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => { anew(); timer = setTimeout(() => read?.(), FRESH_MS); });
+      frame = requestAnimationFrame(() => { since.current = performance.now(); timer = setTimeout(() => read?.(), FRESH_MS); });
     });
     return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
   }, [what]);
-  return { anew, isMeant: () => { const is = (pressed ?? performance.now()) - since.current >= FRESH_MS; if (!is && since.current < Infinity) anew(); return is; } };
+  return { anew, isMeant: () => (pressed ?? performance.now()) - since.current >= FRESH_MS };
 }
 
-/** The same for `content` that is shown as `fresh` until it can have been read. */
+/** The same for a question, whose `content` is shown as `fresh` until it can have been read. */
 export function useRead(content: string) {
   const [stands, setStands] = useState({ content }), [read, setRead] = useState<typeof stands>();
   // at once: words that come back are as new as others
