@@ -3,6 +3,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { copyTold } from "../copy.ts";
 import { BoxAddress } from "../chat/linked.tsx";
 import { asWritten, Html, Markdown, PictureAddress } from "../chat/markdown.tsx";
+import { Awaited } from "../awaited.tsx";
 import { keep, kept } from "../kept.ts";
 import { later } from "../later.ts";
 import { type Choice, More } from "../more.tsx";
