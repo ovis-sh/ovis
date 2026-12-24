@@ -60,8 +60,10 @@ it("takes no row that anybody may have for a conversation where its newest line 
   const small = shown("word70 word71 word72", "yes", "commit it", "word73 word74");
   expect(belongs(small, [[...others, "yes", "commit it", long]]).at).toBe(-1);
   expect(belongs(small, [[...others, "yes", long]], 0).at).toBe(-1);
-  // the known one is there by its last line alone, and that is little where the program itself says otherwise
-  expect(belongs("Step 10 is done and checked.", [others, login], 0)).toEqual({ at: 0, ahead: false, thin: true });
+  // the known one is there by its last line alone where that is a long one, and that is little where the program itself says otherwise
+  const end = "All ten steps are done, checked and written down in the plan.";
+  expect(belongs(end, [[...others, end], login], 0)).toEqual({ at: 0, ahead: false, thin: true });
+  expect(belongs(shown("Draw the way of an order", "│ a box │", "Done."), [[...others, "Done."], ["Draw the way of an order", ...others.map((line) => `${line} -> `), "Done."]], 0).at).toBe(1);
   expect(belongs(shown(...others), [others, login], 0).thin).toBe(false);
 });
 
