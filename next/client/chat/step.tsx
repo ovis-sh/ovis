@@ -5,8 +5,8 @@ import { withoutPart } from "../box/files.ts";
 import { t } from "./words.ts";
 import { type Asked, askedIn, chosenIn, NOTED } from "./asked.ts";
 import { copy } from "../copy.ts";
-import { Drawing, isDrawing } from "./drawing.tsx";
-import { BoxAddress } from "./markdown.tsx";
+import { isDrawing } from "./drawing.tsx";
+import { BoxAddress, Linked } from "./linked.tsx";
 import { more as words } from "./more-words.ts";
 import { upTo } from "./scroll.ts";
 
@@ -40,13 +40,13 @@ function Long({ text, children }: { text: string; children?: ReactNode }) {
   const lines = text.replace(/\n+$/, "").split("\n");
   return <Folded many={lines.length} size={text.length}>{(open) => {
     const shown = open ? text : lines.slice(0, HEAD).join("\n").slice(0, 4_000);
-    return <><CopyIt text={text} /><pre className={isDrawing(shown) ? "overflow-x-auto overscroll-x-contain px-3 py-2" : TEXT}>{children}<Drawing text={shown} /></pre></>;
+    return <><CopyIt text={text} /><pre className={isDrawing(shown) ? "overflow-x-auto overscroll-x-contain px-3 py-2" : TEXT}>{children}<Linked text={shown} cut={shown.length < text.length && !/\s/.test(text[shown.length]!)} /></pre></>;
   }}</Folded>;
 }
 
 type Sign = "+" | "-" | "@" | "";
 const Lines = ({ lines }: { lines: readonly (readonly [Sign, string])[] }) => <Folded many={lines.length} size={0}>{(open) => <pre className="overflow-x-auto overscroll-x-contain py-2"><div className="w-max min-w-full">{(open ? lines : lines.slice(0, HEAD)).map(([sign, text], i) =>
-  <div key={i} className={`px-3 ${sign === "+" ? "bg-done-soft" : sign === "-" ? "bg-blocked-soft" : sign === "@" ? "text-dim" : ""}`}>{sign === "@" ? text : `${sign || " "} ${text}`}{"\n"}</div>)}</div></pre>}</Folded>;
+  <div key={i} className={`px-3 ${sign === "+" ? "bg-done-soft" : sign === "-" ? "bg-blocked-soft" : sign === "@" ? "text-dim" : ""}`}><Linked text={sign === "@" ? text : `${sign || " "} ${text}`} />{"\n"}</div>)}</div></pre>}</Folded>;
 
 /** What became of the lines of a text. Two long ones are told apart by their beginnings and ends alone. */
 export function linesOf(before: string, after: string): [Sign, string][] {
@@ -99,7 +99,7 @@ const Questions = ({ asked }: { asked: readonly Asked[] }) => <ol className="fle
   const { header, question, options } = one, { labels, own } = chosenIn(one);
   const line = (label: string, chosen: boolean, more?: ReactNode): ReactNode => <li key={label} className={`flex gap-2 ${chosen ? "" : "text-dim"}`}>{chosen ? <Check size={13} className="mt-1 flex-none text-done" /> : <Circle size={13} className="mt-1 flex-none" />}<div className="min-w-0 flex-1 wrap-anywhere">{chosen && <span className="sr-only">{words.answer} </span>}{label}{more}</div></li>;
   return <li key={i}>{header && <p className="text-xs text-dim">{header}</p>}<p className="font-medium wrap-anywhere whitespace-pre-wrap text-strong">{question}</p>
-    <ul className="mt-1.5 flex flex-col gap-1">{options.map(({ label, description, preview }) => line(label, labels.includes(label), <>{description && <p className="text-xs text-dim">{description}</p>}{preview && <pre className="mt-1 overflow-x-auto overscroll-x-contain rounded-sm bg-raised p-2 text-xs/normal"><Drawing text={preview} /></pre>}</>))}{own && line(own, true)}</ul></li>;
+    <ul className="mt-1.5 flex flex-col gap-1">{options.map(({ label, description, preview }) => line(label, labels.includes(label), <>{description && <p className="text-xs text-dim">{description}</p>}{preview && <pre className="mt-1 overflow-x-auto overscroll-x-contain rounded-sm bg-raised p-2 text-xs/normal"><Linked text={preview} /></pre>}</>))}{own && line(own, true)}</ul></li>;
 })}</ol>;
 
 /** What a tool was given, the way a person reads it: a command, a change, a question, a plan, a file, or else each thing by its name. null where its line said all of it. `whole`: what came of it stands there too. */
