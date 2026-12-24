@@ -64,6 +64,8 @@ export const MOVE_OFFER_MS = { idle: 60_000, active: 5000 };
 export const HC_MACHINE_MANAGED = "This PC is a machine of herdr-core: add, rename or remove it with `hc machine` or in the Herdr app.";
 export const SOURCE_CHECK_INTERVAL_MS = 1000;
 export const DEMANDED_RETRY_INTERVAL_MS = 5000;
+/** So many times a PC that was lost is tried once a second, as an update of its Ovis takes it away for a few; then ever less often. */
+export const QUICK_TRIES = 8;
 export interface SourceCheck { token: number; promise: Promise<string | null>; abort: AbortController }
 export type SourceProof = { boot_id: string } | { refused: "unknown" | "interval" | "unverified" };
 

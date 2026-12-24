@@ -78,6 +78,8 @@ export interface Host {
   others(): OtherPc[];
   /** Asks one of them for `path` of its /v1. `waits`: somebody waits for it, so one that is off is tried again now. */
   ask(pc: string, path: string, signal: AbortSignal, waits: boolean): Promise<Response>;
+  /** Says of each that is reached again that it is. */
+  onBack?(listener: (pc: string) => void): void;
   counts?: Counts;
   /** Whether this agent, which does everything without asking by itself, is to ask. Where nobody says so it is. */
   asks?(agent: string): boolean;
@@ -158,7 +160,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     if (isForeign(request)) return failure(403, "cross_site", "Only Ovis itself reads files here");
     const path = asked.get("path") ?? "", pane = asked.get("pane"), access = new AbortController(), done = until?.(() => access.abort());
     try {
-      const folder = pane === null ? "" : (await runtime.running(pane)).folder;
+      const folder = pane === null ? null : (await runtime.running(pane)).folder;
       if (request.method === "GET") {
         const answer = await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
         if (!access.signal.aborted) return answer;
@@ -179,7 +181,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
         parts.push(part);
       }
-      const etag = await files.write(path, folder, tag, Buffer.concat(parts), access.signal);
+      const etag = await files.write(path, folder ?? "", tag, Buffer.concat(parts), access.signal);
       counts?.used(request, ["file_save"]);
       return new Response(null, { status: 204, headers: { etag } });
     } catch (error) { return refusal(error); } finally { done?.(); }
@@ -277,6 +279,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     lists.set(id + usage, known);
     return known;
   };
+  host?.onBack?.((pc) => { for (const usage of ["", "?usage"]) lists.get(pc + usage)?.wake(); });
 
   /** Whether somebody wants to hear of a pane, which everybody is told at once. */
   async function mute(request: Request): Promise<Response> {
@@ -332,7 +335,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
     if (!push || !alerts) return failure(404, "not_found", "This PC sends no alerts");
-    if (request.method === "GET") return Response.json({ key: push.key() } satisfies AlertKey);
+    if (request.method === "GET") return Response.json({ key: push.key(), ...endpoint && push.refused(endpoint, owner) ? { refused: true } : {} } satisfies AlertKey);
     if (request.method === "DELETE") { if (push.unsubscribe(endpoint ?? "", owner)) host!.alerts?.unsubscribed(endpoint!); }
     else if (request.method === "PUT") {
       const given = AlertDevice.safeParse(await request.json().catch(() => null));
