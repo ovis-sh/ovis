@@ -76,6 +76,16 @@ export interface Runtime {
 export const pasted = (text: string): string =>
   `\x1b[200~${text.replace(/\r\n?|\n/g, "\r").replace(/[^\P{Cc}\t\r]/gu, "")}\x1b[201~`;
 
+/** The folder each workspace works in: that of its first terminal, for as long as one of them has it. A tab that is put before the others is no move to another folder. */
+export class Homes {
+  #kept = new Map<string, string>();
+  of(workspace: string, folders: readonly string[]): string {
+    const kept = this.#kept.get(workspace), folder = kept !== undefined && folders.includes(kept) ? kept : folders[0] ?? "";
+    this.#kept.set(workspace, folder);
+    return folder;
+  }
+}
+
 /** A path's last part, a Windows path's too. */
 export const folderName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 

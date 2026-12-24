@@ -156,7 +156,7 @@ function WorkRow({ work, live, detail }: { work: Work; live: Live; detail: (entr
 
 const Thought = ({ text }: { text: string }) => <details className="group" open={settings.thoughtsOpen}>
   <summary className={`${LINE} cursor-pointer list-none hover:bg-row-hover`}><Brain size={13} className="flex-none" /><span className="flex-1">{t.thinking}</span><ChevronRight size={13} className="flex-none opacity-50 group-open:rotate-90" /></summary>
-  <div className="says py-1 text-dim [--chat-size:.8125rem]"><Markdown text={text} /></div>
+  <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
 </details>;
 
 function ToolRow({ tool, working, detail }: { tool: Tool; working: boolean; detail: (entry: string) => Promise<string> }) {

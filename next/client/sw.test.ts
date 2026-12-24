@@ -8,7 +8,7 @@ type Handler = (event: object) => void;
 
 /** The worker in a browser that shows what it is told, as Chrome does: one alert for each tag, which a handle from before closes too. */
 let shown: Shown[], handlers: Record<string, Handler>, pages: { url: string; visibilityState: string; focused: boolean; heard: unknown[]; postMessage(said: unknown): void; focus(): Promise<void> }[], opened: string[], asked: { path: string; body: Record<string, unknown> }[], answer: () => Response, told: object | null, turn: Promise<unknown>;
-const source = await Bun.file(join(import.meta.dir, "public/sw.js")).text();
+const source = await Bun.file(join(import.meta.dir, "sw.js")).text();
 
 beforeEach(() => {
   [shown, handlers, pages, opened, asked, told, turn, answer] = [[], {}, [], [], [], null, Promise.resolve(), () => Response.json({ request: "r", result: "delivered" })];
