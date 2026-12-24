@@ -32,6 +32,10 @@ export type OtherPc = z.infer<typeof OtherPc>;
 export const Stopped = z.object({ restart: id, panes: z.array(z.object({ pane: id, agent: z.object({ id, name: z.string() }), at: time })) });
 export type Stopped = z.infer<typeof Stopped>;
 
+/** What stands first in the list: a workspace, or the agent of a pane, of the PC `pc` where it is not the one that tells it. `id` is the one today's Ovis has for it. */
+export const Pin = z.object({ pc: z.optional(id), kind: z.enum(["workspace", "pane"]), id, /** Told of an agent that today's Ovis lets nobody close: with the pin it would lose that too. */ locked: z.optional(z.boolean()) });
+export type Pin = z.infer<typeof Pin>;
+
 export const Pc = z.object({
   kind: z.literal("pc"),
   name: z.string(),
@@ -49,6 +53,8 @@ export const Pc = z.object({
   /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
   usage: z.optional(z.nullable(z.boolean())),
   stopped: z.optional(Stopped),
+  /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
+  pins: z.optional(z.array(Pin)),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -285,6 +291,9 @@ export type Seen = z.infer<typeof Seen>;
 /** POST /v1/mute, of a PC this device reaches by itself, which calls for its own panes and for those of the PCs behind it: whether nobody wants to hear of `pane`, by the id today's Ovis has for it, of the PC `pc` where it is not its own. The pane is `quiet` then. */
 export const Mute = z.object({ pane: id, pc: z.optional(id), on: z.boolean() });
 export type Mute = z.infer<typeof Mute>;
+/** POST /v1/pin, of the PC whose `Pc.pins` that is: pins it behind the others, or no more. */
+export const PinChange = z.object({ pin: Pin, on: z.boolean() });
+export type PinChange = z.infer<typeof PinChange>;
 
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
@@ -329,9 +338,14 @@ export type Entry = z.infer<typeof Entry>;
 
 /**
  * What a program runs: the model by the name it takes itself and as a person reads it, and how hard it thinks, null where
- * nothing says so. What is left out is not known or, after `after`, as it was.
+ * nothing says so. `context`: how many tokens the conversation takes of the `window` there is for it, null where
+ * that is not known now. `plans`: it is in plan mode, where it changes nothing. What is left out is not known or, after
+ * `after`, as it was.
  */
-export const Runs = z.object({ model: z.optional(z.object({ id: z.string(), name: z.string() })), effort: z.optional(z.nullable(z.string())) });
+export const Runs = z.object({
+  model: z.optional(z.object({ id: z.string(), name: z.string() })), effort: z.optional(z.nullable(z.string())),
+  context: z.optional(z.nullable(z.object({ used: z.number(), window: z.number() }))), plans: z.optional(z.boolean()),
+});
 export type Runs = z.infer<typeof Runs>;
 
 /**
@@ -391,6 +405,14 @@ export type AsideAnswer = z.infer<typeof AsideAnswer>;
 /** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/`, or this `sign`, and one of these names; or has it anywhere, where it counts `inside`. */
 export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) })) });
 export type Commands = z.infer<typeof Commands>;
+
+/**
+ * GET /v1/panes/:pane/chat/search?words=&conversation=&before=: what somebody wrote and the agent's answers that hold these words, newest
+ * first, with a little of the text around them. One answer may stop on the way: `before` goes on from there. `409 gone` where the pane is
+ * in another conversation than that.
+ */
+export const Finds = z.object({ conversation: z.string(), before: z.nullable(z.string()), finds: z.array(z.object({ entry: z.string(), mine: z.boolean(), at: z.nullable(z.number()), lead: z.string(), words: z.string(), rest: z.string() })) });
+export type Finds = z.infer<typeof Finds>;
 
 /**
  * GET /v1/panes/:pane/files?named=: the files below its folder, or the one that `below` names, that somebody means by
@@ -505,11 +527,13 @@ export type Begun = z.infer<typeof Begun>;
  *                  itself for all who look, and the wheel moves them there
  *   take           from whoever has the terminal open, where the runtime gives it to one only (`end`, "taken")
  *   watches        whoever looks may do no more than that, though the PC may that passes it on
+ *   behind         nobody is at its window: with "always" it takes the size from nobody, and whoever wants one has it before.
+ *                  It gets it with "front" or the first that is typed there, or once the others have gone
  */
 export const TerminalQuery = z.object({
   viewer: id, seen: z.optional(z.coerce.number().check(z.int(), z.gte(0))),
   mark: z.optional(z.string().check(z.maxLength(100))),
-  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")),
+  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")), behind: z.optional(z.literal("1")),
   wish: z._default(z.coerce.number().check(z.int(), z.gte(0)), 0),
   history: z._default(z.coerce.number().check(z.int(), z.gte(0), z.lte(100_000)), 0),
 });
@@ -573,6 +597,7 @@ export type Found = z.infer<typeof Found>;
  *          size types, presses the mouse or says so. By looking alone, or by typing alone, nobody changes it
  *   own    this viewer wants no size any more
  *   alone  it wants the one it has only as long as nobody looks on the PC itself: for a viewer that nobody uses just now
+ *   front  somebody is at its window now, which was "behind" when it connected
  *   there  asks a PC that has been quiet for long whether it is there. `typed` is the answer
  *   looks  the colours here and the pixels of a cell, for a program that asks: it is told those of who typed last, where
  *          the runtime knows how
@@ -582,7 +607,7 @@ export const ViewerWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("seen"), frames: z.int() }),
   z.object({ type: z.literal("size"), columns: cells, rows: cells, wish: z.optional(z.int()) }),
   z.object({ type: z.enum(["own", "alone"]), wish: z.int() }),
-  z.object({ type: z.literal("there") }),
+  z.object({ type: z.enum(["front", "there"]) }),
   z.object({ type: z.literal("looks"), text: colour, back: colour, cursor: colour, cell: z.tuple([pixels, pixels]) }),
 ]);
 export type ViewerWord = z.infer<typeof ViewerWord>;

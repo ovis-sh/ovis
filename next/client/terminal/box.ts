@@ -2,7 +2,7 @@ import { type Handles, HERDR_MOUSE_SCROLL_LINES, type Link, type ModifierLatch, 
 import { copy } from "../copy.ts";
 import { touch } from "../settings.ts";
 import { t } from "./words.ts";
-import { type Grid, TerminalConnection } from "./connection.ts";
+import { type Grid, isHere, TerminalConnection } from "./connection.ts";
 import { type Count, Finder } from "./finder.ts";
 import { keyboardIsUp, keyboardTakes } from "./keyboard.ts";
 import { colorsNow, keepSize, keepWrap, SIZES, smallScreen, terminalSettings as settings } from "./settings.ts";
@@ -62,8 +62,6 @@ const HISTORY_LINES = 5_000;
 /** What moves the old lines where herdr 1 keeps them: a step of the wheel as a program is told of it, 64 up and 65 down, or a whole screen with a key. */
 const WHEEL = /^\p{Cc}\[(?:<6([45]);|([56])~)/u;
 const SETTLED_MS = 100, NOTE_MS = 2_000;
-/** Somebody looks at this page, and at no other window. */
-const isHere = (): boolean => !document.hidden && document.hasFocus();
 const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
 
 /** The fonts it is measured with; a slow line must not hold the terminal back for long. */

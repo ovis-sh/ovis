@@ -63,9 +63,12 @@ export function saidOf({ state, what, unsure }: Sent): string | null {
   }
 }
 
+/** What an option is called, without the "(Recommended)" that Claude Code writes into its own pick: that is shown beside it. */
+const nameOf = (label: string): { name: string; pick: boolean } => { const name = label.replace(/^\(recommended\)\s+|\s*\(recommended\)$/i, ""); return { name: name || label, pick: name !== "" && name !== label }; };
+
 /** The label of what was answered, or the key that was pressed in a dialog that nobody can read. */
 export const answerOf = ({ question, options, text }: Extract<Sent["what"], { kind: "answer" }>): string =>
-  [...options.flatMap((id) => question.screen ? id : question.options.find((option) => option.id === id)?.label ?? []), ...text ? [text] : []].join(", ");
+  [...options.flatMap((id) => question.screen ? id : question.options.filter((option) => option.id === id).slice(0, 1).map(({ label }) => nameOf(label).name)), ...text ? [text] : []].join(", ");
 
 /**
  * The question of a pane and its answers. `sent` is the last answer given to it, which the outbox keeps, so the card
@@ -110,13 +113,14 @@ export function Card({ question, behind, sent, answer, watch, terminal }: {
           : <p className="px-2 pb-1 text-sm text-dim">{watch ? t.unreadable : t.answerInTerminal} {terminal}</p>)}
         {options.length > 0 && <div className={`${panel} divide-y divide-hair overflow-hidden`} role={many ? "group" : undefined}>
           {options.map(({ id, label, detail }, i) => {
-            const on = (out?.options ?? (many ? chosen : [])).includes(id), kind = kinds[i];
+            const on = (out?.options ?? (many ? chosen : [])).includes(id), kind = kinds[i], { name, pick } = nameOf(label);
             return (
               <button key={id} type="button" aria-pressed={on} aria-disabled={still} disabled={watch} onClick={() => press(id)}
                 className="option flex min-h-8.5 w-full items-baseline gap-2 px-3 py-2 text-left text-sm text-strong hover:bg-hover aria-disabled:text-dim aria-pressed:bg-accent-soft aria-pressed:text-strong aria-pressed:shadow-[inset_0_0_0_1px_var(--accent)] touch:min-h-11 touch:text-lg">
                 <i className="grid h-4.5 min-w-5 flex-none place-items-center rounded-xs bg-key px-1 font-mono text-2xs font-medium text-dim not-italic">{many && on ? <Check size={12} /> : i + 1}</i>
                 <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1 font-medium">
-                  <span className="min-w-0">{label}</span>
+                  <span className="min-w-0">{name}</span>
+                  {pick && <small className="rounded-full bg-accent-soft px-1.75 text-xs/5 font-normal text-accent">{t.recommended}</small>}
                   {kind && <small className="ml-auto rounded-full bg-raised px-1.75 text-xs/5 font-normal text-dim">{t.grants[kind]}</small>}
                   {detail && <small className="basis-full text-xs font-normal text-dim touch:text-base">{detail}</small>}
                 </span>
@@ -126,7 +130,7 @@ export function Card({ question, behind, sent, answer, watch, terminal }: {
           })}
         </div>}
         {write && !watch && <label className="flex flex-none flex-col gap-1 px-2 text-xs text-dim">{options.length > 0 && t.orOwnWords}
-          <textarea className="max-h-36 min-h-8.5 w-full resize-none rounded-md border border-line-strong bg-input px-3 py-1.5 text-text [field-sizing:content] touch:min-h-11 touch:py-2.5 text-chat/6" rows={1} value={out ? out.text ?? "" : own} placeholder={t.ownWords} aria-label={t.ownWords} readOnly={out !== undefined} onChange={(event) => setOwn(event.target.value)}
+          <textarea className="max-h-36 min-h-8.5 w-full resize-none rounded-md border border-line-strong bg-input px-3 py-1.5 text-text [field-sizing:content] touch:min-h-11 touch:py-2.5 text-chat/normal touch:text-[length:max(16px,var(--chat-size))]" rows={1} value={out ? out.text ?? "" : own} placeholder={t.ownWords} aria-label={t.ownWords} readOnly={out !== undefined} onChange={(event) => setOwn(event.target.value)}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229 && (settings.enterSends || event.metaKey || event.ctrlKey)) { event.preventDefault(); if (words) hand(); } }} />
         </label>}
         {!watch && (many || words) && <button type="button" className="mx-2 mb-1 min-h-8.5 flex-none self-start rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!words && chosen.length === 0)} onClick={hand}>{t.submit}</button>}
