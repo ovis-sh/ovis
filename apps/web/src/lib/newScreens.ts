@@ -7,7 +7,7 @@
  * Which of the two a device opens is kept on that device and not on the PC: it is a matter of the screen and of the hands
  * in front of it, and whoever goes back to today's on a desk has not asked for that on their phone.
  */
-import { goTo, newHere, nextAddress, nextHome } from "./nextShell.ts";
+import { goTo, inBuild, NEW_PAGE, newHere, nextAddress, nextHome } from "./nextShell.ts";
 
 /** As the new screens name them (next/protocol/first.ts). */
 export const NAMES = { FIRST: "ovis-new-first", SCREENS: "ovis:screens", VISIT: "ovis:next-stay", TODAY: "today" } as const;
@@ -52,6 +52,8 @@ export function newAddress({ pathname, search, hash }: Pick<URL, "pathname" | "s
 
 /** Goes on to the new screens, unless these are wanted on this device, in this window or for this address. True once it is on its way. */
 export function goOn(): boolean {
+  // the shell has its own (openNext)
+  if (inBuild()) return false;
   const want = new URLSearchParams(location.search), wanted = want.get(TODAY);
   if (wanted !== null) {
     setVisit(wanted || "1");
@@ -75,16 +77,21 @@ export function openNew(): void {
   goTo(there(), false);
 }
 
-/** Whether somebody came from one of the new screens for something, and goes back to it when that is done. */
-export const visiting = (): boolean => newFirst() && visit()?.startsWith("/") === true;
+/** The new screen that somebody came from for something, and goes back to when that is done. In the shell its page may be that of another PC. */
+function cameFrom(): string | null {
+  const to = visit();
+  if (served()) return to?.startsWith("/") ? HOME + to : null;
+  return to !== null && inBuild() && NEW_PAGE.test(to) ? to : null;
+}
+export const visiting = (): boolean => cameFrom() !== null;
 /** Somebody who came for something goes on here with something else. */
 export function stayHere(): void { if (visiting()) setVisit("1"); }
 
 /** What this page was opened for is done: back to the new screens, to the one it was opened from. Where somebody chose today's, only whoever came from a new one. */
 export function endVisit(): void {
-  if (!newFirst() || (chosen() && !visiting())) return;
-  // in the shell with the PC of its page, which may be another one than this page's
-  const to = visiting() ? (newHere() === null ? HOME : "") + visit() : there();
+  const from = cameFrom();
+  if (from === null && (!newFirst() || chosen())) return;
+  const to = from ?? there();
   setVisit(null);
   // as in `goOn`
   keep(tab, "ovis:client", null);

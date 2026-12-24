@@ -22,7 +22,9 @@ export const NEXT_META = "ovis-next";
  */
 const READY = "ovis:next-ready";
 /** Somebody asked for today's Ovis: in this tab, until it is closed or they are done with what it was for and go back to the new page that this names; or on this device from then on ("today"). Both are read and written in newScreens.ts too. */
-const STAY = "ovis:next-stay", SCREENS = "ovis:screens", NEW_PAGE = /^\/s\/[0-9a-f]{32}\/next\/#\//;
+const STAY = "ovis:next-stay", SCREENS = "ovis:screens";
+/** The address of a new page, of whichever PC. */
+export const NEW_PAGE = /^\/s\/[0-9a-f]{32}\/next\/#\//;
 /** Whoever has not seen a pane in today's screens knows no earlier ones, and is not to be told of them (next/client/screens/list.tsx). Today's page shows one of its own accord while it pairs: this is how it was before. */
 const knowsEarlier = ((): boolean => { try { return localStorage.getItem("ovis:last-viewed-pane") !== null; } catch { return true; } })();
 /** How often the new page of a PC led back to today's in this tab, by the PC, since it last reached that: more than twice, and the two would go round for ever. */
@@ -119,12 +121,10 @@ export function nextAddress(url: string, isReady: (serverId: string) => boolean)
 
 const stays = (): boolean => { try { return sessionStorage.getItem(STAY) !== null || localStorage.getItem(SCREENS) === "today"; } catch { return false; } };
 
-/** The PC of this page of today's, where it has the new screens, or somebody came from those of another. */
+/** The PC of this page of today's, where it has the new screens. */
 export function newHere(): string | null {
   const id = "location" in globalThis ? serverIdOfPath(location.pathname) : null;
-  if (id === null || !inBuild()) return null;
-  const came = ((): boolean => { try { return NEW_PAGE.test(sessionStorage.getItem(STAY) ?? ""); } catch { return false; } })();
-  return came || underOf(id) !== undefined ? id : null;
+  return id !== null && inBuild() && underOf(id) !== undefined ? id : null;
 }
 
 /** For the first script of today's page: goes on to the new one before anything else of today's is loaded. */

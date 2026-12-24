@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { SCREENS } from "../../../../next/protocol/first.ts";
-import { endVisit, newFirst, openNew, visiting } from "./newScreens.ts";
+import { endVisit, goOn, newFirst, openNew, visiting } from "./newScreens.ts";
 import { countBack, goOnToNext, nextAddress, nextPane, nextShows, setReady } from "./nextShell.ts";
 
 const PC = "a".repeat(32), OTHER = "b".repeat(32), at = `https://app.test/s/${PC}/`;
@@ -23,11 +23,12 @@ it("leaves today's page what only that can do, and the PCs without the new scree
 
 const had = new Map(["window", "history", "location", "document", "localStorage", "sessionStorage", "navigator"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
 const stand = (name: string, value: unknown): void => { Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); };
-/** Today's page at `hash`. It says where that went. */
-function todays(hash = "", id = PC): string[] {
+/** Today's page at `place`, a fragment or a query. It says where that went. */
+function todays(place = "", id = PC): string[] {
   const went: string[] = [];
   const go = (url: string): void => { went.push(url); };
-  stand("location", { href: `https://app.test/s/${id}/${hash}`, origin: "https://app.test", pathname: `/s/${id}/`, search: "", hash, replace: go, assign: go });
+  const { href, origin, pathname, search, hash } = new URL(`https://app.test/s/${id}/${place}`);
+  stand("location", { href, origin, pathname, search, hash, replace: go, assign: go });
   return went;
 }
 const has = { fetch: async () => new Response("", { headers: { "content-type": "text/event-stream" } }) };
@@ -102,9 +103,11 @@ it("leads back from the settings to the new page they were opened from, also fro
   expect([went, visiting()]).toEqual([[], true]);
   endVisit();
   expect(went).toEqual([from]);
-  for (const to of ["", "//elsewhere.test/"]) {
-    todays(`#${new URLSearchParams({ today: to }).toString()}`);
+  setReady(PC, "");
+  for (const to of ["", "//elsewhere.test/"]) for (const mark of ["#", "?"]) {
+    todays(`${mark}${new URLSearchParams({ today: to }).toString()}`);
     (await load()).openNext();
+    goOn();
     expect(visiting()).toBe(false);
   }
 });
