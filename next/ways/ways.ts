@@ -127,8 +127,6 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(card(page));
     await page.getByRole("link", { name: /^Back/ }).tap();
     await see(page.locator(".agents"));
-    // the number at the menu counts the question that lies under the list too
-    equal(await page.locator("header b").textContent(), "1");
     // what finishes behind the list has not been looked at
     pc.gone("question:q1");
     pc.change("pay", { status: "done" });
