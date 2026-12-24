@@ -14,7 +14,7 @@ interface NextAction {
 
 const ASKED = /^(?:\/pc\/([^/]+))?\/v1\/(?:panes\/([^/]+)\/)?(.+)$/;
 /** The page's own bookkeeping, and where a pane's view is scrolled to. */
-const QUIET = new Set(["look", "here", "counts", "alerts/opened", "seen", "find"]);
+const QUIET = new Set(["look", "here", "counts", "alerts/opened", "seen", "find", "lines"]);
 /** Read as the route reads them: what else somebody puts there means nothing, and is not to stand in the log as if it did. */
 const SAYS = new Map<string, typeof Change | typeof Again | typeof Answer | typeof Mute | typeof PinChange>([["layout", Change], ["stopped", Again], ["answer", Answer], ["mute", Mute], ["pin", PinChange]]);
 const HANDLED = new Set(["answer", "message", "stop", "model", "stopped", "aside"]);
@@ -26,6 +26,8 @@ export function nextAction(method: string, { pathname, searchParams }: URL): Nex
   const opens = at === (pane === undefined ? "files" : "changes") && searchParams.has("path");
   // what a file or a change of one says is an action, as today; what is open, or was said, is none
   if (method === "GET" || method === "HEAD" ? !opens : QUIET.has(at)) return null;
+  // of a file that comes in pieces the first one is the action, by its place as the route reads it
+  if (at === "pieces" && Number(searchParams.get("at")) !== 0) return null;
   const says = SAYS.get(at);
   return {
     says: says !== undefined,

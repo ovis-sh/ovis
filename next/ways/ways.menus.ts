@@ -35,6 +35,21 @@ async function menuOf(page: Page, on: Locator): Promise<string[]> {
   await has(menu(page));
   return menu(page).getByRole("menuitem").locator("span").allInnerTexts();
 }
+/** Until one is there. */
+const stands = (page: Page, path: string): Promise<void> => until(() => new URL(page.url()).pathname === path);
+/** Until a phone has this pane behind its list, or none. */
+const remembers = (page: Page, path: string | null): Promise<void> => until(async () => await page.evaluate("localStorage.getItem('ovis:next-last')") === path);
+async function removes(page: Page, pc: Locator): Promise<void> {
+  await menuOf(page, pc);
+  await entry(page, "Remove PC…").click();
+  await asks(page).getByRole("button", { name: "Remove PC" }).click();
+  await gone(asks(page));
+}
+/** The list is told that this one is no more. */
+function without(own: ScriptedPc, id: string): void {
+  const pc = own.entities.get("pc") as Pc;
+  own.put({ ...pc, others: pc.others!.filter((other) => other.id !== id) });
+}
 /** What the browser itself does with a right click there: its own menu comes only where the page did not take it. */
 const taken = (page: Page): Promise<boolean> => page.evaluate("new Promise((done) => addEventListener('contextmenu', (event) => setTimeout(() => done(event.defaultPrevented)), { capture: true, once: true }))");
 
@@ -62,8 +77,8 @@ const field = (page: Page, name: string): Locator => page.getByRole("textbox", {
 /** What moves the tabs has come. */
 const movable = async (page: Page): Promise<void> => {
   await page.locator("[data-tab]").first().hover();
-  await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/order-') && responseEnd > 0)"));
-  await Bun.sleep(200);
+  // the first one takes the key that would lead further to the left, and stays where it is
+  await until(() => page.evaluate<boolean>("!document.querySelector('[data-tab] a').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))"));
 };
 /** A tab goes where it is asked to. */
 function places(pc: ScriptedPc): void {
@@ -272,6 +287,7 @@ export const MENU_WAYS: Ways = {
     await page.keyboard.press("Enter");
     await menuOf(page, row(page, "tab", "pay-tab"));
     await entry(page, "Move tab right").click();
+    // the next goes on from there, though this PC has not told of it
     await menuOf(page, row(page, "tab", "retry-tab"));
     await entry(page, "Move tab left").click();
     // a tab that stands beside the one that started it has no place of its own
@@ -292,7 +308,7 @@ export const MENU_WAYS: Ways = {
     await row(page, "tab", "retry-tab").getByRole("link").click({ button: "middle", clickCount: 2 });
     await until(() => pc.layouts.length === 6);
     deepEqual(pc.layouts, [
-      { do: "name_workspace", workspace: "checkout", name: "till" }, { do: "place_tab", tab: "pay-tab", before: "retry-tab" }, { do: "place_tab", tab: "retry-tab", before: "export-tab" }, { do: "place_tab", tab: "pay-tab", before: null },
+      { do: "name_workspace", workspace: "checkout", name: "till" }, { do: "place_tab", tab: "pay-tab", before: "retry-tab" }, { do: "place_tab", tab: "retry-tab", before: "pay-tab" }, { do: "place_tab", tab: "pay-tab", before: null },
       { do: "name", pane: "retry", name: "" }, { do: "close_tab", tab: "retry-tab" },
     ]);
     equal(page.context().pages().length, 1);
@@ -345,6 +361,10 @@ export const MENU_WAYS: Ways = {
     await row(page, "tab", "more8-tab").hover();
     await page.mouse.wheel(0, 3000);
     await until(async () => (await whole()).includes("more8-tab") && !(await whole()).includes("export-tab"));
+    // what stands beside it takes a little of its room, such as a number of two figures: the last tab is not cut
+    await strip.evaluate((strip) => { strip.querySelector<HTMLElement>("[data-rest]")!.style.paddingLeft = "8px"; });
+    await until(async () => (await whole()).includes("more8-tab"));
+    await strip.evaluate((strip) => { strip.querySelector<HTMLElement>("[data-rest]")!.style.paddingLeft = ""; });
     const before = (await row(page, "tab", "more7-tab").boundingBox())!;
     await page.mouse.move(...await middle(row(page, "tab", "more8-tab")));
     await page.mouse.down();
@@ -357,6 +377,54 @@ export const MENU_WAYS: Ways = {
     pc.put(SHOP);
     await page.setViewportSize({ width: 1500, height: 800 });
     await gone(rest);
+  } },
+
+  "a tab goes one place further with each press of the keys, also while a PC is slow to answer": { ...PC, async walk({ page, pc, open }) {
+    const more = ["one", "two"], ids = ["pay", "export", "retry", ...more];
+    pc.put(...more.flatMap((id) => [{ kind: "pane" as const, id, agent: null, status: "unknown" as const, title: id, folder: "/home/me/shop" }, { kind: "tab" as const, id: `${id}-tab`, name: id, shape: { pane: id }, alone: null }]),
+      { ...SHOP, panes: ids, tabs: ids.map((id) => `${id}-tab`) });
+    places(pc);
+    const hold = () => pc.hold(/^\/v1\/layout$/);
+    await open("/next/pane/pay/terminal");
+    const order = (): Promise<string> => page.locator("[data-tab]").evaluateAll((tabs) => tabs.map((tab) => (tab as HTMLElement).dataset["tab"]!.replace("-tab", "")).join(" "));
+    await movable(page);
+    await row(page, "tab", "pay-tab").getByRole("link").focus();
+    let answers = hold();
+    for (let n = 0; n < 3; n++) await page.keyboard.press("Alt+Shift+ArrowRight");
+    // it stands there at once, and the PC hears of each, one after the other
+    await until(async () => await order() === "export retry one pay two");
+    equal(pc.layouts.length, 0);
+    answers();
+    await until(() => pc.layouts.length === 3);
+    await Bun.sleep(1_500);
+    equal(await order(), "export retry one pay two");
+    deepEqual((pc.entities.get("workspace:checkout") as Workspace).tabs, ["export", "retry", "one", "pay", "two"].map((id) => `${id}-tab`));
+    // its menu counts them as they stand there, and a tab that comes meanwhile changes nothing
+    answers = hold();
+    await row(page, "tab", "two-tab").getByRole("link").focus();
+    for (let n = 0; n < 2; n++) await page.keyboard.press("Alt+Shift+ArrowLeft");
+    await until(async () => await order() === "export retry two one pay");
+    pc.put({ kind: "pane", id: "new", agent: null, status: "unknown", title: "new", folder: "/home/me/shop" }, { kind: "tab", id: "new-tab", name: "new", shape: { pane: "new" }, alone: null },
+      { ...pc.entities.get("workspace:checkout") as Workspace, panes: [...ids, "new"], tabs: ["export", "retry", "one", "pay", "new", "two"].map((id) => `${id}-tab`) });
+    await until(async () => await order() === "export retry two one pay new");
+    await menuOf(page, row(page, "tab", "pay-tab"));
+    await entry(page, "Close tabs to the right").click();
+    await see(asks(page).getByText("Close 1 tab?"));
+    await asks(page).getByRole("button", { name: "Cancel" }).click();
+    equal(pc.layouts.length, 3);
+    answers();
+    await until(() => pc.layouts.length === 5);
+    // where it is not known to be done, those behind it are not asked for, it is said, and they stand as the PC has them
+    pc.loseNext = 1;
+    pc.onChange = () => null;
+    answers = hold();
+    await row(page, "tab", "pay-tab").getByRole("link").focus();
+    for (let n = 0; n < 2; n++) await page.keyboard.press("Alt+Shift+ArrowLeft");
+    await until(async () => await order() === "export retry pay two one new");
+    answers();
+    await see(page.getByRole("alert"));
+    await until(async () => await order() === "export retry two one pay new");
+    equal(pc.layouts.length, 6);
   } },
 
   "a tab is drawn to another place with a mouse, or goes there by the keys": { ...PC, async walk({ page, pc, open }) {
@@ -412,6 +480,8 @@ export const MENU_WAYS: Ways = {
     ok(await tab("retry").getByRole("link").evaluate((link) => link === document.activeElement));
     await page.keyboard.press("ArrowLeft");
     ok(await tab("pay").getByRole("link").evaluate((link) => link === document.activeElement));
+    // it stands there before its PC has heard of it
+    await until(() => pc.layouts.length >= 6);
     deepEqual((pc.layouts as Extract<Change, { do: "place_tab" }>[]).map(({ tab, before }) => `${tab} ${before}`), ["export-tab pay-tab", "export-tab null", "pay-tab null", "pay-tab retry-tab", "export-tab retry-tab", "export-tab pay-tab"]);
     // where somebody else gives a tab its place it is not drawn, and a device that may only watch draws none
     pc.put({ kind: "tab", id: "retry-tab", name: null, shape: { pane: "retry" }, alone: null, fixed: true });
@@ -607,31 +677,47 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.keeps, [["mini", "PATCH", { enabled: false }], ["mini", "PATCH", { enabled: true }]]);
   } },
 
-  "a PC is hidden and another one removed from its row, and one that is hidden is shown again by today's Ovis": { ...PC, async walk({ page, pc, open }) {
-    const mini = row(page, "pc", "/pc/mini|"), hatch = row(page, "pc", "/pc/hatch|");
+  "a PC is hidden from its row, nobody stays at it, and it is shown again by today's Ovis": { ...PC, async walk({ page, open }) {
+    const mini = row(page, "pc", "/pc/mini|");
     await open("/next/pc/mini/pane/flag");
-    // nobody stays at a pane of one that goes from the list
     await menuOf(page, mini);
     await entry(page, "Hide on this device").click();
     await gone(mini);
-    await until(() => new URL(page.url()).pathname === "/next/");
-    await menuOf(page, hatch);
-    await entry(page, "Remove PC…").click();
-    await asks(page).getByRole("button", { name: "Remove PC" }).click();
-    await until(() => pc.keeps.length === 1);
-    deepEqual(pc.keeps, [["hatch", "DELETE", null]]);
+    // nor is one led back to it as what was looked at last
+    await stands(page, "/next/pane/pay/terminal");
     await page.reload();
-    await see(hatch);
+    await see(row(page, "pc", "/pc/hatch|"));
     equal(await mini.count(), 0);
     // today's Ovis has PCs of its own in what is kept; there, or in another tab, one is shown again
     await page.evaluate("localStorage.setItem('ovis:hidden-pcs', '[\"shell-pc-1\"]'); dispatchEvent(new Event('pageshow'))");
     await see(mini);
   } },
 
+  "whoever removes the PC they look at goes on to what they looked at before, once it is gone from the list": { ...PC, async walk({ page, pc, open }) {
+    const hatch = row(page, "pc", "/pc/hatch|"), went: string[] = [];
+    await open("/next/pane/count/terminal");
+    await see(hatch);
+    await open("/next/pc/hatch/pane/copy/terminal");
+    page.on("framenavigated", (frame) => { went.push(new URL(frame.url()).pathname); });
+    await removes(page, hatch);
+    await until(() => pc.keeps.length === 1);
+    deepEqual(pc.keeps, [["hatch", "DELETE", null]]);
+    // which is a moment later, and until then nobody is led anywhere
+    await Bun.sleep(300);
+    deepEqual(went, []);
+    without(pc, "hatch");
+    await gone(hatch);
+    await stands(page, "/next/pane/count/terminal");
+    // who opens it later, as from an alert, is told
+    await page.evaluate("document.body.append(Object.assign(document.createElement('a'), { id: 'to', href: '/next/pc/hatch/pane/copy/terminal' })); document.getElementById('to').click()");
+    await see(page.getByText("This terminal is not open any more."));
+    await stands(page, "/next/pc/hatch/pane/copy/terminal");
+  } },
+
   "a PC that is hidden on a phone takes the pane behind the list with it": { ...PC, size: { width: 390, height: 800 }, async walk({ page, open }) {
     const mini = row(page, "pc", "/pc/mini|");
     await open("/next/pc/mini/pane/flag/terminal");
-    await until(() => page.evaluate<boolean>("localStorage.getItem('ovis:next-last') === '/pc/mini/pane/flag/terminal'"));
+    await remembers(page, "/pc/mini/pane/flag/terminal");
     await page.evaluate("localStorage.setItem('ovis:hidden-pcs', '[\"shell-pc-1\"]')");
     await open("/next/");
     await menuOf(page, mini);
@@ -639,6 +725,23 @@ export const MENU_WAYS: Ways = {
     await gone(mini);
     equal(await page.evaluate("localStorage.getItem('ovis:hidden-pcs')"), '["shell-pc-1","mini"]');
     equal(await page.evaluate("localStorage.getItem('ovis:next-last')"), null);
+  } },
+
+  "a PC that is removed on a phone takes the pane behind the list with it, also from who has closed the list": { ...PC, size: { width: 390, height: 800 }, async walk({ page, pc, open }) {
+    const hatch = row(page, "pc", "/pc/hatch|"), desk = pc.entities.get("pc") as Pc;
+    for (const closes of [false, true]) {
+      pc.put(desk);
+      await open("/next/pc/hatch/pane/copy/terminal");
+      await remembers(page, "/pc/hatch/pane/copy/terminal");
+      await open("/next/");
+      await removes(page, hatch);
+      if (closes) { await page.mouse.click(380, 500); await stands(page, "/next/pc/hatch/pane/copy/terminal"); }
+      without(pc, "hatch");
+      await stands(page, "/next/");
+      await gone(hatch);
+      await remembers(page, null);
+      equal(await page.getByText("This terminal is not open any more.").count(), 0);
+    }
   } },
 
   "a workspace and an agent are pinned from their row and stand first, one of another PC too, until they are not": { ...PC, async walk({ page, pc, open }) {

@@ -1,11 +1,11 @@
 import "./old.ts";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { stayOn, tellHere } from "./alerts.ts";
+import { alertsNow, alertTrouble, stayOn, tellHere, TURNED } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
-import { cameAlone, go, isLeaving, led, onNavigate } from "./go.ts";
+import { cameAlone, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
@@ -14,7 +14,7 @@ import { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { besideOf, canBegin, inNeed, isAway, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
+import { besideOf, canBegin, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { useArrange } from "./screens/agents.tsx";
 import { BoxScreen } from "./screens/box.tsx";
@@ -89,6 +89,13 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     // its keyboard is for who types nowhere else, nor had begun to in the one before it
     if (last !== undefined) return go(opened.current = last, true, came || cameAlone() || document.activeElement !== document.body);
     if (came && missing) go(`${HOME}/`, true);
+    // the list has gone without a PC that was removed here: before that its panes are still among what was looked at last. Whoever comes to one later is told that it is gone
+    for (const address of removed) if (!views.some((one) => one.address === address)) {
+      removed.delete(address);
+      if (shown?.at["pc"] !== address) continue;
+      remember(LAST, null);
+      if (here) go(`${HOME}/`, true, true); else again((n) => n + 1);
+    }
     // from here on it stands there as one that somebody chose
     if (!came || missing || pc?.connection === "live") opened.current = undefined;
   });
@@ -113,7 +120,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     stood.current = { ...gone, key, next: beside === undefined ? "" : `${pc!.address}|${beside}`, mine };
     go(HOME + next, true, !mine);
   });
-  useEffect(() => { if (here && !gone) remember(LAST, path); });
+  useEffect(() => { if (here && !gone && pc) remember(LAST, path); });
   const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here };
   // a pane opened by its address comes first; the list behind it is made ready once it stands
   const [ready, setReady] = useState(false);
@@ -131,6 +138,8 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
   useEffect(() => { news.look(looked); });
+  const needs = inNeed(views), title = here && of && at["pane"] !== undefined && paneOf(of, at["pane"])?.title;
+  useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   // before the list is drawn, whose link to this pane leads to the face one sees
   if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
@@ -151,7 +160,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
 function Nothing({ pcs }: { pcs: readonly PcView[] }) {
   const own = ownOf(pcs);
   if (shownOf(pcs).some((pc) => !isAway(pcs, pc) && workspacesOf(pc).length > 0)) return t.pick;
-  if (own.connection !== "live" || pcOf(own)?.problem) return <None pcs={pcs} pc={own} />;
+  if (!isOn(own) || pcOf(own)?.problem) return <None pcs={pcs} pc={own} />;
   return canBegin(pcs, own) ? <a className="text-accent" href={`${HOME}${own.address}/new`}>{t.newWork}</a> : t.noneOpen;
 }
 
@@ -209,15 +218,18 @@ async function start(): Promise<void> {
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 
-  let live = "", found = false, leaving = false, onIcon: number | undefined;
+  let live = "", found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
   all.subscribe(() => {
-    const pcs = all.views();
+    const pcs = all.views(), own = ownOf(pcs);
+    // until it answers there is only what it said the last time
+    const told = own.connection === "live" ? pcOf(own)?.settings : undefined;
+    if (told && told !== taken) { taken = told; import("./taken.ts").then(({ take }) => { take(told); }, () => { taken = undefined; }).catch((error: unknown) => { console.warn(error); }); }
     read.follow(pcs);
     drafts.follow(pcs);
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); void first.then(fetchChat); }
-    const waiting = inNeed(pcs), own = ownOf(pcs);
+    const waiting = inNeed(pcs);
     // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
     if (FIRST_HERE && SERVED && own.connection === "signed_out") unlock();
     // as the page found it: whoever closes the last one later is at work
@@ -228,7 +240,6 @@ async function start(): Promise<void> {
       root.render(<p className="p-8 text-dim">{t.connection.connecting}</p>);
       withOld().then(({ leave }) => leave(outbox, drafts)).catch(() => { location.replace("/"); });
     }
-    document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
     // the icon of the installed app says the same. Other windows write it too: one that has no list yet does not
     if (waiting !== onIcon && (now || onIcon !== undefined)) {
       onIcon = waiting;
@@ -242,11 +253,18 @@ async function start(): Promise<void> {
   window.addEventListener("online", () => { all.wake(); outbox.wake(); });
 
   tellHere();
-  void stayOn().catch((error: unknown) => { console.warn(error); });
+  const warn = (error: unknown): void => { console.warn(error); };
 
   const named = new URLSearchParams(location.search).get("ws");
-  if (named !== null) void withOld().then(({ follow }) => { follow(all, begun, named); }).catch((error: unknown) => { console.warn(error); });
+  if (named !== null) void withOld().then(({ follow }) => { follow(all, begun, named); }).catch(warn);
   const news = new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); });
+  const look = (): void => { if (alertsNow() === "page") import("./alone.ts").then(({ begin }) => { begin(news, all); }).catch(warn); };
+  for (const type of ["storage", TURNED]) window.addEventListener(type, look);
+  look();
+  // the bell is not to say that they come where the last one was refused
+  const ask = (): void => { if (SERVED && !document.hidden) alertTrouble().catch(warn); };
+  void stayOn().catch(warn).then(ask);
+  document.addEventListener("visibilitychange", ask);
   root.render(<StrictMode><Held as="page"><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other

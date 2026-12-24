@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, Search, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Find } from "../../protocol/v1.ts";
+import type { Find } from "../../protocol/old-lines.ts";
 import { useBack } from "../back.ts";
 import { composes } from "../keys.ts";
 import { TOOL } from "../parts.tsx";

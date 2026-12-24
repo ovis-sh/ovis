@@ -1,6 +1,7 @@
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Finds, type Found, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Pc, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
+import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
@@ -23,7 +24,7 @@ import type { Runtime } from "./runtime.ts";
 import { Talk } from "./talk.ts";
 import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
-import { keep } from "./upload.ts";
+import { keep, Pieces } from "./upload.ts";
 import { asking, change as begin, conversations, installed } from "./work.ts";
 import { FarWriting, type Source as Writes, telling, Writing } from "./writing.ts";
 
@@ -117,8 +118,8 @@ const isForeign = (request: Request): boolean => !["same-origin", "none", null].
 /** Why git makes or deletes no worktree, by its own words in English, for what a person is told in theirs. */
 const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
 /** What is read or written on this PC's own disk. */
-const DISK = /^\/v1\/(?:worktrees|files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing|work)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
+const DISK = /^\/v1\/(?:worktrees|files|load|limits|panes\/[^/]+\/(?:files|pieces|changes|commands|model))$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|pieces|seen|terminal|find|lines|commands|changes|model|aside|writing|work)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -127,6 +128,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
 export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), page: host.page?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), pins: host.pins?.all() }) : undefined)): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const writing = new Writing(runtime, chats, list);
+  const pieces = new Pieces(join(folder ?? join(tmpdir(), "ovis"), "next-pieces"));
   const asides = new Asides(chats), named = new Named(files.closed);
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane), folder && join(folder, "next-sizes.json"));
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns, (pane) => host?.typed(pane));
@@ -265,13 +267,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return Response.json(done satisfies Begun);
   }
 
-  /** Scrolls the pane for everybody, and so ends with the right to that. */
-  async function find(pane: string, request: Request, until: Until | undefined): Promise<Response> {
-    if (!runtime.find) return failure(404, "not_found", "Whoever looks at a terminal of this runtime has its old lines, and finds it there");
+  /** Both scroll the pane for everybody, and so end with the right to that. */
+  async function old(what: "find" | "lines", pane: string, request: Request, until: Until | undefined): Promise<Response> {
+    if (!runtime.find || !runtime.lines) return failure(404, "not_found", "Whoever looks at a terminal of this runtime has its old lines, and finds it there");
     const access = new AbortController(), over = until?.(() => access.abort());
     try {
-      const asked = Find.safeParse(await request.json().catch(() => null));
-      return asked.success ? Response.json(await runtime.find(pane, asked.data, AbortSignal.any([access.signal, request.signal])) satisfies Found) : failure(400, "invalid", "This is nothing to find");
+      const said = await request.json().catch(() => null), signal = AbortSignal.any([access.signal, request.signal]), find = what === "find" ? Find.safeParse(said).data : undefined, lines = what === "lines" ? Lines.safeParse(said).data : undefined;
+      if (find) return Response.json(await runtime.find(pane, find, signal) satisfies Found);
+      return lines ? Response.json(await runtime.lines(pane, lines, signal) satisfies Lined) : failure(400, "invalid", "This is nothing to look for there");
     } catch { return access.signal.aborted ? refusal(revoked()) : failure(409, "not_done", `${pane} could not be searched now`); } finally { over?.(); }
   }
 
@@ -460,13 +463,24 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         return path ? Response.json({ path } satisfies Uploaded)
           : path === null ? failure(413, "too_large", "A file may have 32 MB") : failure(500, "failed", "The file could not be kept");
       }
+      if (what === "pieces") {
+        const name = searchParams.get("name") ?? "", of = searchParams.get("of") ?? "", [at, size] = [Number(searchParams.get("at")), Number(searchParams.get("size"))] as const;
+        if (size > MOST_BYTES) return failure(413, "too_large", "A file may have 32 MB");
+        try {
+          const piece = new Uint8Array(await request.arrayBuffer());
+          if (!/^[\w-]{8,100}$/.test(of) || !Number.isInteger(at) || at < 0 || !(at + piece.byteLength <= size)) return failure(400, "invalid", "This is no piece of a file");
+          const there = await pieces.add(of, at, size, piece, async (whole) => keep((await runtime.running(pane)).folder, name, whole));
+          if (there !== null) return Response.json((typeof there === "number" ? { there } : { there: size, path: there }) satisfies Piece);
+        } catch { /* as where it is not kept */ }
+        return failure(500, "failed", "The file could not be kept");
+      }
       if (what === "seen") {
         const given = Seen.safeParse(await request.json().catch(() => null));
         if (!given.success) return failure(400, "invalid", "This is no seen");
         try { if (await list.seen(pane, given.data.since)) host?.seen(pane); } catch { return failure(500, "failed", "Nobody could be told that it was seen"); }
         return new Response(null, { status: 204 });
       }
-      if (what === "find") return find(pane, request, until);
+      if (what === "find" || what === "lines") return old(what, pane, request, until);
       const access = new AbortController(), done = until?.(() => access.abort());
       if (what === "aside") {
         const given = AsideQuestion.safeParse(await request.json().catch(() => null));

@@ -261,6 +261,8 @@ describe("the new screens", () => {
       ["POST", `${pane}/answer`, { request, question: "q", options: ["7"], text: null, screen: "s" }],
       ["POST", `${pane}/stop`, { request }],
       ["POST", `${pane}/files?name=my hunter2.json`, { path: "/hunter2", command: "hunter2", do: "hunter" }],
+      // a file in pieces is one action
+      ["POST", `${pane}/pieces?name=my hunter2.json&of=hunter2-0&at=00&size=9`, "my "], ["POST", `${pane}/pieces?name=my hunter2.json&of=hunter2-0&at=3&size=9`, "hunter"],
       ["POST", "/v1/layout", { do: "split", pane: "w1:p2", to: "right" }],
       ["POST", "/v1/layout", { do: "close", pane: "w1:p2" }],
       ["POST", "/v1/layout", { do: "close_tab", tab: "w1:t1" }],
@@ -282,6 +284,7 @@ describe("the new screens", () => {
       ["POST /v1/panes/:id/answer keys", { pane: "w1:p2" }, "handled"],
       ["POST /v1/panes/:id/stop", { pane: "w1:p2" }, "handled"],
       ["POST /v1/panes/:id/files", { pane: "w1:p2" }, "ok"],
+      ["POST /v1/panes/:id/pieces", { pane: "w1:p2" }, "ok"],
       ["POST /v1/layout split", { pane: "w1:p2" }, "ok"],
       ["POST /v1/layout close", { pane: "w1:p2" }, "ok"],
       ["POST /v1/layout close_tab", { tab: "w1:t1" }, "ok"],
@@ -308,7 +311,7 @@ describe("the new screens", () => {
       ["GET", "/v1/panes/p/changes?path=src/app.ts"],
       ["POST", "/pc/b1/v1/panes/p/message", { request: "r", text: "hunter2", files: [] }],
       ["POST", "/pc/b1/v1/layout", { do: "close", pane: "p" }, 502],
-      ["POST", "/v1/here"], ["POST", "/v1/look", { reader: "r", panes: [{ pane: "p" }] }], ["POST", "/v1/counts", {}], ["POST", "/v1/panes/p/seen", { since: 1 }], ["POST", "/v1/panes/p/find", { words: "hunter2" }],
+      ["POST", "/v1/here"], ["POST", "/v1/look", { reader: "r", panes: [{ pane: "p" }] }], ["POST", "/v1/counts", {}], ["POST", "/v1/panes/p/seen", { since: 1 }], ["POST", "/v1/panes/p/find", { words: "hunter2" }], ["POST", "/v1/panes/p/lines", { by: -1 }],
       ["GET", "/v1/events"], ["GET", "/v1/panes/p/chat"], ["GET", "/v1/panes/p/changes"], ["GET", "/v1/panes/p/files?named=hunter2"],
     )).toEqual([
       ["GET /v1/files", { pane: "w1:p2", path: "notes.md" }, "ok"],
