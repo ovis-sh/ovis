@@ -10,6 +10,7 @@ import { isOpen, isTrouble, type Outbox, type Sent } from "./outbox.ts";
 import { Mark, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { workspacesOf } from "./pcs.ts";
+import { say } from "./spoken.tsx";
 import { shows, used, wasShown } from "./used.ts";
 import { HOME, isOwn } from "./way.ts";
 import { t } from "./words.ts";
@@ -26,7 +27,7 @@ export function Note({ pcs, news, outbox }: { pcs: readonly PcView[]; news: News
   const items = useSyncExternalStore(news.subscribe, news.items), item = items[0], all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const place = useRef<HTMLDivElement>(null);
   return (
-    <div ref={place} role="status" className="absolute inset-x-3 top-[calc(4rem+var(--top))] z-1 mx-auto max-w-85 wide:top-[calc(3.375rem+var(--top))] wide:max-w-99">
+    <div ref={place} className="absolute inset-x-3 top-[calc(4rem+var(--top))] z-1 mx-auto max-w-85 wide:top-[calc(3.375rem+var(--top))] wide:max-w-99">
       {item && <Held key={item.key} instead={() => <Gone news={news} item={item} />}><One {...{ item, news, outbox, place }} sent={item.question && answerTo(all, item.address, item.question)} pc={pcs.find(({ address }) => address === item.address)} many={pcs.length > 1} others={items.length - 1} /></Held>}
     </div>
   );
@@ -50,6 +51,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
     const timer = setTimeout(() => news.drop(key), HOLD_MS);
     return () => clearTimeout(timer);
   }, [news, key, question === undefined, form === null]);
+  useEffect(() => { if (said) say(said); }, [said]);
   // also where it goes before somebody looks what stands here
   useEffect(() => { if (isOwn(address) && form !== null) wasShown("in_app_alert"); }, [address, form === null]);
   const from = useRef(0), swiped = useRef(false);

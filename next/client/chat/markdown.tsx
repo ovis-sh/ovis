@@ -8,6 +8,7 @@ import { withoutPart } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { Code } from "./code.tsx";
 import { isDrawing } from "./drawing.tsx";
+import { fence } from "./fence.ts";
 import { BoxAddress, Linked } from "./linked.tsx";
 import { t } from "./words.ts";
 import { formulas } from "./formula.ts";
@@ -76,13 +77,6 @@ function block(token: Token): ReactNode {
     case "text": return inline(token.tokens, token["text"]);
     default: return <p className="whitespace-pre-wrap">{token.raw.trimEnd()}</p>;
   }
-}
-
-/** What stands behind the fence: a language, and the name of a file by itself or as `title="…"`. */
-function fence(said: string): { language: string; title: string | undefined } {
-  const first = /^(?!(?:title|filename)=)\S*/i.exec(said)?.[0] ?? "", rest = said.slice(first.length).trim();
-  const named = /(?:^|\s)(?:title|filename)=(?:"([^"]*)"|'([^']*)'|(\S+))/i.exec(rest), title = named ? named[1] ?? named[2] ?? named[3] : /[={}]/.test(rest) ? undefined : rest;
-  return { language: first.split(/[{,:]/)[0]!.toLowerCase(), title: title?.trim() || undefined };
 }
 
 /** GitHub's boxes: a quote that begins with `[!NOTE]` and the like. */
