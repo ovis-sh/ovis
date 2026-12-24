@@ -93,15 +93,25 @@ export const Question = z.object({
 });
 export type Question = z.infer<typeof Question>;
 
-/** What is left of one account's allowance, as its program says it. */
+/**
+ * What is used of one account's allowance, as its program says it. An account that a hub or another PC has too is known
+ * by the same id everywhere.
+ */
 export const Limit = z.object({
   kind: z.literal("limit"),
   id,
   agent: id,
+  /** Its address, or another name to know it by. */
   account: z.string(),
-  read: time,
-  /** `used` from 0 to 1. */
-  windows: z.array(z.object({ name: z.string(), used: z.number(), resets: z.nullable(time) })),
+  plan: z.nullable(z.string()),
+  /** When the numbers were read; null before the first time. */
+  read: z.nullable(time),
+  /** `used` from 0 to 1. `of`: what it is about alone, a model say; null for all. Past `resets` it is used no more. */
+  windows: z.array(z.object({ span: z.enum(["session", "day", "week", "month"]), of: z.nullable(z.string()), used: z.number(), resets: z.nullable(time) })),
+  /** What may be used beyond that: money (`currency`) or the program's own credits, spent and at most, or what is left of them. */
+  extra: z.nullable(z.object({ currency: z.nullable(z.string()), used: z.nullable(z.number()), most: z.nullable(z.number()), left: z.nullable(z.number()) })),
+  /** Why the numbers are not read now. `signed_out`: somebody has to sign in with the program itself; `locked`: this PC does not open its keychain. */
+  problem: z.nullable(z.enum(["signed_out", "locked", "failed"])),
 });
 export type Limit = z.infer<typeof Limit>;
 
@@ -227,12 +237,19 @@ export const TerminalWord = z.discriminatedUnion("type", [
 export type TerminalWord = z.infer<typeof TerminalWord>;
 
 /**
- * GET /v1/files?path=: a folder's entries as this, a file as its bytes with its `ETag`. PUT writes a file only with the
- * `If-Match` it was opened with; 412 says that it changed since, and with what `ETag`.
+ * GET /v1/files?path=&pane=: a folder's entries as this in JSON, a file as its bytes with its `ETag`, no file as JSON; a
+ * path that begins nowhere is from the folder of the pane. `Allow` names PUT where the file may be edited from this pane.
+ * `Range` asks for a part, as it must of a text too long to show (413), and `&download` for a file to keep.
+ *
+ * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
+ * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written.
  */
 export const Folder = z.object({
+  /** Where it really is. */
   path: z.string(),
+  /** Folders first, each by name; `cut`: there are more. */
   entries: z.array(z.object({ name: z.string(), folder: z.boolean(), size: z.number(), changed: time })),
+  cut: z.boolean(),
 });
 export type Folder = z.infer<typeof Folder>;
 

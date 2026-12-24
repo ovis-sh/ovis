@@ -698,7 +698,14 @@ export function createServer(
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
   const services: RequestServices = {
-    next: nextOvis(stateDir, { access: alertAccess(devices), muted: (pane) => paneAlertsMuted(preferences.get().muted_panes, LOCAL_MACHINE, pane) }),
+    next: nextOvis(stateDir, {
+      hidden() {
+        const skipped = preferences.get().settings.showUsage ? skippedAccounts() : null;
+        return removedReadable ? skipped : null;
+      },
+      access: alertAccess(devices),
+      muted: (pane) => paneAlertsMuted(preferences.get().muted_panes, LOCAL_MACHINE, pane),
+    }),
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({
       stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),

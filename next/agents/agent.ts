@@ -58,9 +58,29 @@ export interface Agent {
    * or is refused. OpenCode and omp go to a new one at once, and their status tells nothing of it.
    */
   staysAtWork?: true;
-  /** What is left of its accounts' allowance, as the program tells it. */
-  limits?(): Promise<Omit<Limit, "kind" | "id" | "agent">[]>;
+  /** What is left of its accounts' allowance. */
+  limits?: Limits;
 }
+
+export interface Limits {
+  /** The accounts it is signed in to on this PC. Nobody is asked yet, and no key is read that does not lie beside the name. */
+  accounts(): Promise<Account[]>;
+  /** Asks the program's maker as the program itself does, for the account that `ask` signs in. */
+  read(ask: Ask, account: Pick<Account, "workspace">): Promise<Pick<Limit, "plan" | "windows" | "extra">>;
+}
+
+export interface Account {
+  /** By any of which a person has hidden it. */
+  ids: readonly string[];
+  /** Its address, or another name to know it by. */
+  name: string;
+  /** Whose allowance it uses, where one person has more than one. */
+  workspace: string | null;
+  /** The key the program has now, or why there is none: it has ended, and only the program makes a new one; or the keychain does not give it. */
+  key(): Promise<{ key: string } | { none: "signed_out" | "locked" }>;
+}
+/** The JSON at an address, asked as an account. Whoever does it keeps the key. */
+export type Ask = (url: string, headers?: Record<string, string>) => Promise<unknown>;
 
 export type Command = Commands["commands"][number];
 

@@ -1,0 +1,35 @@
+import type { Workspace } from "../protocol/v1.ts";
+import { remember, saved } from "./settings.ts";
+
+/** A row of the list with the ones under it: a repository's main checkout and its worktrees, or a workspace that stands by itself. */
+export interface Branch { workspace: Workspace; under: Workspace[] }
+
+/**
+ * A worktree hangs under a workspace on its repository's main checkout: of several the nearest one before it, else the
+ * first. Where none is open it stands by itself, in its own place.
+ */
+export function treeOf(workspaces: readonly Workspace[]): Branch[] {
+  const parents = workspaces.map(({ repo }, at) => {
+    if (!repo?.linked) return undefined;
+    const mains = workspaces.flatMap((other, i) => other.repo?.id === repo.id && !other.repo.linked ? [i] : []);
+    return mains.filter((i) => i < at).pop() ?? mains[0];
+  });
+  return workspaces.flatMap((workspace, at) => parents[at] === undefined ? [{ workspace, under: workspaces.filter((_, i) => parents[i] === at) }] : []);
+}
+
+/** A worktree's name without what was added to make it unlike others, `worktree-brave-valley-7fc6`: only where both ends are there, for any other name is somebody's own. */
+export const nameOf = ({ name, repo }: Workspace): string => (repo?.linked && /^worktree-(.+)-[0-9a-f]{4}$/.exec(name)?.[1]) || name;
+
+const KIND = /^(?:feat|feature|fix|bugfix|hotfix|chore|docs|refactor|perf|test|tests|ci|build|style|release)\//;
+const dashed = (text: string): string => text.replaceAll("/", "-").toLowerCase();
+
+/** The branch as a row says it after the name; null for the usual one, and where it only says the name again. */
+export function branchNote(workspace: Workspace): string | null {
+  const { name, branch } = workspace, short = branch?.replace(KIND, "") || branch;
+  return !branch || !short || branch === "main" || branch === "master" || dashed(branch) === dashed(name) || dashed(short) === dashed(nameOf(workspace)) ? null : short;
+}
+
+/** The panes that were open on this device, as `address|pane`, the last one first: a workspace opens where one was. */
+const VIEWED = "ovis:next-viewed";
+export const viewed = (): string[] => { const kept = saved(VIEWED); return Array.isArray(kept) ? kept.filter((key) => typeof key === "string") : []; };
+export const view = (key: string): void => remember(VIEWED, JSON.stringify([key, ...viewed().filter((other) => other !== key)].slice(0, 200)));
