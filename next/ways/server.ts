@@ -89,7 +89,7 @@ export class ScriptedPc {
   readonly layouts: Change[] = [];
   /** What it was told of the PCs it keeps: which, and what was to be done with it. */
   readonly keeps: [pc: string, method: string, what: unknown][] = [];
-  onChange: ((change: Change) => string | null) | null = null;
+  onChange: ((change: Change) => string | null | Promise<string | null>) | null = null;
 
   /** What a person is told who wants the limits read again. */
   onRead: () => void = () => {};
@@ -230,7 +230,7 @@ export class ScriptedPc {
       if (this.delayMs) await Bun.sleep(this.delayMs);
       const change = Change.parse(await request.json());
       this.layouts.push(change);
-      const made = this.onChange ? Response.json({ pane: this.onChange(change) } satisfies Changed) : this.#layout(change);
+      const made = this.onChange ? Response.json({ pane: await this.onChange(change) } satisfies Changed) : this.#layout(change);
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);

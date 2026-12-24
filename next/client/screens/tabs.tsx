@@ -52,16 +52,17 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   useEffect(() => {
     if (!made || !pc || (made.from === screenAt(location.href) && !paneOf(pc, made.pane))) return;
     setMade(null);
-    if (made.from !== screenAt(location.href)) return ahead?.letGo();
-    go(linkTo(pc, made.pane, "terminal"), true, ahead?.leadTo(`${pc.address}/v1/panes/${encodeURIComponent(made.pane)}`) === false);
+    if (made.from !== screenAt(location.href)) return ahead?.letGo(made.from);
+    go(linkTo(pc, made.pane, "terminal"), true, ahead?.leadTo(`${pc.address}/v1/panes/${encodeURIComponent(made.pane)}`, made.from) === false);
   });
   useEffect(() => () => setAsked(null), [pc?.address, shown?.id]);
 
   const change = async (what: Change): Promise<boolean | null> => {
     setFailed(null);
-    if (what.do === "new_tab" || what.do === "split") ahead?.typeAhead();
-    const from = screenAt(location.href), outcome = await ask(pc!.address, what);
-    if (!("pane" in outcome)) ahead?.letGo();
+    const from = screenAt(location.href), makes = what.do === "new_tab" || what.do === "split";
+    if (makes) ahead?.typeAhead(from);
+    const outcome = await ask(pc!.address, what);
+    if (makes && !("pane" in outcome && outcome.pane)) ahead?.letGo(from);
     if ("unsure" in outcome) setFailed(t.maybeDone);
     else if ("failed" in outcome) setFailed(`${t.notDone} ${outcome.failed}`);
     else if (outcome.pane !== null) setMade({ pane: outcome.pane, from });

@@ -1,7 +1,7 @@
 import { deepEqual, equal, notEqual, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import { panesIn } from "../protocol/shape.ts";
-import type { Shape, Workspace } from "../protocol/v1.ts";
+import type { Pane, Shape, Tab, Workspace } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
 import type { ScriptedTerminal } from "./terminal.ts";
 import { box, gone, see, show, tap, until, type Ways } from "./ways.ts";
@@ -1040,12 +1040,13 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.type("who\n");
     await at("new3");
     await until(() => pc.terminal("new3").typed === "who\r");
-    await menu(async () => { await tab.hover(); await tab.locator("[aria-haspopup=menu]").click(); });
+    await menu(async () => { await tab.locator("[aria-haspopup=menu]").press("Enter"); });
     await split.click();
     await page.keyboard.type("id\n");
     await at("new4");
     await until(() => pc.terminal("new4").typed === "id\r");
-    // a syllable that is still being written as the terminal comes. WebKit has none for a script
+    // a syllable that is still being written as the terminal comes, for as long as nobody pauses. WebKit has none for a script
+    pc.delayMs = 100;
     const keys = page.context().browser()!.browserType().name() === "chromium" ? await page.context().newCDPSession(page) : null;
     await page.getByRole("button", { name: "New tab" }).click();
     await page.keyboard.type("a");
@@ -1055,6 +1056,7 @@ export const TERMINAL_WAYS: Ways = {
     if (keys) { await Bun.sleep(300); equal(pc.terminal("new5").typed, ""); }
     await page.keyboard.insertText("한");
     await until(() => pc.terminal("new5").typed === "a한");
+    pc.delayMs = 700;
     // whoever goes elsewhere meanwhile has let go of it
     await page.getByRole("button", { name: "New tab" }).click();
     await page.keyboard.type("rm");
@@ -1068,6 +1070,81 @@ export const TERMINAL_WAYS: Ways = {
     await Bun.sleep(400);
     equal(await search.inputValue(), "log");
     deepEqual([before, ...[1, 2, 3, 4, 5, 6].map((which) => pc.terminal(`new${which}`))].map(({ typed }) => typed), ["", "ls -lx\x7fa \r\x1b[Amore", "pwd\r", "who\r", "id\r", "a한", ""]);
+  } },
+
+  "what is typed ahead finds a pane that the PC told of before it answered, and the one of two that it was meant for": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const home = (): Workspace => pc.entities.get("workspace:checkout") as Workspace, typed = (id: string): string => pc.terminal(id).typed;
+    const sh = (id: string): Pane => ({ kind: "pane", id, title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }), alone = (id: string): Tab => ({ kind: "tab", id: `${id}-tab`, name: null, shape: { pane: id }, alone: null });
+    const add = (id: string, ...tabs: Tab[]): void => { pc.terminal(id).print("$ "); pc.put(sh(id), ...tabs, { ...home(), panes: [...home().panes, id], tabs: [...new Set([...home().tabs, ...tabs.map((tab) => tab.id)])] }); };
+    const at = (id: string): Promise<void> => until(() => page.url().endsWith(`/pane/${id}/terminal`)), has = (): Promise<boolean> => page.evaluate("document.activeElement?.matches('.terminal textarea') === true");
+    add("one", alone("one"));
+    add("two", alone("two"));
+    await open("/next/pane/one/terminal");
+    await until(has);
+    const split = page.getByRole("menuitem", { name: "Split right" }), choose = async (): Promise<void> => {
+      while (await split.count() === 0) { await page.locator(".pane-canvas").first().click({ button: "right" }); await Bun.sleep(300); }
+      await split.click();
+    };
+    // the PC refuses: who has typed nothing goes on where they were
+    pc.onChange = () => null;
+    await choose();
+    await until(() => pc.layouts.length === 1);
+    await until(has);
+    await page.keyboard.type("a");
+    await until(() => typed("one") === "a");
+    // a split is drawn beside the first one before its answer leads there; the keys go as the terminal would give them
+    pc.onChange = async () => { add("half", { ...alone("one"), shape: { split: "right", share: 0.5, first: { pane: "one" }, second: { pane: "half" } } }); await Bun.sleep(600); return "half"; };
+    await choose();
+    await page.keyboard.type("ls");
+    for (const key of ["Shift+Tab", "Control+C", "Alt+Backspace"]) await page.keyboard.press(key);
+    await see(page.locator("section.terminal").nth(1));
+    await at("half");
+    await until(() => typed("half") === "ls\x1b[Z\x03\x1b\x7f");
+    await page.keyboard.type("b");
+    await until(() => typed("half").endsWith("b"));
+    // one asked for at another tab first, whose answer comes in between
+    const plus = page.getByRole("button", { name: "New tab" }), answers = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
+    let asked = 0;
+    pc.onChange = () => answers[asked++]!.promise;
+    await plus.click();
+    await until(() => asked === 1);
+    await page.locator(".pane nav a[href*='/pane/two']").click();
+    await until(() => page.url().includes("/pane/two"));
+    await plus.click();
+    await until(() => asked === 2);
+    await page.keyboard.type("c");
+    add("late", alone("late"));
+    answers[0]!.resolve("late");
+    await Bun.sleep(400);
+    // Safari writes a syllable without a word that it does, and replaces it
+    await page.keyboard.insertText("하");
+    add("next", alone("next"));
+    answers[1]!.resolve("next");
+    await at("next");
+    await until(() => pc.terminal("next").opened === 1);
+    await Bun.sleep(200);
+    equal(typed("next"), "");
+    await page.evaluate(() => { const field = document.activeElement as HTMLTextAreaElement; field.setRangeText("한", field.value.length - 1, field.value.length, "end"); field.dispatchEvent(new InputEvent("input", { bubbles: true })); });
+    await until(() => typed("next") === "c한");
+    deepEqual(["one", "two", "late"].map(typed), ["a", "", ""]);
+    equal(await page.locator("body > textarea").count(), 0);
+  } },
+
+  "where a terminal has a line of its own, what is typed ahead waits in that, mended": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    await chosen(page, { settings: { terminalInputMode: "line" } });
+    pc.gone("question:q1");
+    pc.delayMs = 500;
+    await open("/next/pane/pay/terminal");
+    await until(() => page.getByRole("textbox", { name: "Input line" }).evaluate((line) => line === document.activeElement));
+    await page.getByRole("button", { name: "New tab" }).click();
+    await page.keyboard.type("ls -lx");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("a\n");
+    await until(() => page.url().includes("/pane/new"));
+    const id = decodeURIComponent(new URL(page.url()).pathname.split("/").at(-2)!);
+    await until(() => page.evaluate("document.activeElement?.closest('.terminal') && document.activeElement.value === 'ls -la'"));
+    equal(pc.terminal(id).typed, "");
   } },
 
   "from a tab that is new, and from the one beside a closed one, a phone's own back leads to the list": { async walk({ page, pc, open }) {

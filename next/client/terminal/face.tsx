@@ -18,7 +18,7 @@ import { fetch } from "../way.ts";
 import { t } from "./words.ts";
 import { KeyBar, NoKeys } from "./bar.tsx";
 import { fontsReady, type Shown, TerminalBox } from "./box.ts";
-import type { Line } from "./connection.ts";
+import { asText, type Line } from "./connection.ts";
 import { FindBar } from "./find.tsx";
 import { keyboardIsUp, toggleKeyboard, useKeyboardHeld } from "./keyboard.ts";
 import { HiddenLine, InputLine, type Line as TypedLine } from "./lines.tsx";
@@ -195,25 +195,27 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
     else (document.activeElement as HTMLElement | null)?.blur();
   }, [where]);
   // on a PC a terminal is opened to type in it; not by who has gone elsewhere until it is there
-  const before = useRef<Element | null>(null);
+  const before = useRef<Element | null>(null), arrive = useRef<(typed: string) => void>(() => {});
+  arrive.current = (typed) => {
+    if (!touch || typed || keyboardIsUp()) enter();
+    if (typed && where === "screen") box!.view.type(typed.replaceAll("\n", "\r")); else if (typed) put.current(asText([new TextEncoder().encode(typed)]), asked.current.turn);
+  };
+  /** Takes the keyboard, and what somebody typed while the terminal was made. */
+  const take = (): (() => void) | undefined => {
+    if (typesAhead(at)) return handOver((typed) => arrive.current(typed));
+    enter();
+  };
   useEffect(() => {
     before.current = document.activeElement;
     // with its keyboard up, so does a tablet that shows several
-    if (front && box && !cameAlone() && (!touch || (keyboardIsUp() && document.activeElement?.closest(".terminal")))) enter();
+    return front && box && !cameAlone() && (!touch || typesAhead(at) || (keyboardIsUp() && document.activeElement?.closest(".terminal"))) ? take() : undefined;
   }, [front]);
   const sought = useRef(false);
   useEffect(() => {
     if (sought.current && !finding && !touch) enter();
     sought.current = finding;
   }, [finding]);
-  useEffect(() => {
-    if (!front || !box || cameAlone()) return;
-    if (typesAhead(at)) handOver((typed) => {
-      if (!touch || typed || keyboardIsUp()) enter();
-      if (typed && where === "screen") box.view.type(typed); else if (typed) put.current(typed, asked.current.turn);
-    });
-    else if (!touch && [document.body, before.current].includes(document.activeElement)) enter();
-  }, [box]);
+  useEffect(() => front && box && !cameAlone() && (typesAhead(at) || (!touch && [document.body, before.current].includes(document.activeElement))) ? take() : undefined, [box]);
 
   // ── What is put there ──
   /** Where it goes. What was asked for in another place, or before there was a question for a password or after it, goes nowhere. */
