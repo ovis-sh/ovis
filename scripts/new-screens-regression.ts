@@ -29,10 +29,11 @@ const client = await bothClients();
 const phone = (session: LiveBrowserSession, knows: boolean, walk: (page: Page) => Promise<void>, serviceWorkers: "allow" | "block" = "block"): Promise<void> =>
   session.openPage({ contextOptions: { serviceWorkers }, url: undefined, phone: true, timeoutMs: 15_000, checkErrors: true, language: "en", ...knows ? { settings: {}, preserveSettings: true, storage: { "ovis:last-viewed-pane": "[]" } } : {} }, ({ page }) => walk(page));
 const at = (page: Page, path: string): Promise<void> => page.waitForURL((url) => url.pathname + url.search === path);
-/** Today's app is there, and at this pane. */
+/** Today's app is there, and at this pane, which it has also written down for the next time. */
 async function today(page: Page, pane: string): Promise<void> {
   await page.locator(".conn-live").waitFor();
   await page.waitForURL((url) => url.pathname === "/" && url.searchParams.get("pane") === pane);
+  await page.waitForFunction((pane) => localStorage.getItem("ovis:last-viewed-pane")?.includes(JSON.stringify(pane)), pane);
 }
 
 await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Promise.resolve(client) }, async (session) => {
