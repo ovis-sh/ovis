@@ -12,8 +12,8 @@ import { language } from "./words.ts";
 /** Tells this PC what was used here (used.ts), by name alone, and shows once what is counted. It comes after everything somebody waits for. */
 
 const WORDS = {
-  en: { told: "Which settings you changed, which features are used and other anonymous usage counts are sent to improve Ovis.", what: "What is sent", off: "Turn off", failed: "Couldn't turn the counts off. Try again.", dismiss: "Dismiss", label: "Anonymous usage counts" },
-  ko: { told: "Ovis는 더 나아지기 위해 바꾼 설정, 쓴 기능 등 익명 사용 집계를 보냅니다.", what: "사용 통계에 포함되는 항목", off: "끄기", failed: "끄지 못했습니다. 다시 시도하세요.", dismiss: "닫기", label: "익명 사용 집계" },
+  en: { told: "Which settings you changed, which screens and features are used and other anonymous usage counts are sent to improve Ovis.", what: "What is sent", off: "Turn off", failed: "Couldn't turn the counts off. Try again.", dismiss: "Dismiss", label: "Anonymous usage counts" },
+  ko: { told: "Ovis는 더 나아지기 위해 바꾼 설정, 쓴 화면과 기능 등 익명 사용 집계를 보냅니다.", what: "사용 통계에 포함되는 항목", off: "끄기", failed: "끄지 못했습니다. 다시 시도하세요.", dismiss: "닫기", label: "익명 사용 집계" },
 }[language];
 const WHAT = "https://github.com/ovis-sh/ovis/blob/main/docs/guide.md#anonymous-usage-counts";
 
