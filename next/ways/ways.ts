@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Limit, Pane, Pc, Question, Shape } from "../protocol/v1.ts";
+import type { Limit, Pane, Pc, Question, Shape, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -1698,6 +1698,54 @@ export const WAYS: Ways = {
     await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
     await gone(page.getByText(/terminals in it end/));
     deepEqual(pc.typed, []);
+  } },
+
+  "whoever looks at a pane that ends goes to the one beside it, and from the last of a workspace to the list": { async walk({ page, pc, open }) {
+    const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path);
+    pc.gone("question:q1");
+    await open("/next/");
+    await page.getByRole("link", { name: /brave-valley/ }).first().tap();
+    await stands("/next/pane/count");
+    pc.ends("count");
+    await stands("/next/pane/log/terminal");
+    // which is there in place of it: a phone's own back does not lead to what has ended
+    await page.goBack();
+    await stands("/next/");
+    // nor is the list of a phone closed over it
+    await open("/next/pane/pay");
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByRole("dialog"));
+    pc.ends("pay");
+    await Bun.sleep(300);
+    await stands("/next/");
+    await page.touchscreen.tap(380, 500);
+    await stands("/next/pane/export");
+    await open("/next/pane/refund");
+    await see(page.getByRole("heading", { name: "환불 단추 만들기" }));
+    pc.ends("refund");
+    await stands("/next/");
+    await see(page.getByRole("dialog"));
+    // an address of what was not there is not answered with something else
+    await open("/next/pane/refund");
+    await see(page.getByText("This terminal is not open any more."));
+    await Bun.sleep(300);
+    await stands("/next/pane/refund");
+  } },
+
+  "who types in a terminal that ends goes on in the one that stood beside it": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, tabs: ["retry-tab", "pay-tab"] }, { kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: .5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    for (const pane of ["pay", "export", "retry"]) pc.terminal(pane).print("$ ");
+    await open("/next/pane/export/terminal");
+    for (const [ends, next] of [["export", "pay"], ["pay", "retry"]] as const) {
+      const words = `${next} hears`;
+      await until(() => page.evaluate("document.activeElement?.matches('textarea') === true"));
+      pc.ends(ends);
+      await until(() => page.url().endsWith(`/pane/${next}/terminal`));
+      await until(() => page.evaluate("document.activeElement?.matches('textarea') === true"));
+      await page.keyboard.type(words);
+      await until(() => pc.terminal(next).typed.includes(words));
+    }
   } },
 
   "a note on a changed line is there again after a reload, until it goes with the message": { async walk({ page, pc, open }) {

@@ -1,5 +1,5 @@
 import "./old.ts";
-import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
+import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
@@ -14,7 +14,7 @@ import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { ownOf, Pcs, seenWith, waitingAfter } from "./pcs.ts";
+import { besideOf, linkTo, ownOf, paneOf, Pcs, seenWith, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
@@ -64,6 +64,17 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
   const address = at["pc"] ?? "", chosen = at["pane"] === undefined ? undefined : `${address}|${at["pane"]}`;
   useEffect(() => { if (here && chosen !== undefined) view(chosen); });
+  // whoever looks at a pane when it ends goes to the one beside it. An address of one that was not there is not answered with another
+  const stood = useRef<{ pc: PcView; pane: string }>(undefined);
+  useLayoutEffect(() => {
+    const pc = pcs.find((pc) => pc.address === address), pane = at["pane"], was = stood.current;
+    if (pc?.connection !== "live" || pane === undefined) return;
+    if (paneOf(pc, pane)) { stood.current = { pc, pane }; return; }
+    if (!here || was?.pane !== pane || was.pc.address !== address) return;
+    const beside = besideOf(was.pc, pc, pane);
+    if (beside === undefined) remember(LAST, null);
+    go(beside === undefined ? `${HOME}/` : linkTo(pc, beside), true);
+  });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
   useEffect(() => { news.look(looked); });
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
