@@ -1,5 +1,5 @@
-import { CircleHelp, Columns2, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
-import { type ComponentType, type MouseEvent, useEffect, useRef, useSyncExternalStore } from "react";
+import { CircleHelp, Columns2, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, X } from "lucide-react";
+import { type ComponentProps, type ComponentType, type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
 import { fixed, linkToFile } from "../box/files.ts";
 import { NO_PAGE } from "../box/pages.ts";
@@ -10,20 +10,23 @@ import { Chat } from "../chat/face.tsx";
 import { go } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
+import { change as ask } from "../layout.ts";
 import type { ScreenProps } from "../main.tsx";
 import { More } from "../more.tsx";
 import icon from "../icon.png";
 import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { isAway, linkTo, paneOf, panesOf, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
+import { isAway, linkTo, linkToNew, paneOf, panesOf, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { settings } from "../settings.ts";
+import { shows, use, used, viewed } from "../used.ts";
 import { HOME, screenAt, today } from "../way.ts";
 import { t } from "../words.ts";
 
 const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
+const useSure = later(() => import("../sure.tsx"));
 
 /** What a face of a pane is given. */
 export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane }
@@ -73,30 +76,48 @@ export function PaneScreen(props: ScreenProps) {
     change(home, (all) => withOpen(all, { pane: place.pane, at: of ? fixed(of, at) : at }, { from: from === undefined ? undefined : Number(from), busy: [...busy.current], instead: link.dataset["replace"] !== undefined }));
   }
 
+  const [closing, setClosing] = useState<{ home: string; failed?: string; sent?: true } | null>(null);
+  // it asks about the workspace that is shown, and of nobody who may only watch
+  if (closing && (closing.home !== home || pc?.watch)) setClosing(null);
+  /** Ends all that runs in the workspace. Nobody stays at a pane that is gone. */
+  async function close(id: string): Promise<void> {
+    if (closing?.sent) return;
+    const from = location.href;
+    setClosing({ home, sent: true });
+    const outcome = await ask(address, { do: "close_workspace", workspace: id }), failed = "failed" in outcome ? outcome.failed : "unsure" in outcome ? t.maybeClosed : null;
+    // whoever did not wait for it is elsewhere, or asked about another one since
+    setClosing((now) => now?.sent && now.home === home ? failed === null ? null : { home, failed } : now);
+    if (failed === null && location.href === from) go(`${HOME}/`, true);
+  }
+
   const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!, faced = open.some(({ at }) => at === "face");
   const boxed = !narrow && open.length > 0 && loaded;
   const strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} face={shown} read={read} />;
-  const toOther = pc && pane && linkTo(pc, pane.id, other.face);
-  useKey("face", toOther && !covered ? () => go(toOther, true) : undefined);
+  const toOther = pc && pane && linkTo(pc, pane.id, other.face), kind = (face: string) => face === "terminal" ? "terminal" as const : "chat" as const;
+  useKey("face", toOther && !covered ? () => { go(toOther, true); if (!address) used(...viewed(kind(other.face), "shortcut", pane.agent)); } : undefined);
+  /** For what opens another face: which one, and whose. */
+  const views = (face: string) => pane && use(...viewed(kind(face), "header", pane.agent));
   // a device that may only watch is given no files
-  const boxes = pc && pane && !pc.watch ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || ".") }] : [];
+  const boxes = pc && pane && !pc.watch ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || "."), uses: !address && use(narrow ? "files_by_menu" : "files_by_button") }] : [];
   const more = pc && pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
       ...narrow ? boxes : [],
       // on a phone both have their buttons in sight, and no keys
       ...narrow ? [] : [
-        { icon: other.icon, label: shown ? t.toFace.chat : t.toFace.terminal, keys: written("face"), act: () => press("face") },
+        { icon: other.icon, label: shown ? t.toFace.chat : t.toFace.terminal, keys: written("face"), act: () => { if (toOther) go(toOther, true); }, uses: !address && use(...viewed(kind(other.face), "header", pane.agent)) },
         { icon: Search, label: t.search, keys: written("search"), act: () => press("search") },
       ],
       { icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, `web/${NO_PAGE}`) },
+      ...workspace && !pc.watch ? [{ icon: Plus, label: t.newHere, href: linkToNew(pc, workspace.id) }] : [],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
       { icon: ExternalLink, label: t.openInOld, href: today(address, pane.id, shown || "chat") },
       ...narrow && pulls ? pullChoices(pulls) : [],
+      ...workspace && !workspace.loose && !pc.watch ? [{ icon: X, label: t.closeWorkspace, act: () => setClosing({ home }) }] : [],
     ]} />;
   return (
-    <main className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
+    <main data-away={address ? "" : undefined} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
       <header className="flex-none border-b border-hair bg-chrome pt-safe">
         <div className="flex h-12.75 items-center gap-2 px-safe-3 wide:h-10.25">
           {narrow && !covered && <a className={`back ${TOOL}`} href={`${HOME}/`} aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
@@ -105,32 +126,39 @@ export function PaneScreen(props: ScreenProps) {
           <h1 className={narrow && !covered ? "min-w-0 flex-1 truncate font-semibold tracking-tight text-strong" : "sr-only"}>{pane?.title ?? "Ovis"}{narrow && workspace && <small className="ml-2 text-xs font-normal text-dim max-[600px]:hidden" aria-hidden>{workspace.name}</small>}</h1>
           {!narrow && <div className="min-w-0 flex-1">{strip}</div>}
           {pc && pane && (narrow
-            ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace aria-label={label} title={label}><Icon size={18} /></a>)
-            : <nav className="flex flex-none gap-0.5 rounded-md bg-key p-0.5 shadow-[inset_0_0_0_1px_var(--hair)]">{FACES.map(({ face, icon: Icon, label }) =>
-              <a key={face} href={linkTo(pc, pane.id, face)} data-replace aria-current={face === shown ? "page" : undefined} className="flex h-6 items-center gap-1.5 rounded-sm px-3 text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong"><Icon size={14} />{label}</a>)}
+            ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
+            : <nav {...shows("view_switch_header")} className="flex flex-none gap-0.5 rounded-md bg-key p-0.5 shadow-[inset_0_0_0_1px_var(--hair)]">{FACES.map(({ face, icon: Icon, label }) =>
+              <a key={face} href={linkTo(pc, pane.id, face)} data-replace {...face !== shown && views(face)} aria-current={face === shown ? "page" : undefined} className="flex h-6 items-center gap-1.5 rounded-sm px-3 text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong"><Icon size={14} />{label}</a>)}
               <button type="button" aria-pressed={faced} aria-label={t.sideBySide} title={t.sideBySide} onClick={() => change(home, (all) => faced ? all.filter(({ at }) => at !== "face") : withOpen(all, { pane: "", at: "face" }))} className="grid h-6 w-8 place-items-center rounded-sm text-dim aria-pressed:bg-tab aria-pressed:text-strong"><Columns2 size={14} /></button></nav>)}
-          {!narrow && boxes.map(({ icon: Icon, label, href }, i) => i === 0 && changed > 0
+          {!narrow && boxes.map(({ icon: Icon, label, href, uses }, i) => i === 0 && changed > 0
             ? <a key={label} data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href}><Icon size={14} />{t.changedFiles(changed)}</a>
-            : <a key={label} data-toggle={i === 0 || undefined} className={TOOL} href={href} aria-label={label} title={label}><Icon size={16} /></a>)}
+            : <a key={label} data-toggle={i === 0 || undefined} {...uses} className={TOOL} href={href} aria-label={label} title={label}><Icon size={16} /></a>)}
           {more}
         </div>
       </header>
+      {closing && workspace && <Ask title={t.closeWhat(workspace.name)} text={[closing.failed, t.closesAll(workspace.panes.length)].filter(Boolean).join(" ")} yes={closing.sent ? t.closing : t.close} busy={!!closing.sent} act={() => void close(workspace.id)} onClose={() => setClosing(null)} />}
       {narrow && strip}
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col"><Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} face={faced && <other.Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} />} />}
       </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}</p>}
-      {!narrow && pc && <footer className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">
+      {!narrow && pc && <footer {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pc.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
         {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span></span>}
         {pulls?.[0] && (pulls.length > 1 ? <More label={t.pulls(pulls.length, t.pullState[pulls[0].state])} look="relative flex-none rounded-sm hover:opacity-85 touch:before:absolute touch:before:-inset-x-2 touch:before:-top-3 touch:before:bottom-0" trigger={<PullMark pulls={pulls} />} choices={pullChoices(pulls)} />
           : <a href={pulls[0].url} target="_blank" rel="noreferrer" className="relative flex-none rounded-sm hover:opacity-85 touch:before:absolute touch:before:-inset-x-2 touch:before:-top-3 touch:before:bottom-0"><PullMark pulls={pulls} title={pulls[0].title} /></a>)}
         {settings.pcLoad && load && <load.PcLoad pc={pc} />}
-        {waiting > 0 && <a className="ml-auto flex h-6 flex-none items-center gap-1 rounded-full bg-blocked-soft px-2 font-medium text-strong" href={elsewhere[0]} title={elsewhere[0] && t.nextWaiting}><CircleHelp size={12} className="text-blocked" />{t.needYou(waiting)}</a>}
+        {waiting > 0 && <a className="ml-auto flex h-6 flex-none items-center gap-1 rounded-full bg-blocked-soft px-2 font-medium text-strong" href={elsewhere[0]} {...elsewhere[0] && use("status_bar_waiting")} title={elsewhere[0] && t.nextWaiting}><CircleHelp size={12} className="text-blocked" />{t.needYou(waiting)}</a>}
         <span className={`flex flex-none items-center gap-1 text-dim ${waiting ? "before:mr-2 before:h-3 before:w-px before:bg-hair" : "ml-auto"}`}><i className={`size-1.5 rounded-full ${pc.connection === "live" ? "bg-done" : "bg-notice"}`} />{t.connection[pc.connection]}</span>
       </footer>}
     </main>
   );
+}
+
+type Asked = ComponentProps<NonNullable<ReturnType<typeof useSure>>["Sure"]>;
+function Ask(asked: Asked) {
+  const part = useSure();
+  return part && <part.Sure {...asked} />;
 }
 
 /** What is open in the pane's workspace, one tap apart. Until the PC tells of its tabs, each pane is one. */

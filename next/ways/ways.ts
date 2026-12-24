@@ -215,6 +215,15 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await page.locator(".note").getByRole("button", { name: "Yes", exact: true }).count(), 0);
     await open("/next/pane/export");
     await see(page.getByText("This device can only watch."));
+    // nor does new work begin on any PC
+    await page.getByRole("button", { name: "More" }).tap();
+    await see(page.getByText("Copy link"));
+    deepEqual([await page.getByText("New tab here").count(), await page.getByText("Close the workspace").count()], [0, 0]);
+    await open("/next/new");
+    await see(page.getByText("This device can only watch."));
+    equal(await page.getByRole("button", { name: "Start" }).count(), 0);
+    await open("/next/pane/export");
+    await see(page.getByText("This device can only watch."));
     await Bun.sleep(500);
     equal(pc.forbidden, 0);
     // and it may again
@@ -393,6 +402,60 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await gone(page.getByRole("button", { name: "Stop" }));
   } },
 
+  "what is counted is said before anything is, where somebody can read it, and then only names are told": { async walk({ page, pc, open }) {
+    pc.counting = { untold: true, since: null };
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle", suggestion: "run the load test" });
+    await open();
+    await page.locator("main > header").getByRole("button", { name: "More" }).tap();
+    const notice = page.getByRole("status", { name: "Anonymous usage counts" }), used = (): string[] => pc.told.flatMap(({ used }) => used ?? []), shown = (): string[] => pc.told.flatMap(({ shown }) => shown ?? []);
+    await until(() => pc.told.length > 0);
+    // under the open menu nobody reads it
+    await Bun.sleep(1_500);
+    deepEqual(pc.told, [{ opened: "browser", width: "narrow" }]);
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await see(notice);
+    await until(() => pc.told.some(({ seen }) => seen === 7));
+    deepEqual(used(), []);
+    // it hides no word of what somebody is asked
+    asks(pc, "refund");
+    await see(note(page));
+    await gone(notice);
+    pc.gone("question:refund?");
+    pc.change("refund", { status: "idle" });
+    await see(notice);
+    await notice.getByRole("button", { name: "Dismiss" }).tap();
+    await gone(notice);
+    await page.getByRole("button", { name: "run the load test" }).tap();
+    await until(() => pc.typed.length > 0);
+    await page.getByRole("link", { name: "Terminal", exact: true }).tap();
+    // a name somebody gave their agent goes nowhere, and what was done in the narrow window stays that
+    pc.change("pay", { agent: { id: "acme-bot", name: "Acme" } });
+    await page.setViewportSize({ width: 900, height: 700 });
+    await until(() => used().length > 0);
+    deepEqual([used(), pc.told.at(-1)!.width], [["composer_suggestion", "view_terminal_by_header", "view_terminal_claude"], "narrow"]);
+    ok(shown().includes("composer_suggestion"));
+    await page.getByRole("link", { name: "Chat", exact: true }).tap();
+    // as somebody leaves
+    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+    await until(() => used().length > 3);
+    deepEqual([used().slice(3), pc.told.at(-1)!.width], [["view_chat_by_header", "view_chat_other"], "wide"]);
+    ok(!/load test|acme/i.test(JSON.stringify(pc.told)));
+  } },
+
+  "the counts are turned off where they are told of, and a pane of another PC is not counted": { async walk({ page, pc, open }) {
+    pc.counting = { untold: true, since: null };
+    await open("/next/pc/mini/pane/flag");
+    const notice = page.getByRole("status", { name: "Anonymous usage counts" });
+    await see(notice);
+    await page.getByRole("link", { name: "Terminal", exact: true }).tap();
+    await until(() => pc.told.some(({ seen }) => seen === 7));
+    await notice.getByRole("button", { name: "Turn off" }).tap();
+    await gone(notice);
+    equal(pc.told.at(-1)!.off, true);
+    deepEqual(pc.told.flatMap(({ used }) => used ?? []), []);
+  } },
+
   "the model and how hard it thinks are changed at the box, and what was not confirmed is not said to be done": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
@@ -484,16 +547,18 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     }`);
     await see(chip.filter({ hasText: "1 comment on the reply" }));
     const comment = page.getByRole("button", { name: "Comment", exact: true });
+    // what the PC tells may be drawn over what was selected
+    const offered = (): Promise<void> => until(async () => { await select("원인은", "한 번 더"); await Bun.sleep(100); return comment.isVisible(); });
     await see(page.getByText("고쳤습니다."));
     // the words of two replies have no one place to be quoted from, and a person's own are none
     for (const [from, to] of [["한 번 더 보냅니다.", "고쳤습니다."], ["왜 두 번?"]] as const) { await select(from, to); await Bun.sleep(100); equal(await comment.count(), 0); }
-    await select("원인은", "한 번 더");
+    await offered();
     await comment.tap();
     await page.getByRole("textbox", { name: "Comment" }).fill("왜 재시도?");
     // what is not saved yet outlives the page
     await page.reload();
     await see(page.getByText("고쳤습니다."));
-    await select("원인은", "한 번 더");
+    await offered();
     await comment.tap();
     equal(await page.getByRole("textbox", { name: "Comment" }).inputValue(), "왜 재시도?");
     await page.getByRole("button", { name: "Save", exact: true }).tap();
@@ -1131,6 +1196,123 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(strip.getByText("90%"));
   } },
 
+  "new work: an agent in a folder, an earlier conversation in a new tab, and all of it closed again": { async walk({ page, pc, open }) {
+    await open("/next/");
+    await page.getByRole("link", { name: "New work" }).tap();
+    await see(page.getByRole("heading", { name: "New work" }));
+    // the folder is found by going into the ones above it
+    await page.getByRole("button", { name: "Browse" }).tap();
+    await page.getByRole("button", { name: "src", exact: true }).tap();
+    equal(await page.getByRole("textbox", { name: "Folder" }).inputValue(), "/home/me/shop/src");
+    await page.getByRole("button", { name: "Codex" }).tap();
+    // what the PC says went wrong is read here, and nothing that was chosen is lost
+    pc.refuses = "There is no folder /home/me/shop/src";
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByText("There is no folder /home/me/shop/src"));
+    pc.refuses = null;
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByRole("heading", { name: "Codex" }));
+    equal(pc.typed.at(-1), JSON.stringify({ do: "new_workspace", folder: "/home/me/shop/src", start: { agent: "codex" } }));
+    // a phone's own back leads to where one was, and not to the form that is done with
+    await page.goBack();
+    equal(new URL(page.url()).pathname, "/next/");
+
+    await open("/next/pane/pay");
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("button", { name: "New tab here" }).or(page.getByRole("link", { name: "New tab here" })).tap();
+    await see(page.getByRole("heading", { name: "New tab in checkout-api" }));
+    // one that is open now is gone to, not opened twice
+    equal(await page.getByRole("link", { name: /결제 중복 막기/ }).last().getAttribute("href"), "/next/pane/pay");
+    await page.getByRole("button", { name: /환불 메일 문구/ }).tap();
+    await see(page.getByRole("heading", { name: "Codex" }));
+    equal(pc.typed.at(-1), JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4" } }));
+
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("button", { name: "Close the workspace" }).tap();
+    await see(page.getByText(/All 4 terminals in it end/));
+    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await see(page.getByRole("link", { name: /cli-tools/ }));
+    equal(await page.getByRole("link", { name: /checkout-api/ }).count(), 0);
+  } },
+
+  "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {
+    await open("/next/");
+    await page.getByRole("link", { name: "New work" }).tap();
+    pc.loseNext = 1;
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByText(/It may have started all the same/));
+    pc.delayMs = 400;
+    await page.getByRole("button", { name: "Start all the same" }).tap();
+    await page.goBack();
+    await until(() => pc.typed.length === 2);
+    await Bun.sleep(500);
+    equal(new URL(page.url()).pathname, "/next/");
+    // nor does it lead away from the next work somebody begins
+    await page.getByRole("link", { name: "New work" }).tap();
+    await Bun.sleep(300);
+    await see(page.getByRole("button", { name: "Start", exact: true }));
+    equal(new URL(page.url()).pathname, "/next/new");
+  } },
+
+  "new work says where it starts, also when only one PC of several can be reached": { async walk({ page, pcs, open }) {
+    pcs.get("hatch")!.old = true;
+    await page.addInitScript(`localStorage.setItem("ovis:pc-order", '["mini","local","hatch"]')`);
+    await open("/next/");
+    await see(page.getByText("cli-tools"));
+    pcs.get("mini")!.off = true;
+    pcs.get("mini")!.cut();
+    await see(page.getByRole("region", { name: "맥미니" }).getByText(/^No connection/));
+    await page.getByRole("link", { name: "New work" }).tap();
+    const choice = page.getByRole("group", { name: "PC", exact: true }).getByRole("button");
+    await see(choice);
+    deepEqual([await choice.allTextContents(), await choice.getAttribute("aria-pressed")], [["쓰래드리퍼"], "true"]);
+  } },
+
+  "a file that was open last stands behind the list of a phone as it was left": { async walk({ page, open }) {
+    await open("/next/pane/pay/changes");
+    await see(page.getByText("payments.ts").first());
+    await open("/next/");
+    await see(page.getByRole("dialog"));
+    await see(page.getByText("payments.ts").first());
+    equal(await page.getByText("This terminal is not open any more.").count(), 0);
+  } },
+
+  "an earlier conversation is not opened twice, and what may have begun is begun once more only as it was": { async walk({ page, pc, open }) {
+    await open("/next/new/checkout");
+    const talk = page.getByRole("button", { name: /환불 메일 문구/ }), wanted = JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4" } });
+    pc.loseNext = 1;
+    pc.delayMs = 400;
+    await talk.tap();
+    // a phone that is turned meanwhile keeps what was begun
+    await page.setViewportSize({ width: 844, height: 390 });
+    await see(page.getByText(/It may have started all the same/));
+    equal(await talk.isDisabled(), true);
+    pc.delayMs = 0;
+    await page.getByRole("button", { name: "Start all the same" }).tap();
+    await see(page.getByRole("heading", { name: "Codex" }));
+    deepEqual(pc.typed, [wanted, wanted]);
+
+    // an agent changes to another conversation, which no list tells
+    await open("/next/new/checkout");
+    await see(talk);
+    const all = pc.earlier.get("/home/me/shop")!;
+    pc.earlier.set("/home/me/shop", all.map((one) => one.resume === "a2b4" ? { ...one, pane: "pay" } : one));
+    await talk.tap();
+    await until(() => new URL(page.url()).pathname === "/next/pane/pay");
+    equal(pc.typed.length, 2);
+  } },
+
+  "the question before a workspace is closed goes away with the workspace it asks about": { async walk({ page, pc, open }) {
+    await open("/next/pane/pay");
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("button", { name: "Close the workspace" }).tap();
+    await see(page.getByText(/terminals in it end/));
+    // as a tapped alert does
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
+    await gone(page.getByText(/terminals in it end/));
+    deepEqual(pc.typed, []);
+  } },
+
   "a note on a changed line is there again after a reload, until it goes with the message": { async walk({ page, pc, open }) {
     const note = page.getByRole("textbox", { name: "Note" });
     pc.gone("question:q1");
@@ -1234,6 +1416,13 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByText("cli-tools"));
     const row = page.getByRole("region", { name: "호스트해치" });
     await see(row.getByText("Update Ovis there to see it here"));
+    // the old Ovis shows that PC still: with its list, or with the pane somebody had open there last
+    const old = row.getByRole("link", { name: "Open in the old Ovis" });
+    equal(await old.getAttribute("href"), "/?machine=hatch&sidebar=shown");
+    await page.evaluate(() => localStorage.setItem("ovis:last-viewed-pane", JSON.stringify([["pc:hatch:hatch", "w1:p2"]])));
+    await page.reload();
+    await see(old);
+    equal(await old.getAttribute("href"), "/?machine=hatch&ws=w1&pane=w1%3Ap2&view=");
     await row.getByRole("button", { name: "Update Ovis" }).tap();
     await until(() => hatch.updates === 1);
     others("runs");
@@ -1243,8 +1432,9 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByRole("region", { name: "맥미니" }).getByText(/^No connection · Last seen/));
     hatch.old = false;
     await see(page.getByText("landing"));
-    equal(await row.getByText(/Update|Updating|connection/).count(), 0);
-    equal(asked.length, 1);
+    equal(await row.getByText(/Update|Updating|connection|old Ovis/).count(), 0);
+    // one for each time that it was opened
+    equal(asked.length, 2);
   } },
 
   "the PCs stand as somebody put them in the old client, and one that is off asks for nobody": { async walk({ page, pc, pcs, open }) {
@@ -1530,6 +1720,36 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.setViewportSize({ width: 390, height: 844 });
     await see(note(page));
     equal(await over(card(page)), false);
+  } },
+
+  "of two windows one sounds, also where nobody looks, and none where somebody has the pane open": { async walk({ page, pc, pcs, open }) {
+    const context = page.context();
+    // what is played is written down instead
+    await context.addInitScript(() => {
+      localStorage.setItem("ovis:settings", JSON.stringify({ alertSound: true, alertDone: "always" }));
+      const played: number[] = [], param = { setValueAtTime() {}, exponentialRampToValueAtTime() {} };
+      const node = { connect: (next: unknown) => next, gain: param };
+      Object.assign(globalThis, { played, AudioContext: class {
+        state = "running"; currentTime = 0; destination = node;
+        createGain() { return node; }
+        createOscillator() { const tone = { ...node, frequency: { value: 0 }, start() { played.push(tone.frequency.value); }, stop() {} }; return tone; }
+      } });
+    });
+    await open("/next/pane/export");
+    const other = await context.newPage();
+    await other.goto(new URL("/next/", page.url()).href);
+    for (const each of [page, other]) { await see(each.locator("body")); await each.keyboard.press("Shift"); }
+    await see(other.getByText("landing"));
+    const heard = async (): Promise<number[]> => (await Promise.all([page, other].map((each) => each.evaluate(() => (globalThis as unknown as { played: number[] }).played)))).flat();
+    asks(pcs.get("mini")!, "flag");
+    await until(async () => (await heard()).length > 0);
+    await Bun.sleep(400);
+    deepEqual(await heard(), [660, 880]);
+    pc.change("export", { status: "working", since: Date.now() - 1_000 });
+    await Bun.sleep(200);
+    pc.change("export", { status: "done", since: Date.now() });
+    await Bun.sleep(600);
+    deepEqual(await heard(), [660, 880]);
   } },
 
   "what somebody turned off is not told": { async walk({ page, pc, open }) {
