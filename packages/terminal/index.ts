@@ -56,6 +56,8 @@ export interface TerminalOptions extends Look, TypingOptions {
   wheelSpeed: number;
   /** the agent in the pane: some draw one line as several rows, and some read the wheel by the row */
   agent: () => string | null;
+  /** nothing is above what the program shows, where the runtime keeps the old lines: a turn of the wheel goes to the program */
+  whole: () => boolean;
   /** whether the program marks text under the mouse by itself (OpenCode, within the panel a drag begins in) */
   marksItself: () => boolean;
   link: (target: Link) => void;
@@ -339,7 +341,10 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   term.onRender(() => { drawPlaces(); options.drawn(); });
   term.onResize(follow);
 
-  const oneRow = (): boolean => oneRowWheel(options.agent(), term.options.scrollback > 0, term.isAlternate, term.mouseTrackingMode);
+  const oneRow = (): boolean => {
+    const agent = options.agent();
+    return oneRowWheel(agent, term.options.scrollback > 0 || (options.whole() && WHEEL_ROW[agent ?? ""] !== undefined), term.isAlternate, term.mouseTrackingMode);
+  };
   const swipes = (): "browser" | "wheel" | "here" | "nothing" =>
     term.nativeScrollActive ? "browser" : term.modes.mouseTrackingMode !== "none" ? "wheel" : text.baseY > 0 ? "here" : "nothing";
 

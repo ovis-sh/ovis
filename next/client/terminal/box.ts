@@ -46,6 +46,8 @@ export interface Opened {
   pc: string;
   pane: string;
   agent: () => string | null;
+  /** Nothing is above what its agent shows (`Pane.whole`). */
+  whole: () => boolean;
   link: (target: Link) => void;
 }
 
@@ -90,7 +92,7 @@ export class TerminalBox {
   constructor(private readonly box: HTMLElement, host: HTMLElement, private readonly opened: Opened) {
     this.view = openTerminal(host, {
       font: settings.font, size: this.#size, lineHeight: settings.lineHeight, colors: colorsNow(), wheelSpeed: settings.wheelSpeed, pictures: settings.pictures ?? opened.keeps, touch,
-      pc: opened.pc, pane: opened.pane, agent: opened.agent, marksItself: () => MARK_THEMSELVES.has(opened.agent() ?? ""),
+      pc: opened.pc, pane: opened.pane, agent: opened.agent, whole: opened.whole, marksItself: () => MARK_THEMSELVES.has(opened.agent() ?? ""),
       key: () => true,
       held: () => this.#shown.latch.held,
       used: () => this.pressed(),

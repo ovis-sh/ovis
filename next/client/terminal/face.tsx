@@ -34,8 +34,9 @@ export function TerminalFace({ pc, pane, at, drafts, front, offer }: FaceProps) 
   const room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null);
   // the old client keeps what was sent by the PC's id
   const { address } = pc, { id } = pane, keeps = pcOf(pc)?.runtime === "herdr-core", machine = at["pc"] ?? "local", draftKey = `${address}|${id}|line`;
-  const agent = useRef(pane.agent?.id ?? null), watch = useRef(pc.watch);
+  const agent = useRef(pane.agent?.id ?? null), whole = useRef(pane.whole ?? false), watch = useRef(pc.watch);
   agent.current = pane.agent?.id ?? null;
+  whole.current = pane.whole ?? false;
   watch.current = pc.watch;
   const [box, setBox] = useState<TerminalBox | null>(null), [finding, find] = useState(0), [round, anew] = useState(0);
   // herdr 1 finds it for all who look, and does nothing for who may only look
@@ -47,7 +48,7 @@ export function TerminalFace({ pc, pane, at, drafts, front, offer }: FaceProps) 
     void fontsReady().then(() => {
       if (left) return;
       open = new TerminalBox(room.current!, host.current!, {
-        url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, keeps, pc: machine, pane: id, agent: () => agent.current,
+        url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, keeps, pc: machine, pane: id, agent: () => agent.current, whole: () => whole.current,
         link: (target) => {
           const named = "url" in target ? target.url : target.file;
           if ("url" in target && !isLocalPage(named)) return void window.open(named, "_blank", "noopener");

@@ -592,6 +592,27 @@ export const TERMINAL_WAYS: Ways = {
     await gone(page.getByRole("button", { name: "To the newest" }));
   } },
 
+  "Codex goes as far as the finger, where herdr has nothing above it": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), pane = { kind: "pane", id: "pay", title: "Stop double payments", folder: "/work", agent: { id: "codex", name: "Codex" }, status: "idle" } as const;
+    const turned = async (): Promise<number> => {
+      const before = terminal.typed.length;
+      await swipe(page, 200);
+      // the glide after it too
+      await Bun.sleep(1_500);
+      return terminal.typed.slice(before).match(REPORTS)?.length ?? 0;
+    };
+    pc.put(pane);
+    terminal.print(`\x1b[?1049h${MOUSE}$ `);
+    await open(TERMINAL);
+    await shows(page, "$");
+    const old = await turned();
+    pc.put({ ...pane, whole: true });
+    await Bun.sleep(300);
+    const own = await turned();
+    // herdr goes three rows for each, and Codex one
+    ok(old > 0 && own > 2 * old, `${old} and then ${own} turns`);
+  } },
+
   "two fingers change the letters, which stay so once they are lifted, and one on the keys ends what another does": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), size = (): Promise<string | null> => page.evaluate(() => localStorage.getItem("ovis:terminal-font-size"));
     // folded on a phone, until its letters are so small that it fits
