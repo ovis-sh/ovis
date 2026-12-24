@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
+import { limits as codex } from "../agents/codex/limits.ts";
 import { Limits } from "./limits.ts";
 
 const home = mkdtempSync(join(os.homedir(), ".next-limits-")), state = join(home, "ovis");
@@ -84,7 +85,7 @@ there("has the hub ask where this PC cannot, one account once, and stops at a re
   for (const name of [".claude", ".claude-work", ".claude-old", ".codex"]) rmSync(join(home, name), { recursive: true });
   await claude(".claude", "one", "One@example.com", "key-one", Date.now() - 1);
   await write("ovis/cliproxy.json", { url: "http://hub", management_key: "hub-key" });
-  await write("ovis/cliproxy-hidden.json", { accounts: { "claude:cliproxy:before.json": ["index:claude:7"] } });
+  await write("ovis/cliproxy-hidden.json", { hub: null, accounts: { "claude:cliproxy:before.json": ["index:claude:7"] }, keys: ["claude:cliproxy:before.json"], blind: false });
   const files = [
     { provider: "claude", auth_index: "1", name: "one.json", email: "one@example.com" }, { provider: "codex", auth_index: "2", name: "two.json", email: "two@example.com", id_token: { chatgpt_account_id: "shop" } },
     { provider: "claude", auth_index: "3", name: "off.json", disabled: true }, { provider: "gemini", auth_index: "4" }, { provider: "claude", auth_index: "7", name: "now.json", email: "hidden@example.com" },
@@ -100,11 +101,31 @@ there("has the hub ask where this PC cannot, one account once, and stops at a re
   expect(asked.filter((ask) => ask.includes('"auth_index":"7"'))).toEqual([]);
   expect(asked.find((ask) => ask.includes('"auth_index":"2"'))).toContain('"chatgpt-account-id":"shop","authorization":"Bearer $TOKEN$"');
 
+  // which account a hidden one was is lost: it may be any
   asked = [];
+  expect(await read(new Limits(state, () => new Set(["claude:cliproxy:before.json", "codex:cliproxy:gone.json"])))).toEqual(["claude|one@example.com|, signed_out"]);
+  expect(asked).toEqual([]);
+
   maker.mockImplementation((async (url: string) => { asked.push(url); return new Response("", { status: 401 }); }) as unknown as typeof fetch);
   const limits = new Limits(state, hidden);
   await read(limits);
   later = 10 * 60_000;
   await read(limits);
   expect(asked).toEqual(["http://hub/v8/management/credentials"]);
+});
+
+there("uses no key that was hidden while it was read, and the one that Codex has now", async () => {
+  for (const name of [".claude", ".claude.json", "ovis/cliproxy.json"]) rmSync(join(home, name), { recursive: true });
+  // it says no more than the workspace
+  const of = (key: string): string => token({ key, "https://api.openai.com/auth": { chatgpt_account_id: "team" } });
+  const sign = (key: string): Promise<number> => write(".codex/auth.json", { tokens: { access_token: of(key) } });
+  await sign("first");
+  const [account] = await codex.accounts();
+  await sign("second");
+  expect(await account!.key()).toEqual({ key: of("second") });
+  maker.mockImplementation((async (url: string) => { asked.push(url); return Response.json(OTHER); }) as unknown as typeof fetch);
+  let looks = 0;
+  await read(new Limits(state, () => new Set(looks++ < 2 ? [] : ["codex:team"])));
+  expect([asked, looks > 2]).toEqual([[], true]);
+  expect(await read(new Limits(state, () => new Set()))).toEqual([expect.stringMatching(/^codex\|.*\|team, session 0\.4, week 0\.1$/)]);
 });

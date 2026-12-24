@@ -70,8 +70,8 @@ export interface Limits {
 }
 
 export interface Account {
-  /** By which a person hides it. */
-  id: string;
+  /** By any of which a person has hidden it. */
+  ids: readonly string[];
   /** Its address, or another name to know it by. */
   name: string;
   /** Whose allowance it uses, where one person has more than one. */

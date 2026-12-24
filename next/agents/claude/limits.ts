@@ -3,7 +3,7 @@ import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Limit } from "../../protocol/v1.ts";
 import type { Account, Limits } from "../agent.ts";
-import { homedir, homesOf, readJson } from "../homes.ts";
+import { fromKeychain, homedir, homesOf, readJson } from "../homes.ts";
 
 const Owner = z.object({ oauthAccount: z.object({ accountUuid: z.string(), emailAddress: z.string() }) });
 const Keys = z.object({ claudeAiOauth: z.object({ accessToken: z.string(), expiresAt: z.nullish(z.number()) }) });
@@ -19,21 +19,8 @@ const Usage = z.object({
 const usual = (): string => join(homedir(), ".claude");
 const ended = (at: number | null | undefined): boolean => typeof at === "number" && at <= Date.now();
 
-/** The names whose reading waited for a person who never came: asked again and again, macOS would put up its window each time. */
-const unanswered = new Set<string>();
-
-/** macOS keeps the key in the login keychain, under a name of its own for every folder but the usual one. */
-async function fromKeychain(home: string): Promise<z.infer<typeof Keys> | "locked" | null> {
-  if (process.platform !== "darwin") return null;
-  const name = `Claude Code-credentials${home === usual() ? "" : `-${createHash("sha256").update(home).digest("hex").slice(0, 8)}`}`;
-  if (unanswered.has(name)) return "locked";
-  const run = Bun.spawn(["/usr/bin/security", "find-generic-password", "-s", name, "-w"], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 5_000 });
-  const [text] = await Promise.all([new Response(run.stdout).text(), run.exited]);
-  if (run.signalCode) unanswered.add(name);
-  // 44: there is none of this name
-  if (run.exitCode !== 0) return run.exitCode === 44 ? null : "locked";
-  try { return Keys.safeParse(JSON.parse(text)).data ?? null; } catch { return null; }
-}
+/** Claude Code names its item after the folder, but for the usual one. */
+const itemOf = (home: string): string => `Claude Code-credentials${home === usual() ? "" : `-${createHash("sha256").update(home).digest("hex").slice(0, 8)}`}`;
 
 const time = (text: string | null | undefined): number | null => Date.parse(text ?? "") || null;
 
@@ -43,12 +30,12 @@ export const limits: Limits = {
     const found = await Promise.all(homes.map(async (home) => {
       const owner = (await readJson(home === usual() ? join(homedir(), ".claude.json") : join(home, ".claude.json"), Owner))?.oauthAccount;
       return owner && {
-        id: `claude:${owner.accountUuid}`, name: owner.emailAddress, workspace: null,
+        ids: [`claude:${owner.accountUuid}`], name: owner.emailAddress, workspace: null,
         async key(): ReturnType<Account["key"]> {
-          const [item, file] = await Promise.all([fromKeychain(home), readJson(join(home, ".credentials.json"), Keys)]);
+          const [item, file] = await Promise.all([fromKeychain(itemOf(home), Keys), readJson(join(home, ".credentials.json"), Keys)]);
           // where Claude cannot write the keychain it renews the file alone
           const keys = [item, file].flatMap((own) => own && own !== "locked" ? [own.claudeAiOauth] : []);
-          const live = keys.find(({ expiresAt }) => !ended(expiresAt));
+          const live = keys.filter(({ expiresAt }) => !ended(expiresAt)).sort((a, b) => (b.expiresAt ?? Infinity) - (a.expiresAt ?? Infinity) || 0)[0];
           return live ? { key: live.accessToken } : { none: item === "locked" ? item : "signed_out" };
         },
       };

@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Limit } from "../../protocol/v1.ts";
 import type { Account, Limits } from "../agent.ts";
-import { claims, homedir, homesOf, readJson } from "../homes.ts";
+import { claims, fromKeychain, homedir, homesOf, readJson } from "../homes.ts";
 
 const Keys = z.object({ tokens: z.object({ access_token: z.string(), id_token: z.nullish(z.string()), account_id: z.nullish(z.string()) }) });
 const Claims = z.object({
@@ -22,19 +23,39 @@ const Usage = z.object({
 const HOUR = 3600;
 const spanOf = (seconds: number): Limit["windows"][number]["span"] => seconds <= 6 * HOUR ? "session" : seconds <= 36 * HOUR ? "day" : seconds <= 8 * 24 * HOUR ? "week" : "month";
 
+type Tokens = z.infer<typeof Keys>["tokens"];
+
+/** Whose the tokens of `home` are. */
+function owner(home: string, { access_token, id_token, account_id }: Tokens): Pick<Account, "ids" | "name" | "workspace"> & { ends: number } {
+  const own = Claims.safeParse(claims(access_token)).data, auth = own?.["https://api.openai.com/auth"];
+  const workspace = account_id ?? auth?.chatgpt_account_id ?? null, email = own?.["https://api.openai.com/profile"]?.email ?? Claims.safeParse(claims(id_token ?? "")).data?.email;
+  // what is left is one person's in one workspace; where the token does not say whose it is, it is known by its place
+  const user = auth?.chatgpt_user_id, id = auth?.chatgpt_account_user_id ?? (user && workspace && `${user}__${workspace}`);
+  return {
+    ids: [id ? `codex:${id}` : `codex@${createHash("sha256").update(home).digest("hex").slice(0, 12)}`, ...workspace ? [`codex:${workspace}`] : []],
+    name: email ?? home, workspace, ends: (own?.exp ?? Infinity) * 1000,
+  };
+}
+
 export const limits: Limits = {
   async accounts(): Promise<Account[]> {
     const homes = [...await homesOf(".codex", process.env["CODEX_HOME"]), join(homedir(), ".config", "codex")];
-    const found = await Promise.all(homes.map(async (home): Promise<Account[]> => {
-      const tokens = (await readJson(join(home, "auth.json"), Keys))?.tokens;
-      if (!tokens) return [];
-      const own = Claims.safeParse(claims(tokens.access_token)).data, auth = own?.["https://api.openai.com/auth"];
-      const workspace = tokens.account_id ?? auth?.chatgpt_account_id ?? null, email = own?.["https://api.openai.com/profile"]?.email ?? Claims.safeParse(claims(tokens.id_token ?? "")).data?.email;
-      // what is left is one person's in one workspace
-      const user = auth?.chatgpt_user_id, id = auth?.chatgpt_account_user_id ?? (user && workspace && `${user}__${workspace}`);
-      return id ? [{ id: `codex:${id}`, name: email ?? home, workspace, key: async () => (own?.exp ?? Infinity) * 1000 > Date.now() ? { key: tokens.access_token } : { none: "signed_out" } }] : [];
-    }));
-    return found.flat();
+    const account = (home: string, tokens: Tokens, read: () => Promise<Tokens | undefined>): Account => {
+      const { ends: _, ...own } = owner(home, tokens);
+      return { ...own, async key() {
+        // Codex may have renewed it since, or be signed in as somebody else
+        const now = await read(), whose = now && owner(home, now);
+        return whose && whose.ids[0] === own.ids[0] && whose.workspace === own.workspace && whose.ends > Date.now() ? { key: now.access_token } : { none: "signed_out" };
+      } };
+    };
+    const found = (await Promise.all(homes.map(async (home): Promise<Account[]> => {
+      const read = async (): Promise<Tokens | undefined> => (await readJson(join(home, "auth.json"), Keys))?.tokens, tokens = await read();
+      return tokens ? [account(home, tokens, read)] : [];
+    }))).flat();
+    if (found.length > 0) return found;
+    // Codex can be told to keep them in the keychain
+    const read = async (): Promise<Tokens | undefined> => { const item = await fromKeychain("Codex Auth", Keys); return item && item !== "locked" ? item.tokens : undefined; }, tokens = await read();
+    return tokens ? [account("keychain", tokens, read)] : [];
   },
 
   async read(ask, { workspace }) {
@@ -44,6 +65,6 @@ export const limits: Limits = {
     const windows = rates.flatMap(({ of, rate }) => [rate?.primary_window, rate?.secondary_window].flatMap((part) => typeof part?.used_percent === "number"
       ? [{ span: spanOf(part.limit_window_seconds ?? 0), of, used: part.used_percent / 100, resets: part.reset_at ? part.reset_at * 1000 : null }] : []));
     const { credits } = usage;
-    return { plan: usage.plan_type ?? null, windows, extra: credits?.has_credits && !credits.unlimited ? { currency: null, used: null, most: null, left: Number(credits.balance ?? NaN) || null } : null };
+    return { plan: usage.plan_type ?? null, windows, extra: credits?.has_credits && !credits.unlimited ? { currency: null, used: null, most: null, left: Number.isFinite(Number(credits.balance ?? NaN)) ? Number(credits.balance) : null } : null };
   },
 };
