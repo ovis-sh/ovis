@@ -39,6 +39,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceP
   const unsaid = useSyncExternalStore(reader.subscribe, () => reader.view()?.entries.length === 0);
   const act = useMemo((): Acts => ({
     forget: ({ request }) => outbox.forget(request),
+    recorded: (sent, entry) => outbox.recorded(sent, entry),
     again: pc.watch ? null : ({ request, what }) => { outbox.forget(request); void outbox.send(address, pane.id, what.kind === "message" && reader.view() ? { ...what, ...reader.end() } : what); },
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
   }), [outbox, drafts, reader, address, pane.id, draftKey, pc.watch]);

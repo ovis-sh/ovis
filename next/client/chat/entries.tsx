@@ -205,7 +205,7 @@ function ToolRow({ tool, working, reader }: { tool: Tool; working: boolean; read
 
 /** What can be done with something sent from here. */
 /** `again`: null where this device may only watch. */
-export interface Acts { forget(sent: Sent): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void }
+export interface Acts { forget(sent: Sent): void; /** The record has it, as this entry. */ recorded(sent: Sent, entry: string): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void }
 
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;

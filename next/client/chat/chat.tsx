@@ -3,7 +3,7 @@ import { type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEf
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import { nameOf as lastOf } from "../box/files.ts";
 import type { Drafts } from "../drafts.ts";
-import type { Sent } from "../outbox.ts";
+import { isOpen, type Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { t } from "./words.ts";
@@ -11,7 +11,7 @@ import { Unfinished } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
-import { isPersons, type Row, rowsOf, shown } from "./rows.ts";
+import { entryOf, isPersons, type Row, rowsOf, shown } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 
@@ -43,8 +43,12 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
   useLayoutEffect(() => { if (resting) reader.rest(); }, [reader, resting, view?.unsure, view?.writing]);
   const writing = view?.writing, record = view?.entries ?? NONE, entries = useMemo(() => writing ? [...record, writing] : record, [record, writing]);
+  // what was seen in the record once is never shown as sent again, also when it stands further up than what is here. One at a time, as no entry is two of them
+  useEffect(() => {
+    if (view?.from === "record") for (const item of sent) { const entry = item.entry === undefined && !isOpen(item) && entryOf(item, view, sent); if (entry) return act.recorded(item, entry.id); }
+  }, [sent, view, act]);
   // what is written now is no answer yet that somebody copies
-  const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: resting && !writing && view?.from === "record", thinking: settings.thinking }), [entries, sent, resting, writing, carded, view?.from]);
+  const rows = useMemo(() => rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: resting && !writing && view?.from === "record", thinking: settings.thinking }), [entries, sent, view, resting, writing, carded]);
   const nameOf = ({ id }: Row): string => reader.names.get(id) ?? id, newest = rows.findLast(({ kind }) => kind !== "foot");
   if (key !== null && newest && (atEnd || !seen.has(key))) seen.set(key, newest.id);
 

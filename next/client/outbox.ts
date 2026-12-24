@@ -21,6 +21,8 @@ export interface Sent {
   /** It may have arrived already, though no answer to it did: a connection can end between the two. */
   unsure?: boolean;
   why?: Extract<Receipt, { result: "refused" }>["why"];
+  /** Of a message: the entry of the record that it was, once that had it. Somebody may take it back there later. */
+  entry?: string;
   settled?: number;
 }
 
@@ -86,6 +88,9 @@ export class Outbox {
     this.#tell();
   }
 
+  /** The record has it, as this `entry`. */
+  recorded({ request, settled }: Sent, entry: string): void { void this.#settle(request, { state: "delivered", entry, settled: settled! }); }
+
   /** For when a connection is there again: whatever waits tries at once. */
   wake(): void { for (const go of [...this.#wake]) go(); }
 
@@ -95,7 +100,9 @@ export class Outbox {
     // what this tab knows to be settled stays so, whatever it read meanwhile
     const settled = new Map(this.#items.filter((sent) => !isOpen(sent)).map((sent) => [sent.request, sent]));
     const unwritten = this.#items.filter((sent) => (this.#writing.has(sent.request) || !isKept(sent)) && !all.has(sent.request));
-    this.#items = [...[...all.values()].map((sent) => settled.get(sent.request) ?? sent), ...unwritten].sort((a, b) => a.made - b.made);
+    // unless another has seen it in the record since
+    const known = (sent: Sent, own = settled.get(sent.request)): Sent => own && (own.entry !== undefined || sent.entry === undefined) ? own : sent;
+    this.#items = [...[...all.values()].map((sent) => known(sent)), ...unwritten].sort((a, b) => a.made - b.made);
     this.#tell();
     this.#work();
   }
@@ -138,7 +145,7 @@ export class Outbox {
   }
 
   async #settle(request: string, how: Partial<Sent>): Promise<void> {
-    this.#change(request, { ...how, settled: Date.now() });
+    this.#change(request, { settled: Date.now(), ...how });
     const sent = this.#items.find((item) => item.request === request);
     if (sent && isKept(sent)) await keep(`sent:${request}`, sent);
   }

@@ -1,5 +1,6 @@
 import type { Entry } from "../../protocol/v1.ts";
 import { isTrouble, type Sent } from "../outbox.ts";
+import type { ChatView } from "./reader.ts";
 
 /** What stands in the chat, from top to bottom: an entry, a stretch of work folded to one line, what can be done with an answer, or something sent from here. */
 export type Row =
@@ -49,17 +50,21 @@ const row = (sent: Sent): Row => ({ kind: "sent", id: sent.request, sent });
 
 const words = (text: string): string => text.replace(/\s+/g, " ").trim();
 
-/** Whether the record has the message by now: its words, after the entry that was the newest when it was written. */
-export function hasArrived({ what, state, unsure }: Sent, entries: readonly Entry[]): boolean {
+/**
+ * The entry of the record that is this message: it has its words, and comes after the one that was the newest when it was
+ * written. One that is another message of `sent` is passed over.
+ */
+export function entryOf(item: Sent, { conversation, entries }: Pick<ChatView, "conversation" | "entries">, sent: readonly Sent[]): Entry | undefined {
+  const { what, state, unsure } = item;
   // what never left is not there, though somebody may have written the same elsewhere
-  if (what.kind !== "message" || state === "refused" || (state === "waiting" && !unsure)) return false;
+  if (what.kind !== "message" || state === "refused" || (state === "waiting" && !unsure)) return undefined;
   const from = entries.findIndex(({ id }) => id === what.after) + 1;
-  // what it came after is not in sight: only one that was delivered may be anywhere here
-  if (from === 0 && what.after !== null && state !== "delivered") return false;
+  // what it came after is not in sight. Then all that is comes later in the same conversation; in another only one that was delivered may be anywhere
+  if (from === 0 && what.after !== null && state !== "delivered" && what.conversation !== conversation) return undefined;
   // files follow the words as paths, or as whatever the agent makes of them
   const mine = words(what.text), isMine = (said: string): boolean => what.files.length === 0 ? said === mine
     : mine ? said.startsWith(mine) : what.files.some(({ name, path }) => said.includes(words(path ?? name)));
-  return entries.slice(from).some((entry) => entry.type === "user" && (isMine(words(entry.text)) || (!mine && entry.pictures !== undefined)));
+  return entries.slice(from).find((entry) => entry.type === "user" && (isMine(words(entry.text)) || (!mine && entry.pictures !== undefined)) && !sent.some((other) => other !== item && other.entry === entry.id));
 }
 
 /** What stands in a chat for an agent of which no record is found: it is no conversation yet. */
@@ -67,15 +72,17 @@ const SCREEN = "terminal";
 
 /**
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
- * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered and never shows up there, as `/model`, goes once the agent is `resting`,
- * and `/clear` as soon as nothing is left of the conversation it was said in, with all that was said there before it.
+ * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered goes with them where it was written before what is here.
+ * One that never shows up, as `/model`, goes once the agent is `resting`, and `/clear` as soon as nothing is left of the conversation it was said in, with all that was said there before it.
  * A key that went into a dialog only where that went wrong: the dialog showed itself what came of it.
  */
-export const shown = (sent: readonly Sent[], entries: readonly Entry[], resting: boolean, now = Date.now()): Sent[] => {
-  const since = entries.find(({ at }) => at !== null)?.at ?? Infinity;
+export const shown = (sent: readonly Sent[], view: ChatView | null, resting: boolean, now = Date.now()): Sent[] => {
+  const entries = view?.entries ?? [], since = entries.find(({ at }) => at !== null)?.at ?? Infinity;
   const cleared = entries.length > 0 ? -1 : sent.findLastIndex(({ state, what }) => state === "delivered" && what.kind === "message" && what.after !== null && what.after !== SCREEN);
+  const isEarlier = ({ what, made }: Sent): boolean => what.kind === "message" && view?.from === "record" && entries.length > 0
+    && (what.after === null || what.after === SCREEN ? made < since : !entries.some(({ id }) => id === what.after));
   return sent.filter((item, i) => item.what.kind === "answer" ? item.what.question.screen ? isTrouble(item) : item.state !== "delivered" || askedAt(item) >= since
-    : !hasArrived(item, entries) && !(item.state === "delivered" && resting && (now - item.settled! > GONE_MS || i <= cleared)));
+    : item.entry === undefined && !(view && entryOf(item, view, sent)) && !(item.state === "delivered" && (isEarlier(item) || (resting && (now - item.settled! > GONE_MS || i <= cleared)))));
 };
 const GONE_MS = 20_000;
 
