@@ -2,7 +2,7 @@ import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
-import { settings, touch } from "./settings.ts";
+import { onHidden, settings, touch } from "./settings.ts";
 import { HOME, isElsewhere, isReached, type Reached, reached } from "./way.ts";
 import { t } from "./words.ts";
 import { lastOf } from "./workspaces.ts";
@@ -26,6 +26,7 @@ export class Pcs {
     this.#written = new Map([...before].map(([address, { seen }]) => [address, seen]));
     this.#open();
     reached?.follow(this.#open);
+    onHidden(this.#tell);
   }
 
   readonly views = (): readonly PcView[] => this.#views ??= arranged(this.#known());
@@ -97,6 +98,8 @@ function arranged(pcs: readonly PcView[]): PcView[] {
 
 /** The PC the page belongs to. */
 export const ownOf = (pcs: readonly PcView[]): PcView => pcs.find(({ id }) => id === null) ?? pcs[0]!;
+/** The PC of a place, as `address|pane`. */
+export const pcAt = (pcs: readonly PcView[], place: string | undefined): PcView | undefined => pcs.find(({ address }) => place?.startsWith(`${address}|`));
 /** Those that are not hidden on this device, in the old client; a link and an alert open a pane of any. */
 export function shownOf(pcs: readonly PcView[]): readonly PcView[] {
   const all = pcs.filter(({ twin }) => !twin), shown = all.filter(({ id }) => !settings.hiddenPcs.includes(id ?? "local"));

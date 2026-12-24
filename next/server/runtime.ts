@@ -70,6 +70,8 @@ export interface Runtime {
   worktrees?(workspace: string): Promise<Worktree[]>;
   /** The id it has for a pane itself, where that is not the one it tells. */
   own?(pane: string): string;
+  /** The id by which the one is told that the runtime itself has as `own`; none where that is told of another one. */
+  told?(own: string): string | undefined;
   /** Whether somebody looks at it who is not here, as far as the runtime tells. */
   watched(pane: string): Promise<boolean>;
   /** Finds a text in all lines of a pane and brings it into view, where a viewer does not have them itself. */
