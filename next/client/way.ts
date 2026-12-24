@@ -61,7 +61,7 @@ const browsers: Way = {
 const way = app ?? browsers;
 export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
 /** The settings, which only today's Ovis has. Where these screens come first, closing them leads back to the one that is open now. */
-export const settingsAt = (): string => FIRST_HERE ? `/?${new URLSearchParams({ settings: "menu", ...backHere() })}` : today();
+export const settingsAt = (page = "menu"): string => FIRST_HERE ? `/?${new URLSearchParams({ settings: page, ...backHere() })}` : page === "menu" ? today() : `${today()}${today().includes("?") ? "&" : "?"}settings=${page}`;
 const backHere = () => ({ [TODAY]: screenAt(location.href).slice(HOME.length) || "/" });
 /** Where today's Ovis lets this device in, and then leads back. */
 export const unlock = (): void => location.replace(`/?${new URLSearchParams(backHere())}`);

@@ -1,0 +1,121 @@
+import { ArrowDownAZ, ArrowDownZA, ChevronDown, ChevronRight, Clock, ClockArrowDown, ClockArrowUp, Hourglass, Layers } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
+import type { Status } from "../../protocol/v1.ts";
+import { familiesOf, inOrder, keepOrder, type Order, orderNow } from "../agent-order.ts";
+import { type Choice, More } from "../more.tsx";
+import { joins } from "../moves.ts";
+import type { Sent } from "../outbox.ts";
+import { Mark, useNow } from "../parts.tsx";
+import { linkTo } from "../pcs.ts";
+import { age, t } from "../words.ts";
+import { nameOf } from "../workspaces.ts";
+import { Behind, BUTTON, keyOf, type Place, ROW, SMALL, State, TREE } from "./rows.tsx";
+
+/** How agents stand, as they are grouped: who waits for somebody first. */
+const GROUPS = ["blocked", "done", "working", "unknown", "idle"] as const;
+type Group = typeof GROUPS[number];
+/** An agent stands with its helpers where the one of them stands that most needs somebody; what still works is not done. */
+const URGENCY: readonly Group[] = ["blocked", "working", "done", "unknown", "idle"];
+const INK: Record<Group, string> = { blocked: "text-blocked", done: "text-done", working: "text-working", unknown: "text-dim", idle: "text-dim" };
+
+/** An agent and the helpers it has started, and how the one of them stands that most needs somebody. */
+interface Family { agent: Place; helpers: Place[]; now: Group }
+
+/** Who came while the rows are held stands here, below all others and without a head. */
+const NEW = "new";
+/** The rows as they stood when the pointer or a finger came: where each agent that was seen stood, whom there was, and who showed though it was folded away. */
+interface Held { at: ReadonlyMap<string, readonly [part: string, at: number]>; known: ReadonlySet<string>; asking: ReadonlySet<string>; chosen: string | undefined }
+
+/** Every agent, by how it stands or as somebody chose, each with its helpers under it. `searching`: what is looked for shows also where it was folded away. */
+export function Agents({ places, statusOf, chosen, searching, sent, open: shown, turn, isOpen, fold, menuOf }: {
+  places: readonly Place[]; statusOf: (place: Place) => Status; chosen: string | undefined; searching: boolean; sent: readonly Sent[];
+  open: boolean; turn: () => void; isOpen: (key: string, usual?: boolean) => boolean; fold: (key: string) => void; menuOf: (place: Place) => string | undefined;
+}) {
+  const now = useNow(), [order, setOrder] = useState(orderNow), [held, setHeld] = useState<Held | null>(null), letting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const groupOf = (place: Place): Group => place.pane.failed ? "blocked" : statusOf(place);
+  const byKey = new Map(places.map((place) => [keyOf(place), place]));
+  const families = familiesOf(places, ({ pc, pane }) => pane.parent === undefined ? undefined : byKey.get(`${pc.address}|${pane.parent}`))
+    .map(([agent, ...helpers]): Family => ({ agent: agent!, helpers, now: URGENCY.find((group) => [agent!, ...helpers].some((place) => groupOf(place) === group))! }));
+  const asking = places.filter((place) => statusOf(place) === "blocked").length;
+  /** What is open beside the list stays in sight, and while the rows are held also what was. */
+  const isHere = (place: Place): boolean => [chosen, held?.chosen].includes(keyOf(place));
+  const hasHere = ({ agent, helpers }: Family): boolean => [agent, ...helpers].some(isHere);
+
+  /** Under which head an agent stands; without a name there is none. */
+  const partOf = ({ agent, now }: Family): string => order.by === "state" ? now : order.by === "workspace" ? `${agent.pc.address}|${agent.workspace.id}` : order.by === "waiting" && now === "idle" ? now : "";
+  const isPartOpen = (part: string): boolean => searching || (part === "idle" ? isOpen("ready", false) : isOpen(`agents:${part}`));
+  const compare = inOrder(order), ranked = ({ agent: { pane }, now }: Family) => ({ title: pane.title, since: pane.since, asks: now === "blocked" });
+  const stand = [...families].sort((a, b) => compare(ranked(a), ranked(b))).map((family, index) => {
+    const part = partOf(family), [there, at] = held?.at.get(keyOf(family.agent)) ?? [held && isPartOpen(part) ? NEW : part, families.length + index];
+    return { family, part: there, at };
+  });
+  const parts = [...new Set([...order.by === "state" ? GROUPS : order.by === "waiting" ? ["", "idle"] : stand.map(({ part }) => part).filter((part) => part !== NEW), NEW])]
+    .map((part) => ({ part, those: stand.filter((one) => one.part === part).sort((a, b) => a.at - b.at).map(({ family }) => family) })).filter(({ those }) => those.length > 0);
+
+  // one in a closed group is not seen, and comes out when it begins to need somebody
+  const hold = (): void => {
+    clearTimeout(letting.current);
+    setHeld({
+      at: new Map(parts.flatMap(({ part, those }) => those.map((family, at) => ({ family, at })).filter(({ family }) => isPartOpen(part) || hasHere(family)).map(({ family, at }) => [keyOf(family.agent), [part, at]] as const))),
+      known: new Set(byKey.keys()), asking: new Set(families.flatMap(({ helpers }) => helpers).filter((place) => groupOf(place) === "blocked").map(keyOf)), chosen,
+    });
+  };
+  /** A finger often comes back at once, so its rows wait a moment longer. */
+  const letGo = (ms: number): void => { clearTimeout(letting.current); letting.current = setTimeout(() => setHeld(null), ms); };
+  const arrange = (change: Partial<Order>): void => { const next = { ...order, ...change }; setOrder(next); keepOrder(next); setHeld(null); };
+
+  const row = (place: Place, helpers?: readonly Place[], open = false): ReactNode => {
+    const { pc, workspace, pane } = place, key = keyOf(place), status = statusOf(place), current = chosen === key, helps = helpers === undefined;
+    const behind = [...order.by === "workspace" ? [] : [nameOf(workspace), pc.id !== null && pc.name], pane.topic].filter((text) => text && text !== pane.title).join(" · "), time = pane.since !== undefined && status !== "unknown" && age(now - pane.since);
+    // the link lies over all of the row, and under the button in it
+    return <div data-menu={menuOf(place)} className={`${ROW} relative touch:min-h-11 ${current ? "bg-row font-semibold text-strong" : "hover:bg-row-hover"} ${helps ? "min-h-6.5 pl-8" : "min-h-7"}`}>
+      <a href={linkTo(pc, pane.id)} aria-current={current ? "page" : undefined} title={[pane.title, behind, time].filter(Boolean).join(" · ")} className={`flex min-w-0 flex-1 items-center gap-2 rounded-md after:absolute after:inset-0 after:rounded-md ${current ? "" : helps || (status === "idle" && !pane.failed && order.by !== "state" && order.by !== "waiting") ? "text-name" : "text-text"}`}>
+        <Mark agent={pane.agent} size={helps ? 14 : 16} tint="text-text" /><span className="title min-w-0 truncate leading-5">{pane.title}</span><Behind lit={current}>{!helps && behind}</Behind>
+      </a>
+      {helpers && helpers.length > 0 && <button type="button" className="relative -mx-1 grid size-6 flex-none place-items-center rounded-sm text-dim hover:bg-hover touch:size-11" aria-label={t.helpersOf(pane.title)} aria-expanded={open} onClick={() => fold(`helpers:${key}`)}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>}
+      {!helps && time && <small className={`flex-none tabular-nums ${SMALL} ${current ? "text-dim" : "text-faint"}`}>{time}</small>}
+      <State place={place} status={status} sent={sent} />
+    </div>;
+  };
+  const family = ({ agent, helpers }: Family): ReactNode => {
+    const key = keyOf(agent), open = searching || isOpen(`helpers:${key}`);
+    // folded away, one still comes out while it asks
+    const seen = helpers.filter((place) => (!held || held.known.has(keyOf(place))) && (open || isHere(place) || (held ? held.asking.has(keyOf(place)) : groupOf(place) === "blocked")));
+    return <li key={key} ref={joins}>{row(agent, helpers, open)}{seen.length > 0 && <ul>{seen.map((place) => <li key={keyOf(place)} ref={joins} className={TREE}>{row(place)}</li>)}</ul>}</li>;
+  };
+
+  const Arrow = shown ? ChevronDown : ChevronRight;
+  return <section className={`agents flex min-h-0 flex-col ${shown ? "flex-1 basis-0" : "flex-none"}`} onPointerEnter={hold} onPointerLeave={({ pointerType }) => { if (pointerType !== "touch") letGo(0); }} onTouchEnd={() => letGo(1_000)} onTouchCancel={() => letGo(1_000)}>
+    <div className="flex h-9 flex-none items-center px-2 text-dim touch:h-12">
+      <h2 className="min-w-0 flex-1"><button type="button" className={`group h-7 hover:bg-row-hover touch:h-11 ${ROW} ${SMALL}`} aria-expanded={shown} onClick={turn}>{t.agents}<span className="text-faint tabular-nums">{families.length}</span>
+        {/* folded, it still says at once that somebody asks, and where they do not stand on top */}
+        {shown && asking > 0 && order.by !== "state" && order.by !== "waiting" && <span className="text-blocked">{t.needYou(asking)}</span>}
+        <Arrow size={14} className={shown ? "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" : ""} />
+        {!shown && asking > 0 && <b className="ml-auto min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg" role="img" aria-label={t.needYou(asking)}>{asking}</b>}</button></h2>
+      <Arrange order={order} arrange={arrange} />
+    </div>
+    {shown && <div className="scrolls min-h-0 flex-1 pb-2 pl-2">{parts.map(({ part, those }) => {
+      const open = part === NEW || isPartOpen(part), group = GROUPS.find((one) => one === part), { pc, workspace } = those[0]!.agent, byWorkspace = order.by === "workspace" && part !== NEW, Arrow = open ? ChevronDown : ChevronRight;
+      const urgent = those.flatMap(({ agent, helpers }) => [agent, ...helpers]).sort((a, b) => URGENCY.indexOf(groupOf(a)) - URGENCY.indexOf(groupOf(b)))[0]!, count = <span className="text-faint tabular-nums">{those.length}</span>;
+      const head = `min-h-6.5 hover:bg-row-hover touch:min-h-11 ${ROW} ${SMALL} text-dim`;
+      return <section key={part} className="not-first:pt-1" aria-label={group ? t.groups[group] : byWorkspace ? nameOf(workspace) : t.agents}>
+        {group === "idle" ? <h3><button type="button" className={head} aria-expanded={open} onClick={() => fold("ready")}>{t.groups.idle}{count}<Arrow size={14} className="-mr-px ml-auto" /></button></h3>
+          : group ? <h3 className={`min-h-6.5 touch:min-h-8 ${ROW} ${SMALL} ${INK[group]}`}>{t.groups[group]}{count}</h3>
+          : byWorkspace && <h3><button type="button" className={`group ${head}`} aria-expanded={open} onClick={() => fold(`agents:${part}`)}><span className="min-w-0 truncate">{nameOf(workspace)}</span>{pc.id !== null && <span className="flex-none text-faint">{pc.name}</span>}{!open && count}
+            <span className="ml-auto flex items-center gap-2">{!open && <State place={urgent} status={statusOf(urgent)} sent={sent} />}<Arrow size={14} className={`-mx-px ${open ? "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 touch:opacity-100" : ""}`} /></span></button></h3>}
+        <ul>{those.filter((each) => open || hasHere(each)).map(family)}</ul>
+      </section>;
+    })}</div>}
+  </section>;
+}
+
+const ICONS = { state: Clock, workspace: Layers, waiting: Hourglass, activity: ClockArrowDown, name: ArrowDownAZ }, WITHIN = { recent: ClockArrowDown, wait: Hourglass, name: ArrowDownAZ };
+const TURNED = { activity: [ClockArrowDown, ClockArrowUp], name: [ArrowDownAZ, ArrowDownZA] } as const;
+/** The clock at the head of the agents: how they stand, and what there is to say more of the order that holds. */
+function Arrange({ order: { by, within, reverse }, arrange }: { order: Order; arrange: (change: Partial<Order>) => void }) {
+  const orders = (["state", "workspace", "waiting", "activity", "name"] as const).map((one): Choice => ({ icon: ICONS[one], label: t.orders[one], on: one === by, act: () => arrange({ by: one }), ...one === "state" ? { part: t.sortAgents } : one === "waiting" ? { part: "" } : {} }));
+  const more = by === "state" ? (["recent", "wait", "name"] as const).map((one, index): Choice => ({ icon: WITHIN[one], label: t.withins[one], on: one === within, act: () => arrange({ within: one }), ...index === 0 ? { part: t.withinState } : {} }))
+    : by === "activity" || by === "name" ? ([0, 1] as const).map((back): Choice => ({ icon: TURNED[by][back], label: t.orderWays[by][back], on: (back === 1) === reverse, act: () => arrange({ reverse: back === 1 }), ...back ? {} : { part: "" } })) : [];
+  const Now = ICONS[by];
+  return <More label={`${t.sortAgents}: ${t.orders[by]}`} align="start" look={`${BUTTON} aria-expanded:bg-hover`} trigger={<Now size={16} />} choices={[...orders, ...more]} />;
+}

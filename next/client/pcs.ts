@@ -96,6 +96,8 @@ function arranged(pcs: readonly PcView[]): PcView[] {
 
 /** The PC the page belongs to. */
 export const ownOf = (pcs: readonly PcView[]): PcView => pcs.find(({ id }) => id === null) ?? pcs[0]!;
+/** The PC of a place, as `address|pane`. */
+export const pcAt = (pcs: readonly PcView[], place: string | undefined): PcView | undefined => pcs.find(({ address }) => place?.startsWith(`${address}|`));
 /** Those that are not hidden on this device, in the old client; a link and an alert open a pane of any. */
 export function shownOf(pcs: readonly PcView[]): readonly PcView[] {
   const all = pcs.filter(({ twin }) => !twin), shown = all.filter(({ id }) => !settings.hiddenPcs.includes(id ?? "local"));

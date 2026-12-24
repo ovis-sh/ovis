@@ -1,5 +1,5 @@
 import { Drawer } from "@base-ui/react/drawer";
-import type { ReactElement, ReactNode } from "react";
+import { Fragment, type ReactElement, type ReactNode } from "react";
 import type { Choice } from "./more.tsx";
 import { UNDER } from "./parts.tsx";
 import { t } from "./words.ts";
@@ -33,7 +33,7 @@ export function Side({ label, open, onClose, children }: { label: string; open: 
         <Drawer.Backdrop className={`fixed inset-0 ${UNDER} bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${EASE}`} />
         <Drawer.Viewport className={`fixed inset-0 ${UNDER} flex`}>
           {/* opened by the key of the search, it has its field already */}
-          <Drawer.Popup initialFocus={() => document.querySelector<HTMLElement>(".list input") ?? true} className={`h-full w-75 max-w-[85vw] shadow-drawer outline-none transition-transform [transform:translateX(var(--drawer-swipe-movement-x))] data-starting-style:[transform:translateX(-100%)] data-ending-style:[transform:translateX(-100%)] ${EASE}`}>
+          <Drawer.Popup initialFocus={() => document.querySelector<HTMLElement>(".list input[data-sought], .list[tabindex]") ?? document.querySelector<HTMLElement>(".list input") ?? true} className={`h-full w-75 max-w-[85vw] shadow-drawer outline-none transition-transform [transform:translateX(var(--drawer-swipe-movement-x))] data-starting-style:[transform:translateX(-100%)] data-ending-style:[transform:translateX(-100%)] ${EASE}`}>
             <Drawer.Title className="sr-only">{label}</Drawer.Title>
             {children}
           </Drawer.Popup>
@@ -49,7 +49,7 @@ export function PhoneMenu({ label, head, button, onClose, choices, row, inside, 
     <Sheet label={label} {...button ? { trigger: button, tapped } : { open: true, onClose, focus: () => null }}>
       <div className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-5">
         {head && <p className="truncate px-2 pt-2 pb-2.5 font-mono text-xs">{head}</p>}
-        {choices.map((choice) => <Drawer.Close key={choice.href ?? choice.label} className={`${row} min-h-12 gap-3`} {...choice.uses} {...choice.href ? { nativeButton: false, render: <a href={choice.href} data-replace={choice.replace} /> } : { onClick: choice.act }}>{inside(choice)}</Drawer.Close>)}
+        {choices.map((choice, index) => <Fragment key={`${choice.part}${choice.label}`}>{choice.part !== undefined && <p className={`px-2 pt-2 text-xs text-dim ${index > 0 ? "mt-1 border-t border-hair" : ""}`}>{choice.part}</p>}<Drawer.Close className={`${row} min-h-12 gap-3`} {...choice.uses} {...choice.href ? { nativeButton: false, render: <a href={choice.href} data-replace={choice.replace} /> } : { onClick: choice.act }}>{inside(choice)}</Drawer.Close></Fragment>)}
         <Drawer.Close className="mt-2 min-h-11 w-full rounded-md border border-line-strong bg-box font-medium text-strong">{t.cancel}</Drawer.Close>
       </div>
     </Sheet>

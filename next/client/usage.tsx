@@ -43,7 +43,7 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
     return `${serviceOf(agent)} · ${account.account} ${window && !isOver(window, now) ? say(window) : "—"}${short ? ` (${[t.spans[short.span], short.of].filter(Boolean).join(" · ")} ${say(short)})` : ""}`;
   })).join(", ");
   const button = <button type="button" {...use("usage_open")} aria-label={said ? `${t.usage}: ${said}` : t.usage} title={said || t.usage} aria-busy={tapped && !limits} onClick={limits ? undefined : () => setTapped(true)}
-    className="usage flex h-8.5 min-w-0 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-row-hover aria-expanded:bg-hover touch:h-11">
+    className="usage flex h-7.5 min-w-0 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-row-hover aria-expanded:bg-hover touch:h-11">
     {services.length === 0 ? <span className="truncate px-1 text-xs text-dim">{t.usage}</span> : <span ref={strip} className="flex h-5.5 min-w-0 flex-wrap justify-end gap-1 overflow-hidden pt-0.5">{services.map(([agent, [first, ...more]]) => {
       const window = glanceOf(first!, glance), over = !window || isOver(window, now), part = over ? 0 : percentOf(window.used, chosen.count), tone = over ? "ok" : toneOf(window.used), old = first!.problem !== null || first!.off;
       return <span key={agent} className={`relative flex h-5 flex-none items-center px-0.75 pb-0.5 ${more.length > 0 ? "gap-1" : "gap-0.75"} ${old ? "opacity-55" : ""}`}>
