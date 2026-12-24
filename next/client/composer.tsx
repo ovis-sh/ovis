@@ -206,9 +206,12 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   const stop = async (): Promise<void> => {
     if (stopped === t.stopping) return;
     setStopped(t.stopping);
-    const receipt = await act(`${at}/stop`, { request: uuid() }).catch(() => navigator.onLine ? { result: "unclear" as const } : null);
+    const request = uuid();
+    drafts.stops.set(draftKey, request);
+    const receipt = await act(`${at}/stop`, { request }).catch(() => navigator.onLine ? { result: "unclear" as const } : null);
     const back = receipt?.result === "delivered" && receipt.back;
-    if (back) composed(() => returned(back));
+    // without its answer nobody has what it put back
+    if (back) composed(() => returned(back)); else if (drafts.stops.get(draftKey) === request) drafts.stops.delete(draftKey);
     setStopped(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
   };
 

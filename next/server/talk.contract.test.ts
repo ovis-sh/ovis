@@ -39,7 +39,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
         asked: () => until(async () => (await entities()).find((entity): entity is Question => entity.kind === "question" && entity.pane === pane && entity.options.length > 0)) as Promise<Question>,
         answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
         message: (text: string, more: object = {}) => post("message", { text, files: [], ...more }),
-        stop: () => post("stop", {}),
+        stop: (request: string = crypto.randomUUID()) => post("stop", { request }),
         screen: () => live.runtime.screen(pane),
         listed: async () => (await entities()).find((entity): entity is Pane => entity.kind === "pane" && entity.id === pane)!,
         chat: (from: Record<string, string> = {}) => ask(`panes/${encodeURIComponent(pane)}/chat?${new URLSearchParams(from)}`) as Promise<Chat>,
@@ -123,11 +123,13 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     const back: { request: string; text: string }[] = [];
     for (const text of words) back.push({ request: (await ovis.message(text)).request, text });
     // somebody who writes on before the stop is over is not asked either
-    const [stopped, next] = await Promise.all([ovis.stop(), ovis.message("Another one")]);
+    const stop = crypto.randomUUID(), [stopped, next] = await Promise.all([ovis.stop(stop), ovis.message("Another one", { stop })]);
     expect([stopped, next]).toMatchObject([{ result: "delivered", back }, { result: "delivered" }]);
     expect((await ovis.agent()).messages).toEqual([...words, "Another one"]);
     // of this turn it gives back what was said in it
     expect(await ovis.stop()).toMatchObject({ back: [{ request: next.request, text: "Another one" }] });
+    // whoever does not have it is asked
+    for (const more of [{}, { stop }]) expect(await ovis.message("Fix it", more)).toMatchObject({ result: "refused", why: "draft", draft: "Another one" });
     // what somebody made of it in the terminal is theirs
     await ovis.agent({ draft: "Another one, and more" });
     await until(() => ovis.screen(), (screen) => screen.includes("and more"));

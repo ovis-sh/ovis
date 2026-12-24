@@ -74,8 +74,8 @@ export class Talk {
   #stopped = new Map<string, number>();
   /** By pane, what was sent there in this turn, in order: an agent that is stopped may put some of it back into its line. */
   #said = new Map<string, readonly Said[]>();
-  /** By pane, what it put back there. It is in the box of whoever stopped it, so the next message takes its place. */
-  #put = new Map<string, string>();
+  /** By pane, what it put back there, at which stop. */
+  #put = new Map<string, { stop: string; line: string }>();
 
   /** `writes` is told of each pane that somebody writes into or stops, in the moment they do. An answer is none: with it the agent goes on with the work it has. */
   constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts, private readonly turns: Turns, private readonly writes: (pane: string) => void = () => {}) {}
@@ -91,7 +91,7 @@ export class Talk {
   }
 
   stop(pane: string, { request }: Stop, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
-    return this.#once(pane, request, () => this.#stop(pane, access), begins);
+    return this.#once(pane, request, () => this.#stop(pane, request, access), begins);
   }
 
   #once(pane: string, request: string, act: () => Promise<Result>, begins?: Begins): Promise<Receipt> {
@@ -132,7 +132,8 @@ export class Talk {
     return last ? { result: "unclear" } : { result: "refused", why: "failed" };
   }
 
-  async #message(pane: string, { request, conversation, text, files, over }: Message, access?: AbortSignal): Promise<Result> {
+  async #message(pane: string, given: Message, access?: AbortSignal): Promise<Result> {
+    const { request, conversation, text, files } = given;
     // each file as its path on a line of its own: that every agent reads
     const said = [text.trimEnd(), ...files].filter(Boolean).join("\n");
     // "@src/a" last leaves the agent's list of files open, and Enter would take one of those; behind "\" it is a new line
@@ -147,7 +148,7 @@ export class Talk {
         // reading the records takes long enough for somebody to type something
         before = await this.#look(pane);
       }
-      if (before && said) before = await this.#free(pane, before, access, over);
+      if (before && said) before = await this.#free(pane, before, given, access);
       if (!before) return { result: "refused", why: "no_agent" };
       if (before.question) return { result: "refused", why: "question" };
       const { state, agent } = before, held = line(before);
@@ -198,10 +199,10 @@ export class Talk {
     }
   }
 
-  /** Takes out of its line what a stop put back there, or `over`, which somebody has seen, and gives the look after that. Any other words stay. */
-  async #free(pane: string, look: Look, access?: AbortSignal, over?: string): Promise<Look | null> {
-    const draft = look.question ? undefined : draftIn(look);
-    if (draft === undefined || ![this.#put.get(pane), over].some((words) => words !== undefined && bare(words) === bare(draft))) return look;
+  /** Takes out of its line what `stop` put back there, or `over`, and gives the look after that. Any other words stay: nobody may have them. */
+  async #free(pane: string, look: Look, { stop, over }: Pick<Message, "stop" | "over">, access?: AbortSignal): Promise<Look | null> {
+    const draft = look.question ? undefined : draftIn(look), put = this.#put.get(pane);
+    if (draft === undefined || ![put?.stop === stop ? put?.line : undefined, over].some((words) => words !== undefined && bare(words) === bare(draft))) return look;
     const rows = look.agent!.written!(look.screen)!.split("\n").length;
     // to an empty line both do nothing, and to a dialog neither
     for (const key of ["ctrl+u", "ctrl+k"]) for (let at = 0; at < 2 * rows; at++) await this.#press(pane, key, access);
@@ -232,7 +233,7 @@ export class Talk {
       const change = models.change(to, runs, listed), squeeze = (text: string | null): string => text?.replace(/\s+/g, "") ?? "";
       const told = async (): Promise<number> => (await this.runtime.history(pane, TOLD_LINES)).replace(/\s+/g, " ").split(change.done).length;
       const { look: now } = await this.#see(pane, ready, 1);
-      if (now) await this.#free(pane, now, access);
+      if (now) await this.#free(pane, now, to, access);
       const before = await told();
       // the last look before it types
       const first = await this.#look(pane), look = await stillAs(first), held = look && line(look);
@@ -291,7 +292,7 @@ export class Talk {
     }
   }
 
-  async #stop(pane: string, access?: AbortSignal): Promise<Result> {
+  async #stop(pane: string, request: string, access?: AbortSignal): Promise<Result> {
     let typed = false;
     try {
       const works = (now: Look | null): boolean => (now?.state.status === "working" && !now.state.background) || now?.state.status === "unknown";
@@ -317,7 +318,7 @@ export class Talk {
       if (held !== "empty" || !said) return { result: "delivered" };
       const { look: after } = await this.#see(pane, (now) => now !== null && line(now) === "draft", 2, BACK_MS), put = after && draftIn(after), back = put && madeOf(put, said);
       if (!back) return { result: "delivered" };
-      this.#put.set(pane, put);
+      this.#put.set(pane, { stop: request, line: put });
       return { result: "delivered", back };
     } catch {
       return typed ? { result: "unclear" } : { result: "refused", why: "failed" };

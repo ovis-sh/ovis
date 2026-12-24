@@ -7,6 +7,8 @@ const NONE: Draft = { text: "", files: [] };
 /** The drafts of this device, by pane. They are read before the first screen, so a box never fills under one's hands. */
 export class Drafts {
   #all: Map<string, Draft>;
+  /** By pane, the last stop: what it gives back comes into this box, and what is sent from it names it. */
+  readonly stops = new Map<string, string>();
   #changed = new Set<() => void>();
   /** Counts what did not come from the box itself: then the box takes the draft over. */
   #given = 0;

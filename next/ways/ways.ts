@@ -490,8 +490,21 @@ export const WAYS: Ways = {
     await see(page.locator("form").getByText("shot.png"));
     equal(await page.locator(".mine", { hasText: "The first one" }).count(), 0);
     await page.getByRole("button", { name: "Send", exact: true }).tap();
-    await until(() => pc.typed.length === 4);
-    deepEqual(pc.typed.slice(2), ["pay stops", "pay gets The first one\nAnd this\nTheirs\nOr 한글 /shop/.ovis/shot.png"]);
+    await until(() => pc.typed.length === 5);
+    deepEqual(pc.typed.slice(2), ["pay stops", "pay clears The first one And this\n/shop/.ovis/shot.png Theirs", "pay gets The first one\nAnd this\nTheirs\nOr 한글 /shop/.ovis/shot.png"]);
+  } },
+
+  "words of a stop whose answer was lost are not taken out of the terminal before somebody saw them": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.back.push({ request: crypto.randomUUID(), text: "Theirs" });
+    await open();
+    pc.loseNext = 1;
+    await page.getByRole("button", { name: "Stop" }).tap();
+    await until(() => pc.typed.length === 1);
+    await write(page, "Another one");
+    await see(page.locator(".mine", { hasText: "Another one" }).locator("q", { hasText: "Theirs" }));
+    deepEqual(pc.typed, ["pay stops"]);
   } },
 
   "a key that is held sends no command it took from the list, and stops nobody": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

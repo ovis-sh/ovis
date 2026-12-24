@@ -253,8 +253,9 @@ export type Answer = z.infer<typeof Answer>;
  * that the person wrote it to: a message that was kept for hours must not land in another one. null, as of a chat that
  * is the terminal's text, asks for nothing: a new agent has no record before its first message. `over`: the words that
  * stand in the line for messages, as a receipt told them. Where they still do, and nothing else, this one takes their place.
+ * `stop`: the same for what that stop put back there, which whoever asked for it has.
  */
-export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()), over: z.optional(z.string()) });
+export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()), over: z.optional(z.string()), stop: z.optional(request) });
 export type Message = z.infer<typeof Message>;
 
 /** POST /v1/panes/:pane/files?name=, the file as the body, at most 32 MB: where the PC keeps it, for a message's `files`. */
@@ -272,7 +273,7 @@ export type Seen = z.infer<typeof Seen>;
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
  *   delivered  the program took it. `back`, of a stop: the messages that the agent then put back into its line, unread, each
- *              with its files as lines. Whoever asked for the stop has them now: the next message takes their place there
+ *              with its files as lines
  *   gone       the question is not on the screen any more; `now` is the one that is, if any. Nothing was typed
  *   refused    nothing of it was typed, and why: a question waits; somebody's own words stand in the line for messages; that
  *              line is not on the screen, as another view is open in the terminal; no agent runs there; the pane has gone
@@ -353,10 +354,11 @@ export type Models = z.infer<typeof Models>;
 
 /**
  * POST /v1/panes/:pane/model: one of the two, by the id it was listed with, in the `program` the chat named. `delivered`:
- * the program said on its screen that it did it.
+ * the program said on its screen that it did it. `stop` as with a message.
  */
 const Name = z.string().check(z.regex(/^[\w.:/@[\]+-]{1,200}$/));
-export const ModelChange = z.union([z.object({ request, program: z.string(), model: Name }), z.object({ request, program: z.string(), effort: Name })]);
+const change = { request, program: z.string(), stop: z.optional(request) };
+export const ModelChange = z.union([z.object({ ...change, model: Name }), z.object({ ...change, effort: Name })]);
 export type ModelChange = z.infer<typeof ModelChange>;
 
 /**
