@@ -869,8 +869,10 @@ export const TERMINAL_WAYS: Ways = {
 
   "a chat stays in sight beside the pane one goes to, a drag is the last word on a split, and a close nobody can vouch for leads to nothing gone": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
+    const both = (share: number) => ({ kind: "tab" as const, id: "pay-tab", name: "Both", shape: { split: "right" as const, share, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
-      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+      both(0.5));
+    pc.onChange = (change) => { if (change.do === "share") pc.put(both(change.share)); return null; };
     pc.terminal("retry").print("$ retry");
     await open("/next/pane/pay/chat");
     const left = page.getByRole("region", { name: "결제 중복 막기", exact: true }), box = left.getByRole("combobox");
@@ -879,15 +881,33 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => page.url().includes("/pane/export"));
     await see(box);
     // an arrow key is told once it rests, which a drag comes before
-    const handle = page.getByRole("separator", { name: "Resize split" }), { x, y, width } = (await handle.boundingBox())!;
+    const handle = page.getByRole("separator", { name: "Resize split" });
     await handle.press("ArrowRight");
+    const { x, y, width } = (await handle.boundingBox())!;
     await page.mouse.move(x + width / 2, y + 300);
     await page.mouse.down();
+    await page.mouse.move(x - 100, y + 300, { steps: 3 });
+    // which goes on though somebody else opens a pane on one side of it
+    const { kind, id, name, shape, alone } = both(0.5);
+    pc.put({ kind: "pane", id: "fresh", title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { kind, id, name, shape: { ...shape, first: { split: "down", share: 0.5, first: shape.first, second: { pane: "fresh" } } }, alone });
+    await see(page.getByRole("region", { name: "sh", exact: true }));
     await page.mouse.move(x - 200, y + 300, { steps: 3 });
     await page.mouse.up();
     await until(() => pc.layouts.length > 0);
     await Bun.sleep(400);
     equal(pc.layouts.length, 1);
+    /** Where the PC was last told that the line is, of a hundred. */
+    const told = (): number => { const last = pc.layouts.at(-1)!; return last.do === "share" ? Math.round(last.share * 100) : NaN; };
+    ok(told() < 40, `${told()}`);
+    // who goes to another tab before the key has come to rest finds the line where the PC has it
+    const strip = page.getByRole("navigation", { name: "checkout-api" }).getByRole("link");
+    await handle.press("ArrowRight");
+    await strip.nth(1).click();
+    await gone(handle);
+    await Bun.sleep(300);
+    await strip.first().click();
+    await see(handle);
+    equal(await handle.getAttribute("aria-valuenow"), `${told()}`);
     // the answer to a close is lost: it may be closed, so that nobody is led back to it
     await open("/next/pane/retry/terminal");
     pc.loseNext = 1;
