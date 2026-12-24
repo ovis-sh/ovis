@@ -1,6 +1,6 @@
 import * as z from "zod/mini";
 import { fair } from "../protocol/shape.ts";
-import type { Shape } from "../protocol/v1.ts";
+import type { Shape, Tab } from "../protocol/v1.ts";
 
 /** A workspace as a document of herdr-core says it: the Herdr app's `herdr-app`, or Ovis's own `ovis-layout` (docs/herdr-core-layout.md). */
 export interface Kept { id: string; name: string | null; folder: string | null; tabs: { id: string; name: string | null; shape: Shape | null; alone: string | null }[] }
@@ -72,8 +72,8 @@ export const ownLayout = (document: unknown): Kept[] | null => !isOwn(document) 
   id: String(workspace["id"]), name: null, folder: null,
   tabs: listOf(workspace["tabs"]).map((tab) => ({ id: String(tab["id"]), name: null, shape: ownShape(tab["root"] as Node | undefined), alone: textOf(tab["zoomed"]) })),
 }));
-export const ownDocument = (workspaces: readonly Kept[]): Node => ({
-  schema: 1, workspaces: workspaces.map(({ id, tabs }) => ({ id, tabs: tabs.map(({ id: tab, shape, alone }) => ({ id: tab, zoomed: alone, root: ownNode(shape!) })) })),
+export const ownDocument = (workspaces: readonly { id: string; tabs: readonly Tab[] }[]): Node => ({
+  schema: 1, workspaces: workspaces.map(({ id, tabs }) => ({ id, tabs: tabs.map(({ id: tab, shape, alone }) => ({ id: ownId(tab), zoomed: alone, root: ownNode(shape) })) })),
 });
 
 /** The shape of a tab with these panes: as it was kept, without those that are gone, and with those it does not know at its right. */

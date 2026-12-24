@@ -1,7 +1,7 @@
 import { panesIn, shareAt } from "../protocol/shape.ts";
 import type { Change, Tab, Workspace } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
-import { checkoutOf, isOwn, type Kept, OTHER, ownDocument, ownId, splitAt, withPanes } from "./core-layout.ts";
+import { checkoutOf, isOwn, OTHER, ownDocument, ownId, splitAt, withPanes } from "./core-layout.ts";
 import type { Reading } from "./runtime.ts";
 
 /** herdr-core as it was read last, with what a change of its tabs has to know. */
@@ -72,11 +72,10 @@ export async function changeCore(
   /** Writes the document with one tab changed; from the start again where somebody else has written it in between. */
   const arrange = async (id: string, edit: (tab: Tab, now: Seen) => Partial<Tab>, now: Seen, tries = 2): Promise<void> => {
     mayArrange(now, id);
-    const workspaces = now.workspaces.filter((workspace) => workspace.id !== OTHER).map((workspace): Kept => ({
-      id: workspace.id, name: null, folder: null,
-      tabs: now.tabs.filter((tab) => workspace.tabs.includes(tab.id) && !tab.fixed).map((tab) => ({ ...tab, ...tab.id === id ? edit(tab, now) : {}, id: ownId(tab.id) })),
-    }));
-    try { await ask("doc.set", { name: "ovis-layout", value: ownDocument(workspaces), version: now.document.version }); } catch (error) {
+    const value = ownDocument(now.workspaces.filter((workspace) => workspace.id !== OTHER).map((workspace) => ({
+      id: workspace.id, tabs: now.tabs.filter((tab) => workspace.tabs.includes(tab.id) && !tab.fixed).map((tab) => tab.id === id ? { ...tab, ...edit(tab, now) } : tab),
+    })));
+    try { await ask("doc.set", { name: "ovis-layout", value, version: now.document.version }); } catch (error) {
       if (tries === 1 || !(error instanceof Refusal && error.kind === "conflict")) throw error;
       await arrange(id, edit, await look(), tries - 1);
     }
