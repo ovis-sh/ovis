@@ -71,9 +71,11 @@ const SETTLED_MS = 100, NOTE_MS = 2_000;
 const MOVED_MS = 10_000;
 const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
 
-/** The fonts it is measured with; a slow line must not hold the terminal back for long. */
-export const fontsReady = (): Promise<unknown> =>
-  Promise.race([Promise.all([addKorean(), ...["400", "700"].map((weight) => document.fonts.load(`${weight} ${settings.size}px "Ovis Mono"`))]).catch(() => {}), new Promise((done) => setTimeout(done, 1_500))]);
+/** The fonts it is measured with are here. `document.fonts.check` says so in Safari while they are still on their way. */
+let here = false;
+const fonts = (): Promise<void> => Promise.all([addKorean(), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
+/** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
+export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
 
 /** One terminal on the page: the engine that draws it, its connection, the fingers on it, and how it fits the room there is. */
 export class TerminalBox {
@@ -158,6 +160,12 @@ export class TerminalBox {
     // turned, or in a window made narrow, it has other letters where nobody chose them
     const turned = (): void => { this.#wanted = settings.size; this.view.look({ lineHeight: settings.lineHeight }); this.#fit(); };
     smallScreen.addEventListener("change", turned);
+    if (!here) void fonts().then(() => {
+      if (!here || this.#closed) return;
+      // the same font once more changes nothing
+      for (const font of ["monospace", settings.font]) this.view.look({ font });
+      this.#fit();
+    });
     const pressed = ({ target }: MouseEvent): void => { if (host.contains(target as Node)) this.#forget(); };
     box.addEventListener("mousedown", pressed, true);
     this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => box.removeEventListener("mousedown", pressed, true));

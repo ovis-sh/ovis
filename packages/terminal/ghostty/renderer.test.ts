@@ -467,14 +467,18 @@ test("the native scroller fits Korean to its cells again once the font for it is
     await withRenderer({ rows: 2, scrollback: 1_000_000, page }, async ({ vt, screen, renderer }) => {
       renderer.setNativeScroll(true);
       vt.write("\uac00");
+      renderer.setPatch({ rows: new Map([[0, [{ x: 2, text: "\ub098", wide: true, held: true }]]]), cursor: { x: 4, y: 0 } }, false);
       renderer.drawNative(() => null, true, false, { baseY: 0, fromBottom: 0, subRow: 0, hadOutput: true, syncScrollTop: true });
-      const size = (): string | undefined => /font-size:([\d.]+)px/.exec(screen.children[0]!.children[1]!.children.map((row) => row.innerHTML).join(""))?.[1];
+      const rows = (): string => screen.children[0]!.children[1]!.children.map((row) => row.innerHTML).join("");
+      const size = (): string | undefined => /font-size:([\d.]+)px/.exec(rows())?.[1];
       expect(Number(size())).toBeCloseTo(13.76);
       advance = 12;
       arrive();
       await loaded;
       for (const frame of frames.splice(0)) frame();
       expect(Number(size())).toBeCloseTo(14.907);
+      // and what was typed and has not come back yet stays there
+      expect(rows()).toContain("\ub098");
     });
   } finally { restore(); }
 });
