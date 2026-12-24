@@ -65,8 +65,8 @@ const NO_WINDOW = { width: 120, height: 40 };
 export function herdr(socket: string, command: readonly string[] = [process.env["OVIS_HERDR_BIN"] || "herdr"], windows = process.platform === "win32"): Runtime {
   let last: Promise<unknown> = Promise.resolve();
   /** One after the other, 1 ms each: of calls that come together herdr lets some wait for its next look, 100 ms later. */
-  const ask = (method: string, params?: object): Promise<unknown> => {
-    const answer = last.then(() => askOne(socket, method, params));
+  const ask = (method: string, params?: object, access?: AbortSignal): Promise<unknown> => {
+    const answer = last.then(() => { access?.throwIfAborted(); return askOne(socket, method, params); });
     last = answer.catch(() => {});
     return answer;
   };
@@ -169,15 +169,16 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       }, wanted, take);
     },
     async change(change, access) {
+      const act = (method: string, params: object): Promise<unknown> => ask(method, params, access);
       switch (change.do) {
-        case "new_tab": return z.object({ root_pane: Made }).parse(await ask("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null })).root_pane.pane_id;
-        case "split": return z.object({ pane: Made }).parse(await ask("pane.split", { target_pane_id: change.pane, direction: change.to })).pane.pane_id;
-        case "close": await keepsWorktrees(({ pane_id }) => pane_id === change.pane); access?.throwIfAborted(); await ask("pane.close", { pane_id: change.pane }); break;
-        case "close_tab": await keepsWorktrees(({ tab_id }) => tab_id === change.tab); access?.throwIfAborted(); await ask("tab.close", { tab_id: change.tab }); break;
-        case "name": await ask("pane.rename", { pane_id: change.pane, label: change.name || null }); break;
-        case "name_tab": await ask("tab.rename", { tab_id: change.tab, label: change.name }); break;
-        case "share": await ask("layout.set_split_ratio", { tab_id: change.tab, path: change.path, ratio: change.share }); break;
-        case "alone": await ask("pane.zoom", { pane_id: change.pane, mode: change.on ? "on" : "off" }); break;
+        case "new_tab": return z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null })).root_pane.pane_id;
+        case "split": return z.object({ pane: Made }).parse(await act("pane.split", { target_pane_id: change.pane, direction: change.to })).pane.pane_id;
+        case "close": await keepsWorktrees(({ pane_id }) => pane_id === change.pane); await act("pane.close", { pane_id: change.pane }); break;
+        case "close_tab": await keepsWorktrees(({ tab_id }) => tab_id === change.tab); await act("tab.close", { tab_id: change.tab }); break;
+        case "name": await act("pane.rename", { pane_id: change.pane, label: change.name || null }); break;
+        case "name_tab": await act("tab.rename", { tab_id: change.tab, label: change.name }); break;
+        case "share": await act("layout.set_split_ratio", { tab_id: change.tab, path: change.path, ratio: change.share }); break;
+        case "alone": await act("pane.zoom", { pane_id: change.pane, mode: change.on ? "on" : "off" }); break;
       }
       return null;
     },

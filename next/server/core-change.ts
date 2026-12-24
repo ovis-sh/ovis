@@ -1,23 +1,17 @@
 import { panesIn, shareAt } from "../protocol/shape.ts";
 import type { Change, Tab } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
-import { isOwn, type Kept, OTHER, ownDocument, ownId, splitAt, tabId, withPanes } from "./core-layout.ts";
+import { isOwn, type Kept, OTHER, ownDocument, ownId, splitAt, withPanes } from "./core-layout.ts";
 import type { Reading } from "./runtime.ts";
 
 /** herdr-core as it was read last, with what a change of its tabs has to know. */
 export interface Seen extends Omit<Reading, "version"> {
-  terminals: readonly { address: string; labels: Record<string, string> }[];
+  terminals: readonly { address: string; state: string; labels: Record<string, string>; parent?: string | null | undefined; die_with_parent?: boolean | undefined }[];
   /** The Herdr app arranges this core: its document says what stands where, and only the app writes that. */
   byApp: boolean;
   /** Ovis's own document. */
   document: { value?: unknown; version: number };
 }
-
-/** Whether Ovis may change how the panes of this tab stand: labels make it one, so that it can take another pane, and nobody else arranges it. */
-export const isOurs = ({ terminals, byApp, document }: Omit<Seen, keyof Reading>, { id, shape }: Tab): boolean => {
-  const [first] = panesIn(shape), labels = terminals.find(({ address }) => address === first)?.labels;
-  return !byApp && isOwn(document.value) && !!labels?.["herdr.tab"] && id === tabId(labels["herdr.space"] ?? "", labels["herdr.tab"]);
-};
 
 /** What a terminal of the same workspace is labeled with too, so that neither its name nor its worktree goes with the first one that is closed. */
 const SHARED = ["ovis.workspace", "ovis.worktree"];
@@ -40,11 +34,19 @@ export async function changeCore(
     for (const one of await Promise.allSettled(panes.map(act))) if (one.status === "rejected") throw one.reason;
   };
   const label = (panes: readonly string[], labels: Record<string, string>) => each(panes, (terminal) => ask("terminal.label", { terminal, labels }));
-  const end = (panes: readonly string[]) => each(panes, async (terminal) => {
-    await ask("terminal.kill", { terminal });
-    // takes away what is still said of it; one that did not end after all refuses that
-    await ask("terminal.rm", { terminal }).catch((error: unknown) => { if (error instanceof Refusal && error.kind === "live") throw error; });
-  });
+  const end = async (panes: readonly string[]): Promise<void> => {
+    // herdr-core ends with a terminal what that started, which stands in other tabs here
+    if (seen.terminals.some(({ address, state, parent, die_with_parent }) => state === "live" && die_with_parent && parent && panes.includes(parent) && !panes.includes(address))) {
+      throw new Error("The terminals it started would close with it. Close those first");
+    }
+    await each(panes, async (terminal) => {
+      // one that was started to leave nothing behind (`--rm`) is gone by the time herdr-core would answer
+      const left = await ask("terminal.kill", { terminal }).catch((error: unknown) => { if (error instanceof Refusal && error.kind === "not_found") return null; throw error; });
+      if ((left as { state?: string } | null)?.state === "live") throw new Error(`The program in ${terminal} did not end`);
+      // takes away what is still said of it
+      if (left) await ask("terminal.rm", { terminal }).catch(() => {});
+    });
+  };
   /** One the list shows: herdr-core would pass `vps/t14` on to another machine. */
   const listed = (pane: string): string => {
     if (!seen.panes.some(({ id }) => id === pane)) throw new Error(`There is no pane ${pane}`);

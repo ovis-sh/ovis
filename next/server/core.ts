@@ -1,10 +1,10 @@
 import * as z from "zod/mini";
-import { agentNamed, isAgent } from "../agents/index.ts";
+import { agentNamed, agentOf, isAgent } from "../agents/index.ts";
 import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Status, Workspace } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
-import { changeCore, isOurs, type Seen } from "./core-change.ts";
+import { changeCore, type Seen } from "./core-change.ts";
 import { appLayout, type Kept, OTHER, ownLayout, tabId, withPanes } from "./core-layout.ts";
 import { coreTerminal } from "./core-terminal.ts";
 import { folderName, pasted, type Reading, type Runtime, titleOf } from "./runtime.ts";
@@ -15,7 +15,7 @@ const Report = z.object({ app: text, state: text });
 
 /** What is read of a terminal in hc's `terminal.list`; it says a lot more. */
 const Terminal = z.object({
-  address: z.string(), state: z.string(), cwd: z.string(), name: text, title: text, parent: text,
+  address: z.string(), state: z.string(), cwd: z.string(), name: text, title: text, parent: text, die_with_parent: z.optional(z.boolean()),
   turn: z.nullish(z.number()), labels: z._default(z.record(z.string(), z.string()), {}),
   status: z.nullish(Report), records: z._default(z.record(z.string(), Report), {}), status_ms: z.nullish(z.number()),
   foreground: z.nullish(z.object({ name: text, cwd: text })),
@@ -60,12 +60,19 @@ function paneOf(terminal: Terminal, first: FirstTurns): Pane {
   return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder), ...since ? { since } : {} };
 }
 
+/** What the Herdr app writes on a terminal: `<workspace> / <tab>`, a tab without a name by its number among the app's own. */
+const whereOf = ({ labels }: Terminal): string[] => (labels["where"] ?? "").split(" / ").map((part, at) => at === 1 && /^\d+$/.test(part.trim()) ? "" : part.trim());
+const letters = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+/** Whether a tab's name is only the agent's in it, which the app gives every tab until somebody names it. */
+const isAgentsName = (name: string, { agent }: Pick<Pane, "agent">): boolean =>
+  agent !== null && [agent.id, agent.name, ...agentOf(agent.id)?.reportedAs ?? []].some((called) => letters(called) === letters(name));
+
 /**
  * hc has terminals and no workspaces or tabs: where a terminal stands says the Herdr app's document, then the terminal's
  * labels, then the terminal that started it. The documents give the order and the shapes, and what neither names comes
  * after, a terminal without a tab in one of its own.
  */
-export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own: Kept[], first: FirstTurns = new Map()): Omit<Reading, "version"> {
+export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own: Kept[] | null, first: FirstTurns = new Map()): Omit<Reading, "version"> {
   // a terminal of another machine this core reaches (`vps/t14`) is not this PC's
   const live = new Map(terminals.filter(({ state, address }) => state === "live" && !address.includes("/")).map((terminal) => [terminal.address, terminal]));
   const placed = new Map((app ?? []).flatMap(({ id, tabs }) => tabs.flatMap((tab) => tab.shape ? panesIn(tab.shape).map((pane) => [pane, { workspace: id, tab: tab.id }] as const) : [])));
@@ -73,14 +80,15 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
     const parent = terminal.parent && !from.includes(terminal.parent) ? live.get(terminal.parent) : undefined;
     return placed.get(terminal.address)?.workspace ?? (terminal.labels["herdr.space"] || (parent ? workspaceOf(parent, [...from, terminal.address]) : OTHER));
   };
-  const kept = app ?? own;
-  type Home = { workspace: string; tab: Kept["tabs"][number]; members: Terminal[]; starter?: string | null | undefined };
+  const kept = app ?? own ?? [];
+  /** `loose`: no labels make it a tab, so that it could take another terminal. */
+  type Home = { workspace: string; tab: Kept["tabs"][number]; members: Terminal[]; loose?: boolean; starter?: string | null | undefined };
   const homes = new Map(kept.flatMap(({ id: workspace, tabs }) => tabs.map((tab) => ({ ...tab, id: tabId(workspace, tab.id) })).map((tab): [string, Home] => [tab.id, { workspace, tab, members: [] }]))), homeOf = new Map<string, Home>();
   for (const terminal of live.values()) {
     const { address, labels, parent } = terminal, workspace = workspaceOf(terminal);
     const named = placed.get(address)?.tab ?? (labels["herdr.space"] === workspace ? labels["herdr.tab"] : undefined);
     const id = named ? tabId(workspace, named) : tabId(workspace, "", address);
-    const home = homes.get(id) ?? { workspace, tab: { id, name: null, shape: null, alone: null }, members: [], starter: labels["herdr.space"] ? null : parent };
+    const home = homes.get(id) ?? { workspace, tab: { id, name: null, shape: null, alone: null }, members: [], loose: !named, starter: labels["herdr.space"] ? null : parent };
     homes.set(id, home);
     homeOf.set(address, home);
     home.members.push(terminal);
@@ -95,17 +103,18 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
   };
   for (const home of all) if (!starterOf(home)) put(home);
   for (const home of all) put(home);
-  const tabs = [...inOrder].map(({ workspace, tab: { id, name, shape, alone }, members }) => {
-    const addresses = members.map(({ address }) => address), agent = members.map((terminal) => paneOf(terminal, first).agent).find(Boolean);
-    // the app calls a tab by its agent until somebody names it; what was given here is a name, whatever it says
-    const byApp = name && name.toLowerCase() !== agent?.name.toLowerCase() ? name : null, given = members.map(({ labels }) => labels["ovis.tab"]).find(Boolean);
-    return { workspace, members, tab: { kind: "tab" as const, id, name: byApp ?? given ?? null, shape: withPanes(shape, addresses), alone: alone && addresses.length > 1 && addresses.includes(alone) ? alone : null } };
+  /** The app's word goes first where it runs: what it wrote on the terminals stays there after it, and names given here come then. */
+  const called = (byApp: string | null | undefined, given: string | undefined): string | null => (app ? byApp || given : given || byApp) || null;
+  const tabs = [...inOrder].map(({ workspace, tab: { id, name, shape, alone }, members, loose }) => {
+    const addresses = members.map(({ address }) => address), pane = members.map((terminal) => paneOf(terminal, first)).find(({ agent }) => agent);
+    const byApp = name || members.map((terminal) => whereOf(terminal)[1]).find(Boolean), given = members.map(({ labels }) => labels["ovis.tab"]).find(Boolean);
+    return { workspace, members, tab: { kind: "tab" as const, id, name: called(byApp && !(pane && isAgentsName(byApp, pane)) ? byApp : null, given), shape: withPanes(shape, addresses), alone: alone && addresses.length > 1 && addresses.includes(alone) ? alone : null, ...app || !own || loose || workspace === OTHER ? { fixed: true as const } : {} } };
   });
   const nameOf = (id: string, members: readonly Terminal[]): string => {
     if (id === OTHER) return "Other terminals";
     const space = app?.find((candidate) => candidate.id === id);
-    const given = members.map(({ labels }) => labels["ovis.workspace"] || labels["where"]?.split(" / ")[0]).find(Boolean);
-    return space?.name || given || folderName(space?.folder || paneOf(members[0]!, first).folder);
+    const byApp = space?.name || members.map((terminal) => whereOf(terminal)[0]).find(Boolean), given = members.map(({ labels }) => labels["ovis.workspace"]).find(Boolean);
+    return called(byApp, given) ?? folderName(space?.folder || paneOf(members[0]!, first).folder);
   };
   /** Where a workspace works. The other terminals have nothing in common. */
   const placeOf = (id: string, members: readonly Terminal[]): Pick<Workspace, "folder" | "repo"> => {
@@ -144,8 +153,7 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
     const { terminals } = Terminals.parse(await ask(socket, "terminal.list"));
     first = new Map(terminals.map(({ address, turn }) => [address, first.get(address) ?? turn ?? 0]));
     const layout = appLayout(app!.value);
-    const read = arrange(terminals, layout, ownLayout(own!.value), first), by = { terminals, byApp: layout !== null, document: own! };
-    return { ...read, ...by, tabs: read.tabs.map((tab) => isOurs(by, tab) ? tab : { ...tab, fixed: true }) };
+    return { ...arrange(terminals, layout, ownLayout(own!.value), first), terminals, byApp: layout !== null, document: own! };
   };
   const single = async (terminal: string) => Single.parse(await ask(socket, "terminal.get", { terminal }));
   return {

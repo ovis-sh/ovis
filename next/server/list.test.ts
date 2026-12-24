@@ -169,7 +169,23 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   const twice = arrange(["t1", "t2", "t3"].map((address) => terminal(address, { labels: { "herdr.space": address === "t1" ? "b" : "c", "herdr.tab": "b1" } })), null, own);
   expect(twice.workspaces.map(({ tabs, panes }) => [tabs, panes])).toEqual([[["b:b1"], ["t1"]], [["c:b1"], ["t2", "t3"]]]);
   // a newer Ovis's document says nothing to this one
-  expect(ownLayout({ schema: 2, workspaces: [{ id: "b", tabs: [] }] })).toEqual([]);
+  expect(ownLayout({ schema: 2, workspaces: [{ id: "b", tabs: [] }] })).toBeNull();
+});
+
+it("calls a herdr-core tab by the name somebody gave it, not by the agent's, which the Herdr app gives every tab", () => {
+  const app = (name: string) => appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", name, root: { content: { terminal: "t1" } } }] }] });
+  const name = (byApp: string | null, agent: string, labels: Record<string, string>) => {
+    const { tabs, workspaces } = arrange([{ address: "t1", state: "live", cwd: "/shop", labels: { "herdr.space": "x", "herdr.tab": "x1", ...labels }, records: {}, status: { app: agent, state: "idle" } }], byApp === null ? null : app(byApp), []);
+    return [workspaces[0]!.name, tabs[0]!.name];
+  };
+  expect(name("Claude Code", "claude-code", { where: "Work / Claude Code" })).toEqual(["Work", null]);
+  expect(name("Oh-My-Pi", "omp", {})).toEqual(["shop", null]);
+  expect(name("Codex", "claude-code", {})).toEqual(["shop", "Codex"]);
+  // the app writes it on the terminals too, and a tab without one by its number
+  expect(name("", "claude-code", { where: "Work / Logs", "ovis.workspace": "Web", "ovis.tab": "Tail" })).toEqual(["Work", "Logs"]);
+  expect(name("", "claude-code", { where: "Work / 3", "ovis.tab": "Tail" })).toEqual(["Work", "Tail"]);
+  // where the app is gone its words are the older ones
+  expect(name(null, "claude-code", { where: "Work / Logs", "ovis.workspace": "Web", "ovis.tab": "Tail" })).toEqual(["Web", "Tail"]);
 });
 
 it("tells which checkout a herdr-core workspace is on, from its terminals' labels, else the folder it was opened in", () => {

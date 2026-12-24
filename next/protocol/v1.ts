@@ -120,7 +120,7 @@ export type Question = z.infer<typeof Question>;
 
 /**
  * What is used of one account's allowance, as its program says it. An account that a hub or another PC has too is known
- * by the same id everywhere.
+ * by the same id everywhere. GET /v1/limits has them read again now, and answers when that is done.
  */
 export const Limit = z.object({
   kind: z.literal("limit"),
@@ -256,8 +256,9 @@ export type Detail = z.infer<typeof Detail>;
  * tells what it made. It is not to be sent again when no answer came: the list says whether it was done.
  *
  *   new_tab    a shell in a tab of its own, in that folder or in the one the workspace works in
- *   split      a shell right of or under a pane, in the folder of that one. Each gets half
- *   close      ends the program in a pane, close_tab all those in a tab
+ *   split      a shell right of or under a pane, in the folder of that one. Each gets half. Where herdr 1 was set to
+ *              start its shells somewhere else (`terminal.new_cwd`), both of these start there
+ *   close      ends the program in a pane, close_tab all those in a tab. Not done where others would end with them
  *   name       what a pane is called; "" gives it back the name it had by itself
  *   share      another share for one split of a tab. `path` leads to it: false for `first`, true for `second`
  *   alone      a pane gets all of its tab, or the others are shown again
