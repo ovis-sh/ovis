@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import * as os from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import * as z from "zod/mini";
 import type { Account } from "./agent.ts";
 
 /** The person's own folder as every program finds it, by what its surroundings say first. */
 export const homedir = (): string => process.env[process.platform === "win32" ? "USERPROFILE" : "HOME"] || os.homedir();
+
+/** Where programs keep their settings, but for those that know better. */
+export const configs = (): string => process.env["XDG_CONFIG_HOME"] || join(homedir(), ".config");
 
 /** What tells a key from another one, and nothing of it. */
 export const digestOf = (key: string): string => createHash("sha256").update(key).digest("hex");
@@ -25,6 +28,29 @@ export function eachKey(found: readonly (readonly [key: string, account: Account
     all.set(key, first ? { ...first, ids: [...new Set([...first.ids, ...account.ids])], key: async () => { const own = await first.key(); return "none" in own ? await account.key() : own; } } : account);
   }
   return [...all.values()];
+}
+
+/** What a name in the surroundings has where a secret stands there. */
+const SECRET = /(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS)(?:_|$)/i;
+
+/**
+ * What a program says; null where it is not there, fails or takes too long. People put programs in `~/.local/bin`, which a
+ * service may not know. It is given no key of the surroundings: that may be another maker's.
+ */
+export async function run([program, ...rest]: string[], ms = 5_000): Promise<string | null> {
+  const path = Bun.which(program!, { PATH: [process.env["PATH"], join(homedir(), ".local", "bin")].filter(Boolean).join(delimiter) });
+  if (!path) return null;
+  let end: Timer | undefined;
+  try {
+    const child = Bun.spawn([path, ...rest], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms, detached: process.platform !== "win32", env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !SECRET.test(name))) }), said = new Response(child.stdout).text();
+    // one that does not listen is ended all the same, with what it started: that may hold its output open
+    const late = new Promise<null>((resolve) => { end = setTimeout(() => {
+      try { if (process.platform === "win32") child.kill("SIGKILL"); else process.kill(-child.pid, "SIGKILL"); } catch { /* it has ended by itself */ }
+      resolve(null);
+    }, ms + 1_000); });
+    const text = await Promise.race([Promise.all([said, child.exited]).then(([text]) => text), late]);
+    return child.exitCode === 0 ? text?.trim() ?? null : null;
+  } catch { return null; } finally { clearTimeout(end); }
 }
 
 /** The folders a program keeps an account in: its usual one, where `set` points, and `~/.claude-work` and the like, by which people have a second one. */
