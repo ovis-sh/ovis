@@ -1,6 +1,6 @@
 import { ArrowUp, ChevronsRight, File as FileIcon, Plus, Square, X } from "lucide-react";
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Commands, NamedFiles, type Pane, type Question } from "../protocol/v1.ts";
+import { Commands, NamedFiles, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
 import { askedIn, FRESH_MS } from "./card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
@@ -9,7 +9,7 @@ import { type Drafts, useLeft } from "./drafts.ts";
 import { cameAlone } from "./go.ts";
 import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
-import { act, isTrouble, PASTED, type Sent, uuid } from "./outbox.ts";
+import { act, isTrouble, PASTED, type Sent, stops, uuid } from "./outbox.ts";
 import { shortOf, TOOL } from "./parts.tsx";
 import { isTaken, oldPane, recall, unsentIn } from "./remember.ts";
 import { settings } from "./settings.ts";
@@ -52,6 +52,9 @@ function matching(commands: readonly Command[], { typed, from }: { typed: string
   return [...commands.filter((command) => at(command) === 0 && (from === 0 || command.inside)), ...from === 0 ? commands.filter((command) => at(command) > 0) : []];
 }
 
+/** What an agent that was stopped had not begun on. */
+export type Back = NonNullable<Extract<Receipt, { result: "delivered" }>["back"]>;
+
 /** The question above the box, which then takes its answer: a number, or words where the question takes some. */
 interface Asked { question: Question; answered: Sent | undefined; answer: (options: string[], text: string | null) => void }
 
@@ -66,7 +69,7 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 contrast-more:bg-raised contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, front, unsaid, drafts, draftKey, model, asked, conversation, send }: { address: string; pane: Pane; front: boolean; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void> }) {
+export function Composer({ address, pane, front, unsaid, drafts, draftKey, model, asked, conversation, send, returned }: { address: string; pane: Pane; front: boolean; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void>; /** Takes what a stop gave back. */ returned: (messages: Back) => void }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
@@ -159,11 +162,19 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
     write("");
   };
 
+  /** A syllable still being put together goes into the box before `then`; else the keyboard would write it over what comes there, or into the emptied one. */
+  const composed = (then: () => void): void => {
+    const field = box.current;
+    if (!composing.current || !field) return then();
+    composing.current = false;
+    field.blur();
+    field.focus();
+    setTimeout(() => composed(then));
+  };
   const submit = (): void => {
     if (Date.now() - since.current < FRESH_MS) return;
     const field = box.current!;
-    // a syllable still being put together goes into the box first; else the keyboard would write it into the emptied one
-    if (composing.current) { composing.current = false; field.blur(); field.focus(); setTimeout(submit); return; }
+    if (composing.current) return composed(submit);
     // whatever it was: with an empty box the way to stop comes in place of this one
     tapped.current = Date.now();
     if (asked) return reply(asked);
@@ -213,7 +224,11 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
     if (stopped === t.stopping) return;
     const of = turn.current;
     setStopped(t.stopping);
-    const receipt = await act(`${at}/stop`, { request: uuid() }).catch(() => navigator.onLine ? { result: "unclear" } : null);
+    const request = uuid();
+    stops.set(draftKey, request);
+    const receipt = await act(`${at}/stop`, { request }).catch(() => navigator.onLine ? { result: "unclear" as const } : null);
+    const back = receipt?.result === "delivered" && receipt.back;
+    if (back) composed(() => returned(back)); else if (stops.get(draftKey) === request) stops.delete(draftKey);
     // it may come when what was to end is over, and another has begun
     if (turn.current === of) setStopped(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
   };
