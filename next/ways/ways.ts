@@ -538,16 +538,18 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     }`);
     await see(chip.filter({ hasText: "1 comment on the reply" }));
     const comment = page.getByRole("button", { name: "Comment", exact: true });
+    // what the PC tells may be drawn over what was selected
+    const offered = (): Promise<void> => until(async () => { await select("원인은", "한 번 더"); await Bun.sleep(100); return comment.isVisible(); });
     await see(page.getByText("고쳤습니다."));
     // the words of two replies have no one place to be quoted from, and a person's own are none
     for (const [from, to] of [["한 번 더 보냅니다.", "고쳤습니다."], ["왜 두 번?"]] as const) { await select(from, to); await Bun.sleep(100); equal(await comment.count(), 0); }
-    await select("원인은", "한 번 더");
+    await offered();
     await comment.tap();
     await page.getByRole("textbox", { name: "Comment" }).fill("왜 재시도?");
     // what is not saved yet outlives the page
     await page.reload();
     await see(page.getByText("고쳤습니다."));
-    await select("원인은", "한 번 더");
+    await offered();
     await comment.tap();
     equal(await page.getByRole("textbox", { name: "Comment" }).inputValue(), "왜 재시도?");
     await page.getByRole("button", { name: "Save", exact: true }).tap();

@@ -1,0 +1,301 @@
+import { type Handles, HERDR_MOUSE_SCROLL_LINES, type Link, type ModifierLatch, NO_MODIFIER_LATCH, openTerminal, releaseLatched, type StickyModifiers, stepModifier, type TerminalView } from "../../../packages/terminal/index.ts";
+import { copy } from "../chat/code.tsx";
+import { touch } from "../settings.ts";
+import { t } from "../words.ts";
+import { type Grid, TerminalConnection } from "./connection.ts";
+import { type Count, Finder } from "./finder.ts";
+import { keyboardIsUp, keyboardTakes } from "./keyboard.ts";
+import { colorsNow, keepSize, keepWrap, SIZES, smallScreen, terminalSettings as settings } from "./settings.ts";
+import { attachTouch } from "./touch.ts";
+
+/** What a person is shown of a terminal beside its screen. */
+export interface Shown {
+  /** Its first screen is there. */
+  ready: boolean;
+  grid: Grid | null;
+  /** It has the size of another screen, and no more room here or less. */
+  foreign: boolean;
+  /** Somebody here asked for this screen's size while others look at it. */
+  asked: boolean;
+  /** The lines of a wider terminal are broken here; else it is moved sideways. */
+  wraps: boolean;
+  /** The question for a password that stands on it. */
+  question: string | null;
+  /** The newest lines are further down. */
+  above: boolean;
+  /** Marked by a finger: what, and where its ends are. */
+  marks: { text: string; at: Handles | null } | null;
+  /** The keys of the key bar that are held for the next one. */
+  latch: ModifierLatch;
+  /** What came of looking for a text. */
+  found: Count;
+  /** A program wants to copy this, which this browser allows only to a tap. */
+  copy: string | null;
+  /** What just became of something, for a moment. */
+  note: string | null;
+  /** It cannot be drawn: its engine broke down again and again. */
+  broken: boolean;
+}
+
+export interface Opened {
+  url: string;
+  /** Where its runtime is asked for a text in its old lines. */
+  finds: string;
+  /** Its old lines are kept here, and not by the runtime. */
+  keeps: boolean;
+  pc: string;
+  pane: string;
+  agent: () => string | null;
+  link: (target: Link) => void;
+}
+
+/** These mark text under the mouse themselves. */
+const MARK_THEMSELVES: ReadonlySet<string> = new Set(["opencode"]);
+/** Lines of the history asked for at once. */
+const HISTORY_LINES = 5_000;
+/** What moves the old lines where herdr 1 keeps them: a step of the wheel as a program is told of it, 64 up and 65 down, or a whole screen with a key. */
+const WHEEL = /^\p{Cc}\[(?:<6([45]);|([56])~)/u;
+const SETTLED_MS = 100, NOTE_MS = 2_000;
+const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
+
+/** The fonts it is measured with; a slow line must not hold the terminal back for long. */
+export const fontsReady = (): Promise<unknown> =>
+  Promise.race([Promise.all(["400", "700"].map((weight) => document.fonts.load(`${weight} ${settings.size}px "Ovis Mono"`))).catch(() => {}), new Promise((done) => setTimeout(done, 1_500))]);
+
+/** One terminal on the page: the engine that draws it, its connection, the fingers on it, and how it fits the room there is. */
+export class TerminalBox {
+  readonly view: TerminalView;
+  readonly line: TerminalConnection;
+  readonly #finder: Finder;
+  #shown: Shown = { ready: false, grid: null, foreign: false, asked: false, wraps: settings.wide !== "original", question: null, above: false, marks: null, latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
+  #changed = new Set<() => void>();
+  #off: (() => void)[] = [];
+  /** The size of letters a person wants, and the one they have to be for a larger terminal to fit. */
+  #wanted: number = settings.size;
+  #size = this.#wanted;
+  #room: Grid;
+  /** Whether the terminal has its size from this screen. */
+  #mine = false;
+  #saying: ReturnType<typeof setTimeout> | undefined;
+  /** Steps of the wheel up that went out, where the runtime keeps the old lines and does not say how far it is from the newest. */
+  #up = 0;
+  /** It went there to show what was found, and goes back at once. */
+  #jumped = false;
+  #marking = false;
+  #touch: ReturnType<typeof attachTouch> | null = null;
+  #frame = 0;
+  #closed = false;
+  #noting: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private readonly box: HTMLElement, host: HTMLElement, private readonly opened: Opened) {
+    this.view = openTerminal(host, {
+      font: settings.font, size: this.#size, lineHeight: settings.lineHeight, colors: colorsNow(), wheelSpeed: settings.wheelSpeed, pictures: settings.pictures ?? opened.keeps, touch,
+      pc: opened.pc, pane: opened.pane, agent: opened.agent, marksItself: () => MARK_THEMSELVES.has(opened.agent() ?? ""),
+      key: () => true,
+      held: () => this.#shown.latch.held,
+      used: () => this.pressed(),
+      noKey: () => this.note(t.noKey),
+      typed: (bytes, mouse) => this.#typed(bytes, mouse),
+      link: opened.link,
+      marked: (text) => void this.copy(text),
+      // the other way to copy takes the focus, in the middle of what somebody types: that is for a tap
+      copies: (text) => { if (settings.copies) void (async () => navigator.clipboard.writeText(text))().catch(() => this.#show({ copy: text })); },
+      secret: (question) => this.#show({ question }),
+      drawn: () => { this.#frame ||= requestAnimationFrame(() => { this.#frame = 0; this.#look(); }); },
+      broke: (again) => {
+        if (again) return this.line.again();
+        this.line.close();
+        this.#show({ broken: true });
+      },
+    });
+    // the lines of a wider terminal are broken here, or it is moved sideways; one that should fit gets smaller letters
+    if (settings.wide !== "fit") this.view.fold(this.#shown.wraps);
+    this.#room = this.#fits() ?? { columns: 80, rows: 24 };
+    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes) }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" ? "always" : "alone");
+
+    this.#finder = new Finder(this.view, opened.keeps, opened.finds, {
+      count: (found) => this.#show({ found }),
+      behind: (lines) => {
+        this.#up = Math.ceil(lines / HERDR_MOUSE_SCROLL_LINES);
+        this.#jumped = lines > 0;
+        this.#look();
+      },
+    });
+
+    const boxes = new ResizeObserver(this.#fit);
+    boxes.observe(box);
+    const themes = new MutationObserver(() => {
+      this.view.look({ colors: colorsNow() });
+      this.#looks();
+    });
+    themes.observe(document.documentElement, { attributeFilter: ["data-theme", "data-palette"] });
+    // a phone that is put away needs the size no more that it asked for
+    const away = (): void => { if (touch && document.hidden && this.#shown.asked) this.ownSize(); };
+    document.addEventListener("visibilitychange", away);
+    // turned, or in a window made narrow, it has other letters where nobody chose them
+    const turned = (): void => { this.#wanted = settings.size; this.view.look({ lineHeight: settings.lineHeight }); this.#fit(); };
+    smallScreen.addEventListener("change", turned);
+    this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned));
+    if (touch) this.#touch = attachTouch(box, this.view, {
+      size: () => this.#wanted,
+      resize: (size, done) => { this.#wanted = size; this.#fit(); if (done) keepSize(size); },
+      marks: (active) => {
+        this.#marking = active;
+        this.#look();
+        const text = active ? "" : this.view.marked();
+        if (text) void this.copy(text);
+      },
+      tapped: () => {
+        if (this.#shown.marks) { this.unmark(); return true; }
+        // a field that has the focus already brings no keyboard by getting it again
+        if (!settings.keyboardOnRequest && document.activeElement === this.view.field && !keyboardIsUp()) this.view.field.blur();
+        return false;
+      },
+    });
+  }
+
+  readonly shown = (): Shown => this.#shown;
+  readonly subscribe = (changed: () => void): (() => void) => {
+    this.#changed.add(changed);
+    return () => { this.#changed.delete(changed); };
+  };
+
+  /** Says what was typed and did not arrive, once the Enter of the last line is out too. */
+  async close(): Promise<string> {
+    this.#closed = true;
+    this.#touch?.detach();
+    for (const undo of this.#off) undo();
+    clearTimeout(this.#saying);
+    clearTimeout(this.#noting);
+    cancelAnimationFrame(this.#frame);
+    this.#finder.close();
+    const { sent } = this.view;
+    this.view.dispose();
+    await sent();
+    return this.line.close();
+  }
+
+  // ── What the person does ──
+  hold(modifier: keyof StickyModifiers): void {
+    // what is being composed was begun without it
+    this.view.commit();
+    this.#show({ latch: stepModifier(this.#shown.latch, modifier) });
+  }
+  unhold(): void { this.#show({ latch: NO_MODIFIER_LATCH }); }
+  /** A key of the key bar, with what it holds itself or else with what is held for it. */
+  press(key: string, held?: StickyModifiers): void {
+    this.view.press(key, held ?? this.#shown.latch.held);
+    if (!held) this.pressed();
+  }
+  /** What was held for one key is not for the next. */
+  pressed(): void { this.#show({ latch: releaseLatched(this.#shown.latch) }); }
+  /** Back to the newest line, whatever still glides. */
+  toEnd(): void {
+    this.#touch?.stop();
+    this.view.toEnd();
+    if (this.#finder.drop() || this.#jumped) return this.#finder.toEnd();
+    const { left, top, width, height } = this.box.getBoundingClientRect(), at = { clientX: left + width / 2, clientY: top + height / 2 };
+    for (let left = this.#up; left > 0; left--) this.view.wheel(1, at);
+    this.#up = 0;
+    this.#look();
+  }
+  /** Goes to the next place of `text`, up from what shows or from the last one, or down. */
+  find(text: string, to: "up" | "down"): void { void this.#finder.go(text, to); }
+  unfind(): void { this.#finder.end(); }
+  /** The size of letters somebody chose, whatever it takes to show a larger terminal whole. */
+  get size(): number { return this.#wanted; }
+  unmark(): void { this.view.mark(null); this.#look(); }
+  async copy(text: string): Promise<void> {
+    this.#show({ copy: null });
+    const typing = document.activeElement === this.view.field, done = await copy(text);
+    if (this.#closed) return;
+    // without HTTPS a copy takes the focus, and the keyboard with it. Who is somewhere else by now stays there
+    if (typing && document.activeElement === document.body) this.view.focus();
+    this.note(done ? t.copied : t.notCopied);
+  }
+  /** What a program wanted to copy stays where it is. */
+  uncopied(): void { this.#show({ copy: null }); }
+  note(note: string): void {
+    clearTimeout(this.#noting);
+    this.#noting = setTimeout(() => this.#show({ note: null }), NOTE_MS);
+    this.#show({ note });
+  }
+  /** The terminal gets the size of this screen, for everybody who looks at it; or the one it has without this one. */
+  fitHere(): void { this.#show({ asked: true }); this.line.size(this.#room); }
+  ownSize(): void {
+    this.#mine = false;
+    this.#show({ asked: false });
+    this.line.own();
+  }
+  wrap(wraps: boolean): void {
+    this.view.fold(wraps);
+    this.#show({ wraps });
+    keepWrap(wraps);
+  }
+
+  // ── What becomes of it ──
+  #typed(bytes: Uint8Array<ArrayBuffer>, mouse: boolean): void {
+    if (this.#closed) return void this.line.type(bytes, false);
+    // who types looks at the newest line, and what still glides would leave it
+    if (!mouse) { this.#touch?.stop(); this.#finder.drop(); }
+    if (!this.line.type(bytes, this.#shown.question !== null)) return;
+    const [, turned, page] = this.opened.keeps ? [] : WHEEL.exec(new TextDecoder().decode(bytes)) ?? [];
+    if (turned || page) this.#up = Math.max(0, this.#up + (turned === "4" || page === "5" ? 1 : -1) * (page ? Math.ceil(this.view.rows / HERDR_MOUSE_SCROLL_LINES) : 1));
+    // who types is taken to the newest line by the runtime too
+    else if (bytes[0] !== 0x1b) { this.#up = 0; this.#jumped = false; }
+    this.#look();
+  }
+
+  #screen = async (grid: Grid, yours: boolean, bytes: Uint8Array): Promise<void> => {
+    this.#show({ grid });
+    this.#mine = yours;
+    if (!this.#jumped) this.#up = 0;
+    this.#fit();
+    this.#touch?.replaced();
+    await this.view.show({ ...grid, bytes, history: this.opened.keeps ? settings.history : 0 });
+    if (!this.#shown.ready) this.#show({ ready: true });
+  };
+
+  #draw(size: number): void { if (size !== this.#size) this.view.look({ size: this.#size = size }); }
+
+  /** What there is room for. A keyboard hides a part of the terminal and does not make it shorter, for anybody. */
+  #fits(before?: Grid): Grid | null {
+    const room = this.view.room();
+    if (!room || !touch || !keyboardIsUp()) return room;
+    return { ...room, rows: before && room.columns === before.columns ? Math.max(room.rows, before.rows) : room.rows + Math.round(keyboardTakes() * devicePixelRatio / this.view.cell[1]) };
+  }
+
+  #fit = (): void => {
+    this.#draw(this.#wanted);
+    const { grid } = this.#shown, room = this.#fits(this.#room);
+    if (!room) return;
+    if (!same(room, this.#room)) {
+      this.#room = room;
+      clearTimeout(this.#saying);
+      this.#saying = setTimeout(() => this.line.room(this.#room), SETTLED_MS);
+    }
+    const foreign = grid !== null && !this.#mine && !same(grid, room);
+    if (foreign && settings.wide === "fit") for (let size = this.#wanted, now: Grid | null = room; now && size > SIZES.least && (now.columns < grid.columns || now.rows < grid.rows); now = this.view.room()) this.#draw(size -= 0.5);
+    if (foreign !== this.#shown.foreign) this.#show({ foreign });
+    this.#looks();
+  };
+
+  #looks(): void {
+    const { foreground, background, cursor } = colorsNow();
+    this.line.looks({ type: "looks", text: foreground!, back: background!, cursor: cursor!, cell: this.view.cell });
+  }
+
+  /** After something was drawn. */
+  #look = (): void => {
+    this.#finder.drawn();
+    const { above, marks } = this.#shown;
+    const text = touch ? this.view.marked() : "", now = this.opened.keeps ? this.view.behind > 0 : this.#up > 0;
+    if (text || marks) this.#show({ above: now, marks: text ? { text: this.#marking ? "" : text, at: this.view.handles(this.box) } : null });
+    else if (now !== above) this.#show({ above: now });
+  };
+
+  #show(shown: Partial<Shown>): void {
+    this.#shown = { ...this.#shown, ...shown };
+    for (const changed of this.#changed) changed();
+  }
+}
