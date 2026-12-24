@@ -696,7 +696,10 @@ export function createServer(
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
   const services: RequestServices = {
-    next: nextOvis(stateDir),
+    next: nextOvis(stateDir, () => {
+      const skipped = preferences.get().settings.showUsage ? skippedAccounts() : null;
+      return removedReadable ? skipped : null;
+    }),
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({
       stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),

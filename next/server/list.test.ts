@@ -115,7 +115,7 @@ it("listens to nothing once the right to read ended, even before the first event
   const stopped = Promise.withResolvers<void>();
   const listen = list.listen.bind(list);
   list.listen = async (listener) => { const stop = await listen(listener); return () => { stop(); stopped.resolve(); }; };
-  const answer = await createNext(fake({ reading }), null, undefined, undefined, list).fetch(new Request("http://pc/v1/events"), (end) => { end(); return () => { released = true; }; });
+  const answer = await createNext(fake({ reading }), null, undefined, undefined, undefined, list).fetch(new Request("http://pc/v1/events"), (end) => { end(); return () => { released = true; }; });
   await stopped.promise;
   expect(await answer!.body!.getReader().read()).toEqual({ done: true, value: undefined });
   expect(released).toBe(true);
@@ -124,7 +124,7 @@ it("listens to nothing once the right to read ended, even before the first event
 it("keeps nothing for a reader that fell behind, and tells it everything afresh", async () => {
   const now: { reading: Reading | null } = { reading };
   const list = new List(fake(now), "desk");
-  const reader = (await createNext(fake(now), null, undefined, undefined, list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
+  const reader = (await createNext(fake(now), null, undefined, undefined, undefined, list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
   const next = async (): Promise<unknown> => Event.parse(JSON.parse(new TextDecoder().decode((await reader.read()).value).replace("data: ", "")));
   const title = (words: string): Promise<void> => { now.reading = { ...reading, panes: [{ ...reading.panes[0]!, title: words }] }; return list.refresh(); };
   expect(await next()).toMatchObject({ type: "all" });

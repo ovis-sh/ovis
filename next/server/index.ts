@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Answer, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
 import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
+import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
@@ -27,8 +28,9 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does.
+ * `hidden` are the ids of accounts whose allowance is not to be read, null for all; without it none is read.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")))): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, hidden?: () => ReadonlySet<string> | null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && hidden ? new Limits(folder, hidden) : null)): Next {
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")));
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal) => Promise<Receipt> | null> = {
