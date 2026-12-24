@@ -5,12 +5,12 @@ import type { Command, Running } from "../agent.ts";
 import { folders, json, listed, type Looks, own, skills, toml, upwards } from "../commands.ts";
 import { homeOf } from "./records.ts";
 
-/** Those that do something without a screen of their own. */
+/** Its own, but for those that few have. */
 const OWN = {
-  btw: "Ask something aside while it works", clear: "Start a new chat", compact: "Summarize the conversation to free context", export: "Export the conversation", goal: "Set the goal of a long task",
-  init: "Write an AGENTS.md for this project", model: "Choose the model and how much it thinks", plan: "Plan before it changes anything", recap: "Summarize where it stands",
+  btw: "Ask something aside while it works", clear: "Start a new chat", compact: "Summarize the conversation to free context", export: "Export the conversation", experimental: "Try what is not finished yet", goal: "Set the goal of a long task", hooks: "Look at its hooks",
+  init: "Write an AGENTS.md for this project", mcp: "List its MCP servers", model: "Choose the model and how much it thinks", permissions: "Choose what it may do without asking", plan: "Plan before it changes anything", plugins: "Look at its plugins", recap: "Summarize where it stands",
   daybreak: "Turn Daybreak on or off", exit: "End Codex", ide: "Take along what is open in your editor", quit: "End Codex", raw: "Show the text plain, to copy it",
-  rename: "Name the chat", resume: "Go on with an earlier chat", review: "Review the changes for bugs", stop: "Stop what runs in the background",
+  rename: "Name the chat", resume: "Go on with an earlier chat", review: "Review the changes for bugs", skills: "Look at its skills", status: "Show its model, its folder and the allowance", statusline: "Choose what its status line shows", theme: "Choose its colors", stop: "Stop what runs in the background",
 };
 
 /** Those of a plugin have its name before theirs; of its versions the newest that is there counts. */

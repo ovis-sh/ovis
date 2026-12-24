@@ -42,10 +42,19 @@ it("counts from its start for one that gets a message on its way, and anew for o
 it("tells what Oh My Pi started and how it ended", async () => {
   const start = [answered("task", { progress: [{ id: "Reader", task: "Read the shop\nAll of it" }], async: { state: "running", jobId: "Reader" } }), { type: "message", timestamp: "2026-12-24T03:00:00Z", message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "t1", name: "bash", arguments: { command: "make", i: "Building" } }] } }, answered("bash", { async: { state: "running", jobId: "bg_1" } })];
   expect(await told("omp", ...start, said("async-result", { jobs: [{ jobId: "Reader", type: "task" }] }), answered("wait", { op: "wait", jobs: [{ id: "bg_1", status: "failed" }] }))).toEqual(["Building failed", "Read the shop done"]);
-  // what the chat shows of it has no tags for the model
-  const file = join(folder, crypto.randomUUID());
-  writeFileSync(file, `${JSON.stringify({ ...said("async-result", { jobs: [{ jobId: "Reader" }] }), content: "<system-notice>\nReader is done\n</system-notice>" })}\n`);
-  expect((await (agentOf("omp") as Agent).records!.read(file))!.entries).toMatchObject([{ type: "note", text: "Reader is done" }]);
+  // what the chat shows of it is nothing that is written for the model
+  const file = join(folder, crypto.randomUUID()), wakes = (jobs: Json[], content: string): Json => ({ ...said("async-result", { jobs }), content: `<system-notice>\n${content}\n</system-notice>` });
+  const one = (id: string, inside: string): string => `Background job ${id} has completed.\nResume your work using the result below.\n<task-result id="${id}" agent="task" status="completed" duration="26m57s">\n${inside}\n</task-result>\n\n${id} is now idle — message it via \`write agent://${id}\` to follow up`;
+  writeFileSync(file, [
+    wakes([{ jobId: "Reader" }], "Reader is done"),
+    wakes([{ jobId: "Scout", label: "Scout", status: "completed" }], one("Scout", '<meta lines="104" size="11.6KB" />\n<preview full-output="agent://Scout">\n### Map\nHas &lt;system-reminder> in a <b>\n</preview>')),
+    wakes([{ jobId: "Late", status: "failed" }], one("Late", "<abort-reason>timeout — the agent is still live with its full context; message it via `write agent://Late`</abort-reason>\n<output>\n(no output)\n</output>")),
+    wakes([{ jobId: "bg_1", label: "make", intent: "Building", status: "completed" }, { jobId: "bg_2", label: "gh run watch", status: "cancelled" }], "2 background jobs have completed. Resume your work using the results below.\n\n── Job bg_1 (make) ──\nbuilt\n\n── Job bg_2 (gh run watch) ──\ncancelled"),
+    { ...said("irc:incoming", { from: "35418", fromLabel: "Sponsors", message: "A wish from Discord." }), content: "<irc>\nIncoming IRC message from agent `35418`:\n\nA wish from Discord.\n\nSent while waiting/working.\n</irc>" },
+  ].map((line) => `${JSON.stringify(line)}\n`).join(""));
+  expect((await (agentOf("omp") as Agent).records!.read(file))!.entries.map((entry) => entry.type === "note" && [entry.of, entry.title, entry.text, entry.ended])).toEqual([
+    ["task", "Reader", "Reader is done", undefined], ["task", "Scout", "### Map\nHas <system-reminder> in a <b>", undefined], ["task", "Late", "timeout\n\n(no output)", "failed"], ["task", "Building", "built", undefined], ["task", "gh run watch", "cancelled", "cancelled"], ["session", "Sponsors", "A wish from Discord.", undefined],
+  ]);
 });
 
 it("tells the plan as it was written last, without what was dropped", async () => {

@@ -5,7 +5,7 @@ import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
-import { go, onNavigate, led } from "./go.ts";
+import { cameAlone, go, onNavigate, led } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
@@ -14,7 +14,7 @@ import { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { besideOf, inNeed, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
+import { besideOf, canBegin, inNeed, isAway, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
@@ -35,7 +35,7 @@ export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string
 
 /** Every screen beside the list and the path it stands at, after the address of its PC. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
-  ["/pane/:pane/file/:path", BoxScreen], ["/pane/:pane/web/:page", BoxScreen], ["/pane/:pane/changes", BoxScreen], ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen],
+  ["/pane/:pane/file/:path", BoxScreen], ["/pane/:pane/web/:page", BoxScreen], ["/pane/:pane/helper/:task", BoxScreen], ["/pane/:pane/changes", BoxScreen], ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen],
   ["/new", NewScreen], ["/new/:workspace", NewScreen], ["/new/:workspace/:for", NewScreen],
 ];
 
@@ -49,6 +49,7 @@ function match(pattern: string, path: string): Record<string, string> | null {
 const useSheet = later(() => import("./sheet.tsx"));
 /** Comes after the first picture, or with the first thing it has to tell. */
 const useNote = later(() => import("./note.tsx"));
+const useSpoken = later(() => import("./spoken.tsx"));
 
 /**
  * The Enter or Ctrl+D somebody pressed last in a terminal or the line for messages: whoever ends a pane by their own hand
@@ -77,6 +78,16 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const stood = useRef<{ key: string; views: readonly PcView[]; pc: PcView; pane: string }>(undefined), [, again] = useState(0);
   const pane = shown?.Screen === PaneScreen ? shown.at["pane"]! : undefined, key = pane === undefined ? "" : `${shown!.at["pc"]}|${pane}`, pc = views.find(({ address }) => address === shown?.at["pc"]);
   const gone = stood.current?.key === key && pc?.connection === "live" && !paneOf(pc, pane!) ? stood.current : undefined, pcs = gone && here ? gone.views : views;
+  // where nothing stands beside the list of a wide window, what was looked at last does; and what was before that, where its PC now says that it has ended, or does not answer while others do
+  const opened = useRef<string>(undefined), came = opened.current === HOME + path, missing = pane !== undefined && (!pc || (pc.connection === "live" && !paneOf(pc, pane)));
+  const last = !narrow && (!shown || (came && (missing || isAway(views, pc!)))) ? lastLooked(views) : undefined;
+  useLayoutEffect(() => {
+    // its keyboard is for who types nowhere else, nor had begun to in the one before it
+    if (last !== undefined) return go(opened.current = last, true, came || cameAlone() || document.activeElement !== document.body);
+    if (came && missing) go(`${HOME}/`, true);
+    // from here on it stands there as one that somebody chose
+    if (!came || missing || pc?.connection === "live") opened.current = undefined;
+  });
   useLayoutEffect(() => {
     if (!gone) {
       // one that is not there when somebody comes to it, as from an old alert, is not answered with another
@@ -86,8 +97,8 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     const beside = besideOf(gone.pc, pc!, gone.pane), next = beside === undefined ? "/" : linkTo(pc!, beside).slice(HOME.length);
     // under the list of a phone it is only another one that waits there
     if (!here || beside === undefined) remember(LAST, beside === undefined ? null : next);
-    stood.current = undefined;
-    if (!here) return again((n) => n + 1);
+    if (!here) { stood.current = undefined; return again((n) => n + 1); }
+    // it is drawn as it was until the address is another: a phone takes a moment to go back, and more may come in meanwhile
     const mine = ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS;
     if (mine) led.at = performance.now();
     go(HOME + next, true, !mine);
@@ -114,15 +125,25 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   // before the list is drawn, whose link to this pane leads to the face one sees
   if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
   const list = (hide?: () => void) => <Held as="list"><List {...given} chosen={chosen} hide={hide} /></Held>;
-  const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><shown.Screen {...given} /></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
+  const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><shown.Screen {...given} /></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
   const top = useNote(useSyncExternalStore(news.subscribe, () => news.items().length > 0)), note = top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
+  const spoken = useSpoken();
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
-  return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
+  return <>{spoken && <spoken.Spoken />}<Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} alone={!shown} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list()}</Over>}{note}
-  </div></Beside>;
+  </div></Beside></>;
+}
+
+/** What a wide window says beside its list while there is nothing to show there. */
+function Nothing({ pcs }: { pcs: readonly PcView[] }) {
+  const own = ownOf(pcs), silent = pcOf(own);
+  if (shownOf(pcs).some((pc) => !isAway(pcs, pc) && workspacesOf(pc).length > 0)) return t.pick;
+  if (own.connection !== "live") return t.connection[own.connection];
+  if (silent?.problem) return t.runtimeSilent(silent.runtime);
+  return canBegin(pcs, own) ? <a className="text-accent" href={`${HOME}${own.address}/new`}>{t.newWork}</a> : t.noneOpen;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();
@@ -221,7 +242,7 @@ async function start(): Promise<void> {
 
   const named = new URLSearchParams(location.search).get("ws");
   if (named !== null) void withOld().then(({ follow }) => { follow(all, begun, named); }).catch((error: unknown) => { console.warn(error); });
-  const news = new News(all, outbox);
+  const news = new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); });
   root.render(<StrictMode><Held as="page"><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other

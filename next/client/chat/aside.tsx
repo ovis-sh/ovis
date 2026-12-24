@@ -113,7 +113,7 @@ function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts
     void go(chat, "failed" in now.said ? { ...side, exchanges: exchanges.slice(0, -1) } : side, next.trim());
   };
   return (
-    <section ref={card} aria-label={more.side} className="flex max-h-[50dvh] flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-raised px-3 py-2 text-sm text-text shadow-card">
+    <section ref={card} aria-label={more.side} className="side flex max-h-[50dvh] flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-raised px-3 py-2 text-sm text-text shadow-card">
       <div className="flex min-h-8.5 items-center gap-2 text-xs text-dim">
         <span className="flex flex-none items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-accent"><CornerDownRight size={12} />{more.side}</span>
         {answers.at(-1)?.said.retold && <span className="truncate" title={more.retoldWhy}>· {more.retold}</span>}

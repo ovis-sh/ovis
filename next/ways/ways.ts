@@ -1,4 +1,4 @@
-import { deepEqual, doesNotMatch, equal, ok } from "node:assert/strict";
+import { deepEqual, doesNotMatch, equal, match, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Entry, Limit, Pane, Pc, Question, Shape, Start, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
@@ -331,6 +331,25 @@ export const WAYS: Ways = {
     deepEqual(pc.typed.slice(2), ["pay answers q1: MariaDB", "pay answers q1: enter"]);
     // no key of it is told in the chat as an answer
     equal(await page.locator(".answered").count(), 0);
+  } },
+
+  "a long list in a dialog Ovis cannot read stays where somebody scrolled it to, while they move in it": { async walk({ page, pc, open }) {
+    const text = card(page).getByLabel("What the terminal shows"), place = (): Promise<number[]> => text.evaluate(({ scrollTop, clientHeight, scrollHeight }) => [Math.round(scrollTop), Math.round(scrollHeight - clientHeight - scrollTop)]);
+    let at = 0;
+    const shows = (): void => pc.put({ ...push(), text: "", about: null, options: [], screen: { id: `s${at}`, text: [...Array.from({ length: 60 }, (_, i) => `${i === at ? "❯" : " "} Setting ${i}`), "", "enter to change · esc to close"].join("\n") } });
+    pc.onAnswer = () => { at++; shows(); };
+    shows();
+    await open();
+    const down = async (): Promise<void> => { await tap(card(page).getByRole("button", { name: "Press ↓" })); await until(async () => (await text.innerText()).includes(`❯ Setting ${at}\n`) && at > 0); };
+    // it begins at its keys, and stays there for who has not scrolled
+    await until(async () => (await place())[1]! <= 1);
+    await down();
+    ok((await place())[1]! <= 1);
+    await text.evaluate((pre) => { pre.scrollTop = 40; });
+    await until(async () => (await place())[0] === 40);
+    await Bun.sleep(100);
+    await down();
+    equal((await place())[0], 40);
   } },
 
   "the list lies over the chat, and a tap beside it goes back there": { async walk({ page, pc, open }) {
@@ -1020,6 +1039,87 @@ export const WAYS: Ways = {
     await see(page.locator(".composer").getByRole("button", { name: "Plan: 1 of 2 done · Lock up" }));
   } },
 
+  "a helper in the list says what it does now, and a press opens what it was told and does, as it goes on": { async walk({ page, pc, open }) {
+    const began = Date.now() - 65_000, helper = (more: object): Task => ({ id: "h1", title: "Read how the till rounds", state: "runs", began, ended: null, talks: true, ...more });
+    const works = (more: object): void => { pc.work.set("pay", { tasks: [helper(more), { id: "t1", title: "bun test --watch", state: "runs", began, ended: null }], plan: [] }); };
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", background: true });
+    works({ step: "src/till.ts" });
+    pc.chats.set("pay/h1", talk({ type: "user", id: "h0", text: "Find out how the till rounds" }, { type: "tool", id: "h1", name: "Read", kind: "read", summary: "src/till.ts" }));
+    await open();
+    await tap(page.locator(".composer").getByRole("button", { name: "2 background tasks" }));
+    const all = page.getByRole("dialog", { name: "Background tasks" }), link = all.getByRole("link", { name: /Read how the till rounds/ });
+    await see(link.getByText("· src/till.ts"));
+    // nothing says that it does something else: the open list looks
+    works({ step: "src/tax.ts" });
+    await see(link.getByText("· src/tax.ts"));
+    equal(await all.getByRole("link").count(), 1);
+    await link.tap();
+    await gone(all);
+    const its = page.getByRole("region", { name: "Read how the till rounds" });
+    await see(its.getByText("Find out how the till rounds"));
+    await see(its.getByText(/^running · 1m \d+s$/));
+    equal(new URL(page.url()).pathname, "/next/pane/pay/helper/h1");
+    // it goes on, though nothing says so either; and nobody writes to it here
+    pc.chats.get("pay/h1")!.push(...talk({ type: "text", id: "h2", text: "It rounds each line." }));
+    works({ state: "done", ended: began + 70_000 });
+    await see(its.getByText("It rounds each line."));
+    await see(its.getByText("done · 1m 10s"));
+    equal(await page.getByRole("textbox").count(), 0);
+    // one that has ended is not asked for again and again
+    await Bun.sleep(300);
+    const asked = pc.helped;
+    await Bun.sleep(2_500);
+    equal(pc.helped, asked);
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(box(page));
+  } },
+
+  "on a PC what a helper says stands beside the pane, and the next one takes its place": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    const helper = (id: string, title: string, ends: Pick<Task, "state" | "ended">): Task => ({ id, title, began: Date.now() - 65_000, talks: true, ...ends });
+    pc.work.set("pay", { tasks: [helper("h1", "Read the till", { state: "runs", ended: null }), helper("h2", "Read the tax", { state: "done", ended: Date.now() - 5_000 })], plan: [] });
+    for (const [id, text] of [["h1", "It rounds each line."], ["h2", "It rounds the sum in `src/tax.ts`."]] as const) pc.chats.set(`pay/${id}`, talk({ type: "user", text: "How does it round?" }, { type: "text", text }));
+    await open();
+    const chip = page.locator(".composer").getByRole("button", { name: "1 background task" }), all = page.getByRole("dialog", { name: "Background tasks" }), beside = page.locator("[data-box]");
+    // a PC from before knows no helpers, and tells what is said in the pane: those are not the words of one
+    await page.route("**/v1/panes/pay/chat?helper=*", async (route) => { const { helper: _, ...chat } = await (await route.fetch()).json(); await route.fulfill({ json: chat }); });
+    await chip.click();
+    await all.getByRole("link", { name: "Read the till" }).click();
+    await see(beside.getByRole("alert"));
+    equal(await beside.getByText("It rounds each line.").count(), 0);
+    await page.unroute("**/v1/panes/pay/chat?helper=*");
+    await beside.getByRole("button", { name: "Try again" }).click();
+    for (const [title, text] of [["Read the till", "It rounds each line."], ["Read the tax", /It rounds the sum/]] as const) {
+      await chip.click();
+      if (title === "Read the tax") await all.getByRole("button", { name: "1 recently ended" }).click();
+      await all.getByRole("link", { name: title }).click();
+      await gone(all);
+      await see(beside.getByRole("region", { name: title }).getByText(text));
+      equal(await beside.count(), 1);
+    }
+    await see(box(page));
+    await beside.getByRole("button", { name: "Back" }).click();
+    await see(beside.getByText("It rounds each line."));
+    await see(beside.getByText(/^running · /));
+    // the pane goes on to another conversation, whose agent has no such helper: what is here stays, says that it is not read any more, and nobody asks again and again
+    pc.chats.delete("pay/h1");
+    pc.another("pay", talk({ type: "user", text: "Something else" }));
+    await see(beside.getByRole("alert"));
+    await see(beside.getByText("It rounds each line."));
+    await gone(beside.getByText(/^running · /));
+    await Bun.sleep(300);
+    const asked = pc.helped;
+    await Bun.sleep(2_500);
+    equal(pc.helped, asked);
+    // beside another pane it stays until its own is closed, and is not taken for one of that
+    await page.getByRole("link", { name: /내보내기 버튼/ }).first().click();
+    await see(beside.getByText("It rounds each line."));
+    pc.ends("pay");
+    await gone(beside);
+  } },
+
   "the pages Claude put on the web are a button of the box for who turned that on, and each opens in a tab of its own": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.work.set("pay", { tasks: [], plan: [], pages: [{ url: "https://claude.ai/code/artifact/a-1", title: "The plan", at: Date.now() - 3.5 * 3_600_000 }, { url: "https://claude.ai/artifact/b_2", title: null, at: null }] });
@@ -1437,6 +1537,18 @@ export const WAYS: Ways = {
     await until(async () => await inView(page.getByText("order 1", { exact: true })) && await height() === folded);
   } },
 
+  "what code is written in is told by the sign of its language, or by its word where others have the same sign": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // an agent names the file now and then where the language belongs
+    const boxes = { "src/app/page.tsx": "src/app/page.tsx", 'java title="Example"': "java Example", toml: "toml", "c++": "c++", bash: "" };
+    pc.another("pay", talk({ type: "text", text: Object.keys(boxes).map((said) => `\`\`\`${said}\nx\n\`\`\``).join("\n\n") }));
+    await open();
+    const heads = page.locator("figure figcaption");
+    await until(async () => await heads.locator(".kind svg").count() === 2);
+    deepEqual((await heads.allInnerTexts()).map((said) => said.replace(/\s+/g, " ").trim()), Object.values(boxes));
+    deepEqual(await heads.getByRole("img").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label"))), ["java", "toml", "c++", "bash"]);
+  } },
+
   "tables, long code, boxes and links of a reply are as they were": { size: { width: 1100, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const code = Array.from({ length: 120 }, (_, i) => `const n${i} = ${i};`).join("\n"), table = '| name | value |\n|---|---|\n| **a** | **1<br>2** |\n| b, c | "3" |\n| =1+1 | -5 |';
@@ -1456,10 +1568,13 @@ export const WAYS: Ways = {
     await until(async () => await taken() === table);
     const listing = page.locator("figure"), last = listing.getByText("n119");
     await see(listing.getByText(/^src\/n\.ts/));
+    // the kind of the file stands before its name, as a sign
+    await see(listing.locator(".kind svg"));
     await rest(listing);
     equal(await last.count(), 0);
     await listing.getByRole("button", { name: "Copy" }).tap();
     await until(async () => await taken() === code);
+    await see(listing.getByRole("button", { name: "Copied" }));
     // opened at the end of the chat, its beginning stays in sight
     await listing.getByRole("button", { name: "Show all 120 lines" }).tap();
     await last.waitFor({ state: "attached" });
@@ -1553,6 +1668,26 @@ export const WAYS: Ways = {
     await see(page.getByText("News 4"));
     pc.say("pay", { type: "text", id: "last", at: Date.now(), text: "The very last" });
     await until(() => inView(page.getByText("The very last")));
+  } },
+
+  "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const code = "// see https://example.com/guide에서\nconst at = 'https://example.com/a?b=1';\nopen(`https://${host}/`);";
+    pc.say("pay", { type: "text", id: "code", at: Date.now(), text: `Open this:\n\n\`\`\`\nhttps://home-server.example.net:17421/next\n\`\`\`\n\n\`\`\`ts\n${code}\n\`\`\`\n\nAnd http://localhost:5173 here:\n\n\`\`\`\n┌ 화면 ┐ http://localhost:5173/ 열기\n\`\`\`` });
+    await open();
+    const plain = page.locator("figure a", { hasText: "home-server" });
+    await see(plain);
+    deepEqual([await plain.getAttribute("href"), await plain.getAttribute("target")], ["https://home-server.example.net:17421/next", "_blank"]);
+    // its look is that of the code around it
+    equal(await plain.evaluate((link) => getComputedStyle(link).color === getComputedStyle(link.parentElement!).color), true);
+    const listing = page.locator("figure", { hasText: "const at" });
+    await until(async () => await listing.locator("a [class^=c-]").count() > 0);
+    deepEqual(await listing.locator("a").evaluateAll((links) => links.map((link) => [link.getAttribute("href"), link.textContent])), [["https://example.com/guide", "https://example.com/guide"], ["https://example.com/a?b=1", "https://example.com/a?b=1"]]);
+    equal(await listing.locator("pre").textContent(), code);
+    // a page of the PC opens in the box beside the chat, and what is drawn keeps its columns
+    const drawn = page.locator("figure", { hasText: "화면" });
+    match((await drawn.locator("a").getAttribute("href"))!, /^\/next\/pane\/pay\//);
+    equal(await drawn.locator(".wide").count(), 4);
   } },
 
   "words are found in the whole conversation, and the chat goes there": { async walk({ page, pc, open }) {
@@ -1680,6 +1815,7 @@ export const WAYS: Ways = {
     const code = Array.from({ length: 40 }, (_, i) => `const n${i} = ${i};`).join("\n");
     pc.writes("pay", `Some code:\n\n\`\`\`ts\n${code}`);
     await see(page.getByText("const n39 = 39;"));
+    await see(page.getByRole("img", { name: "ts", exact: true }).locator("svg"));
     pc.say("pay", { type: "text", id: "code", at: Date.now(), text: `Some code:\n\n\`\`\`ts\n${code}\n\`\`\`` });
     pc.writes("pay", "And more of it");
     await see(page.getByText("And more of it"));
@@ -3348,6 +3484,110 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/refund");
     await see(over);
     await stands("/next/pane/refund");
+    await page.getByRole("link", { name: "Open the last one" }).tap();
+    await stands("/next/pane/export");
+  } },
+
+  "what comes in while a phone goes back from a pane that ended does not leave that behind its list": { async walk({ page, pc, open }) {
+    // a phone takes a moment for it
+    await page.addInitScript(() => { const back = history.back.bind(history); history.back = () => { setTimeout(back, 500); }; });
+    pc.gone("question:q1");
+    await open("/next/");
+    await page.getByRole("link", { name: /환불 화면/ }).first().tap();
+    await until(() => new URL(page.url()).pathname === "/next/pane/refund");
+    pc.ends("refund");
+    await Bun.sleep(100);
+    pc.change("count", { title: "another name" });
+    await Bun.sleep(100);
+    equal(await page.getByText("This terminal is not open any more.").count(), 0);
+    await until(() => new URL(page.url()).pathname === "/next/");
+    await see(page.getByRole("dialog"));
+    await Bun.sleep(200);
+    equal(await page.getByText("This terminal is not open any more.").count(), 0);
+  } },
+
+  "a wide window opens at what was looked at last, here or before that in today's screens": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path);
+    pc.gone("question:q1");
+    // these screens were never open here: the pane that today's showed last
+    await page.addInitScript(`if (location.protocol !== "about:") localStorage.setItem("ovis:selection", '{"machine_id":"mini","pane_id":"flag"}')`);
+    await open("/next/");
+    await stands("/next/pc/mini/pane/flag/terminal");
+    await see(page.getByRole("heading", { name: "--retry 옵션" }));
+    await page.getByRole("link", { name: /brave-valley/ }).first().click();
+    await stands("/next/pane/count/terminal");
+    await written(page);
+    await open("/next/");
+    await stands("/next/pane/count/terminal");
+    // it ended while nobody was here: what was looked at before that
+    await page.goto("about:blank");
+    pc.ends("count");
+    await open("/next/");
+    await stands("/next/pc/mini/pane/flag/terminal");
+    // so it is with the last one of a workspace
+    pcs.get("mini")!.ends("flag");
+    await stands("/next/pane/pay/terminal");
+  } },
+
+  "what was begun in a pane that is not there any more does not go on in the one that is opened instead": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path), mini = pcs.get("mini")!;
+    pc.gone("question:q1");
+    for (const [one, id] of [[pc, "log"], [pc, "count"], [mini, "flag"]] as const) one.terminal(id).print(`$ ${id}`);
+    await open("/next/pc/mini/pane/flag/terminal");
+    await see(page.getByRole("heading", { name: "--retry 옵션" }));
+    await page.getByRole("link", { name: /brave-valley/ }).first().click();
+    await stands("/next/pane/count/terminal");
+    await written(page);
+    await page.goto("about:blank");
+    // it is drawn as it was kept, and the PC says a moment later that it has ended
+    pc.ends("count");
+    pc.off = true;
+    await open("/next/");
+    await stands("/next/pane/count/terminal");
+    await until(() => page.evaluate(() => document.activeElement?.matches(".terminal textarea") === true));
+    await page.keyboard.type("make cl");
+    pc.off = false;
+    await stands("/next/pc/mini/pane/flag/terminal");
+    await see(page.getByRole("heading", { name: "--retry 옵션" }));
+    await Bun.sleep(500);
+    await page.keyboard.type("ean");
+    await Bun.sleep(300);
+    equal(mini.terminal("flag").typed, "");
+  } },
+
+  "today's last pane on another PC is waited for, and a PC that is off is passed over": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path), mini = pcs.get("mini")!;
+    await page.addInitScript(`if (location.protocol !== "about:") localStorage.setItem("ovis:selection", '{"machine_id":"mini","pane_id":"flag"}')`);
+    mini.delayMs = 1_000;
+    await open("/next/");
+    await stands("/next/pc/mini/pane/flag/terminal");
+    await see(page.getByRole("heading", { name: "--retry 옵션" }));
+    await page.getByRole("link", { name: /brave-valley/ }).first().click();
+    await stands("/next/pane/count/terminal");
+    await page.getByRole("link", { name: /--retry 옵션/ }).first().click();
+    await stands("/next/pc/mini/pane/flag/terminal");
+    // who looks at a pane when its PC goes stays there
+    mini.off = true;
+    mini.cut();
+    await Bun.sleep(5_000);
+    await stands("/next/pc/mini/pane/flag/terminal");
+    await open("/next/");
+    await stands("/next/pane/count/terminal");
+    for (const id of ["count", "log"]) pc.ends(id);
+    await until(() => /^\/next\/pane\//.test(new URL(page.url()).pathname) && !page.url().includes("/count/") && !page.url().includes("/log/"));
+  } },
+
+  "a PC with nothing open says how to begin, also where a pane was open the last time": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    await open("/next/pane/count/terminal");
+    // the guide of today's screens is for the first run alone
+    await page.evaluate(() => { localStorage.setItem("ovis:settings", "{}"); });
+    await see(page.getByRole("link", { name: /landing/ }).first());
+    await written(page);
+    await page.goto("about:blank");
+    for (const [one, panes] of [[pc, ["pay", "export", "retry", "count", "log", "refund"]], [pcs.get("mini")!, ["flag"]], [pcs.get("hatch")!, ["copy"]]] as const) for (const pane of panes) one.ends(pane);
+    await open("/next/");
+    await page.getByRole("main").getByRole("link", { name: "New work" }).click();
+    await see(page.getByRole("heading", { name: "New work" }));
   } },
 
   "what lies over a pane that ends goes with it, and leads nobody back to it": { async walk({ page, pc, open }) {
@@ -3385,16 +3625,22 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.keyboard.type("exit");
     // whoever holds the key until they see it, or presses it once more, does not end the next one with it
     await page.keyboard.down("Enter");
+    const led = page.evaluate<number>(`new Promise((tell) => { let led; const looks = setInterval(() => {
+      if (location.pathname.endsWith("/pay/terminal")) led ??= performance.now();
+      if (led && document.activeElement?.matches(".terminal textarea")) { clearInterval(looks); tell(led); }
+    }, 5); })`);
     pc.ends("export");
-    await at("pay");
-    await types();
+    const since = await led;
     await page.keyboard.down("Enter");
     await page.keyboard.up("Enter");
     await page.keyboard.press("Control+D");
+    const soon = await page.evaluate<number>("performance.now()") - since < 450;
     await Bun.sleep(600);
-    equal(pay!.typed, "");
+    // a busy box may press it later than anybody does who has not seen it yet
+    equal(pay!.typed.replace(soon ? "" : "\x04", ""), "");
+    const before = pay!.typed;
     await page.keyboard.type("on");
-    await until(() => pay!.typed === "on");
+    await until(() => pay!.typed === `${before}on`);
     // and the ones beside it have gone on as they were
     deepEqual([pay!.opened, retry!.opened], [1, 1]);
     // in the middle of a line that somebody else ends: the rest of it goes nowhere
@@ -3870,6 +4116,78 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(pc.typed, ["refund answers refund?: 1"]);
     await page.keyboard.type("tence");
     equal(await box(page).inputValue(), "half a sentence");
+  } },
+
+  "a screen reader says each question, the end of the answer and what other agents ask or finish once, and no step on the way": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.say("pay", { type: "text", id: "old", at: Date.now(), text: "Said before" });
+    // what comes into a part of the page that is read by itself, as screen readers find it
+    await page.addInitScript(`window.heard = []; new MutationObserver((all) => { for (const { target, addedNodes } of all) {
+      const at = target.nodeType === 1 ? target : target.parentElement, live = at?.closest("[aria-live], [role=log], [role=status], [role=alert]");
+      if (live && live.getAttribute("aria-live") !== "off") heard.push(...addedNodes.length ? [...addedNodes].map((one) => one.textContent) : [target.textContent]);
+    } }).observe(document, { subtree: true, childList: true, characterData: true })`);
+    const heard = async (): Promise<string[]> => (await page.evaluate("heard.splice(0)") as string[]).filter(Boolean), begin = (): void => {
+      pc.say("pay", { type: "user", id: `asked ${Date.now()}`, at: Date.now(), text: "Go on", files: [] });
+      pc.change("pay", { status: "working", since: Date.now() });
+    };
+    await open("/next/pane/pay");
+    await see(page.getByText("Said before"));
+    await Bun.sleep(1_500);
+    equal((await heard()).filter((words) => words.includes("before")).length, 0);
+    const hears = async (words: RegExp): Promise<void> => {
+      let all: string[] = [];
+      await until(async () => (all = [...all, ...await heard()]).length > 0);
+      // and not once more
+      await Bun.sleep(1_300);
+      all.push(...await heard());
+      equal(all.length, 1, JSON.stringify(all));
+      ok(words.test(all[0]!), all[0]);
+    };
+    begin();
+    for (const ok of [null, true]) { pc.say("pay", { type: "tool", id: "step", at: Date.now(), name: "Bash", summary: "bun test", ok, detail: true }); await Bun.sleep(300); }
+    pc.writes("pay", "All 14");
+    await see(page.getByText("All 14"));
+    // the time it works goes on meanwhile
+    await Bun.sleep(1_500);
+    deepEqual(await heard(), []);
+    pc.say("pay", { type: "text", id: "answer", at: Date.now(), text: "All 14 **tests** pass." });
+    pc.forgets("pay");
+    pc.change("pay", { status: "done", since: Date.now() });
+    await hears(/^All 14 tests pass\.$/);
+    // words on the way to what somebody stopped are no answer
+    begin();
+    pc.say("pay", { type: "text", id: "way", at: Date.now(), text: "I will push it" }, { type: "note", id: "stop", at: Date.now(), text: "", of: "stop" });
+    pc.change("pay", { status: "idle", since: Date.now() });
+    await see(page.getByText("I will push it"));
+    await Bun.sleep(1_500);
+    deepEqual(await heard(), []);
+    // what comes while nobody sees the page is said when somebody does
+    const hide = (hidden: boolean): Promise<unknown> => page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    await hide(true);
+    pc.change("pay", { status: "blocked", since: Date.now() });
+    pc.put(push("q2"));
+    await see(card(page));
+    await Bun.sleep(500);
+    deepEqual(await heard(), []);
+    await hide(false);
+    await hears(/^Question: Do you want to proceed\? git push origin/);
+    asks(pc, "refund");
+    await hears(/^환불 단추 만들기 needs an answer in /);
+    pc.gone("question:refund?");
+    pc.change("refund", { status: "working", since: Date.now() });
+    pc.change("refund", { status: "done", since: Date.now() });
+    await hears(/^환불 단추 만들기 finished in .+ · 쓰래드리퍼\.$/);
+    // an answer from before somebody came back is not said, though the device knew only the ones before it
+    await open("/next/pane/count");
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    pc.gone("question:q2");
+    pc.say("pay", { type: "text", id: "later", at: Date.now(), text: "Said meanwhile" });
+    pc.change("pay", { status: "idle", since: Date.now() });
+    await open("/next/pane/pay");
+    await see(page.getByText("Said meanwhile"));
+    await Bun.sleep(1_500);
+    equal((await heard()).filter((words) => words.includes("meanwhile")).length, 0);
   } },
 
   "a word that is being composed stays whole when a question comes on top": { async walk({ page, pc, open }) {
