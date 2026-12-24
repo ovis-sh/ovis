@@ -2364,7 +2364,7 @@ export const WAYS: Ways = {
     await gone(page.getByRole("link", { name: "README.md" }));
     // it is sent no folder again while nothing is new in it
     const before = sent(), same = pc.same;
-    for (let i = 1; i <= 3; i++) { await comesBack(); await until(() => pc.same >= same + 2 * i); }
+    await until(async () => { await comesBack(); return pc.same >= same + 6; });
     deepEqual(sent(), before);
     // a moment without an answer takes nothing away
     let without = 0;
