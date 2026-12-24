@@ -118,7 +118,7 @@ there("where nobody turned it on or off for all devices, tells a device that sho
   let on: boolean | null = null;
   const said: string[] = [], log = spyOn(console, "warn").mockImplementation((text: string) => { said.push(text); });
   const none = (): never => { throw new Error("only the list is read"); };
-  const runtime: Runtime = { kind: "herdr", read: async () => ({ version: "1", workspaces: [], panes: [], marks: new Map() }), state: none, screen: none, history: none, type: none, running: none, open: none, watched: none, seen: none };
+  const runtime: Runtime = { kind: "herdr", read: async () => ({ version: "1", workspaces: [], tabs: [], panes: [], marks: new Map() }), state: none, screen: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none };
   const next = createNext(runtime, state, { usage: () => on, hidden: () => new Set(["claude:two", "claude:three", "codex:me__shop"]), kept: [], access: () => null, muted: () => false });
   /** The accounts that are told within `ms`. */
   const told = async (path: string, ms: number): Promise<string[]> => {
