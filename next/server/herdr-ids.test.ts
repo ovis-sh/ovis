@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PaneIds } from "./herdr-ids.ts";
@@ -28,10 +28,9 @@ it("tells a pane by the id it had before it went to another workspace, and asks 
 
 it("keeps the ids once it can write again", () => {
   const ids = new PaneIds(join(folder, "new", "moved.json"));
-  writeFileSync(join(folder, "new"), "in the way");
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   for (let i = 0; i < 2; i++) ids.of(herdr("w1:p1 a"));
-  rmSync(join(folder, "new"));
+  mkdirSync(join(folder, "new"));
   ids.of(herdr("w1:p1 a"));
   expect([warn.mock.calls.length, existsSync(join(folder, "new", "moved.json"))]).toEqual([1, true]);
   warn.mockRestore();
