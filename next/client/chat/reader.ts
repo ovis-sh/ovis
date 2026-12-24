@@ -1,6 +1,8 @@
 import { Chat, Detail, Entry, known, type Runs } from "../../protocol/v1.ts";
 import { fetch } from "../way.ts";
 import { keep, kept, keptUnder } from "../kept.ts";
+import { within } from "../outbox.ts";
+import { askedAhead, chatAt } from "./ahead.ts";
 
 /** What is known of a pane's conversation. */
 export interface ChatView {
@@ -21,6 +23,8 @@ export interface ChatView {
 const KEPT_ENTRIES = 50, KEPT_CHATS = 20;
 /** One question to the PC may hold up the next so long. */
 const PATIENCE_MS = 20_000;
+/** And so long what was asked for ahead of all of them (ahead.ts). */
+const AHEAD_MS = 2_000;
 
 /** The conversation in one pane, read from what the device kept and then from the PC. */
 export class ChatReader {
@@ -32,8 +36,15 @@ export class ChatReader {
   readonly #at: string;
 
   constructor(private readonly address: string, private readonly pane: string) {
-    this.#at = `${address}/v1/panes/${encodeURIComponent(pane)}/chat`;
-    void kept<{ view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, entries: known(Entry, before.view.entries) }); });
+    this.#at = chatAt(address, pane);
+    const before = kept<{ view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, entries: known(Entry, before.view.entries) }); }).catch(() => {});
+    const ahead = askedAhead(this.#at);
+    if (!ahead) return;
+    let over = false;
+    // what the device kept has more, and is only carried on
+    const early = Promise.all([ahead, before]).then(([said]) => { const chat = Chat.safeParse(said).data; if (chat && !over && !this.#view) this.#show(this.#anew({ ...chat, entries: known(Entry, chat.entries) })); });
+    // the first reading brings what was said since, and waits for this, but not on a line that was cut meanwhile
+    this.#last = Promise.race([early, new Promise((done) => { setTimeout(done, AHEAD_MS); })]).then(() => { over = true; });
   }
 
   /** The conversation; null until something of it is known. */
@@ -75,7 +86,7 @@ export class ChatReader {
 
   /** All of an entry that shows only its summary. */
   readonly detail = async (entry: string): Promise<Detail> => {
-    const answer = await fetch(`${this.#at}/${encodeURIComponent(entry)}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`, { signal: AbortSignal.timeout(PATIENCE_MS) });
+    const answer = await fetch(`${this.#at}/${encodeURIComponent(entry)}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`, { signal: within(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`${answer.status}`);
     return Detail.parse(await answer.json());
   };
@@ -98,7 +109,7 @@ export class ChatReader {
   }
 
   async #ask(from: Record<string, string>): Promise<Chat> {
-    const answer = await fetch(`${this.#at}?${new URLSearchParams(from)}`, { signal: AbortSignal.timeout(PATIENCE_MS) });
+    const answer = await fetch(`${this.#at}?${new URLSearchParams(from)}`, { signal: within(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`The chat answered ${answer.status}`);
     const chat = Chat.parse(await answer.json());
     this.#fail(false);

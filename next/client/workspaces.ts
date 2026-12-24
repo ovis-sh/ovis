@@ -34,3 +34,6 @@ export function branchNote(workspace: Workspace): string | null {
 const VIEWED = "ovis:next-viewed";
 export const viewed = (): string[] => { const kept = saved(VIEWED); return Array.isArray(kept) ? kept.filter((key) => typeof key === "string") : []; };
 export const view = (key: string): void => remember(VIEWED, JSON.stringify([key, ...viewed().filter((other) => other !== key)].slice(0, 200)));
+/** Which of these panes of a PC was open last; the first where none was. */
+export const lastOf = (address: string, panes: readonly string[], keys = viewed()): string | undefined =>
+  keys.find((key) => panes.some((pane) => key === `${address}|${pane}`))?.slice(address.length + 1) ?? panes[0];

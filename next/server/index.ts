@@ -1,6 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Message, ModelChange, type Models, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, Tapped, Told, type Uploaded } from "../protocol/v1.ts";
+import { type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, Tapped, Told, type Uploaded, type Writing as Written } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
@@ -24,6 +24,7 @@ import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 import { keep } from "./upload.ts";
 import { change as begin, conversations, installed } from "./work.ts";
+import { FarWriting, type Source as Writes, telling, Writing } from "./writing.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
 export type Until = (end: () => void) => () => void;
@@ -87,7 +88,7 @@ const isForeign = (request: Request): boolean => !["same-origin", "none", null].
 
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -95,6 +96,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  */
 export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane) }) : undefined, host ? () => ({ server: host.server(), others: host.others(), usage: host.usage() }) : undefined)): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
+  const writing = new Writing(runtime, chats, list);
   const asides = new Asides(chats), named = new Named();
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane));
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns, (pane) => host?.typed(pane));
@@ -219,6 +221,25 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return known;
   };
 
+  /** What the agents of the other PCs write. */
+  const farWriting = new Map<string, FarWriting>();
+  const writes = (pc?: string): Writes => {
+    if (pc === undefined) return writing;
+    const known = farWriting.get(pc) ?? new FarWriting((path, signal) => host!.ask(pc, path, signal, false));
+    farWriting.set(pc, known);
+    return known;
+  };
+  /** By who asked for a stream and its name, what tells it which chats its page shows. */
+  const readers = new Map<string, (panes: Look["panes"]) => void>();
+  async function look(request: Request, owner: string | null): Promise<Response> {
+    const given = Look.safeParse(await request.json().catch(() => null)), reader = given.success && readers.get(`${owner} ${given.data.reader}`);
+    if (!given.success) return failure(400, "invalid", "This is no look at chats");
+    if (!reader) return failure(404, "not_found", "There is no such stream any more");
+    const others = host?.others() ?? [];
+    reader(given.data.panes.filter(({ pc }) => pc === undefined || others.some(({ id }) => id === pc)));
+    return new Response(null, { status: 204 });
+  }
+
   let here = -Infinity;
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
   const calling = (): Source[] => [{ id: null, name: hostname(), server: host!.server(), listen: (listener) => list.listen(listener) },
@@ -269,8 +290,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/events") {
         const wanted = searchParams.has("usage");
         const others = (shown: boolean): Far[] => searchParams.has("others") ? host?.others().map(({ id }) => far(id, shown ? "?usage" : "")) ?? [] : [];
-        return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted }, others);
+        return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted }, others, writes, (look) => {
+          const reader = searchParams.has("reader") && `${owner} ${searchParams.get("reader")}`;
+          // a page that lost its stream begins another one, and the old one may not know yet
+          if (reader) { readers.get(reader)?.([]); readers.set(reader, look); }
+          return () => { if (reader && readers.get(reader) === look) readers.delete(reader); };
+        });
       }
+      if (pathname === "/v1/look") return use("POST") ?? look(request, owner);
       if (runtime.elsewhere && DISK.test(pathname)) return failure(404, "elsewhere", "The files of that machine are not on this PC");
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
@@ -301,6 +328,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (n !== undefined) return use("GET") ?? picture(request, pane, entry!, Number(n), searchParams.get("conversation") ?? "");
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
+      if (what === "writing") return use("GET") ?? streamed(until, ({ tell, atEnd }) => atEnd(follow(writing, pane, undefined, tell)));
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
       if (what === "files" && request.method === "GET") {
         const files = await runtime.running(pane).then(({ folder }) => isAbsolute(folder) ? named.find(folder, searchParams.get("named") ?? "") : []).catch(() => null);
@@ -331,6 +359,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request);
         if (!receipt) return failure(400, "invalid", `This is no ${what}`);
         if (what === "message" && receipt.result !== "refused") list.expect(pane);
+        writing.expect(pane);
         void list.refresh();
         return Response.json(receipt);
       } finally { done?.(); }
@@ -341,16 +370,24 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 /** A line that says nothing: no proxy takes a quiet stream for a dead one, and a phone soon knows that a PC fell silent. */
 const PULSE_MS = 3_000;
 
+interface Reader {
+  /** Has `text` written next, in place of what waits to be told `about` the same. */
+  tell: (about: string, text: () => string) => void;
+  /** Whether something does. */
+  waits: (about: string) => boolean;
+  forget: (about: string) => void;
+  /** Undone at the end, or at once where the end came first. */
+  atEnd: (stop: () => void) => void;
+}
+
 /**
- * The list, as it changes, and those of the `others`. Nothing is kept for a reader: what is told is written when it reads,
- * and who was slower than the changes of a PC is told everything of it afresh. So a reader that stops reading costs nothing,
- * however long the lists are, and no PC waits for another one. One that is off is tried again soon only for a reader who `types`.
+ * A stream of events. Nothing is kept for a reader: what is told is written when it reads. So a reader that stops reading
+ * costs nothing, however much there is, and one that reads slowly hears of the last of what it missed.
  */
-function events(list: List, until: Until | undefined, types: boolean, limits: { wanted: boolean; shown: () => boolean }, others: (limits: boolean) => readonly Far[]): Response {
-  const encoder = new TextEncoder();
-  const ends: (() => void)[] = [];
+function streamed(until: Until | undefined, begin: (reader: Reader) => void): Response {
+  const encoder = new TextEncoder(), ends: (() => void)[] = [];
   let open = true;
-  /** By PC, what is told of it next, the one that has waited longest first. */
+  /** What is told next, the one that has waited longest first. */
   const due = new Map<string, () => string>();
   let wake = (): void => {};
   const end = (): void => {
@@ -359,45 +396,27 @@ function events(list: List, until: Until | undefined, types: boolean, limits: { 
     wake();
     for (const stop of ends.splice(0)) stop();
   };
-  let shown = limits.shown(), began = false;
-  // asked again for each: who reads slowly is not told of accounts that were turned off meanwhile
-  const say = (event: Event): string => {
-    const told = limits.shown() ? event : without(event);
-    return line(told.type === "all" && !types ? { ...told, watch: true } : told);
-  };
-  /** Undone at the end, or at once where the end came first. */
-  const atEnd = (stop: () => void): void => { if (open) ends.push(stop); else stop(); };
-  const tell = (pc: string, text: () => string): void => {
-    if (!open) return;
-    due.set(pc, text);
-    wake();
-  };
-  const far = new Map<Far, () => void>();
-  const follow = (): void => {
-    const now = others(shown);
-    for (const [pc, leave] of far) if (!now.includes(pc)) { leave(); far.delete(pc); due.delete(pc.id); }
-    for (const pc of now) if (!far.has(pc)) far.set(pc, pc.listen((event) => tell(pc.id, due.has(pc.id) ? () => say(pc.all()!) : () => say(event)), types));
+  const reader: Reader = {
+    tell: (about, text) => {
+      if (!open) return;
+      due.set(about, text);
+      wake();
+    },
+    waits: (about) => due.has(about),
+    forget: (about) => { due.delete(about); },
+    atEnd: (stop) => { if (open) ends.push(stop); else stop(); },
   };
   const body = new ReadableStream<Uint8Array>({
     start(stream) {
-      const pulse = setInterval(() => {
-        // somebody turned it on or off for all: nothing of that is news of the list
-        if (shown !== (shown = limits.shown())) tell("", () => say(list.all()));
-        if (!began) tell("", () => say(list.late()));
-        follow();
-        if (!due.size) tell("", () => ":\n\n");
-      }, PULSE_MS);
-      atEnd(() => clearInterval(pulse));
-      if (until) atEnd(until(() => { if (open) stream.close(); end(); }));
-      atEnd(() => { for (const leave of far.values()) leave(); });
-      if (open) follow();
-      // nothing is read before this has ended: it does not wait for this PC's runtime, which may be slow, and the others are there
-      void list.listen((event) => { began = true; tell("", due.has("") ? () => say(list.all()) : () => say(event)); }, limits.wanted).then(atEnd);
+      if (until) reader.atEnd(until(() => { if (open) stream.close(); end(); }));
+      begin(reader);
+      const pulse = setInterval(() => { if (!due.size) reader.tell(":", () => ":\n\n"); }, PULSE_MS);
+      reader.atEnd(() => clearInterval(pulse));
     },
     async pull(stream) {
       while (open && !due.size) await new Promise<void>((resolve) => { wake = resolve; });
-      for (const [pc, text] of due) {
-        due.delete(pc);
+      for (const [about, text] of due) {
+        due.delete(about);
         return stream.enqueue(encoder.encode(text()));
       }
     },
@@ -406,10 +425,59 @@ function events(list: List, until: Until | undefined, types: boolean, limits: { 
   return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
 }
 
+/** Tells what the agent of a pane writes, at once and as it changes, until the function it answers is called. */
+function follow(source: Writes, pane: string, pc: string | undefined, tell: Reader["tell"], about = `writing ${pc ?? ""} ${pane}`): () => void {
+  const said = telling(source, pane, pc), changed = (): void => tell(about, () => line(said()));
+  const leave = source.follow(pane, changed);
+  changed();
+  return leave;
+}
+
+/**
+ * The list, as it changes, those of the `others`, and what the agents write in the chats that the reader shows, which
+ * `looks` hands on. Who was slower than the changes of a PC is told everything of it afresh, and no PC waits for another
+ * one. One that is off is tried again soon only for a reader who `types`.
+ */
+function events(list: List, until: Until | undefined, types: boolean, limits: { wanted: boolean; shown: () => boolean }, others: (limits: boolean) => readonly Far[], writes: (pc?: string) => Writes, looks: (look: (panes: Look["panes"]) => void) => () => void): Response {
+  return streamed(until, ({ tell, waits, forget, atEnd }) => {
+    let shown = limits.shown(), began = false;
+    // asked again for each: who reads slowly is not told of accounts that were turned off meanwhile
+    const say = (event: Event): string => {
+      const told = limits.shown() ? event : without(event);
+      return line(told.type === "all" && !types ? { ...told, watch: true } : told);
+    };
+    const far = new Map<Far, () => void>();
+    const followAll = (): void => {
+      const now = others(shown);
+      for (const [pc, leave] of far) if (!now.includes(pc)) { leave(); far.delete(pc); forget(pc.id); }
+      for (const pc of now) if (!far.has(pc)) far.set(pc, pc.listen((event) => tell(pc.id, waits(pc.id) ? () => say(pc.all()!) : () => say(event)), types));
+    };
+    const pulse = setInterval(() => {
+      // somebody turned it on or off for all: nothing of that is news of the list
+      if (shown !== (shown = limits.shown())) tell("", () => say(list.all()));
+      if (!began) tell("", () => say(list.late()));
+      followAll();
+    }, PULSE_MS);
+    atEnd(() => clearInterval(pulse));
+    followAll();
+    atEnd(() => { for (const leave of far.values()) leave(); });
+    /** By the pane and its PC. */
+    const seen = new Map<string, () => void>();
+    atEnd(looks((panes) => {
+      const now = new Map(panes.map(({ pc, pane }) => [`writing ${pc ?? ""} ${pane}`, { pc, pane }]));
+      for (const [about, leave] of seen) if (!now.has(about)) { leave(); seen.delete(about); forget(about); }
+      for (const [about, { pc, pane }] of now) if (!seen.has(about)) seen.set(about, follow(writes(pc), pane, pc, tell, about));
+    }));
+    atEnd(() => { for (const leave of seen.values()) leave(); });
+    // nothing is read before this has ended: it does not wait for this PC's runtime, which may be slow, and the others are there
+    void list.listen((event) => { began = true; tell("", waits("") ? () => say(list.all()) : () => say(event)); }, limits.wanted).then(atEnd);
+  });
+}
+
 /** The same without the accounts. */
 function without(event: Event): Event {
   if (event.type === "away") return event;
   return event.type === "all" ? { ...event, entities: event.entities.filter(({ kind }) => kind !== "limit") } : { ...event, put: event.put.filter(({ kind }) => kind !== "limit"), gone: event.gone.filter((key) => !key.startsWith("limit:")) };
 }
 
-const line = (event: Event): string => `data: ${JSON.stringify(event)}\n\n`;
+const line = (event: Event | Written): string => `data: ${JSON.stringify(event)}\n\n`;

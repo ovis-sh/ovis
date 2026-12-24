@@ -3,7 +3,7 @@ import { Fragment, type ReactNode, useContext, useEffect, useRef, useState } fro
 import type { Detail } from "../../protocol/v1.ts";
 import { withoutPart } from "../box/files.ts";
 import { t } from "../words.ts";
-import { copy } from "./code.tsx";
+import { copy } from "../copy.ts";
 import { Drawing, isDrawing } from "./drawing.tsx";
 import { BoxAddress } from "./markdown.tsx";
 import { upTo } from "./scroll.ts";
