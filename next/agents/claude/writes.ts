@@ -107,7 +107,7 @@ const isTable = (text: string): boolean => /^ *┌[─┬]+┐$/.test(text), isQ
 function markdown(drawn: readonly Row[], columns: number, sixteen: boolean): string {
   // the sign of an item comes before its words, and alone it would make a heading of the line above
   return blocks(drawn.slice(0, drawn.findLastIndex(({ text }) => !/^\s*(?:[^\p{L}\p{N}└]*|\d+\.|(?<= {4})[a-z]{1,4}\.)$/u.test(text)) + 1)
-    .map(({ cells: row }) => row.slice(MARGIN).map((cell) => sixteen && MARK.has(cell.color) ? { ...cell, color: "38;2;" } : cell)), columns - MARGIN).join("\n");
+    .map(({ cells: row }) => row.slice(MARGIN).map((cell) => sixteen && MARK.has(cell.color) ? { ...cell, color: "38;2;" } : cell)), columns - MARGIN).join("\n").trimEnd();
 }
 
 function blocks(rows: readonly Cell[][], columns: number): string[] {
@@ -143,7 +143,9 @@ function blocks(rows: readonly Cell[][], columns: number): string[] {
       out.push(...fence(rows.slice(at, end), columns));
     } else {
       end = until(at, (row, i) => i < end! && (i === at || !isMarked(rows[i]!)));
-      out.push(...lines(rows.slice(at, end), columns));
+      const said = lines(rows.slice(at, end), columns);
+      // a line in bold may still go on, and is no heading then
+      if (end < rows.length || !/^##? /.test(said[0]!)) out.push(...said);
     }
   }
   return out;
@@ -155,7 +157,7 @@ const isProgram = (rows: readonly Cell[][]): boolean => rows.some((row) => row.s
 const isMarked = (row: readonly Cell[]): boolean => row.some(({ char }) => char.trim()) && row.every(({ char, color }) => !char.trim() || color.startsWith("38;2;"));
 
 function fence(rows: readonly Cell[][], columns: number): string[] {
-  const text = joinedAt(rows, columns, (_, next) => next[0]?.char !== " ").map(textOf), sign = text.some((line) => line.includes("```")) ? "~~~~" : "```";
+  const text = joinedAt(rows, columns, (_, next) => next[0]?.char !== " ").map(textOf), sign = ticks(text.join("\n"), 2);
   return [sign, ...text, sign];
 }
 
@@ -208,9 +210,12 @@ function inline(line: readonly Cell[]): string {
   }
   return runs.map(({ sign, code, words }) => {
     const [, before, own, after] = /^(\s*)(.*?)(\s*)$/su.exec(words)!;
-    return own ? `${before}${sign}${code ? `\`${own}\`` : escaped(own!)}${sign}${after}` : words;
+    const tick = ticks(own!, 0), room = /^`|`$/.test(own!) ? " " : "";
+    return own ? `${before}${sign}${code ? `${tick}${room}${own}${room}${tick}` : escaped(own)}${sign}${after}` : words;
   }).join("").trimEnd();
 }
+/** More of them than stand together anywhere in `code`, and than `least`. */
+const ticks = (code: string, least: number): string => "`".repeat(Math.max(least, ...(code.match(/`+/g) ?? []).map(({ length }) => length)) + 1);
 /** Signs that Claude shows as they are, which would mean something here; an address has none. */
 const escaped = (words: string): string => words.replace(/https?:\/\/\S+|[*_`]|\\(?=[!-/:-@[-`{-~])/g, (sign) => sign.length > 1 ? sign : `\\${sign}`);
 
