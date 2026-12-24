@@ -136,6 +136,12 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens a wor
     const { workspaces: [now] } = await runtime.read(), lost = now!.panes.at(-1)!;
     await Bun.sleep(300);
     expect(await runtime.history(lost, 50)).not.toMatch(/40/);
+    // what a start-up file runs would take the command
+    if (process.platform === "linux") {
+      await Bun.write(join(root, ".bashrc"), "echo ready; cat\n");
+      const held: Runtime = { ...runtime, change: () => live.open(shop, ["bash"]) };
+      expect(await begin(held, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), stays).catch((error: Error) => error.message)).toMatch(/shows no prompt/);
+    }
 
     await begin(runtime, { do: "close_workspace", workspace: made.id }, new Turns(), stays);
     await until(async () => (await runtime.read()).workspaces.every(({ id }) => id !== made.id));

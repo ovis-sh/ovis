@@ -142,15 +142,18 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   let changing: Promise<unknown> = Promise.resolve();
-  /** A change of the tabs, one after the other: each finds what the last one left. */
+  /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts. */
+  const inOrder: Runtime = { ...runtime, change(wanted, access) {
+    const done = changing.then(() => { if (access?.aborted) throw revoked(); return runtime.change(wanted, access); });
+    changing = done.catch(() => {});
+    return done;
+  } };
   async function change(request: Request, until: Until | undefined): Promise<Response> {
     const access = new AbortController(), over = until?.(() => access.abort());
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
-      const done = changing.then(() => { if (access.signal.aborted) throw revoked(); return begin(runtime, wanted.data, turns, access.signal); });
-      changing = done.catch(() => {});
-      const pane = await done, use = BY_CHANGE[wanted.data.do];
+      const pane = await begin(inOrder, wanted.data, turns, access.signal), use = BY_CHANGE[wanted.data.do];
       if (use) counts?.used(request, [use]);
       return Response.json({ pane } satisfies Changed);
     } catch (error) {

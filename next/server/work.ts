@@ -1,6 +1,6 @@
-import { realpath, stat } from "node:fs/promises";
+import { readFile, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import { locate } from "../agents/homes.ts";
 import { AGENTS, agentOf } from "../agents/index.ts";
 import { type Agents, type Change, Conversation, type Conversations, type Start } from "../protocol/v1.ts";
@@ -10,6 +10,8 @@ import type { Turns } from "./turns.ts";
 
 /** How long a shell may take to come up, with all its owner has it do first. */
 const SHELL_MS = 10_000;
+/** So long nothing changes where a shell waits for its owner. herdr-core looks at what is in front only twice a second. */
+const STILL_MS = 700;
 
 const SHELL = /^-?(?:(?:ba|z|fi|da|a|k|mk|c|tc|pw|xon|elvi)?sh|powershell|nu|cmd)(?:\.exe)?$/i;
 /** The shell a program is, by its name; one of them is written in Python. */
@@ -23,15 +25,15 @@ export async function change(runtime: Runtime, wanted: Change, turns: Turns, acc
   const start = "start" in wanted ? wanted.start : undefined;
   if (start && runtime.elsewhere) throw new Error(`Nobody here knows the agents of ${runtime.elsewhere}`);
   const argv = start && argvOf(start);
-  if (wanted.do === "new_workspace" && !runtime.elsewhere) {
-    const folder = wanted.folder.replace(/^~(?=[\\/]|$)/, homedir());
-    if (!(await stat(folder).catch(() => null))?.isDirectory()) throw new Error(`There is no folder ${wanted.folder}`);
-    wanted = { ...wanted, folder };
-  }
-  // herdr-core would take this folder by itself, and then nobody knew whether the shell is still in it
-  if (wanted.do === "new_tab" && start && !wanted.folder && runtime.kind === "herdr-core") {
+  // the runtime would choose one by itself, and then nobody knew whether the shell is still in it
+  if (wanted.do === "new_tab" && start && !wanted.folder) {
     const { workspace } = wanted, { workspaces, panes } = await runtime.read(), home = workspaces.find(({ id }) => id === workspace), folder = home?.folder ?? panes.find(({ id }) => id === home?.panes[0])?.folder;
     if (folder) wanted = { ...wanted, folder };
+  }
+  if ("folder" in wanted && wanted.folder && !runtime.elsewhere) {
+    const folder = wanted.folder.replace(/^~(?=[\\/]|$)/, homedir());
+    if (!isAbsolute(folder) || !(await stat(folder).catch(() => null))?.isDirectory()) throw new Error(`There is no folder ${wanted.folder}`);
+    wanted = { ...wanted, folder };
   }
   const [program, ...rest] = argv ?? [], path = program && (await places()).get(program);
   if (program && !path) throw new Error(`There is no ${program} on this PC`);
@@ -44,18 +46,20 @@ export async function change(runtime: Runtime, wanted: Change, turns: Turns, acc
 async function begin(runtime: Runtime, pane: string, command: (shell: string) => string, wanted: string | undefined, access: AbortSignal): Promise<void> {
   let typing = false;
   try {
-    let before = "", shell: string | undefined;
+    let before = "", since = 0, shell: string | undefined;
     // it shows its prompt, and nothing it was told to do first is in front of it
     for (const end = Date.now() + SHELL_MS; Date.now() < end; await Bun.sleep(300)) {
       const [screen, { folder, processes: [front] }] = await Promise.all([runtime.screen(pane).then((text) => Bun.stripANSI(text).trim()), runtime.running(pane)]);
       shell = front && shellOf(front.argv);
-      if (shell && screen && screen === before) {
+      const now = [front?.pid, folder, screen].join("\0");
+      if (now !== before) since = Date.now();
+      if (shell && screen && Date.now() - since >= STILL_MS && !await isHeld(front!.pid)) {
         // what its owner has it do first may lead elsewhere
         if (wanted && folder && await real(folder) !== await real(wanted)) throw new Error(`its shell went to ${folder}`);
         break;
       }
       shell = undefined;
-      before = screen;
+      before = now;
     }
     if (!shell) throw new Error("its shell shows no prompt yet");
     if (access.aborted) throw new Error("this device has no access any more");
@@ -66,6 +70,19 @@ async function begin(runtime: Runtime, pane: string, command: (shell: string) =>
     const why = error instanceof Error ? error.message : String(error);
     throw new Error(typing && error !== access.reason ? `The new terminal is open, and the agent may have started in it or not: ${why}` : `The new terminal is open, but nothing was started in it: ${why}`, { cause: error });
   }
+}
+
+/**
+ * Whether something its start-up files began reads the terminal in place of the shell, as `tmux` or `ssh-add` does. Bash gives
+ * it no job of its own, so that the shell still looks to be in front, and only Linux tells the two apart.
+ */
+async function isHeld(shell: number): Promise<boolean> {
+  if (process.platform !== "linux") return false;
+  const input = (pid: number | string) => readlink(`/proc/${pid}/fd/0`).catch(() => null);
+  const group = (pid: number | string) => readFile(`/proc/${pid}/stat`, "utf8").then((line) => line.slice(line.lastIndexOf(")")).split(" ")[3], () => null);
+  const [children, own, job] = await Promise.all([readFile(`/proc/${shell}/task/${shell}/children`, "utf8").catch(() => ""), input(shell), group(shell)]);
+  // what is somebody else's by now, as `sudo` is, does not tell what it reads
+  return (await Promise.all(children.split(" ").filter(Boolean).map(async (pid) => await group(pid) === job && [own, null].includes(await input(pid))))).includes(true);
 }
 
 function argvOf({ agent, resume }: Start): string[] {
