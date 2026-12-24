@@ -23,6 +23,8 @@ export class ScriptedPc {
   worked = 0;
   /** How often the conversation of a helper was asked for, which `chats` has as `<pane>/<task>`. */
   helped = 0;
+  /** A PC from before does not, and tells what is said in the pane. */
+  knowsHelpers = true;
   /** What was asked beside a conversation, and what is answered to it, once `answering` is over. */
   readonly asides: AsideQuestion[] = [];
   aside: AsideAnswer = { failed: "failed" };
@@ -296,7 +298,7 @@ export class ScriptedPc {
       return Response.json({ conversation: this.#conversationOf(pane), before: start > 0 ? String(start) : null, ends: query.has("before") ? [query.get("before")!] : [], finds } satisfies Finds);
     }
     if (what === "chat") {
-      const helper = query.get("helper"), task = helper === null ? undefined : this.work.get(pane)?.tasks.find(({ id }) => id === helper);
+      const helper = this.knowsHelpers ? query.get("helper") : null, task = helper === null ? undefined : this.work.get(pane)?.tasks.find(({ id }) => id === helper);
       if (helper !== null) this.helped += 1;
       if (helper !== null && !this.chats.has(`${pane}/${helper}`)) return new Response(null, { status: 404 });
       return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(helper === null ? pane : `${pane}/${helper}`, query, helper, task);

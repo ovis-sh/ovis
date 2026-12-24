@@ -13,13 +13,14 @@ const LEAST = 16 * 1024, MOST = 1024 * 1024, PIECE_MS = 2_000, GROWS = 4;
  * try goes on where the last one ended, also one after the page was loaded again. `far` hears which part of all is there.
  */
 export async function uploadTo(at: string, files: readonly Attached[], id: string, wanted: () => boolean, far: (part: number) => void): Promise<boolean | null> {
-  const bodies = await Promise.all(files.map(({ file, path }) => path === undefined ? photo(file) : file)), all = bodies.reduce((sum, { size }) => sum + size, 0) || 1;
+  const bodies = await Promise.all(files.map(async ({ file, path }) => path === undefined ? photo(file) : file)), all = bodies.reduce((sum, { size }) => sum + size, 0) || 1;
   let before = 0;
   for (const [i, attached] of files.entries()) {
     const body = bodies[i]!;
     if (attached.path === undefined) {
-      // a photo that another browser has drawn anew has other bytes, and mixes with none
-      const path = await inPieces(at, body === attached.file ? attached.name : body.name, body, `${id}-${i}-${body.size}`, wanted, (there) => far((before + there) / all));
+      const isDrawn = body !== attached.file;
+      // drawn once more, in another tab or after a new start, it may have other bytes, which must not mix
+      const path = await inPieces(at, isDrawn ? body.name : attached.name, body, `${id}-${i}-${body.size}${isDrawn ? await sumOf(body) : ""}`, wanted, (there) => far((before + there) / all));
       if (!path) return path === null ? null : false;
       attached.path = path;
     }
@@ -27,6 +28,9 @@ export async function uploadTo(at: string, files: readonly Attached[], id: strin
   }
   return true;
 }
+
+/** The same for the same bytes; `crypto.subtle` is only there with https. */
+const sumOf = async (file: File): Promise<string> => `-${(new Uint8Array(await file.arrayBuffer()).reduce((sum, byte) => Math.imul(sum ^ byte, 16_777_619), 0) >>> 0).toString(36)}`;
 
 /** Where the PC keeps it; "" where it does not take it, null as above. */
 async function inPieces(at: string, name: string, file: File, id: string, wanted: () => boolean, far: (there: number) => void): Promise<string | null> {

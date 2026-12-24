@@ -160,9 +160,16 @@ export class Outbox {
     // another tab may settle or forget it meanwhile
     const now = (): Sent | undefined => this.#items.find((item) => item.request === request && isOpen(item)), open = (): boolean => now() !== undefined;
     const far = (part: number): void => { if (now()?.went === undefined && open()) this.#change(request, { state: "sending", far: Math.floor(part * 100) }); };
+    // the words went from here, and not from another tab or before the page was loaded again
+    let here = false;
     const goes = async (): Promise<void> => {
-      if (open()) this.#change(request, { far: undefined, went: true });
-      if (open()) await keep(`sent:${request}`, now(), (kept) => kept !== undefined && isOpen(kept as Sent));
+      if (!open()) return;
+      here = true;
+      this.#change(request, { state: "sending", far: undefined, went: true, what });
+      let there = true;
+      await keep(`sent:${request}`, now(), (kept) => there = kept !== undefined && isOpen(kept as Sent));
+      // taken back in another tab, which this one is told of only later
+      if (!there) await this.#read();
     };
     while (open()) {
       if (what.kind === "answer" && Date.now() - sent.made > ANSWER_LIVES_MS) return this.#settle(request, { state: "expired" });
@@ -172,7 +179,7 @@ export class Outbox {
       if (receipt?.result === "refused" && receipt.why === "failed" && this.#items.find((item) => item.request === request)?.unsure) return this.#settle(request, { state: "unclear" });
       if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : receipt.result === "delivered" ? { opened: receipt.opened } : {} });
       if (!open()) return;
-      this.#change(request, { state: "waiting", far: undefined, ...unsure ? { unsure } : {} });
+      this.#change(request, { state: "waiting", far: undefined, ...unsure || (now()?.went && !here) ? { unsure: true } : {} });
       await new Promise<void>((resolve) => {
         const go = (): void => { clearTimeout(timer); this.#wake.delete(go); resolve(); };
         const timer = setTimeout(go, AGAIN_MS);

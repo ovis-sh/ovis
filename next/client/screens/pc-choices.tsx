@@ -1,10 +1,10 @@
 import { ArrowDownAZ, EyeOff, Pencil, Plug, Plus, Trash2, Unplug } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { Failure } from "../../protocol/v1.ts";
 import { leave } from "../go.ts";
 import type { Choice } from "../more.tsx";
 import type { PcView } from "../pc.ts";
 import { canBegin, isOn, ownOf, pcOf, shownOf, tabsOf, workspacesOf } from "../pcs.ts";
+import { refused } from "../refused.ts";
 import { Rename } from "../rename.tsx";
 import { hidePc } from "../settings.ts";
 import { Sure } from "../sure.tsx";
@@ -23,7 +23,7 @@ export function usePcChoices(pcs: readonly PcView[], layout: Layout): [choices: 
     try {
       const answer = await fetch(path, { method, headers: { "x-herdr-machine": "1", "x-herdr-update": "1", "content-type": "application/json" }, ...what && { body: JSON.stringify(what) } });
       if (answer.ok) return true;
-      setFailed(`${t.notDone} ${Failure.parse(await answer.json()).error.message}`);
+      setFailed(`${t.notDone} ${(await refused(await answer.json())).message}`);
     } catch { setFailed(t.maybeDone); }
     return false;
   };
