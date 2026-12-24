@@ -3,7 +3,7 @@ import { MessageSquarePlus, MessageSquareQuote, Quote, X } from "lucide-react";
 import { type KeyboardEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Drafts } from "../drafts.ts";
 import { useKey, written } from "../keys.ts";
-import { type Comment, addComment, dropComments, keyOf, quoted } from "./comments.ts";
+import { type Comment, addComment, dropComments, keyOf, MOST, quoted } from "./comments.ts";
 import { more } from "./more-words.ts";
 
 const EDGE = 8, OFFER_W = 148, FORM_W = 360, FORM_H = 220;
@@ -11,8 +11,6 @@ const EDGE = 8, OFFER_W = 148, FORM_W = 360, FORM_H = 220;
 const HANDLES = 28;
 /** In a chat narrower than this the form lies along its foot. */
 const NARROW = 560;
-/** As many characters as the old client lets a message have. */
-const MOST = 20_000;
 
 const REPLY = ".row > .says";
 /** The words of one reply that are selected; null where something else is, or something of more than one. */

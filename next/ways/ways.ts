@@ -518,6 +518,38 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await chip.count(), 0);
   } },
 
+  "a side question is asked beside the conversation, which hears nothing of it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", talk({ type: "user", text: "왜 두 번?" }, { type: "text", text: "고쳤습니다." }));
+    await open();
+    await see(page.getByText("고쳤습니다."));
+    await write(page, "/btw");
+    await see(page.getByText("Write your question after /btw."));
+    const answered = Promise.withResolvers<void>(), card = page.getByRole("region", { name: "Side question" });
+    pc.answering = answered.promise;
+    await write(page, "/btw 재시도는 몇 번?");
+    await see(card.getByText("Asking the agent…"));
+    equal(await box(page).inputValue(), "");
+    pc.aside = { answer: "세 번, **5초**마다.\n\n그 뒤에는 멈춥니다." };
+    answered.resolve();
+    await see(card.locator("strong", { hasText: "5초" }));
+    pc.aside = { answer: "설정 파일에." };
+    await card.getByRole("textbox", { name: "Ask a follow-up…" }).fill("어디에 있어?");
+    await page.keyboard.press("Enter");
+    await see(card.getByText("설정 파일에."));
+    deepEqual(pc.asides.map(({ question, before }) => [question, before.map(({ question }) => question)]), [["재시도는 몇 번?", []], ["어디에 있어?", ["재시도는 몇 번?"]]]);
+    // another one folds it, and what found no answer says why
+    pc.aside = { failed: "no_conversation" };
+    await write(page, "/btw 또?");
+    await see(card.getByText("There's no saved conversation to ask about yet."));
+    await card.getByRole("button", { name: "Close" }).tap();
+    await page.getByRole("button", { name: "Open side question: 재시도는 몇 번?" }).tap();
+    await card.getByRole("button", { name: "More actions" }).tap();
+    await page.getByRole("menuitem", { name: "Add to message" }).or(page.getByRole("button", { name: "Add to message" })).tap();
+    equal(await box(page).inputValue(), "> /btw 재시도는 몇 번?\n> 세 번, **5초**마다.\n>\n> 그 뒤에는 멈춥니다.\n> /btw 어디에 있어?\n> 설정 파일에.");
+    deepEqual(pc.typed, []);
+  } },
+
   "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
     pc.details.set("e1", "the whole file");
     await open();

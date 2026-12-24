@@ -43,6 +43,9 @@ function write(chat: string, comments: readonly Comment[]): boolean {
   return recall(keyOf(chat)) === raw;
 }
 
+/** As many characters as the old client lets a message have. */
+export const MOST = 20_000;
+
 /** Those that go out with `text`. A command is no command any more after a quote. */
 export const goWith = (comments: readonly Comment[], text: string): readonly Comment[] =>
   /^\s*[/!]/.test(text) ? NONE : comments.filter(({ heldFor }) => !(Date.now() - (heldFor?.at ?? 0) < HELD_MS));
