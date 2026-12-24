@@ -50,7 +50,9 @@ export class ChatReader {
   read(): Promise<void> {
     return this.#turn(async () => {
       const now = this.#view;
-      const chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {});
+      let chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {});
+      // another program goes on with the same conversation: what the last one ran says nothing of it
+      if (!chat.fresh && chat.program !== now?.program) chat = { ...await this.#ask({}), fresh: true };
       this.#show(chat.fresh || !now ? this.#anew(chat)
         : { ...now, entries: joined(now.entries, chat.entries), after: chat.after, runs: { ...now.runs, ...chat.runs }, program: chat.program });
       await this.#keep();

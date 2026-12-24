@@ -9,11 +9,11 @@ const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 export const modelOf = (provider: unknown, id: unknown): Runs["model"] =>
   typeof provider === "string" && typeof id === "string" && provider && id ? { id: `${provider}/${id}`, name: id } : undefined;
 
-/** Its record says all of it, but only once there is an answer. Under its box stands `(stub) stub-large • medium`, or without whom it is from. */
+/** Its record says all of it, but only once there is an answer. Under its box stands `(stub) stub-large • medium`, or without whom it is from; a model that does not reason has no level. */
 export function runs(screen: Screen, recorded: Runs | null): Runs {
   if (!recorded || (recorded.model && recorded.effort !== undefined)) return recorded ?? {};
   const [, provider, id, level] = [...Bun.stripANSI(screen).matchAll(/^\S.*%\/\S+ .* {2,}(?:\(([^() ]+)\) )?(\S+)(?: • (?:thinking )?(off|minimal|low|medium|high|xhigh|max))?\s*$/gm)].at(-1) ?? [];
-  return id ? { model: modelOf(provider, id) ?? { id, name: id }, ...level && { effort: level }, ...recorded } : recorded;
+  return id ? { model: modelOf(provider, id) ?? { id, name: id }, effort: level ?? null, ...recorded } : recorded;
 }
 
 /** What pi and the programs made from it are asked, and what they do for it. */
@@ -29,4 +29,4 @@ export const modelsOf = (program: string, line: ModelChoice["written"]): ModelCh
     : { words: `/model ${to.model}`, done: new RegExp(` Model: ${literal(to.model.slice(to.model.indexOf("/") + 1))}(?!\\S)`) },
 });
 
-export const models = modelsOf("pi", written);
+export const models: ModelChoice = { ...modelsOf("pi", written), late: true };

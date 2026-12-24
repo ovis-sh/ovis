@@ -5,7 +5,7 @@ import type { Runs } from "../protocol/v1.ts";
 import { listed, models as agy, runs as agyRuns } from "./agy/models.ts";
 import { models as claude, runs as claudeRuns, runsAfter } from "./claude/models.ts";
 import { models as codex, runs } from "./codex/models.ts";
-import { runs as omoRuns } from "./omo/models.ts";
+import { models as omo, runs as omoRuns } from "./omo/models.ts";
 import { models as pi, runs as piRuns } from "./pi/models.ts";
 
 const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, name)).text();
@@ -45,16 +45,25 @@ it("leaves a menu of Codex that has not what is wanted", async () => {
 
 it("reads what pi, OmO and Antigravity run under their boxes", async () => {
   const at = (line: string, name: string): string => `────────\n${line.padEnd(40)}${name}\n`, model = (id: string, name = id) => ({ id, name });
-  expect(piRuns(await recorded("pi/recordings/1.4.0-changed.ansi"), {})).toEqual({ model: model("stub-plain") });
+  expect(piRuns(await recorded("pi/recordings/1.4.0-changed.ansi"), {})).toEqual({ model: model("stub-plain"), effort: null });
   expect(piRuns(at("0.0%/128k (auto)", "(stub) stub-small • medium"), {})).toEqual({ model: model("stub/stub-small", "stub-small"), effort: "medium" });
   expect(piRuns(at("↑1 ↓1 0.0%/128k (auto)", "stub-small • thinking off"), {})).toEqual({ model: model("stub-small"), effort: "off" });
-  expect(omoRuns(await recorded("omo/recordings/5.1.188-changed.ansi"), {})).toEqual({ model: model("stub-plain") });
+  expect(omoRuns(await recorded("omo/recordings/5.1.188-changed.ansi"), {})).toEqual({ model: model("stub-plain"), effort: null });
   expect(omoRuns(await recorded("omo/recordings/5.1.188-working-56.ansi"), {})).toEqual({ model: model("stub-small"), effort: "medium" });
   expect(omoRuns(at("~/work • 0/200K (0.0%) (auto)", "stub-large • effort max (shift+tab)"), {})).toEqual({ model: model("stub-large"), effort: "max" });
   expect(agyRuns(await recorded("agy/recordings/1.6.3-changed.ansi"), {})).toEqual({ model: model("Gemini 4 Carbon"), effort: "high" });
+  // also with nothing before it, or with what waits
+  for (const name of ["input-draft-46", "input-queued"]) expect(agyRuns(await recorded(`agy/recordings/1.6.3-${name}.ansi`), {})).toEqual({ model: model("Claude Sonnet 5.5"), effort: "low" });
   // what their records said is the whole of it
   const known = { model: model("a/b", "b"), effort: "low" };
   for (const runs of [piRuns, omoRuns]) expect([runs(at("0.0%/128k (auto)", "x • high"), known), runs(at("0.0%/128k (auto)", "x • high"), null)]).toEqual([known, {}]);
+});
+
+it("takes no line for its own where a question of OmO's waits for the next words, and leaves out the sign an extension of pi's puts there", async () => {
+  expect(omo.written(await recorded("omo/recordings/5.1.188-pending-56.ansi"))).toBeNull();
+  expect(omo.written(await recorded("omo/recordings/5.1.188-changed.ansi"))).toBe("");
+  const line = Bun.stripANSI(await recorded("pi/recordings/powerline-empty.ansi"));
+  expect([line, line.replace(/^ >/m, " >/model a/b")].map(pi.written)).toEqual(["", "/model a/b"]);
 });
 
 it("makes one model of Antigravity's rows for each effort, and none of what nothing tells apart", () => {

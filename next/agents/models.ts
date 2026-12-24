@@ -1,5 +1,5 @@
-import { homedir } from "node:os";
 import type { Press, Screen } from "./agent.ts";
+import { homedir, locate } from "./homes.ts";
 import type { ModelChange, Models, Runs } from "../protocol/v1.ts";
 
 /** The models an agent can change to while it rests, by words its own line takes. */
@@ -8,7 +8,9 @@ export interface ModelChoice {
   list(): Promise<Models["models"] | null>;
   /** Also keeps what is picked as its default for new sessions. */
   keeps?: true;
-  /** All that stands in its line for messages, without the sign before it; null where the line is not on the screen. */
+  /** The runtime knows nothing of it before its first turn, and calls it `unknown`. */
+  late?: true;
+  /** All that stands in its line for messages, without the sign before it; null where the line is not on the screen, or takes an answer. */
   written(screen: Screen): string | null;
   /** How the terminal is told to take one of `models`, or one of the efforts of the model it runs. */
   change(to: ModelChange, runs: Runs, models: Models["models"]): Typed;
@@ -29,10 +31,12 @@ const ASK_MS = 20_000, ASK_CHARS = 8_000_000, KEPT_MS = 10 * 60_000, MISSED_MS =
  * Asks a program of an agent that is started for this alone, in the home folder, and ended with the first line of its
  * output that `read` answers to. null where it did not start, or said nothing of the kind in time.
  */
-export async function askProgram<T>(argv: readonly string[], input: string, read: (line: string) => T | undefined | void): Promise<T | null> {
+export async function askProgram<T>([program, ...rest]: readonly string[], input: string, read: (line: string) => T | undefined | void): Promise<T | null> {
+  const found = await locate(program!);
+  if (!found) return null;
   let child: Bun.Subprocess<"pipe", "pipe", "ignore">;
   // a group of its own, as some start the real program below themselves
-  try { child = Bun.spawn([...argv], { cwd: homedir(), env: process.env, stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true, windowsHide: true }); } catch { return null; }
+  try { child = Bun.spawn([found.path, ...rest], { cwd: homedir(), env: found.env, stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true, windowsHide: true }); } catch { return null; }
   const end = (): void => {
     try {
       if (process.platform === "win32") Bun.spawn(["taskkill", "/pid", String(child.pid), "/t", "/f"], { stdout: "ignore", stderr: "ignore", windowsHide: true });

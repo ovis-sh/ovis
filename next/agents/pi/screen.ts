@@ -88,14 +88,18 @@ export function holds(line: string, text: string, columns: number): boolean {
   return shown === whole || (whole.endsWith(shown) && Bun.stringWidth(line) >= columns - 5);
 }
 
+/** An extension draws the line a column in, with `>` before it. */
+function typedIn(lines: readonly string[]): string {
+  const typed = slot(lines)!.inner.join("\n").trim();
+  return lines.some((line) => /^ ─{8,}$/.test(line)) ? typed.replace(/^>\s*/, "") : typed;
+}
 /** All that stands in its line; null where that is not on the screen. */
-export const written = (screen: Screen): string | null => input(screen) && slot(linesOf(screen))!.inner.join("\n").trim();
+export const written = (screen: Screen): string | null => input(screen) && typedIn(linesOf(screen));
 
-/** Nothing of pi's own stands in the line. An extension draws it a column in, with `>` before it. */
+/** Nothing of pi's own stands in the line. */
 export function input(screen: Screen): "empty" | "draft" | null {
   const lines = linesOf(screen), found = slot(lines);
   // a dialog begins with an empty line, and has its keys at its end or under it
   if (!found || on(screen) || lines.some((line, at) => at > found.end && /^ ?Enter to |\besc to /i.test(line)) || (!found.inner[0] && found.inner.some(Boolean)) || /\bcancel\b|^\s*\(\d+\/\d+\)/i.test(found.inner.findLast(Boolean) ?? "")) return null;
-  const typed = found.inner.join("\n").trim();
-  return typed === "" || (typed === ">" && lines.some((line) => /^ ─{8,}$/.test(line))) ? "empty" : "draft";
+  return typedIn(lines) === "" ? "empty" : "draft";
 }
