@@ -44,7 +44,7 @@ export const WAYS: Ways = {
   } },
 
   "the card says which answer was pressed while it is on its way": { async walk({ page, pc, open }) {
-    pc.delayMs = 1_500;
+    pc.delayMs = 8_000;
     await open();
     await tap(option(page, 2));
     await see(card(page).getByText("Sending…"));
