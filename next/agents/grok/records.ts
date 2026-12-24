@@ -39,18 +39,19 @@ function tell(line: Json): Told[] {
     }
     case "agent_message_chunk": return text("text", update["content"].text);
     case "agent_thought_chunk": return text("thinking", update["content"].text);
-    case "tool_call": return [{ type: "call", at, call: update["toolCallId"], name: update["_meta"]?.["x.ai/tool"]?.name ?? update["title"], input: update["rawInput"] ?? {} }];
+    case "tool_call": return [{ type: "call", at, call: update["toolCallId"], name: update["_meta"]?.["x.ai/tool"]?.name ?? update["title"], input: update["rawInput"] ?? {}, edits: update["kind"] === "edit" || /replace|write|edit|create/.test(update["_meta"]?.["x.ai/tool"]?.name) ? [update["rawInput"]?.file_path] : [] }];
     case "tool_call_update": {
       const { status, content, rawOutput: raw } = update;
       if (status !== "completed" && status !== "failed") return [];
       return [{
         type: "answer", call: update["toolCallId"], ok: status === "completed" && !raw?.exit_code,
         text: textOf((content ?? []).flatMap((block: Json) => block["content"] ?? [])) || String(raw?.Content?.content ?? raw?.EditsApplied?.tool_output_for_prompt ?? ""),
+        edits: raw?.EditsApplied ? [raw.EditsApplied.absolute_path] : content?.some((block: Json) => block["type"] === "diff") ? content.map((block: Json) => block["path"]) : undefined,
       }];
     }
     // what the model's service answered in the place of a reply
     case "retry_state": return update["type"] === "failed" && typeof update["message"] === "string" && update["message"] ? [{ type: "note", at, text: update["message"].trim(), failed: true }] : [];
-    case "turn_completed": return update["stop_reason"] === "cancelled" ? [{ type: "note", at, text: "Turn cancelled", of: "stop" }] : [];
+    case "turn_completed": return [...update["stop_reason"] === "cancelled" ? [{ type: "note" as const, at, text: "Turn cancelled", of: "stop" as const }] : [], { type: "over" }];
     case "auto_compact_completed": return [{ type: "note", at, text: String(update["summary_preview"] ?? "").trim(), of: "summary" }];
     default: return [];
   }

@@ -38,7 +38,7 @@ async function begin(runtime: Runtime, pane: string, command: string, access: Ab
     await runtime.type(pane, { command }, access);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
-    throw new Error(typing && !access.aborted ? `The new terminal is open, and the agent may have started in it or not: ${why}` : `The new terminal is open, but nothing was started in it: ${why}`, { cause: error });
+    throw new Error(typing && error !== access.reason ? `The new terminal is open, and the agent may have started in it or not: ${why}` : `The new terminal is open, but nothing was started in it: ${why}`, { cause: error });
   }
 }
 
