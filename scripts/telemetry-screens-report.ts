@@ -7,7 +7,7 @@
  * is in both lines. Which screens were open is known from the day's active message and, where that came too late, from what
  * was counted on them.
  */
-import { DONE, PRESSED } from "../next/protocol/counted.ts";
+import { DONE, PRESSED, SHOWN } from "../next/protocol/counted.ts";
 import { TELEMETRY_COUNTERS, TELEMETRY_HOST_COUNTERS, TELEMETRY_SHOWN } from "../packages/protocol/telemetry.ts";
 import { FEATURES } from "./telemetry-features-report.ts";
 
@@ -47,13 +47,13 @@ export const SCREENS_QUERY = { title: USED, hidden: true, sql: `WITH
 interface Thing { feature: string; names: readonly string[]; shown: readonly string[]; there: "yes" | "no" | "leads to today's" }
 
 const NEW: readonly string[] = [...DONE, ...PRESSED], CHANGES = ["to_next", "to_today"], SETTINGS = "settings_by_button";
-/** `files_by_menu` and `files_by_button` are one thing, and so are all switches between chat and terminal. */
-const thingOf = (name: string): string => /^view_(?:chat|terminal)_/.test(name) ? "Chat and terminal: changed from one to the other" : name.replace(/_by_\w+$/, "").replaceAll("_", " ");
+/** `files_by_menu` and `files_by_button` are one thing, and so are all switches between chat and terminal; `inbox` is said where the inbox was shown. */
+const thingOf = (name: string): string => /^view_(?:chat|terminal|switch)_/.test(name) ? "Chat and terminal: changed from one to the other" : name === "inbox" ? "inbox open" : name.replace(/_by_\w+$/, "").replaceAll("_", " ");
 /** The features the report names, and by its own name every other thing that is counted. How a PC was opened (`open_by_…`) is nothing that somebody uses there. */
 const THINGS: readonly Thing[] = (() => {
-  const named = FEATURES.filter(({ host }) => !host), known = new Set<string>([...named.flatMap(({ use = [] }) => use), ...TELEMETRY_HOST_COUNTERS, ...CHANGES]);
+  const named = FEATURES.filter(({ host }) => !host), seen = new Set<string>(FEATURES.flatMap(({ shown = [] }) => shown)), known = new Set<string>([...named.flatMap(({ use = [] }) => use), ...TELEMETRY_HOST_COUNTERS, ...CHANGES]);
   const others = Map.groupBy(TELEMETRY_COUNTERS.filter((name) => !known.has(name) && !name.startsWith("open_by_")), thingOf);
-  return [...named.map(({ feature, use = [], shown = [] }) => [feature, use, shown] as const), ...[...others].map(([feature, names]) => [feature, names, TELEMETRY_SHOWN.filter((name) => (names as readonly string[]).includes(name))] as const)]
+  return [...named.map(({ feature, use = [], shown = [] }) => [feature, use, shown] as const), ...[...others].map(([feature, names]) => [feature, names, TELEMETRY_SHOWN.filter((name) => !seen.has(name) && thingOf(name) === feature)] as const)]
     .map(([feature, names, shown]) => ({ feature, names, shown: shown.map((name) => `+${name}`), there: names.some((name) => name === SETTINGS) ? "leads to today's" : names.some((name) => NEW.includes(name) || name.startsWith("view_")) ? "yes" : "no" }));
 })();
 const OTHERS = THINGS.filter(({ there }) => there !== "leads to today's").flatMap(({ names }) => names);
@@ -115,10 +115,10 @@ export function screens(read: readonly Row[]): { title: string; rows: Row[] }[] 
       const did = (use: Use | undefined, what: readonly string[]): boolean => daysOf(use, what) !== 0, cell = (known: boolean, number: number): number | "-" => known ? number : "-";
       const inNew = has !== "no" && names.length > 0;
       return {
-        feature, side, new_has_it: has, new_could: news.length, new_saw: cell(has !== "no" && shown.length > 0, news.filter(({ there }) => did(there, shown)).length), new_used: cell(inNew, news.filter(({ there }) => did(there, names)).length),
+        feature, side, new_has_it: has, new_could: news.length, new_saw: cell(shown.some((name) => SHOWN.some((other) => name === `+${other}`)), news.filter(({ there }) => did(there, shown)).length), new_used: cell(inNew, news.filter(({ there }) => did(there, names)).length),
         todays_could: todays.length, todays_saw: cell(shown.length > 0, todays.filter(({ here }) => did(here, shown)).length), todays_used: cell(names.length > 0, todays.filter(({ here }) => did(here, names)).length),
         opened_both: two.length, used_in_both: cell(inNew, two.filter(({ there, here }) => did(there, names) && did(here, names)).length),
       };
-    })).filter((row) => row.new_has_it !== "no" || Number(row.todays_used) > 0 || Number(row.todays_saw) > 0) },
+    })).filter((row) => row.new_has_it !== "no" || [row.todays_used, row.todays_saw, row.new_saw].some((number) => Number(number) > 0)) },
   ];
 }

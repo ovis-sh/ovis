@@ -2,8 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { emptyUsage, TELEMETRY_COUNTERS, TELEMETRY_HOST_COUNTERS } from "../packages/protocol/telemetry.ts";
-import { FEATURES } from "./telemetry-features-report.ts";
+import { emptyUsage, TELEMETRY_COUNTERS, TELEMETRY_HOST_COUNTERS, TELEMETRY_SHOWN } from "../packages/protocol/telemetry.ts";
 import { SCREENS_CHANGED, SCREENS_COLUMN_QUERY, SCREENS_MISSING, SCREENS_OPENED, SCREENS_QUERY, SCREENS_USE, screens } from "./telemetry-screens-report.ts";
 
 type Row = Record<string, unknown>;
@@ -64,9 +63,12 @@ test("tells who stayed on the new screens, who went back, and what those who ope
 
 test("leaves out nothing that is counted on a page, except the ways in", () => {
   const names = TELEMETRY_COUNTERS.filter((name) => !(TELEMETRY_HOST_COUNTERS as readonly string[]).includes(name) && !["to_next", "to_today"].includes(name) && !name.startsWith("open_by_"));
-  const shown = FEATURES.filter(({ host }) => !host).flatMap(({ shown = [] }) => shown);
+  const shown = TELEMETRY_SHOWN.filter((name) => name !== "mcp"); // the PC's own
   for (const name of [...names, ...shown.map((name) => `+${name}`)]) {
     const line = Object.values(screens([{ side: "phone", client: "today", install: "one", first: 1, used: `:1,${name}:1` }]).at(-1)!.rows).filter((row) => Number(row["todays_used"]) > 0 || Number(row["todays_saw"]) > 0);
     expect([name, line.length > 0]).toEqual([name, true]);
   }
+  // shown in the new ones too, though what it opens is not there
+  const row = screens([{ side: "phone", client: "new", install: "one", first: 1, used: ":1,+pr_badge:1" }]).at(-1)!.rows.find(({ feature }) => feature === "Pull requests: opened");
+  expect(row).toMatchObject({ new_has_it: "no", new_saw: 1, new_used: "-" });
 });
