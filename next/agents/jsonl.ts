@@ -2,7 +2,7 @@
 import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { Entry, Runs } from "../protocol/v1.ts";
-import type { Records, Stretch } from "./agent.ts";
+import type { Picture, Records, Stretch } from "./agent.ts";
 
 export type Json = Record<string, any>;
 type Without<Kind, Key extends string> = Kind extends unknown ? Omit<Kind, Key> : never;
@@ -12,7 +12,7 @@ type Tool = Extract<Entry, { type: "tool" }>;
 export type Told =
   // `during`: it begins no turn, as one got it on its way or nothing is done for it. `call`: a call that is told as its words
   // `same`: the id of a note that several lines tell, each time the whole of it as known by then: it is one entry
-  | Without<Exclude<Entry, Tool | { type: "files" }>, "id"> & { during?: true; call?: string; same?: string }
+  | Without<Exclude<Entry, Tool | { type: "files" }>, "id" | "pictures"> & { during?: true; call?: string; same?: string; pictures?: Picture[] }
   /**
    * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
    * is told. Only whole paths among them count, as nobody knows the folder of the others.
@@ -22,7 +22,7 @@ export type Told =
    * `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of
    * what was asked for; or only that this was a file that was not there before.
    */
-  | { type: "answer"; call: string; ok: boolean | null; text: string; background?: string | undefined; edits?: unknown[] | "added" | undefined }
+  | { type: "answer"; call: string; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; edits?: unknown[] | "added" | undefined }
   | { type: "edited"; edits: unknown[] }
   /** The turn ends here. One that does not say so ends with the next message. */
   | { type: "over" }
@@ -40,6 +40,19 @@ export type Place = { id: string; parent: string | null; prompt: boolean } | { w
 
 /** What a note is beside its words. */
 export type NoteKind = Pick<Extract<Told, { type: "note" }>, "of" | "title" | "ended" | "failed">;
+
+/** The kinds of picture that every browser draws and that are nothing else. */
+const DRAWN = /^image\/(?:png|jpeg|gif|webp)$/;
+/** The pictures among the parts of a message or of what a tool answered, in the ways the programs write them. */
+export function picturesOf(content: unknown): { pictures?: Picture[] } {
+  const pictures = (Array.isArray(content) ? content as Json[] : []).flatMap((part): Picture[] => {
+    const { type, data } = part?.["source"] ?? part ?? {}, url: unknown = part?.["image_url"], kind = part?.["source"]?.media_type ?? part?.["mimeType"];
+    if (type !== "base64" && part?.["type"] !== "image" && part?.["type"] !== "input_image") return [];
+    if (typeof url === "string") { const [head, of] = /^data:([\w/+.-]+);base64,/.exec(url.slice(0, 100)) ?? []; return head && DRAWN.test(of!) ? [{ type: of!, data: url.slice(head.length) }] : []; }
+    return typeof data === "string" && DRAWN.test(kind) ? [{ type: kind, data }] : [];
+  });
+  return pictures.length > 0 ? { pictures } : {};
+}
 
 /** How a task in the background ended, where that was not well. */
 export const endedOf = (status: unknown): Pick<NoteKind, "ended"> =>
@@ -187,7 +200,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       if (item.type === "over" || item.type === "edited") continue;
       if (item.type === "answer") {
         const asked = open.get(item.call);
-        if (asked) asked.entry.ok = item.ok;
+        if (asked) Object.assign(asked.entry, { ok: item.ok }, item.pictures && { pictures: item.pictures.length });
         open.delete(item.call);
         if (item.background) background.add(item.background);
       } else if (item.type === "ended") {
@@ -202,7 +215,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         open.set(item.call, { entry, line: line.at });
         shown.push(shownOf(item.input) ?? "");
       } else {
-        const { during, call: _call, same, ...entry } = item, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
+        const { during, call: _call, same, pictures, ...said } = item, entry = { ...said, ...pictures && { pictures: pictures.length } }, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
         if (told >= 0) { entries[told] = { id: same!, ...entry }; continue; }
         entries.push({ id: same ?? id, ...entry });
         if (entry.type === "user" || entry.type === "text") shown.push(...entry.text.split("\n"));
@@ -245,6 +258,24 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
     await using file = await open(record);
     return await read(file, (await file.stat()).size);
   };
+  /** What an entry was told as, and for a call the answer to it, if there is one. */
+  const found = (record: string, entry: string): Promise<{ item: Told | undefined; answer?: Extract<Told, { type: "answer" }> }> => reading(record, async (file, size) => {
+    const [at, index] = entry.split(".").map(Number) as [number, number];
+    let item: Told | undefined;
+    for (let from = at, window = WINDOW; from < size;) {
+      const lines = await linesIn(file, from, Math.min(size, from + window));
+      for (const { value } of lines) {
+        const told = tell(value);
+        item ??= told[index];
+        if (item?.type !== "call") return { item };
+        const { call } = item, answer = told.find((item) => item.type === "answer" && item.call === call);
+        if (answer?.type === "answer") return { item, answer };
+      }
+      if (from + window >= size) break;
+      if (lines.length > 0) from = lines.at(-1)!.end; else window *= 4;
+    }
+    return { item };
+  });
   return {
     of,
     read: (record, from = {}) => reading(record, async (file, size) => {
@@ -275,26 +306,14 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
         if (!from.turn || window >= TURN || own.some(({ value }) => tell(value).some((told) => told.type === "user" && !told.during))) return page();
       }
     }),
-    detail: (record, entry) => reading(record, async (file, size) => {
-      const [at, index] = entry.split(".").map(Number) as [number, number];
-      let call: Extract<Told, { type: "call" }> | undefined;
-      for (let from = at, window = WINDOW; from < size;) {
-        const lines = await linesIn(file, from, Math.min(size, from + window));
-        for (const { value } of lines) {
-          const told = tell(value);
-          if (!call) {
-            const item = told[index];
-            if (item?.type !== "call") return null;
-            call = item;
-          }
-          const answer = told.find((item) => item.type === "answer" && item.call === call?.call);
-          if (answer?.type === "answer") return `${givenOf(call.input)}\n\n${answer.text}`;
-        }
-        if (from + window >= size) break;
-        if (lines.length > 0) from = lines.at(-1)!.end; else window *= 4;
-      }
-      return call ? givenOf(call.input) : null;
-    }),
+    detail: async (record, entry) => {
+      const { item, answer } = await found(record, entry);
+      return item?.type !== "call" ? null : answer ? `${givenOf(item.input)}\n\n${answer.text}` : givenOf(item.input);
+    },
+    picture: async (record, entry, n) => {
+      const { item, answer } = await found(record, entry), { pictures } = answer ?? (item && "pictures" in item ? item : {});
+      return pictures?.[n] ?? null;
+    },
     // it only grows
     mark: async (record) => String((await stat(record)).size),
   };

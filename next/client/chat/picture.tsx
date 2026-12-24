@@ -37,7 +37,7 @@ export function Figure({ code, children }: { code: string; children: ReactNode }
   return figure ? <Picture {...figure}>{children}</Picture> : <>{children}</>;
 }
 
-interface Point { x: number; y: number }
+export interface Point { x: number; y: number }
 /** Where the picture lies in the window: its corner, and how large one of its points is. */
 interface View extends Point { scale: number }
 
@@ -61,7 +61,7 @@ export function Picture({ src, label, children }: { src: string; label: string |
 const STEP = 1.5, EDGE = 16, PAN = 80;
 
 /** Moved and made larger with two fingers or one, the mouse and its wheel, or the keys. `at`: the part of it that was pressed. */
-function Viewer({ src, name, at, close }: { src: string; name: string; at: Point; close: (at: null) => void }) {
+export function Viewer({ src, name, at, close }: { src: string; name: string; at: Point; close: (at: null) => void }) {
   const stage = useRef<HTMLDivElement>(null), image = useRef<HTMLImageElement>(null), fingers = useRef(new Map<number, Point>());
   const [view, setView] = useState<View | null>(null);
   const fitted = useCallback((): View => {

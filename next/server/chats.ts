@@ -1,4 +1,4 @@
-import type { Agent, Records, Stretch } from "../agents/agent.ts";
+import type { Agent, Picture, Records, Stretch } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
 import type { Chat, Runs } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
@@ -84,6 +84,12 @@ export class Chats {
   async detail(pane: string, conversation: string, entry: string): Promise<string | null> {
     const { chat } = await this.find(pane);
     return chat?.conversation === conversation ? await chat.records.detail(chat.record, entry) : null;
+  }
+
+  /** One picture of an entry; null where there is none, or the pane is in another conversation by now. */
+  async picture(pane: string, conversation: string, entry: string, n: number): Promise<Picture | null> {
+    const { chat } = await this.find(pane);
+    return chat?.conversation === conversation ? await chat.records.picture?.(chat.record, entry, n) ?? null : null;
   }
 
   /** By pane, what changes with its chat, for those of `panes` whose chat was read last; what is known of others is dropped. */

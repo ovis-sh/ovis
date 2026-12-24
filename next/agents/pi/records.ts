@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Records } from "../agent.ts";
 import type { Runs } from "../../protocol/v1.ts";
-import { type Json, jsonlRecords, type NoteKind, patched, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, type NoteKind, patched, picturesOf, type Told } from "../jsonl.ts";
 import { modelOf } from "./models.ts";
 
 /** A file's folder is named after the one pi ran in, `/` as `-`: whole in pi's own, from the home folder on in omp's. */
@@ -25,7 +25,7 @@ const of = (sessions: string): Records["of"] => async ({ folder, session }) => {
 
 export const note = (line: Json, text: unknown, kind: NoteKind = {}): Told[] =>
   typeof text === "string" && text.trim() ? [{ type: "note", at: timeOf(line), text: text.trim(), ...kind }] : [];
-export const user = (line: Json, text: string): Told[] => text.trim() ? [{ type: "user", at: timeOf(line), text: text.trim(), files: [] }] : [];
+export const user = (line: Json, text: string, held: ReturnType<typeof picturesOf> = {}): Told[] => text.trim() || held.pictures ? [{ type: "user", at: timeOf(line), text: text.trim(), files: [], ...held }] : [];
 export const timeOf = (line: Json): number | null => Date.parse(line["timestamp"]) || null;
 
 export const textOf = (content: unknown): string => typeof content === "string" ? content
@@ -57,7 +57,10 @@ export function tell(line: Json): Told[] {
   }
   switch (message["role"]) {
     // omp writes in the person's place too, and says so
-    case "user": return message["attribution"] === "agent" ? note(line, textOf(message["content"])) : user(line, asked(textOf(message["content"])));
+    case "user": {
+      const content = message["content"], held = picturesOf(content);
+      return message["attribution"] === "agent" ? note(line, textOf(content)) : user(line, asked(textOf(held.pictures ? content.filter(({ type }: Json) => type === "text") : content)), held);
+    }
     case "assistant": return [
       ...((message["content"] ?? []) as Json[]).flatMap((block): Told[] => {
         if (block["type"] === "toolCall") {
@@ -73,7 +76,7 @@ export function tell(line: Json): Told[] {
       ...ran(modelOf(message["provider"], message["model"])),
       ...message["stopReason"] === "toolUse" ? [] : [{ type: "over" as const }],
     ];
-    case "toolResult": return [{ type: "answer", call: message["toolCallId"], ok: message["isError"] !== true, text: textOf(message["content"]), ...EDITS.test(message["toolName"]) && { edits: editedBy(message["details"] ?? {}) } }];
+    case "toolResult": return [{ type: "answer", call: message["toolCallId"], ok: message["isError"] !== true, text: textOf(message["content"]), ...picturesOf(message["content"]), ...EDITS.test(message["toolName"]) && { edits: editedBy(message["details"] ?? {}) } }];
     // a command somebody ran with `!`
     case "bashExecution": return [
       ...user(line, `! ${message["command"]}`),

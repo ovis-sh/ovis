@@ -80,6 +80,9 @@ export class ChatReader {
     return Detail.parse(await answer.json()).text;
   };
 
+  /** Where the picture `n` of an entry is. */
+  readonly picture = (entry: string, n: number): string => `${this.#at}/${encodeURIComponent(entry)}/${n}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`;
+
   #anew({ from, conversation, entries, before, after, runs, program }: Chat): ChatView {
     // a terminal does not always show what the program runs
     const same = program && this.#view?.program === program && this.#view.conversation === conversation ? this.#view.runs : undefined;

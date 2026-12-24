@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Running } from "../agent.ts";
 import { modelOf } from "./models.ts";
-import { type Json, jsonlRecords, patched, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, patched, picturesOf, type Told } from "../jsonl.ts";
 
 const HOME = process.env["CODEX_HOME"] ?? join(homedir(), ".codex");
 
@@ -57,7 +57,7 @@ function tell(line: Json): Told[] {
     }
     case "function_call_output": case "custom_tool_call_output": {
       const answer = textOf(payload["output"]);
-      return [{ type: "answer", call: payload["call_id"], ok: !failed(answer), text: answer }];
+      return [{ type: "answer", call: payload["call_id"], ok: !failed(answer), text: answer, ...picturesOf(payload["output"]) }];
     }
     default: return [];
   }
@@ -73,7 +73,8 @@ function said(content: unknown, at: number | null): Told[] {
     if (reply) answers = (JSON.parse(reply) as { answer?: string }[]).map(({ answer }) => answer ?? "").join("\n");
   } catch { /* somebody's own words after all */ }
   // the answer to what it asked by the way begins no turn
-  return answers ? [{ type: "user", at, text: answers, files: [], ...reply && { during: true } }] : [];
+  const held = picturesOf(content);
+  return answers || held.pictures ? [{ type: "user", at, text: answers, files: [], ...held, ...reply && { during: true } }] : [];
 }
 
 /** What a tool was given: JSON, or a script or a patch as it is. */

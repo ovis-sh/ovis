@@ -1,5 +1,5 @@
-import { Brain, Check, ChevronRight, Cloud, FileDiff, FileText, FilePenLine, type LucideIcon, Search, SquareTerminal, Wrench, X } from "lucide-react";
-import { memo, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Brain, Check, ChevronRight, Cloud, FileDiff, FilePenLine, FileText, Images, Search, SquareTerminal, Wrench, X, type LucideIcon } from "lucide-react";
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Entry } from "../../protocol/v1.ts";
 import { nameOf, SIGNS } from "../box/files.ts";
 import { answerOf, saidOf } from "../card.tsx";
@@ -11,7 +11,8 @@ import { spent, t } from "../words.ts";
 import { Drawing } from "./drawing.tsx";
 import { BoxAddress, Markdown } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
-import { type Kind, kindOf, type Row } from "./rows.ts";
+import type { ChatReader } from "./reader.ts";
+import { isPicture, type Kind, kindOf, type Row } from "./rows.ts";
 import { upTo } from "./scroll.ts";
 
 type Work = Extract<Row, { kind: "work" }>;
@@ -24,22 +25,33 @@ const BUBBLE = "me ml-auto w-fit max-w-[92%] rounded-xl rounded-br-sm border bor
 const LINE = "flex min-h-8.5 w-full items-center gap-2 rounded-md px-1 text-left text-sm text-dim touch:min-h-11";
 
 /** One row of the chat. It is drawn again only when something in it changed, however long the chat is. */
-export const RowView = memo(function RowView({ row, live = null, detail, act }: { row: Row; live?: Live; detail: (entry: string) => Promise<string>; act: Acts }) {
-  if (row.kind === "work") return <WorkRow work={row} live={live} detail={detail} />;
+export const RowView = memo(function RowView({ row, live = null, reader, act }: { row: Row; live?: Live; reader: Reader; act: Acts }) {
+  if (row.kind === "work") return <WorkRow work={row} live={live} reader={reader} />;
   if (row.kind === "foot") return <Foot text={row.text} at={row.at} />;
   if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} act={act} />;
   const { entry } = row;
   switch (entry.type) {
-    case "user": return <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
-      <div className={`${BUBBLE} m-0 min-w-0`}><Said text={entry.text} /><Files names={entry.files} /></div><Foot text={entry.text} at={entry.at} own />
-    </div>;
+    case "user": return <>
+      <Pictures of={entry} reader={reader} look="justify-end" />
+      {(entry.text !== "" || !entry.pictures) && <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
+        <div className={`${BUBBLE} m-0 min-w-0`}><Said text={entry.text} /><Files names={entry.files} /></div><Foot text={entry.text} at={entry.at} own />
+      </div>}
+    </>;
     case "text": return <div className="says"><Markdown text={entry.text} /></div>;
     case "note": return <NoteRow note={entry} />;
     case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
   }
-}, (a, b) => a.detail === b.detail && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && same(a.row, b.row));
+}, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && same(a.row, b.row));
 
-const useFoot = later(() => import("./foot.tsx"));
+type Reader = Pick<ChatReader, "detail" | "picture">;
+
+const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx"));
+const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly { name: string; file: Blob }[] = [];
+/** The pictures in what somebody said or a tool answered. Their room is there before them. */
+function Pictures({ of: { id, pictures = 0 }, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" }>; reader: Reader; look?: string }) {
+  const part = useShots(pictures > 0);
+  return pictures > 0 && <div className={`${SHOTS} ${look}`}>{part && <part.Shots urls={Array.from({ length: pictures }, (_, n) => reader.picture(id, n))} />}</div>;
+}
 /** When it was said, and copies of it. With a mouse its room is there before it. */
 function Foot(what: { text: string; at: number | null; own?: boolean }) {
   const part = useFoot();
@@ -117,7 +129,7 @@ export function Working({ since, tool, counts }: { since: number | undefined; to
   </>;
 }
 
-function WorkRow({ work, live, detail }: { work: Work; live: Live; detail: (entry: string) => Promise<string> }) {
+function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reader }) {
   const [open, setOpen] = useState(false);
   const tools = work.entries.filter((entry): entry is Tool => entry.type === "tool");
   const count = (kind: Kind): number => tools.filter(({ name }) => kindOf(name) === kind).length;
@@ -134,7 +146,7 @@ function WorkRow({ work, live, detail }: { work: Work; live: Live; detail: (entr
         {/* never cut, as the counts before it may be */}
         {failed > 0 && <span className="flex-none">· {t.failedOnes(failed)}</span>}
       </button>
-      {open && <ul className="mt-1 ml-2.5 border-l border-line pl-3">{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} working={live?.status === "working"} detail={detail} /> : <Thought text={entry.text} />}</li>)}</ul>}
+      {open && <ul className="mt-1 ml-2.5 border-l border-line pl-3">{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>}
     </div>
   );
 }
@@ -144,7 +156,7 @@ const Thought = ({ text }: { text: string }) => <details className="group" open=
   <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
 </details>;
 
-function ToolRow({ tool, working, detail }: { tool: Tool; working: boolean; detail: (entry: string) => Promise<string> }) {
+function ToolRow({ tool, working, reader }: { tool: Tool; working: boolean; reader: Reader }) {
   const [more, setMore] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   // a call that goes on has more to tell once it has ended
@@ -152,14 +164,15 @@ function ToolRow({ tool, working, detail }: { tool: Tool; working: boolean; deta
     if (!open) return;
     let over = false;
     const show = (text: string): void => { if (!over) setMore(text); };
-    detail(tool.id).then((text) => show(text || t.nothingMore), () => show(t.chatFailed));
+    reader.detail(tool.id).then((text) => show(text || t.nothingMore), () => show(t.chatFailed));
     return () => { over = true; };
-  }, [open, detail, tool.id, tool.summary, tool.ok]);
+  }, [open, reader, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);
-  const line = <><Icon size={13} className={`flex-none ${tint}`} /><span className="min-w-0 flex-1 truncate">{words} <Given tool={tool} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}</>;
+  const line = <><Icon size={13} className={`flex-none ${tint}`} /><span className="min-w-0 flex-1 truncate">{words} <Given tool={tool} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
   return tool.detail
     ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
-      {open && <pre className="mb-2 max-h-[50vh] overflow-auto overscroll-x-contain rounded-md border border-hair bg-code px-3 py-2 text-xs/normal">{more === null ? "…" : <Drawing text={more} />}</pre>}</>
+      {open && <pre className="mb-2 max-h-[50vh] overflow-auto overscroll-x-contain rounded-md border border-hair bg-code px-3 py-2 text-xs/normal">{more === null ? "…" : <Drawing text={more} />}</pre>}
+      {open && <Pictures of={tool} reader={reader} />}</>
     : <div className={LINE}>{line}</div>;
 }
 
@@ -182,11 +195,13 @@ function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
 const DO = "min-h-8.5 px-2 font-medium text-accent touch:min-h-11";
 
 function MessageRow({ sent, act }: { sent: Sent; act: Acts }) {
+  const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ file }) => !isPicture(file)), pictures = useMemo(() => files.filter(({ file }) => isPicture(file)), [files]), shots = useShots(pictures.length > 0);
   if (sent.what.kind !== "message") return null;
   const said = sent.state === "refused" ? t.why[sent.why ?? "failed"] : saidOf(sent) ?? t.delivered;
   return (
     <div className="mine">
-      <div className={`${BUBBLE} ${isOpen(sent) ? "opacity-65" : ""}`}><Said text={sent.what.text} /><Files names={sent.what.files.map(({ name }) => name)} /></div>
+      {pictures.length > 0 && <div className={`${SHOTS} justify-end ${isOpen(sent) ? "opacity-65" : ""}`}>{shots && <shots.Leaving files={pictures} />}</div>}
+      {(sent.what.text !== "" || others.length > 0) && <div className={`${BUBBLE} ${isOpen(sent) ? "opacity-65" : ""}`}><Said text={sent.what.text} /><Files names={others.map(({ name }) => name)} /></div>}
       <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}
         {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{t.tryAgain}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
         {sent.state === "waiting" && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}

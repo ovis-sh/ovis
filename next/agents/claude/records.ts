@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
 import { modelOf, runsAfter } from "./models.ts";
-import { endedOf, type Json, jsonlRecords, type NoteKind, type Told } from "../jsonl.ts";
+import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, type Told } from "../jsonl.ts";
 
 const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
 
@@ -56,7 +56,7 @@ function tell(line: Json): Told[] {
   /** The report of a subagent. Up to three lines tell it: one waits, one is read, and a hand-back comes on its own. */
   const reported = (name: string, text: string, outcome: NoteKind, run = ""): Told[] => [{ type: "note", at, of: "task", ...outcome, text, same: `task.${name}.${Bun.hash(run + text).toString(36)}` }];
   /** Words in the person's place: theirs, or what Claude Code writes there for itself. */
-  const said = (text: string, origin: Json | undefined): Told[] => {
+  const said = (text: string, origin: Json | undefined, held: ReturnType<typeof picturesOf> = {}): Told[] => {
     const tagged = (tag: string, from = text): string | undefined => new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`).exec(from)?.[1];
     if (origin?.["kind"] === "task-notification" || (!origin && text.startsWith("<task-notification>"))) {
       // what a subagent wrote, below, may hold such tags itself
@@ -83,7 +83,7 @@ function tell(line: Json): Told[] {
     if (line["isMeta"]) return [];
     // only what begins a turn says how much may be done in it: not `/model`, nor a command of the person's own
     const during = line["type"] !== "user" || typeof line["permissionMode"] !== "string";
-    const user = (words: string): Told[] => words.trim() ? [{ type: "user", at, text: words.trim(), files: [], ...during && { during } }] : [];
+    const user = (words: string): Told[] => words.trim() || held.pictures ? [{ type: "user", at, text: words.trim(), files: [], ...held, ...during && { during } }] : [];
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
     if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return answered(text);
@@ -95,17 +95,22 @@ function tell(line: Json): Told[] {
   const content = line["message"]?.content;
   const blocks: Json[] = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
   if (line["isCompactSummary"]) return note(textOf(content), { of: "summary" });
+  const isText = ({ type }: Json): boolean => type === "text";
   switch (line["type"]) {
     case "user":
       // a picture without a word is a message too
-      if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) return said(textOf(blocks), line["origin"]);
-      return blocks.flatMap((block): Told[] => {
-        if (block["type"] !== "tool_result") return block["type"] === "text" ? said(block["text"], line["origin"]) : [];
+      if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) return said("", line["origin"], picturesOf(blocks));
+      return blocks.flatMap((block, i): Told[] => {
+        // they stand with the first of its words
+        if (block["type"] !== "tool_result") return isText(block) ? said(block["text"], line["origin"], blocks.findIndex(isText) === i ? picturesOf(blocks) : {}) : [];
         const ok = block["is_error"] !== true, result = ok ? line["toolUseResult"] : undefined;
-        return [{ type: "answer", call: block["tool_use_id"], ok, text: textOf(block["content"]), background: startedBy(result), edits: editedBy(result) }, ...changedBy(result)];
+        return [{ type: "answer", call: block["tool_use_id"], ok, text: textOf(block["content"]), ...picturesOf(block["content"]), background: startedBy(result), edits: editedBy(result) }, ...changedBy(result)];
       });
     // a message that was sent while Claude worked
-    case "attachment": return line["attachment"]?.type === "queued_command" ? said(textOf(line["attachment"].prompt), line["attachment"].origin) : [];
+    case "attachment": {
+      const { type, prompt, origin }: Json = line["attachment"] ?? {};
+      return type === "queued_command" ? said(textOf(Array.isArray(prompt) ? prompt.filter(isText) : prompt), origin, picturesOf(prompt)) : [];
+    }
     // a notice that waits: it comes once more where Claude reads it, if it does
     case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined) : [];
     case "assistant": return [...blocks.flatMap((block): Told[] => {
