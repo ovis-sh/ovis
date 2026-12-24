@@ -6,10 +6,12 @@
  * the new screens first, it goes on to those (lib/newScreens.ts), in that same colour.
  * Same-origin and external, never inline: the app's policy allows `script-src 'self'` only.
  */
+import { openNext } from "./lib/nextShell.ts";
 import { applyThemeEntry, savedMarkdownStyle, savedThemeEntry, SETTINGS_STORAGE_KEY } from "./lib/themeBoot.ts";
 import { preloadDictionary } from "./lib/i18n/language.ts";
 import { goOn } from "./lib/newScreens.ts";
 
+openNext();
 const root = document.documentElement;
 const entry = savedThemeEntry(() => window.localStorage);
 applyThemeEntry(root, entry);

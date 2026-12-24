@@ -85,7 +85,8 @@ function list({ ordered, start, items }: Tokens.List): ReactNode {
     {item.task && <input type="checkbox" checked={item.checked ?? false} readOnly disabled />}
     {blocks(item.tokens)}
   </li>);
-  return ordered ? <ol start={start === "" ? 1 : start}>{rows}</ol> : <ul>{rows}</ul>;
+  // room for its widest number
+  return ordered ? <ol start={start === "" ? 1 : start} style={{ paddingLeft: `max(1.25rem, ${String((start || 1) + items.length - 1).length + 2}ch)` }}>{rows}</ol> : <ul>{rows}</ul>;
 }
 
 /** Only in the cell of a table, which has no other way to begin a line. */
@@ -99,7 +100,7 @@ function table(all: Tokens.Table): ReactNode {
   const { header, rows } = all;
   const cell = (Cell: "th" | "td") => ({ tokens, align }: Tokens.TableCell, i: number) => <Cell key={i} style={align ? { textAlign: align } : undefined}>{each(tokens, (token) => isBreak(token) ? <br /> : words(token))}</Cell>;
   return (
-    <div className="group/table"><div className="overflow-x-auto overscroll-x-contain"><table>
+    <div className="group/table"><div className="overflow-x-auto overscroll-x-contain rounded-lg border border-hair bg-frame"><table>
       <thead><tr>{header.map(cell("th"))}</tr></thead>
       <tbody>{rows.map((row, i) => <tr key={i}>{row.map(cell("td"))}</tr>)}</tbody>
     </table></div><Copies of={all} /></div>

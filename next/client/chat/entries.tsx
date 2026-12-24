@@ -1,6 +1,6 @@
 import { Brain, Check, ChevronRight, FileDiff, FilePenLine, FileText, Images, LoaderCircle, Search, SquareTerminal, Wrench, X, type LucideIcon } from "lucide-react";
 import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Entry } from "../../protocol/v1.ts";
+import type { Detail, Entry } from "../../protocol/v1.ts";
 import { nameOf, SIGNS } from "../box/files.ts";
 import { answerOf, saidOf } from "../card.tsx";
 import { later } from "../later.ts";
@@ -8,7 +8,6 @@ import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { useNow } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { spent, t } from "../words.ts";
-import { Drawing } from "./drawing.tsx";
 import { BoxAddress, Markdown } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
 import type { ChatReader } from "./reader.ts";
@@ -45,7 +44,7 @@ export const RowView = memo(function RowView({ row, live = null, reader, act }: 
 
 type Reader = Pick<ChatReader, "detail" | "picture">;
 
-const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx"));
+const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx")), useStep = later(() => import("./step.tsx"));
 const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly { name: string; file: Blob }[] = [];
 /** The pictures in what somebody said or a tool answered. Their room is there before them. */
 function Pictures({ of: { id, pictures = 0 }, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" }>; reader: Reader; look?: string }) {
@@ -172,21 +171,21 @@ const Thought = ({ text }: { text: string }) => <details className="group" open=
 </details>;
 
 function ToolRow({ tool, working, reader }: { tool: Tool; working: boolean; reader: Reader }) {
-  const [more, setMore] = useState<string | null>(null);
+  const [more, setMore] = useState<Detail | string | null>(null), part = useStep(more !== null && typeof more !== "string");
   const [open, setOpen] = useState(false);
   // a call that goes on has more to tell once it has ended
   useEffect(() => {
     if (!open) return;
     let over = false;
-    const show = (text: string): void => { if (!over) setMore(text); };
-    reader.detail(tool.id).then((text) => show(text || t.nothingMore), () => show(t.chatFailed));
+    const show = (more: Detail | string): void => { if (!over) setMore(more); };
+    reader.detail(tool.id).then((all) => show(all.answer?.trim() || Object.keys(all.given).length > 0 ? all : t.nothingMore), () => show(t.chatFailed));
     return () => { over = true; };
   }, [open, reader, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);
   const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<span className="min-w-0 flex-1 truncate">{words} <Given tool={tool} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
   return tool.detail
     ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
-      {open && <pre className="mb-2 max-h-[50vh] overflow-auto overscroll-x-contain rounded-md border border-hair bg-code px-3 py-2 text-xs/normal">{more === null ? "…" : <Drawing text={more} />}</pre>}
+      {open && (part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>)}
       {open && <Pictures of={tool} reader={reader} />}</>
     : <div className={LINE}>{line}</div>;
 }

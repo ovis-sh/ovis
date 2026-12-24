@@ -29,7 +29,7 @@ it("tells a call again under its id once it has ended, beside another that still
   const next = (await records.read(record, { after: first.after }))!;
   expect(next.entries).toMatchObject([{ id: "2.0", ok: true }, { id: "2.1", ok: false }, { id: "2.2", text: "It broke" }]);
   expect((await records.read(record, { after: next.after }))!.entries).toEqual([]);
-  expect(await records.detail(record, "2.0")).toBe("command: make\n\ndone");
+  expect(await records.detail(record, "2.0")).toEqual({ given: { command: "make" }, answer: "done" });
 });
 
 it("tells which files a turn changed once it is over, wherever reading began", async () => {

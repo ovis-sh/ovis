@@ -482,8 +482,10 @@ export const WAYS: Ways = {
     await see(page.getByText("50 characters left"));
     await box(page).fill("/nosuch");
     await see(page.getByText("No command matches."));
-    await box(page).fill("wait");
+    await box(page).fill("");
     pc.change("pay", { status: "working" });
+    await see(page.getByRole("button", { name: "Stop" }));
+    await box(page).fill("wait");
     await gone(page.getByRole("button", { name: "Stop" }));
     await box(page).press("Escape");
     await until(() => pc.typed.length === 1);
@@ -843,7 +845,7 @@ export const WAYS: Ways = {
   } },
 
   "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
-    pc.details.set("e1", "the whole file");
+    pc.details.set("e1", { given: { file_path: "src/routes/payments.ts" }, answer: "the whole file" });
     await open();
     const work = page.getByRole("button", { name: /2 edits · 1 read · 3 commands/ });
     await show(work);
@@ -851,6 +853,23 @@ export const WAYS: Ways = {
     await work.tap();
     await page.getByRole("button", { name: /src\/routes\/payments.ts/ }).first().tap();
     await see(page.getByText("the whole file"));
+
+    // a change by its lines, a command as one types it, a plan by its steps
+    pc.another("pay", talk({ type: "tool", name: "Edit", summary: "src/a.ts" }, { type: "tool", name: "Bash", summary: "Run the tests" }, { type: "tool", name: "TodoWrite", summary: "Plan" }));
+    pc.details.set("e0", { given: { file_path: "src/a.ts", old_string: "one\ntwo\nthree", new_string: "one\n2\nthree" }, answer: "The file was updated" });
+    pc.details.set("e1", { given: { command: "bun test\nbun run lint", description: "Run the tests" }, answer: Array.from({ length: 40 }, (_, i) => `test ${i + 1}`).join("\n") });
+    pc.details.set("e2", { given: { todos: [{ content: "Look", status: "completed" }, { content: "Write", status: "in_progress" }] }, answer: null });
+    await page.getByRole("button", { name: /1 edit · 1 command/ }).tap();
+    for (const name of [/src\/a.ts/, /Run the tests/, /Plan/]) await page.getByRole("button", { name }).tap();
+    const lines = async (): Promise<string[]> => (await page.locator(".work pre").first().locator("div div").allTextContents()).map((line) => line.trimEnd());
+    await until(async () => JSON.stringify(await lines()) === JSON.stringify(["  one", "- two", "+ 2", "  three"]));
+    equal(await page.getByText("The file was updated").count(), 0);
+    await see(page.getByText("bun run lint"));
+    equal(await page.getByText("description").count(), 0);
+    equal(await page.getByText("test 40").count(), 0);
+    await page.getByRole("button", { name: "Show all 40 lines" }).tap();
+    await see(page.getByText("test 40"));
+    await see(page.getByRole("listitem").filter({ hasText: "Write" }).last());
   } },
 
   "a message has its time, and can be copied": { size: { width: 1100, height: 800 }, async walk({ page, pc, open }) {
@@ -950,6 +969,7 @@ export const WAYS: Ways = {
     await open();
     await see(page.getByText("Line 199."));
     const line = page.getByText("Line 170.");
+    await fonted(page);
     await show(line);
     const before = await rest(line);
     for (let i = 0; i < 5; i++) { pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}\n\nand more\n\nand more` }); await Bun.sleep(60); }
@@ -958,6 +978,13 @@ export const WAYS: Ways = {
     // between two frames it may stand elsewhere for a moment, which nobody sees; and no finger jumps from there
     const after = await rest(line);
     ok(Math.abs(after - before) <= 2, `${before}, and after the news ${after}`);
+    // and it is there again after a look at the terminal
+    await page.getByRole("link", { name: "Terminal", exact: true }).tap();
+    await gone(line);
+    await page.getByRole("link", { name: "Chat", exact: true }).tap();
+    await see(line);
+    const back = await rest(line);
+    ok(Math.abs(back - before) <= 2, `${before}, and after the terminal ${back}`);
 
     // near the beginning it reads on by itself
     const oldest = page.getByText("Line 151."), at = await oldest.evaluate((line) => { line.scrollIntoView(); return line.getBoundingClientRect().y; });
@@ -1347,6 +1374,105 @@ export const WAYS: Ways = {
     await see(page.getByRole("link", { name: "README.md" }));
     await page.getByRole("link", { name: "Back" }).tap();
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+  } },
+
+  "files: found by a part of the name in all folders, and a new file or folder where one was opened": { async walk({ page, pc, open }) {
+    pc.files.set("/home/me/shop/.env.example", "A=1");
+    await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop")}`);
+    const find = page.getByRole("searchbox", { name: "Find a file by its name" }), menu = async (name: string) => { await page.getByRole("button", { name: "More" }).tap(); await page.getByText(name, { exact: true }).tap(); };
+    await find.fill("idemp");
+    await see(page.getByRole("link", { name: /idempotency\.ts.*src\/lib/ }));
+    equal(await page.getByRole("button", { name: "src" }).count(), 0);
+    await find.press("Enter");
+    await see(page.getByText("// Keep the first answer for 24 hours."));
+    // it was left with these words, and is found with them again
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByRole("link", { name: /idempotency/ }));
+    equal(await find.inputValue(), "idemp");
+    // Enter means the words that stand there, not what was found for those before
+    await find.fill("readme");
+    await find.press("Enter");
+    await see(page.getByRole("heading", { name: "README.md" }));
+    await page.getByRole("link", { name: "Back" }).tap();
+    await find.fill("nothing like it");
+    await see(page.getByText("No matching files."));
+    // it finds no hidden one while those are not shown
+    await find.fill("env.ex");
+    await see(page.getByText("No matching files."));
+    // nor does an Enter that found nothing open what comes later
+    await find.press("Enter");
+    await menu("Show hidden files");
+    await see(page.getByRole("link", { name: ".env.example" }));
+    await menu("Hide hidden files");
+    await see(page.getByText("No matching files."));
+
+    // what begins with a dot stands there only when it is asked for
+    await find.fill("");
+    await see(page.getByRole("link", { name: "README.md" }));
+    equal(await page.getByText(".env.example").count(), 0);
+    await menu("Show hidden files");
+    await see(page.getByRole("link", { name: ".env.example" }));
+    await menu("Hide hidden files");
+    await gone(page.getByText(".env.example"));
+
+    await page.getByRole("button", { name: "src" }).tap();
+    await see(page.getByRole("button", { name: "lib" }));
+    await menu("New folder");
+    const folder = page.getByRole("textbox", { name: "New folder" });
+    equal(await folder.inputValue(), "src/");
+    // the menu that closes leaves the keys to it
+    await until(() => folder.evaluate((field) => field === document.activeElement));
+    await folder.fill("src/lib");
+    await folder.press("Enter");
+    await see(page.getByRole("alert").getByText("Something of this name is there already."));
+    await folder.fill("src/plans");
+    await folder.press("Enter");
+    await see(page.getByRole("button", { name: "plans" }));
+    await gone(folder);
+    await menu("New file");
+    const file = page.getByRole("textbox", { name: "New file" });
+    equal(await file.inputValue(), "src/plans/");
+    await file.fill("src/plans/next.md");
+    await file.press("Enter");
+    // it is there to be written at once
+    await page.getByRole("textbox", { name: "next.md" }).fill("# Next");
+    await page.getByRole("button", { name: "Save" }).tap();
+    await until(() => pc.files.get("/home/me/shop/src/plans/next.md") === "# Next");
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByRole("link", { name: "next.md" }));
+    // one that is left untouched is no edit that waits: what an agent writes there is what stands there
+    await menu("New file");
+    await file.fill("src/plans/later.md");
+    await file.press("Enter");
+    await see(page.getByRole("textbox", { name: "later.md" }));
+    await page.getByRole("link", { name: "Back" }).tap();
+    pc.files.set("/home/me/shop/src/plans/later.md", "by an agent");
+    await page.getByRole("link", { name: "later.md" }).tap();
+    await see(page.getByText("by an agent"));
+    await see(page.getByRole("button", { name: "Edit" }));
+    // on a PC it opens in the box, beside the chat
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open("/next/pane/pay");
+    await page.getByRole("link", { name: "Files", exact: true }).click();
+    const box = page.locator("[data-box]");
+    await box.getByRole("button", { name: "More" }).click();
+    await page.getByText("New file", { exact: true }).click();
+    await file.fill("wide.md");
+    await file.press("Enter");
+    await see(box.getByRole("textbox", { name: "wide.md" }));
+    equal(await box.count(), 1);
+    ok(page.url().endsWith("/next/pane/pay"));
+    // what an agent writes there before anybody typed is what stands there
+    pc.files.set("/home/me/shop/wide.md", "by an agent");
+    pc.change("pay", { status: "working" });
+    await until(async () => await box.getByRole("textbox", { name: "wide.md" }).inputValue() === "by an agent");
+    // also where a look between found nothing
+    pc.files.delete("/home/me/shop/wide.md");
+    pc.change("pay", { status: "idle" });
+    await gone(box.getByRole("textbox", { name: "wide.md" }));
+    pc.files.set("/home/me/shop/wide.md", "once more");
+    pc.change("pay", { status: "working" });
+    await until(async () => await box.getByRole("textbox", { name: "wide.md" }).inputValue() === "once more");
   } },
 
   "an edit stays with its file: the pane goes to another folder, and a second box on it saves first": { async walk({ page, pc, open }) {
@@ -1980,6 +2106,22 @@ export const WAYS: Ways = {
     await see(page.getByText("cli-tools").first());
   } },
 
+  "with one PC as well, the title and the icon of the app say how many agents need somebody: that ask, or whose turn failed": { async walk({ page, pc, open }) {
+    pc.put({ ...pc.entities.get("pc") as Pc, others: [] });
+    await page.addInitScript(() => {
+      const put = (count: number) => async (): Promise<void> => { document.documentElement.dataset["badge"] = String(count); };
+      Object.assign(navigator, { setAppBadge: (count: number) => put(count)(), clearAppBadge: put(0) });
+    });
+    const says = (count: number): Promise<void> => until(async () => await page.locator("html").getAttribute("data-badge") === String(count) && await page.title() === (count ? `(${count}) Ovis` : "Ovis"));
+    await open("/next/");
+    await says(1);
+    pc.change("count", { failed: true });
+    await says(2);
+    pc.change("pay", { status: "working" });
+    pc.change("count", { failed: false });
+    await says(0);
+  } },
+
   "a browser that lets the page store nothing shows the list all the same": { async walk({ page, open }) {
     await page.addInitScript(() => { for (const name of ["localStorage", "indexedDB"]) Object.defineProperty(globalThis, name, { get() { throw new DOMException("denied", "SecurityError"); } }); });
     await open("/next/");
@@ -2397,6 +2539,12 @@ async function rest(line: Locator): Promise<number> {
   await until(async () => { const was = at; at = await top(); await Bun.sleep(300); return was === at && at === await top(); });
   return at;
 }
+
+/** The font has come, which is not waited for by the page: lines break elsewhere with it, and what is below a line moves. */
+const fonted = (page: Page): Promise<void> => until(() => page.evaluate(() => {
+  const states = [...document.fonts].filter(({ family }) => family.includes("Pretendard")).map(({ status }) => status);
+  return states.includes("loaded") && !states.includes("loading");
+}));
 
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
 export const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
