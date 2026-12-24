@@ -114,7 +114,7 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
       return fail("invalid_body", "Expected { pane_id, url } and, optionally, machine_id, profile and placement", 400);
     }
     const panel = await panels.open({
-      machineId: body["machine_id"] ?? LOCAL_MACHINE, paneId: body["pane_id"], url: body["url"], profile: body["profile"], placement: body["placement"], byAgent: !personCaller(route),
+      machineId: body["machine_id"] ?? LOCAL_MACHINE, paneId: body["pane_id"], url: body["url"], profile: body["profile"], placement: body["placement"], byAgent: fromSdkCaller(request.headers),
     });
     return jsonResponse({ panel } satisfies BrowserPanelOpened, 200, NO_STORE);
   }
