@@ -1,7 +1,9 @@
 import { Check, Copy } from "lucide-react";
+import type { Token, Tokens } from "marked";
 import { type ReactNode, useEffect, useState } from "react";
 import { language } from "../words.ts";
 import { copy } from "./code.tsx";
+import { isBreak, plain } from "./markdown.tsx";
 import { more } from "./more-words.ts";
 
 /** What stands under an answer, or beside a message of one's own: its time, and copies of it as it was written and as plain words. */
@@ -17,6 +19,16 @@ export function Foot({ text, at, own }: { text: string; at: number | null; own?:
     {failed && <span className="ml-1 text-notice" role="alert">{more.notCopied}</span>}
   </>;
 }
+
+/** The copies of a table: as it was written, and for a spreadsheet. */
+export function TableCopies({ table: { raw, header, rows } }: { table: Tokens.Table }) {
+  const [failed, setFailed] = useState(false), done = (ok: boolean): void => setFailed(!ok);
+  const cell = ({ tokens }: Tokens.TableCell): string => { const words = wordsIn(tokens).split("\n").map((line) => line.trim()).join("\n"); return /[",\n]/.test(words) ? `"${words.replace(/"/g, '""')}"` : words; };
+  return <>{failed && <span className="mr-1 text-notice" role="alert">{more.notCopied}</span>}
+    <Take label={more.copyTable} words={() => raw.trim()} done={done}>MD</Take>
+    <Take label={more.copyCsv} words={() => [header, ...rows].map((row) => row.map(cell).join(",")).join("\n")} done={done}>CSV</Take></>;
+}
+const wordsIn = (tokens: readonly Token[]): string => tokens.map((token) => token.type === "br" || isBreak(token) ? "\n" : token.type !== "image" && "tokens" in token && token.tokens ? wordsIn(token.tokens) : token.type === "text" ? plain(token["text"]) : "text" in token ? token.text as string : token.raw).join("");
 
 /** `sign`: with a mouse it has the sign of a copy too, and not its words alone. */
 function Take({ label, words, done, sign = true, children }: { label: string; words: () => string; done: (ok: boolean) => void; sign?: boolean; children?: ReactNode }) {

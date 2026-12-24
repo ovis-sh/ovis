@@ -91,7 +91,11 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .says strong { color: var(--strong); font-weight: 600; }
 /* in the room before the first word, so that no line ends between the two */
 .says .web { position: relative; padding-left: 1.18em; }
-.web > svg { position: absolute; top: .16em; left: 0; width: .9em; height: .9em; color: var(--dim); }
+.says .chip { padding: 0 .4em 0 1.45em; border-radius: 6px; background: var(--raised); color: var(--strong); font-family: --theme(--font-mono); font-size: .87em; text-decoration: none; }
+.chip:hover { background: var(--hover); }
+.says .chip > svg { top: .3em; left: .35em; }
+.web > svg { position: absolute; top: .16em; left: 0; width: .9em; height: .9em; }
+.web > svg:not([class*="text-"]) { color: var(--dim); }
 .says a { color: var(--accent); text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 4px; }
 .says hr { width: 32%; margin: 1rem auto; border-top: 1px solid var(--line); }
 .says blockquote { padding: .5rem .75rem; border-left: 3px solid var(--line-strong); border-radius: 0 6px 6px 0; color: var(--dim); }

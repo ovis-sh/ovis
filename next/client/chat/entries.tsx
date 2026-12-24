@@ -12,6 +12,7 @@ import { Drawing } from "./drawing.tsx";
 import { BoxAddress, Markdown } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
 import { type Kind, kindOf, type Row } from "./rows.ts";
+import { upTo } from "./scroll.ts";
 
 type Work = Extract<Row, { kind: "work" }>;
 type Tool = Extract<Entry, { type: "tool" }>;
@@ -64,14 +65,6 @@ function Said({ text }: { text: string }) {
     <div ref={words} className={`says ${long && !open ? `-ml-4 max-h-[calc(12*1.65*var(--chat-size))] overflow-hidden pl-4 ${cut ? "[-webkit-mask-image:linear-gradient(#000_calc(100%-1.65*var(--chat-size)),transparent)] [mask-image:linear-gradient(#000_calc(100%-1.65*var(--chat-size)),transparent)]" : ""}` : ""}`}><Markdown text={text} /></div>
     {(open || (long && cut)) && <button type="button" className="-mr-1 mt-1 ml-auto block min-h-5 rounded-sm px-1 text-xs text-dim hover:bg-hover hover:text-strong touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : t.wholeMessage}</button>}
   </>;
-}
-
-/** Back to the beginning of what was folded, where that has gone out above: once the chat has put its rows where they were. */
-export function upTo(folded: HTMLElement): void {
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    const box = folded.closest(".scroller");
-    if (box && folded.getBoundingClientRect().top < box.getBoundingClientRect().top) folded.scrollIntoView({ block: "start" });
-  }));
 }
 
 /** Rows are made anew at each reading, from entries that stay the same objects. */

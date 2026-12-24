@@ -59,7 +59,7 @@ const en = {
   },
   modelAndEffort: "Model and reasoning", changeModel: "Change the model", chooseModel: "Select model", effort: (level: string) => `Reasoning effort: ${level}`, changing: { model: "Changing the model…", effort: "Changing the reasoning level…" },
   model: "Model", reasoning: "Reasoning", searchModels: "Search models", clearSearch: "Clear model search", allModels: "All models", favorites: "Favorites", filterModels: "Filter models", noFavorites: "Star a model to find it here.", star: (name: string) => `Add ${name} to favorites`, unstar: (name: string) => `Remove ${name} from favorites`,
-  showMore: "Show more", showLess: "Show less", wholeMessage: "Show full message", failedOnes: (n: number) => `${n} failed`, thinking: "Thinking", usual: "Default", keepsModel: (agent: string) => `${agent} may also keep what you pick as its default for new sessions.`, readingModels: "Reading the models…", modelsUnread: "Could not read the agent's models.",
+  showMore: "Show more", showLess: "Show less", lines: (n: number) => n === 1 ? "1 line" : `${n} lines`, allLines: (n: number) => `Show all ${n} lines`, wholeMessage: "Show full message", failedOnes: (n: number) => `${n} failed`, thinking: "Thinking", told: { note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution" }, usual: "Default", keepsModel: (agent: string) => `${agent} may also keep what you pick as its default for new sessions.`, readingModels: "Reading the models…", modelsUnread: "Could not read the agent's models.",
   changeUnclear: "The agent has not confirmed the change. Check its terminal.",
   notChanged: {
     question: "Not changed: a question waits for an answer.", draft: "Not changed: somebody's words stand in the terminal's input line.", no_input: "Not changed: the terminal shows another view.",
@@ -138,7 +138,7 @@ const ko: Words = {
   },
   modelAndEffort: "모델과 추론", changeModel: "모델 바꾸기", chooseModel: "모델 고르기", effort: (level) => `추론 강도: ${level}`, changing: { model: "모델 바꾸는 중…", effort: "추론 강도 바꾸는 중…" },
   model: "모델", reasoning: "추론 강도", searchModels: "모델 검색", clearSearch: "모델 검색어 지우기", allModels: "모든 모델", favorites: "즐겨찾기", filterModels: "모델 필터", noFavorites: "모델 옆의 별표를 누르면 여기에 나와요.", star: (name) => `${name} 즐겨찾기에 추가`, unstar: (name) => `${name} 즐겨찾기에서 빼기`,
-  showMore: "더 보기", showLess: "접기", wholeMessage: "전체 메시지 보기", failedOnes: (n) => `실패 ${n}개`, thinking: "생각", usual: "기본", keepsModel: (agent) => `${agent}는 고른 값을 새 세션의 기본값으로도 저장할 수 있어요.`, readingModels: "모델 목록을 읽는 중…", modelsUnread: "에이전트의 모델 목록을 읽지 못했어요.",
+  showMore: "더 보기", showLess: "접기", lines: (n) => `${n}줄`, allLines: (n) => `${n}줄 모두 보기`, wholeMessage: "전체 메시지 보기", failedOnes: (n) => `실패 ${n}개`, thinking: "생각", told: { note: "참고", tip: "팁", important: "중요", warning: "경고", caution: "주의" }, usual: "기본", keepsModel: (agent) => `${agent}는 고른 값을 새 세션의 기본값으로도 저장할 수 있어요.`, readingModels: "모델 목록을 읽는 중…", modelsUnread: "에이전트의 모델 목록을 읽지 못했어요.",
   changeUnclear: "바뀌었는지 확인하지 못했어요. 터미널을 확인하세요.",
   notChanged: {
     question: "못 바꿨어요. 답을 기다리는 질문이 있어요.", draft: "못 바꿨어요. 터미널 입력 줄에 누가 쓰던 글이 있어요.", no_input: "못 바꿨어요. 터미널에 다른 화면이 떠 있어요.",
