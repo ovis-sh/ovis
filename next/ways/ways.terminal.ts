@@ -1297,7 +1297,8 @@ export const TERMINAL_WAYS: Ways = {
     pc.another("pay", talk({ type: "user", text: "Why?" }, { type: "text", text: `${said}\n${then}` }));
     const terminal = pc.terminal("pay");
     terminal.grid = { columns: 44, rows: 20 };
-    terminal.print(`${MOUSE}\u23fa The refund is sent twice when the first\r\n  answer is lost, so each one has a key now.\r\n  Tests pass.\r\n$ `);
+    // herdr 1 is told of each move of the mouse, which takes the mark away
+    terminal.print(`${MOUSE}\x1b[?1003h\u23fa The refund is sent twice when the first\r\n  answer is lost, so each one has a key now.\r\n  Tests pass.\r\n$ `);
     let ends: [At, At] | undefined;
     const take = async (): Promise<unknown> => {
       // what is marked by then is drawn in parts
@@ -1307,6 +1308,7 @@ export const TERMINAL_WAYS: Ways = {
       await page.mouse.down();
       await page.mouse.move(...to, { steps: 5 });
       await page.mouse.up();
+      await page.mouse.move(600, 400, { steps: 3 });
       await until(async () => await page.evaluate<number>("taken.length") > before);
       return page.evaluate("taken.at(-1)");
     };

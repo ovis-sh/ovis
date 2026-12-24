@@ -140,7 +140,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   async function chat(pane: string, entry: string | undefined, asked: URLSearchParams): Promise<Response> {
     const [conversation, before, after] = ["conversation", "before", "after"].map((name) => asked.get(name) ?? undefined);
     try {
-      if (!entry) return Response.json(await chats.read(pane, { conversation, before, after }) satisfies Chat);
+      if (!entry) return Response.json(await chats.read(pane, { conversation, before, after, once: asked.has("once") }) satisfies Chat);
       const detail = await chats.detail(pane, conversation ?? "", entry);
       if (detail) return Response.json(detail satisfies Detail);
     } catch { /* no such pane, or a place that is none */ }

@@ -54,8 +54,8 @@ export function TerminalFace({ pc, pane, drafts, front, offer }: FaceProps) {
       if (left) return;
       open = new TerminalBox(room.current!, host.current!, {
         url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, keeps, pc: machine, pane: id, agent: () => agent.current, whole: () => whole.current,
-        said: async () => {
-          const answer = await fetch(`${address}/v1/panes/${encodeURIComponent(id)}/chat`);
+        said: async (over) => {
+          const answer = await fetch(`${address}/v1/panes/${encodeURIComponent(id)}/chat?once`, { signal: over });
           return known(Entry, Chat.parse(await answer.json()).entries).flatMap((one) => one.type === "text" ? [one.text] : []);
         },
         link: (target) => {

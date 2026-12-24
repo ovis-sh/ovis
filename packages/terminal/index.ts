@@ -51,6 +51,8 @@ export type Link = { url: string } | { file: string };
 
 export interface Look { font: string; size: number; lineHeight: number; colors: Colors }
 
+export type Taken = (said: readonly string[]) => string;
+
 export interface TerminalOptions extends Look, TypingOptions {
   pictures: boolean;
   /** how far a wheel's turn goes, 1 as the program has it */
@@ -64,8 +66,8 @@ export interface TerminalOptions extends Look, TypingOptions {
   link: (target: Link) => void;
   /** what the agent has said, as far as that is known: where a copy ends a line that goes on there, it was only the edge of the screen */
   said: () => readonly string[];
-  /** the person marked `text` with the mouse and let go */
-  marked: (text: string) => void;
+  /** the person marked `text` with the mouse and let go; `as` is how it is copied once it is known what the agent has said */
+  marked: (text: string, as: Taken) => void;
   /** the program copies `text` (OSC 52) */
   copies: (text: string) => void;
   /** the question for a password on the screen, whose answer is not shown; null once it is answered */
@@ -233,11 +235,12 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     if (column > 0 && text.getLine(row)?.getCell(column)?.getWidth() === 0) column--;
     return { row, col: column };
   };
-  const marked = (): string => {
-    const agent = options.agent();
-    const raw = text.getSelection();
-    return trimCopiedText(agent ? unwrapAgentRows(raw, term.cols, text.getSelectionPosition()?.start.x ?? 0, options.said()) : raw);
+  /** What is marked now, whatever becomes of the mark, as a copy has it: lines that the agent said as one are one. */
+  const taken = (): Taken => {
+    const raw = text.getSelection(), agent = options.agent(), columns = term.cols, from = text.getSelectionPosition()?.start.x ?? 0;
+    return (said) => trimCopiedText(agent ? unwrapAgentRows(raw, columns, from, said) : raw);
   };
+  const marked = (): string => taken()(options.said());
   let pressed: { cell: Cell; click: MouseEventInit | null } | null = null;
   on(host, "mousedown", (event) => {
     if (event.button !== 0 || !event.isTrusted || !term.element!.contains(event.target as Node)) return;
@@ -260,7 +263,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     if (text.hasSelection()) {
       // two presses on an empty place mark blanks alone: what was copied before stays
       const words = marked();
-      if (words) options.marked(words);
+      if (words) options.marked(words, taken());
       return;
     }
     const cell = cellAt(event);
@@ -499,6 +502,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     get markEnds() { return text.getSelectionPosition()?.end.y ?? null; },
     /** the marked text as it is copied, "" with none */
     marked: (): string => text.hasSelection() ? marked() : "",
+    taken,
     /** what shows and up to 600 lines above it as plain text, for a phone to mark by itself */
     plain: (): string => extractNativeSelectText(text, term.cols, { endRow: Math.max(text.getSelectionPosition()?.end.y ?? 0, text.viewportY + term.rows - 1), agent: options.agent() !== null, assistantTexts: options.said() }),
     /** where the marked text begins and ends within `box`, null when that is out of sight */

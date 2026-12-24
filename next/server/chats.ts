@@ -12,7 +12,7 @@ import { search } from "./search.ts";
  */
 interface Found { terminal: string; folder: string; agent: Agent | undefined; /** Names the program that runs, where that can be told. */ program: string | undefined; /** Nobody has said anything in it yet, so no record is its own. */ unsaid?: true; chat: { conversation: string; records: Records; record: string; sure: boolean; /** The terminal shows something of it now. */ agrees: boolean } | null }
 
-export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined }
+export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined; /** Nobody looks on. */ once?: boolean }
 
 /** So many lines of a terminal a record is looked for in, and are the chat where there is none. */
 const LINES = 300;
@@ -70,8 +70,8 @@ export class Chats {
     return { terminal, folder: running.folder, agent, program, ...!record && since !== null && { unsaid: true as const }, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, agrees: shows, sure: shows || sameStatus || own !== undefined } : null };
   }
 
-  async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {
-    this.#watched = [pane, ...this.#watched.filter((other) => other !== pane)].slice(0, WATCHED);
+  async read(pane: string, { conversation, before, after, once }: From = {}): Promise<Chat> {
+    if (!once) this.#watched = [pane, ...this.#watched.filter((other) => other !== pane)].slice(0, WATCHED);
     const { terminal, agent, unsaid, chat, ...found } = await this.find(pane), program = agent?.models && found.program && { program: found.program };
     if (unsaid) return { from: "record", conversation: null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...program };
     if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...program };
