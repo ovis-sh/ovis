@@ -99,7 +99,7 @@ function tell(line: Json): Told[] {
   switch (line["type"]) {
     case "user":
       // a picture without a word is a message too
-      if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) return said("", line["origin"], picturesOf(blocks));
+      if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) { const held = picturesOf(blocks); return said(held.pictures ? "" : textOf(blocks), line["origin"], held); }
       return blocks.flatMap((block, i): Told[] => {
         // they stand with the first of its words
         if (block["type"] !== "tool_result") return isText(block) ? said(block["text"], line["origin"], blocks.findIndex(isText) === i ? picturesOf(blocks) : {}) : [];

@@ -764,16 +764,20 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByText("the whole file"));
 
     // a change by its lines, a command as one types it, a plan by its steps
-    pc.another("pay", talk({ type: "tool", name: "Edit", summary: "src/a.ts" }, { type: "tool", name: "Bash", summary: "Run the tests" }, { type: "tool", name: "TodoWrite", summary: "Plan" }));
+    pc.another("pay", talk({ type: "tool", name: "Edit", summary: "src/a.ts" }, { type: "tool", name: "Bash", summary: "Run the tests" }, { type: "tool", name: "TodoWrite", summary: "Plan" }, { type: "tool", name: "exec", summary: "git status" }));
     pc.details.set("e0", { given: { file_path: "src/a.ts", old_string: "one\ntwo\nthree", new_string: "one\n2\nthree" }, answer: "The file was updated" });
     pc.details.set("e1", { given: { command: "bun test\nbun run lint", description: "Run the tests" }, answer: Array.from({ length: 40 }, (_, i) => `test ${i + 1}`).join("\n") });
     pc.details.set("e2", { given: { todos: [{ content: "Look", status: "completed" }, { content: "Write", status: "in_progress" }] }, answer: null });
-    await page.getByRole("button", { name: /1 edit · 1 command/ }).tap();
-    for (const name of [/src\/a.ts/, /Run the tests/, /Plan/]) await page.getByRole("button", { name }).tap();
+    pc.details.set("e3", { given: { command: "git status", script: "await run('git status');\nawait run('rm -rf build');", cwd: "/home/me/shop" }, answer: null });
+    await page.getByRole("button", { name: /1 edit · 2 commands/ }).tap();
+    for (const name of [/src\/a.ts/, /Run the tests/, /Plan/, /git status/]) await page.getByRole("button", { name }).tap();
     const lines = async (): Promise<string[]> => (await page.locator(".work pre").first().locator("div div").allTextContents()).map((line) => line.trimEnd());
     await until(async () => JSON.stringify(await lines()) === JSON.stringify(["  one", "- two", "+ 2", "  three"]));
     equal(await page.getByText("The file was updated").count(), 0);
     await see(page.getByText("bun run lint"));
+    // a script by all of it, and not by the first command in it alone
+    await see(page.getByText("rm -rf build"));
+    await see(page.getByText("cwd: /home/me/shop"));
     equal(await page.getByText("description").count(), 0);
     equal(await page.getByText("test 40").count(), 0);
     await page.getByRole("button", { name: "Show all 40 lines" }).tap();

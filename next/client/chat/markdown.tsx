@@ -126,7 +126,7 @@ function words(token: Token): ReactNode {
 /** One of this PC, or one that is written there whole. Of one elsewhere `children` is the link: loading it would tell its server who reads. */
 function Image({ href, label, children }: { href: string; label: string; children: ReactNode }) {
   const address = useContext(PictureAddress), path = pathIn(href), inside = useContext(Within);
-  const url = inside ? null : /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(href) ? href : path === null || /^[a-z][a-z\d+.-]+:/i.test(href) ? null : address(path), part = useShots(url !== null);
+  const url = inside ? null : /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(href) ? href : path === null ? null : address(path), part = useShots(url !== null);
   return part && url ? <part.Shot url={url} label={plain(label)} look="h-auto max-w-full">{children}</part.Shot> : <>{children}</>;
 }
 
@@ -152,6 +152,8 @@ function placeOf(href: string): [LucideIcon, string, string?] {
 export const BoxAddress = createContext<(named: string, whole?: boolean) => string | null>(() => null);
 /** Where the browser gets a picture of the PC, as the text names it; null where nobody gives one. */
 export const PictureAddress = createContext<(named: string) => string | null>(() => null);
+/** Whether the PC is there now: what failed is worth another try then. */
+export const Live = createContext(true);
 /** In the words of a link, which leads where it says and not to a file they name. */
 const Within = createContext(false);
 /** A word that is surely a file: it has a folder before it and an end after its name. */

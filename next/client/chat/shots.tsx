@@ -1,29 +1,33 @@
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import { address } from "../way.ts";
+import { Live } from "./markdown.tsx";
 import { more } from "./more-words.ts";
 import { type Point, Viewer } from "./picture.tsx";
 
 const isHere = (url: string): boolean => /^(?:data|blob):/.test(url);
-/** Where the browser finds the picture at `url`; null until that is known. */
-function useSource(url: string): string | null {
-  const [made, setMade] = useState<string | null>(null);
+/** Where the browser finds the picture at `url`; null until that is known. One that did not come is asked for again with the next connection. */
+function useSource(url: string, live: boolean): string | null {
+  const [made, setMade] = useState<{ url: string; src: string | null } | null>(null), failed = made?.url === url && made.src === null;
+  const [again, setAgain] = useState(0);
+  useEffect(() => { if (live && failed) setAgain((n) => n + 1); /* only with a new connection */ /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [live]);
   useEffect(() => {
     if (!address || isHere(url)) return;
-    const over = new AbortController();
-    address(url, over.signal).then((found) => { if (!over.signal.aborted) setMade(found); }, () => {});
+    const over = new AbortController(), show = (src: string | null): void => { if (!over.signal.aborted) setMade({ url, src }); };
+    address(url, over.signal).then(show, () => show(null));
     return () => { over.abort(); setMade(null); };
-  }, [url]);
-  return address && !isHere(url) ? made : url;
+  }, [url, again]);
+  return address && !isHere(url) ? made?.url === url ? made.src : null : url;
 }
 
 /** One picture; a press shows it over the whole window. `children` stand there where the browser cannot draw it. */
 export function Shot({ url, label, look, children }: { url: string; label: string; look: string; children?: ReactNode }) {
-  const [at, setAt] = useState<Point | null>(null), [broken, setBroken] = useState(""), src = useSource(url);
+  const [at, setAt] = useState<Point | null>(null), [broken, setBroken] = useState(""), live = useContext(Live), src = useSource(url, live);
+  useEffect(() => { if (live) setBroken(""); }, [live]);
   if (broken === url) return <>{children}</>;
   return <>
     <button type="button" aria-label={label || more.picture} className="max-w-full min-w-11 cursor-zoom-in overflow-hidden rounded-md border border-hair-strong bg-raised align-top hover:border-line-strong"
       onClick={({ clientX, clientY, currentTarget }) => { const { left, top, width, height } = currentTarget.getBoundingClientRect(); setAt(clientX ? { x: (clientX - left) / width, y: (clientY - top) / height } : { x: .5, y: 0 }); }}>
-      {src && <img src={src} alt="" draggable={false} className={look} onError={() => setBroken(url)} />}
+      {src && <img loading="lazy" src={src} alt="" draggable={false} className={look} onError={() => setBroken(url)} />}
     </button>
     {at && src && <Viewer src={src} name={label || more.picture} at={at} close={setAt} />}
   </>;
@@ -33,7 +37,7 @@ export function Shot({ url, label, look, children }: { url: string; label: strin
 export function Shots({ urls, names = [] }: { urls: readonly string[]; names?: readonly string[] }) {
   return <>{urls.map((url, i) => {
     const label = names[i] ?? more.pictureOf(i + 1, urls.length);
-    return <Shot key={url} url={url} label={label} look="h-36 w-auto min-w-11 max-w-full object-cover object-top"><span className="self-end rounded-sm bg-raised px-2 py-px text-xs text-dim">{label}</span></Shot>;
+    return <Shot key={i} url={url} label={label} look="h-36 w-auto min-w-11 max-w-full object-cover object-top"><span className="self-end rounded-sm bg-raised px-2 py-px text-xs text-dim">{label}</span></Shot>;
   })}</>;
 }
 

@@ -11,7 +11,7 @@ import type { FaceProps } from "../screens/pane.tsx";
 import { t } from "../words.ts";
 import { ChatBox } from "./chat.tsx";
 import type { Acts } from "./entries.tsx";
-import { BoxAddress, PictureAddress } from "./markdown.tsx";
+import { BoxAddress, Live, PictureAddress } from "./markdown.tsx";
 import { ChatReader } from "./reader.ts";
 
 /** The chat of a pane, with the question that waits and the box a message is written in. */
@@ -35,13 +35,13 @@ export function Chat({ pc, pane, outbox, drafts }: FaceProps) {
   const answered = question && answerTo(sent, address, question);
   const answer = (options: string[], text: string | null): void => { if (question) void send({ kind: "answer", question, options, text }); };
   return (
-    <BoxAddress.Provider value={box}><PictureAddress.Provider value={picture}>
+    <BoxAddress.Provider value={box}><PictureAddress.Provider value={picture}><Live.Provider value={pc.connection === "live"}>
       <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} />
       {question && <Card key={question.id} question={question} sent={answered} answer={answer} watch={pc.watch} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
       {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
         send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
-    </PictureAddress.Provider></BoxAddress.Provider>
+    </Live.Provider></PictureAddress.Provider></BoxAddress.Provider>
   );
 }

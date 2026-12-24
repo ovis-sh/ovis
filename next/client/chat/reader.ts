@@ -19,6 +19,8 @@ export interface ChatView {
 
 /** So many entries of so many chats are kept on the device. */
 const KEPT_ENTRIES = 50, KEPT_CHATS = 20;
+/** What entries tell since: those kept before are read anew. */
+const FORM = 2;
 /** One question to the PC may hold up the next so long. */
 const PATIENCE_MS = 20_000;
 
@@ -34,7 +36,7 @@ export class ChatReader {
 
   constructor(private readonly address: string, private readonly pane: string) {
     this.at = `${address}/v1/panes/${encodeURIComponent(pane)}/chat`;
-    void kept<{ view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, entries: known(Entry, before.view.entries) }); });
+    void kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: known(Entry, before.view.entries) }); });
   }
 
   /** The conversation; null until something of it is known. */
@@ -123,7 +125,7 @@ export class ChatReader {
     const { entries, ...rest } = this.#view!;
     // cut short, what stands before the kept ones is not known: without `after` the next visit reads the newest page
     const whole = entries.length <= KEPT_ENTRIES;
-    await keep(this.#key, { at: Date.now(), view: { ...rest, entries: entries.slice(-KEPT_ENTRIES), ...whole ? {} : { before: null, after: null } } });
+    await keep(this.#key, { at: Date.now(), form: FORM, view: { ...rest, entries: entries.slice(-KEPT_ENTRIES), ...whole ? {} : { before: null, after: null } } });
     const all = await keptUnder<{ at: number }>("chat:").catch(() => []);
     for (const [key] of [...all].sort(([, a], [, b]) => b.at - a.at).slice(KEPT_CHATS)) void keep(`chat:${key}`, undefined);
   }

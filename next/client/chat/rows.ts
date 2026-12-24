@@ -57,28 +57,32 @@ const row = (sent: Sent): Row => ({ kind: "sent", id: sent.request, sent });
 
 const words = (text: string): string => text.replace(/\s+/g, " ").trim();
 
-/** Whether the record has the message by now: its words, after the entry that was the newest when it was written. */
-export function hasArrived({ what, state, unsure }: Sent, entries: readonly Entry[]): boolean {
+/** The entry that is this message, where the record has it by now: its words, after the entry that was the newest when it was written. */
+function arrived({ what, state, unsure }: Sent, entries: readonly Entry[], taken: ReadonlySet<Entry>): Entry | undefined {
   // what never left is not there, though somebody may have written the same elsewhere
-  if (what.kind !== "message" || state === "refused" || (state === "waiting" && !unsure)) return false;
+  if (what.kind !== "message" || state === "refused" || (state === "waiting" && !unsure)) return undefined;
   const from = entries.findIndex(({ id }) => id === what.after) + 1;
   // what it came after is not in sight: only one that was delivered may be anywhere here
-  if (from === 0 && what.after !== null && state !== "delivered") return false;
+  if (from === 0 && what.after !== null && state !== "delivered") return undefined;
   // files follow the words as paths, or as whatever the agent makes of them
-  const mine = words(what.text), isMine = (said: string): boolean => what.files.length === 0 ? said === mine
+  const mine = words(what.text), pictures = what.files.filter(({ file }) => isPicture(file)).length, isMine = (said: string): boolean => what.files.length === 0 ? said === mine
     : mine ? said.startsWith(mine) : what.files.some(({ name, path }) => said.includes(words(path ?? name)));
-  return entries.slice(from).some((entry) => entry.type === "user" && (isMine(words(entry.text)) || (!mine && entry.pictures !== undefined)));
+  return entries.slice(from).find((entry) => entry.type === "user" && !taken.has(entry) && (isMine(words(entry.text)) || (!mine && pictures > 0 && entry.pictures === pictures)));
 }
 
 /**
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
  * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered and never shows up there, as `/model`, goes once the agent is `resting`.
  */
-export const shown = (sent: readonly Sent[], entries: readonly Entry[], resting: boolean, now = Date.now()): Sent[] => {
-  const since = entries.find(({ at }) => at !== null)?.at ?? Infinity;
-  return sent.filter((item) => item.what.kind === "answer" ? item.state !== "delivered" || askedAt(item) >= since
-    : !hasArrived(item, entries) && !(item.state === "delivered" && resting && now - item.settled! > GONE_MS));
-};
+export function shown(sent: readonly Sent[], entries: readonly Entry[], resting: boolean, now = Date.now()): Sent[] {
+  const since = entries.find(({ at }) => at !== null)?.at ?? Infinity, taken = new Set<Entry>();
+  return sent.filter((item) => {
+    if (item.what.kind === "answer") return item.state !== "delivered" || askedAt(item) >= since;
+    const entry = arrived(item, entries, taken);
+    if (entry) taken.add(entry);
+    return !entry && !(item.state === "delivered" && resting && now - item.settled! > GONE_MS);
+  });
+}
 const GONE_MS = 20_000;
 
 /** A file of this device that the chat shows as a picture. */

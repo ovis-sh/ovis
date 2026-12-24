@@ -77,6 +77,17 @@ function said(content: unknown, at: number | null): Told[] {
   return answers || held.pictures ? [{ type: "user", at, text: answers, files: [], ...held, ...reply && { during: true } }] : [];
 }
 
+/** The patch in a script, out of the quotes it is written in; null where there is none, or its end is missing. */
+function patchIn(script: string): string | null {
+  const from = script.indexOf("*** Begin Patch"), quote = script[from - 1];
+  if (from < 0) return null;
+  if (quote !== '"' && quote !== "`" && quote !== "'") return script.slice(from);
+  let end = from;
+  while (end < script.length && script[end] !== quote) end += script[end] === "\\" ? 2 : 1;
+  if (end >= script.length) return null;
+  return script.slice(from, end).replace(/\\(u[\da-f]{4}|[^])/gi, (_, sign: string) => sign.length > 1 ? String.fromCharCode(parseInt(sign.slice(1), 16)) : ({ n: "\n", t: "\t", r: "\r" })[sign] ?? sign);
+}
+
 /** What a tool was given: JSON, or a script or a patch as it is. */
 function inputOf(given: unknown): Json {
   if (typeof given !== "string") return {};
@@ -84,11 +95,11 @@ function inputOf(given: unknown): Json {
     const { cmd, ...rest } = JSON.parse(given);
     return cmd === undefined ? rest : { command: cmd, ...rest };
   } catch {
-    const files = [...given.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(([, file]) => file);
+    const patch = patchIn(given), files = [...(patch ?? given).matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(([, file]) => file);
     // a script is known by the first command it runs
     const [, , cmd] = /\bcmd["']?\s*:\s*(["'`])((?:\\[^]|(?!\1)[^\\])*)\1/.exec(given) ?? [];
     const command = cmd?.replace(/\\([^])/g, (_, char: string) => ({ n: "\n", t: "\t" })[char] ?? char);
-    return files.length > 0 ? { path: files.join(", "), patch: given } : { ...command ? { command } : {}, script: given };
+    return files.length > 0 ? { path: files.join(", "), patch: patch ?? given } : { ...command ? { command } : {}, script: given };
   }
 }
 
