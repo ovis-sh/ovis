@@ -2400,6 +2400,23 @@ export const WAYS: Ways = {
     await until(async () => (await working()).join() === ["재시도 테스트", "환불 단추 만들기", "--retry 옵션"].join());
   } },
 
+  "a press on the clock over the agents counts though its orders come later": { size: { width: 1280, height: 900 }, async walk({ page, pc, open }) {
+    await page.addInitScript(`localStorage.setItem("ovis:agent-sort", '{"by":"name"}')`);
+    const bring = pc.hold(/\/arrange-.*\.js$/), opened = open("/next/pane/pay"), clock = page.getByRole("button", { name: "Sort agents: Name" });
+    await clock.click();
+    await until(() => pc.parts.some((path) => /\/arrange-/.test(path)) && pc.parts.some((path) => /\/menu-(?!words)/.test(path)));
+    const { x, y } = (await clock.boundingBox())!;
+    equal(await clock.locator("svg").count(), 0);
+    bring();
+    await opened;
+    const entry = page.getByRole("menuitem", { name: "Grouped by workspace" });
+    await see(entry);
+    const { x: left, y: top } = (await page.locator("[aria-label='Sort agents: Name']").boundingBox())!;
+    deepEqual([left, top], [x, y]);
+    await entry.click();
+    await see(page.getByRole("button", { name: "Sort agents: Grouped by workspace" }).locator("svg"));
+  } },
+
   "the helpers of an agent stand under it, and where they are folded away one that asks comes out": { async walk({ page, pc, open }) {
     pc.change("refund", { parent: "retry" });
     // a helper's own helper stands with the others
