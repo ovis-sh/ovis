@@ -8,6 +8,8 @@ const MOUSE = "\x1b[?1000h\x1b[?1006h";
 const TERMINAL = "/next/pane/pay/terminal";
 /** Every report of the mouse in what was typed. */
 const REPORTS = /\p{Cc}\[<\d+;\d+;\d+[Mm]/gu;
+/** Those of a mouse that only moves. */
+const HOVERS = /\p{Cc}\[<35;\d+;\d+M/gu;
 
 const face = (page: Page): Locator => page.locator("section.terminal").first();
 const canvas = (page: Page): Locator => face(page).locator(".pane-canvas");
@@ -54,9 +56,10 @@ const fingers = (page: Page, steps: readonly Record<number, At>[], ms = 16): Pro
   }
 }, { steps, ms });
 const middle = async (part: Locator): Promise<At> => { const { x, y, width, height } = (await part.boundingBox())!; return [x + width / 2, y + height / 2]; };
-const swipe = async (page: Page, by: number): Promise<void> => {
+/** With 50 ms from one place to the next it stands before it is lifted, and nothing glides on. */
+const swipe = async (page: Page, by: number, ms?: number): Promise<void> => {
   const [x, y] = await middle(canvas(page));
-  await fingers(page, Array.from({ length: 11 }, (_, step) => ({ 1: [x, y + by * step / 10] as At })));
+  await fingers(page, Array.from({ length: 11 }, (_, step) => ({ 1: [x, y + by * step / 10] as At })), ms);
 };
 /** Where a word is on the screen. */
 const wordAt = (page: Page, word: string): Promise<At> => face(page).evaluate((face, word) => {
@@ -592,6 +595,26 @@ export const TERMINAL_WAYS: Ways = {
     await gone(page.getByRole("button", { name: "To the newest" }));
   } },
 
+  "Codex goes as far as the finger, where herdr has nothing above it": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), pane = { kind: "pane", id: "pay", title: "Stop double payments", folder: "/work", agent: { id: "codex", name: "Codex" }, status: "idle" } as const;
+    const turned = async (): Promise<number> => {
+      const before = terminal.typed.length;
+      await swipe(page, 200, 50);
+      await Bun.sleep(300);
+      return terminal.typed.slice(before).match(REPORTS)?.length ?? 0;
+    };
+    pc.put(pane);
+    terminal.print(`\x1b[?1049h${MOUSE}$ `);
+    await open(TERMINAL);
+    await shows(page, "$");
+    const old = await turned();
+    pc.put({ ...pane, whole: true });
+    await Bun.sleep(300);
+    const own = await turned();
+    // herdr goes three rows for each, and Codex one
+    ok(old > 0 && own > 2 * old, `${old} and then ${own} turns`);
+  } },
+
   "two fingers change the letters, which stay so once they are lifted, and one on the keys ends what another does": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), size = (): Promise<string | null> => page.evaluate(() => localStorage.getItem("ovis:terminal-font-size"));
     // folded on a phone, until its letters are so small that it fits
@@ -708,6 +731,89 @@ export const TERMINAL_WAYS: Ways = {
     terminal.print("\r\n$ ");
     await see(line);
     equal(await line.inputValue(), "");
+  } },
+
+  "two taps paste where somebody chose that, and what the keys and the field were used for is counted": { async walk({ page, pc, open }) {
+    await chosen(page, { "terminal-double-tap-paste": true, "terminal-attach-button": true, "settings": { keyBarItems: [{ type: "text", text: "ls", enter: true }, { type: "control", control: "attach" }] } });
+    const terminal = pc.terminal("pay"), used = (): string[] => pc.told.flatMap(({ used }) => used ?? []);
+    terminal.print("$ here");
+    await open(TERMINAL);
+    await shows(page, "here");
+    await until(() => pc.told.length > 0);
+    await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: async () => "pasted" } }); });
+    const at = await middle(canvas(page)), none = {};
+    // two that have nothing to do with each other
+    await fingers(page, [{ 1: at }, none, none, none, none, none, none, { 1: at }], 60);
+    await fingers(page, [none, none, none, none, none, none, { 1: at }, none, { 1: [at[0], at[1] + 60] }], 60);
+    equal(terminal.typed, "");
+    await fingers(page, [none, none, none, none, none, none, { 1: at }, none, { 1: at }], 60);
+    await until(() => terminal.typed === "pasted");
+    // several lines that would run one by one are looked at first
+    await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: async () => "one\ntwo" } }); });
+    await fingers(page, [none, none, none, none, none, none, { 1: at }, none, { 1: at }], 60);
+    await until(async () => await page.getByRole("textbox", { name: "Input line" }).inputValue() === "one\ntwo");
+    equal(terminal.typed, "pasted");
+    await page.getByRole("textbox", { name: "Input line" }).fill("");
+    await tap(page.locator(`[data-key='text:"ls":1']`));
+    await until(() => terminal.typed === "pastedls\r");
+    await tap(page.getByRole("button", { name: "Attach files" }));
+    terminal.print("\r\nPassword: ");
+    const field = page.getByLabel("Password or PIN");
+    await field.fill("hidden");
+    await field.press("Enter");
+    await until(() => terminal.typed.endsWith("hidden\r"));
+    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+    await until(() => used().length > 0);
+    deepEqual(used(), ["terminal_double_tap_paste", "terminal_double_tap_paste", "key_bar_own_key", "terminal_attach", "terminal_password_field"]);
+    ok(pc.told.some(({ shown }) => shown?.includes("terminal_password_field")));
+  } },
+
+  "who shares a terminal with herdr's own window gives it back on leaving, and Codex gets the drag it was promised": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    await chosen(page, { "settings": { releasePaneAway: true, codexDrag: true } });
+    pc.change("pay", { agent: { id: "codex", name: "Codex" } });
+    const terminal = pc.terminal("pay"), leaves = (is: boolean): Promise<void> => page.evaluate(`document.hasFocus = () => ${!is}; dispatchEvent(new Event("${is ? "blur" : "focus"}"))`);
+    terminal.print("\x1b[?1002h\x1b[?1006h$ here");
+    await open(TERMINAL);
+    await shows(page, "here");
+    await until(() => terminal.sizes.length > 0);
+    const size = terminal.sizes.at(-1)!;
+    /** Nobody is here, and herdr's window has it. */
+    const lent = async (): Promise<void> => {
+      await leaves(true);
+      await until(() => terminal.sizes.at(-1) === "alone");
+      terminal.grid = { columns: 100, rows: 20 };
+      terminal.redraw();
+      await see(page.getByRole("button", { name: "Make the terminal as large as this window" }));
+    };
+    await leaves(false);
+    await lent();
+    // a mouse on its way over it takes nothing, nor does the key that leads to another window
+    await page.mouse.move(400, 300, { steps: 5 });
+    await page.keyboard.press("Alt");
+    equal(terminal.sizes.at(-1), "alone");
+    // the press that brings the window back is for nothing that stood there
+    terminal.typed = "";
+    await leaves(false);
+    await page.mouse.click(...await wordAt(page, "here"));
+    await until(() => terminal.sizes.at(-1) === size);
+    equal(terminal.typed.replace(HOVERS, ""), "");
+    terminal.redraw();
+    await gone(page.getByRole("button", { name: "Make the terminal as large as this window" }));
+    await lent();
+    // nor is one that takes it while the window is there
+    terminal.typed = "";
+    await page.mouse.click(...await wordAt(page, "here"));
+    await until(() => terminal.sizes.at(-1) === size);
+    terminal.redraw();
+    await gone(page.getByRole("button", { name: "Make the terminal as large as this window" }));
+    equal(terminal.typed.replace(HOVERS, ""), "");
+    const [x, y] = await wordAt(page, "here");
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 60, y, { steps: 5 });
+    await page.mouse.up();
+    // pressed, drawn and let go of
+    await until(() => /\[<0;\d+;\d+M.*\[<32;.*\[<0;\d+;\d+m/su.test(terminal.typed));
   } },
 
   "with a menu open nothing goes to the terminal": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {

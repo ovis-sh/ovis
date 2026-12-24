@@ -154,6 +154,12 @@ export class TerminalConnection {
     this.#wish++;
     this.#sized();
   }
+  /** Nobody uses it here now: the size it has is for who looks on the PC, as soon as somebody does. */
+  alone(): void {
+    this.#fit = "alone";
+    this.#wish++;
+    this.#sized();
+  }
   /** What this viewer has room for. The terminal gets it where it has its size from here. */
   room(grid: Grid): void {
     this.grid = grid;
@@ -374,8 +380,8 @@ export class TerminalConnection {
 
   /** Says what the PC has not been told of the size. */
   #sized(): void {
-    const { grid } = this, always = this.#fit === "always";
-    if (this.#told.wish !== this.#wish && this.#say(always ? { type: "size", ...grid, wish: this.#wish } : { type: "own", wish: this.#wish })) this.#told = { wish: this.#wish, grid: always ? grid : this.#told.grid };
+    const { grid } = this, fit = this.#fit, always = fit === "always";
+    if (this.#told.wish !== this.#wish && this.#say(always ? { type: "size", ...grid, wish: this.#wish } : { type: fit ?? "own", wish: this.#wish })) this.#told = { wish: this.#wish, grid: always ? grid : this.#told.grid };
     const { columns, rows } = this.#told.grid;
     if ((columns !== grid.columns || rows !== grid.rows) && this.#say({ type: "size", ...grid })) this.#told.grid = grid;
   }
