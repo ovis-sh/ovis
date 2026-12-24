@@ -42,6 +42,14 @@ it("shows the question of an agent that has just started, while the runtime does
   expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane" }, { kind: "question", pane: "p", options: [{ label: expect.stringMatching(/^No/) }, { label: expect.stringMatching(/^Yes/) }] }] });
 });
 
+it("tells an agent as working that the runtime calls blocked for a question it goes on without", async () => {
+  const screen = await Bun.file(join(import.meta.dir, "../agents/codex/recordings/0.179.0-aside.ansi")).text();
+  const panes = [{ ...reading.panes[0]!, agent: { id: "codex", name: "Codex" }, status: "blocked" as const }];
+  const list = new List({ ...fake({ reading: { ...reading, panes } }), state: async () => ({ agent: "codex", status: "blocked", mark: "1", since: null }), screen: async () => screen }, "desk");
+  await list.refresh();
+  expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane", status: "working" }] });
+});
+
 it("shows a dialog that a message opened, however long the agent worked before, also when nobody listened meanwhile", async () => {
   let screen = "", looks = 0;
   const now = { reading };

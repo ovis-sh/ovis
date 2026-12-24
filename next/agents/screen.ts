@@ -18,6 +18,17 @@ export function upTo(line: string, columns: number): string {
   return kept.trimEnd();
 }
 
+/** `line` up to column `columns`, and the rest. */
+export function parted(line: string, columns: number): [string, string] {
+  let width = 0, at = 0;
+  for (const char of characters(line)) {
+    if (width >= columns) break;
+    width += Bun.stringWidth(char);
+    at += char.length;
+  }
+  return [line.slice(0, at), line.slice(at)];
+}
+
 /**
  * Lines a terminal wrapped, as one. It wraps at a space, but breaks a word that is longer than `columns` where the line is
  * full: no space stood there.

@@ -52,13 +52,16 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
     const focus = focusOf(bytes);
     // whose screen loses the focus types nothing: where nobody here does, no attachment stays, which herdr-core would take the size of
     const passing = focus === false && !hand, channel = await (passing ? attachment(true) : typing());
-    if (focus !== false) channel.send(RESIZE, sizeOf(wanted ?? now));
-    if (focus === null) channel.send(DATA, bytes);
-    else channel.send(FOCUS, new Uint8Array([Number(focus)]));
-    // it takes what was typed before it answers this
-    const { state } = await frames.call("terminal.get", { terminal }) as { state: string };
-    if (passing) channel.send(CLOSE);
-    if (state !== "live") throw new Error(`${terminal} is over`);
+    try {
+      if (focus !== false) channel.send(RESIZE, sizeOf(wanted ?? now));
+      if (focus === null) channel.send(DATA, bytes);
+      else channel.send(FOCUS, new Uint8Array([Number(focus)]));
+      // it takes what was typed before it answers this
+      const { state } = await frames.call("terminal.get", { terminal }) as { state: string };
+      if (state !== "live") throw new Error(`${terminal} is over`);
+    } finally {
+      if (passing) channel.send(CLOSE);
+    }
   };
 
   /** For each who reads: what tells it that the connection is gone. */
