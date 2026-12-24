@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { press, question } from "./screen.ts";
+import { input, press, question, suggestion } from "./screen.ts";
 
 const FOLDER = new URL("recordings/", import.meta.url);
 const recorded = (name: string): string => Bun.stripANSI(readFileSync(new URL(name, FOLDER), "utf8")).replaceAll("\r", "");
@@ -75,4 +75,15 @@ it("takes an answered dialog, or one that is only quoted, for none", () => {
   for (const gap of ["\n", "\n\n"]) expect(question(`${screen}${gap}● Done. The tests pass.\n`)).toBeNull();
   const box = `${"─".repeat(119)}\n❯ \n${"─".repeat(119)}\n  ? for shortcuts\n`;
   expect(question(`${screen}\n\n${box}`)).toBeNull();
+});
+
+it("tells Claude's own words from typed ones by their colour and by the cursor", () => {
+  const on = (letter: string): string => `\x1b[7m${letter}\x1b[0m`, grey = (words: string): string => `\x1b[38;2;95;95;95m${words}\x1b[0m`;
+  const boxOf = (name: string) => (line: string): string => readFileSync(new URL(`${name}.ansi`, FOLDER), "utf8").replace(/^❯.*$/m, `❯ ${line}`);
+  const light = boxOf("2.1.357-light-tip"), plain = boxOf("2.1.357-no-color");
+  for (const line of [on("r") + grey("un the tests"), grey("run the tests")]) expect([line, input(light(line)), suggestion(light(line))]).toEqual([line, "empty", "run the tests"]);
+  // with the cursor at the beginning of what somebody typed, or none on the screen
+  for (const line of [`${on("r")}un the tests`, `${on("T")}ry "bun test" first`, on("/") + grey("clear"), grey("/clear")]) expect([line, input(light(line))]).toEqual([line, "draft"]);
+  for (const line of [`${on("T")}ry "bun test"`, 'Try "bun test"']) expect([line, input(plain(line))]).toEqual([line, "empty"]);
+  for (const line of [`${on("T")}ry "bun test" first`, `Try "bun test"${on(" ")}`]) expect([line, input(plain(line))]).toEqual([line, "draft"]);
 });

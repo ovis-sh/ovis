@@ -189,7 +189,7 @@ const SIGN = /^❯\s?(?:\[⧉ [^\]]+\])?/;
 export const written = (screen: Screen): string | null => box(screen)?.map(({ char }) => char).join("").replace(SIGN, "").trim() ?? null;
 
 /** Its tip for a new conversation, and how to get at the messages that wait. */
-const HINT = /^(?:Try "|Press up to )/;
+const HINT = /^(?:Try "[^"]*"|Press up to edit queued messages)$/;
 /** Claude's own words in the empty box, null when somebody typed there; undefined where that cannot be told. */
 function greyIn(screen: Screen): string | null | undefined {
   const found = box(screen);
@@ -201,11 +201,14 @@ function greyIn(screen: Screen): string | null | undefined {
   if (!words) return "";
   let length = 0;
   const all = found.filter(({ char }) => (length += char.length) > from), typed = all.filter(({ char }) => char.trim());
-  // dim in a dark theme; in a light one, or somebody's own, in the colour of what stands under the box; without colours only its hints are known
-  const under = colorsUnder(screen), isOwn = ({ dim, color }: Cell): boolean => dim || under.has(color);
-  // the cursor is drawn over their first letter, but behind what somebody typed, of which a command has a colour too
-  const cursor = all.find(({ inverse }) => inverse), first = typed[0]!;
-  if (typed.length > 1 && (typed.slice(1).every(isOwn) ? cursor ? cursor === first : first.dim || (isOwn(first) && first.char !== "/") : cursor === first && HINT.test(words))) return words;
+  const [first, ...rest] = typed, cursor = all.find(({ inverse }) => inverse), under = colorsUnder(screen);
+  // The cursor is drawn over the first letter of its own words, or nowhere, and somebody may have moved theirs there. In a
+  // dark theme they are dim. In a light one, or somebody's own, they have the colour of what stands under the box, and a
+  // command that was typed may have the same. Without colours only its hints are known
+  const isOwn = rest.length === 0 ? false : rest.every(({ dim }) => dim) ? first!.dim || cursor === first
+    : rest.every(({ dim, color }) => dim || under.has(color)) ? first!.char !== "/" && (cursor ? cursor === first : under.has(first!.color))
+    : under.size === 0 && (!cursor || cursor === first) && HINT.test(words);
+  if (isOwn) return words;
   return screen.includes("\x1b[") ? null : undefined;
 }
 
