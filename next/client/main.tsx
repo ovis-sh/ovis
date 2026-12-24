@@ -70,7 +70,8 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     if (!pane || !chosen) return;
     const told = toldBy(of, pane);
     if (paneOf(of, pane)) stood.add(chosen);
-    else if (told && !stood.has(chosen)) go(HOME + path.replace(/\/pane\/[^/]+/, `/pane/${encodeURIComponent(told)}`), true);
+    // what was kept from an earlier visit may know another one by that id
+    else if (told && of.connection === "live" && !stood.has(chosen)) go(HOME + path.replace(/\/pane\/[^/]+/, `/pane/${encodeURIComponent(told)}`), true);
   });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
   useEffect(() => { news.look(looked); });
