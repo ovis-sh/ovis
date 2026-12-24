@@ -1,8 +1,8 @@
 import { settings } from "./settings.ts";
 
 /**
- * Every word a person reads in the first picture, and those more than one part says, in the languages there are. What only the chat, the
- * terminal, the boxes or the usage limits say comes with them (`chat/words.ts`, `terminal/words.ts`, `box/words.ts`, `limits-words.ts`).
+ * Every word a person reads in the first picture, and those more than one part says, in the languages there are. What only a part says
+ * that is fetched later belongs beside that part, as the words of the chat, the terminal, the boxes, the usage limits and the menus are.
  */
 const en = {
   connection: { connecting: "Connecting…", live: "Connected", lost: "No connection", signed_out: "No connection", off: "No connection", update: "Update Ovis there to see it here", refused: "Does not let this PC in any more" }, lastSeen: (when: string) => `Last seen ${when}`,
@@ -18,7 +18,7 @@ const en = {
   minutes: (n: number) => `${n}m`, hours: (n: number) => `${n}h`, days: (n: number) => `${n}d`,
   working: "Working", background: "Background",
   gone: "This terminal is not open any more.", pick: "Pick an agent on the left.", noneOpen: "Nothing is open on this PC.", toLast: "Open the last one",
-  more: "More", nextWaiting: "Open the next one that waits", toFace: { terminal: "Switch to the terminal", chat: "Switch to the chat" }, copyLink: "Copy link", openInOld: "Open in the old Ovis", toEarlier: "Back to the earlier screens",
+  more: "More", chosen: "Chosen", nextWaiting: "Open the next one that waits", toFace: { terminal: "Switch to the terminal", chat: "Switch to the chat" }, copyLink: "Copy link", openInOld: "Open in the old Ovis", toEarlier: "Back to the earlier screens",
   pulls: (n: number, state: string) => `${n} pull requests, first: ${state}`, pullState: { failing: "Checks fail", changes: "Changes requested", pending: "Checks are running", open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" },
   memory: "Memory", disk: "Disk", load: "Load", loadOf: (name: string) => `What ${name} has to do`, loadAverage: "On average over 1, 5 and 15 minutes", cores: (n: number) => n === 1 ? "1 core" : `${n} cores`, upFor: (time: string) => `up for ${time}`,
   needYou: (n: number) => n === 1 ? "1 needs you" : `${n} need you`,
@@ -79,7 +79,7 @@ const ko: Words = {
   minutes: (n) => `${n}분`, hours: (n) => `${n}시간`, days: (n) => `${n}일`,
   working: "일하는 중", background: "백그라운드",
   gone: "이 터미널은 이제 없어요.", pick: "왼쪽에서 에이전트를 고르세요.", noneOpen: "이 PC에 열린 것이 없어요.", toLast: "마지막에 보던 것 열기",
-  more: "더 보기", nextWaiting: "다음 응답 필요 패널 열기", toFace: { terminal: "터미널로 바꾸기", chat: "채팅으로 바꾸기" }, copyLink: "링크 복사", openInOld: "이전 Ovis에서 열기", toEarlier: "이전 화면으로 돌아가기",
+  more: "더 보기", chosen: "선택됨", nextWaiting: "다음 응답 필요 패널 열기", toFace: { terminal: "터미널로 바꾸기", chat: "채팅으로 바꾸기" }, copyLink: "링크 복사", openInOld: "이전 Ovis에서 열기", toEarlier: "이전 화면으로 돌아가기",
   pulls: (n, state) => `PR ${n}개, 먼저 볼 것: ${state}`, pullState: { failing: "검사 실패", changes: "수정 요청됨", pending: "검사 중", open: "열림", draft: "초안", merged: "병합됨", closed: "닫힘" },
   memory: "메모리", disk: "디스크", load: "부하", loadOf: (name) => `${name}의 상태`, loadAverage: "1분, 5분, 15분 평균", cores: (n) => `코어 ${n}개`, upFor: (time) => `켜진 지 ${time}`,
   needYou: (n) => `응답 필요 ${n}개`,

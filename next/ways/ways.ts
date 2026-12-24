@@ -1247,6 +1247,62 @@ export const WAYS: Ways = {
     equal(await page.locator(".says img, .says a").count(), 0);
   } },
 
+  "a part of a chat that cannot be drawn takes no other with it, and its words can be read": { async walk({ page, pc, open }) {
+    // no calendar has that day
+    pc.say("pay", { type: "user", id: "bad", at: 9e15, text: "Words of **that** day", files: [] }, { type: "text", id: "good", at: Date.now(), text: "And what came after" });
+    await open();
+    await see(page.getByText("Words of **that** day", { exact: true }));
+    await see(page.getByText("This part could not be shown."));
+    await see(page.getByText("And what came after"));
+    // it is drawn anew once it is another one
+    pc.say("pay", { type: "user", id: "bad", at: Date.now(), text: "Words of **today**", files: [] });
+    await see(page.locator(".me strong", { hasText: "today" }));
+    await gone(page.getByText("This part could not be shown."));
+  } },
+
+  "a chat or a box that breaks leaves all else to work with, and a press draws it anew": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.page = 3;
+    // the older messages and a long file ask for one
+    pc.files.set("/home/me/shop/long.txt", "line\n".repeat(30_000));
+    await page.addInitScript("globalThis.Watch = globalThis.IntersectionObserver; globalThis.IntersectionObserver = class { constructor() { throw new Error('no watch'); } }");
+    await open("/next/pane/pay/file/long.txt");
+    await see(page.locator("[data-box]").getByText("no watch"));
+    await until(async () => await page.getByText("no watch").count() === 2);
+    await box(page).fill("Go on");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await until(() => pc.typed.includes("pay gets Go on"));
+    // and what did not go is seen
+    pc.next = (request) => ({ request, result: "refused", why: "draft" });
+    await box(page).fill("And then");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await see(page.getByText("somebody's words stand in the terminal's input line"));
+    await page.getByRole("link", { name: "Terminal", exact: true }).click();
+    await see(page.locator(".pane-terminal"));
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
+    await page.evaluate("globalThis.IntersectionObserver = globalThis.Watch");
+    await page.getByRole("button", { name: "Try again" }).first().click();
+    await see(page.getByRole("log", { name: "Chat" }));
+    await page.locator("[data-box]").getByRole("button", { name: "Close" }).click();
+    await gone(page.locator("[data-box]"));
+  } },
+
+  "a page that breaks as a whole says so, and is loaded anew": { async walk({ page, pc, open }) {
+    await open();
+    await see(box(page).or(card(page)));
+    await page.evaluate("globalThis.URL = class { constructor() { throw new Error('no address'); } }");
+    pc.change("pay", { status: "working" });
+    await see(page.getByText("Ovis stopped on a mistake of its own."));
+    await see(page.getByRole("link", { name: "Open in the old Ovis" }));
+    await page.getByRole("button", { name: "Load again" }).tap();
+    await see(page.getByRole("log", { name: "Chat" }));
+    // or before anything of it is drawn
+    await page.addInitScript("const media = matchMedia; globalThis.matchMedia = (of) => { if (of.includes('scheme')) throw new Error('no theme'); return media(of); }");
+    await page.reload();
+    await see(page.getByText("Ovis stopped on a mistake of its own."));
+    await see(page.getByText("no theme"));
+  } },
+
   "the list: the folders of every PC, found by what is in them": { async walk({ page, open }) {
     await open("/next/");
     await see(page.getByRole("link", { name: /landing/ }));
@@ -2112,17 +2168,26 @@ export const WAYS: Ways = {
     await open("/next/");
     await stands("/next/pc/mini/pane/flag/terminal");
     await see(page.getByRole("heading", { name: "--retry 옵션" }));
-    // it goes off, and somebody closes what they look at on their own
     await page.getByRole("link", { name: /brave-valley/ }).first().click();
     await stands("/next/pane/count/terminal");
+    await page.getByRole("link", { name: /landing/ }).first().click();
+    await stands("/next/pc/mini/pane/flag/terminal");
+    // who looks at a pane when its PC goes stays there
     mini.off = true;
     mini.cut();
     await Bun.sleep(5_000);
+    await stands("/next/pc/mini/pane/flag/terminal");
+    await open("/next/");
+    await stands("/next/pane/count/terminal");
     for (const id of ["count", "log"]) pc.ends(id);
     await until(() => /^\/next\/pane\//.test(new URL(page.url()).pathname) && !page.url().includes("/count/") && !page.url().includes("/log/"));
   } },
 
-  "a PC with nothing open says how to begin": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+  "a PC with nothing open says how to begin, also where a pane was open the last time": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    await open("/next/pane/count/terminal");
+    await see(page.getByRole("link", { name: /landing/ }).first());
+    await written(page);
+    await page.goto("about:blank");
     for (const [one, panes] of [[pc, ["pay", "export", "retry", "count", "log", "refund"]], [pcs.get("mini")!, ["flag"]], [pcs.get("hatch")!, ["copy"]]] as const) for (const pane of panes) one.ends(pane);
     await open("/next/");
     await page.getByRole("main").getByRole("link", { name: "New work" }).click();

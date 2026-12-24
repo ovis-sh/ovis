@@ -12,7 +12,7 @@ const page = serverIdOfPath(location.pathname)!;
 
 nobodyChanged();
 const shown = new Shown(page), root = document.getElementById("root")!;
-new MutationObserver((_, shows) => { if (root.childElementCount) { shows.disconnect(); nextShows(); } }).observe(root, { childList: true });
+new MutationObserver((_, shows) => { if (root.querySelector(":scope > :not([data-broke])")) { shows.disconnect(); nextShows(); } }).observe(root, { childList: true });
 // WebKit shows a page that somebody comes back to as it was left: another may be signed in by now, and in the app nothing that it waits for comes any more
 window.addEventListener("pageshow", ({ persisted }) => { if (persisted) location.reload(); });
 

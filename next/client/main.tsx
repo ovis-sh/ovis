@@ -6,15 +6,15 @@ import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
 import { cameAlone, go, onNavigate } from "./go.ts";
+import { Broke, Held, useBroken } from "./held.tsx";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
 import { later } from "./later.ts";
 import { News } from "./news.ts";
-import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { besideOf, canBegin, inNeed, isAway, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
+import { besideOf, canBegin, inNeed, isAway, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
@@ -47,6 +47,8 @@ function match(pattern: string, path: string): Record<string, string> | null {
 }
 
 const useSheet = later(() => import("./sheet.tsx"));
+/** Comes after the first picture, or with the first thing it has to tell. */
+const useNote = later(() => import("./note.tsx"));
 
 /** The last screen beside the list, on this device: what a phone shows behind its list. */
 const LAST = "ovis:next-last";
@@ -78,14 +80,15 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const stood = useRef<{ key: string; views: readonly PcView[]; pc: PcView; pane: string }>(undefined), [, again] = useState(0);
   const pane = shown?.Screen === PaneScreen ? shown.at["pane"]! : undefined, key = pane === undefined ? "" : `${shown!.at["pc"]}|${pane}`, pc = views.find(({ address }) => address === shown?.at["pc"]);
   const gone = stood.current?.key === key && pc?.connection === "live" && !paneOf(pc, pane!) ? stood.current : undefined, pcs = gone && here ? gone.views : views;
-  // where nothing stands beside the list of a wide window, what was looked at last does, or before that, if it has ended meanwhile. Its keyboard is for who types nowhere else
-  const opened = useRef<{ href: string; at: number }>(undefined), came = opened.current?.href === HOME + path ? opened.current : undefined;
-  const none = !shown || (came && !gone && pane !== undefined && (!pc || (pc.connection === "live" && !paneOf(pc, pane)))), last = none && !narrow ? lastLooked(views) : undefined;
+  // where nothing stands beside the list of a wide window, what was looked at last does; and what was before that, where its PC now says that it has ended, or does not answer while others do
+  const opened = useRef<string>(undefined), came = opened.current === HOME + path, ended = pane !== undefined && (!pc || (pc.connection === "live" && !paneOf(pc, pane)));
+  const last = !narrow && (!shown || (came && (ended || isAway(views, pc!)))) ? lastLooked(views) : undefined;
   useLayoutEffect(() => {
-    if (last === undefined) { if (!came) opened.current = undefined; return; }
-    opened.current = { href: last, at: performance.now() };
-    // what somebody began to type there is not to go on here
-    go(last, true, cameAlone() || document.activeElement !== document.body || (came !== undefined && pressed > came.at));
+    // its keyboard is for who types nowhere else, nor had begun to in the one before it
+    if (last !== undefined) return go(opened.current = last, true, came || cameAlone() || document.activeElement !== document.body);
+    if (came && ended) go(`${HOME}/`, true);
+    // from here on it stands there as one that somebody chose
+    if (!came || ended || pc?.connection === "live") opened.current = undefined;
   });
   useLayoutEffect(() => {
     if (!gone) {
@@ -123,10 +126,10 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   // before the list is drawn, whose link to this pane leads to the face one sees
   if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
-  const list = <List {...given} chosen={chosen} />;
-  const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
+  const list = <Held as="list"><List {...given} chosen={chosen} /></Held>;
+  const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><shown.Screen {...given} /></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
-  const note = (here || !narrow) && <Note pcs={pcs} news={news} outbox={outbox} />;
+  const top = useNote(useSyncExternalStore(news.subscribe, () => news.items().length > 0)), note = top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
   return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
@@ -138,7 +141,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
 /** What a wide window says beside its list while there is nothing to show there. */
 function Nothing({ pcs }: { pcs: readonly PcView[] }) {
   const own = ownOf(pcs), silent = pcOf(own);
-  if (pcs.some((pc) => !isAway(pcs, pc) && workspacesOf(pc).length > 0)) return t.pick;
+  if (shownOf(pcs).some((pc) => !isAway(pcs, pc) && workspacesOf(pc).length > 0)) return t.pick;
   if (own.connection !== "live") return t.connection[own.connection];
   if (silent?.problem) return t.runtimeSilent(silent.runtime);
   return canBegin(pcs, own) ? <a className="text-accent" href={`${HOME}${own.address}/new`}>{t.newWork}</a> : t.noneOpen;
@@ -190,6 +193,7 @@ function followKeyboard(): void {
 /** Without a chat on the screen it comes after the list, for the first tap on a row, and to be there while the PC is off. */
 const fetchChat = (): void => { useChat.get().catch(() => {}); };
 
+const root = createRoot(document.getElementById("root")!);
 async function start(): Promise<void> {
   document.documentElement.lang = language;
   followTheme();
@@ -233,18 +237,18 @@ async function start(): Promise<void> {
   void stayOn().catch((error: unknown) => { console.warn(error); });
 
   const news = new News(all, outbox);
-  createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
+  root.render(<StrictMode><Held as="page"><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other
 const opened = match("/pane/:pane", screenAt(location.href).slice(HOME.length));
 if (opened) { fetchChat(); askAhead(opened["pc"]!, opened["pane"]!); }
-void start();
+start().catch((error: unknown) => { console.error(error); root.render(<Broke as="page" error={error} />); });
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come
 setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
-  for (const menu of [useListMenu, usePaneMenu]) menu.want();
+  for (const part of [useNote, useListMenu, usePaneMenu, useBroken]) part.want();
 }, navigator.serviceWorker?.controller ? 0 : 3_000);
 // it keeps this page for a time without a connection
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(({ active }) => active?.postMessage({ keep: `${HOME}/` })).catch((error: unknown) => { console.warn(error); });
