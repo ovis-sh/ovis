@@ -44,6 +44,8 @@ export interface Host {
   access(owner: string | null): Access;
   /** Nobody wants to hear of this pane. */
   muted(pane: string): boolean;
+  /** Somebody uses Ovis on a device, for the next `ms` at least: the host's own alerts wait as well. */
+  here?(ms: number): void;
   /** The other PCs it passes requests on to, in the order they are listed. */
   others(): { id: string; name: string }[];
   counts?: Counts;
@@ -228,7 +230,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/alerts") return alert(request, searchParams.get("endpoint"), owner);
       if (pathname === "/v1/here") {
         const refused = use("POST");
-        if (!refused) here = Date.now();
+        if (!refused) { here = Date.now(); host?.here?.(HERE_MS); }
         return refused ?? new Response(null, { status: 204 });
       }
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
