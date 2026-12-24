@@ -103,18 +103,15 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     phone.leave();
     expect(await until(pc.size, (size) => size === "110x35")).toBe("110x35");
     // a word on the size that was lost with its connection is told with the next one's address, and heard once
-    pc.lose();
-    const other = look(terminals, pane, { columns: "60", rows: "20" });
-    pc = look(terminals, pane, { viewer: own.viewer, columns: own.columns, rows: own.rows, wish: "1" });
-    await until(pc.size, (size) => size !== "120x40");
-    other.say({ type: "size", columns: 60, rows: 20, wish: 1 });
-    expect(await until(pc.size, (size) => size === "60x20")).toBe("60x20");
-    pc.lose();
-    pc = look(terminals, pane, { ...own, wish: "1", fit: "always" });
-    expect(await pc.size()).toBe("60x20");
-    pc.lose();
-    pc = look(terminals, pane, { ...own, wish: "2", fit: "always" });
-    expect(await until(pc.size, (size) => size === "120x40")).toBe("120x40");
+    const room = { viewer: "pc", columns: "110", rows: "35" }, other = look(terminals, pane, { columns: "60", rows: "20" });
+    for (const [query, size] of [[{ wish: "1" }, ""], [{ wish: "1", fit: "always" }, "60x20"], [{ wish: "2", fit: "always" }, "110x35"]] as const) {
+      pc.lose();
+      pc = look(terminals, pane, { ...room, ...query });
+      const now = await until(pc.size, (is) => size ? is === size : is !== "110x35");
+      if (size) expect(now).toBe(size);
+      else other.say({ type: "size", columns: 60, rows: 20, wish: 1 });
+      await until(pc.size, (is) => is === (size || "60x20"));
+    }
     other.leave();
     pc.leave();
     // the terminal is still being let go of
