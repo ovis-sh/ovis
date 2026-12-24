@@ -94,6 +94,8 @@ const firstFace = (pc: PcView, pane: string): string => paneOf(pc, pane)?.agent 
 export const faceOf = (pc: PcView, pane: string): string => faces.get(`${pc.address}|${pane}`) ?? firstFace(pc, pane);
 
 export const linkTo = (pc: PcView, pane: string, face = faceOf(pc, pane)): string => `${HOME}${pc.address}/pane/${encodeURIComponent(pane)}${face && `/${face}`}`;
+/** Where new work begins in a new tab of `workspace`. */
+export const linkToNew = (pc: PcView, workspace: string): string => `${HOME}${pc.address}/new/${encodeURIComponent(workspace)}`;
 /** Where agents wait for an answer, from `place` (`address|pane`) on and round again, so that one after the other has its turn. On a PC that is hidden they do while somebody is there. */
 export function waitingAfter(pcs: readonly PcView[], place: string | undefined): string[] {
   const shown = shownOf(pcs);
