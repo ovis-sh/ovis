@@ -139,7 +139,7 @@ document.addEventListener("visibilitychange", () => void tell());
 const turned = (): void => { if (at !== width()) { void tell(); at = width(); } };
 window.addEventListener("resize", turned);
 // a browser may say that the window has another size before its media queries know, and nothing after that
-NARROW.addEventListener("change", turned);
+matchMedia(NARROW).addEventListener("change", turned);
 let looks = 0;
 setInterval(() => {
   if (document.hidden || over) return;
