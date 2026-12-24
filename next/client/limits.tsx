@@ -79,6 +79,8 @@ function Source({ pcs, source, change }: { pcs: readonly PcView[]; source: strin
 
 function Card({ account: { agent, account, plan, windows, extra, spare, problem, pc, off, read }, chosen: { count }, now }: { account: Account; chosen: Choice; now: number }) {
   const [open, folded] = foldable(windows, now), [unfolded, setUnfolded] = useState(false), at = account.lastIndexOf("@"), old = off;
+  // the first of them is over by now, where nothing newer came
+  const left = !spare ? 0 : spare.count - (spare.ends !== null && spare.ends <= now ? 1 : 0);
   const row = (window: Window, label = window.of === null ? t.spans[window.span] : `${t.spans[window.span]} · ${partOf(window)}`): ReactNode => {
     const over = isOver(window, now), part = over ? 0 : percentOf(window.used, count);
     return <Row key={label} label={label} value={over ? "—" : t.counted(percent(part), count)} part={part} tone={over ? null : toneOf(window.used)} old={old}
@@ -100,8 +102,8 @@ function Card({ account: { agent, account, plan, windows, extra, spare, problem,
         {unfolded && <div className="ml-0.5 flex flex-col gap-2 border-l-2 border-hair pl-2.5">{folded.map((window) => row(window, folded.filter(({ of }) => of === window.of).length > 1 ? undefined : partOf(window)))}</div>}
       </div>}
       {extra && <div className={windows.length > 0 ? "border-t border-hair pt-2" : ""}><Extra extra={extra} count={count} old={old} /></div>}
-      {spare !== undefined && spare.count > 0 && <div className={windows.length > 0 && !extra ? "border-t border-hair pt-2" : ""}><Row label={t.spare} value={t.spareLeft(spare.count)} tone="ok" old={old} back={spare.ends !== null && spare.ends > now && <Back at={spare.ends} now={now} say={t.endsIn} />} /></div>}
-      {windows.length === 0 && !extra && !spare?.count && !problem && <p className="text-xs text-dim">{t.noLimits}</p>}
+      {left > 0 && <div className={windows.length > 0 && !extra ? "border-t border-hair pt-2" : ""}><Row label={t.spare} value={t.spareLeft(left)} tone="ok" old={old} back={spare?.ends && spare.ends > now && <Back at={spare.ends} now={now} say={t.endsIn} />} /></div>}
+      {windows.length === 0 && !extra && left === 0 && !problem && <p className="text-xs text-dim">{t.noLimits}</p>}
     </li>
   );
 }

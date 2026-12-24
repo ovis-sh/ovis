@@ -10,7 +10,7 @@ import { limits as codex } from "./codex/limits.ts";
 import { limits as copilot } from "./copilot/limits.ts";
 import { limits as cursor } from "./cursor/limits.ts";
 import { limits as grok } from "./grok/limits.ts";
-import { eachKey, placeOf } from "./homes.ts";
+import { eachKey, placeOf, run } from "./homes.ts";
 import { limits as opencode } from "./opencode/limits.ts";
 
 const kept = { ...process.env };
@@ -86,6 +86,10 @@ there("Grok: each sign-in, one without a name by its place, and nothing used whe
   // one key in two places is one account, by the names of both; an empty name is none
   await write(".grok/auth.json", { default: { key: "one", user_id: "", principal_id: "p" }, a: { key: "two" }, b: { key: "two" } });
   expect((await grok.accounts()).map(({ ids }) => ids)).toEqual([["grok:p"], [placeOf("grok", "a"), "grok:a", placeOf("grok", "b"), "grok:b"]]);
+  // another key in its place is somebody else's, as far as anybody can tell
+  const [, nameless] = await grok.accounts();
+  await write(".grok/auth.json", { a: { key: "three" } });
+  expect(await nameless!.key()).toEqual({ none: "signed_out" });
 });
 
 there("Antigravity: by its own program alone, and not with a key of the API", async () => {
@@ -112,6 +116,9 @@ there("OpenCode: the key and the console's sign-in it uses, not one of before no
   expect(await told(opencode, answer)).toEqual([[placeOf("opencode", folder), "OpenCode Go", { key: "old" }, read]]);
   // a key without the plan is no account
   expect((await told(opencode, refused)).map((account) => (account as unknown[])[3])).toEqual([null]);
+  const [before] = await opencode.accounts();
+  await write(".local/share/opencode/auth.json", { opencode: { type: "api", key: "new" } });
+  expect(await before!.key()).toEqual({ none: "signed_out" });
   // wherever its database is, it is known by the folder
   process.env["OPENCODE_DB"] = join(home, "other/store.db");
   expect((await opencode.accounts()).map(({ ids }) => ids)).toEqual([[placeOf("opencode", folder)]]);
@@ -152,4 +159,12 @@ it("reads a key from the next place that has it where the first is locked", asyn
   const all = eachKey([["same", at("one", { none: "locked" })], ["same", at("two", { key: "two" })], ["same", at("three", { key: "three" })]]);
   expect(all.map(({ ids }) => ids)).toEqual([["one", "two", "three"]]);
   expect(await all[0]!.key()).toEqual({ key: "two" });
+});
+
+there("waits for no program that does not end, also where it does not listen", async () => {
+  await Bun.write(join(home, ".local/bin/stubborn"), "#!/bin/sh\ntrap '' TERM\nwhile :; do sleep .1; done\n");
+  chmodSync(join(home, ".local/bin/stubborn"), 0o755);
+  const began = Date.now();
+  expect(await run(["stubborn"], 100)).toBeNull();
+  expect(Date.now() - began).toBeLessThan(4_000);
 });

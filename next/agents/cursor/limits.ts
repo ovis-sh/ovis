@@ -40,7 +40,9 @@ export const limits: Limits = {
         return whose && whose.sub === owner.sub && (whose.exp ?? Infinity) * 1000 > Date.now() ? { key: now.token, plan: now.plan } : { none: "signed_out" };
       } }];
     }));
-    return found.flat();
+    const all = found.flat();
+    // both may be the same person's, and only one of them say the address
+    return all.map((account) => ({ ...account, name: all.find(({ ids, name }) => ids[0] === account.ids[0] && name.includes("@"))?.name ?? account.name }));
   },
 
   async read(ask) {

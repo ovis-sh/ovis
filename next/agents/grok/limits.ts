@@ -20,7 +20,7 @@ export const limits: Limits = {
       ids: id ? [`grok:${id}`] : [placeOf("grok", slot), `grok:${slot}`], name: signIn.email ?? id ?? slot, workspace: signIn.email ? id : null, ...id ? {} : { here: true, whose: digestOf(signIn.key) },
       async key() {
         const now = (await signIns()).find(([other]) => other === slot)?.[1];
-        return now && idOf(now) === id && (momentOf(now.expires_at ?? now.expires) ?? Infinity) > Date.now() ? { key: now.key } : { none: "signed_out" };
+        return now && idOf(now) === id && (id || now.key === signIn.key) && (momentOf(now.expires_at ?? now.expires) ?? Infinity) > Date.now() ? { key: now.key } : { none: "signed_out" };
       },
     }];
   })),

@@ -61,7 +61,8 @@ export const limits: Limits = {
     const owner = ownerOf(one);
     return { ...owner, async key() {
       const now = (await found()).find(({ place }) => place === one.place);
-      if (!now || ownerOf(now).ids.join() !== owner.ids.join()) return { none: "signed_out" };
+      const whose = now && ownerOf(now);
+      if (!now || whose?.ids.join() !== owner.ids.join() || whose.whose !== owner.whose) return { none: "signed_out" };
       if ("key" in now) return { key: now.key };
       return isOver(now.signIn) ? { none: "signed_out" } : { key: now.signIn.access };
     } };
