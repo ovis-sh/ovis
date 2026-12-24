@@ -27,11 +27,6 @@ export interface Way {
   today: (pc?: string, pane?: string, view?: string) => string;
 }
 
-declare global {
-  // eslint-disable-next-line no-var -- only `var` declares what stands on globalThis
-  var ovisWay: Way | undefined;
-}
-
 const browsers: Way = {
   home: "/next",
   served: true,
@@ -41,7 +36,7 @@ const browsers: Way = {
   today: (pc = "", pane, view = "") => pane === undefined ? "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", pane, view })}`,
 };
 
-const way = globalThis.ovisWay ?? browsers;
+const way = (globalThis as { readonly ovisWay?: Way }).ovisWay ?? browsers;
 export const { home: HOME, served: SERVED, openSocket, address, download, openAlone, today } = way;
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init);
