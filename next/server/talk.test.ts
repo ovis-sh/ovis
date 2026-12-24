@@ -23,7 +23,7 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
   return {
     typed, written, talk, look: async () => { program = (await chats.program("p"))!; }, change: async (to: { model: string } | { effort: string }) => await talk.model("p", { request: crypto.randomUUID(), program, ...to }), stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string, over?: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null, over })).result,
-    answer: async (text: string) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text })).result,
+    answer: async (text: string | null, more: { back?: true; over?: string } = {}) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text, ...more })).result,
   };
 }
 const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, "../agents", name)).text();
@@ -144,6 +144,23 @@ it("answers a question also where the runtime calls the agent done once the word
   // the like of it at once, and an Enter that was not taken
   expect(await answered(empty, "blocked")).toBe("delivered");
   expect(await answered(written, "blocked")).toBe("unclear");
+}, 15_000);
+
+it("goes back to the question before where there is one, and puts other words in the place of those it was answered with", async () => {
+  const [second, first, own] = await Promise.all(["many", "option", "own"].map((name) => recorded(`claude/recordings/2.1.357-ask-back-${name}.ansi`))) as [string, string, string];
+  const asks = (...screens: string[]) => pane("claude", (after) => screens[after] ?? "", (after) => ({ status: after < screens.length ? "blocked" : "working", mark: `p.${after < screens.length ? 0 : 1}` }));
+  const back = asks(second, first);
+  expect(await back.answer(null, { back: true })).toBe("delivered");
+  // the first has none before it
+  expect(await back.answer(null, { back: true })).toBe("refused");
+  expect(back.typed).toEqual([{ key: "left" }]);
+  const says = (words: string): string => own.replace("mongo, please", words), again = asks(own, says("Type something else"), says("sqlite, please"));
+  expect(await again.answer("sqlite, please", { over: "mongo, please" })).toBe("delivered");
+  expect(again.typed).toEqual([{ key: "ctrl+u" }, { text: "sqlite, please" }, { key: "enter" }]);
+  // somebody at the terminal wrote others there meanwhile: those stay
+  const other = asks(says("their own"));
+  expect(await other.answer("sqlite, please", { over: "mongo, please" })).toBe("refused");
+  expect(other.typed).toEqual([]);
 }, 15_000);
 
 it("knows a message that went into a queue which shows only how many there are", async () => {
