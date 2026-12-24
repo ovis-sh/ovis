@@ -3,6 +3,11 @@ import type { PcView } from "../pc.ts";
 import { linkTo } from "../pcs.ts";
 import { isLocalPage } from "./pages.ts";
 
+/** Git's letter for what happened to a file, where it is more than a change, and its colour. */
+export const SIGNS: Partial<Record<Changes["files"][number]["what"], [letter: string, tint: string]>> = {
+  new: ["U", "text-done"], added: ["A", "text-done"], renamed: ["R", "text-dim"], deleted: ["D", "text-blocked"], conflict: ["!", "text-blocked"],
+};
+
 const WHOLE = /^(?:[\\/]|~(?:[\\/]|$)|[a-z]:(?:[\\/]|$))/i;
 
 const linkToNamed = (pc: PcView, pane: string, named: string): string => linkTo(pc, pane, `file/${encodeURIComponent((/^\.{1,2}$/.test(named) ? `./${named}` : named).replace(/\p{Surrogate}/gu, "\uFFFD"))}`);
