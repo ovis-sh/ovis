@@ -75,7 +75,7 @@ export function createSocket({ typingLease = () => false, clients, present, stop
   terminalModes: () => boolean;
   watchPane: (client: Client, paneId: string, geometry: { cols: number; rows: number }) => void;
   unwatchPane: (client: Client, paneId: string) => void;
-  end: (client: Client, reason: "closed") => void;
+  end: (client: Client, reason: "closed", code: number) => void;
   holdPending: (owner: Client) => void;
   attachments: ReadonlyMap<string, AttachmentView>;
   clientSnapshot: () => Promise<SessionSnapshot>;
@@ -255,7 +255,7 @@ export function createSocket({ typingLease = () => false, clients, present, stop
         const operation = client.data.relay ? "remote" : "local";
         websocketDiagnostics.failed(operation, "closed", { operation, close_code: code });
       }
-      end(client, "closed");
+      end(client, "closed", code);
     },
   };
 }
