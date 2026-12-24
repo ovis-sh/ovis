@@ -39,6 +39,10 @@ it("names the PC on the way where that one is lost, and says nothing of those be
   expect(troubleAt(pcs, behind)).toEqual({ why: `desk: ${words.pc}`, at: own });
   expect(troubleAt(pcs, own)).toEqual({ why: words.pc, at: own });
   // the one on the way has just come back, and what is behind it not yet
-  expect(troubleAt([view(), behind], behind)).toEqual({ why: words.pc, at: behind });
+  const waits = { why: t.connection.connecting, at: { ...behind, connection: "connecting" as const } };
+  expect([view(), view({}, { problem: "no answer" }), view({ connection: "lost", brief: true })].map((one) => troubleAt([one, behind], behind))).toEqual([waits, waits, waits]);
+  const shut = { ...behind, connection: "signed_out" as const }, cut = { ...behind, brief: true };
+  expect(troubleAt([view(), shut], shut)).toEqual(waits);
+  expect(troubleAt([view({ connection: "lost", brief: true }), cut], cut).why).toBe("");
   expect(troubleAt([view(), { ...behind, connection: "off" }], { ...behind, connection: "off" }).why).toBe(words.pc);
 });

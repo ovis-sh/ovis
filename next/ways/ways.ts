@@ -3997,7 +3997,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // a connection that is gone only just now has closed nothing
     pc.off = true;
     pc.cut();
-    for (let i = 0; i < 15; i += 1) { await Bun.sleep(100); equal(await page.getByRole("main").getByText("not open any more").count(), 0); }
+    for (let i = 0; i < 15; i += 1) { await Bun.sleep(100); equal(await begins.count(), 1); }
     pc.off = false;
     await begins.click();
     await see(page.getByRole("heading", { name: "New work" }));

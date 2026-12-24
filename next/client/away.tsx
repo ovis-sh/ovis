@@ -43,9 +43,10 @@ export function troubleOf(pc: PcView): string {
 /** The same for who looks at something there: with a PC that is lost those behind it are, of which nobody knows more. `at` is the one it is about, which is named then. */
 export function troubleAt(pcs: readonly PcView[], pc: PcView): { why: string; at: PcView } {
   const { address, connection } = pc, before = (connection === "lost" || connection === "signed_out") && !isReached(address) && pcs.find((other) => address.startsWith(`${other.address}/pc/`) && other !== pc);
-  // one that has just come back says nothing yet of those behind it
-  const says = before && troubleOf(before);
-  return says ? { why: `${before.name}: ${says}`, at: before } : { why: troubleOf(pc), at: pc };
+  if (before && !isOn(before)) return { why: `${before.name}: ${troubleOf(before)}`, at: before };
+  // one that has just come back says nothing yet of those behind it: what is known of them is only that the connection was gone
+  const at: PcView = before ? { ...pc, connection: "connecting" } : pc;
+  return { why: troubleOf(at), at };
 }
 
 /** One press is one try, however long that takes. */
@@ -80,7 +81,7 @@ export function Trouble({ pcs, pc }: { pcs: readonly PcView[]; pc: PcView }) {
 /** In place of a pane of `pc` that is not to be seen. A runtime that does not answer has not said that it is closed. */
 export function None({ pcs, pc }: { pcs: readonly PcView[]; pc: PcView }) {
   const { why, at } = troubleAt(pcs, pc);
-  return <>{why || t.gone} <Helps pc={at} /></>;
+  return <>{why || (pc.connection === "live" ? t.gone : t.connection.connecting)} <Helps pc={at} /></>;
 }
 
 /** In place of the terminal of a pane that herdr could not bring back. */
