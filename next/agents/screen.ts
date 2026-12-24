@@ -58,11 +58,24 @@ export function joined(lines: readonly string[], columns = Infinity): string {
   return text;
 }
 
-/** The same for words an agent wrote as Markdown: each point of a list, which nobody wraps a line at, begins one. */
-export function asProse(lines: readonly string[], columns?: number): string {
-  const said = lines.filter((line) => line.trim()), edge = Math.min(...said.map((line) => line.search(/\S/))), parts: string[][] = [];
-  for (const line of said) if (parts.length === 0 || /^\s*(?:[-*+•]|\d{1,3}[.)])\s+\S/.test(line)) parts.push([line]); else parts.at(-1)!.push(line);
-  return parts.map((part) => " ".repeat(part[0]!.search(/\S/) - edge) + joined(part, columns)).join("\n");
+/** The point of a list, and what opens and closes code. */
+const POINT = /^\s*(?:[-*+•]|\d{1,3}[.)])\s+\S/, FENCE = /^\s*```/;
+/**
+ * The same for paragraphs an agent wrote as Markdown: each line of code is one still, and each point of a list. A line
+ * wrapped before a dash or a number looks like such a point, but there the line above it had no room for more.
+ */
+export function asProse(paragraphs: readonly (readonly string[])[], columns: number): string {
+  const lines = paragraphs.flatMap((part) => [...part, ""]), edge = Math.min(...lines.filter((line) => line.trim()).map((line) => line.search(/\S/)));
+  const parts: string[][] = [];
+  let code = false, last = "";
+  for (const line of lines.map((line) => line.slice(edge))) {
+    const room = Bun.stringWidth(last) + 1 + Bun.stringWidth(line.trim().split(" ")[0]!) < columns;
+    if (parts.length > 0 && !code && last && line && !FENCE.test(last) && !FENCE.test(line) && !(POINT.test(line) && room)) parts.at(-1)!.push(line);
+    else parts.push([line]);
+    if (FENCE.test(line)) code = !code;
+    last = line;
+  }
+  return parts.map((part) => /^\s*/.exec(part[0]!)![0] + joined(part, columns)).join("\n").trimEnd();
 }
 
 /** Lines a terminal wrapped at `columns`, as they were before: a line goes on where the next one's first word had no room. */

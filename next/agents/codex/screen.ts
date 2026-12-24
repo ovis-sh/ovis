@@ -30,7 +30,7 @@ function dialogOn(screen: Screen): Dialog | null {
   // no blank line stands over the keys where the pane is full
   const keysAt = lines.findIndex((_, at) => at >= lines.length - 4 && KEYS.test(joined(lines.slice(at))));
   const keys = joined(lines.slice(keysAt));
-  const pane = Math.max(...lines.map((line) => Bun.stringWidth(line)));
+  const pane = Math.max(...Bun.stripANSI(screen).split(/\r?\n/).map((line) => Bun.stringWidth(line)));
   const start = lines.findLastIndex((line) => /^[ ›]+1\. /.test(line));
   const titles = lines.flatMap((line, at) => at < start && TITLE.test(line) ? [at] : []);
   if (keysAt < 0 || titles.length !== 1) return null;
@@ -57,7 +57,7 @@ function dialogOn(screen: Screen): Dialog | null {
     const count = /^ {2}(Question \d+\/(?!1\b)\d+)/.exec(title[0]!)?.[1];
     return {
       ...on, write: rows.length - 1, note: open ? [typed[0]!.slice(4), ...typed.slice(1)] : null,
-      asked: { text: words.map((part) => asProse(part)).join("\n\n"), about: count ?? null, many: false, write: true, prose: true, options: options.slice(0, -1) },
+      asked: { text: asProse(words, pane - 2), about: count ?? null, many: false, write: true, prose: true, options: options.slice(0, -1) },
     };
   }
   if (typed.length > 0) return null;

@@ -54,24 +54,29 @@ export function Card({ question, behind, sent, drafts, place, answer, watch, ter
     if (!many) return answer([id], null);
     setChosen((now) => now.includes(id) ? now.filter((other) => other !== id) : [...now, id]);
   };
-  const hand = (): void => { if (isMeant() && !still && (words || chosen.length > 0)) answer(many ? chosen.filter((id) => options.some((option) => option.id === id)) : [], words); };
+  const hand = (): void => {
+    if (!isMeant() || still || !(words || chosen.length > 0)) return;
+    // what was sent has its own row
+    drafts.write(place, { text: "", files: [] });
+    answer(many ? chosen.filter((id) => options.some((option) => option.id === id)) : [], words);
+  };
   const said = sent && saidOf(sent);
 
   const kinds = grants(options.map(({ label }) => label));
-  const panel = "flex-none rounded-xl border border-hair bg-frame shadow-edge", inWords = (text: string): ReactNode => prose ? <Words text={text} /> : text;
+  const panel = "flex-none rounded-xl border border-hair bg-frame shadow-edge", /** A file's name such as __init__.py stays as it is. */ inWords = (text: string): ReactNode => prose && /[*`]/.test(text) ? <Words text={text} /> : text;
   return (
     <section className="card mx-auto mb-2 flex max-h-[60%] w-[calc(100%-1.5rem)] max-w-(--chat-width) flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} {...begins}>
       <header className="flex flex-none items-center gap-2 pl-2">
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
           <i className="size-1.75 flex-none rounded-full bg-accent" />
-          {prose ? <div className={`says min-w-0 flex-1 break-words text-strong ${folded ? "max-h-[1lh] overflow-hidden" : ""}`}><Markdown text={text} /></div>
+          {prose ? <div {...!text.includes("\n") && { role: "heading", "aria-level": 2 }} className={`says min-w-0 flex-1 break-words text-strong ${folded ? "max-h-[1lh] overflow-hidden" : ""}`}><Markdown text={text} /></div>
             : <h2 className={`min-w-0 flex-1 text-sm font-semibold whitespace-pre-wrap text-strong ${folded ? "truncate" : ""}`}>{screen ? t.unreadable : text}</h2>}
         </div>
         {/* unfolded, the answers come to stand under the finger: they are new again */}
         <button type="button" className={`${TOOL} mr-1 self-start text-dim`} aria-label={t.wholeQuestion} aria-expanded={!folded} onClick={() => { setFolded(!folded); anew(); }}>{folded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button>
       </header>
       {!folded && <>
-        {about && prose && <div className={`${panel} says px-3 py-2 break-words`}><Markdown text={about} /></div>}
+        {about && prose && <p className="px-2 text-xs text-dim">{about}</p>}
         {about && !prose && <pre className={`${panel} px-3 py-2 text-xs/normal break-words whitespace-pre-wrap`} tabIndex={0}><Drawing text={about} /></pre>}
         {options.length === 0 && !write && (screen && keyed
           ? <keyed.Keyed {...{ screen, sent, still, terminal }} question={question.id} busy={out !== undefined} press={watch ? null : (key, words, free) => { const goes = isMeant() ? !still : free && !out; if (goes) answer(key ? [key] : [], words); return goes; }} />

@@ -75,17 +75,19 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
   };
   const opened = useOpened(pane.page !== undefined);
   const answered = question && answerTo(sent, address, question);
-  // words on the card of a question that is gone go into the box, as in today's Ovis; those that were sent have their row
-  const place = cardOf(draftKey), begun = useSyncExternalStore(drafts.subscribe, () => drafts.of(place));
+  // words on the card of a question that is gone go into the box, as in today's Ovis
+  const place = cardOf(draftKey), begun = useSyncExternalStore(drafts.subscribe, () => drafts.of(place).to), next = asks && !asks.screen;
   useEffect(() => {
-    if (!connected || begun.to === undefined || begun.to === asks?.id) return;
-    // one that is not drawn for a moment comes back
+    if (!connected || begun === undefined || begun === asks?.id) return;
+    // one that is not drawn for a moment comes back, but the next one has words of its own
     const wait = setTimeout(() => {
+      const left = drafts.of(place);
       drafts.write(place, { text: "", files: [] });
-      if (!outbox.items().some(({ what }) => what.kind === "answer" && what.question.id === begun.to && what.text === begun.text.trim())) drafts.add(draftKey, begun);
-    }, 1_000);
+      // another window may have put them there already
+      if (!drafts.of(draftKey).text.endsWith(left.text)) drafts.add(draftKey, left);
+    }, next ? 0 : 1_000);
     return () => clearTimeout(wait);
-  }, [connected, begun, asks?.id]);
+  }, [connected, begun, asks?.id, next, place, draftKey]);
   const answer = (options: string[], text: string | null): void => {
     if (!question) return;
     // of the keys pressed into one dialog only the last one is worth a word

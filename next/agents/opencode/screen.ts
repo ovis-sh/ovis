@@ -75,7 +75,7 @@ function form(parts: string[][], columns: number): Dialog | null {
   const last = rows.at(-1)!, write = last.label === OWN || writing;
   if (write) rows.pop();
   const texts = rows.map(({ label, more }) => unwrapped([label, ...more], columns - (many ? 13 : 9)));
-  const text = head.map((part) => asProse(part, columns - 6)).join("\n\n");
+  const text = asProse(head, columns - 6);
   return {
     asked: { text, about: null, many, write, prose: true, options: options(texts.map(([label]) => label!), texts.map(([, ...detail]) => joined(detail) || null)) },
     ticks: rows.map(({ taken }) => taken), own: !writing ? null : last.label === OWN && last.more.length === 0 ? [] : [last.label, ...last.more],

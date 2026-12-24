@@ -52,7 +52,7 @@ function approval({ title, parts: [body = [], keys = []] }: Box): Dialog | null 
 /** The questions of omp 18: a page for each, the answers under a line, and a page with a button at the end. */
 function ask({ parts: [heading = [], body = [], keys = []], columns }: Box): Dialog | null {
   // at the right edge it says that there is more of the question
-  const words = heading.filter((line, at) => at > 0 || !line.startsWith(" ")), cut = words.some((line) => / {2,}…$/.test(line)), text = asProse(words, columns).replace(/ {2,}…/g, " …");
+  const words = heading.filter((line, at) => at > 0 || !line.startsWith(" ")), cut = words.some((line) => / {2,}…$/.test(line)), text = asProse(paragraphs(words), columns).replace(/ {2,}…/g, " …");
   if (!/(?:⏎|Enter|\u{f0311}) \w/u.test(joined(keys)) || !text) return null;
   const { head, rows, tail } = answersIn(body);
   if (text === "Review answers") {
