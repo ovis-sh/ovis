@@ -10,7 +10,7 @@ export interface Place { pane: string; at: string }
 /** A box beside a pane, on a PC. `was`: what stood in it before, the last one last. */
 export interface Open extends Place { id: number; pinned?: boolean; was: readonly Place[] }
 
-const BOX = /^((?:\/pc\/[^/]+)?)\/pane\/([^/]+)\/(file\/[^/]+|changes|web\/[^/]+)$/;
+const BOX = /^((?:\/pc\/[^/]+)*)\/pane\/([^/]+)\/(file\/[^/]+|changes|web\/[^/]+)$/;
 /** The box an address leads to, and the address of its PC. */
 export function placeOf(path: string): Place & { pc: string } | null {
   const [, pc, pane, at] = path.startsWith(HOME) && BOX.exec(path.slice(HOME.length)) || [];

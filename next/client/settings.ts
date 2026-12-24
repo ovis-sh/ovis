@@ -1,4 +1,5 @@
 import { recall } from "./remember.ts";
+import { PAGE } from "./way.ts";
 
 /**
  * The settings a person made in the old client, read where it keeps them. Nothing is written: the window for them is
@@ -33,7 +34,7 @@ export const settings = {
   /** What a pane shows that was not looked at yet; null as the device is. */
   opensWith: oneOf("defaultView", ["chat", "terminal"]),
   /** The PCs by their ids, `local` the one the page came from: in the order somebody put them in, and those they do not want to see here. */
-  pcOrder: ids("ovis:pc-order"), hiddenPcs: ids("ovis:hidden-pcs"),
+  pcOrder: ids(`ovis:pc-order${PAGE === null ? "" : `:${PAGE}`}`), hiddenPcs: ids("ovis:hidden-pcs"),
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
   /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
   quickReplies: Array.isArray(replies) ? replies.filter((text): text is string => typeof text === "string" && text.trim() !== "") : null,
@@ -69,6 +70,8 @@ export function followTheme(): void {
     const mode = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode);
     // both halves of a pair have one name here
     Object.assign(document.documentElement.dataset, { theme: ONE_SIDED[name] ?? mode, palette: name.replace(/-(?:latte|day)$/, "") });
+    // a phone's own bars take the colour of the header beside them, and their signs what stands out on it
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim());
   };
   dark.addEventListener?.("change", paint);
   paint();

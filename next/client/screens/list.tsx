@@ -15,7 +15,7 @@ import { isRead } from "../read.ts";
 import { recall, remember } from "../remember.ts";
 import { saved } from "../settings.ts";
 import { Usage } from "../usage.tsx";
-import { fetch, HOME, today } from "../way.ts";
+import { fetch, HOME, PAGE, today } from "../way.ts";
 import { age, clock, t } from "../words.ts";
 import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
 
@@ -124,7 +124,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
         {(word || !many) && trees.every(({ branches }) => branches.length === 0) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
         {trees.map(({ pc, branches }) => {
           // as it was folded in the old client, until somebody turns it here
-          const shut = many && !word && !isOpen(`pc:${pc.address}`, recall(`ovis:pc-collapsed:${pc.id ?? "local"}`) !== "1");
+          const shut = many && !word && !isOpen(`pc:${pc.address}`, recall(`ovis:pc-collapsed:${PAGE === null ? "" : `${PAGE}:`}${pc.id ?? "local"}`) !== "1");
           return (branches.length > 0 || (many && !word)) && <section key={pc.address} className={`pc pb-2 ${many ? "-mx-3 border-hair px-3 not-first:border-t" : ""}`} aria-label={many ? pc.name : undefined}>
             {many && <h2><button type="button" className={`${ROW} pl-2 text-xs hover:bg-row-hover ${chosen?.startsWith(`${pc.address}|`) ? "font-semibold text-strong" : "text-dim"} ${isAway(all, pc) ? "opacity-60" : ""}`} aria-expanded={!shut} onClick={() => fold(`pc:${pc.address}`)}><Monitor size={18} className="flex-none text-dim" /><span className="truncate">{pc.name}</span>
               {(pc.id === null || t.ways[pc.way ?? ""]) && <small className="flex-none text-xs font-normal text-dim">{pc.id === null ? t.host : t.ways[pc.way!]}</small>}
@@ -214,7 +214,7 @@ const openIn = (sent: readonly Sent[], { pc, pane }: Place): boolean => sent.som
 function Connection({ pc }: { pc: PcView }) {
   const { connection, brief, seen } = pc, now = pcOf(pc), last = connection === "lost" && !brief && seen !== null && t.lastSeen(clock(seen));
   const why = isOn(pc) ? now?.problem && t.runtimeSilent(now.runtime) : t.connection[connection];
-  return <p className="connection absolute inset-0 flex items-center bg-chrome px-1 text-xs/tight text-notice empty:hidden" role="status">{why && <span className="line-clamp-2">{[why, last].filter(Boolean).join(" · ")}</span>}</p>;
+  return <p className="connection absolute inset-0 z-1 flex items-center bg-chrome px-1 text-xs/tight text-notice empty:hidden" role="status">{why && <span className="line-clamp-2">{[why, last].filter(Boolean).join(" · ")}</span>}</p>;
 }
 
 /** Why the rows of another PC may not be what it shows now, below its name; and what can be done about it from here. */
@@ -231,6 +231,7 @@ function Whereabouts({ pc, away, watch }: { pc: PcView; away: boolean; /** This 
   return <div role="status" className="flex items-center gap-2 pr-2 pb-1 pl-8.5 text-xs text-dim empty:hidden">
     {why && <p className="min-w-0 flex-1">{why}{away && (connection === "lost" || connection === "off") && seen !== null && ` · ${t.lastSeen(clock(seen))}`}</p>}
     {away && !watch && connection === "update" && update && update !== "runs" && <button type="button" aria-disabled={asked === "asks"} className="min-h-7 flex-none rounded-md border border-line-strong px-2 font-medium text-strong hover:bg-hover aria-disabled:opacity-50 touch:min-h-11" onClick={() => { if (asked !== "asks") void ask(); }}>{t.updateOvis}</button>}
+    {/* this device reaches it by itself, so today's Ovis shows it */ away && connection === "update" && update === undefined && <a className="flex-none text-accent" href={today(pc.address)}>{t.openOvis}</a>}
   </div>;
 }
 

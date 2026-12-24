@@ -40,7 +40,7 @@ const FACES: readonly { face: string; icon: LucideIcon; label: string; Face: Com
 /** One pane, as the face its address names. */
 export function PaneScreen(props: ScreenProps) {
   const { pcs, read, at, covered } = props;
-  const address = at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`;
+  const address = at["pc"]!;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown, Face } = FACES.find(({ face }) => face === (at["face"] ?? "")) ?? FACES[0]!;
   const narrow = useNarrow(), load = useLoad();

@@ -10,7 +10,7 @@ let connection: PcConnection | undefined;
 afterEach(async () => { connection?.close(); setSystemTime(); await server?.stop(true); });
 
 const opened = (address: string, retryMs: number) => {
-  const pc = connection = new PcConnection(address, retryMs);
+  const pc = connection = new PcConnection({ address, id: null, name: "" }, retryMs);
   return (wanted: (view: PcView) => boolean) => new Promise<PcView>((resolve) => {
     const look = (): void => { const [own] = pc.views(); if (wanted(own!)) { stop(); resolve(own!); } };
     const stop = pc.subscribe(look);

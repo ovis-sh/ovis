@@ -9,7 +9,7 @@ import { within } from "./outbox.ts";
 import { Mark, useNarrow } from "./parts.tsx";
 import { oldName, recall, remember } from "./remember.ts";
 import { Sheet } from "./sheet.tsx";
-import { fetch } from "./way.ts";
+import { fetch, PAGE } from "./way.ts";
 import { t } from "./words.ts";
 
 /** So many models are shown at first. */
@@ -134,7 +134,7 @@ function step(event: KeyboardEvent, panel: HTMLElement, narrow: boolean): void {
 
 function Choices({ models, current, agent, machine, pick }: { models: readonly Listed[]; current: string | undefined; agent: Agent | null; machine: string; pick: (model: string) => void }) {
   // the old client's name for them, so that both have the same
-  const key = `ovis:model-favorites:v1:${JSON.stringify([null, machine, agent?.id ?? null])}`;
+  const key = `ovis:model-favorites:v1:${JSON.stringify([PAGE, machine, agent?.id ?? null])}`;
   const [stars, setStars] = useState(() => starred(key)), rows = useMemo(() => rowsOf(models), [models]), id = useId();
   const [from, setFrom] = useState(() => current !== undefined && stars.includes(current) ? "stars" : "all"), [text, setText] = useState(""), [all, setAll] = useState(false);
   const list = useRef<HTMLDivElement>(null), field = useRef<HTMLInputElement>(null), searches = text.trim() !== "";

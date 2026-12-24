@@ -20,25 +20,24 @@ import { List } from "./screens/list.tsx";
 import { PaneScreen } from "./screens/pane.tsx";
 import { recall, remember } from "./remember.ts";
 import { followTheme, settings } from "./settings.ts";
-import { HOME, screenAt, SERVED } from "./way.ts";
+import { HOME, pcIn, screenAt, SERVED, shows } from "./way.ts";
 import { language, t } from "./words.ts";
 import { view } from "./workspaces.ts";
 import "./style.css";
 
-/** What every screen is given: the PCs as they are known now, what its path names (`/pane/:pane` gives `pane`), and what this device keeps. */
+/** What every screen is given: the PCs as they are known now, what its path names (`/pane/:pane` gives `pane`, and `pc` is the address of its PC), and what this device keeps. */
 export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; outbox: Outbox; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean }
 
-/** Every screen beside the list and the path it stands at, after /next. A new one is its file and its line; any other path is the list alone. */
+/** Every screen beside the list and the path it stands at, after the address of its PC. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
-  ...["/pane/:pane/file/:path", "/pane/:pane/web/:page", "/pane/:pane/changes"].flatMap((path) => [[path, BoxScreen], [`/pc/:pc${path}`, BoxScreen]] as const),
-  ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen], ["/pc/:pc/pane/:pane", PaneScreen], ["/pc/:pc/pane/:pane/:face", PaneScreen],
+  ["/pane/:pane/file/:path", BoxScreen], ["/pane/:pane/web/:page", BoxScreen], ["/pane/:pane/changes", BoxScreen], ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen],
 ];
 
-/** What `path` names in `pattern`, or null when it is another path. */
+/** What `path` names in `pattern`, and as `pc` the address of the PC it begins with, or null when it is another path. */
 function match(pattern: string, path: string): Record<string, string> | null {
-  const [wanted, given] = [pattern, path].map((text) => text.split("/").filter(Boolean));
+  const pc = pcIn(path), [wanted, given] = [pattern, path.slice(pc.length)].map((text) => text.split("/").filter(Boolean));
   if (wanted!.length !== given!.length || !wanted!.every((part, i) => part.startsWith(":") || part === given![i])) return null;
-  try { return Object.fromEntries(wanted!.flatMap((part, i) => part.startsWith(":") ? [[part.slice(1), decodeURIComponent(given![i]!)]] : [])); } catch { return null; }
+  try { return Object.fromEntries([["pc", pc] as const, ...wanted!.flatMap((part, i) => part.startsWith(":") ? [[part.slice(1), decodeURIComponent(given![i]!)]] : [])]); } catch { return null; }
 }
 
 const useSheet = later(() => import("./sheet.tsx"));
@@ -58,7 +57,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   // a pane opened by its address comes first; the list behind it is made ready once it stands
   const [ready, setReady] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
-  const chosen = at["pane"] === undefined ? undefined : `${at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`}|${at["pane"]}`;
+  const chosen = at["pane"] === undefined ? undefined : `${at["pc"]!}|${at["pane"]}`;
   useEffect(() => { if (here && chosen !== undefined) view(chosen); });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
   useEffect(() => { news.look(looked); });
@@ -111,6 +110,7 @@ async function start(): Promise<void> {
   all.subscribe(() => {
     const pcs = all.views();
     read.follow(pcs);
+    shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => address).join();
     if (now !== live) { live = now; outbox.wake(); }
     const waiting = waitingAfter(pcs, undefined).length;

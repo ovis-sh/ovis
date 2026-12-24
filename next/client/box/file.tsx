@@ -41,13 +41,20 @@ function Media({ opened, kind, url, name }: { opened: Opened; kind: "image" | "v
     : <iframe className="min-h-0 w-full flex-1 bg-[#fff]" src={src} title={name} />;
 }
 
+/** What puts the whole file at `path` on this device, and what became of that. */
+function useDownload(pc: string, pane: string, path: string): { said: string | null; whole: { act: () => void } | { href: string } } {
+  const [told, setTold] = useState<{ of: string; said: string | null } | null>(null), href = urlOf(pc, pane, path, { download: "" });
+  const act = (): void => { setTold({ of: href, said: t.downloading }); void download!(href).then((end) => setTold({ of: href, said: end && t.downloaded[end] })); };
+  return { said: told?.of === href ? told.said : null, whole: download ? { act } : { href } };
+}
+
 /** A file of the PC, or a folder, as `at` names it. */
 export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
   const { path, line } = placed(at), key = `edit:${pc.address}|${wholePath(pane, path)}`;
   const [opened, setOpened] = useState<Opened | null>(null);
   /** Undefined until the device has told what it kept: nothing is written over that unseen. */
   const [edit, setEdit] = useState<Edit | null>();
-  const live = pc.connection === "live";
+  const live = pc.connection === "live", { said, whole } = useDownload(pc.address, pane.id, path);
   // an agent's work is on the disk when its turn ends, so it is read again then; whether it may be edited goes with the pane's folder
   useEffect(() => {
     const stop = new AbortController();
@@ -65,8 +72,8 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
   const name = nameOf(path), shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
-  const whole = url({ download: "" }), fetched = download ? <button type="button" className="text-accent" onClick={() => download?.(whole)}>{t.download}</button> : <a className="text-accent" href={whole} download>{t.download}</a>;
-  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} {...ends} tools={shown !== null && <Tools {...given} choices={opened?.kind === "other" ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone(shown) }]} />}>
+  const fetched = "act" in whole ? <button type="button" className="text-accent" onClick={whole.act}>{t.download}</button> : <a className="text-accent" href={whole.href} download>{t.download}</a>;
+  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} said={said} {...ends} tools={shown !== null && <Tools pane={pane} path={path} whole={whole} choices={opened?.kind === "other" ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone(shown) }]} />}>
     {!opened || opened.kind === "text" ? <Note>{t.opening}</Note>
       : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}{opened.why === "too_large" && <><br />{fetched}</>}</Note>
       : opened.kind === "other" ? <Note>{t.notShown}<br />{fetched}</Note>
@@ -76,23 +83,22 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
 
 interface Given extends BoxProps { path: string }
 
-function Tools({ pc, pane, path, choices }: Omit<Given, "ends"> & { choices: readonly Choice[] }) {
-  const whole = urlOf(pc.address, pane.id, path, { download: "" });
+function Tools({ pane, path, whole, choices }: Omit<Given, "ends" | "pc"> & { whole: ReturnType<typeof useDownload>["whole"]; choices: readonly Choice[] }) {
   return <More label={t.more} head={path} trigger={<Ellipsis size={18} />} choices={[
-    ...choices, { icon: Link, label: t.copyPath, act: () => void copy(wholePath(pane, path)) }, { icon: Download, label: t.download, ...download ? { act: () => download?.(whole) } : { href: whole } },
+    ...choices, { icon: Link, label: t.copyPath, act: () => void copy(wholePath(pane, path)) }, { icon: Download, label: t.download, ...whole },
   ]} />;
 }
 
 function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; line: number | null; onEdit: () => void }) {
-  const { pc, pane, path, ends } = given, narrow = useNarrow();
+  const { pc, pane, path, ends } = given, narrow = useNarrow(), { said, whole } = useDownload(pc.address, pane.id, path);
   const reads = /\.(?:md|markdown)$/i.test(path) && opened.text.length < MOST_READ;
   const [read, setRead] = useState(reads && line === null), [wrap, setWrap] = useState(narrow && /\.(?:md|markdown|txt|log)$/i.test(path));
   // a link in it is from where the file stands
   const from = useCallback((named: string): string => addressOf(pc, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
-  return <Frame icon={FileText} name={nameOf(path)} place={placeIn(pane, path)} {...ends} tools={<>
+  return <Frame icon={FileText} name={nameOf(path)} place={placeIn(pane, path)} said={said} {...ends} tools={<>
     {reads && <Switch label={nameOf(path)}>{[true, false].map((as) => <button key={String(as)} type="button" className={PART_OF_SWITCH} aria-pressed={read === as} onClick={() => setRead(as)}>{as ? t.reading : t.source}</button>)}</Switch>}
     {opened.editable && <button type="button" className={TOOL} aria-label={t.edit} title={t.edit} onClick={onEdit}><Pencil size={16} /></button>}
-    <Tools {...given} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], { icon: Copy, label: t.copyAll, act: () => void copy(opened.text) }]} />
+    <Tools pane={pane} path={path} whole={whole} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], { icon: Copy, label: t.copyAll, act: () => void copy(opened.text) }]} />
   </>}>
     {read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><Markdown text={opened.text} /></BoxAddress.Provider></article></div>
       : <Source path={path} text={opened.text} wrap={wrap} line={line} />}

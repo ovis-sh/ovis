@@ -15,7 +15,7 @@ export interface Ends {
 export interface BoxProps { pc: PcView; pane: Pane; ends: Ends }
 
 /** A box that hangs on a pane: what it shows, by name and place, and its tools. */
-export const Frame = ({ icon: Icon, name, place, tools, before, after, children }: Pick<Ends, "before" | "after"> & { icon: LucideIcon; name: string; place?: ReactNode; tools?: ReactNode; children: ReactNode }) => (
+export const Frame = ({ icon: Icon, name, place, tools, said, before, after, children }: Pick<Ends, "before" | "after"> & { icon: LucideIcon; name: string; place?: ReactNode; tools?: ReactNode; said?: string | null; children: ReactNode }) => (
   <section className="box flex h-full min-h-0 min-w-0 flex-col bg-panel" aria-label={name}>
     <header className="flex-none border-b border-hair bg-chrome pt-safe wide:bg-panel wide:pt-0">
       <div className="flex h-12.75 items-center gap-1 px-safe-3 wide:h-10.25">
@@ -24,6 +24,7 @@ export const Frame = ({ icon: Icon, name, place, tools, before, after, children 
         {tools}{after}
       </div>
     </header>
+    <p role="status" className="flex-none border-b border-hair px-safe-3 py-2 text-xs text-dim empty:hidden">{said}</p>
     {children}
   </section>
 );
