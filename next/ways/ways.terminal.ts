@@ -20,7 +20,7 @@ const canvas = (page: Page): Locator => face(page).locator(".pane-canvas");
 const listed = (page: Page, title: string): Locator => page.locator(".agents").getByRole("link", { name: title });
 /** Looks for `text`, and answers how to read which one of them it is at. */
 const findIn = async (page: Page, text: string): Promise<() => Promise<string | null>> => {
-  await page.getByRole("button", { name: "More" }).first().click();
+  await page.getByRole("button", { name: "More", exact: true }).first().click();
   await page.getByText("Find in terminal").click();
   const bar = page.getByRole("search");
   await bar.getByRole("searchbox").fill(text);
@@ -122,7 +122,6 @@ export const TERMINAL_WAYS: Ways = {
     await open();
     await tap(page.getByRole("link", { name: "Terminal" }));
     await tap(page.getByRole("link", { name: /^Back/ }));
-    await tap(page.getByRole("button", { name: "Agents" }));
     await tap(listed(page, "내보내기 버튼"));
     await see(box(page));
     await tap(page.getByRole("link", { name: /^Back/ }));
@@ -684,7 +683,8 @@ export const TERMINAL_WAYS: Ways = {
     for (const [width, height] of [[390, 470], [390, 844], [844, 390], [390, 844]] as const) {
       await page.setViewportSize({ width, height });
       await Bun.sleep(300);
-      ok(await inSight(), `at ${width} x ${height}: ${JSON.stringify([await line.boundingBox(), await keys.boundingBox()])}`);
+      // a busy PC takes longer than that to draw the terminal to its new room
+      await until(inSight).catch(async () => ok(false, `at ${width} x ${height}: ${JSON.stringify([await line.boundingBox(), await keys.boundingBox()])}`));
     }
     equal(terminal.sizes.length, 0);
   } },
@@ -823,7 +823,7 @@ export const TERMINAL_WAYS: Ways = {
     await canvas(page).click();
     await page.keyboard.type("a");
     await until(() => terminal.typed.includes("a"));
-    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("button", { name: "More", exact: true }).click();
     await see(page.getByRole("menuitem", { name: "Copy link" }));
     await page.keyboard.type("x");
     await page.keyboard.press("Escape");
@@ -870,6 +870,36 @@ export const TERMINAL_WAYS: Ways = {
     await see(right);
   } },
 
+  "over several panes the switch in the bar changes the one somebody is in, and its words give way where the bar is tight": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    for (const pane of ["pay", "export"]) pc.terminal(pane).print(`$ ${pane}`);
+    await open("/next/pane/export/terminal");
+    const left = page.getByRole("region", { name: "결제 중복 막기", exact: true }), right = page.getByRole("region", { name: "내보내기 버튼", exact: true });
+    const switches = page.getByRole("link", { name: "Terminal", exact: true });
+    await see(right.locator("section.terminal"));
+    // the one in the bar stands where it stands over one pane alone, and says and changes what the pane shows that somebody is in
+    const bar = page.locator(".pane > header nav").filter({ has: switches }), faces = async (at: Locator): Promise<(string | null)[]> => await at.locator("[aria-current]").evaluateAll((links) => links.map((link) => link.getAttribute("aria-label")));
+    deepEqual([await faces(bar), await faces(left), await faces(right)], [["Terminal"], ["Terminal"], ["Terminal"]]);
+    await bar.getByRole("link", { name: "Chat", exact: true }).click();
+    await see(right.getByRole("combobox"));
+    deepEqual([await faces(bar), await faces(left), await faces(right)], [["Chat"], ["Terminal"], ["Chat"]]);
+    await left.locator("section.terminal").click();
+    await until(async () => page.url().includes("/pane/pay") && (await faces(bar))[0] === "Terminal");
+    await bar.getByRole("link", { name: "Chat", exact: true }).click();
+    await see(left.getByRole("combobox"));
+    deepEqual([await faces(bar), await faces(left), await faces(right)], [["Chat"], ["Chat"], ["Chat"]]);
+    // where the bar is tight its words give way, and nothing goes past the edge
+    const wide = (await bar.boundingBox())!.width;
+    const edge = page.getByRole("separator", { name: /^Width of the list/ });
+    await page.setViewportSize({ width: 770, height: 800 });
+    for (let i = 0; i < 6; i++) await edge.press("ArrowRight");
+    await until(async () => (await bar.boundingBox())!.width < wide);
+    const last = (await page.locator(".pane > header").getByRole("button", { name: "More" }).last().boundingBox())!;
+    ok(last.x + last.width <= 770, `${last.x} ${last.width}`);
+  } },
+
   "each pane of a tab goes between chat and terminal in its own head, and one alone has no head": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
@@ -879,7 +909,7 @@ export const TERMINAL_WAYS: Ways = {
     const left = page.getByRole("region", { name: "결제 중복 막기", exact: true }), right = page.getByRole("region", { name: "내보내기 버튼", exact: true });
     const switches = page.getByRole("link", { name: "Terminal", exact: true });
     await see(left.getByRole("combobox"));
-    equal(await switches.count(), 2);
+    equal(await switches.count(), 3);
     await right.getByRole("link", { name: "Terminal", exact: true }).click();
     await see(right.locator("section.terminal"));
     ok(page.url().endsWith("/pane/export/terminal"), page.url());
@@ -1017,7 +1047,6 @@ export const TERMINAL_WAYS: Ways = {
       return "fresh";
     };
     await open("/next/");
-    await tap(page.getByRole("button", { name: "Agents" }));
     await tap(row);
     await tap(page.getByRole("button", { name: "New tab" }));
     await until(() => page.url().endsWith("/pane/fresh/terminal"));
@@ -1181,7 +1210,6 @@ export const TERMINAL_WAYS: Ways = {
     pc.gone("question:q1");
     pc.terminal("pay").print("$ ");
     await open("/next/");
-    await tap(page.getByRole("button", { name: "Agents" }));
     await tap(listed(page, "결제 중복 막기"));
     await tap(page.getByRole("link", { name: "Terminal" }));
     await shows(page, "$");
@@ -1224,12 +1252,19 @@ export const TERMINAL_WAYS: Ways = {
 
   "two presses copy a word, and on an empty place leave what was copied before": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { taken.push(text); } } })");
-    pc.terminal("pay").print(`${MOUSE}deploy done\r\n$ `);
+    await page.addInitScript("globalThis.copies = []; addEventListener('copy', ({ clipboardData, defaultPrevented }) => { copies.push([defaultPrevented, ...clipboardData.types]); })");
+    const terminal = pc.terminal("pay");
+    terminal.print(`${MOUSE}deploy done\r\n$ `);
     await open(TERMINAL);
     await shows(page, "deploy");
     const [x, y] = await wordAt(page, "deploy");
     await page.mouse.dblclick(x, y);
     await page.mouse.dblclick(x, y + 200);
+    // and Ctrl+C on it ends no program
+    await page.keyboard.press("Control+C");
+    await until(async () => await page.evaluate("copies.length") === 1);
+    deepEqual(await page.evaluate("copies"), [[true]]);
+    ok(!terminal.typed.includes("\x03"));
     await page.mouse.dblclick(...await wordAt(page, "done"));
     await until(async () => await page.evaluate("taken.at(-1)") === "done");
     deepEqual(await page.evaluate("taken"), ["deploy", "done"]);

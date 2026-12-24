@@ -9,6 +9,7 @@ import { change, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
 import { copy } from "../copy.ts";
+import { useLeft } from "../drafts.ts";
 import { go } from "../go.ts";
 import { Held } from "../held.tsx";
 import { press, useKey, written } from "../keys.ts";
@@ -60,11 +61,12 @@ const named = (word = "") => FACES.find(({ face }) => face === word) ?? FACES[0]
 
 /** One pane, as the face its address names. */
 export function PaneScreen(props: ScreenProps) {
-  const { pcs, read, at, covered } = props;
+  const { pcs, read, at, covered, drafts } = props;
   const address = at["pc"]!;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown } = named(at["face"]);
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
+  const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]);
 
   const done = pane?.status === "done";
@@ -111,11 +113,11 @@ export function PaneScreen(props: ScreenProps) {
   const views = (face: string, of = pane) => of && use(...viewed(kind(face), "header", of.agent));
   const tab = pc && workspace && tabsOf(pc, workspace).find(({ shape }) => panesIn(shape).includes(pane!.id)), several = !narrow && tab !== undefined && panesIn(tab.shape).length > 1;
   const faceShown = (one: Pane): string => one === pane ? shown : named(faceOf(pc!, one.id)).face;
-  /** From one face of a pane to the other. In the head of one among several only the signs. */
+  /** From one face of a pane to the other. The bar has it for the pane one is in; where there are several, the head of each has its signs too, and tells what that one shows. Its words give way once the tabs have. */
   const switchOf = (one: Pane, words: boolean) => (
-    <nav {...shows("view_switch_header")} className={`flex flex-none rounded-md bg-key shadow-[inset_0_0_0_1px_var(--hair)] ${words ? "gap-0.5 p-0.5" : "mr-0.5 rounded-sm"}`}>{FACES.map(({ face, icon: Icon, label }) => { const on = face === faceShown(one); return (
+    <nav {...shows("view_switch_header")} className={`flex rounded-md bg-key shadow-[inset_0_0_0_1px_var(--hair)] ${words ? "min-w-0 gap-0.5 p-0.5" : "mr-0.5 flex-none rounded-sm"}`}>{FACES.map(({ face, icon: Icon, label }) => { const on = face === faceShown(one); return (
       <a key={face} href={linkTo(pc!, one.id, face)} data-replace {...!on && views(face, one)} aria-current={on ? "page" : undefined} aria-label={label} title={words ? undefined : label}
-        className={`flex h-6 items-center justify-center gap-1.5 rounded-sm text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong ${words ? "px-3" : "w-7 aria-[current]:shadow-[inset_0_0_0_1px_var(--hair-strong)] touch:h-11 touch:w-11"}`}><Icon size={14} />{words && label}</a>
+        className={`flex h-6 min-w-0 items-center justify-center gap-1.5 rounded-sm text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong aria-[current]:shadow-[inset_0_0_0_1px_var(--hair-strong)] ${words ? "px-3" : "w-7 touch:h-11 touch:w-11"}`}><Icon size={14} className="flex-none" />{words && <span className="truncate">{label}</span>}</a>
     ); })}</nav>
   );
   // a device that may only watch is given no files
@@ -150,7 +152,7 @@ export function PaneScreen(props: ScreenProps) {
           {!narrow && <div className="min-w-0 flex-1">{strip}</div>}
           {pc && pane && (narrow
             ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
-            : !several && switchOf(pane, true))}
+            : switchOf(pane, true))}
           {!narrow && boxes.map(({ icon: Icon, label, href, uses }, i) => i === 0 && changed > 0
             ? <a key={label} data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href}><Icon size={14} />{t.changedFiles(changed)}</a>
             : <a key={label} data-toggle={i === 0 || undefined} {...uses} className={TOOL} href={href} aria-label={label} title={label}><Icon size={16} /></a>)}
@@ -164,6 +166,7 @@ export function PaneScreen(props: ScreenProps) {
       {narrow && strip}
       {layout.said}
       {pc && pane && <Restarted key={`stopped ${address}|${pane.id}`} pcs={[pc]} pane={pane.id} />}
+      {gone && left && <left.Gone href={today(address, at["pane"], shown || "chat")} close={() => drafts.readLeft(address)} />}
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
           head={several ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} faces={switchOf(one, false)}

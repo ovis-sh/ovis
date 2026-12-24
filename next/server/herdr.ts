@@ -1,8 +1,11 @@
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import * as z from "zod/mini";
 import { AGENTS, agentNamed } from "../agents/index.ts";
 import { type Shape, Status } from "../protocol/v1.ts";
 import { ask as askOne } from "./ask.ts";
 import { find } from "./herdr-find.ts";
+import { Ends } from "./herdr-ends.ts";
 import { PaneIds } from "./herdr-ids.ts";
 import { attaching, controlling, sizeOf } from "./herdr-holds.ts";
 import { herdrTerminal } from "./herdr-terminal.ts";
@@ -31,7 +34,7 @@ const Snapshot = z.object({
       label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text,
       scroll: z.nullish(z.object({ max_offset_from_bottom: z.number() })),
     })),
-    agents: z._default(z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), state_change_seq: z._default(z.number(), 0), agent_session: Session })), []),
+    agents: z._default(z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0), completion_seq: z.nullish(z.number()), agent_session: Session })), []),
   }),
 });
 
@@ -52,7 +55,7 @@ const Made = z.object({ pane_id: z.string(), terminal_id: z.string() });
 /** herdr answers so too where it leaves all as it is. */
 const Done = z.object({ changed: z.boolean(), reason: text });
 type Layouts = z.infer<typeof Snapshot>["snapshot"]["layouts"];
-const markOf = ({ terminal_id, state_change_seq }: { terminal_id: string; state_change_seq: number }): string => `${terminal_id}.${state_change_seq}`;
+const markOf = ({ terminal_id, state_change_seq }: { terminal_id: string; state_change_seq: number }, change = state_change_seq): string => `${terminal_id}.${change}`;
 const Read = z.object({ read: z.object({ text: z.string() }) });
 
 /** herdr names each split by the way to it (`split_1_01`: first, then second), and tells the panes in their order. */
@@ -70,6 +73,17 @@ const Listed = z.object({ path: z.string(), branch: text, is_detached: z.boolean
 /** A checkout of a large repository takes its time. */
 const GIT_MS = 55_000;
 
+/** In git's own words, which herdr asks for in English: there is such a folder, or there was one until somebody deleted it by hand. */
+const TAKEN = /fatal: '([^'\n]+)' (?:already exists|is a missing but already registered worktree)/;
+/** A free folder beside the one that is taken, called as the branch is. */
+function freeBeside(taken: string, branch: string): string {
+  const name = branch.replaceAll("/", "-");
+  for (let n = 1; ; n++) {
+    const folder = join(dirname(taken), n === 1 ? name : `${name}-${n}`);
+    if (folder !== taken && !existsSync(folder)) return folder;
+  }
+}
+
 /** What somebody called a tab: herdr calls one without a name by its place. */
 function nameOf(tabs: z.infer<typeof Snapshot>["snapshot"]["tabs"], { tab_id, workspace_id, label }: (typeof tabs)[number]): string | null {
   const place = tabs.filter((tab) => tab.workspace_id === workspace_id).findIndex((tab) => tab.tab_id === tab_id);
@@ -80,9 +94,9 @@ function nameOf(tabs: z.infer<typeof Snapshot>["snapshot"]["tabs"], { tab_id, wo
 const NO_WINDOW = { width: 120, height: 40 };
 const hasWindow = ({ width, height }: { width: number; height: number }): boolean => width !== NO_WINDOW.width || height !== NO_WINDOW.height;
 
-/** herdr 1, over its socket. `command`: how its program is started, which alone opens a terminal, on Windows in a way of its own. `moved`: the file that says which panes went to another workspace. */
-export function herdr(socket: string, command: readonly string[] = [process.env["OVIS_HERDR_BIN"] || "herdr"], windows = process.platform === "win32", moved: string | null = null): Runtime {
-  const ids = new PaneIds(moved);
+/** herdr 1, over its socket. `command`: how its program is started, which alone opens a terminal, on Windows in a way of its own. `moved` and `finished`: the files that say which panes went to another workspace, and what is known of the ends of its agents. */
+export function herdr(socket: string, command: readonly string[] = [process.env["OVIS_HERDR_BIN"] || "herdr"], windows = process.platform === "win32", moved: string | null = null, finished: string | null = null): Runtime {
+  const ids = new PaneIds(moved), ends = new Ends(finished);
   let last: Promise<unknown> = Promise.resolve();
   /** One after the other, 1 ms each: of calls that come together herdr lets some wait for its next look, 100 ms later. */
   const ask = (method: string, params?: object, access?: AbortSignal): Promise<unknown> => {
@@ -121,10 +135,11 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
   return {
     kind: "herdr",
     async read() {
-      const { version, workspaces, tabs, layouts, panes, agents } = await snapshot();
+      const { version, workspaces, tabs, layouts, panes, agents, focused_pane_id: front } = await snapshot();
+      const ended = ends.of(agents.map(({ pane_id: pane, terminal_id: terminal, state_change_seq: change, agent_status: status, completion_seq }) => ({ pane, terminal, change, status, completed: typeof completion_seq === "number" })), front);
       return {
         version,
-        marks: new Map(agents.map((agent) => [agent.pane_id, markOf(agent)])),
+        marks: new Map(agents.map((agent) => [agent.pane_id, markOf(agent, ended.get(agent.pane_id))])),
         workspaces: workspaces.map(({ workspace_id: id, label, active_tab_id, worktree }) => {
           const own = panes.filter((pane) => pane.workspace_id === id);
           return {
@@ -146,7 +161,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           const agent = pane.agent ? agentNamed(await named(pane.pane_id, pane.agent)) : null;
           const own = ids.own(pane.pane_id), folder = pane.foreground_cwd || pane.cwd || "", runs = agents.find(({ pane_id }) => pane_id === pane.pane_id);
           return {
-            kind: "pane", id: pane.pane_id, ...own !== pane.pane_id ? { own } : {}, agent, status: pane.agent_status, folder,
+            kind: "pane", id: pane.pane_id, ...own !== pane.pane_id ? { own } : {}, agent, status: ended.has(pane.pane_id) ? "done" : pane.agent_status, folder,
             given: pane.label || null, ...pane.label ? { named: true as const } : {}, titled: pane.title || pane.terminal_title || null, terminal: `${runs?.terminal_id}.${runs?.agent_session?.value}`,
             ...agent && pane.scroll?.max_offset_from_bottom === 0 ? { whole: true } : {},
           };
@@ -174,6 +189,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     async open(pane_id, wanted, take) {
       const [{ terminal_id: terminal }, shell] = await Promise.all([info(pane_id), windows ? null : processes(pane_id).then(({ shell }) => shell)]);
+      const screen = (): Promise<string> => text(pane_id, { source: "visible", format: "ansi", strip_ansi: false });
       const stands = async () => {
         for (let tries = 1; ; tries++) {
           const { pane_id: own, scroll } = await info(pane_id), { zoomed, focused_pane_id, area, panes } = await layout(pane_id);
@@ -195,7 +211,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         // what somebody left who looked at it wider goes no further than its borders
         const most = width - (framed && !open ? 2 : 0);
         // a full screen has no scrollbar, which nobody tells: it is as wide as what stands there
-        const shown = (await text(pane_id, { source: "visible", format: "ansi", strip_ansi: false })).split("\n").map((line) => Bun.stringWidth(line));
+        const shown = (await screen()).split("\n").map((line) => Bun.stringWidth(line));
         return {
           columns: Math.min(most, Math.max(width - (framed ? 3 : 1), ...shown)),
           rows: rows && (open || (framed && near)) ? rows : height - (framed ? 2 : 0),
@@ -203,7 +219,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       };
       return await herdrTerminal({
         hold: windows ? controlling(command, socket, terminal) : attaching(command, socket, terminal, size), size,
-        place: async () => JSON.stringify((await stands()).rect),
+        place: async () => JSON.stringify((await stands()).rect), screen,
         arrow: async (key) => { await ask("pane.scroll", { pane_id, offset_from_bottom: 0 }); await ask("pane.send_keys", { pane_id, keys: [key] }); },
       }, wanted, take);
     },
@@ -239,7 +255,15 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         case "new_workspace": return made(z.object({ root_pane: Made }).parse(await act("workspace.create", { cwd: change.folder, label: change.name })).root_pane);
         case "close_workspace": await keepsWorktrees(({ workspace_id }) => workspace_id === change.workspace); await act("workspace.close", { workspace_id: change.workspace }); break;
         case "new_tab": return made(z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null, label: change.name })).root_pane);
-        case "new_worktree": return made(z.object({ root_pane: Made }).parse(await byGit("worktree.create", { branch: change.branch, base: change.base, label: change.name, focus: false })).root_pane);
+        case "new_worktree": {
+          // herdr calls the folder by the plain letters and digits of the branch: 로그인 and 결제 both go to `worktree`
+          const create = (path?: string, left = 5): Promise<unknown> => byGit("worktree.create", { branch: change.branch, base: change.base, label: change.name, focus: false, ...path && { path } }).catch((error: Error) => {
+            const taken = TAKEN.exec(error.message)?.[1];
+            if (!taken || left === 0) throw error;
+            return create(freeBeside(taken, change.branch), left - 1);
+          });
+          return made(z.object({ root_pane: Made }).parse(await create()).root_pane);
+        }
         case "open_worktree": return made(z.object({ root_pane: Made }).parse(await byGit("worktree.open", { path: change.path, focus: false })).root_pane);
         case "delete_worktree": {
           const { workspaces } = Snapshot.parse(await act("session.snapshot", {})).snapshot, shown = workspaces.find(({ workspace_id }) => workspace_id === change.workspace);
@@ -261,6 +285,16 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           await act("tab.move", { tab_id: change.tab, insert_index: at });
           break;
         }
+        case "order_workspaces": {
+          const order = (await snapshot()).workspaces.map(({ workspace_id }) => workspace_id);
+          for (const [at, workspace_id] of [...new Set(change.workspaces)].filter((id) => order.includes(id)).entries()) {
+            const from = order.indexOf(workspace_id);
+            if (from === at) continue;
+            await act("workspace.move", { workspace_id, insert_index: at });
+            order.splice(at, 0, ...order.splice(from, 1));
+          }
+          break;
+        }
         case "to_workspace": {
           const { tabs } = await snapshot();
           await move([change.pane], ({ tab_id, panes }) => ({ type: "new_tab", workspace_id: change.workspace, label: panes.length === 1 ? nameOf(tabs, tabs.find((tab) => tab.tab_id === tab_id)!) : null }));
@@ -275,6 +309,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     watched: async (pane) => hasWindow((await layout(pane)).area),
     own: (pane) => ids.own(pane),
+    told: (own) => ids.told({ pane_id: own, terminal_id: "" }),
     // only a look in its own window counts for herdr
     seen: async () => false,
     find: (pane, asked, access) => find((method, params) => ask(method, params, access), pane, asked),

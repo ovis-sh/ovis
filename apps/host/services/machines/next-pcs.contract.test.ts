@@ -1,10 +1,11 @@
 import { afterEach, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Pc } from "../../../../next/protocol/v1.ts";
 import { until } from "../../../../next/server/live.fixture.ts";
-import type { Machine } from "../../../../packages/protocol/machines.ts";
+import { type Machine, paneStorageId } from "../../../../packages/protocol/machines.ts";
+import { AUDIT_FILE } from "../access/audit-log.ts";
 import { createServer } from "../../index.ts";
 import { bounded, deferred } from "../../relay/test-helpers.ts";
 import { openAddressPcForward } from "./address-pc.ts";
@@ -18,7 +19,7 @@ function server(token: string) {
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir: dir, token, tailscaleOwner: null, sidecar: false, registerBridge: false });
   cleanup.push(() => app.stop());
-  return { app, base: `http://127.0.0.1:${app.port}`, devices: app.context.services.devices };
+  return { app, dir, base: `http://127.0.0.1:${app.port}`, devices: app.context.services.devices };
 }
 
 /** What an event stream says first of its PC. */
@@ -52,10 +53,28 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
     await status("/v1/load", { headers: {} }), await status("/v1/load", { headers: { ...signedIn, "sec-fetch-site": "same-site" } }),
     await status("/v1/load", { headers: watcher }), await status("/v1/files?path=/", { headers: watcher }), await status("/v1/panes/p/message", { method: "POST", headers: watcher }),
   ]).toEqual([401, 403, 200, 403, 403]);
+  // a pane there is muted here, where today's Ovis keeps that too, and by nobody who may only watch
+  const mute = async (headers: Record<string, string>, path = "/v1/mute") => (await fetch(a.base + path, { method: "POST", headers, body: JSON.stringify({ pane: "p", pc: id, on: true }) })).status;
+  expect([await mute(watcher), await mute(signedIn, `/pc/${id}/v1/mute`), await mute(signedIn)]).toEqual([403, 404, 204]);
+  expect((await (await fetch(`${a.base}/api/preferences`, { headers: signedIn })).json() as { muted_panes: string[] }).muted_panes).toEqual([paneStorageId(id, "p")]);
+
+  // what a phone does there stands in the log here, which knows the phone, and in the one there, which knows this PC
+  const phone = { authorization: `Device ${a.devices.pair(a.devices.startPairing().code, "Phone", "drive")!.token}` };
+  await ask("/v1/layout", { method: "POST", headers: phone, body: JSON.stringify({ do: "close", pane: "w9:p9" }) });
+  const terminal = new WebSocket(`${a.base.replace("http", "ws")}/pc/${id}/v1/panes/w9%3Ap9/terminal?viewer=v&columns=80&rows=24`, { headers: phone } as never);
+  terminal.onopen = () => terminal.send(new TextEncoder().encode("hunter2"));
+  const written = (dir: string) => readFileSync(join(dir, AUDIT_FILE), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { who: { label?: string }; what: string; target?: object })
+    .filter(({ what, target }) => what.startsWith("ws ") || JSON.stringify(target ?? {}).includes("w9:p9")).map(({ who, what, target }) => [who.label, what, target]);
+  await until(() => written(a.dir).length === 2 && written(b.dir).length === 2);
+  terminal.close();
+  expect(written(a.dir)).toEqual([["Phone", "POST /pc/:id/v1/layout close", { pane: "w9:p9", pc: id }], ["Phone", "ws input", { pane: "w9:p9", pc: id }]]);
+  expect(written(b.dir).map(([, ...line]) => line)).toEqual([["POST /v1/layout close", { pane: "w9:p9" }], ["ws input", { pane: "w9:p9" }]]);
 
   await b.app.stop();
   await until(async () => await status("/v1/load") === 503);
   expect(await (await ask("/v1/events")).json()).toEqual({ error: { code: "machine_offline", message: "This PC is disconnected" } });
+  await fetch(`${a.base}/api/machines/${id}`, { method: "PATCH", headers: { ...signedIn, origin: a.base, "x-herdr-machine": "1", "x-herdr-update": "1", "content-type": "application/json" }, body: JSON.stringify({ enabled: false }) });
+  expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).others).toMatchObject([{ id, cut: true }]);
 });
 
 /** Another PC that only tells what it is asked, reached as one added by its address. */

@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { agentOf } from "../agents/index.ts";
 import { panesIn } from "../protocol/shape.ts";
 import type { Change, Shape } from "../protocol/v1.ts";
@@ -139,6 +139,10 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: panes chang
   await change({ do: "alone", pane: made[4]!, on: true });
   await change({ do: "to_workspace", pane: made[0]!, workspace: (await runtime.read()).workspaces[1]!.id });
   expect(await shown()).toEqual(["shop: ((d|b)|c)", "till: e a"]);
+  const ids = (await runtime.read()).workspaces.map(({ id }) => id);
+  await change({ do: "order_workspaces", workspaces: [ids[1]!, "gone"] });
+  expect((await runtime.read()).workspaces.map(({ name }) => name)).toEqual(["till", "shop"]);
+  await change({ do: "order_workspaces", workspaces: ids });
   // the last one of a workspace takes that along
   await change({ do: "bring", pane: made[0]!, beside: made[2]! });
   await change({ do: "bring", pane: made[4]!, beside: made[2]! });
@@ -254,6 +258,18 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: makes a wor
     // one that is there is checked out as it is
     const there = (await act({ do: "new_worktree", workspace, branch: "there", base: "nowhere" }))!, ids = await Promise.all([pane, there].map(async (one) => (await of(one))!.id));
     expect((await runtime.worktrees!(workspace)).map(({ path, branch, open }) => [path, branch, open])).toEqual([[shop, "main", workspace], [folder, "fix/pay", ids[0]], [join(root, ".herdr/worktrees/shop/there"), "there", ids[1]]]);
+
+    // of a name with no plain letter in it herdr makes none for a folder, and has the same one for all of them
+    const names = ["로그인", "결제", ...runtime.kind === "herdr-core" ? [] : ["fix-pay", "주문"]], panes = [], gone = join(root, ".herdr/worktrees/shop/주문");
+    // git keeps a checkout in mind whose folder somebody deleted by hand
+    git("worktree", "add", "-q", "-b", "gone", gone);
+    rmSync(gone, { recursive: true });
+    for (const branch of names) panes.push((await act({ do: "new_worktree", workspace, branch }))!);
+    const others = await Promise.all(panes.map(of));
+    expect(others.map((one) => one?.branch)).toEqual(names);
+    expect(others.slice(1).map((one) => basename(one!.folder!))).toEqual(["결제", "fix-pay-2", "주문-2"].slice(0, names.length - 1));
+    for (const one of others) await act({ do: "delete_worktree", workspace: one!.id, folder: one!.folder! });
+    git("worktree", "prune");
 
     expect(await act({ do: "open_worktree", workspace, path: folder })).toBe(pane);
     await act({ do: "close_workspace", workspace: ids[0]! });

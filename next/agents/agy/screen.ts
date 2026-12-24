@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, showsText } from "../screen.ts";
+import { cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, showsText, unsaidUnder } from "../screen.ts";
 
 /**
  * Antigravity draws a dialog under a title over a rule: what it is about, what it asks, the answers with `>` at one of
@@ -146,3 +146,5 @@ export function written(screen: Screen): string | null {
   const isMode = MODE.test(words) && screen.split(/\r?\n/).slice(...at).flatMap(cells).filter(({ char }) => char.trim()).slice(1).every(({ color }) => under.has(color));
   return isMode ? "" : words;
 }
+
+export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^(?: *[▄▀]+)* *Antigravity CLI \d[\d.]*$/, /^ *(?:>(?! *\/)(?: |$)|[✦●■] )/);

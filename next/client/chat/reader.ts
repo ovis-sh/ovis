@@ -25,6 +25,8 @@ export interface ChatView {
 
 /** So many entries of so many chats are kept on the device. */
 const KEPT_ENTRIES = 50, KEPT_CHATS = 20;
+/** What entries tell since: those kept before are read anew. */
+const FORM = 2;
 /** One question to the PC may hold up the next so long. */
 const PATIENCE_MS = 20_000;
 /** And so long what was asked for ahead of all of them (ahead.ts). */
@@ -38,6 +40,8 @@ export class ChatReader {
   /** The last thing asked of the PC: one at a time, or an older page and the news could cross. */
   #last: Promise<unknown> = Promise.resolve();
   #changed = new Set<() => void>();
+  /** Where the PC tells of it. */
+  readonly at: string;
   /** What the PC said last of what its agent writes, and the last of it that had its place in this view. */
   #said: Words | undefined;
   #placed: Words | undefined;
@@ -45,12 +49,11 @@ export class ChatReader {
   #parts = 0;
   /** By its id, the name under which an entry was seen while it was written: on the screen it stays the same one. */
   readonly names = new Map<string, string>();
-  readonly #at: string;
 
   constructor(private readonly address: string, private readonly pane: string) {
-    this.#at = chatAt(address, pane);
-    const before = kept<{ view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, entries: known(Entry, before.view.entries) }); }).catch(() => {});
-    const ahead = askedAhead(this.#at);
+    this.at = chatAt(address, pane);
+    const before = kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: known(Entry, before.view.entries) }); }).catch(() => {});
+    const ahead = askedAhead(this.at);
     if (!ahead) return;
     let over = false;
     // what the device kept has more, and is only carried on
@@ -134,13 +137,13 @@ export class ChatReader {
 
   /** All of an entry that shows only its summary. */
   readonly detail = async (entry: string): Promise<Detail> => {
-    const answer = await fetch(`${this.#at}/${encodeURIComponent(entry)}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`, { signal: within(PATIENCE_MS) });
+    const answer = await fetch(`${this.at}/${encodeURIComponent(entry)}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`, { signal: within(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`${answer.status}`);
     return Detail.parse(await answer.json());
   };
 
   /** Where the picture `n` of an entry is. */
-  readonly picture = (entry: string, n: number): string => `${this.#at}/${encodeURIComponent(entry)}/${n}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`;
+  readonly picture = (entry: string, n: number): string => `${this.at}/${encodeURIComponent(entry)}/${n}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`;
 
   #anew({ from, conversation, entries, before, after, runs, program }: Chat): ChatView {
     // a terminal does not always show what the program runs
@@ -157,7 +160,7 @@ export class ChatReader {
   }
 
   async #ask(from: Record<string, string>): Promise<Chat> {
-    const answer = await fetch(`${this.#at}?${new URLSearchParams(from)}`, { signal: within(PATIENCE_MS) });
+    const answer = await fetch(`${this.at}?${new URLSearchParams(from)}`, { signal: within(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`The chat answered ${answer.status}`);
     const chat = Chat.parse(await answer.json());
     this.#fail(false);
@@ -185,7 +188,7 @@ export class ChatReader {
     const { entries, writing: _, unsure: __, ...rest } = this.#view!;
     // cut short, what stands before the kept ones is not known: without `after` the next visit reads the newest page
     const whole = entries.length <= KEPT_ENTRIES;
-    await keep(this.#key, { at: Date.now(), view: { ...rest, entries: entries.slice(-KEPT_ENTRIES), ...whole ? {} : { before: null, after: null } } });
+    await keep(this.#key, { at: Date.now(), form: FORM, view: { ...rest, entries: entries.slice(-KEPT_ENTRIES), ...whole ? {} : { before: null, after: null } } });
     const all = await keptUnder<{ at: number }>("chat:").catch(() => []);
     for (const [key] of [...all].sort(([, a], [, b]) => b.at - a.at).slice(KEPT_CHATS)) void keep(`chat:${key}`, undefined);
   }
