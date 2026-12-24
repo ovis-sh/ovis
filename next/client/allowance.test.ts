@@ -46,6 +46,7 @@ it("stands in the order that the PC tells, and believes the last word on what is
   const all = (first: Limit, second: Limit): Limit | undefined => accountsOf([pc("", first), pc("mini", second)], "manual", "session", NOW)[0]![1][0];
   expect(shown([pc("", limit("a", .1, { place: 1 }), limit("b", .2, { place: 0 }))]).map((account) => (account as unknown[])[0])).toEqual(["b", "a"]);
   expect(all(limit("a", .1, { read: NOW - 9, spare: { count: 1, ends: null } }), limit("a", .2, { spare: { count: 0, ends: null } }))!.spare).toMatchObject({ count: 0 });
+  expect(all(limit("a", .1, { read: NOW - 9, spare: { count: 1, ends: null } }), limit("a", 0, { windows: [], spare: { count: 0, ends: null } }))!.spare).toMatchObject({ count: 0 });
   expect(all(limit("a", .1, { read: NOW - 9, spare: { count: 1, ends: null } }), limit("a", .2))!.spare).toMatchObject({ count: 1 });
   // read long ago, whatever came since beside it
   const week = (used: number, read?: number): Limit["windows"][number] => ({ span: "week", of: null, used, resets: null, ...read === undefined ? {} : { read } });
