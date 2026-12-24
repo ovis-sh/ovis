@@ -28,7 +28,7 @@ export interface Shown {
   above: boolean;
   /** Marked by a finger: what, and where its ends are. */
   marks: { text: string; at: Handles | null } | null;
-  /** Marked by the mouse, which has copied it; not where `marks` has it. It stays until the next press or key, as herdr 1 hears of each move of the mouse, and that alone takes the mark away. */
+  /** Marked by the mouse, which has copied it, where somebody may write to an agent; not where `marks` has it. */
   marked: string;
   /** The keys of the key bar that are held for the next one. */
   latch: ModifierLatch;
@@ -71,6 +71,8 @@ const HISTORY_LINES = 5_000;
 /** What moves the old lines where herdr 1 keeps them: a step of the wheel as a program is told of it, 64 up and 65 down, or a whole screen with a key. */
 const WHEEL = /^\p{Cc}\[(?:<6([45]);|([56])~)/u;
 const SETTLED_MS = 100, NOTE_MS = 2_000;
+/** What was marked can be quoted for so long after a move of the mouse has taken the mark away. */
+const MOVED_MS = 10_000;
 const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
 
 /**
@@ -127,6 +129,8 @@ export class TerminalBox {
   #frame = 0;
   #closed = false;
   #noting: ReturnType<typeof setTimeout> | undefined;
+  /** The mark is gone, by a move of the mouse alone. */
+  #moved: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly box: HTMLElement, private readonly host: HTMLElement, private readonly opened: Opened) {
     this.view = openTerminal(host, {
@@ -180,9 +184,13 @@ export class TerminalBox {
     const turned = (): void => { this.#wanted = settings.size; this.view.look({ lineHeight: settings.lineHeight }); this.#fit(); };
     smallScreen.addEventListener("change", turned);
     // another mark may stand in the place of this one before anything is drawn
-    const pressed = ({ button }: MouseEvent): void => { this.#hasMark = false; if (button === 0) this.#forget(); };
-    host.addEventListener("mousedown", pressed, true);
-    this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => host.removeEventListener("mousedown", pressed, true));
+    const pressed = ({ target }: MouseEvent): void => {
+      if (!host.contains(target as Node)) return;
+      this.#hasMark = false;
+      this.#forget();
+    };
+    box.addEventListener("mousedown", pressed, true);
+    this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => box.removeEventListener("mousedown", pressed, true));
     if (touch) this.#touch = attachTouch(box, this.view, {
       size: () => this.#wanted,
       resize: (size, done) => { this.#wanted = size; this.#fit(); if (done) keepSize(size); },
@@ -218,6 +226,7 @@ export class TerminalBox {
     for (const undo of this.#off) undo();
     clearTimeout(this.#saying);
     clearTimeout(this.#noting);
+    clearTimeout(this.#moved);
     cancelAnimationFrame(this.#frame);
     this.#finder.close();
     const { sent } = this.view;
@@ -256,7 +265,17 @@ export class TerminalBox {
   /** The size of letters somebody chose, whatever it takes to show a larger terminal whole. */
   get size(): number { return this.#wanted; }
   unmark(): void { this.view.mark(null); this.#forget(); this.#look(); }
-  #forget(): void { if (this.#shown.marked) this.#show({ marked: "" }); }
+  #offer(marked: string, late?: Promise<string>): void {
+    this.#forget();
+    if (touch || !this.opened.agent() || !this.line.line().types) return;
+    this.#show({ marked });
+    void late?.then((now) => { if (this.#shown.marked === marked) this.#show({ marked: now }); });
+  }
+  #forget(): void {
+    clearTimeout(this.#moved);
+    this.#moved = undefined;
+    if (this.#shown.marked) this.#show({ marked: "" });
+  }
   #hear(): void {
     if (!this.opened.agent() || this.#hearing) return;
     this.#hearing = this.opened.said(within(SAID_MS)).catch(() => this.#said).then((said) => {
@@ -269,10 +288,7 @@ export class TerminalBox {
   #marked(text: string, as: Taken): void {
     // only of several lines can one be a part of another
     const late = text.includes("\n") ? this.#hearing?.then(as) : undefined;
-    if (!touch) {
-      this.#show({ marked: text });
-      void late?.then((marked) => { if (this.#shown.marked === text) this.#show({ marked }); });
-    }
+    this.#offer(text, late);
     void this.copy(text, late);
   }
   async copy(text: string, late?: Promise<string>): Promise<void> {
@@ -358,6 +374,8 @@ export class TerminalBox {
     if (!mouse) { this.#touch?.stop(); this.#finder.drop(); }
     const said = new TextDecoder().decode(bytes);
     if (!mouse || WHEEL.test(said)) this.#forget();
+    // where the program hears of each move of the mouse, as herdr 1 does, that takes the mark away: on the way to the button too
+    else if (this.#shown.marked) this.#moved ??= setTimeout(() => this.#forget(), MOVED_MS);
     if (!this.line.type(bytes, this.#shown.question !== null)) return;
     const [, turned, page] = this.opened.keeps ? [] : WHEEL.exec(said) ?? [];
     if (turned || page) this.#up = Math.max(0, this.#up + (turned === "4" || page === "5" ? 1 : -1) * (page ? Math.ceil(this.view.rows / (this.view.oneRow ? 1 : HERDR_MOUSE_SCROLL_LINES)) : 1));
@@ -413,6 +431,7 @@ export class TerminalBox {
     const hasMark = this.view.markEnds !== null;
     if (hasMark && !this.#hasMark) this.#hear();
     this.#hasMark = hasMark;
+    if (!hasMark && this.#moved === undefined) this.#forget();
     const { above, marks } = this.#shown;
     const text = touch ? this.view.marked() : "", now = this.opened.keeps ? this.view.behind > 0 : this.#up > 0;
     if (text || marks) this.#show({ above: now, marks: text ? { text: this.#marking ? "" : text, at: this.view.handles(this.box) } : null });
