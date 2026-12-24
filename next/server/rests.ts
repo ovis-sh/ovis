@@ -105,7 +105,8 @@ export class Rests {
     if (first.length > 0) await Promise.race([Promise.all(first), Bun.sleep(WAIT_MS)]);
     return panes.map((pane) => {
       const known = pane.agent ? all.get(pane.id) : undefined;
-      if (!known) return pane;
+      // one that asks waits, whatever goes on beside that
+      if (!known || pane.status === "blocked") return pane;
       if (goesOn(known)) return { ...pane, status: "working", background: true };
       // that it has finished is told only once somebody looked, unless that takes too long
       if (pane.status === "done" && !known.looked && !known.old && agentOf(pane.agent!.id)?.background && Date.now() - known.from < WAKES_MS) return { ...pane, status: "working" };

@@ -8,7 +8,7 @@ export interface Reached { readonly address: string; readonly id: string | null;
 /**
  * The way from this client to its PCs, and the only one: whatever asks a PC for something goes through here. On a page
  * that a PC has served it is the browser's own. The phone apps and app.ovis.sh carry this client themselves and reach a
- * PC otherwise. They hand theirs in as `ovisWay` before it starts, so a new way is one file there and no change here.
+ * PC otherwise. They hand theirs in as `ovisWay` before it starts, or what makes it of the browser's, so a new way is one file there and no change here.
  *
  * A `url` begins at the root of a PC: `/v1/…` is of the one the page belongs to, `/pc/:id/v1/…` of another.
  */
@@ -44,7 +44,9 @@ export interface Way {
   settings?: (back: string) => string;
 }
 
-const app = (globalThis as { readonly ovisWay?: Way }).ovisWay;
+/** An app's own way, or what makes one of the browser's, on a page that a PC has served. */
+export type Handed = Way | ((browsers: Way) => Way);
+const handed = (globalThis as { readonly ovisWay?: Handed }).ovisWay, app = typeof handed === "function" ? undefined : handed;
 /** The PC that has served this page, or the app, opens these screens before today's. Today's are then somebody's choice, or opened for a moment for what only those have, and an address of them has to say so. */
 export const FIRST_HERE = app ? app.settings !== undefined : typeof document !== "undefined" && document.querySelector(`meta[name="${FIRST}"]`) !== null;
 const stay = FIRST_HERE ? { [TODAY]: "1" } : {};
@@ -60,7 +62,7 @@ const browsers: Way = {
   today: (pc = "", pane, view = "") => pc === "" && pane === undefined ? FIRST_HERE ? `/?${TODAY}=1` : "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", ...pane === undefined ? { sidebar: "shown" } : { ws: pane.split(":")[0]!, pane, view }, ...stay })}`,
 };
 
-const way = app ?? browsers;
+const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
 export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
 /** The settings, which only today's Ovis has. Where these screens come first, closing them leads back to the one that is open now. */
 export const settingsAt = (): string => FIRST_HERE ? way.settings?.(backHere()) ?? `/?${new URLSearchParams({ settings: "menu", [TODAY]: backHere() })}` : today();
