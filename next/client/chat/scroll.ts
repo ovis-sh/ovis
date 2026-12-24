@@ -23,30 +23,30 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     held.current = row ? { row, top: row.getBoundingClientRect().top, at: box.scrollTop, last: lastOf(box) } : null;
   }, [scroller, content]);
 
-  /** Whatever the held row moved beyond what was scrolled, something below it grew or shrank. */
-  const settle = useCallback((): void => {
+  /** Whatever the held row moved beyond what was scrolled, something below it grew or shrank. Says whether anybody scrolled. */
+  const settle = useCallback((): boolean => {
     const box = scroller.current, now = held.current;
-    if (!box || !now) return;
+    if (!box || !now) return true;
     const { row, top, at, last } = now;
     // it became another one, as a stretch of work that goes on further up
-    if (!row.isConnected) return hold();
+    if (!row.isConnected) { hold(); return false; }
     // rows are taken for higher than they are until they come near. Where they turn out lower there can be less to scroll
-    // than up to here, and the browser goes back to where that ends: nobody scrolled so far
-    const end = lastOf(box), taken = box.scrollTop <= end + 1 ? Math.max(0, end - Math.max(at, last)) : 0;
-    const wanted = top - (box.scrollTop - at - taken), moved = row.getBoundingClientRect().top - wanted;
-    if (Math.abs(moved) < 2 && taken === 0) return;
+    // than up to here, and the browser goes back to where that ends: nobody scrolled so far, but for a bounce past the end
+    const end = lastOf(box), to = box.scrollTop, taken = to <= end + 1 ? Math.max(0, to - Math.max(at, last)) : 0;
+    const scrolled = to - at - taken, wanted = top - scrolled, moved = row.getBoundingClientRect().top - wanted;
+    if (Math.abs(moved) < 2 && taken === 0) return Math.abs(scrolled) >= 1;
     if (Math.abs(moved) >= 2) box.scrollTop += moved;
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
     // cannot be reached at the very beginning can be once older ones have come in
     held.current = { row, top: wanted, at: box.scrollTop, last: lastOf(box) };
+    return Math.abs(scrolled) >= 1;
   }, [scroller, hold]);
 
   // a scroll can be told before the growth of the same moment is: to hold the row where it is now would lose its place
   const onScroll = useCallback((): void => {
-    const at = scroller.current?.scrollTop ?? 0, own = at === held.current?.at && at <= -NEAR;
-    settle();
-    // told of what `settle` did, and nobody moved anything since. The rows it brought near have their own height only now
-    if (!own) hold();
+    // where only `settle` or the browser scrolled, the place that is wanted stays the same, also one out of reach for now.
+    // The rows that this brought near have their own height only by now
+    if (settle() || (scroller.current?.scrollTop ?? 0) > -NEAR) hold();
   }, [scroller, settle, hold]);
 
   useLayoutEffect(() => {

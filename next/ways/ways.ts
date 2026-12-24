@@ -898,6 +898,20 @@ export const WAYS: Ways = {
     ok(Math.abs(after - before) <= 2, `${before}, and after it got lower ${after}`);
   } },
 
+  "what is read at the beginning is back in its place with the older ones, when there was no room for it meanwhile": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
+    await open();
+    await see(page.getByText("Line 119."));
+    pc.delayMs = 2_500;
+    await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
+    const line = page.getByText("Line 72."), before = await rest(line);
+    await page.locator(".scroller button").first().evaluate((above) => { (above as HTMLElement).style.display = "none"; });
+    await page.getByText("Line 20.").waitFor({ state: "attached" });
+    const after = await rest(line);
+    ok(Math.abs(after - before) <= 2, `${before}, and with the older ones ${after}`);
+  } },
+
   "the chat follows the terminal to another conversation": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
