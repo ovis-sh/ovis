@@ -12,6 +12,8 @@ import type { Turns } from "./turns.ts";
 const ANSWER_MS = 10_000, DRAWN_MS = 1_000, TAKEN_MS = 3_000, LOOK_MS = 30;
 /** So long after a stop an agent may take to put into its line what it had not begun on. */
 const BACK_MS = 500;
+/** A view of a command's own comes within this time, and has no line for so many looks in a row: a program that draws itself anew has it back sooner. */
+const VIEW_MS = 800, STAYS_GONE = 10;
 /** For an agent whose line for messages cannot be read: how long it gets to take a paste in before Enter. */
 const PASTE_MS = 300;
 /** For so long after a dialog has come up nothing is typed: Claude passes over keys for its first 150 ms or so, lest somebody answers by accident. */
@@ -227,7 +229,17 @@ export class Talk {
         // a command may leave nothing, or open something in place of the line; what the agent asks there is not its doing, unless it was called blocked before
         return command && (left === null ? status !== "blocked" || mark === state.mark : empty >= STAYS_EMPTY);
       });
-      return seen ? { result: "delivered" } : { result: "unclear" };
+      if (!seen) return { result: "unclear" };
+      if (!command) return { result: "delivered" };
+      // a view has come where the line stays away; not where a turn begins, or the chat has a card for what is asked there
+      let gone = 0;
+      await this.#see(pane, (now) => {
+        const left = now && line(now);
+        if (!now || now.question || left === undefined || (left !== null && now.state.status === "working" && now.state.mark !== state.mark)) return true;
+        gone = left === null ? gone + 1 : 0;
+        return gone === STAYS_GONE;
+      }, 1, VIEW_MS).catch(() => null);
+      return { result: "delivered", ...gone === STAYS_GONE ? { opened: true } : {} };
     } catch {
       return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
     }
