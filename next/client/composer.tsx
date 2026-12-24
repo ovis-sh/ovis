@@ -142,8 +142,6 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
 
   /** When something was sent: a double tap does so once, also where another chip or the way to stop has come under the finger. */
   const tapped = useRef(0);
-  /** When it was said that what stands in the box is an answer to nothing: the same double tap does not send it all the same. */
-  const orphaned = useRef(0);
   const reply = ({ question, answered, answer }: Asked): void => {
     const field = box.current!, picked = numbered(question, field.value);
     if ((answered && !isTrouble(answered)) || !field.value.trim()) return;
@@ -157,17 +155,17 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   };
 
   const submit = (): void => {
-    if (Date.now() - since.current < FRESH_MS || Date.now() - orphaned.current < 1_000) return;
+    if (Date.now() - since.current < FRESH_MS) return;
     const field = box.current!;
     // a syllable still being put together goes into the box first; else the keyboard would write it into the emptied one
     if (composing.current) { composing.current = false; field.blur(); field.focus(); setTimeout(submit); return; }
+    // whatever it was: with an empty box the way to stop comes in place of this one
+    tapped.current = Date.now();
     if (asked) return reply(asked);
     const { files, to } = drafts.of(draftKey);
     if (!field.value.trim() && files.length === 0 && carried.length === 0) return;
-    // what empties the box puts the way to stop under the finger
-    tapped.current = Date.now();
     // an answer whose question is gone: said once, and then it is a message for whoever sends it again
-    if (to !== undefined) { orphaned.current = Date.now(); drafts.write(draftKey, { text: field.value, files }); return setRefused(t.answerGone); }
+    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); since.current = Date.now(); return setRefused(t.answerGone); }
     // the choice opens here in place of the program's own; a change that still goes on is no message either
     const part = model.program && files.length === 0 && /^\/(model|effort)$/i.exec(field.value.trim())?.[1]!.toLowerCase();
     if (part) {
@@ -224,6 +222,9 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   const onKeyDown = (event: KeyboardEvent): void => {
     // Enter that ends a syllable or picks a Chinese character. Safari says so only by the number
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const sends = event.key === "Enter" && !event.shiftKey && !event.altKey && (settings.enterSends || event.metaKey || event.ctrlKey);
+    // held, a key does no more than its first press did: Enter that took a command from the list, or Escape that closed it
+    if (event.repeat && (sends || event.key === "Escape")) return event.preventDefault();
     if (menu.length > 0) {
       const picks = (event.key === "Tab" && !event.shiftKey) || (event.key === "Enter" && !event.shiftKey && menu[chosen]!.words !== draft.text.slice(word!.from, word!.to));
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -238,8 +239,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     if (event.key === "Escape" && working && !nothing) { event.preventDefault(); void stop(); return; }
     const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
     if (plain && (event.key === "Tab" || event.key === "ArrowRight") && suggestion && empty && !asked && event.currentTarget instanceof HTMLTextAreaElement && event.currentTarget.value === "") { event.preventDefault(); put(suggestion); return; }
-    if (event.key !== "Enter" || event.shiftKey || event.altKey) return;
-    if (settings.enterSends || event.metaKey || event.ctrlKey) { event.preventDefault(); if (!event.repeat) submit(); }
+    if (sends) { event.preventDefault(); submit(); }
   };
   /** Long text that is put in at once is a file, in place of what was selected; `insert` is the event that brings it. */
   const long = (insert: { preventDefault(): void }, text: string): boolean => {
@@ -295,7 +295,9 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
   const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
   return (
-    <div className={`composer relative mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrop}>
+    <div className={`composer relative mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrop}
+      // held on a button, Enter would press it again and again
+      onKeyDown={(event) => { if (event.repeat && event.key === "Enter" && event.target instanceof HTMLButtonElement) event.preventDefault(); }}>
       {menu.length > 0 && <div className="absolute inset-x-3 bottom-full z-10 mb-1 overflow-hidden rounded-xl border border-hair-strong bg-pop shadow-menu"><ul className="max-h-[40vh] overflow-y-auto overscroll-contain p-1" role="listbox" id="commands">{menu.map((offer, i) => (
         <li key={offer.words} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
           className="flex min-h-8.5 cursor-pointer items-center gap-x-3 rounded-lg pr-10 pl-3 aria-selected:bg-hover touch:min-h-11 touch:pr-13 max-wide:flex-wrap max-wide:content-center max-wide:py-1.5"
@@ -304,7 +306,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
       {/* it is there before its words are, or nobody hears them */}
       <p className={unknown ? "absolute inset-x-3 bottom-full z-10 mb-1 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-xs text-dim shadow-menu" : "sr-only"} role="status">{unknown && inChat.noCommand}</p>
       {offers && <div className="flex gap-2 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
-        {suggestion && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => chip(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
+        {suggestion && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => put(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
         {replies.map((text, i) => <button key={i} type="button" {...use("composer_quick_reply")} className={chips} onClick={() => chip(text)}>{text}</button>)}
       </div>}
       {comments.length > 0 && passage && <div className="px-1 pb-2"><passage.Comments chat={draftKey} comments={comments} wait={carried.length === 0} /></div>}

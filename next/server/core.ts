@@ -74,7 +74,7 @@ const isShown = ({ state, address }: Terminal): boolean => state === "live" && !
  */
 export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own: Kept[] | null, first: FirstTurns = new Map(), places = new Homes()): Omit<Reading, "version"> {
   const live = new Map(terminals.filter(isShown).map((terminal) => [terminal.address, terminal]));
-  const panes = new Map([...live].map(([address, terminal]) => [address, paneOf(terminal, first)]));
+  const panes = new Map([...live].map(([address, terminal]) => [address, { ...paneOf(terminal, first), ...terminal.parent && terminal.parent !== address && live.has(terminal.parent) ? { parent: terminal.parent } : {} }]));
   const placed = new Map((app ?? []).flatMap(({ id, tabs }) => tabs.flatMap((tab) => tab.shape ? panesIn(tab.shape).map((pane) => [pane, { workspace: id, tab: tab.id }] as const) : [])));
   const workspaceOf = (terminal: Terminal, from: readonly string[] = []): string => {
     const parent = terminal.parent && !from.includes(terminal.parent) ? live.get(terminal.parent) : undefined;
