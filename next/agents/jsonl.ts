@@ -9,7 +9,7 @@ type Tool = Extract<Entry, { type: "tool" }>;
 
 /** What one line of a record tells: an entry, a call of a tool, or the answer to an earlier call. */
 export type Told =
-  // `during`: the turn that works got it on its way, and it begins none
+  // `during`: it begins no turn, as one got it on its way or nothing is done for it
   | Without<Exclude<Entry, Tool>, "id"> & { during?: true }
   | { type: "call"; call: string; at: number | null; name: string; input: Json }
   /** `background`: it started this, which goes on until it is told as `ended`. */

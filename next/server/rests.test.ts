@@ -51,9 +51,9 @@ it("tells the new last words of an agent that worked while nobody was there, and
 });
 
 describe("an agent that ends its turn while a command it started goes on", () => {
-  const start = Date.now(), running = "2.1.357-background-119.ansi", over = "2.1.311-suggestion-119.ansi", dialog = "2.1.354-model.ansi";
+  const start = Date.now(), running = "2.1.357-background-119.ansi", over = "2.1.311-suggestion-119.ansi", dialog = "2.1.354-model.ansi", typing = "2.1.354-input-bash.ansi";
   /** What the list tells `seconds` after the turn's end, with this on the screen; the record is as it says. */
-  function follow(record: { background?: boolean; wakes?: number }, broken = () => false): (seconds: number, recording: string, status?: Pane["status"], mark?: string) => Promise<Pane> {
+  function follow(record: { background?: boolean; wakes?: number; entries?: Entry[] }, broken = () => false): (seconds: number, recording: string, status?: Pane["status"], mark?: string) => Promise<Pane> {
     let screen = "";
     const entries = [{ ...asked, at: start }, { ...said, at: start }];
     const rests = new Rests({ screen: async () => { if (broken()) throw new Error("Not now"); return screen; } } as unknown as Runtime, { last: async () => ({ entries, ...record }) } as unknown as Chats);
@@ -71,8 +71,8 @@ describe("an agent that ends its turn while a command it started goes on", () =>
     const after = follow({ background: true });
     await after(-5, over, "working", "1");
     expect(await after(0, running)).toEqual({ ...pane, status: "working", background: true });
-    // also while a dialog covers what tells it, and where nobody asked for a minute, in which the command ended
-    for (const [second, screen] of [[5, running], [20, dialog], [40, dialog], [100, over], [109, over]] as const) expect((await after(second, screen)).background).toBe(true);
+    // also while a dialog or something typed covers what tells it, and where nobody asked for a minute, in which the command ended
+    for (const [second, screen] of [[5, running], [20, dialog], [40, typing], [100, over], [109, over]] as const) expect((await after(second, screen)).background).toBe(true);
     expect((await after(110, over, "working", "3")).background).toBeUndefined();
 
     const covered = follow({ background: true });
@@ -81,9 +81,12 @@ describe("an agent that ends its turn while a command it started goes on", () =>
   });
 
   it("has not finished while it is to go on by itself at a time it set", async () => {
-    const after = follow({ wakes: start + 1_200_000 });
+    const record: { wakes: number; entries?: Entry[] } = { wakes: start + 1_200_000 }, after = follow(record);
     await after(-5, over, "working", "1");
-    for (const second of [0, 5, 1_200, 1_209]) expect((await after(second, over)).background).toBe(true);
+    for (const second of [0, 5]) expect((await after(second, over)).background).toBe(true);
+    // its record is not found for a while
+    Object.assign(record, { wakes: 0, entries: [] });
+    for (const second of [10, 100, 1_200, 1_209]) expect((await after(second, dialog)).background).toBe(true);
     expect((await after(1_210, over)).status).toBe("done");
   });
 
@@ -116,10 +119,11 @@ describe("an agent that ends its turn while a command it started goes on", () =>
 
     // also where the command of this one ended meanwhile
     const both = { background: true }, later = follow(both);
-    for (let second = 0; second < 9; second++) expect((await later(second, running)).background).toBe(true);
+    for (let second = 0; second < 60; second++) expect((await later(second, running)).background).toBe(true);
     both.background = false;
-    for (let second = 9; second < 19; second++) expect((await later(second, running)).background).toBe(true);
-    expect(await later(20, running)).toMatchObject({ status: "done", said: "Done: see the test" });
+    for (let second = 60; second < 70; second++) expect((await later(second, running)).background).toBe(true);
+    await later(75, running);
+    expect(await later(76, running)).toMatchObject({ status: "done", said: "Done: see the test" });
   });
 });
 

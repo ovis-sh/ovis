@@ -212,8 +212,10 @@ export const background = {
   shown(screen: Screen): boolean | null {
     if (!box(screen)) return null;
     const lines = linesOf(screen);
-    return lines.slice(lines.findLastIndex((line) => openingRule(line) !== null) + 1)
+    const told = lines.slice(lines.findLastIndex((line) => openingRule(line) !== null) + 1)
       .some((line) => /^ *(?:(?:⏵⏵|⏸|\?) .*?· )?[1-9]\d* (?:shell|monitor|(?:[a-z]+ )*(?:agent|task|workflow))s?(?: ·|,|…|$)/.test(line) && !line.includes("esc to interrupt"));
+    // while something is typed another hint may stand there
+    return told || (input(screen) === "empty" ? false : null);
   },
 };
 
