@@ -154,7 +154,9 @@ it("goes back to the question before where there is one, and puts other words in
   // the first has none before it
   expect(await back.answer(null, { back: true })).toBe("refused");
   expect(back.typed).toEqual([{ key: "left" }]);
-  const says = (words: string): string => own.replace("mongo, please", words), again = asks(own, says("Type something else"), says("sqlite, please"));
+  // the pointer stands in the line for own words
+  const line = own.replace("❯ \x1b[0m\x1b[38;2;168;168;168m1. ", "  1. ").replace("    \x1b[0m\x1b[38;2;168;168;168m3. ", "  ❯ 3. ");
+  const says = (words: string): string => line.replace("mongo, please", words), again = asks(line, says("Type something else"), says("sqlite, please"));
   expect(await again.answer("sqlite, please", { over: "mongo, please" })).toBe("delivered");
   expect(again.typed).toEqual([{ key: "ctrl+u" }, { text: "sqlite, please" }, { key: "enter" }]);
   // somebody at the terminal wrote others there meanwhile: those stay

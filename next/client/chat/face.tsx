@@ -14,7 +14,7 @@ import { use, viewed } from "../used.ts";
 import { t } from "./words.ts";
 import { look } from "../writing.ts";
 import { Aloud } from "./aloud.ts";
-import { answerOf, Card, cardOf } from "./card.tsx";
+import { answerOf, Card } from "./card.tsx";
 import { ChatBox, type Shown } from "./chat.tsx";
 import { type Acts, RowView } from "./entries.tsx";
 import { Reaches } from "./reaches.tsx";
