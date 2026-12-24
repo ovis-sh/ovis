@@ -51,21 +51,21 @@ export class Files {
   /** `kept`: folders nobody reaches into, beside the ones in KEYS: where Ovis has its own records. */
   constructor(private readonly kept: readonly string[] = []) {}
 
-  /** The folder's entries, or the file, whole or the part that `range` wants, `until` the right to it ends, and nothing while it is still what `known` names. `folder` is the pane's, for a path that begins nowhere; null without a pane. */
-  async read(path: string, folder: string | null, { range = null, known = null, download = false, until }: { range?: string | null; known?: string | null; download?: boolean; until?: Until | undefined } = {}): Promise<Response> {
-    const real = await this.reach(path, folder ?? "");
+  /** The folder's entries, or the file, whole or the part that `range` wants, `until` the right to it ends, and nothing while it is still what `known` names. `anyLetters`: who asks reads a text that is not UTF-8 too. `folder` is the pane's, for a path that begins nowhere; null without a pane. */
+  async read(path: string, folder: string | null, { range = null, known = null, download = false, anyLetters = false, until }: { range?: string | null; known?: string | null; download?: boolean; anyLetters?: boolean; until?: Until | undefined } = {}): Promise<Response> {
+    const real = await this.reach(path, folder ?? ""), isKnown = (tag: string): boolean => known !== null && strong(known) === strong(tag);
     if ((await lstat(real)).isDirectory()) {
       const found = await list(real), allow = await this.#takes(join(real, "new"), folder) ? "GET, PUT" : "GET";
       // by what somebody sees of it: the size of a file that is written all the time makes no other list
       const etag = `W/${tagOf(Buffer.from(JSON.stringify([found.path, found.cut, allow, found.entries.map(({ name, folder }) => [name, folder])])))}`;
       const headers = { "cache-control": "no-store", allow, etag };
-      return known === etag ? new Response(null, { status: 304, headers }) : Response.json(found, { headers });
+      return isKnown(etag) ? new Response(null, { status: 304, headers }) : Response.json(found, { headers });
     }
     const file = await this.#open(real, constants.O_RDONLY);
     let streams = false;
     try {
       const info = await file.stat({ bigint: true }), size = Number(info.size);
-      const start = await part(file, 0, Math.min(size, MOST_EDITED)), letters = lettersOf(start, start.length < size), text = letters !== null;
+      const start = await part(file, 0, Math.min(size, MOST_EDITED)), letters = lettersOf(start, start.length < size), text = letters !== null && (anyLetters || isText(start, start.length < size));
       const type = typeOf(real, text), whole = start.length === size;
       const wanted = range === null ? null : rangeOf(range, size);
       if (type === "text/plain" && size > MOST_TEXT && !wanted && !download) throw new Refused(413, "too_large", "This text is too long to show at once");
@@ -79,7 +79,7 @@ export class Files {
       // opened by its own address it is a page of this origin, which could do all that the person can: it gets none, and no
       // script. A browser's own PDF viewer does not start under this, and runs no script of the PDF on this origin
       if (type !== "application/pdf") headers.set("content-security-policy", "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'");
-      if (known !== null && known === headers.get("etag")) return new Response(null, { status: 304, headers });
+      if (isKnown(headers.get("etag")!)) return new Response(null, { status: 304, headers });
       if (wanted === "none") return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
       const [from, to] = wanted ?? [0, size];
       if (wanted) headers.set("content-range", `bytes ${from}-${to - 1}/${size}`);
@@ -108,7 +108,7 @@ export class Files {
         const { size } = await file.stat();
         const before = await part(file, 0, Math.min(size, MOST_EDITED + 1));
         if (before.length > MOST_EDITED || !isText(before)) throw new Refused(415, "no_text", "Only a short text can be edited here");
-        if (tagOf(before) !== tag.replace(/^W\//, "")) throw new Refused(412, "changed", "The file has changed since it was opened", tagOf(before));
+        if (tagOf(before) !== strong(tag)) throw new Refused(412, "changed", "The file has changed since it was opened", tagOf(before));
         if (access?.aborted) throw revoked();
         try { await put(file, text); } catch (error) {
           await put(file, before).catch(() => { /* the first fault is the one to tell */ });
@@ -318,10 +318,13 @@ function isText(bytes: Uint8Array, start = false): boolean {
   try { new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: start }); return true; } catch { return false; }
 }
 
+/** Those that a text may have: tabs, the ends of lines and pages, the end of a file of DOS, and what a terminal is told. */
+const CONTROLS = [0x07, 0x08, 0x09, 0x0a, 0x0c, 0x0d, 0x1a, 0x1b];
 /**
  * How the letters of a text are written, null for what is no text. In a Korean one from before UTF-8 most signs are of
- * the 2,350 syllables it had then, which other letters are only by chance. Where nobody can tell, it is read as UTF-8,
- * with a sign for each letter that is none. Only UTF-8 can be edited.
+ * the 2,350 syllables it had then, which other letters are only by chance; its lines and marks do not count, nor do
+ * Chinese signs, unless there are many more of them. Where nobody can tell, it is read as UTF-8, with a sign for each
+ * letter that is none. Only UTF-8 can be edited.
  */
 function lettersOf(bytes: Buffer, start: boolean): "utf-8" | "utf-16le" | "utf-16be" | "euc-kr" | null {
   const mark = bytes.toString("latin1", 0, 2);
@@ -329,8 +332,10 @@ function lettersOf(bytes: Buffer, start: boolean): "utf-8" | "utf-16le" | "utf-1
   if (mark === "\xfe\xff") return "utf-16be";
   if (bytes.includes(0)) return null;
   if (isText(bytes, start)) return "utf-8";
-  const signs = bytes.toString("latin1").match(/[\x81-\xfe][^]/g) ?? [];
-  return signs.filter((sign) => /[\xb0-\xc8][\xa1-\xfe]/.test(sign)).length * 2 > signs.length ? "euc-kr" : "utf-8";
+  if (bytes.some((byte) => byte < 0x20 && !CONTROLS.includes(byte))) return null;
+  const signs = bytes.toString("latin1").match(/[\x81-\xfe][^]/g) ?? [], count = (kind: RegExp): number => signs.filter((sign) => kind.test(sign)).length;
+  const syllables = count(/[\xb0-\xc8][\xa1-\xfe]/), chinese = count(/[\xca-\xfd][\xa1-\xfe]/), marks = count(/[\xa1-\xa3\xa6-\xac][\xa1-\xfe]/);
+  return syllables * 2 > signs.length - chinese - marks && syllables * 4 > chinese ? "euc-kr" : "utf-8";
 }
 
 /** Pictures, sound, films and PDFs are what their name says; any other text is only text, a page and a script too. */
@@ -339,6 +344,8 @@ function typeOf(path: string, text: boolean): string {
   return /^(?:image|audio|video)\/|^application\/pdf$/.test(type!) ? type! : text ? "text/plain" : "application/octet-stream";
 }
 
+/** A tag as it was given: whoever packs an answer on its way calls it a weak one. */
+const strong = (tag: string): string => tag.replace(/^W\//, "");
 const tagOf = (bytes: Uint8Array): string => `"${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}"`;
 
 /** The bytes from the first to before the second; null for a header that means nothing, "none" for a part there is not. */

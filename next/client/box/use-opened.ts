@@ -4,44 +4,44 @@ import type { PcView } from "../pc.ts";
 import { type Opened, read } from "./read.ts";
 
 const EVERY_MS = 5_000;
-/** A longer text is not read again by itself while somebody looks: a log that grows would come whole each time. */
-export const MOST_READ = 300_000;
+/** A text of which only a part is shown would come anew each time a log grows: it does when somebody asks for it. */
+const isPart = (opened: Opened): boolean => opened.kind === "text" && opened.of !== undefined;
 
 /**
  * What stands at `path`, null until that is known; null as `path` reads nothing. An agent's work is on the disk when its
  * turn ends, so it is read again then, and with each number in `reads`. A plain terminal says of nothing that it is done:
  * so it is read when somebody comes back to the window too, and a folder every few seconds while they see it. The PC
- * answers those with a word where nothing is new. `holds`: somebody writes over it, and is told at the end what is there.
+ * answers those with a word where nothing is new, and what it has no answer to leaves what is shown.
  */
-export function useOpened(pc: PcView, pane: Pane, path: string | null, reads: number, { named, holds = false }: { named?: string | undefined; holds?: boolean } = {}): [Opened | null, (opened: Opened) => void] {
-  const [opened, setOpened] = useState<Opened | null>(null), now = useRef({ opened, named, holds });
-  now.current = { opened, named, holds };
+export function useOpened(pc: PcView, pane: Pane, path: string | null, reads: number, named?: string): [Opened | null, (opened: Opened) => void] {
+  const [opened, setOpened] = useState<Opened | null>(null), now = useRef({ opened, named }), last = useRef({ reads, folder: pane.folder });
+  now.current = { opened, named };
   useEffect(() => {
     if (path === null) return;
-    const over = new AbortController(), { signal } = over;
+    const over = new AbortController(), { signal } = over, seen = now.current.opened, asked = last.current.reads !== reads;
     let timer: ReturnType<typeof setTimeout>, reading = false;
-    const look = async (again: boolean): Promise<void> => {
+    last.current.reads = reads;
+    const look = async (): Promise<void> => {
       if (reading || signal.aborted) return;
       reading = true;
       clearTimeout(timer);
-      const { opened: before, named } = now.current;
-      const found = await read(pc.address, pane.id, path, { signal, named, before: again ? before : null }).catch((): Opened => before ?? { kind: "none", why: "connection" });
+      // whether it may be edited goes with the pane's folder, of which its tag says nothing
+      const { opened: before, named } = now.current, anew = last.current.folder !== pane.folder;
+      const found = await read(pc.address, pane.id, path, { signal, named, before, anew }).catch((): Opened => before ?? { kind: "none", why: "connection" });
       reading = false;
       if (signal.aborted) return;
+      last.current.folder = pane.folder;
       // what was saved meanwhile is newer than this answer
-      if (now.current.opened === before) setOpened(found);
+      setOpened((now) => now === before ? found : now);
       later();
     };
-    const back = (): void => {
-      const { opened, holds } = now.current;
-      if (!document.hidden && !holds && !(opened?.kind === "text" && opened.text.length > MOST_READ)) void look(true);
-    };
+    const back = (): void => { const { opened } = now.current; if (!document.hidden && !(opened && isPart(opened))) void look(); };
     // an older PC would send all of the folder each time
-    const later = (): void => { timer = setTimeout(() => { const { opened } = now.current; if (opened?.kind === "folder" && opened.tag && !document.hidden) void look(true); else later(); }, EVERY_MS); };
-    void look(false);
+    const later = (): void => { timer = setTimeout(() => { const { opened } = now.current; if (opened?.kind === "folder" && opened.tag && !document.hidden) void look(); else later(); }, EVERY_MS); };
+    if (!seen || asked) void look(); else back();
     addEventListener("focus", back, { signal });
     document.addEventListener("visibilitychange", back, { signal });
     return () => { over.abort(); clearTimeout(timer); };
-  }, [pc.address, pane.id, pane.folder, path, pane.status, pc.connection === "live", reads]);
+  }, [pc.address, pane.id, pane.folder, path, pane.status === "working", pc.connection === "live", reads]);
   return [opened, setOpened];
 }

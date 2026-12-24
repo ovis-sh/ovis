@@ -321,8 +321,11 @@ export class ScriptedPc {
   async #file(request: Request, query: URLSearchParams): Promise<Response> {
     const folder = (this.entities.get(`pane:${query.get("pane")}`) as Pane | undefined)?.folder ?? "/", path = resolve(folder, query.get("path")!), text = this.files.get(path);
     const none = (status: number, code: string): Response => Response.json({ error: { code, message: code } }, { status });
-    const send = (headers: Record<string, string>, body: BodyInit, status = 200): Response => {
-      if (request.headers.get("if-none-match") === headers["etag"]) { this.same += 1; return new Response(null, { status: 304, headers }); }
+    // as a PC: no browser keeps it, and what was packed on its way has a weak tag
+    const strong = (tag: string | null | undefined): string | undefined => tag?.replace(/^W\//, "");
+    const send = (given: Record<string, string>, body: string, status = 200): Response => {
+      const headers = { ...given, "cache-control": "no-store", etag: status === 200 && body.length >= 1024 ? `W/${strong(given["etag"])}` : given["etag"]! };
+      if (strong(request.headers.get("if-none-match")) === strong(headers.etag)) { this.same += 1; return new Response(null, { status: 304, headers }); }
       this.sent.set(path, (this.sent.get(path) ?? 0) + 1);
       return new Response(body, { status, headers });
     };
@@ -345,7 +348,7 @@ export class ScriptedPc {
     }
     const tag = (text: string): string => `"${Bun.hash(text)}"`;
     if (request.method === "PUT") {
-      if (request.headers.get("if-match") !== tag(text)) return none(412, "changed");
+      if (strong(request.headers.get("if-match")) !== tag(text)) return none(412, "changed");
       this.files.set(path, await request.text());
       await this.saving;
       return new Response(null, { status: 204, headers: { etag: tag(this.files.get(path)!) } });

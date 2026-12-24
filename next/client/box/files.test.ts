@@ -67,14 +67,28 @@ describe("a long text", () => {
     expect("of" in await read("", "p", "a.log")).toBe(false);
   });
 
-  it("of more lines than a box has room for ends there", async () => {
-    const lines = 2 ** 20;
+  it("of more lines than a box has room for ends there, and so does one of a line without an end", async () => {
+    const lines = 400_000;
     answers("\n".repeat(lines), { allow: "GET, PUT" });
     const all = await read("", "p", "a.log");
     expect([all.kind === "text" && all.text.length, all.kind === "text" && all.editable, "of" in all]).toEqual([lines, true, false]);
-    answers("\n".repeat(2 * lines), {});
+    answers("\n".repeat(2 * lines), { allow: "GET, PUT" });
     const some = await read("", "p", "a.log");
-    expect(some.kind === "text" && [some.text.length, some.of]).toEqual([lines, [lines, 2 * lines]]);
+    expect(some.kind === "text" && [some.text.length, some.editable, some.of]).toEqual([lines, false, [lines, 2 * lines]]);
+    answers(`{\n${"1".repeat(5_000_000)}`, {});
+    const one = await read("", "p", "a.json");
+    expect(one.kind === "text" && [one.text.length, one.of]).toEqual([2 + 2 ** 21, [2 + 2 ** 21, 5_000_002]]);
+  });
+
+  it("stays while the PC has no answer, and goes when it has", async () => {
+    answers("one", {});
+    const before = await read("", "p", "a.log");
+    asked.mockResolvedValueOnce(Response.json({ error: { code: "machine_timeout", message: "" } }, { status: 504 }));
+    expect(await read("", "p", "a.log", { before })).toBe(before);
+    asked.mockResolvedValueOnce(Response.json({ error: { code: "machine_timeout", message: "" } }, { status: 504 }));
+    expect(await read("", "p", "a.log")).toMatchObject({ kind: "none", why: "machine_timeout" });
+    asked.mockResolvedValueOnce(Response.json({ error: { code: "secret", message: "" } }, { status: 403 }));
+    expect(await read("", "p", "a.log", { before })).toMatchObject({ kind: "none", why: "secret" });
   });
 });
 
@@ -87,4 +101,7 @@ it("reads the letters the PC names, without the mark before them, and none again
   asked.mockResolvedValueOnce(new Response(null, { status: 304, headers: { etag: '"k"' } }));
   expect(await read("", "p", "a.txt", { before: old })).toBe(old);
   expect(asked.mock.calls.at(-1)![1]!.headers).toEqual({ "if-none-match": '"k"' });
+  asked.mockResolvedValueOnce(new Response("a", { headers: { "content-type": "text/plain; charset=utf-8", etag: '"k"', allow: "GET, PUT" } }));
+  expect(await read("", "p", "a.txt", { before: old, anew: true })).toMatchObject({ text: "a", editable: true });
+  expect(asked.mock.calls.at(-1)![1]!.headers).toEqual({});
 });

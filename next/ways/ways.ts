@@ -2178,6 +2178,14 @@ export const WAYS: Ways = {
     const before = sent(), same = pc.same;
     for (let i = 1; i <= 3; i++) { await comesBack(); await until(() => pc.same >= same + 2 * i); }
     deepEqual(sent(), before);
+    // a moment without an answer takes nothing away, and it goes on by itself
+    let without = 0;
+    await page.route("**/v1/files?**", async (route) => { if (without++ < 2) await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "machine_unavailable", message: "" } }) }); else await route.fallback(); });
+    await until(() => without >= 2);
+    await see(page.getByRole("link", { name: "made.ts" }));
+    pc.files.set(`${shop}/src/later.ts`, "one");
+    await see(page.getByRole("link", { name: "later.ts" }));
+    await page.unroute("**/v1/files?**");
     // a file as somebody comes back to the window, or as they say
     await page.getByRole("link", { name: "made.ts" }).tap();
     await see(page.getByText("one", { exact: true }));
@@ -2188,6 +2196,18 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "More" }).tap();
     await page.getByText("Load again", { exact: true }).tap();
     await see(page.getByText("three", { exact: true }));
+    // the end of a turn sends it again only where it is another
+    const file = `${shop}/src/made.ts`, times = pc.sent.get(file)!, asked = pc.same;
+    for (const status of ["working", "idle"] as const) { const { same } = pc; pc.change("pay", { status }); await until(() => pc.same > same); }
+    equal(pc.sent.get(file), times);
+    ok(pc.same > asked + 1);
+    // who writes nothing after all sees what stands there by now
+    await page.getByRole("button", { name: "Edit" }).tap();
+    pc.files.set(file, "three and a half");
+    await comesBack();
+    await until(() => pc.sent.get(file) === times + 1);
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await see(page.getByText("three and a half", { exact: true }));
     // nobody loses what they write to one who writes there too
     await page.getByRole("button", { name: "Edit" }).tap();
     await page.getByRole("textbox", { name: "made.ts" }).fill("mine");
@@ -2211,6 +2231,15 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "More" }).tap();
     await see(page.getByText("Download", { exact: true }));
     equal(await page.getByText("Copy all of it", { exact: true }).count(), 0);
+    // a log grows all the time: the whole of it comes again only when somebody says so
+    const log = "/home/me/shop/build.log", times = pc.sent.get(log)!;
+    pc.files.set(log, `${pc.files.get(log)!}more\n`);
+    pc.change("pay", { status: "working" });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await Bun.sleep(500);
+    equal(pc.sent.get(log), times);
+    await page.getByText("Load again", { exact: true }).tap();
+    await until(() => pc.sent.get(log) === times + 1);
   } },
 
   "files: found by a part of the name in all folders, and a new file or folder where one was opened": { async walk({ page, pc, open }) {
