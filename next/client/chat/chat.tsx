@@ -1,5 +1,5 @@
 import { ArrowDown } from "lucide-react";
-import { type MouseEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import type { Drafts } from "../drafts.ts";
 import type { Sent } from "../outbox.ts";
@@ -28,11 +28,14 @@ const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]"
 
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
 export function ChatBox({ reader, pane, connected, known, sent, carded, act, drafts, draftKey }: { reader: ChatReader; pane: Pane; connected: boolean; /** What the PC said of the pane still holds. */ known: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
-  const view = useSyncExternalStore(reader.subscribe, reader.view);
   const failed = useSyncExternalStore(reader.subscribe, reader.failed);
   const [older, setOlder] = useState(false);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
-  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd } = useReading(scroller, content, key), passage = usePassage();
+  // what the browser did to the place is only to be told from a finger before other rows come in
+  const settled = useRef((): unknown => null), subscribe = useCallback((changed: () => void) => reader.subscribe(() => { settled.current(); changed(); }), [reader]);
+  const view = useSyncExternalStore(subscribe, reader.view);
+  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle } = useReading(scroller, content, key), passage = usePassage();
+  useLayoutEffect(() => { settled.current = settle; }, [settle]);
 
   // at first, with each connection, and whenever the PC says that there is more
   useEffect(() => { if (connected) void reader.read(); }, [reader, connected, pane.chat, pane.status]);

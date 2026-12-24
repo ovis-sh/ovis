@@ -1,4 +1,5 @@
 import { join, normalize, resolve } from "node:path";
+import { FIRST } from "../protocol/first.ts";
 import { type Agents, Answer, type AsideAnswer, type AsideQuestion, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Message, type ModelChange, type Models, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
@@ -8,8 +9,6 @@ export class ScriptedPc {
   /** By pane, the conversation, oldest first. */
   readonly chats = new Map<string, Entry[]>();
   readonly details = new Map<string, Detail>();
-  /** Older pages of a chat are given once this is over. */
-  older: Promise<void> | null = null;
   readonly #terminals = new Map<string, ScriptedTerminal>();
   commands: Commands["commands"] = [];
   /** What was asked beside a conversation, and what is answered to it, once `answering` is over. */
@@ -161,7 +160,6 @@ export class ScriptedPc {
     if (this.delayMs) await Bun.sleep(this.delayMs);
     const picture = entry && /^.+\/(\d+)$/.exec(entry) && this.pictures.get(entry);
     if (picture) return new Response(Buffer.from(picture, "base64"), { headers: { "content-type": "image/png" } });
-    if (what === "chat" && query.has("before")) await this.older;
     if (what === "chat") return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(pane, query);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "aside") {
@@ -333,7 +331,12 @@ export class ScriptedPc {
 }
 
 /** The built client and the scripted PCs behind one address, as an Ovis serves them: the first is the PC itself, the others are at /pc/:id. */
-export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, port = 0): ReturnType<typeof Bun.serve> {
+export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, port = 0, first = false): ReturnType<typeof Bun.serve> {
+  const page = async (): Promise<Response> => {
+    const file = Bun.file(join(dist, "next", "index.html"));
+    // as a PC serves it (apps/host/routes/static.ts): one that opens the new screens first says so in it, and no script that stands in the page itself runs
+    return new Response(first ? (await file.text()).replace("</title>", `</title><meta name="${FIRST}" content="1" />`) : file, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } });
+  };
   return Bun.serve<Viewing>({
     port, hostname: "127.0.0.1", idleTimeout: 0,
     async fetch(request, server) {
@@ -350,8 +353,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       const file = Bun.file(join(dist, normalize(pathname)));
       if (pathname.startsWith("/next/assets/")) return await file.exists() && !pcs().get("")!.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
       if (pathname === "/next/sw.js") return new Response(Bun.file(join(dist, "next", "sw.js")));
-      // as a PC does: no script that stands in the page itself runs
-      return pathname.startsWith("/next") ? new Response(Bun.file(join(dist, "next", "index.html")), { headers: { "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } }) : new Response(null, { status: 404 });
+      return pathname.startsWith("/next") ? await page() : new Response(null, { status: 404 });
     },
     websocket: {
       open: (wire) => wire.data.terminal.open(wire),

@@ -114,6 +114,23 @@ it("pushes one nobody read", async () => {
   ws.close();
 }, 20_000);
 
+it("waits while a page of the new Ovis is in use, which has no socket here", async () => {
+  const { finish, bodies, inUse, close } = await openWindow();
+  await inUse(false);
+  const base = `http://127.0.0.1:${app.port}`;
+  jest.useFakeTimers();
+  const here = async (): Promise<void> => { expect((await fetch(`${base}/v1/here`, { method: "POST", headers: { origin: base } })).status).toBe(204); };
+  await here();
+  await finish();
+  for (let half = 0; half < 6; half += 1) { jest.advanceTimersByTime(MINUTE / 2); await here(); }
+  expect(phone.received).toEqual([]);
+  jest.advanceTimersByTime(MINUTE);
+  // on this clock still: the real one is minutes behind it, and the page would be in use again
+  await phone.waitFor(() => true, "the finish", MINUTE);
+  expect(await bodies()).toEqual(["work finished"]);
+  await close();
+}, 5_000);
+
 it("pushes one the page reports by itself, for a pane left in front of nobody", async () => {
   const { ws, inUse, read, finish, bodies } = await openWindow();
   jest.useFakeTimers();

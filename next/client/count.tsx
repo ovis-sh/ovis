@@ -6,7 +6,7 @@ import type { Counting, Told } from "../protocol/v1.ts";
 import { within } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
 import { came, namesOf, shown, used, uses } from "./used.ts";
-import { APP, fetch, width } from "./way.ts";
+import { APP, fetch, NARROW, width } from "./way.ts";
 import { language } from "./words.ts";
 
 /** Tells this PC what was used here (used.ts), by name alone, and shows once what is counted. It comes after everything somebody waits for. */
@@ -136,7 +136,10 @@ function Notice() {
 
 document.addEventListener("visibilitychange", () => void tell());
 // what was done in a narrow window is told as that
-window.addEventListener("resize", () => { if (at !== width()) { void tell(); at = width(); } });
+const turned = (): void => { if (at !== width()) { void tell(); at = width(); } };
+window.addEventListener("resize", turned);
+// a browser may say that the window has another size before its media queries know, and nothing after that
+NARROW.addEventListener("change", turned);
 let looks = 0;
 setInterval(() => {
   if (document.hidden || over) return;

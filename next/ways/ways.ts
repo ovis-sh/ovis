@@ -955,42 +955,67 @@ export const WAYS: Ways = {
   } },
 
   "what is read stays where it is while the chat grows above and below": { async walk({ page, pc, open }) {
-    const older = Promise.withResolvers<void>();
-    pc.older = older.promise;
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 200 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
     await open();
     await see(page.getByText("Line 199."));
     const line = page.getByText("Line 170.");
     await show(line);
-    const top = async (): Promise<number> => Math.round((await line.boundingBox())!.y);
-    // the rows around it are drawn as they come into view, which may take a slow machine a while
-    let before = NaN;
-    await until(async () => { const was = before; before = await top(); await Bun.sleep(300); return was === before && before === await top(); });
+    const before = await rest(line);
     for (let i = 0; i < 5; i++) { pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}\n\nand more\n\nand more` }); await Bun.sleep(60); }
     await see(page.getByRole("button", { name: "New below" }));
-    // looked at between two frames it may stand elsewhere for a moment, which nobody sees
-    await until(async () => Math.abs(await top() - before) <= 2);
+    await page.getByText("News 4").waitFor({ state: "attached" });
+    // between two frames it may stand elsewhere for a moment, which nobody sees; and no finger jumps from there
+    const after = await rest(line);
+    ok(Math.abs(after - before) <= 2, `${before}, and after the news ${after}`);
     // and it is there again after a look at the terminal
     await page.getByRole("link", { name: "Terminal", exact: true }).tap();
     await gone(line);
     await page.getByRole("link", { name: "Chat", exact: true }).tap();
-    await until(async () => await line.count() > 0 && Math.abs(await top() - before) <= 2);
+    await see(line);
+    const back = await rest(line);
+    ok(Math.abs(back - before) <= 2, `${before}, and after the terminal ${back}`);
 
     // near the beginning it reads on by itself
-    const oldest = page.getByText("Line 153."), stands = async (): Promise<number> => Math.round((await oldest.boundingBox())!.y);
-    await oldest.evaluate((line) => { line.scrollIntoView(); });
-    let at = NaN;
-    await until(async () => { const was = at; at = await stands(); await Bun.sleep(200); return was === at && at === await stands(); });
-    equal(await page.getByText("Line 106.").count(), 0);
-    older.resolve();
-    await page.getByText("Line 106.").waitFor({ state: "attached" });
-    await until(async () => Math.abs(await stands() - at) <= 2);
+    const oldest = page.getByText("Line 151."), at = await oldest.evaluate((line) => { line.scrollIntoView(); return line.getBoundingClientRect().y; });
+    await page.getByText("Line 101.").waitFor({ state: "attached" });
+    const then = await rest(oldest);
+    ok(Math.abs(then - at) <= 2, `${at}, and after the older ones ${then}`);
 
     await page.getByRole("button", { name: "New below" }).tap();
     await see(page.getByText("News 4"));
     pc.say("pay", { type: "text", id: "last", at: Date.now(), text: "The very last" });
     await until(() => inView(page.getByText("The very last")));
+  } },
+
+  "what is read at the beginning stays where it is when a row below turns out lower": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 20 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` })), { type: "text", text: "Much to say.\n\n".repeat(12) }));
+    await open();
+    await see(page.getByText("Much to say.").last());
+    const line = page.getByText("Line 0.");
+    await show(line);
+    await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
+    const before = await rest(line);
+    // there is less to scroll then than up to here, and the browser goes back to where that ends
+    await page.locator(".row", { hasText: "Much to say." }).evaluate((row) => { (row as HTMLElement).style.height = "2rem"; });
+    const after = await rest(line);
+    ok(Math.abs(after - before) <= 2, `${before}, and after it got lower ${after}`);
+  } },
+
+  "what is read at the beginning is back in its place with the older ones, when there was no room for it meanwhile": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
+    await open();
+    await see(page.getByText("Line 119."));
+    pc.delayMs = 2_500;
+    await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
+    const line = page.getByText("Line 72."), before = await rest(line);
+    ok(before > 0, `went to the beginning, and was thrown off it: ${before}`);
+    await page.locator(".scroller button").first().evaluate((above) => { (above as HTMLElement).style.display = "none"; });
+    await page.getByText("Line 20.").waitFor({ state: "attached" });
+    const after = await rest(line);
+    ok(Math.abs(after - before) <= 2, `${before}, and with the older ones ${after}`);
   } },
 
   "the chat follows the terminal to another conversation": { async walk({ page, pc, open }) {
@@ -1107,7 +1132,13 @@ export const WAYS: Ways = {
     await open("/next/");
     await see(row("checkout-api").getByText("+2"));
     equal(await row("brave-valley").count(), 0);
-    await see(row("checkout-api").getByRole("img", { name: "Working" }));
+    const working = row("checkout-api").getByRole("img", { name: "Working" });
+    await see(working);
+    const moves = (): Promise<string[]> => working.evaluate((sign) => sign.getAnimations().map(({ playState, startTime }) => `${playState} ${String(startTime)}`));
+    // all of them in one breath
+    await until(async () => (await moves()).join() === "running 0");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await until(async () => !(await moves()).join().includes("running"));
     pc.change("count", { status: "blocked" });
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
   } },
@@ -1613,7 +1644,7 @@ export const WAYS: Ways = {
     for (const name of ["맥미니", "호스트해치"]) await see(page.getByRole("region", { name }).getByText(/^No connection · Last seen/));
   } },
 
-  "one connection tells of every PC, also why one is away, and an old Ovis there is updated from here": { async walk({ page, pc, pcs, open }) {
+  "one connection tells of every PC, also why one is away, and an old Ovis there is updated from here": { async walk({ page, pc, pcs, first, open }) {
     const asked: string[] = [], hatch = pcs.get("hatch")!, desk = pc.entities.get("pc") as Pc;
     page.on("request", (request) => { if (request.url().includes("/v1/events")) asked.push(request.url()); });
     hatch.old = true;
@@ -1623,13 +1654,14 @@ export const WAYS: Ways = {
     await see(page.getByText("cli-tools"));
     const row = page.getByRole("region", { name: "호스트해치" });
     await see(row.getByText("Update Ovis there to see it here"));
-    // the old Ovis shows that PC still: with its list, or with the pane somebody had open there last
+    // the old Ovis shows that PC still: with its list, or with the pane somebody had open there last. It must not lead back here at once
+    const stays = first ? "&today=1" : "";
     const old = row.getByRole("link", { name: "Open in the old Ovis" });
-    equal(await old.getAttribute("href"), "/?machine=hatch&sidebar=shown");
+    equal(await old.getAttribute("href"), `/?machine=hatch&sidebar=shown${stays}`);
     await page.evaluate(() => localStorage.setItem("ovis:last-viewed-pane", JSON.stringify([["pc:hatch:hatch", "w1:p2"]])));
     await page.reload();
     await see(old);
-    equal(await old.getAttribute("href"), "/?machine=hatch&ws=w1&pane=w1%3Ap2&view=");
+    equal(await old.getAttribute("href"), `/?machine=hatch&ws=w1&pane=w1%3Ap2&view=${stays}`);
     await row.getByRole("button", { name: "Update Ovis" }).tap();
     await until(() => hatch.updates === 1);
     others("runs");
@@ -2073,6 +2105,14 @@ export const gone = (what: Locator): Promise<void> => what.first().waitFor({ sta
 async function written(page: Page): Promise<void> {
   await until(() => page.evaluate<boolean>(`caches.open("ovis-next").then((all) => all.match("/next/")).then((kept) => kept !== undefined)`));
   await Bun.sleep(1_200);
+}
+
+/** Where a line is once it stays: the rows around it are drawn as they come into view, which may take a slow machine a while. */
+async function rest(line: Locator): Promise<number> {
+  const top = async (): Promise<number> => Math.round((await line.boundingBox())!.y);
+  let at = NaN;
+  await until(async () => { const was = at; at = await top(); await Bun.sleep(300); return was === at && at === await top(); });
+  return at;
 }
 
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
