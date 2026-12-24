@@ -275,7 +275,8 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     const cut = terminals.connect(pane, new URLSearchParams({ columns: "90", rows: "30", ...query }), true)!;
     cut.bind({ send: (message) => { if (typeof message !== "string" && ++parts === 2) cut.close(); }, close: () => {} });
     await until(() => parts, (parts) => parts > 1);
-    const two = look(terminals, pane, query);
+    // whoever is told all at once has not seen it while that is still sent
+    const two = look(terminals, pane, query, true, 1);
     await two.shows("라마바");
     expect(two.words[0]).toMatchObject({ goes_on: true });
     expect(parts).toBe(2);
