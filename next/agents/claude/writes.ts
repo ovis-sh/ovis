@@ -9,8 +9,8 @@ import { type Cell, cells } from "../screen.ts";
 const isDot = (text: string | undefined): boolean => text === "●" || /* on a Mac */ text === "⏺";
 /** The colour of the dot before its own words: of its dark and light themes, and of the two with a terminal's 16 colours. The dot of a tool or of thinking has another. */
 const WORDS = new Set(["38;2;255;255;255", "38;2;0;0;0", "38;5;15", "38;5;0"]);
-/** Of what is no word of its own: a tool's line, thinking, a hint. */
-const GREY = /^38;(?:2;(\d+);\1;\1|5;[78])$/;
+/** What is no word of its own is grey: a tool that has run, thinking, a hint. In code a comment is so too, but in one of the 16 colours, which only the themes of these use for all else. */
+const GREY = /^38;2;(\d+);\1;\1$/, GREY16 = /^38;5;[78]$/;
 const RULE = /^─{8,}$/;
 /** It works: so says the line under its input, or, while something stands in that, the one over it. */
 const HINT = /\besc to interrupt\b/, WORKS = /^[·✢✳✶✻✽*] \S.*…(?: \(.*\))?$/;
@@ -18,69 +18,96 @@ const HINT = /\besc to interrupt\b/, WORKS = /^[·✢✳✶✻✽*] \S.*…(?: \
 const SCROLLED = /(?:^|\s{2,})(?:Jump to bottom · \S+ to scroll|\d+ new messages? \(\S+\) ↓)$/;
 
 interface Row { text: string; cells: Cell[] }
-/** The lines of the answer that are there, the first with its dot where that is `whole`. */
-interface Glimpse { rows: Row[]; whole: boolean; columns: number }
+/** The lines of the answer that are there: `whole` from the first one with its dot on; `over`, something stands under them that comes only after an answer; `answered`, a message that was sent does. */
+interface Glimpse { rows: Row[]; whole: boolean; over: boolean; answered: boolean; columns: number; sixteen: boolean }
 
 /** Reads one screen after the other, as an answer that is longer than the screen leaves it at the top. */
 export function writes(): (screen: Screen) => Written | null {
-  let part = 0, rows: Row[] = [], top = 0;
+  /** `old`: it was over when it was first seen, and nobody knows since when. */
+  let part = 0, rows: Row[] = [], top = 0, columns = 0, over = false, old = true, looked = false, lost = false;
   return (screen) => {
     const now = glimpse(screen);
     if (!now) return null;
-    if (now.whole) {
-      const [was, is] = [rows[0]?.text, now.rows[0]!.text];
-      if (was === undefined || !(is.startsWith(was) || was.startsWith(is))) part += 1;
-      [rows, top] = [now.rows, 0];
-    } else {
-      const from = joint(rows, now.rows, top);
-      // what came between two looks is nowhere: no more is told of this part
-      if (from !== null) [rows, top] = [[...rows.slice(0, from), ...now.rows], from];
+    if (now.rows.length > 0 && now.whole) {
+      // one that is over stays as it is: what only begins like it is another one
+      const stays = part > 0 && (over ? now.columns !== columns || alike(rows, now.rows) : now.rows[0]!.text.startsWith(rows[0]!.text) || rows[0]!.text.startsWith(now.rows[0]!.text));
+      if (!stays) [part, old, over] = [part + 1, now.over && !looked, false];
+      [rows, top, columns, lost] = [now.rows, 0, now.columns, false];
+    } else if (now.rows.length > 0 && part > 0 && !over && !lost) {
+      const from = now.columns === columns ? joint(rows, now.rows, top) : null;
+      // what came between two looks is nowhere, and in another width the lines are others: no more is told of this part
+      if (from === null) lost = true; else [rows, top] = [[...rows.slice(0, from), ...now.rows], from];
     }
-    return rows.length > 0 ? { part, text: markdown(rows, now.columns) } : null;
+    [over, looked] = [over || now.over || now.rows.length === 0, true];
+    return part > 0 && now.rows.length > 0 && !old && !now.answered ? { part, text: markdown(rows, columns, now.sixteen), ...over ? { over } : {} } : null;
+  };
+}
+const alike = (some: readonly Row[], others: readonly Row[]): boolean => some.length === others.length && some.every(({ text }, at) => text === others[at]!.text);
+
+function glimpse(screen: Screen): Glimpse | null {
+  const drawn: Row[] = screen.split("\n").map((line) => { const row = cells(line.replace("\r", "")); return { cells: row, text: textOf(row) }; });
+  const under = drawn.findLastIndex(({ text }) => RULE.test(text)), over = drawn.findLastIndex(({ text }, at) => at < under && (RULE.test(text) || /^─{2,} .+─$/.test(text)));
+  if (over < 0 || !drawn[over + 1]!.text.startsWith("❯") || !(drawn.slice(under + 1).some(({ text }) => HINT.test(text)) || drawn.slice(0, over).some(({ text }) => WORKS.test(text)))) return null;
+  if (SCROLLED.test(drawn.slice(0, over).findLast(({ text }) => text)?.text ?? "")) return null;
+
+  const columns = drawn[under]!.text.length, sixteen = drawn[under]!.cells[0]!.color.startsWith("38;5;"), grey = sixteen ? GREY16 : GREY;
+  // what stands beside the rule is another view
+  const all = drawn.slice(0, over).map((row) => { const own = upToColumn(row.cells, columns); return own === row.cells ? row : { cells: own, text: textOf(own) }; });
+  const dot = all.findLastIndex(({ cells: [mark] }) => isDot(mark?.char) && WORDS.has(mark!.color)), start = Math.max(dot, 0);
+  // a tool's line may stand in the same columns: its margin is coloured, for a dot that blinks, or all of it is grey
+  const own = ({ cells: row, text }: Row, at: number): boolean => at === dot || !text
+    || (row.slice(0, 2).every(({ char, color, back }) => char === " " && !color && !back) && row.some(({ char, color }) => char.trim() && !grey.test(color)));
+  const end = all.findIndex((row, at) => at >= start && !own(row, at)), next = all.slice(end < 0 ? all.length : end).find(({ text }) => text);
+  const rows = all.slice(start, all.slice(0, end < 0 ? all.length : end).findLastIndex(({ text }) => text) + 1);
+  return {
+    // the dot is there before the first word is
+    rows: isDot(rows[0]?.text) ? [] : rows, whole: dot >= 0, columns, sixteen,
+    over: next !== undefined && !WORKS.test(next.text) && !(isMessage(next) && waits(next)),
+    answered: end >= 0 && all.slice(end).some((row) => isMessage(row) && !waits(row)),
   };
 }
 
-function glimpse(screen: Screen): Glimpse | null {
-  const all: Row[] = screen.split("\n").map((line) => { const row = cells(line.replace("\r", "")); return { cells: row, text: textOf(row) }; });
-  const under = all.findLastIndex(({ text }) => RULE.test(text)), over = all.findLastIndex(({ text }, at) => at < under && (RULE.test(text) || /^─{2,} .+─$/.test(text)));
-  if (over < 0 || !all[over + 1]!.text.startsWith("❯") || !(all.slice(under + 1).some(({ text }) => HINT.test(text)) || all.slice(0, over).some(({ text }) => WORKS.test(text)))) return null;
-  if (SCROLLED.test(all.slice(0, over).findLast(({ text }) => text)?.text ?? "")) return null;
+const isMessage = ({ cells: [mark] }: Row): boolean => mark?.char === "❯" && mark.back !== "";
+/** One that waits for the end of the turn is as grey as its sign. */
+const waits = ({ cells: [mark, ...rest] }: Row): boolean => rest.every(({ char, color }) => !char.trim() || color === mark!.color);
 
-  const dot = all.findLastIndex(({ cells: [mark] }, at) => at < over && isDot(mark?.char) && WORDS.has(mark!.color)), start = Math.max(dot, 0);
-  // a tool's line may stand in the same columns: its margin is coloured, for a dot that blinks, or all of it is grey
-  const own = ({ cells: row, text }: Row, at: number): boolean => at === dot || !text
-    || (row.slice(0, 2).every(({ char, color, back }) => char === " " && !color && !back) && !/^\s*⎿/.test(text) && row.some(({ char, color }) => char.trim() && !GREY.test(color)));
-  const end = all.findIndex((row, at) => at >= start && (at === over || !own(row, at)));
-  // a message after it, and not one that only waits for its end
-  if (all.slice(end, over).some(({ cells: [mark] }) => mark?.char === "❯" && mark.back) && !all.slice(end, over).some(({ text }) => /^ {2}⎿ +Queued\b/.test(text))) return null;
-  const rows = all.slice(start, all.slice(0, end).findLastIndex(({ text }) => text) + 1);
-  // the dot is there before the first word is
-  return rows.length > 0 && !isDot(rows[0]!.text) ? { rows, whole: dot >= 0, columns: all[under]!.text.length } : null;
+function upToColumn(row: Cell[], columns: number): Cell[] {
+  let width = 0;
+  const end = row.findIndex(({ char }) => (width += Bun.stringWidth(char)) > columns);
+  return end < 0 ? row : row.slice(0, end);
 }
 
-/** Where in `rows` those that are seen `now` begin, not before `top`, where the last ones did: all agree but the last line, which grows, or the table that is still drawn. */
+/** The bottom of a table, which is drawn anew under each of its lines; and a line as it stays when a column gets wider. */
+const BOTTOM = /^ *└[─┴]+┘$/;
+const steady = (text: string): string => /^ *[┌├└][─┬┼┴]+[┐┤┘]$/.test(text) ? text.trimStart()[0]! : /^ *│.*│$/.test(text) ? text.replace(/ +/g, " ") : text;
+
+/**
+ * Where in `rows` those that are seen `now` begin, not before `top`, where the last ones did: all agree to the end but the
+ * last one, which grows or was a table's bottom. null where that may be in two places.
+ */
 function joint(rows: readonly Row[], now: readonly Row[], top: number): number | null {
-  const table = rows.at(-1)?.text.trimStart().startsWith("└") ? rows.findLastIndex(({ text }) => text.trimStart().startsWith("┌")) : rows.length;
-  for (let from = top; from < rows.length; from++) {
-    let at = from;
-    while (at < rows.length && rows[at]!.text === now[at - from]?.text) at++;
-    if (rows.slice(from, at).filter(({ text }) => text).length < 2) continue;
-    if (at === rows.length || at >= table || (at === rows.length - 1 && now[at - from]?.text.startsWith(rows[at]!.text))) return from;
-  }
-  return null;
+  const last = rows.length - 1, is = now.map(({ text }) => steady(text)), was = rows.map(({ text }) => steady(text));
+  const places = rows.flatMap((_, from) => {
+    if (from < top || from + is.length < was.length) return [];
+    const agree = was.slice(from, last).every((text, at) => text === is[at]) && (was[last] === is[last - from] || BOTTOM.test(rows[last]!.text) || now[last - from]!.text.startsWith(rows[last]!.text));
+    return agree && was.slice(from).filter((text, at) => text === is[at] && /[\p{L}\p{N}]/u.test(text)).length > 1 ? [from] : [];
+  });
+  return places.length === 1 ? places[0]! : null;
 }
 
 /** So many columns stand before all of an answer. */
 const MARGIN = 2;
-const ITEM = /^ *(?:[-•]|\d+\.|[a-z]{1,4}\.) /;
-/** The two colours of the terminal's 16 that one theme has for `code` and all have for some words of a program. */
+/** A list in a list counts with letters. */
+const ITEM = /^ *(?:[-•]|\d+\.|(?<=  )[a-z]{1,4}\.) /;
+/** The two of the 16 colours that the themes of these have for `code`; all have them for some words of a program. */
 const MARK = new Set(["38;5;12", "38;5;4"]);
 const isTable = (text: string): boolean => /^ *┌[─┬]+┐$/.test(text), isQuote = (text: string): boolean => /^ *▎/.test(text);
 
 /** The Markdown that Claude drew these lines from, as far as they tell it. */
-function markdown(drawn: readonly Row[], columns: number): string {
+function markdown(drawn: readonly Row[], columns: number, sixteen: boolean): string {
   // the sign of an item comes before its words, and alone it would make a heading of the line above
-  return blocks(drawn.slice(0, drawn.findLastIndex(({ text }) => !/^\s*(?:[^\p{L}\p{N}└]*|\d+\.|[a-z]{1,4}\.)$/u.test(text)) + 1).map(({ cells: row }) => row.slice(MARGIN)), columns - MARGIN).join("\n");
+  return blocks(drawn.slice(0, drawn.findLastIndex(({ text }) => !/^\s*(?:[^\p{L}\p{N}└]*|\d+\.|(?<= {4})[a-z]{1,4}\.)$/u.test(text)) + 1)
+    .map(({ cells: row }) => row.slice(MARGIN).map((cell) => sixteen && MARK.has(cell.color) ? { ...cell, color: "38;2;" } : cell)), columns - MARGIN).join("\n").trimEnd();
 }
 
 function blocks(rows: readonly Cell[][], columns: number): string[] {
@@ -116,24 +143,26 @@ function blocks(rows: readonly Cell[][], columns: number): string[] {
       out.push(...fence(rows.slice(at, end), columns));
     } else {
       end = until(at, (row, i) => i < end! && (i === at || !isMarked(rows[i]!)));
-      out.push(...lines(rows.slice(at, end), columns));
+      const said = lines(rows.slice(at, end), columns);
+      // a line in bold may still go on, and is no heading then
+      if (end < rows.length || !/^##? /.test(said[0]!)) out.push(...said);
     }
   }
   return out;
 }
 
 /** A program in a language it knows has colours of the 16. */
-const isProgram = (rows: readonly Cell[][]): boolean => rows.some((row) => row.some(({ color }) => color.startsWith("38;5;") && !MARK.has(color)));
+const isProgram = (rows: readonly Cell[][]): boolean => rows.some((row) => row.some(({ color }) => color.startsWith("38;5;")));
 /** All of a line is `code`: it is what stood in a fence without a language. */
-const isMarked = (row: readonly Cell[]): boolean => row.some(({ char }) => char.trim()) && row.every(({ char, color }) => !char.trim() || (color !== "" && (color.startsWith("38;2;") || MARK.has(color))));
+const isMarked = (row: readonly Cell[]): boolean => row.some(({ char }) => char.trim()) && row.every(({ char, color }) => !char.trim() || color.startsWith("38;2;"));
 
 function fence(rows: readonly Cell[][], columns: number): string[] {
-  const text = joinedAt(rows, columns, (_, next) => next[0]?.char !== " ").map(textOf), sign = text.some((line) => line.includes("```")) ? "~~~~" : "```";
+  const text = joinedAt(rows, columns, (_, next) => next[0]?.char !== " ").map(textOf), sign = ticks(text.join("\n"), 2);
   return [sign, ...text, sign];
 }
 
 function lines(rows: readonly Cell[][], columns: number): string[] {
-  const whole = joinedAt(rows, columns, (line, next) => indent(next) === (ITEM.exec(textOf(line))?.[0].length ?? indent(line)));
+  const whole = joinedAt(rows, columns, (first, next) => indent(next) === (ITEM.exec(textOf(first))?.[0].length ?? indent(first)));
   const [first] = whole, alone = whole.length === 1 && first!.every(({ char, bold }) => !char.trim() || bold);
   if (alone && !/[.:!?。]$/.test(textOf(first!))) return [`${first!.some(({ italic }) => italic) ? "#" : "##"} ${inline(first!.map((cell) => ({ ...cell, bold: false, italic: false }))).trim()}`];
   return whole.map((line) => {
@@ -144,17 +173,18 @@ function lines(rows: readonly Cell[][], columns: number): string[] {
   });
 }
 
-/** Lines as they were before they were wrapped: one goes on where the first word of the next had no room, if `may` it. */
-function joinedAt(rows: readonly Cell[][], columns: number, may: (line: Cell[], next: Cell[]) => boolean): Cell[][] {
+/** Lines as they were before they were wrapped: one goes on where the first word of the next had no room, if its `first` row `may`. */
+function joinedAt(rows: readonly Cell[][], columns: number, may: (first: Cell[], next: Cell[]) => boolean): Cell[][] {
   const whole: Cell[][] = [];
-  let last = "";
+  let last = "", first: Cell[] = [];
   for (const row of rows) {
     const text = textOf(row), word = text.trimStart().split(" ")[0]!, width = Bun.stringWidth(last), line = whole.at(-1);
-    if (line && width + 1 + Bun.stringWidth(word) > columns && may(line, row)) {
+    if (line && width + 1 + Bun.stringWidth(word) > columns && may(first, row)) {
       // a word that is longer than a line is broken where that is full: no space stood there
-      const broken = width >= columns - 1 && Bun.stringWidth(last.split(" ").at(-1)! + word) > columns - indent(row);
-      whole[whole.length - 1] = [...line.slice(0, line.findLastIndex(({ char }) => char.trim()) + 1), ...broken ? [] : [{ ...row[0]!, char: " " }], ...row.slice(indent(row))];
-    } else whole.push(row);
+      const broken = width >= columns - 1 && !/^https?:/.test(word) && Bun.stringWidth(last.split(" ").at(-1)! + word) > columns - indent(row);
+      line.length = line.findLastIndex(({ char }) => char.trim()) + 1;
+      line.push(...broken ? [] : [{ ...row[0]!, char: " " }], ...row.slice(indent(row)));
+    } else whole.push([...first = row]);
     last = text;
   }
   return whole;
@@ -180,9 +210,12 @@ function inline(line: readonly Cell[]): string {
   }
   return runs.map(({ sign, code, words }) => {
     const [, before, own, after] = /^(\s*)(.*?)(\s*)$/su.exec(words)!;
-    return own ? `${before}${sign}${code ? `\`${own}\`` : escaped(own!)}${sign}${after}` : words;
+    const tick = ticks(own!, 0), room = /^`|`$/.test(own!) ? " " : "";
+    return own ? `${before}${sign}${code ? `${tick}${room}${own}${room}${tick}` : escaped(own)}${sign}${after}` : words;
   }).join("").trimEnd();
 }
+/** More of them than stand together anywhere in `code`, and than `least`. */
+const ticks = (code: string, least: number): string => "`".repeat(Math.max(least, ...(code.match(/`+/g) ?? []).map(({ length }) => length)) + 1);
 /** Signs that Claude shows as they are, which would mean something here; an address has none. */
 const escaped = (words: string): string => words.replace(/https?:\/\/\S+|[*_`]|\\(?=[!-/:-@[-`{-~])/g, (sign) => sign.length > 1 ? sign : `\\${sign}`);
 

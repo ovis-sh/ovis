@@ -1,7 +1,7 @@
-import type { Entry, Writing as Event } from "../protocol/v1.ts";
+import type { Entry, Pane, Writing as Event } from "../protocol/v1.ts";
 import { Writing as Written } from "../protocol/v1.ts";
 import { Stream } from "../protocol/stream.ts";
-import type { Records, Screen, Written as Words } from "../agents/agent.ts";
+import type { Agent, Records, Screen, Written as Words } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
 import type { Chats } from "./chats.ts";
 import type { List } from "./list.ts";
@@ -22,31 +22,43 @@ export interface Source {
 const LOOK_MS = 150;
 /** So long after a message, or after it was at work, an agent is looked at though nothing says that it works. */
 const GRACE_MS = 5_000;
-/** So long words are still told that have gone from the screen: the record gets them only when they are complete. */
+/** So long words are still told that are written no more: the record gets them only when they are complete. */
 const HOLD_MS = 3_000;
 /** No record agreed with the terminal: it is asked again after this. */
-const AGAIN_MS = 1_000;
+const AGAIN_MS = 500;
+/** So long it is looked on for somebody who left, and may be back at once: a long answer cannot be read from its middle. */
+const LINGER_MS = 10_000;
 
-interface Watched { changed: Set<() => void>; told: Told; until: number }
+interface Watched { changed: Set<() => void>; told: Told; until: number; left: number }
 /** What is known of the agent in a pane, from one look to the next. */
 interface Turn {
-  agent: string;
-  read(screen: Screen): Words | null;
+  agent: Agent;
+  /** Reads its words from the screen, where it does not tell them itself; that ends with `stop`. */
+  read: ((screen: Screen) => Words | null) | undefined;
+  stop: (() => void) | undefined;
   screen: Screen;
-  words: Words | null;
-  /** When they were last on the screen. */
-  at: number;
   asks: boolean;
+  words: Words | null;
+  /** Its record, how that was, and when it was last looked for, and for which part. */
+  chat: Pick<Telling, "conversation" | "records" | "record"> | null;
+  mark: string;
   tried: number;
-  /** The part these words are of; null while no record is known for it. */
+  sought: number | undefined;
+  telling: Telling | null;
+}
+/** The part of an answer that is told, and its record. */
+interface Telling {
+  /** null once it was gone from the screen: what comes next may be of another conversation. */
   part: number | null;
-  chat: { conversation: string; records: Records; record: string } | null;
+  conversation: string; records: Records; record: string;
+  /** When it was last written. */
+  at: number;
   mark: string;
   cursor: string | null;
-  /** The newest texts of the record, the last one last, and its newest entry of any kind. */
-  texts: { id: string; text: string }[];
+  /** The texts that the record had of this turn when the part began, and its newest entry of any kind. */
+  old: Extract<Entry, { type: "text" }>[];
   last: string | null;
-  /** The record has the words of this part. */
+  /** The record has another one now. */
   landed: boolean;
 }
 
@@ -57,7 +69,7 @@ export class Writing implements Source {
   constructor(private readonly runtime: Runtime, private readonly chats: Chats, private readonly list: List) {}
 
   follow(pane: string, changed: () => void): () => void {
-    const watched = this.#watched.get(pane) ?? { changed: new Set(), told: NOTHING, until: 0 };
+    const watched = this.#watched.get(pane) ?? { changed: new Set(), told: NOTHING, until: 0, left: 0 };
     watched.changed.add(changed);
     if (this.#watched.get(pane) !== watched) {
       this.#watched.set(pane, watched);
@@ -65,7 +77,7 @@ export class Writing implements Source {
     }
     return () => {
       watched.changed.delete(changed);
-      if (watched.changed.size === 0 && this.#watched.get(pane) === watched) this.#watched.delete(pane);
+      watched.left = Date.now();
     };
   }
 
@@ -78,89 +90,142 @@ export class Writing implements Source {
   }
 
   async #watch(pane: string, watched: Watched): Promise<void> {
-    let turn: Turn | undefined;
-    for (; watched.changed.size > 0; await Bun.sleep(LOOK_MS)) {
+    // the list is read only while somebody listens to it
+    const listening = this.list.listen(() => {});
+    let turn: Turn | undefined, was: Pane["status"] | undefined;
+    for (; watched.changed.size > 0 || Date.now() < watched.left + LINGER_MS; await Bun.sleep(LOOK_MS)) {
       const { agent: runs, status, background } = this.list.pane(pane) ?? {}, agent = runs && agentOf(runs.id);
-      if (!agent?.writes) continue;
-      if (status !== "idle" && status !== "done" && !background) this.expect(pane);
-      if (Date.now() > watched.until) continue;
-      if (turn?.agent !== agent.id) turn = { agent: agent.id, read: agent.writes(), screen: "", words: null, at: 0, asks: false, tried: 0, part: null, chat: null, mark: "", cursor: null, texts: [], last: null, landed: false };
+      // herdr says for seconds of an agent at work that it does not know what that does, and of some it never does
+      if ((status === "working" && !background) || (status !== was && (status === "unknown" || status === "blocked"))) this.expect(pane);
+      was = status;
+      const works = (agent?.tells || agent?.writes) && Date.now() <= watched.until ? agent : undefined;
+      if (turn && turn.agent !== works) { turn.stop?.(); turn = undefined; }
+      if (works) turn ??= { agent: works, read: works.tells ? undefined : works.writes!(), stop: works.tells?.(null, () => {}), screen: "", asks: false, words: null, chat: null, mark: "", tried: 0, sought: undefined, telling: null };
       // a pane that ends just now, or a record that is written anew: the next look tells
-      const told = await this.#look(pane, turn).catch(() => null);
+      const told = turn ? await this.#look(pane, turn).catch(() => null) : { ...watched.told, text: "" };
       if (!told || (told.text === watched.told.text && (!told.text || told.conversation === watched.told.conversation))) continue;
       watched.told = told;
       for (const changed of watched.changed) changed();
     }
+    this.#watched.delete(pane);
+    turn?.stop?.();
+    (await listening)();
   }
 
-  /** null: as before. */
-  async #look(pane: string, turn: Turn): Promise<Told | null> {
-    const screen = await this.runtime.screen(pane), now = Date.now();
+  async #look(pane: string, turn: Turn): Promise<Told> {
+    const { agent } = turn, screen = await this.runtime.screen(pane), now = Date.now();
     if (screen !== turn.screen) {
-      const asks = Boolean(agentOf(turn.agent)?.question?.(screen));
+      if (this.list.pane(pane)?.status === "unknown") this.expect(pane);
+      const asks = Boolean(agent.question?.(screen));
       if (asks && !turn.asks) {
         // the list looks once a second, and only where the runtime says that somebody has to answer
         this.list.expect(pane);
-        void this.list.refresh();
+        void this.list.news();
       }
-      const words = turn.read(screen);
-      if (words && words.part !== turn.part) turn.part = null;
-      Object.assign(turn, { screen, asks, words });
+      Object.assign(turn, { screen, asks, ...turn.read && { words: turn.read(screen) } });
     }
-    if (turn.words) turn.at = now;
-    if (turn.part === null) {
-      if (!turn.words || now - turn.tried < AGAIN_MS) return null;
+    const { words } = turn;
+    if (!words) turn.sought = undefined;
+    if (!words && turn.telling) turn.telling.part = null;
+    const fresh = words !== null && words.part !== turn.telling?.part;
+    // one that tells its words itself is asked for those of its conversation, which it may have left while it tells none
+    if ((!turn.chat || fresh || (agent.tells && !words)) && ((fresh && words.part !== turn.sought) || now - turn.tried >= AGAIN_MS)) {
       const { chat } = await this.chats.find(pane);
-      turn.tried = now;
-      if (!chat?.sure) return null;
-      Object.assign(turn, { part: turn.words.part, chat, mark: "", cursor: null, texts: [], last: null, landed: false, tried: 0 });
+      Object.assign(turn, { tried: now, sought: words?.part });
+      if (!agent.tells) turn.chat = chat;
+      else if (chat?.sure && chat.record !== turn.chat?.record) {
+        turn.stop?.();
+        Object.assign(turn, { chat, words: null });
+        const { writes } = this.chats, stop = agent.tells(chat.record, (said) => {
+          turn.words = said?.text.trim() ? said : null;
+          if (turn.words) writes.set(chat.record, turn.words.text); else writes.delete(chat.record);
+        });
+        turn.stop = () => { stop(); writes.delete(chat.record); };
+      }
+      // what stays in its conversation though nothing on the screen is of that may show the words of a helper
+      if (fresh && turn.chat && (agent.tells ? turn.words?.part === words.part : chat?.agrees)) turn.telling = { ...turn.chat, part: words.part, at: now, mark: "", cursor: null, old: [], last: null, landed: false };
     }
-    if (await this.#landed(turn)) void this.list.refresh();
-    const text = turn.landed || now - turn.at > HOLD_MS ? "" : turn.words?.text ?? null;
-    return { conversation: turn.chat!.conversation, after: turn.last, text: text ?? this.now(pane).text };
+    const mark = await turn.chat?.records.mark(turn.chat.record) ?? "";
+    // whoever looks is told at once that the record has more, and not at the list's next reading
+    if (mark !== turn.mark) void this.list.news();
+    turn.mark = mark;
+    const { telling } = turn, before = this.now(pane);
+    if (!telling) return { ...before, text: "" };
+    const own = turn.words?.part === telling.part ? turn.words : null;
+    if (own && !own.over) telling.at = now;
+    await this.#record(telling);
+    const over = telling.landed || now - telling.at > HOLD_MS || (own && telling.old.some(({ text }) => same(text, own.text)));
+    return { conversation: telling.conversation, after: telling.last, text: over ? "" : (own && agent.tells && !own.over ? settled(own.text) : own?.text) ?? before.text };
   }
 
-  /** Reads what is new in the record; true when that has the words now. */
-  async #landed(turn: Turn): Promise<boolean> {
-    const { records, record } = turn.chat!, mark = await records.mark(record);
-    if (mark !== turn.mark) {
-      const first = turn.cursor === null, { entries, after } = (first ? null : await records.read(record, { after: turn.cursor! })) ?? (await records.read(record))!;
-      const texts = entries.filter((entry: Entry) => entry.type === "text").filter(({ id }) => !turn.texts.some((known) => known.id === id));
-      Object.assign(turn, { mark, cursor: after, last: entries.at(-1)?.id ?? turn.last, texts: [...turn.texts, ...texts].slice(-3) });
-      // the texts come in their order: another one is this part, however it was read from the screen
-      if (!first && texts.length > 0 && !turn.landed) return turn.landed = true;
-    }
-    if (turn.landed || !turn.words || !turn.texts.some(({ text }) => has(text, turn.words!.text))) return false;
-    return turn.landed = true;
+  /** Reads what is new in the record. */
+  async #record(telling: Telling): Promise<void> {
+    const { records, record, cursor, old } = telling, mark = await records.mark(record);
+    if (mark === telling.mark) return;
+    const { entries, after } = (cursor === null ? null : await records.read(record, { after: cursor })) ?? (await records.read(record))!;
+    // those before a message are of an earlier turn
+    const texts = entries.slice(entries.findLastIndex(({ type }) => type === "user") + 1).filter((entry) => entry.type === "text");
+    if (cursor === null) telling.old = texts;
+    // the texts come in their order: another one is this part, however it was read from the screen
+    else if (texts.some(({ id }) => !old.some((known) => known.id === id))) telling.landed = true;
+    Object.assign(telling, { mark, cursor: after, last: entries.at(-1)?.id ?? telling.last });
   }
 }
 
 const letters = (text: string): string => text.normalize("NFC").replace(/^ *(?:```|~~~).*$/gm, "").replace(/[^\p{L}\p{N}]+/gu, "");
-/** Whether a text of the record is the one with these words, of which only the beginning may be there: a screen shows an address or a number otherwise. */
-export function has(text: string, words: string): boolean {
+/** Whether a text of the record is the one with these words: a screen shows an address or a number otherwise. */
+export function same(text: string, words: string): boolean {
   const all = letters(text), some = letters(words), parts = words.match(/[\p{L}\p{N}]{2,}/gu) ?? [];
-  return all.startsWith(some.slice(0, 24)) || (some.length > all.length * 0.8 && all.length > some.length * 0.8 && parts.filter((part) => all.includes(part)).length > parts.length * 0.9);
+  return all === some || (some.length > all.length * 0.8 && all.length > some.length * 0.8 && parts.filter((part) => all.includes(part)).length > parts.length * 0.9);
+}
+
+/**
+ * Markdown of which only the beginning is there, without the signs at its end that nothing closes or follows yet: they
+ * would stand in the text until something does, and a table would be lines until its second one is there.
+ */
+export function settled(text: string): string {
+  if ((text.match(/^ *(?:```|~~~)/gm)?.length ?? 0) % 2 > 0) return text;
+  const from = text.lastIndexOf("\n\n") + 1;
+  const end = text.slice(from).replace(/^\n?\|[^\n]*(?:\n[^\n]*)?$/, "").replace(/(^|\n)[ \t]*(?:[-*+=>#|`~]+|\d+[.)]?)[ \t]*$/, "$1").replace(/!?\[([^\]\n]*)(?:\](?:\([^)\n]*)?)?$/, "$1").replace(/[\uD800-\uDBFF]$/, "");
+  const open: { at: number; sign: string }[] = [];
+  // `code` that is closed and what is escaped are no signs
+  for (const { 0: sign, 1: code, index: at } of end.matchAll(/(`+)(?!`)[^]*?(?<!`)\1(?!`)|\\.|`+|\*+/g)) {
+    if (code || sign.startsWith("\\")) continue;
+    const next = end[at + sign.length], before = open.at(-1);
+    if (sign === before?.sign && /\S/.test(end[at - 1]!)) open.pop();
+    else if (next === undefined || /\S/.test(next)) open.push({ at, sign });
+    if (sign.startsWith("`")) break;
+  }
+  return text.slice(0, from) + open.reduceRight((all, { at, sign }) => all.slice(0, at) + all.slice(at + sign.length), end);
 }
 
 /** The same of another PC, which tells it once for all who look here. */
 export class FarWriting implements Source {
-  #followed = new Map<string, { changed: Set<() => void>; told: Told; stream: Stream }>();
+  #followed = new Map<string, { changed: Set<() => void>; told: Told; stream: Stream; gone: Timer | undefined }>();
 
   constructor(private readonly ask: (path: string, signal: AbortSignal) => Promise<Response>) {}
 
   follow(pane: string, changed: () => void): () => void {
-    const followed = this.#followed.get(pane) ?? { changed: new Set(), told: NOTHING, stream: new Stream((signal) => this.ask(`/v1/panes/${encodeURIComponent(pane)}/writing`, signal), { event: (said) => hear(said), end: (answer) => { if (answer?.status === 404) followed.stream.close(); } }) };
-    const hear = (said: unknown): void => {
-      const event = Written.safeParse(said);
-      if (!event.success) return;
-      followed.told = heard(followed.told, event.data);
+    const tell = (told: Told): void => {
+      clearTimeout(followed.gone);
+      followed.gone = undefined;
+      followed.told = told;
       for (const one of followed.changed) one();
     };
+    const followed = this.#followed.get(pane) ?? { changed: new Set(), told: NOTHING, gone: undefined, stream: new Stream((signal) => this.ask(`/v1/panes/${encodeURIComponent(pane)}/writing`, signal), {
+      event: (said) => { const event = Written.safeParse(said).data; if (event) tell(heard(followed.told, event)); },
+      end: (answer) => {
+        if (answer?.status === 404) followed.stream.close();
+        // it mostly goes on at once; of a PC that is off nobody knows what it writes
+        followed.gone ??= setTimeout(() => tell({ ...followed.told, text: "" }), HOLD_MS);
+      },
+    }) };
     followed.changed.add(changed);
     this.#followed.set(pane, followed);
     return () => {
       if (!followed.changed.delete(changed) || followed.changed.size > 0) return;
       followed.stream.close();
+      clearTimeout(followed.gone);
       if (this.#followed.get(pane) === followed) this.#followed.delete(pane);
     };
   }

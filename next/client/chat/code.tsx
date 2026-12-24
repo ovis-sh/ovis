@@ -2,6 +2,7 @@ import { Check, Copy, WrapText } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 import { TOOL } from "../parts.tsx";
 import { t } from "../words.ts";
+import { later } from "../later.ts";
 import { Drawing, isDrawing } from "./drawing.tsx";
 
 /** The highlighter's word for a language that people name otherwise. */
@@ -47,7 +48,16 @@ export async function copy(text: string): Promise<boolean> {
   try { return document.execCommand("copy"); } finally { field.remove(); }
 }
 
-export const Code = memo(function Code({ code, language }: { code: string; language: string }) {
+const usePicture = later(() => import("./picture.tsx"));
+const isPicture = (code: string, language: string): boolean => code.length <= MOST && /^(?:svg|xml|html)?$/.test(language) && /^\s*(?:<\?xml\s[^?]*\?>\s*)?<svg[\s>][^]*<\/svg>\s*$/.test(code);
+
+/** Code, or the picture that somebody drew as SVG. */
+export const Code = memo(function Code(written: { code: string; language: string }) {
+  const drawn = isPicture(written.code, written.language), part = usePicture(drawn), plain = <Listing {...written} />;
+  return drawn && part ? <part.Figure code={written.code}>{plain}</part.Figure> : plain;
+});
+
+function Listing({ code, language }: { code: string; language: string }) {
   const [done, setDone] = useState<{ code: string; tokens: Token[] } | null>(null);
   // what is still being written keeps its colours, and the rest gets them a moment later
   const tokens = done && code.startsWith(done.code) ? [...done.tokens, { text: code.slice(done.code.length), type: undefined }] : null;
@@ -60,9 +70,6 @@ export const Code = memo(function Code({ code, language }: { code: string; langu
     coloured(code, language).then((tokens) => { if (here && tokens) setDone({ code, tokens }); }, () => {});
     return () => { here = false; };
   }, [code, language, drawn]);
-  // a picture somebody drew as SVG is shown as one; an image runs none of its scripts
-  if (code.length <= MOST && /^(?:svg|xml|html)?$/.test(language) && /^\s*<svg[\s>][\s\S]*<\/svg>\s*$/.test(code))
-    return <img alt={/<title>([^<]+)/.exec(code)?.[1] ?? "SVG"} src={`data:image/svg+xml,${encodeURIComponent((/<svg[^>]*\sxmlns=/.test(code) ? code : code.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"')).replace(/\p{Surrogate}/gu, "\ufffd"))}`} />;
   return (
     <figure className="overflow-hidden rounded-xl border border-hair-strong bg-code">
       <figcaption className="flex select-none items-center border-b border-hair bg-code-head py-1 pr-2 pl-3 font-mono text-xs text-dim"><span className="flex-1">{language}</span>
@@ -70,4 +77,4 @@ export const Code = memo(function Code({ code, language }: { code: string; langu
       <pre className={`overflow-x-auto overscroll-x-contain px-4 py-3 text-sm/[1.6] ${wrap ? "break-words whitespace-pre-wrap" : ""}`}><code>{tokens ? tokens.map(({ text, type }, i) => type ? <span key={i} className={`c-${type}`}>{text}</span> : text) : <Drawing text={code} />}</code></pre>
     </figure>
   );
-});
+}

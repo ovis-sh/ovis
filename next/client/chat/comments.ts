@@ -53,6 +53,11 @@ function write(chat: string, comments: readonly Comment[]): boolean {
   return recall(keyOf(chat)) === raw;
 }
 
+/** `words` behind a draft, as a paragraph of their own. */
+export const behind = (draft: string, words: string): string => `${draft}${!draft || draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n"}${words}`;
+/** As many characters as the old client lets a message have. */
+export const MOST = 20_000;
+
 /** When the old client began to send this draft, if that is still on its way: the comments with it are still written here. */
 function leased(draft: string): number | null {
   try { const { at } = JSON.parse(recall(SENDING + draft) ?? "{}"); return Date.now() - at < LEASE_MS ? at : null; } catch { return null; }
@@ -70,6 +75,6 @@ export function went(chat: string, comments: readonly Comment[], kept: Promise<v
   void kept.then(() => { dropComments(chat, comments); for (const { id } of comments) going.delete(id); });
 }
 
-export const quoted = (text: string): string => text.replace(/\r\n?/g, "\n").replace(/^\s*\n|\s+$/g, "").split("\n").map((line) => line.trim() ? `> ${line}` : ">").join("\n");
+export const quoted = (text: string): string => text.replace(/\r\n?/g, "\n").replace(/^\s*\n/, "").trimEnd().split("\n").map((line) => line.trim() ? `> ${line}` : ">").join("\n");
 export const withComments = (comments: readonly Comment[], text: string): string =>
   [...comments.map(({ quote, comment }) => `${quoted(quote)}\n${comment.trim()}`), ...text.trim() ? [text] : []].join("\n\n");

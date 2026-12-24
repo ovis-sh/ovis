@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it, setSystemTime } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Records } from "../agents/agent.ts";
 import type { Entry, Writing as Told } from "../protocol/v1.ts";
@@ -6,23 +6,23 @@ import type { Chats } from "./chats.ts";
 import { createNext, type Host } from "./index.ts";
 import { until } from "./live.fixture.ts";
 import type { Runtime } from "./runtime.ts";
-import { has } from "./writing.ts";
+import { same, settled } from "./writing.ts";
 
 const LOOKS = readFileSync(new URL("../agents/claude/recordings/2.1.357-writes-tools.screens", import.meta.url), "utf8").split("\n\f\n");
 const [FIRST, SECOND] = ["먼저 테스트를 돌려 보겠습니다.", "세 개가 통과했습니다. 이제 앞쪽을 봅니다.\n\n`src`를 읽는 중입니다."] as const;
 const text = (id: string, words: string): Entry => ({ type: "text", id, at: null, text: words });
 
-/** Claude Code in one pane, whose screen and record the test sets. */
+/** Claude Code in one pane, whose screen and record the test sets; without a screen it has ended. */
 function pc(host: Host | null = null) {
-  const now = { screen: LOOKS[0]!, entries: [{ type: "user", id: "1", at: null, text: "답해 주세요 [tools]", files: [] }] as Entry[], looks: 0, status: "working" as "working" | "idle" };
+  const now = { screen: LOOKS[0] as string | undefined, entries: [{ type: "user", id: "1", at: null, text: "답해 주세요 [tools]", files: [] }] as Entry[], looks: 0, status: "working" as "working" | "idle" };
   const none = (): never => { throw new Error("Nothing else is asked for"); };
   const runtime: Runtime = {
     kind: "herdr", state: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none,
-    read: async () => ({ version: "1", workspaces: [], tabs: [], marks: new Map([["p", "1"]]), panes: [{ kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status: now.status, given: null, titled: null, terminal: "1", folder: "/shop" }] }),
-    screen: async () => { now.looks++; return now.screen; },
+    read: async () => ({ version: "1", workspaces: [], tabs: [], marks: new Map([["p", "1"]]), panes: [{ kind: "pane", id: "p", agent: now.screen === undefined ? null : { id: "claude", name: "Claude Code" }, status: now.status, given: null, titled: null, terminal: "1", folder: "/shop" }] }),
+    screen: async () => { now.looks++; return now.screen ?? ""; },
   };
   const records = { mark: async () => String(now.entries.length), read: async () => ({ entries: now.entries, shown: [], before: null, after: "end" }) } as unknown as Records;
-  const chats = { marks: async () => new Map(), find: async () => ({ chat: { conversation: "c", records, record: "r", sure: true } }) } as unknown as Chats;
+  const chats = { marks: async () => new Map(), find: async () => ({ chat: { conversation: "c", records, record: "r", sure: true, agrees: true } }) } as unknown as Chats;
   return { now, next: createNext(runtime, null, host, chats) };
 }
 type Next = ReturnType<typeof createNext>;
@@ -54,6 +54,7 @@ it("tells what an agent writes until its record has it, and what it writes then"
   const { now, next } = pc();
   await using one = await page(next, "one");
   expect(await one.look({ pane: "p" })).toBe(204);
+  await until(async () => now.looks > 1);
   now.screen = LOOKS[1]!;
   await until(async () => one.words.get(" p") === FIRST);
   expect(one.events.at(-1)).toMatchObject({ conversation: "c", after: "1" });
@@ -81,6 +82,18 @@ it("does not tell again what the record had before somebody looked", async () =>
   expect(one.events.map((event) => event.text)).toEqual([""]);
 });
 
+it("tells an answer that begins like an earlier one, and nothing any more when the agent ends in the middle of it", async () => {
+  const { now, next } = pc();
+  now.entries.push(text("2", "먼저 테스트를 돌려 보겠습니다. 그리고 결과를 정리해서 알려 드리겠습니다."));
+  await using one = await page(next, "one");
+  await one.look({ pane: "p" });
+  await until(async () => now.looks > 1);
+  now.screen = LOOKS[1]!;
+  await until(async () => one.words.get(" p") === FIRST);
+  now.screen = undefined;
+  await until(async () => one.words.get(" p") === "");
+});
+
 it("looks at a screen only while somebody looks at its chat and its agent works", async () => {
   const { now, next } = pc();
   await using one = await page(next, "one");
@@ -89,31 +102,50 @@ it("looks at a screen only while somebody looks at its chat and its agent works"
   expect(now.looks).toBe(0);
   await one.look({ pane: "p" });
   await until(async () => now.looks > 2);
-  await one.look();
-  await Bun.sleep(200);
-  const looks = now.looks;
-  await Bun.sleep(500);
-  expect(now.looks).toBe(looks);
+  // the page lost its stream, begins another one and leaves the chat: the old one looks no more
+  await using again = await page(next, "one");
+  await again.look();
+  // whoever is back at once has missed nothing
+  const rest = async (): Promise<number> => { await Bun.sleep(300); const looks = now.looks; await Bun.sleep(500); return now.looks - looks; };
+  expect(await rest()).toBeGreaterThan(0);
+  setSystemTime(Date.now() + 11_000);
+  expect(await rest()).toBe(0);
+  setSystemTime();
   expect(await (await page(next, "two")).look({ pane: "p", pc: "nobody" })).toBe(204);
   expect((await next.fetch(new Request("http://pc/v1/look", { method: "POST", body: JSON.stringify({ reader: "three", panes: [] }) })))!.status).toBe(404);
 });
 
 it("tells it of another PC too, which is asked once for all pages", async () => {
-  const there = pc(), asked: string[] = [];
+  const there = pc(), asked: string[] = [], off = new AbortController();
   const host = { others: () => [{ id: "far", name: "far", way: "http" }], server: () => undefined, usage: () => false, hidden: () => null, order: () => [], kept: [], access: () => "all", muted: () => false,
-    ask: async (_: string, path: string, signal: AbortSignal) => { asked.push(path); return (await there.next.fetch(new Request(`http://far${path}`, { signal }), (end) => { signal.addEventListener("abort", end); return () => {}; }))!; } } as unknown as Host;
+    ask: async (_: string, path: string, signal: AbortSignal) => {
+      off.signal.throwIfAborted();
+      asked.push(path);
+      return (await there.next.fetch(new Request(`http://far${path}`, { signal }), (end) => { for (const one of [signal, off.signal]) one.addEventListener("abort", end); return () => {}; }))!;
+    } } as unknown as Host;
   const { next } = pc(host);
   await using one = await page(next, "one");
   await using two = await page(next, "two");
   await one.look({ pc: "far", pane: "p" });
   await two.look({ pc: "far", pane: "p" });
+  await until(async () => there.now.looks > 1);
   there.now.screen = LOOKS[1]!;
   await until(async () => one.words.get("far p") === FIRST && two.words.get("far p") === FIRST);
   expect(asked.filter((path) => path.endsWith("/writing"))).toEqual(["/v1/panes/p/writing"]);
-});
+  // it is switched off in the middle of its answer
+  off.abort();
+  await until(async () => one.words.get("far p") === "");
+}, 15_000);
 
 it("knows the words of a screen in the text they come from", () => {
-  expect(has("Look at [the plan](https://example.com/plan), then at `src`:\n\n```ts\nrun();\n```", "Look at the plan (https://example.com/plan), then")).toBe(true);
-  expect(has("1. One\n   1. First\n   2. Second\n2. Two and three and four", "1. One\n   1. First\n   1. Second\n2. Two and three and four")).toBe(true);
-  expect(has("Now I look at the tests, and then I run them all.", "The tests run.")).toBe(false);
+  expect(same("1. One\n   1. First\n   2. Second\n2. Two and [three](https://example.com/3) and four", "1. One\n   1. First\n   1. Second\n2. Two and three (https://example.com/3) and four")).toBe(true);
+  expect(same("I look at the state of the parser.", "I look at the state of the server.")).toBe(false);
+  expect(same("Now I look at the tests, and then I run them all.", "Now I look")).toBe(false);
+});
+
+it("leaves out the signs of a text that nothing closes or follows yet", () => {
+  const all = "Two **bold** words, `a * b` and [a link](https://example.com).\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```ts\nconst a = 2 ** 3;\n```\n\n1. One\n- Two";
+  const shown = ["Two **bo", "Two **bold*", "words, `a *", "and [a li", "(https://ex", "\n\n| a | b |\n|--", "2 ** 3", "\n\n1.", "One\n-"].map((end) => settled(all.slice(0, all.indexOf(end) + end.length)));
+  expect(shown.map((text) => text.split("\n").at(-1))).toEqual(["Two bo", "Two bold", "Two **bold** words, a *", "Two **bold** words, `a * b` and a li", "Two **bold** words, `a * b` and a link", "", "const a = 2 ** 3", "", ""]);
+  expect(settled(all)).toBe(all);
 });
