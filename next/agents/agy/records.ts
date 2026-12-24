@@ -18,14 +18,16 @@ const of: Records["of"] = async ({ session, folder, past }) => {
   return found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 40).map(({ path }) => path);
 };
 
-/** `file:` and the folder, in the list's words. */
-const folderIn = (uris: string | null): string | null => { const [uri] = JSON.parse(uris || "[]") as string[]; return uri?.startsWith("file:") ? fileURLToPath(uri) : null; };
+/** `file:` and each folder it works in, in the list's words. */
+function foldersIn(uris: string | null): string[] {
+  try { return (JSON.parse(uris || "[]") as string[]).flatMap((uri) => uri.startsWith("file:") ? [fileURLToPath(uri)] : []); } catch { return []; }
+}
 
 function inFolder(folder: string): Set<string> {
   try {
     using list = new Database(join(HOME, "conversation_summaries.db"), { readonly: true });
     const rows = list.query<{ id: string; uris: string | null }, []>("SELECT conversation_id AS id, workspace_uris AS uris FROM conversation_summaries").all();
-    return new Set(rows.filter(({ uris }) => folderIn(uris) === folder).map(({ id }) => id));
+    return new Set(rows.filter(({ uris }) => foldersIn(uris).includes(folder)).map(({ id }) => id));
   } catch { return new Set(); /* no such list yet */ }
 }
 
@@ -33,9 +35,9 @@ function inFolder(folder: string): Set<string> {
 function about(record: string): Named | null {
   const resume = basename(join(record, "../../.."));
   using list = new Database(join(HOME, "conversation_summaries.db"), { readonly: true });
-  const row = list.query<Json, [string]>("SELECT * FROM conversation_summaries WHERE conversation_id = ?").get(resume), folder = folderIn(row?.["workspace_uris"] ?? null);
+  const row = list.query<Json, [string]>("SELECT * FROM conversation_summaries WHERE conversation_id = ?").get(resume), [folder, ...others] = foldersIn(row?.["workspace_uris"] ?? null);
   // a helper's has a parent
-  return folder === null || row!["parent_conversation_id"] || row!["nesting_depth"] ? null : { resume, folder, title: row!["title"] };
+  return folder === undefined || row!["parent_conversation_id"] || row!["nesting_depth"] ? null : { resume, folder, others, title: row!["title"] };
 }
 
 /** Each line is a step. The answers to a step's calls are the steps right after it, in the order of the calls. */

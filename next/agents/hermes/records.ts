@@ -85,6 +85,17 @@ function conversation<Result>(record: string, read: (rows: (from: number, to: nu
 
 const END = Number.MAX_SAFE_INTEGER;
 
+/** Whether something was said in what followed this session: Hermes opens that in its place, unless it is a branch, a helper's or a fresh start, which name this one. */
+function wentOn(store: Database, id: string): boolean {
+  const after = store.query<Json, [string]>("SELECT id, model_config, EXISTS (SELECT 1 FROM messages WHERE session_id = sessions.id) AS said FROM sessions WHERE parent_session_id = ? AND source <> 'tool' ORDER BY started_at DESC, id DESC");
+  for (let at: string | undefined = id, steps = 0; at !== undefined && steps < 32; steps += 1) {
+    const next: Json | undefined = after.all(at).find((row) => { const how = parsed(row["model_config"] || "null"); return !["_branched_from", "_delegate_from", "_reset_from"].some((kind) => how?.[kind] === at); });
+    if (next?.["said"]) return true;
+    at = next?.["id"];
+  }
+  return false;
+}
+
 export const records: Records = {
   of,
   read: (record, from = {}) => Promise.resolve(conversation(record, (rows) => {
@@ -117,8 +128,8 @@ export const records: Records = {
     const cut = record.lastIndexOf("#"), resume = record.slice(cut + 1);
     using store = new Database(record.slice(0, cut), { readonly: true });
     const row = store.query<Json, [string]>("SELECT *, max(started_at, coalesce(last_activity_at, 0)) AS at FROM sessions WHERE id = ? AND source IN ('cli', 'tui')").get(resume);
-    // a helper's, and one that went on in another when it was compressed: that one is opened in its place
-    if (row?.["end_reason"] === "compression" || parsed(row?.["model_config"] || "null")?.["_delegate_from"]) return Promise.resolve(null);
+    // a helper's, and one Hermes opens another for
+    if (parsed(row?.["model_config"] || "null")?.["_delegate_from"] || wentOn(store, resume)) return Promise.resolve(null);
     const title = row?.["title"] || conversation(record, (rows) => rows(0, END, -1).flatMap(({ value }) => tell(value)).find((item) => item.type === "user"))?.text;
     return Promise.resolve(row?.["cwd"] && title ? { resume, folder: row["cwd"], title: titled(title), at: row["at"] * 1000 } : null);
   },

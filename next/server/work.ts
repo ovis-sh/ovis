@@ -30,21 +30,31 @@ export async function change(runtime: Runtime, wanted: Change, turns: Turns, acc
 async function begin(runtime: Runtime, pane: string, command: string, access: AbortSignal): Promise<void> {
   let typing = false;
   try {
-    let before = "", ready = false;
+    let before = "", shell: string | undefined;
     // it shows its prompt, and nothing it was told to do first is in front of it
-    for (const end = Date.now() + SHELL_MS; !ready && Date.now() < end; await Bun.sleep(ready ? 0 : 300)) {
+    for (const end = Date.now() + SHELL_MS; Date.now() < end; await Bun.sleep(300)) {
       const [screen, { processes: [front] }] = await Promise.all([runtime.screen(pane).then((text) => Bun.stripANSI(text).trim()), runtime.running(pane)]);
-      ready = screen !== "" && screen === before && (!front || front.argv.slice(0, 2).some((word) => SHELL.test(word.split(/[\\/]/).at(-1)!)));
+      shell = front?.argv.slice(0, 2).map((word) => word.split(/[\\/]/).at(-1)!).find((word) => SHELL.test(word));
+      if (shell && screen && screen === before) break;
+      shell = undefined;
       before = screen;
     }
-    if (!ready) throw new Error("its shell shows no prompt yet");
+    if (!shell) throw new Error("its shell shows no prompt yet");
     if (access.aborted) throw new Error("this device has no access any more");
+    const input = { command: /^cmd\b/i.test(shell) ? itself(command) : command };
     typing = true;
-    await runtime.type(pane, { command }, access);
+    await runtime.type(pane, input, access);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     throw new Error(typing && error !== access.reason ? `The new terminal is open, and the agent may have started in it or not: ${why}` : `The new terminal is open, but nothing was started in it: ${why}`, { cause: error });
   }
+}
+
+/** cmd.exe looks in the folder it is in before anywhere else, and that folder may be anybody's repository: it is told which program is meant. */
+function itself(command: string): string {
+  const [program, ...rest] = command.split(" "), path = Bun.which(program!);
+  if (!path) throw new Error(`There is no ${program} on this PC`);
+  return [`"${path}"`, ...rest].join(" ");
 }
 
 function commandOf({ agent, resume }: Start): string {
@@ -102,8 +112,8 @@ export async function conversations(runtime: Runtime, chats: Chats, folder: stri
     const all = await (async () => await records.of({ folder: windows ? asked : here, processes: [], session: null, past: true }))().catch(() => []);
     return await Promise.all(all.map(async (record) => {
       // one that cannot be read is not offered
-      const about = await (async () => await records.about(record))().catch(() => null);
-      if (!about || await real(about.folder) !== here) return [];
+      const about = await (async () => { const said = await records.about(record); return said && (await Promise.all([said.folder, ...said.others ?? []].map(real))).includes(here) ? said : null; })().catch(() => null);
+      if (!about) return [];
       const { data } = Conversation.safeParse({ ...about, agent: { id, name }, pane: null });
       return data ? [{ ...data, record }] : [];
     }));

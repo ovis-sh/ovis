@@ -152,8 +152,9 @@ export interface Records {
 export interface About {
   /** What `start` goes on with it by. */
   resume: string;
-  /** The folder it was in. */
+  /** The folder it was in, and the others it worked in too. */
   folder: string;
+  others?: string[];
   title: string;
   /** When something was last said in it. */
   at: number;
