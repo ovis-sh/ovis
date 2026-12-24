@@ -124,6 +124,21 @@ describe("the list of a real runtime", () => {
     expect((await shop(other)).status).toBe(name === "herdr" ? "done" : "idle");
   }, 60_000);
 
+  it.skipIf(!herdr!.here)("herdr: the agent that its own window left in front finishes like any other", async () => {
+    await using live = await herdr!.start();
+    const goOn = await furnish(live), list = new List(live.runtime, "test");
+    const shop = async (): Promise<Pane> => { await list.refresh(); return (list.all() as { entities: Entity[] }).entities.find((entity) => entity.kind === "pane" && entity.agent !== null) as Pane; };
+    const { id } = await shop();
+    await ask(live.socket, "pane.focus", { pane_id: id });
+    await goOn("working");
+    await until(shop, ({ status }) => status === "working");
+    await goOn("idle");
+    expect((await live.runtime.state(id))?.status).toBe("idle");
+    const { since = null } = await until(shop, ({ status }) => status === "done");
+    await list.seen(id, since);
+    expect((await shop()).status).toBe("idle");
+  }, 60_000);
+
   for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: leaves nothing of a trial behind, not even a program that goes on without its terminal`, async () => {
     let root: string, pid: number;
     {
