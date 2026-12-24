@@ -514,6 +514,11 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     pc.change("retry", { failed: true });
     await see(note(page).getByText("Stopped on an error"));
     await gone(note(page));
+    // of what had ended before somebody came nothing is news, however late it is learned
+    pc.change("export", { failed: true });
+    pc.change("count", { title: "재고 세기 2" });
+    await see(page.getByRole("heading", { name: "재고 세기 2" }));
+    equal(await note(page).count(), 0);
   } },
 
   "a note leaves the question that is open and the message box alone": { size: { width: 390, height: 480 }, async walk({ page, pc, open }) {

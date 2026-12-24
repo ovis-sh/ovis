@@ -35,8 +35,8 @@ export function useRead(content: string) {
     anew: (): void => setStands({ content, read: false }),
     begins: {
       onPointerDownCapture: (event: PointerEvent): void => { began.current = fresh ? null : stands; if (fresh) event.preventDefault(); },
-      // any other key, pressed while one of these is held, begins nothing
-      onKeyDownCapture: ({ key, repeat }: KeyboardEvent): void => { if (key === "Enter" || key === " ") began.current = fresh || repeat ? null : stands; },
+      // any other key, pressed while one of these is held, begins nothing; a held Enter presses again and again, a held Space once
+      onKeyDownCapture: ({ key, repeat }: KeyboardEvent): void => { if (key === "Enter" || (key === " " && !repeat)) began.current = fresh || repeat ? null : stands; },
     },
     isMeant: (): boolean => { const on = began.current; began.current = undefined; return !fresh && (on === undefined || on === stands); },
   };
@@ -73,7 +73,7 @@ export function Card({ question, sent, answer, terminal }: {
   const out = sent && !isTrouble(sent) ? given : undefined;
   const [chosen, setChosen] = useState<readonly string[]>(given?.options ?? []);
   const [own, setOwn] = useState(given?.text ?? "");
-  const { fresh, anew, begins, isMeant } = useRead(askedIn(question));
+  const { fresh, anew, begins, isMeant } = useRead(askedIn(question) + (sent && isTrouble(sent) ? sent.request : ""));
   /** Down to one line, so that what the answer depends on can be read above it. */
   const [folded, setFolded] = useState(false);
   const still = fresh || out !== undefined;
