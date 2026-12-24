@@ -16,6 +16,8 @@ const EXPECTED_MS = 10_000;
 export class List {
   #entities = new Map<string, { entity: Entity; json: string }>();
   #listeners = new Set<(event: Event) => void>();
+  /** So many of those who are told have the accounts shown. */
+  #wantLimits = 0;
   #pc: Pc;
   #reading: Promise<void> | undefined;
   #watching = false;
@@ -23,6 +25,8 @@ export class List {
   #resting: Map<string, string> | undefined;
   /** By pane, the questions of the last reading. */
   #asking = new Map<string, Question>();
+  /** Those that work, though the runtime calls them blocked. */
+  #working = new Set<string>();
   #repos = new Repos();
   #pulls = new Pulls();
   /** By pane, until when it is looked at because something was typed into it. */
@@ -32,13 +36,17 @@ export class List {
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [] };
   }
 
+  /** Somebody who is told now has the accounts shown. */
+  get wantsLimits(): boolean { return this.#wantLimits > 0; }
+
   /** Tells `listener` everything, then each change, until the function it answers is called. */
-  async listen(listener: (event: Event) => void): Promise<() => void> {
+  async listen(listener: (event: Event) => void, wantsLimits = false): Promise<() => void> {
+    if (wantsLimits) this.#wantLimits += 1;
     await this.refresh();
     listener(this.all());
     this.#listeners.add(listener);
     void this.#watch();
-    return () => { this.#listeners.delete(listener); };
+    return () => { if (this.#listeners.delete(listener) && wantsLimits) this.#wantLimits -= 1; };
   }
 
   all(): Event {
@@ -87,7 +95,7 @@ export class List {
       const { version, workspaces, panes, marks } = await this.runtime.read();
       const [placed, rested, chats] = await Promise.all([this.#repos.place(workspaces), this.rests.of(panes, marks), this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]);
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id) };
-      this.#take([this.#pc, ...this.#pulls.place(placed), ...rested.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...this.quiet(pane.id) ? { quiet: true } : {} })), ...this.#asking.values(), ...this.limits?.now() ?? []]);
+      this.#take([this.#pc, ...this.#pulls.place(placed), ...rested.map((pane) => ({ ...pane, ...this.#working.has(pane.id) ? { status: "working" as const } : {}, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...this.quiet(pane.id) ? { quiet: true } : {} })), ...this.#asking.values(), ...this.limits?.now() ?? []]);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error) };
@@ -108,12 +116,14 @@ export class List {
       const before = this.#asking.get(id);
       // of a pane that ends just now nothing can be read
       const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id)).catch(() => void failed.add(id));
+      if (look !== undefined) this.#working[status === "blocked" && look?.state.status === "working" ? "add" : "delete"](id);
       return [id, look === undefined ? before : look?.question] as const;
     });
     const asking = await Promise.all(looks);
     // only now: while nobody listened nobody looked either. What could not be read is looked at again
     for (const [id, end] of this.#expected) if (end < Date.now() && !failed.has(id)) this.#expected.delete(id);
     this.#asking = new Map(asking.flatMap(([id, question]) => question ? [[id, question] as const] : []));
+    for (const id of this.#working) if (!panes.some((pane) => pane.id === id && pane.status === "blocked")) this.#working.delete(id);
     for (const id of this.#asking.keys()) resting.delete(id);
     this.#resting = resting;
   }
