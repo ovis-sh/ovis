@@ -6,7 +6,6 @@ import { type RowShape, shapeOf, sketch } from "./foldShape.ts";
 import { canPanTerminalGrid, forwardWheel } from "./terminalWheel.ts";
 import { viewRows, type ScreenCell, type ScreenLine, type ScreenRows } from "./terminalScreen.ts";
 import { GHOSTTY_DREW_EVENT } from "./ghostty/viewMoved.ts";
-import { addressIn } from "./webAddress.ts";
 
 /*
  * The folded view of a grid wider than its screen that this browser does not size. A Windows PC's
@@ -385,7 +384,7 @@ const trimUrl = (url: string): string => {
 
 export function webLinkAt(text: string, offset: number): { url: string; start: number; end: number } | null {
   for (const match of text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
-    const url = trimUrl(addressIn(match[0]));
+    const url = trimUrl(match[0]);
     if (offset >= match.index && offset < match.index + url.length) return { url, start: match.index, end: match.index + url.length };
   }
   return null;

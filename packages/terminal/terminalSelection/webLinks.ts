@@ -5,7 +5,6 @@
  * addresses in a row and the rows it wraps over become links, read from any ScreenRows.
  */
 import type { ScreenRows } from "../terminalScreen.ts";
-import { addressIn } from "../webAddress.ts";
 import type { ILink, ILinkProvider } from "./types.ts";
 
 const STRICT_URL = /(https?|HTTPS?):[/]{2}[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/;
@@ -94,8 +93,7 @@ export function webLinksAt(rows: ScreenRows, y: number, activate: (event: MouseE
   const firstGap = rows.getLine(top)?.isWrapped ? text.search(/\s/) : 0;
   const links: ILink[] = [];
   for (let match = search.exec(text); match; match = search.exec(text)) {
-    // the end of a sentence in Korean, Japanese or Chinese leaves what the pattern ends with
-    const uri = pattern.exec(addressIn(match[0]))?.[0] ?? match[0];
+    const uri = match[0];
     if (firstGap < 0 || match.index < firstGap || !isUrl(uri)) continue;
     const [startY, startX] = mapIndex(rows, top, 0, match.index);
     const [endY, endX] = mapIndex(rows, startY, startX, uri.length);
