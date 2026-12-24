@@ -130,7 +130,7 @@ export function PaneScreen(props: ScreenProps) {
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
       ...offered,
       ...narrow ? boxes : [],
-      ...!roomy && alerts.can ? [{ icon: alerts.icon, label: t.alerts, hint: t.alertsNow(alerts.on), act: alerts.turn }] : [],
+      ...!roomy && alerts.can ? [{ icon: alerts.icon, label: t.alerts, hint: t.alertsNow(alerts.is), act: alerts.turn }] : [],
       // on a phone both have their buttons in sight, and no keys
       ...narrow ? [] : [
         { icon: other.icon, label: shown ? t.toFace.chat : t.toFace.terminal, keys: written("face"), act: () => { if (toOther) go(toOther, true); }, uses: isOwn(address) && use(...viewed(kind(other.face), "header", pane.agent)) },
@@ -147,7 +147,7 @@ export function PaneScreen(props: ScreenProps) {
   return (
     <main data-away={isOwn(address) ? undefined : ""} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
       <header ref={stands} className="relative flex-none border-hair bg-chrome pt-safe max-wide:border-b">
-        <p role="status" className="pointer-events-none absolute top-full right-2 z-20 mt-1.5 rounded-md border border-hair-strong bg-pop px-3 py-2 text-xs text-text shadow-menu empty:hidden">{alerts.said}</p>
+        <p role="status" className="pointer-events-none absolute top-full right-2 z-20 mt-1.5 max-w-85 rounded-md border border-hair-strong bg-pop px-3 py-2 text-xs text-text shadow-menu empty:hidden">{alerts.said}</p>
         <div className="flex h-12.75 items-center gap-2 px-safe-3 wide:h-10.25">
           {narrow && !covered && <a className={`back ${TOOL}`} href={`${HOME}/`} aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
           {narrow && covered && <><span className="grid size-11 flex-none place-items-center"><img className="rounded-sm" width={22} height={22} src={icon} alt="Ovis" /></span>{pc && <span className="min-w-0 flex-1 truncate font-semibold tracking-tight text-strong">{pc.name}{workspace && <small className="ml-2 text-xs font-normal text-dim">{workspace.name}</small>}</span>}</>}

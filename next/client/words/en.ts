@@ -26,7 +26,7 @@ export const words = {
   attach: "Attach files", send: "Send",
   showMore: "Show more",
   edit: "Edit", cancel: "Cancel",
-  alerts: "Alerts on this device", alertsNow: (on: boolean): string => on ? "On" : "Off", alertsOn: "Alerts are on.", alertsOff: "Alerts are off.", alertsBlocked: "This browser does not allow alerts from Ovis.", alertsFailed: "The alerts could not be turned on.",
+  alerts: "Alerts on this device", alertsNow: (now: "on" | "page" | "off"): string => ({ on: "On", page: "While Ovis is open", off: "Off" })[now], alertsOn: "Alerts are on.", alertsOff: "Alerts are off.", alertsBlocked: "This browser does not allow alerts from Ovis.", alertsFailed: "The alerts could not be turned on.",
   // files and what changed
   files: "Files", changes: "Changed files", opening: "Opening…", notLoaded: "This part of Ovis did not load.",
   what: { new: "New", added: "Added", changed: "Changed", renamed: "Renamed", deleted: "Deleted", conflict: "In conflict" },

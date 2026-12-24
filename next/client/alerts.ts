@@ -6,11 +6,16 @@ import { fetch, SERVED, troubled } from "./way.ts";
 import { language } from "./words.ts";
 import { worker } from "./worker.ts";
 
-/** They could not be turned on when somebody last wanted that. */
+/** They could not be turned on when somebody last wanted that: "failed", or "push" where the browser made no address for them. */
 const FAILED = "ovis:next-alerts";
 /** On is what this browser allows and nobody turned off, here or in the old client: the two have one switch and one address at the push service, and the PC alerts for the one that was opened last. */
 const wanted = (): boolean => canAlert() && Notification.permission === "granted" && !alertsOff();
-export const alertsOn = (): boolean => wanted() && recall(FAILED) !== "failed";
+/** `page`: no push can bring them, and only an open page shows them itself (alone.ts). */
+export const alertsNow = (): "on" | "page" | "off" => { const failed = recall(FAILED); return !wanted() || refused || failed === "failed" ? "off" : failed === "push" ? "page" : "on"; };
+/** The push service did not take the last one, as far as the PC was asked for that. */
+let refused = false;
+// another window has got a new address, or tries to
+window.addEventListener("storage", ({ key }) => { if (key === FAILED) refused = false; });
 /** An iPhone can only as an app on the home screen, and a page without https nowhere. */
 export const canAlert = (): boolean => SERVED && "Notification" in window && "PushManager" in window && "serviceWorker" in navigator && "locks" in navigator;
 
@@ -39,7 +44,8 @@ export async function turnOn(): Promise<boolean> {
   if (!canAlert() || await Notification.requestPermission() !== "granted") return false;
   setAlerts(true);
   remember(FAILED, "failed");
-  return inTurn(subscribe);
+  // the address that was refused would be refused again
+  return refused ? turnOnAnew() : inTurn(subscribe);
 }
 
 async function subscribe(): Promise<boolean> {
@@ -53,7 +59,7 @@ async function subscribe(): Promise<boolean> {
     // made for another PC's key, or for one this PC does not have any more
     if (subscription && text(subscription.options.applicationServerKey) !== key) { await subscription.unsubscribe(); subscription = null; }
     // what the browser or the PC refuses is known from now on, also where somebody turned them on long ago
-    subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch((error: unknown) => { remember(FAILED, "failed"); throw error; });
+    subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch((error: unknown) => { remember(FAILED, "push"); throw error; });
     const { endpoint, keys } = subscription.toJSON();
     const device = { endpoint: endpoint!, keys: { p256dh: keys!["p256dh"]!, auth: keys!["auth"]! }, language, wishes: WISHES, ...TAKES_BACK ? { over: true } : {} } satisfies AlertDevice;
     const { ok, status } = await fetch(where(), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(device), signal: within(READY_MS) });
@@ -75,15 +81,19 @@ async function subscribe(): Promise<boolean> {
 export async function alertTrouble(): Promise<"unmade" | "refused" | null | undefined> {
   if (troubled) return troubled();
   if (!wanted()) return null;
-  if (recall(FAILED) === "failed") return "unmade";
+  if (recall(FAILED) !== null) return "unmade";
   const subscription = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
   if (!subscription) return null;
   const answer = await fetch(where(subscription.endpoint), { signal: within(READY_MS) });
-  return !answer.ok ? undefined : (await answer.json() as AlertKey).refused ? "refused" : null;
+  if (!answer.ok) return undefined;
+  const is = (await answer.json() as AlertKey).refused === true;
+  if (is !== refused) { refused = is; window.dispatchEvent(new Event(TURNED)); }
+  return is ? "refused" : null;
 }
 
 /** Gives this device's address up, here and at the PC. */
 async function leave(): Promise<void> {
+  refused = false;
   const subscription = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
   if (!subscription) return;
   // a PC that is off finds the address gone when it uses it next
@@ -96,7 +106,7 @@ export const turnOff = (): Promise<void> => inTurn(async () => {
   await leave();
 });
 /** For another address, where the push service does not take the one there was. They stay on: with the page closed before it is done, the next start goes on with it. */
-export const turnOnAnew = (): Promise<boolean> => inTurn(async () => { await leave(); return subscribe(); });
+export const turnOnAnew = (): Promise<boolean> => { remember(FAILED, "failed"); return inTurn(async () => { await leave(); return subscribe(); }); };
 
 const text = (key: ArrayBuffer | null): string => btoa(String.fromCharCode(...new Uint8Array(key ?? new ArrayBuffer(0)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
