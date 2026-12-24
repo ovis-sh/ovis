@@ -6,13 +6,14 @@ const MOST_FILES = 2_000;
 const MOST_LIST = 2 * 1024 * 1024;
 /** A longer one is no reading for a person, and the file itself can still be opened. */
 const MOST_PATCH = 1024 * 1024;
-const DEADLINE_MS = 10_000;
+/** For one call of git; a request makes five after each other at most, and has a minute. */
+const DEADLINE_MS = 8_000;
 
 /** Nothing here runs a program that the repository or its settings name, asks for a password, or writes. */
 const QUIET = ["--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.quotePath=false", "-c", "core.fsmonitor=", "-c", "color.ui=never"];
-const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--ignore-submodules=dirty", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "-z", "--raw"];
+const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--find-renames", "-l1000", "--ignore-submodules=dirty", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "-z", "--raw"];
 /** The branch that others start from, by its usual names. */
-const MAIN = ["origin/HEAD", "origin/main", "origin/master", "main", "master"];
+const MAIN = ["remotes/origin/HEAD", "remotes/origin/main", "remotes/origin/master", "heads/main", "heads/master"].map((name) => `refs/${name}`);
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const WHAT: Record<string, Changes["files"][number]["what"]> = { A: "added", D: "deleted", R: "renamed", U: "conflict" };
 
@@ -26,7 +27,7 @@ async function git(folder: string, args: string[], most = 64 * 1024): Promise<{ 
   if (fault.includes("dubious ownership")) throw new Refused(409, "not_trusted", "Git does not trust this folder, as it belongs to another user");
   return run.exitCode === 0 ? { text: new TextDecoder().decode(bytes), cut: false } : null;
 }
-const line = async (folder: string, ...args: string[]): Promise<string | null> => (await git(folder, args))?.text.replace(/\r?\n$/, "") || null;
+const line = async (folder: string, ...args: string[]): Promise<string | null> => (await git(folder, args))?.text.replace(process.platform === "win32" ? /\r?\n$/ : /\n$/, "") || null;
 
 async function rootOf(folder: string, files: Files): Promise<string> {
   const root = isAbsolute(folder) ? await line(folder, "rev-parse", "--show-toplevel") : null;
@@ -40,8 +41,10 @@ export async function changes(folder: string, branch: boolean, files: Files): Pr
   const [name, head] = await Promise.all([line(root, "symbolic-ref", "--quiet", "--short", "HEAD"), line(root, "rev-parse", "--quiet", "--verify", "HEAD^{commit}")]);
   let main: string | null = null, from = head ?? await line(root, "hash-object", "-t", "tree", "--stdin");
   if (branch) {
-    for (main of [...MAIN, null]) if (main && (from = head && await line(root, "merge-base", main, "HEAD"))) break;
-    if (!main) throw new Refused(409, "no_base", "This repository has no main branch to compare with");
+    const there = (await git(root, ["for-each-ref", "--format=%(refname)", ...MAIN]))?.text.split("\n") ?? [], first = MAIN.find((name) => there.includes(name));
+    from = first && head ? await line(root, "merge-base", first, "HEAD") : null;
+    main = first?.replace(/^refs\/(?:remotes|heads)\//, "") ?? null;
+    if (!from) throw new Refused(409, "no_base", "This repository has no main branch to compare with");
   }
   if (!from) throw new Refused(500, "failed", "Git could not compare this repository");
   const [changed, fresh] = await Promise.all([git(root, [...DIFF, "--numstat", from, "--"], MOST_LIST), git(root, ["ls-files", "-z", "--others", "--exclude-standard"], MOST_LIST)]);
@@ -64,14 +67,14 @@ export async function changes(folder: string, branch: boolean, files: Files): Pr
 /** What changed in one file since the commit `from`; `was` is its name there. */
 export async function patch(folder: string, from: string, path: string, was: string | null, files: Files): Promise<string> {
   const names = was === null ? [path] : [was, path];
-  if (!COMMIT.test(from) || names.some((name) => !name || isAbsolute(name) || normalize(name).startsWith(".."))) throw new Refused(400, "invalid", "This names no change");
+  if (!COMMIT.test(from) || names.some((name) => !name || isAbsolute(name) || /^\.\.(?:[\\/]|$)/.test(normalize(name)))) throw new Refused(400, "invalid", "This names no change");
   const root = await rootOf(folder, files);
   for (const name of names) await reachable(join(root, name), files);
   const run = await git(root, [...DIFF, "--patch", from, "--", ...names], MOST_PATCH);
   if (run?.cut) throw new Refused(413, "too_large", "This change is too long to show");
   const { entries, rest } = raw(run?.text ?? "");
   // a folder's name would answer with all that is in it, also with what is kept from everybody
-  if (entries.length === 0 || entries.some((entry) => !names.includes(entry.path) || (entry.was !== null && !names.includes(entry.was)))) throw new Refused(404, "not_found", "Nothing changed there");
+  if (entries.length === 0 || entries.some((entry) => entry.path !== path || entry.was !== was)) throw new Refused(404, "not_found", "Nothing changed there");
   return rest.replace(/^\0/, "");
 }
 
