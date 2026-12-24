@@ -107,8 +107,9 @@ export function hermesHomeInPsLine(text: string): string | null {
 async function launcherProfileHome(argv: readonly string[], home: string | null): Promise<string | null> {
   if (!home || !isAbsolute(home) || argv[2] !== "-c" || !isHermesInstalledLauncher(argv)) return null;
   const flag = argv[4];
-  const name = flag === "-p" || flag === "--profile" ? argv[5] : flag?.match(/^--profile=(.+)$/)?.[1];
-  if (!name || name === "default" || !/^[a-zA-Z0-9_][a-zA-Z0-9_-]*$/.test(name)) return null;
+  const selector = flag === "-p" || flag === "--profile" ? argv[5] : flag?.match(/^--profile=(.+)$/)?.[1];
+  const name = selector?.trim().toLowerCase();
+  if (!name || name === "default" || !/^[a-z0-9_][a-z0-9_-]*$/.test(name)) return null;
   const root = await realpath(join(home, ".hermes"));
   const profile = join(root, "profiles", name);
   const db = hermesDbPath(profile);

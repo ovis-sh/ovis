@@ -77,6 +77,17 @@ describe("a Hermes process's own store", () => {
       expect(await lookup("-p", "work", "--cli", "--resume", "previous")).toBe(profile);
       expect(await lookup("--profile=work")).toBe(profile);
       expect(await lookup("--profile", "work")).toBe(profile);
+      writeFileSync(join(home, ".hermes", "state.db"), "");
+      for (const name of ["Default", "default"]) {
+        const shadow = join(home, ".hermes", "profiles", name);
+        mkdirSync(shadow);
+        writeFileSync(join(shadow, "state.db"), "");
+      }
+      expect(await lookup("-p", "Default")).toBeNull();
+      expect(await lookup("--profile= DEFAULT ")).toBeNull();
+      expect(await lookup("-p", "Work")).toBe(profile);
+      expect(await lookup("--profile", " WoRk ")).toBe(profile);
+      expect(await lookup("--profile=WORK")).toBe(profile);
       expect(await lookup("--", "-p", "work")).toBeNull();
       expect(await lookup("-p", "../profiles/work")).toBeNull();
       expect(await lookup("-p", "alias")).toBeNull();
