@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Records } from "../agent.ts";
 import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
 
-const BRAIN = join(homedir(), ".gemini", "antigravity-cli", "brain");
+export const BRAIN = join(homedir(), ".gemini", "antigravity-cli", "brain");
 
 /** The one herdr names, then the newest of all: Antigravity does not say in which folder a conversation was. */
 const of: Records["of"] = async ({ session }) => {

@@ -61,6 +61,9 @@ export interface Agent {
   runs?(screen: Screen, recorded: Runs | null): Runs;
   models?: ModelChoice;
 
+  /** How it is asked something beside its conversation. */
+  aside?: Aside;
+
   /** What it does for a message that starts with `/` and one of these names, in `folder`. */
   commands?(folder: string): Promise<Command[]>;
 
@@ -73,6 +76,19 @@ export interface Agent {
   staysAtWork?: true;
   /** What is left of its accounts' allowance. */
   limits?: Limits;
+}
+
+interface Run { argv: readonly string[]; input?: string; folder: string; env?: Readonly<Record<string, string>>; /** What it keeps all the same, where that is known before. */ left?: string }
+/** A run of its own command without a terminal, that may only read, answers once and leaves nothing behind: neither in the conversation nor beside it. */
+export interface Aside {
+  /** The run has the whole conversation. Without this it is told the end of it in words. */
+  copies?: true;
+  /** `record` is the conversation, `folder` where its pane works. What `words` says goes to the standard input as `input`, where the command reads one. */
+  run(record: string, folder: string, words: string): Run | Promise<Run>;
+  /** What one line of its output says: the last `text` is the answer, unless it `failed`. `left` names what the run keeps all the same. */
+  read(line: string): { text?: string; failed?: true; left?: string } | undefined;
+  /** Takes that away. */
+  clear?(left: string): Promise<unknown>;
 }
 
 export interface Limits {
