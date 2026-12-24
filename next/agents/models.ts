@@ -47,8 +47,8 @@ export async function runProgram([program, ...rest]: readonly string[], input: s
     } catch { /* it has ended */ }
   };
   const lines = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
-  // one that it started and that left its group may hold the pipe open
-  const stop = (why: "late" | "stopped"): void => { ended ??= why; end(); void lines.cancel().catch(() => {}); };
+  // what it had said by then is still heard; one that it started and that left its group may hold the pipe open
+  const stop = (why: "late" | "stopped"): void => { ended ??= why; end(); setTimeout(() => void lines.cancel().catch(() => {}), 500); };
   const over = setTimeout(() => stop("late"), ms), stopped = (): void => stop("stopped");
   signal?.addEventListener("abort", stopped);
   try {
@@ -60,7 +60,7 @@ export async function runProgram([program, ...rest]: readonly string[], input: s
       const whole = (text + part.value).split("\n");
       text = whole.pop()!;
       if (text.length > ASK_CHARS) return "failed";
-      for (const line of whole) if (heard(line)) return "done";
+      for (const line of whole) if (heard(line)) return ended ?? "done";
     }
     // the last line may have no end
     if (!ended && heard(text)) return "done";

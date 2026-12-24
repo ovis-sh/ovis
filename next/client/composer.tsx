@@ -132,22 +132,24 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
       write("");
       return model.look(part as Part);
     }
-    // asked beside the conversation; Oh My Pi does so itself in its terminal
-    const side = pane.agent?.id !== "omp" && /^\/btw(?:\s+(.*))?$/s.exec(field.value.trim());
-    if (side) {
-      const text = field.value, ask = (part: NonNullable<typeof aside>): void => {
-        if (field.value !== text) return;
-        const why = part.ask(draftKey, `${at}/aside`, conversation(), side[1] ?? "", files.length, drafts);
-        if (why) return setRefused(why);
-        field.value = "";
-        write("");
-      };
-      // sent as soon as it was pasted, it waits for the part that asks
-      return aside ? ask(aside) : void import("./chat/aside.tsx").then(ask, () => setRefused(t.noConnection));
-    }
+    if (beside(field.value, files.length)) return;
     say(field.value, files);
     field.value = "";
     write("", []);
+  };
+  /** Asks beside the conversation what begins with `/btw`; Oh My Pi does so itself in its terminal. */
+  const asking = useRef(false);
+  const beside = (text: string, files: number): boolean => {
+    const question = pane.agent?.id !== "omp" && /^\/btw(?:\s+(.*))?$/s.exec(text.trim());
+    if (!question || asking.current) return question !== false && question !== null;
+    // of the conversation on the screen now, though the part that asks may come later
+    const of = conversation();
+    asking.current = true;
+    useAside.get().then(({ ask }) => {
+      const why = ask(draftKey, `${at}/aside`, of, { text, question: question[1] ?? "" }, files, drafts), draft = drafts.of(draftKey);
+      if (why) setRefused(why); else if (draft.text === text) drafts.put(draftKey, { ...draft, text: "" });
+    }, () => setRefused(t.noConnection)).finally(() => { asking.current = false; });
+    return true;
   };
   const say = (text: string, files: readonly File[]): void => {
     const first = waiting(text);
@@ -159,7 +161,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
   const chip = (text: string): void => {
     if (Date.now() - tapped.current < 1_000) return;
     tapped.current = Date.now();
-    say(text, []);
+    if (!beside(text, 0)) say(text, []);
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
