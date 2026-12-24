@@ -70,9 +70,10 @@ export function Limits({ pcs, services, chosen, change, now, children }: Shown &
 
 /** Whose reading is shown: that of all PCs together, or of one. */
 function Source({ pcs, source, change }: { pcs: readonly PcView[]; source: string; change: Shown["change"] }) {
-  const all = [{ address: "*", name: t.allPcs, icon: Layers }, ...pcs.map((pc) => ({ address: pc.address, name: pc.name, icon: Monitor }))], { name, icon: Icon } = all.find(({ address }) => address === source)!;
+  const all = [{ address: "*", name: t.allPcs, icon: Layers }, ...pcs.map((pc) => ({ address: pc.address, name: pc.name, icon: Monitor }))], { name, icon: Icon } = all.find(({ address }) => address === source)!, [open, setOpen] = useState(false);
+  useBack(() => setOpen(false), open && handy());
   return (
-    <Menu.Root>
+    <Menu.Root open={open} onOpenChange={setOpen}>
       <Menu.Trigger className={`${SMALL} min-w-0 max-w-34 shrink gap-1 border border-hair px-2`} aria-label={`${t.readFrom}: ${name}`}><Icon size={11} className="flex-none" /><span className="truncate">{name}</span><ChevronDown size={10} className="flex-none" /></Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner align="end" sideOffset={4} className="z-20">

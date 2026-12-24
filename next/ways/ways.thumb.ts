@@ -159,6 +159,13 @@ export const THUMB_WAYS: Ways = {
     const usage = page.getByRole("dialog", { name: "Subscription usage" });
     await tap(page.getByRole("button", { name: /^Subscription usage/ }));
     await see(usage);
+    // and what lies over them before that
+    const sources = page.getByRole("menuitemradio", { name: "All PCs" });
+    await tap(usage.getByRole("button", { name: /^Read usage from/ }));
+    await see(sources);
+    await page.goBack();
+    await gone(sources);
+    ok(await usage.isVisible());
     await page.goBack();
     await gone(usage);
     equal(path(page), "/next/");
@@ -176,6 +183,19 @@ export const THUMB_WAYS: Ways = {
     // and its links lead on
     await tap(page.locator(".back"));
     await until(() => path(page) === "/next/");
+  } },
+
+  "a phone's back closes the search of a conversation and stays in it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const pane = "/next/pane/pay/chat", search = page.getByRole("dialog", { name: "Search conversation" });
+    await open(pane);
+    await tap(page.locator("main > header").getByRole("button", { name: "More", exact: true }));
+    await tap(page.getByRole("dialog", { name: "More" }).getByRole("button", { name: "Search conversation" }));
+    await see(search);
+    await page.goBack();
+    await gone(search);
+    equal(path(page), pane);
+    await see(page.getByRole("log"));
   } },
 
   "what a phone's menu has of other pages leads there, and back from there is the screen": { async walk({ page, pc, first, open }) {

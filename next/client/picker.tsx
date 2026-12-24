@@ -4,6 +4,7 @@ import { Check, ChevronDown, Layers, RotateCw, Search, Star, TriangleAlert, X } 
 import { type KeyboardEvent, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { effortsNow, listedAs } from "../protocol/models.ts";
 import { Models, type Pane } from "../protocol/v1.ts";
+import { handy, useBack } from "./back.ts";
 import { Bars, makerOf, type ModelControl, type Part, type Pick } from "./model.tsx";
 import { within } from "./outbox.ts";
 import { Mark, useNarrow } from "./parts.tsx";
@@ -77,6 +78,7 @@ export function Picker({ control, agent, part, button }: PickerProps) {
     if ("model" in to ? to.model !== runsNow?.id : to.effort !== runs.effort) void change(to);
   };
 
+  useBack(close, !narrow && handy());
   const inside = (
     <div ref={body} data-panel tabIndex={-1} className="flex min-h-0 flex-col outline-none" onFocus={settle} onKeyDown={(event) => step(event, body.current!, narrow)}>
       {trouble && <p className="flex gap-2 px-3 py-2.5 text-blocked" role="alert"><TriangleAlert size={16} className="mt-0.5 flex-none" />{trouble}</p>}
