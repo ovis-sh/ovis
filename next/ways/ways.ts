@@ -4189,7 +4189,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     tell(pcs.get("mini")!, { lost: Date.now() });
     await page.reload();
     tell(pc, { lost: Date.now() + 1 });
-    await see(line.getByText(/^Terminals stopped all at once at/));
+    await see(line.getByText(again));
+    await putAway(again);
+    equal(await line.count(), 0);
   } },
 
   "a device whose last alert was refused says so, and gets another address where they are turned on again": { async walk({ page, pc, open }) {
