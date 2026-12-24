@@ -472,11 +472,12 @@ export type Begun = z.infer<typeof Begun>;
  *                  itself for all who look, and the wheel moves them there
  *   take           from whoever has the terminal open, where the runtime gives it to one only (`end`, "taken")
  *   watches        whoever looks may do no more than that, though the PC may that passes it on
+ *   packed         whoever looks can read what is printed as a zstd stream
  */
 export const TerminalQuery = z.object({
   viewer: id, seen: z.optional(z.coerce.number().check(z.int(), z.gte(0))),
   mark: z.optional(z.string().check(z.maxLength(100))),
-  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")),
+  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")), packed: z.optional(z.literal("1")),
   wish: z._default(z.coerce.number().check(z.int(), z.gte(0)), 0),
   history: z._default(z.coerce.number().check(z.int(), z.gte(0), z.lte(100_000)), 0),
 });
@@ -489,7 +490,8 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
  *           comes, and frames are counted from 0. `typed`: so many of its bytes are typed, over all its connections. What it
  *           had sent beyond that is not, and is to be sent again. null: what the viewer knows is not of this server, as it
  *           is new or the server is. What had been sent may be typed or not, which only the person can tell from the
- *           screen, and bytes are counted from 0. `types`: whether this device may type and size it, or only look
+ *           screen, and bytes are counted from 0. `types`: whether this device may type and size it, or only look. `packed`:
+ *           the bytes of all frames on this connection are one zstd stream, and each frame can be read when it comes
  *   typed   so many are typed by now
  *   screen  here begins a whole new screen of this size: the terminal was opened, or its size has changed. `yours`: it has
  *           it because this viewer wants it, and not because another one does or it had it before
@@ -498,7 +500,7 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
  *           without this was lost, and the viewer comes back
  */
 export const TerminalWord = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("here"), mark: z.string(), typed: z.nullable(z.number()), goes_on: z.boolean(), types: z.boolean() }),
+  z.object({ type: z.literal("here"), mark: z.string(), typed: z.nullable(z.number()), goes_on: z.boolean(), types: z.boolean(), packed: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("typed"), bytes: z.number() }),
   z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean() }),
   z.object({ type: z.literal("shown") }),

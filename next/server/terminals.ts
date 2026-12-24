@@ -1,6 +1,7 @@
 import type * as z from "zod/mini";
 import { TerminalQuery, type TerminalWord, ViewerWord } from "../protocol/v1.ts";
 import type { Until } from "./index.ts";
+import { Packer } from "./pack.ts";
 import type { Runtime } from "./runtime.ts";
 import { focusOf, type Grid, type Look, type Looks, same, type Terminal } from "./terminal.ts";
 import type { Turns } from "./turns.ts";
@@ -24,6 +25,11 @@ const LOST_MS = 15_000;
 const COUNTED_MS = 24 * 60 * 60_000;
 /** What a connection is closed with that nobody needs any more, and one that its viewer is to open again. */
 const DONE = 1000, AGAIN = 1012;
+/**
+ * A runtime sends 256 KiB ahead of what was read, for which a phone's line would wait in every round. Whoever has seen a
+ * frame so soon after it was told is sent four times as much: it takes no time that somebody would wait for.
+ */
+const QUICK_MS = 150, QUICK_PART = 1 / 4;
 /** How often it is seen whether somebody opened a window of herdr since. */
 const WATCH_MS = 2_000;
 
@@ -33,9 +39,11 @@ interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; 
 /** Where a viewer is. `sizes`: it wants to size it; `alone`: only as long as nobody does on the PC itself, which `watching` sees. */
 interface Place { room: Room; grid: Grid; sizes: boolean; alone: boolean; watching?: ReturnType<typeof setInterval>; showing: Showing; looks?: Looks }
 
-/** What its screen is made of. `told`: what it has not said to have seen; `seen`: how much came before that. */
-interface Showing { id: string; told: (string | Uint8Array)[]; seen: number; look?: Look; over?: true }
-const newShowing = (): Showing => ({ id: crypto.randomUUID(), told: [], seen: 0 });
+/** What its screen is made of. `told`: what it has not said to have seen; `seen`: how much came before that. `quick`: it says so soon after it is told. */
+interface Showing { id: string; told: Told[]; seen: number; quick: boolean; look?: Look; over?: true }
+/** `owed`: the runtime waits to hear that so many bytes were read. */
+interface Told { frame: string | Uint8Array; at: number; owed: number }
+const newShowing = (): Showing => ({ id: crypto.randomUUID(), told: [], seen: 0, quick: false });
 
 /** Somebody who looks at one terminal, over all the connections it needs for that. With other rights it is somebody else. */
 interface Viewer {
@@ -74,14 +82,16 @@ export class Terminals {
     const asked = TerminalQuery.safeParse(Object.fromEntries(query));
     if (!asked.success) return null;
     const types = may && !asked.data.watches;
-    let viewer: Viewer | undefined, mine: Wire | undefined, over: (() => void) | undefined;
+    let viewer: Viewer | undefined, mine: Wire | undefined, over: (() => void) | undefined, packer: Packer | undefined;
     return {
       bind: (wire) => {
-        const one = viewer = this.#enter(mine = wire, pane, asked.data, types);
+        const packs = packer = asked.data.packed ? new Packer() : undefined;
+        const own: Wire = mine = packs ? { send: (message) => wire.send(typeof message === "string" ? message : packs.pack(message)), close: (code, why) => wire.close(code, why) } : wire;
+        const one = viewer = this.#enter(own, pane, asked.data, types);
         // nor is what it sent before typed then
         over = until?.(() => {
           this.#viewers.delete(one.key);
-          if (one.wire === wire) this.#leave(one, false);
+          if (one.wire === own) this.#leave(one, false);
         });
       },
       message: (message) => {
@@ -93,6 +103,7 @@ export class Terminals {
       close: (code) => {
         over?.();
         if (viewer && viewer.wire === mine) this.#leave(viewer, code === undefined);
+        packer?.close();
       },
     };
   }
@@ -129,8 +140,8 @@ export class Terminals {
       // it has not heard of this one before, though an earlier connection may have been lost on the way to it
       const met = who === viewer.id;
       if (!met) Object.assign(viewer, { id: crypto.randomUUID(), typed: 0 });
-      say(viewer, { type: "here", mark: `${viewer.id}/${viewer.place?.showing.id ?? ""}`, typed: met ? viewer.typed : null, goes_on: goesOn, types });
-      for (const frame of viewer.place?.showing.told ?? []) wire.send(frame);
+      say(viewer, { type: "here", mark: `${viewer.id}/${viewer.place?.showing.id ?? ""}`, typed: met ? viewer.typed : null, goes_on: goesOn, types, ...query.packed && { packed: true } });
+      for (const { frame } of viewer.place?.showing.told ?? []) wire.send(frame);
     });
     return viewer;
   }
@@ -168,8 +179,10 @@ export class Terminals {
   async #look(viewer: Viewer, place: Place, history: number): Promise<void> {
     const { room, showing } = place, isHere = (): boolean => viewer.place === place && place.showing === showing;
     const tell = (frame: string | Uint8Array): void => {
-      showing.told.push(frame);
+      const bytes = typeof frame === "string" ? 0 : frame.length, owed = showing.quick ? Math.ceil(bytes * QUICK_PART) : bytes;
+      showing.told.push({ frame, at: Date.now(), owed });
       if (isHere() && viewer.greeted) viewer.wire?.send(frame);
+      if (owed < bytes) showing.look?.read(bytes - owed);
     };
     /** Many small parts come at once, and go out as one. */
     let parts: Uint8Array[] = [];
@@ -259,9 +272,10 @@ export class Terminals {
   /** Whether that can be: it was told so many, and has not said to have seen more. */
   #saw(showing: Showing, frames: number): boolean {
     if (frames < showing.seen || frames > showing.seen + showing.told.length) return false;
-    const seen = showing.told.splice(0, frames - showing.seen);
+    const seen = showing.told.splice(0, frames - showing.seen), last = seen.at(-1);
     showing.seen = frames;
-    showing.look?.read(seen.reduce((sum, frame) => sum + (typeof frame === "string" ? 0 : frame.length), 0));
+    if (last) showing.quick = Date.now() - last.at < QUICK_MS;
+    showing.look?.read(seen.reduce((sum, { owed }) => sum + owed, 0));
     return true;
   }
 

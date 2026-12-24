@@ -1,4 +1,5 @@
 import { TerminalQuery, type TerminalWord, ViewerWord } from "../protocol/v1.ts";
+import { Packer } from "../server/pack.ts";
 
 /** A connection of somebody who looks at a scripted terminal. */
 export interface Viewing { terminal: ScriptedTerminal; query: URLSearchParams }
@@ -13,7 +14,8 @@ export class ScriptedTerminal {
   #viewers = new Map<string, { id: string; typed: number; wish: number }>();
   /** Who it has its size from. */
   #sizer = "";
-  #wires = new Set<Wire>();
+  /** With what packs for it where it can read that. */
+  #wires = new Map<Wire, Packer | null>();
   /** How many connections it has had. */
   opened = 0;
   /** What was typed, all in one. Backspace and the like are in it too. */
@@ -38,19 +40,27 @@ export class ScriptedTerminal {
 
   print(text: string): void {
     this.#printed += text;
-    if (!this.dead) for (const wire of this.#wires) wire.send(bytes(text));
+    if (!this.dead) for (const wire of this.#wires.keys()) this.#send(wire, text);
   }
 
+  #send(wire: Wire, text: string): void { wire.send(this.#wires.get(wire)?.pack(bytes(text)) ?? bytes(text)); }
+
   /** Every connection to it is lost. */
-  cut(): void { for (const wire of [...this.#wires]) wire.terminate(); }
+  cut(): void { for (const wire of [...this.#wires.keys()]) wire.terminate(); }
 
   /** Everybody gets the whole screen anew, as when somebody has changed its size. */
   redraw(): void {
-    for (const wire of this.#wires) for (const message of [JSON.stringify({ type: "screen", ...this.grid, yours: false } satisfies TerminalWord), bytes(this.#printed), JSON.stringify({ type: "shown" } satisfies TerminalWord)]) wire.send(message);
+    for (const wire of this.#wires.keys()) this.#screen(wire, false);
+  }
+
+  #screen(wire: Wire, yours: boolean): void {
+    wire.send(JSON.stringify({ type: "screen", ...this.grid, yours } satisfies TerminalWord));
+    this.#send(wire, this.#printed);
+    wire.send(JSON.stringify({ type: "shown" } satisfies TerminalWord));
   }
 
   /** Its program is over. */
-  end(): void { for (const wire of this.#wires) wire.send(JSON.stringify({ type: "end", why: "exited" } satisfies TerminalWord)); }
+  end(): void { for (const wire of this.#wires.keys()) wire.send(JSON.stringify({ type: "end", why: "exited" } satisfies TerminalWord)); }
 
   /** It knows nobody any more who was here, as after its Ovis has begun anew. */
   forget(): void { this.#viewers.clear(); }
@@ -62,17 +72,16 @@ export class ScriptedTerminal {
   }
 
   open(wire: Wire): void {
-    const { viewer, fit, columns, rows, wish, mark } = TerminalQuery.parse(Object.fromEntries(wire.data.query)), known = this.#viewers.get(viewer);
+    const { viewer, fit, columns, rows, wish, mark, packed } = TerminalQuery.parse(Object.fromEntries(wire.data.query)), known = this.#viewers.get(viewer);
     const now = known ?? { id: crypto.randomUUID(), typed: 0, wish };
     this.#viewers.set(viewer, now);
     if (known ? wish > now.wish : fit === "always") this.#wants(viewer, fit === "always" ? { columns, rows } : null);
     now.wish = wish;
-    this.#wires.add(wire);
+    this.#wires.set(wire, packed ? new Packer() : null);
     this.opened++;
     if (this.misses) return;
-    for (const word of [{ type: "here", mark: now.id, typed: mark === now.id ? now.typed : null, goes_on: false, types: this.types }, { type: "screen", ...this.grid, yours: this.#sizer === viewer }] satisfies TerminalWord[]) wire.send(JSON.stringify(word));
-    wire.send(bytes(this.#printed));
-    wire.send(JSON.stringify({ type: "shown" } satisfies TerminalWord));
+    wire.send(JSON.stringify({ type: "here", mark: now.id, typed: mark === now.id ? now.typed : null, goes_on: false, types: this.types, ...packed && { packed: true } } satisfies TerminalWord));
+    this.#screen(wire, this.#sizer === viewer);
   }
 
   message(wire: Wire, message: string | Uint8Array): void {
@@ -99,5 +108,8 @@ export class ScriptedTerminal {
     }
   }
 
-  close(wire: Wire): void { this.#wires.delete(wire); }
+  close(wire: Wire): void {
+    this.#wires.get(wire)?.close();
+    this.#wires.delete(wire);
+  }
 }
