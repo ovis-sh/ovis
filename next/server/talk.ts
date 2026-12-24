@@ -205,7 +205,7 @@ export class Talk {
       const still = async (): Promise<boolean> => await this.chats.program(pane) === to.program;
       const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && quiet(now!) && line(now!) === "draft" && squeeze(models.written(now!.screen)) === squeeze(change.words);
       const { seen, look: pasted } = await this.#see(pane, stands, 1);
-      if (!seen || !stands(await stillAs(pasted)) || !await still()) return { result: "unclear" };
+      if (!seen || !await still() || !stands(await stillAs(pasted))) return { result: "unclear" };
       await this.#press(pane, "enter", access);
 
       let last: { press: Press; at: number } | undefined, lost = 0;
@@ -225,6 +225,9 @@ export class Talk {
         if (!press || !("key" in press) || (last && JSON.stringify(last.press) === JSON.stringify(press) && Date.now() - last.at < DRAWN_MS)) continue;
         if (now.question && this.questions.shownFor(now.question.id) < FRESH_MS) continue;
         if (!await still()) return { result: "unclear" };
+        // the menu may have moved meanwhile
+        const again = await this.questions.look(pane);
+        if (JSON.stringify(again && change.press?.(again.screen)) !== JSON.stringify(press)) continue;
         last = { press, at: Date.now() };
         await this.#press(pane, press.key, access);
       }

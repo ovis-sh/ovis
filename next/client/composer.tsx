@@ -118,9 +118,9 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
     const part = model.program && files.length === 0 && /^\/(model|effort)$/i.exec(field.value.trim())?.[1]!.toLowerCase();
     if (part) {
       if (model.changing) return;
-      model.look(part as Part);
       field.value = "";
-      return write("");
+      write("");
+      return model.look(part as Part);
     }
     // asked beside the conversation; Oh My Pi does so itself in its terminal
     const side = pane.agent?.id !== "omp" && /^\/btw(?:\s+(.*))?$/s.exec(field.value.trim());
