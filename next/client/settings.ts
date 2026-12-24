@@ -1,6 +1,7 @@
 import { ONE_SIDED } from "./one-sided.ts";
+import palettesAt from "./palettes.css?url";
 import { recall, remember } from "./remember.ts";
-import { PAGE } from "./way.ts";
+import { PAGE, styleIn } from "./way.ts";
 
 /**
  * The settings a person made in the old client, read where it keeps them. Nothing but whether alerts are on
@@ -124,11 +125,10 @@ function noto(): string {
 /** The terminal's colours of a theme somebody brought along, once the page is drawn in it (own-theme.ts). */
 export const brought: { terminal?: Readonly<Record<string, string>> } = {};
 
-/** Colours that come later are a text, and no style sheet: for one that is still on its way Safari draws nothing of the page. */
 export const addColors = (css: string): void => { document.head.append(Object.assign(document.createElement("style"), { textContent: css })); };
 let added: Promise<void> | undefined;
 /** The themes beside Codex. */
-const palettes = (): Promise<void> => added ??= import("./palettes.css?inline").then(({ default: css }) => addColors(css), (error: unknown) => { added = undefined; throw error; });
+const palettes = (): Promise<void> => added ??= styleIn(palettesAt).then(addColors).catch((error: unknown) => { added = undefined; throw error; });
 /** Both halves of a pair have one name there. */
 const paletteOf = (theme: string): string => theme.replace(/-(?:latte|day)$/, "");
 

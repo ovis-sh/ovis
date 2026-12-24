@@ -17,8 +17,8 @@ export let t: Words;
 /** Without its words the page says nothing at all: they are asked for until they come. Chrome before 156 remembers that they did not, and asks for them no more until the page begins anew. */
 export const learn = (tries = 1): Promise<void> => LANGUAGES[language]().then((of) => { t = of.words; }, async () => {
   await new Promise((again) => { setTimeout(again, 1_000); });
-  if (tries === 3 && await pageIsThere()) location.reload();
-  return learn(tries + 1);
+  // this one is over then, though its words may still come
+  return tries % 3 === 0 && await pageIsThere() ? new Promise(() => location.reload()) : learn(tries + 1);
 });
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;

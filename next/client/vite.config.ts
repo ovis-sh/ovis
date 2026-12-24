@@ -13,7 +13,7 @@ const KEPT = `{
   const side = old || all.theme === "dark" || (all.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
   const own = kept("custom-themes")[side], row = kept("custom-theme-rows")[side], name = kept("themes")[side + "Theme"] || all[side + "Theme"] || all.palette;
   if ((own && row && row.id === "custom:" + own ? row.mode : ${JSON.stringify(ONE_SIDED)}[name] || side) === "light") document.documentElement.dataset.theme = "light";
-  if (name ? name !== "codex" : Object.keys(all).length) document.querySelector("link[rel=palettes]").rel = "modulepreload";
+  if (name ? name !== "codex" : Object.keys(all).length) document.querySelector("link[rel=palettes]").rel = "preload";
   const words = [...document.querySelectorAll("link[rel=words]")], language = (/^(?:en|ko|ja|zh)$/.test(all.language) ? all.language : navigator.language).slice(0, 2);
   (words.find((link) => link.hreflang === language) || words.find((link) => link.hreflang === "en")).rel = "modulepreload";
 }\n`;
@@ -35,14 +35,15 @@ const facesEarly: Plugin = {
   configResolved(config) { base = config.base; },
   buildStart() { this.emitFile({ type: "asset", name: "early.js", source: KEPT + EARLY }); },
   transformIndexHtml: { order: "post", handler(html, { bundle }) {
-    const files = Object.values(bundle!), parts = files.filter((file) => file.type === "chunk"), partOf = (path: string) => parts.find(({ facadeModuleId }) => facadeModuleId?.endsWith(`/next/client/${path}`));
-    const faces = ["chat", "terminal"].map((name) => ({ name, part: partOf(`${name}/face.tsx`) })), palettes = partOf("palettes.css?inline"), early = files.find((file) => file.type === "asset" && file.names.includes("early.js"))!.fileName;
-    if (!faces.every(({ part }) => part) || !palettes) throw new Error("next/client/chat/face.tsx, next/client/terminal/face.tsx or next/client/palettes.css is no part of its own any more");
+    const files = Object.values(bundle!), parts = files.filter((file) => file.type === "chunk");
+    const partOf = (path: string) => parts.find(({ facadeModuleId }) => facadeModuleId?.endsWith(`/next/client/${path}`)), assetOf = (name: string) => files.find((file) => file.type === "asset" && file.names.includes(name))?.fileName;
+    const faces = ["chat", "terminal"].map((name) => ({ name, part: partOf(`${name}/face.tsx`) })), early = assetOf("early.js"), palettes = assetOf("palettes.css");
+    if (!faces.every(({ part }) => part) || !early || !palettes) throw new Error("next/client/chat/face.tsx, next/client/terminal/face.tsx or next/client/palettes.css is no part of its own any more");
     const languages = parts.flatMap(({ fileName, facadeModuleId }) => { const language = /\/next\/client\/words\/(\w+)\.ts$/.exec(facadeModuleId ?? "")?.[1]; return language ? [[fileName, { rel: "words", hreflang: language }] as const] : []; });
     // a file that both faces need stands there once: public/sw.js keeps none of a page that names one twice
     const rels = new Map<string, string>();
     for (const { name, part } of faces) for (const file of [part!.fileName, ...part!.imports]) if (!html.includes(file)) rels.set(file, rels.has(file) ? `${rels.get(file)} ${name}` : name);
-    const links = [[palettes.fileName, { rel: "palettes" }] as const, ...languages, ...[...rels].map(([file, rel]) => [file, { rel }] as const)];
+    const links = [[palettes, { rel: "palettes", as: "fetch", crossorigin: true }] as const, ...languages, ...[...rels].map(([file, rel]) => [file, { rel }] as const)];
     return [...links.map(([file, attrs]) => ({ tag: "link", attrs: { ...attrs, href: `${base}${file}` } })), { tag: "script", attrs: { src: `${base}${early}` } }].map((tag) => ({ ...tag, injectTo: "head-prepend" as const }));
   } },
 };

@@ -95,6 +95,13 @@ export const leaveFor = (href: string): void => { remember(SCREENS, "today"); lo
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
 /** Whether whoever handed out this page, a PC or app.ovis.sh, still does. */
 export const pageIsThere = (): Promise<boolean> => globalThis.fetch(location.pathname).then(({ ok }) => ok, () => false);
+/** What stands in a style file of this client. Where an `import` failed once, Chrome before 156 never asks again; and for a style sheet that is still on its way Safari draws nothing of the page. */
+export async function styleIn(file: string): Promise<string> {
+  const answer = await globalThis.fetch(file);
+  // an Ovis from before has a page for whatever it does not know
+  if (!answer.ok || !answer.headers.get("content-type")?.includes("text/css")) throw new Error(`${file}: ${answer.status}`);
+  return answer.text();
+}
 /** What is done is counted by how wide the window is (`Told` in next/protocol/v1.ts), and as today's client measures it. */
 export const NARROW = "(max-width: 640px)";
 export const width = (): "narrow" | "wide" => matchMedia(NARROW).matches ? "narrow" : "wide";
