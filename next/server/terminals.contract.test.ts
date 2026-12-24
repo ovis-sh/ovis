@@ -220,7 +220,7 @@ it.skipIf(!core.here)("herdr-core: tells a program that asks the colours and the
   two.leave();
 }, 30_000);
 
-it.skipIf(!here)("herdr: gives a pane back its size when a window of herdr is opened, unless the size is wanted whoever looks", async () => {
+for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: gives a pane back its size when a window of herdr is opened, unless the size is wanted whoever looks`, async () => {
   await using live = await start();
   const terminals = new Terminals(live.runtime, new Turns()), query = { columns: "50", rows: "20", fit: "alone" } as const;
   const [first, second] = [await live.open(live.root, ["sh"]), await live.open(live.root, ["sh"])];
