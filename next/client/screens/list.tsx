@@ -185,6 +185,8 @@ function State({ place, status, sent }: { place: Place; status: Status; sent: re
 
 /** The part of an account's allowance that is left, of the window that ends it first. */
 function Left({ limit }: { limit: Limit }) {
+  // nothing is known yet, or no more
+  if (limit.windows.length === 0) return null;
   const left = Math.round(100 * (1 - Math.max(0, ...limit.windows.map(({ used }) => used))));
   return <span className={`flex items-center gap-1 tabular-nums ${left <= 20 ? "text-notice" : ""}`} title={limit.account}><Mark agent={{ id: limit.agent, name: limit.agent }} size={13} />{left}%</span>;
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import * as z from "zod/mini";
 import { AGENTS, agentOf } from "../agents/index.ts";
@@ -15,12 +16,16 @@ const HubFile = z.object({
   account_id: z.nullish(z.string()), id_token: z.nullish(z.object({ chatgpt_account_id: z.nullish(z.string()) })),
 });
 const HubAnswer = z.object({ status_code: z.number(), body: z.string() });
-const HubHidden = z.object({ accounts: z.record(z.string(), z.array(z.string())), keys: z.array(z.string()), blind: z.literal(false), partial: z.nullish(z.array(z.string())) });
+const HubHidden = z.object({ hub: z.nullish(z.string()), accounts: z.record(z.string(), z.array(z.string())), keys: z.array(z.string()), blind: z.literal(false), partial: z.nullish(z.array(z.string())) });
 
 /** Why an account is not read now, and for how long not to ask again. */
 class Fault extends Error {
-  constructor(readonly problem: NonNullable<Limit["problem"]>, readonly waitMs = FRESH_MS) { super(problem); }
+  /** `refused`: the maker wants to hear no more of this account for now, whoever asks. */
+  constructor(readonly problem: NonNullable<Limit["problem"]>, readonly waitMs = FRESH_MS, readonly refused = false) { super(problem); }
 }
+
+/** What `retry-after` says: seconds, or a date. */
+const waitOf = (said: string | null): number => said === null ? 0 : (/^\s*\d+\s*$/.test(said) ? Number(said) * 1000 : Date.parse(said) - Date.now()) || 0;
 
 /** An account, the `names` it may be hidden by, and how it is asked: with the key on this PC, or through the hub, which has the key and tells it to nobody. */
 interface Source { agent: string; account: Pick<Account, "name" | "workspace">; names: readonly string[]; hub: boolean; get(url: string, headers: Record<string, string>): Promise<Response> }
@@ -66,26 +71,35 @@ export class Limits {
       accounts.set(one, [...accounts.get(one) ?? [], source]);
     }
     // a hub that does not answer has not lost its accounts
-    for (const [id, known] of this.#known) if (!accounts.has(id) && (hub || !known.hub)) this.#known.delete(id);
+    for (const [id, known] of this.#known) {
+      if (accounts.has(id)) continue;
+      if (hub || !known.hub) this.#known.delete(id);
+      else this.#known.set(id, { ...known, limit: { ...known.limit, problem: "failed" }, next: 0 });
+    }
     await Promise.all([...accounts].map(async ([id, sources]) => {
       const { agent, account } = sources[0]!, names = sources.flatMap((source) => source.names), before = this.#known.get(id), from = { names, hub: sources.every((source) => source.hub) };
       if (this.#isHidden(names)) return this.#known.delete(id);
       if (before && before.next > Date.now()) return;
       const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.limit, problem: null };
-      let fault: Fault | undefined;
+      let problem: Limit["problem"] = null, wait = 0;
       for (const source of sources) {
         try {
           const left = await agentOf(agent)!.limits!.read(async (url, headers = {}) => {
             if (this.#isHidden(names)) throw new Fault("failed");
             const answer = await source.get(url, { accept: "application/json", "user-agent": "ovis", ...headers });
             if (answer.ok) return await answer.json();
-            throw new Fault(answer.status === 401 || answer.status === 403 ? "signed_out" : "failed", Math.max(FRESH_MS, 1000 * (Number(answer.headers.get("retry-after")) || 0)));
+            throw new Fault(answer.status === 401 || answer.status === 403 ? "signed_out" : "failed", Math.max(FRESH_MS, waitOf(answer.headers.get("retry-after"))), answer.status === 429);
           }, source.account);
           this.#known.set(id, { ...from, limit: { ...limit, ...left, read: Date.now() }, next: Date.now() + FRESH_MS });
           return;
-        } catch (error) { fault ??= error instanceof Fault ? error : new Fault("failed"); }
+        } catch (error) {
+          const fault = error instanceof Fault ? error : new Fault("failed");
+          problem = fault.problem;
+          wait = Math.max(wait, fault.waitMs);
+          if (fault.refused) break;
+        }
       }
-      this.#known.set(id, { ...from, limit: { ...limit, problem: fault!.problem }, next: Date.now() + fault!.waitMs });
+      this.#known.set(id, { ...from, limit: { ...limit, problem }, next: Date.now() + wait });
     }));
   }
 
@@ -120,13 +134,22 @@ export class Limits {
       if (!answer.ok) throw new Fault("failed");
       return await answer.json();
     };
-    const secretly = [...this.hidden() ?? []].filter((key) => key.includes(":cliproxy:"));
-    // a file may have got another name since its account was hidden: which account that was is written down here. Where
-    // that is lost for one that is hidden, any of them may be it
-    const written = await readJson(join(this.folder, "cliproxy-hidden.json"), HubHidden), lost = secretly.some((key) => !written?.keys.includes(key) || written.partial?.some((one) => one === key || one === "*"));
-    if (lost) return [];
+    /**
+     * By which marks the hidden accounts are known: a file may have got another name since. Null where any of them may be
+     * a hidden one, as it is lost which that was, or where none is to be read.
+     */
+    const marked = async (): Promise<[name: string, marks: string[]][] | null> => {
+      const written = await readJson(join(this.folder, "cliproxy-hidden.json"), HubHidden), hidden = this.hidden();
+      if (!hidden || [...hidden].some((key) => key.includes(":cliproxy:") && (!written?.keys.includes(key) || written.partial?.some((one) => one === key || one === "*")))) return null;
+      // another hub counts its accounts anew
+      const other = !!written?.hub && written.hub !== createHash("sha256").update(secret).digest("hex");
+      return Object.entries(written?.accounts ?? {}).map(([name, marks]) => [name, marks.filter((mark) => !(other && mark.startsWith("index:")))]);
+    };
+    if (!await marked()) return [];
     if (this.#files?.of !== secret || Date.now() - this.#files.at >= FRESH_MS) this.#files = { of: secret, at: Date.now(), files: z.object({ files: z.array(z.unknown()) }).parse(await call("/credentials")).files };
-    const moved = Object.entries(written?.accounts ?? {});
+    // somebody may have hidden one while the hub answered
+    const moved = await marked();
+    if (!moved) return [];
     return this.#files.files.flatMap((file): Source[] => {
       const { data } = HubFile.safeParse(file);
       if (!data || data.disabled || !agentOf(data.provider)?.limits) return [];

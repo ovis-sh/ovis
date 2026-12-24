@@ -31,7 +31,7 @@ async function read(limits: Limits): Promise<string[]> {
   return limits.now().map(({ id, windows, problem }) => [id, ...windows.map(({ span, of, used }) => [span, of, used].filter((part) => part !== null).join(" ")), ...problem ? [problem] : []].join(", ")).sort();
 }
 
-beforeAll(() => { mkdirSync(state); process.env["HOME"] = home; for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete process.env[name]; });
+beforeAll(() => { mkdirSync(state); process.env["HOME"] = process.env["USERPROFILE"] = home; for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete process.env[name]; });
 afterEach(() => { asked = []; later = 0; });
 afterAll(() => { for (const spy of [maker, now]) spy.mockRestore(); Object.assign(process.env, kept); rmSync(home, { recursive: true }); });
 
@@ -69,7 +69,7 @@ there("keeps the last numbers when the maker does not answer, and waits as long 
   answers = () => Response.json(USAGE);
   const limits = new Limits(state, () => new Set(["claude:two", "claude:three", "codex:me__shop"]));
   await read(limits);
-  answers = () => new Response("", { status: 429, headers: { "retry-after": "600" } });
+  answers = () => new Response("", { status: 429, headers: { "retry-after": new Date(real() + 16 * 60_000).toUTCString() } });
   later = 6 * 60_000;
   expect(await read(limits)).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05, failed"]);
   asked = [];
@@ -82,7 +82,7 @@ there("keeps the last numbers when the maker does not answer, and waits as long 
 });
 
 there("has the hub ask where this PC cannot, one account once, and stops at a refused key", async () => {
-  for (const name of [".claude", ".claude-work", ".claude-old", ".codex"]) rmSync(join(home, name), { recursive: true });
+  for (const name of [".claude", ".claude-work", ".claude-old", ".codex"]) rmSync(join(home, name), { recursive: true, force: true });
   await claude(".claude", "one", "One@example.com", "key-one", Date.now() - 1);
   await write("ovis/cliproxy.json", { url: "http://hub", management_key: "hub-key" });
   await write("ovis/cliproxy-hidden.json", { hub: null, accounts: { "claude:cliproxy:before.json": ["index:claude:7"] }, keys: ["claude:cliproxy:before.json"], blind: false });
@@ -115,7 +115,7 @@ there("has the hub ask where this PC cannot, one account once, and stops at a re
 });
 
 there("uses no key that was hidden while it was read, and the one that Codex has now", async () => {
-  for (const name of [".claude", ".claude.json", "ovis/cliproxy.json"]) rmSync(join(home, name), { recursive: true });
+  for (const name of [".claude", ".claude-work", ".claude-old", ".claude.json", "ovis/cliproxy.json"]) rmSync(join(home, name), { recursive: true, force: true });
   // it says no more than the workspace
   const of = (key: string): string => token({ key, "https://api.openai.com/auth": { chatgpt_account_id: "team" } });
   const sign = (key: string): Promise<number> => write(".codex/auth.json", { tokens: { access_token: of(key) } });
@@ -123,6 +123,9 @@ there("uses no key that was hidden while it was read, and the one that Codex has
   const [account] = await codex.accounts();
   await sign("second");
   expect(await account!.key()).toEqual({ key: of("second") });
+  await write(".codex/auth.json", { tokens: { access_token: of("other"), id_token: token({ email: "other@example.com" }) } });
+  expect(await account!.key()).toEqual({ none: "signed_out" });
+  await sign("second");
   maker.mockImplementation((async (url: string) => { asked.push(url); return Response.json(OTHER); }) as unknown as typeof fetch);
   let looks = 0;
   await read(new Limits(state, () => new Set(looks++ < 2 ? [] : ["codex:team"])));
