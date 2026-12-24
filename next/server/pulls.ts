@@ -41,7 +41,7 @@ export class Pulls {
   /** By pane, the addresses that were found in its chat, newest first, how its terminal stood then, and how far its record was read. */
   #found = new Map<string, { mark: string; record: string | undefined; after: string | null; addresses: readonly string[] }>();
 
-  constructor(private readonly chats: Pick<Chats, "find">, private readonly gh: readonly string[] = ["gh"]) {}
+  constructor(private readonly chats: { find(pane: string): Promise<Pick<Awaited<ReturnType<Chats["find"]>>, "chat">> }, private readonly gh: readonly string[] = ["gh"]) {}
 
   /** `marks`: by pane, what changes with its terminal. */
   place(workspaces: readonly Workspace[], marks: ReadonlyMap<string, string>): Workspace[] {

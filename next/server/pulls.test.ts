@@ -28,7 +28,7 @@ const told = (pulls: Pulls, all: readonly Workspace[], marks = new Map<string, s
 
 it.skipIf(process.platform === "win32")("asks once for all branches of a repository, once a minute, and tells how each stands", async () => {
   const { gh, asked } = scripted("gh", { b0: { nodes: [pull(1, { state: "MERGED" }), pull(2, {}, "FAILURE"), pull(3, { isCrossRepository: true })] }, b1: { nodes: [pull(4, { isDraft: true })] }, b2: { nodes: [] } }, {});
-  const pulls = new Pulls({ find: async () => ({ terminal: "", chat: null }) }, [gh]), all = [workspace("a", "r", "feat/a"), workspace("b", "r", 'od"d'), workspace("c", "r", "main"), workspace("d", "r"), { ...workspace("e", "r"), repo: undefined }];
+  const pulls = new Pulls({ find: async () => ({ chat: null }) }, [gh]), all = [workspace("a", "r", "feat/a"), workspace("b", "r", 'od"d'), workspace("c", "r", "main"), workspace("d", "r"), { ...workspace("e", "r"), repo: undefined }];
   // it asks for the list again and again, and `gh` only once
   await until(() => told(pulls, all)[0] !== undefined);
   expect(told(pulls, all)).toEqual(["2 failing, 1 merged", "4 draft", undefined, undefined, undefined]);
@@ -53,7 +53,7 @@ it.skipIf(process.platform === "win32")("tells those that were spoken of in a wo
     read: async (_: string, { before, after }: { before?: string; after?: string }) => { reads.push(before ?? after ?? "newest"); return pages[reads.at(-1)!]; },
     detail: async (_: string, id: string) => printed[id],
   } as unknown as Records;
-  const pulls = new Pulls({ find: async () => ({ terminal: "", chat: { conversation: "c", records, record: "r", sure: true } }) }, [gh]), all = [{ ...workspace("a", "r"), panes: ["p"] }];
+  const pulls = new Pulls({ find: async () => ({ chat: { conversation: "c", records, record: "r", sure: true } }) }, [gh]), all = [{ ...workspace("a", "r"), panes: ["p"] }];
   await until(() => told(pulls, all, new Map([["p", "1"]]))[0] !== undefined);
   expect(told(pulls, all)).toEqual(["7 pending"]);
   expect(asked()[0]).toContain('r0:repository(owner:"a",name:"b"){p8:pullRequest(number:8)');
