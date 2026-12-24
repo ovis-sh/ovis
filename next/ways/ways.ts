@@ -503,6 +503,45 @@ export const WAYS: Ways = {
     await gone(page.getByRole("button", { name: "Stop" }));
   } },
 
+  "what was said in a long turn stands where it was said, and never comes back at the end": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const step = (n: number): Entry => ({ type: "tool", id: `step${n}`, at: Date.now(), name: "Bash", summary: `Step ${n}`, ok: true, detail: true });
+    pc.chats.set("pay", talk({ type: "user", text: "Go through all of it" }, ...Array.from({ length: 80 }, (_, i) => ({ type: "text" as const, text: `Part ${i}.` }))));
+    pc.change("pay", { status: "working" });
+    let steps = 0;
+    // it comes to each of them after a while, and goes on for longer than a page; to these two not yet
+    const last = ["Not yet", "Nor to this"];
+    pc.onMessage = (pane, { text }) => {
+      if (!last.includes(text)) setTimeout(() => pc.say(pane, { type: "user", id: text, at: Date.now(), text, files: [] }, ...Array.from({ length: 12 }, () => step(++steps))), 100);
+    };
+    await open();
+    for (let n = 1; n <= 10; n++) { await write(page, `Word ${n}`); await until(() => steps === 12 * n); }
+    await write(page, "Not yet");
+    const waits = page.getByText("Delivered");
+    const alone = async (): Promise<void> => { await see(page.locator(".mine", { hasText: "Not yet" })); await until(async () => await waits.count() === 1); };
+    await alone();
+    await page.reload();
+    await alone();
+    // one that it comes to while nobody looks stands further up than what is read then: the record is read back to there, and tells it from the one that waits
+    await write(page, "Nor to this");
+    await until(async () => await waits.count() === 2);
+    // the device keeps one page of a chat, and what goes on after that only while no more of it was read
+    pc.say("pay", { type: "text", id: "more", at: Date.now(), text: "Still at it." });
+    await see(page.getByText("Still at it."));
+    await Bun.sleep(300);
+    await page.goto("about:blank");
+    pc.say("pay", { type: "user", id: "unseen", at: Date.now(), text: "Not yet", files: [] }, ...Array.from({ length: 120 }, (_, i): Entry => ({ type: "text", id: `on${i}`, at: Date.now(), text: `On ${i}.` })));
+    await open();
+    await see(page.locator(".mine", { hasText: "Nor to this" }));
+    await until(async () => await waits.count() === 1);
+    pc.say("pay", { type: "user", id: "last", at: Date.now(), text: "Nor to this", files: [] });
+    await until(async () => await waits.count() === 0);
+    for (const status of ["done", "working"] as const) { pc.change("pay", { status }); await Bun.sleep(300); equal(await waits.count(), 0); }
+    await page.reload();
+    await see(page.getByText("Nor to this"));
+    equal(await waits.count(), 0);
+  } },
+
   "a key that is held sends no command it took from the list, and stops nobody": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.commands = [{ name: "clear", about: "Start anew" }];
