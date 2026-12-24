@@ -24,6 +24,7 @@ import { recall, remember } from "./remember.ts";
 import { followTheme, settings } from "./settings.ts";
 import { FIRST_HERE, HOME, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
 import { language, t } from "./words.ts";
+import { worker } from "./worker.ts";
 import { view } from "./workspaces.ts";
 import "./style.css";
 
@@ -156,4 +157,5 @@ setTimeout(() => {
   import("./count.tsx").catch(() => {});
   for (const menu of [useListMenu, usePaneMenu]) menu.want();
 }, navigator.serviceWorker?.controller ? 0 : 3_000);
-if (import.meta.env.PROD && SERVED) void navigator.serviceWorker?.register("/next/sw.js").catch((error: unknown) => { console.warn(error); });
+// it keeps this page for a time without a connection
+if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(({ active }) => active?.postMessage({ keep: `${HOME}/` })).catch((error: unknown) => { console.warn(error); });

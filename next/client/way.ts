@@ -74,7 +74,8 @@ export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? 
 /** Whether whoever handed out this page, a PC or app.ovis.sh, still does. */
 export const pageIsThere = (): Promise<boolean> => globalThis.fetch(location.pathname).then(({ ok }) => ok, () => false);
 /** What is done is counted by how wide the window is (`Told` in next/protocol/v1.ts), and as today's client measures it. */
-export const width = (): "narrow" | "wide" => matchMedia("(max-width: 640px)").matches ? "narrow" : "wide";
+export const NARROW = "(max-width: 640px)";
+export const width = (): "narrow" | "wide" => matchMedia(NARROW).matches ? "narrow" : "wide";
 
 /** The address of the screen that `href` leads to, which begins with HOME; `location.href` has that of the one shown. */
 export function screenAt(href: string): string {
