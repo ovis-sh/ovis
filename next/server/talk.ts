@@ -163,8 +163,8 @@ export class Talk {
         const began = mark !== state.mark && (status === "working" || (rests(state) && rests(now.state)));
         const queued = agent?.queued ? agent.queued(now.screen) > agent.queued(before.screen) : false;
         if (began || queued || (held && tail(words) && more(shown(now.screen, words), old))) return left !== null || command;
-        // a command may leave nothing, or open something in place of the line; what the agent asks there is not its doing
-        return command && (left === null ? status !== "blocked" : empty >= STAYS_EMPTY);
+        // a command may leave nothing, or open something in place of the line; what the agent asks there is not its doing, unless it was called blocked before
+        return command && (left === null ? status !== "blocked" || mark === state.mark : empty >= STAYS_EMPTY);
       });
       return seen ? { result: "delivered" } : { result: "unclear" };
     } catch {

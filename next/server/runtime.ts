@@ -29,6 +29,8 @@ export interface State {
   mark: string;
   /** Since when it has this status, where the runtime says so. */
   since: number | null;
+  /** What a blocked one is while its line for messages is there, where the runtime knows it better than that it works: one that is to be signed in has finished. */
+  otherwise?: Status;
 }
 
 /** What is typed: text as one paste, or one key by its name (`enter`, `down`, `esc`, `s`), or a command for a shell, with Enter. */

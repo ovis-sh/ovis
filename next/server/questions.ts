@@ -9,6 +9,8 @@ export interface Look {
   state: State;
   agent: Agent | undefined;
   screen: Screen;
+  /** The runtime calls it blocked, and nothing asks there. */
+  early?: boolean;
   /** What it asks; without options and `write` where only its terminal shows that. */
   question: Question | null;
 }
@@ -76,13 +78,14 @@ export class Questions {
       }
       // the status changed meanwhile: this screen may show the question before or after
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
-      const first = same ? last.first : { mark: state.mark, since: state.status === "blocked" ? state.since : null }, kept = this.#last.get(pane);
+      const first = same ? last.first : { mark: state.mark, since: state.status === "blocked" && !state.otherwise ? state.since : null }, kept = this.#last.get(pane);
       if (told) keep(this.#last, pane, { mark: state.mark, first, asked: told, status: state.status, until: Date.now() + UNSEEN_MS });
       // what comes after a moment without one may be asked anew
       else if (kept) kept.until = 0;
-      const read = told ?? (state.status === "blocked" ? UNREADABLE : null);
-      // herdr calls it blocked for a question that it goes on without
-      if (!read) return { state: told === false && state.status === "blocked" ? { ...state, status: "working" } : state, agent, screen, question: null };
+      // no dialog leaves the line for messages there
+      const read = told ?? (state.status === "blocked" && !agent?.input?.(screen) ? UNREADABLE : null);
+      // blocked is one also for a question that it goes on without, some moments before and after one that it waits for, and until it is signed in
+      if (!read) return { state: state.status === "blocked" ? { ...state, status: state.otherwise ?? "working" } : state, agent, screen, early: state.status === "blocked", question: null };
       // nobody may answer the whole who saw only a part of it, or another whole
       const { cut, ...asked } = read, question = this.#question(pane, { ...state, ...first }, cut && whole !== null ? { ...asked, about: whole } : asked);
       return { state, agent, screen, question: cut && whole === null ? { ...question, ...UNREADABLE } : question };
@@ -90,14 +93,17 @@ export class Questions {
     throw new Error(`The status of ${pane} does not rest`);
   }
 
-  /** The same, but given a moment while the screen and the status do not agree: programs tell and draw one a little after the other. */
-  async settled(pane: string): Promise<Look | null> {
+  /**
+   * The same, but given a moment while the screen and the status do not agree: programs tell and draw one a little after
+   * the other. `known`: nothing asked there at the last look either, though the runtime called it blocked.
+   */
+  async settled(pane: string, known = false): Promise<Look | null> {
     for (let looks = 1; ; looks++) {
       const look = await this.look(pane);
       if (!look?.agent?.question || looks === 5) return look;
       const { question, state: { status } } = look;
       // no question is believed at the second look: a program that draws itself anew shows none for a moment
-      if (question ? (status === "blocked" || status === "unknown") && question.options.length > 0 : looks > 1) return look;
+      if (question ? (status === "blocked" || status === "unknown") && question.options.length > 0 : looks > 1 && (known || !look.early)) return look;
       await Bun.sleep(100);
     }
   }
