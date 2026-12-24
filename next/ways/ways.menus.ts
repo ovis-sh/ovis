@@ -81,7 +81,7 @@ export const MENU_WAYS: Ways = {
 
   "a worktree is made and opened from the menu of its workspace, and its checkout deleted with its changes only when somebody says so twice": { ...PC, async walk({ page, pc, open }) {
     const home = { kind: "workspace" as const, id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"], folder: "/home/me/shop", worktrees: "starts" as const };
-    const folder = "/home/me/.herdr/worktrees/shop/feat-refund-page", linked = { kind: "workspace" as const, id: "refund", name: "환불 화면", panes: ["refund"], tabs: ["refund-tab"], folder, worktrees: "deletes" as const };
+    const folder = "/home/me/.herdr/worktrees/shop/feat-refund-page", linked = { kind: "workspace" as const, id: "refund", name: "환불 화면", panes: ["refund"], tabs: ["refund-tab"], folder: `${folder}/web`, checkout: folder, worktrees: "deletes" as const };
     pc.put({ ...home, repo: { id: "/home/me/shop/.git", linked: false } }, { ...linked, repo: { id: "/home/me/shop/.git", linked: true } });
     pc.trees = [{ path: "/home/me/shop", branch: "main", open: "checkout" }, { path: folder, branch: "feat/refund-page", open: "refund" }, { path: "/home/me/old", branch: null, detached: true }, { path: "/home/me/lost", branch: "lost", gone: true }];
     await open("/next/pane/pay");

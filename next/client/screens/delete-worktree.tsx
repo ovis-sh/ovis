@@ -10,7 +10,7 @@ import { words } from "./menu-words.ts";
 /** Asks, and deletes the checkout a workspace is on. One with changes in it is refused, and only then can be deleted all the same. Nobody stays at `shown`, a pane that is gone then. */
 export function DeleteWorktree({ pc, workspace, shown, onClose }: { pc: PcView; workspace: Workspace; shown: string | undefined; onClose: () => void }) {
   // what somebody was asked about is what goes, whatever becomes of the workspace meanwhile
-  const [{ id, name, folder = "", panes }] = useState(workspace), [sent, setSent] = useState(false), [dirty, setDirty] = useState(false), [failed, setFailed] = useState<string | null>(null);
+  const [{ id, name, checkout: folder = "", panes }] = useState(workspace), [sent, setSent] = useState(false), [dirty, setDirty] = useState(false), [failed, setFailed] = useState<string | null>(null);
   const remove = async (): Promise<void> => {
     if (sent) return;
     const at = location.href;
