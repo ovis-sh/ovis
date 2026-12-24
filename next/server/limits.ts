@@ -48,7 +48,10 @@ interface Source {
 
 /** What is known of an account; no `limit` where it has none. `problem`: why it was not read last, also while something stands in. */
 interface Known {
-  limit: Limit | null; problem: Limit["problem"]; next: number; soonest: number; names: readonly string[]; whose: readonly string[];
+  limit: Limit | null;
+  /** The same as its maker told it last, without what stands in. */
+  last: Limit | null;
+  problem: Limit["problem"]; next: number; soonest: number; names: readonly string[]; whose: readonly string[];
   /** What it may be hidden by besides, as its maker said. */
   told: readonly string[];
   /** The hub that has it too, by its address and key. */
@@ -61,7 +64,8 @@ interface Known {
 async function standIn(sources: readonly Source[], limit: Limit, problem: NonNullable<Limit["problem"]>): Promise<Limit> {
   const shown = (await Promise.all(sources.flatMap(({ account }) => account.shown ? [account.shown()] : []))).find((told) => told && told.read >= (limit.read ?? 0));
   if (!shown) return { ...limit, problem };
-  const rest = limit.windows.filter(({ span, of, resets }) => (resets === null || resets > Date.now()) && !shown.windows.some((window) => window.span === span && window.of === of));
+  // what the line does not say is as old as it was
+  const rest = limit.windows.map((window) => ({ ...window, read: limit.read ?? 0 })).filter(({ span, of, resets }) => (resets === null || resets > Date.now()) && !shown.windows.some((window) => window.span === span && window.of === of));
   return { ...limit, windows: [...shown.windows, ...rest], read: shown.read, problem: null };
 }
 
@@ -104,7 +108,7 @@ export class Limits {
       const at = sorted.findIndex((name) => names.includes(name));
       return at < 0 ? sorted.length + this.#order.indexOf(id) : at;
     };
-    return [...this.#known].sort(([a, one], [b, two]) => place(a, one.names) - place(b, two.names)).flatMap(([, { limit, names, told, gone }]) => limit && !gone && !this.#isHidden([...names, ...told]) ? [limit] : []);
+    return [...this.#known].sort(([a, one], [b, two]) => place(a, one.names) - place(b, two.names)).flatMap(([, { limit, names, told, gone }]) => limit && !gone && !this.#isHidden([...names, ...told]) ? [limit] : []).map((limit, place) => ({ ...limit, place }));
   }
 
   /** The same, once what is being read has come. */
@@ -152,7 +156,7 @@ export class Limits {
       if (hub || known.hub === null || known.hub !== this.#hubNow) {
         if (known.soonest <= Date.now()) this.#known.delete(id);
         else known.gone = true;
-      } else this.#known.set(id, { ...known, limit: known.limit && { ...known.limit, problem: "hub" }, problem: "hub", next: known.soonest });
+      } else this.#known.set(id, { ...known, limit: known.last && { ...known.last, problem: "hub" }, problem: "hub", next: known.soonest });
     }
     this.#order = [...new Set([...accounts.keys(), ...this.#known.keys()])];
     await Promise.all([...accounts].map(async ([id, sources]) => {
@@ -170,10 +174,10 @@ export class Limits {
       // what is known of a hidden one stays here unseen, with how long its maker is to be left alone
       if (isHidden()) return;
       if (before && before.next > Date.now()) {
-        if (before.limit && before.problem) before.limit = await standIn(sources, before.limit, before.problem);
+        if (before.last && before.problem) before.limit = await standIn(sources, before.last, before.problem);
         return;
       }
-      const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.limit, problem: null };
+      const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.last, problem: null };
       let problem: Limit["problem"] = null, wait = 0, quiet = SOON_MS, hasNone = false;
       for (const source of sources) {
         try {
@@ -191,10 +195,8 @@ export class Limits {
           // this key has none of it, and another one of the same account may
           if (!left) { hasNone = true; if (quiet > SOON_MS) break; continue; }
           const { name, ids, ...numbers } = left;
-          this.#known.set(id, {
-            ...from, told: ids ?? from.told, problem: null, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet,
-            limit: { ...limit, spare: undefined, ...numbers, account: name ?? account.name, plan: left.plan ?? source.plan ?? null, read: Date.now() },
-          });
+          const last: Limit = { ...limit, spare: undefined, ...numbers, account: name ?? account.name, plan: left.plan ?? source.plan ?? null, read: Date.now() };
+          this.#known.set(id, { ...from, limit: last, last, told: ids ?? from.told, problem: null, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet });
           return;
         } catch (error) {
           const fault = error instanceof Fault ? error : new Fault("unreadable");
@@ -204,8 +206,8 @@ export class Limits {
           if (fault.quiet > 0) break;
         }
       }
-      if (hasNone) this.#known.set(id, { ...from, limit: null, problem: null, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet });
-      else this.#known.set(id, { ...from, limit: await standIn(sources, limit, problem!), problem, next: Date.now() + wait, soonest: Date.now() + quiet });
+      if (hasNone) this.#known.set(id, { ...from, limit: null, last: null, problem: null, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet });
+      else this.#known.set(id, { ...from, limit: await standIn(sources, limit, problem!), last: limit, problem, next: Date.now() + wait, soonest: Date.now() + quiet });
     }));
     const hidden = [...accounts.values()].filter((sources) => this.#isHidden(sources.flatMap(({ names }) => names))).length, problems = [...this.#known.values()].flatMap(({ limit, gone }) => gone ? [] : limit?.problem ?? []);
     this.#say([

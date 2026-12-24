@@ -17,12 +17,12 @@ export const placeOf = (service: string, place: string): string => `${service}@$
 /** What a program wrote down as a name; null where that is empty. */
 export const named = (name: string | null | undefined): string | null => name?.trim() || null;
 
-/** One account for each key, by the names of all the places that have it: hidden in one, it is hidden in all. */
+/** One account for each key, by the names of all the places that have it: hidden in one, it is hidden in all. A place that is locked now leaves it to the next. */
 export function eachKey(found: readonly (readonly [key: string, account: Account])[]): Account[] {
   const all = new Map<string, Account>();
   for (const [key, account] of found) {
     const first = all.get(key);
-    all.set(key, first ? { ...first, ids: [...new Set([...first.ids, ...account.ids])] } : account);
+    all.set(key, first ? { ...first, ids: [...new Set([...first.ids, ...account.ids])], key: async () => { const own = await first.key(); return "none" in own ? await account.key() : own; } } : account);
   }
   return [...all.values()];
 }
