@@ -10,6 +10,7 @@ import { pcOf } from "../pcs.ts";
 import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
+import { type Use, used } from "../used.ts";
 import { fetch } from "../way.ts";
 import { t } from "../words.ts";
 import { KeyBar, NoKeys } from "./bar.tsx";
@@ -35,8 +36,9 @@ export function TerminalFace({ pc, pane, drafts, front, offer }: FaceProps) {
   const room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null);
   // the old client keeps what was sent by the PC's id
   const { address } = pc, { id } = pane, keeps = pcOf(pc)?.runtime === "herdr-core", machine = oldName(address), draftKey = `${address}|${id}|line`;
-  const agent = useRef(pane.agent?.id ?? null), watch = useRef(pc.watch);
+  const agent = useRef(pane.agent?.id ?? null), whole = useRef(pane.whole ?? false), watch = useRef(pc.watch);
   agent.current = pane.agent?.id ?? null;
+  whole.current = pane.whole ?? false;
   watch.current = pc.watch;
   const [box, setBox] = useState<TerminalBox | null>(null), [finding, find] = useState(0), [round, anew] = useState(0);
   // herdr 1 finds it for all who look, and does nothing for who may only look
@@ -48,7 +50,7 @@ export function TerminalFace({ pc, pane, drafts, front, offer }: FaceProps) {
     void fontsReady().then(() => {
       if (left) return;
       open = new TerminalBox(room.current!, host.current!, {
-        url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, keeps, pc: machine, pane: id, agent: () => agent.current,
+        url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, keeps, pc: machine, pane: id, agent: () => agent.current, whole: () => whole.current,
         link: (target) => {
           const named = "url" in target ? target.url : target.file;
           if ("url" in target && !isLocalPage(named)) return void window.open(named, "_blank", "noopener");
@@ -207,11 +209,15 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
   const place = `${where} ${shown.question}`, asked = useRef({ place, turn: 0 }), to = asked.current.place === place ? asked.current.turn : asked.current.turn + 1;
   asked.current = { place, turn: to };
   const put = useRef<(text: string, there: number) => void>(() => {});
+  /** Each line of it would be a command at once, from a finger that saw none of it. An answer to a question is no such thing, and stands nowhere to be looked at. */
+  const runs = (text: string): boolean => touch && types && where === "screen" && shown.question === null && box !== null && !box.view.brackets && /[\r\n]/.test(text);
   put.current = (text, there) => {
     if (!box || over) return;
     if (there !== to) box.note(shown.question === null ? t.notPut : t.asksSecret);
     else if (hidden !== null) answer.current!.setRangeText(text, answer.current!.selectionStart!, answer.current!.selectionEnd!, "end");
     else if (open) typed.current!.put(text);
+    // whoever sends it ends its last line
+    else if (runs(text)) { toWrite(text.replace(/\r?\n$|\r$/, "")); box.note(t.lookFirst); }
     else box.view.paste(text);
   };
   const upload = async (files: readonly File[]): Promise<void> => {
@@ -235,6 +241,9 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
     // as it is by now, and not before the browser had asked for its permission
     put.current(text, to);
   };
+  /** Of a pane of this PC. */
+  const count = (name: Use): void => { if (!room.current!.closest("[data-away]")) used(name); };
+  useEffect(() => { if (box) box.pastes = () => { if (!types) return; count("terminal_double_tap_paste"); void paste(); }; });
   /** It was opened for one line that was asked for, and goes with that. */
   const once = useRef(line && !settings.line);
   const toWrite = (text: string): void => {
@@ -250,20 +259,22 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
     if (once.current) setLine(once.current = false);
   };
 
-  // files that are pasted or dropped on the screen
-  const files = useRef(upload);
+  // files that are pasted or dropped on the screen, and what the browser's own menu pastes there
+  const files = useRef(upload), looked = useRef(runs);
   files.current = upload;
+  looked.current = runs;
   useEffect(() => {
     const on = room.current!;
     // the line one types in what to find stands there too
     const elsewhere = ({ target }: Event): boolean => (target as Element).closest("form") !== null;
     const pasted = (event: ClipboardEvent): void => {
       if (elsewhere(event)) return;
-      const all = [...event.clipboardData?.files ?? []];
-      if (all.length === 0 || event.clipboardData!.getData("text/plain")) return;
+      const all = [...event.clipboardData?.files ?? []], text = event.clipboardData?.getData("text/plain");
+      if (text ? !looked.current(text) : all.length === 0) return;
       event.preventDefault();
       event.stopPropagation();
-      void files.current(all);
+      if (text) put.current(text, asked.current.turn);
+      else void files.current(all);
     };
     const over = (event: DragEvent): void => event.preventDefault();
     const dropped = (event: DragEvent): void => { event.preventDefault(); if (!elsewhere(event)) void files.current([...event.dataTransfer?.files ?? []]); };
@@ -277,7 +288,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
     {box && shown.marks?.at && createPortal(<Marks box={box} marks={shown.marks} room={room} into={types ? { answer: t.password, line: t.inputLine, screen: t.terminal }[where] : null} paste={() => void paste()} read={() => setPlain(box.view.plain())} />, room.current!)}
     {box && plain !== null && createPortal(<PlainText text={plain} box={box} close={() => setPlain(null)} />, room.current!.parentElement!)}
     {!types && <p className="border-t border-hair bg-panel px-safe-3 pt-2 pb-[max(.5rem,env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
-    {types && hidden !== null && <div className="relative"><HiddenLine field={answer} question={hidden} send={over || state !== "live" || !caught ? null : (text) => { if (box.view.asks()) box.view.send(text); }} /></div>}
+    {types && hidden !== null && <div className="relative"><HiddenLine field={answer} question={hidden} send={over || state !== "live" || !caught ? null : (text) => { if (!box.view.asks()) return; box.view.send(text); count("terminal_password_field"); }} /></div>}
     {types && open && <InputLine line={typed} drafts={drafts} draftKey={draftKey} send={over ? null : send} folded={folds ? { open: unfolded, turn: () => unfold(!unfolded) } : null} />}
     {types && bar && (box ? <KeyBar box={box} shown={shown} pc={pc} does={{
       line: open, answer: hidden === null ? null : () => answer.current!.form!.requestSubmit(), toWrite, paste: () => void paste(), attach: () => picker.current!.click(),
