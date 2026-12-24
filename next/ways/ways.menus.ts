@@ -1,0 +1,247 @@
+import { deepEqual, equal, ok } from "node:assert/strict";
+import type { Locator, Page } from "playwright-core";
+import { gone, see, tap, until, type Ways } from "./ways.ts";
+import { fingers, middle } from "./ways.terminal.ts";
+
+const PC = { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } };
+const menu = (page: Page): Locator => page.getByRole("menu");
+const entry = (page: Page, name: string): Locator => menu(page).getByRole("menuitem").filter({ has: page.getByText(name, { exact: true }) });
+const row = (page: Page, kind: string, id: string): Locator => page.locator(`[data-menu="${kind}:${id}"]`).first();
+const asks = (page: Page): Locator => page.getByRole("alertdialog");
+/** What is pressed goes there. */
+const has = async (on: Locator): Promise<void> => { await see(on); await until(() => on.evaluate((on) => on.contains(document.activeElement))); };
+
+/** The menus come after the first picture. */
+const come = async (page: Page): Promise<void> => {
+  await until(() => page.evaluate<boolean>("['list-menu', 'pane-menu', 'menu'].every((part) => performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes(`/${part}-`) && responseEnd > 0))"));
+  await Bun.sleep(200);
+};
+/** What is in the menu of `on`. */
+async function menuOf(page: Page, on: Locator): Promise<string[]> {
+  await see(on);
+  await come(page);
+  await on.click({ button: "right" });
+  await see(menu(page));
+  return menu(page).getByRole("menuitem").locator("span").allInnerTexts();
+}
+/** What the browser itself does with a right click there: its own menu comes only where the page did not take it. */
+const taken = (page: Page): Promise<boolean> => page.evaluate("new Promise((done) => addEventListener('contextmenu', (event) => setTimeout(() => done(event.defaultPrevented)), { capture: true, once: true }))");
+
+/** A finger that rests somewhere for so long, and is lifted. In Chromium it is one of the browser's own; WebKit has none for a script. */
+async function rest(page: Page, on: Locator, ms: number, by = 0): Promise<void> {
+  const { x, y, width, height } = (await on.boundingBox())!, at = { x: x + width / 2, y: y + height / 2 }, to = { ...at, y: at.y + by };
+  if (page.context().browser()!.browserType().name() === "webkit") return fingers(page, [{ 1: [at.x, at.y] }, { 1: [to.x, to.y] }], ms / 2);
+  const own = await page.context().newCDPSession(page);
+  await own.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+  if (by) await own.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [to] });
+  await Bun.sleep(ms);
+  await own.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+export const MENU_WAYS: Ways = {
+  "a right click on a workspace has what can be done with it, and a group closes with its worktrees first": { ...PC, async walk({ page, pc, open }) {
+    await open("/next/pane/pay");
+    const box = page.locator(".composer textarea"), checkout = row(page, "workspace", "|checkout");
+    await come(page);
+    await box.focus();
+    deepEqual(await menuOf(page, checkout), ["New tab with agent…", "Earlier sessions…", "Close group", "Collapse"]);
+    // the button that asked for it is let go of over it, and presses nothing there
+    await entry(page, "Close group").hover();
+    await page.mouse.up({ button: "right" });
+    await page.keyboard.press("Escape");
+    await gone(menu(page));
+    ok(await box.evaluate((box) => box === document.activeElement));
+    // a click elsewhere closes it, and is for nothing that stands there; a right click asks there
+    await menuOf(page, checkout);
+    await page.mouse.click(...await middle(row(page, "agent", "|export")));
+    await gone(menu(page));
+    ok(page.url().endsWith("/next/pane/pay"));
+    await until(() => box.evaluate((box) => box === document.activeElement));
+    await menuOf(page, checkout);
+    await page.mouse.click(...await middle(row(page, "agent", "|export")), { button: "right" });
+    await see(entry(page, "Rename tab"));
+    await page.keyboard.press("Escape");
+    await menuOf(page, checkout);
+    await entry(page, "Collapse").click();
+    await gone(row(page, "workspace", "|refund"));
+    deepEqual((await menuOf(page, checkout)).at(-1), "Expand");
+    await entry(page, "Expand").click();
+    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["New tab with agent…", "Earlier sessions…", "Close workspace"]);
+    await page.keyboard.press("Escape");
+    equal(pc.layouts.length, 0);
+    await menuOf(page, checkout);
+    await entry(page, "Close group").click();
+    await see(asks(page).getByText(/2 worktrees close with it.*All 6 terminals/));
+    await asks(page).getByRole("button", { name: "Close" }).click();
+    await until(() => pc.layouts.length === 3);
+    deepEqual(pc.layouts, ["stock", "refund", "checkout"].map((workspace) => ({ do: "close_workspace", workspace })));
+    // nobody stays at a pane that is gone
+    await until(() => new URL(page.url()).pathname === "/next/");
+  } },
+
+  "earlier sessions of a workspace, and new work on another PC, are one right click away": { ...PC, async walk({ page, open }) {
+    await open("/next/pane/pay");
+    await menuOf(page, row(page, "workspace", "|checkout"));
+    await entry(page, "Earlier sessions…").click();
+    await see(page.getByRole("heading", { name: "Go on with an earlier conversation" }));
+    await see(page.getByRole("button", { name: /환불 메일 문구/ }));
+    deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["New workspace"]);
+    await entry(page, "New workspace").click();
+    await until(() => new URL(page.url()).pathname === "/next/pc/mini/new");
+  } },
+
+  "the tab of an agent in the list is renamed and closed from there": { ...PC, async walk({ page, pc, open }) {
+    pc.onChange = () => null;
+    await open("/next/pane/pay/terminal");
+    await come(page);
+    await page.locator("section.terminal .pane-canvas").first().click();
+    const agent = row(page, "agent", "|export");
+    deepEqual(await menuOf(page, agent), ["New tab with agent…", "Rename tab", "Close tab"]);
+    await entry(page, "Rename tab").click();
+    const name = page.getByRole("dialog").getByRole("textbox", { name: "Tab name" });
+    equal(await name.inputValue(), "내보내기 버튼");
+    // what is typed goes there at once, in place of the old one
+    await page.keyboard.type("Export");
+    await page.keyboard.press("Enter");
+    await until(() => pc.layouts.length === 1);
+    await menuOf(page, agent);
+    await entry(page, "Close tab").click();
+    await asks(page).getByRole("button", { name: "Close" }).click();
+    await until(() => pc.layouts.length === 2);
+    deepEqual(pc.layouts, [{ do: "name_tab", tab: "export-tab", name: "Export" }, { do: "close_tab", tab: "export-tab" }]);
+    ok(page.url().endsWith("/next/pane/pay/terminal"));
+    equal(pc.terminal("pay").typed, "");
+  } },
+
+  "closing the other tabs asks, leaves nobody at one that is gone, and stops where one is not closed": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.onChange = (change) => { if (change.do === "close_tab") pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["export", "retry"], tabs: ["export-tab", "retry-tab"] }); pc.loseNext = pc.layouts.length === 2 ? 1 : 0; return null; };
+    await open("/next/pane/pay");
+    deepEqual(await menuOf(page, row(page, "tab", "retry-tab")), ["New tab with agent…", "Rename tab", "Close tab", "Close other tabs"]);
+    await page.keyboard.press("Escape");
+    ok((await menuOf(page, row(page, "tab", "pay-tab"))).includes("Close tabs to the right"));
+    await page.keyboard.press("Escape");
+    await menuOf(page, row(page, "tab", "retry-tab"));
+    await entry(page, "Close other tabs").click();
+    await see(asks(page).getByText("Close 2 tabs?"));
+    await asks(page).getByRole("button", { name: "Close" }).click();
+    await until(() => page.url().includes("/pane/retry"));
+    await see(page.getByRole("alert"));
+    deepEqual(pc.layouts, [{ do: "close_tab", tab: "pay-tab" }, { do: "close_tab", tab: "export-tab" }]);
+  } },
+
+  "a right click in a terminal is for its menu and not for the program, and where one types the browser has its own": { ...PC, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay");
+    terminal.print("\x1b[?1000h\x1b[?1006h$ here");
+    await open("/next/pane/pay/terminal");
+    const canvas = page.locator("section.terminal .pane-canvas").first(), field = page.locator("textarea.xterm-helper-textarea").first();
+    await until(async () => (await canvas.textContent())!.includes("here"));
+    await canvas.click();
+    await until(() => terminal.typed.includes("\x1b[<0;"));
+    await canvas.click({ modifiers: ["Control"] });
+    await until(() => terminal.typed.includes("\x1b[<16;"));
+    terminal.typed = "";
+    deepEqual(await menuOf(page, canvas), ["Find in terminal", "Rename pane", "Split right", "Split down", "Close pane"]);
+    await page.keyboard.type("x");
+    await page.keyboard.press("Escape");
+    await gone(menu(page));
+    equal(terminal.typed, "");
+    ok(await field.evaluate((field) => field === document.activeElement));
+    await page.keyboard.press("ContextMenu");
+    await see(menu(page));
+    // Enter does what the first one says
+    await until(() => entry(page, "Find in terminal").evaluate((first) => first === document.activeElement));
+    await page.keyboard.press("Enter");
+    await see(page.getByRole("search"));
+    await menuOf(page, canvas);
+    await entry(page, "Split right").click();
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "split", pane: "pay", to: "right" }]);
+    // the chat: its message box, and words that are marked
+    pc.gone("question:q1");
+    await open("/next/pane/pay/chat");
+    const says = page.getByText("테스트 14개가 모두 통과했습니다", { exact: false }).last();
+    await menuOf(page, says);
+    await page.keyboard.press("Escape");
+    await gone(menu(page));
+    for (const own of [page.locator(".composer textarea"), says]) {
+      if (own === says) await says.click({ clickCount: 3 });
+      const was = taken(page);
+      await own.click({ button: "right", position: { x: 20, y: 10 } });
+      equal(await was, false);
+      equal(await menu(page).count(), 0);
+    }
+  } },
+
+  "whoever types in one pane still does after the menu of another one, what it asks, and one that went away": { ...PC, async walk({ page, pc, open }) {
+    pc.put({ kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "retry" } }, alone: null });
+    pc.onChange = () => null;
+    await open("/next/pane/pay/terminal");
+    const typing = page.getByRole("region", { name: "결제 중복 막기" }).locator("textarea.xterm-helper-textarea"), stays = (): Promise<unknown> => until(() => typing.evaluate((field) => field === document.activeElement));
+    await stays();
+    ok(!(await menuOf(page, row(page, "pane", "retry"))).includes("Find in terminal"));
+    await entry(page, "Close pane").click();
+    await has(asks(page));
+    await page.keyboard.press("Escape");
+    await gone(asks(page));
+    await stays();
+    await page.keyboard.press("ContextMenu");
+    await until(() => entry(page, "Find in terminal").evaluate((first) => first === document.activeElement));
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await has(page.getByRole("dialog"));
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("dialog"));
+    await stays();
+    await menuOf(page, row(page, "agent", "|export"));
+    pc.gone("pane:export");
+    await gone(menu(page));
+    await stays();
+    ok(page.url().endsWith("/next/pane/pay/terminal"));
+    // the one that gets all of the tab is the one that is shown
+    await menuOf(page, row(page, "pane", "retry"));
+    await entry(page, "Zoom pane").click();
+    await until(() => page.url().includes("/pane/retry"));
+    deepEqual(pc.layouts, [{ do: "alone", pane: "retry", on: true }]);
+  } },
+
+  "a link in a chat opens and is copied from its own menu, beside that of the pane": { ...PC, async walk({ page, open }) {
+    await open("/next/pane/pay");
+    const link = page.locator(".scroller a[href*=\"/file/\"]").first();
+    deepEqual((await menuOf(page, link)).slice(0, 2), ["Open link", "Copy link"]);
+    await entry(page, "Open link").click();
+    await see(page.locator("[data-box]"));
+  } },
+
+  "a finger that rests on a row has its menu and does not open the row, and one that scrolls or taps has none": { async walk({ page, pc, open }) {
+    await open("/next/");
+    const checkout = row(page, "workspace", "|checkout"), sheet = page.getByRole("dialog", { name: "checkout-api" });
+    await come(page);
+    await rest(page, checkout, 700);
+    await see(sheet.getByRole("button", { name: "Close group" }));
+    equal(new URL(page.url()).pathname, "/next/");
+    await tap(sheet.getByRole("button", { name: "Cancel" }));
+    await gone(sheet);
+    await rest(page, checkout, 700, 40);
+    equal(await sheet.count(), 0);
+    await tap(checkout);
+    await until(() => page.url().includes("/pane/pay"));
+    const tab = row(page, "tab", "export-tab"), tabs = page.getByRole("dialog", { name: "내보내기 버튼" });
+    await rest(page, tab, 700);
+    await tap(tabs.getByRole("button", { name: "Rename tab" }));
+    const name = page.getByRole("textbox", { name: "Tab name" });
+    await name.fill("Export");
+    await tap(page.getByRole("button", { name: "Save" }));
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "name_tab", tab: "export-tab", name: "Export" }]);
+    ok(page.url().includes("/pane/pay"));
+  } },
+
+  "a device that may only watch has no menu that changes something": { ...PC, async walk({ page, pc, open }) {
+    pc.watch = true;
+    await open("/next/pane/pay");
+    await see(page.getByRole("link", { name: /checkout-api/ }));
+    await Bun.sleep(4_000);
+    equal(await page.locator("[data-menu]").count(), 0);
+  } },
+};
