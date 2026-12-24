@@ -29,7 +29,9 @@ const words = (entries: readonly Entry[]): string[] => entries.map((entry) => en
 
 it("reads a long record page by page, no call apart from its answer", async () => {
   const wide = "x".repeat(9_000);
-  const file = record(...Array.from({ length: 300 }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, wide))]).flat());
+  const file = record(...Array.from({ length: 300 }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, wide))]).flat(),
+    // a call that is told as its words has an answer too
+    line({ ...said("Which one?", "text"), call: "words" }), line(answer("words")));
   const pages: Entry[][] = [];
   for (let before: string | null | undefined; before !== null;) {
     const page: { entries: Entry[]; before: string | null } = (await records.read(file, before === undefined ? {} : { before }))!;
@@ -37,7 +39,7 @@ it("reads a long record page by page, no call apart from its answer", async () =
     before = page.before;
   }
   expect(pages.length).toBeGreaterThan(2);
-  expect(words(pages.flat())).toEqual(Array.from({ length: 300 }, (_, at) => `${at} true`));
+  expect(words(pages.flat())).toEqual([...Array.from({ length: 300 }, (_, at) => `${at} true`), "Which one?"]);
 });
 
 it("follows a record that grows, and tells a call again once it is answered", async () => {
