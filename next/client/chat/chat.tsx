@@ -1,5 +1,5 @@
 import { ArrowDown, TextSearch } from "lucide-react";
-import { type ClipboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ClipboardEvent, type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import { nameOf as lastOf } from "../box/files.ts";
 import type { Drafts } from "../drafts.ts";
@@ -17,7 +17,7 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { found, GONE_MS, isAbove, isMissing, isPersons, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { found, GONE_MS, isAbove, isAside, isMissing, isPersons, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 
@@ -40,8 +40,9 @@ const copying = ({ currentTarget }: ClipboardEvent): void => { currentTarget.cla
 /** What has a press of its own. */
 const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]";
 
+export interface Shown { toEnd: () => void }
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
-export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey, front, offer }: Pick<FaceProps, "front" | "offer"> & { reader: ChatReader; pc: PcView; pane: Pane; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
+export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   // what the PC said of the pane still holds for a moment after a cut
   const connected = pc.connection === "live", known = isOn(pc);
   const failed = useSyncExternalStore(reader.subscribe, reader.failed);
@@ -52,6 +53,8 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
   const view = useSyncExternalStore(subscribe, reader.view), has = useMemo(() => view && found(sent, view), [sent, view]);
   const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow, under, marking } = useReading(scroller, content, key), passage = usePassage();
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
+  const toNewest = useCallback((): void => { reader.leave(); toEnd(); }, [reader, toEnd]);
+  useImperativeHandle(ref, () => ({ toEnd: toNewest }), [toNewest]);
 
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
@@ -91,7 +94,7 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
     return () => { over = true; clearTimeout(timer); };
   }, [reader, lost, act]);
   // cut short on the device, it does not tell what came before
-  const begun = view?.before === null && view.after !== null, end = entries.at(-1);
+  const begun = view?.before === null && view.after !== null, end = entries.findLast((entry) => !isAside(entry));
   // its last answer stands, and what it works on now began after it
   const over = resting || ((end?.type === "text" || end?.type === "files") && end.at !== null && pane.since !== undefined && pane.since > end.at);
   // what is written now is no answer yet that somebody copies
@@ -108,7 +111,7 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
     read("between", under.current ? reader.fill() : reader.onward());
   }, [reader, read, under]);
   // told by the browser: to measure it at each scroll moves what is read in WebKit
-  const before = apart ? apart.before : view?.before, gap = useRef<HTMLButtonElement>(null), unbegun = entries.length > 0 && entries.length < MANY && !own.some((row) => row.kind === "entry" && (isPersons(row.entry) || row.begins)), more = useRef<HTMLButtonElement>(null);
+  const before = apart ? apart.before : view?.before, gap = useRef<HTMLButtonElement>(null), unbegun = entries.length > 0 && entries.length < MANY && !own.some((row) => row.kind === "entry" && ((isPersons(row.entry) && !row.during) || row.begins)), more = useRef<HTMLButtonElement>(null);
   const isLost = view !== null && sent.some((item) => isAbove(item, view));
   const lacks = view?.before != null && (unbegun || isLost);
   useEffect(() => {
@@ -168,7 +171,7 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
   const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = newest !== undefined && newest.id !== last && nameOf(newest) !== last;
   return (
     <div className="chat relative min-h-0 flex-1">
-      <div className="scroller flex h-full flex-col-reverse overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2" ref={scroller} onScroll={onScroll} tabIndex={0} role="log" aria-label={t.chat}>
+      <div className="scroller flex h-full flex-col-reverse overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2" ref={scroller} onScroll={onScroll} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>
         <div className={`mx-auto w-full ${begins ? "my-auto" : "mb-auto"} max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text`}>
           {before != null && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={reading === "older"} onClick={readOlder}>{reading === "older" ? t.loading : t.older}</button>}
           {view?.from === "screen" && pane.agent && <p className={note}>{t.fromScreen}</p>}
@@ -193,7 +196,7 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
           </div>
         </div>
       </div>
-      {!atEnd && <button type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={() => { reader.leave(); toEnd(); }}>{news && t.newBelow}<ArrowDown size={18} /></button>}
+      {!atEnd && <button type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={toNewest}>{news && t.newBelow}<ArrowDown size={18} /></button>}
       {searching && search && <search.Search at={reader.at} conversation={conversation} agent={pane.agent} reveal={reveal} onClose={(there) => {
         setSearching(false);
         // whoever only looked goes on where they were

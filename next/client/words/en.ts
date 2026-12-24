@@ -13,7 +13,7 @@ export const words = {
   working: "Working", background: "Background", pinned: "Pinned", groups: { blocked: "Needs you", done: "Done", working: "Working", unknown: "Status unknown", idle: "Ready" }, helpersOf: (name: string) => `Helpers of ${name}`,
   pcs: "PCs", pcsNow: (name: string) => `PCs: ${name}`, addPc: "Add a PC", managePcs: "Manage PCs", sortAgents: "Sort agents", withinState: "Within a state",
   orders: { state: "Priority", workspace: "Grouped by workspace", waiting: "Waiting first", activity: "Activity", name: "Name" }, withins: { recent: "Recent", wait: "Longest wait", name: "Name" }, orderWays: { name: ["A to Z", "Z to A"] as [string, string], activity: ["Newest first", "Oldest first"] as [string, string] },
-  gone: "This terminal is not open any more.", pick: "Pick an agent on the left.",
+  gone: "This terminal is not open any more.", pick: "Pick an agent on the left.", noneOpen: "Nothing is open on this PC.", toLast: "Open the last one",
   more: "More", chosen: "Chosen", nextWaiting: "Open the next one that waits", toFace: { terminal: "Switch to the terminal", chat: "Switch to the chat" }, copyLink: "Copy link", openInOld: "Open in the old Ovis", toEarlier: "Back to the earlier screens",
   pulls: (n: number, state: string) => `${n} pull requests, first: ${state}`, pullState: { failing: "Checks fail", changes: "Changes requested", pending: "Checks are running", open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" },
   memory: "Memory", disk: "Disk", load: "Load", loadOf: (name: string) => `What ${name} has to do`, loadAverage: "On average over 1, 5 and 15 minutes", cores: (n: number) => n === 1 ? "1 core" : `${n} cores`, upFor: (time: string) => `up for ${time}`,

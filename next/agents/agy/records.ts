@@ -8,6 +8,8 @@ import { type Json, jsonlRecords, type Named, planOf, type Told } from "../jsonl
 
 const HOME = join(homedir(), ".gemini", "antigravity-cli");
 export const BRAIN = join(HOME, "brain");
+/** The record of a conversation, in its folder there. */
+const LOG = join(".system_generated", "logs", "transcript_full.jsonl");
 
 /** How a side question begins: never the conversation of a pane, whatever words of one stand in it. */
 export const BESIDE = "<ovis-side-question/>";
@@ -25,7 +27,7 @@ async function isBeside(path: string): Promise<boolean> {
 const of: Records["of"] = async ({ session, folder, past }) => {
   const here = past && inFolder(folder);
   const found = await Promise.all((await readdir(BRAIN).catch(() => [])).filter((name) => !here || here.has(name)).map(async (name) => {
-    const path = join(BRAIN, name, ".system_generated", "logs", "transcript_full.jsonl");
+    const path = join(BRAIN, name, LOG);
     return await stat(path).then(({ mtimeMs }) => ({ path, at: name === session ? Infinity : mtimeMs }), () => null);
   }));
   const newest = found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 60).map(({ path }) => path), aside = await Promise.all(newest.map(isBeside));
@@ -73,11 +75,11 @@ function tell(line: Json): Told[] {
       ...words.trim() ? [{ type: "text" as const, at, text: words.trim() }] : [],
       ...((line["tool_calls"] ?? []) as Json[]).map((call, index): Told => ({ type: "call", at, call: String(step + 1 + index), name: call["name"], input: inputOf(call["args"] ?? {}), ...startsBy(call["name"], call["args"] ?? {}, at), ...EDITS.test(call["name"]) && { edits: [call["args"]?.Path] } })),
       ...failed(line["error"]),
-      ...line["tool_calls"]?.length ? [] : [{ type: "over" as const }],
+      ...line["status"] === "CANCELED" ? [{ type: "note" as const, at, text: "Stopped", of: "stop" as const }, { type: "over" as const }] : line["tool_calls"]?.length ? [] : [{ type: "over" as const }],
       ...((line["tool_calls"] ?? []) as Json[]).flatMap((call) => changedBy(call, at)),
     ];
     // a command that goes on in the background is RUNNING, and has answered all the same
-    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? ""), background: startedBy(line["status"], words), ...WAITS.test(timeless(words)) && { waits: true }, ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }, ...over(stoppedBy(words, at))];
+    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? ""), background: startedBy(line["status"], words), makes: CREATED.test(timeless(words)), ...WAITS.test(timeless(words)) && { waits: true }, ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }, ...over(stoppedBy(words, at))];
     case "SYSTEM_MESSAGE": return over(endedBy(words, at));
     case "ERROR_MESSAGE": return failed(line["error"]);
     default: return [];
@@ -96,6 +98,7 @@ const changedBy = ({ name, args }: Json, at: number | null): Told[] => name === 
 const startsBy = (name: string, { IsDaemon, CronExpression, DurationSeconds }: Json, at: number | null): Pick<Extract<Told, { type: "call" }>, "apart" | "until"> => ({
   ...(IsDaemon === true || CronExpression) && { apart: true }, ...name === "schedule" && at !== null && DurationSeconds > 0 && { until: at + (Number(DurationSeconds) + 10) * 1_000 },
 });
+const CREATED = /^Created the following subagent:/;
 /** A command or a timer, or a helper, also one that goes on by a message: only its first words say so, a file it read may hold the same. */
 const startedBy = (status: string, words: string): string | undefined => (status === "RUNNING" ? /^Tool is running as a background task with task id: (\S+\/task-\d+)/ : /^(?:Created the following subagent:\s*\{[^]*?"conversationId"\s*:\s*|Message sent to )"([\da-f-]{36})"/).exec(timeless(words))?.[1];
 /** It has stopped for the word of the others in its swarm. */
@@ -128,8 +131,16 @@ const inputOf = ({ CommandLine, Path, toolSummary, ...rest }: Json): Json => ({
   ...CommandLine === undefined ? {} : { command: CommandLine }, ...Path === undefined ? {} : { path: Path }, ...toolSummary === undefined ? {} : { description: toolSummary }, ...rest,
 });
 
-export const records: Records = { ...jsonlRecords({
+const kept = jsonlRecords({
   of, tell, about, steers: true,
   // going back to an earlier message counts on from its step
   place: (line) => ({ id: String(line["step_index"]), parent: line["step_index"] > 0 ? String(line["step_index"] - 1) : null, prompt: line["type"] === "USER_INPUT" }),
-}), anywhere: true };
+});
+export const records: Records = {
+  ...kept, anywhere: true,
+  async helper(record, task) {
+    // the conversations of everybody lie side by side, and a helper writes to who made it, as that one writes to the helper
+    const isIts = (await kept.work!(record, true)).made.has(task), path = join(record, "../../../..", task, LOG);
+    return isIts && await stat(path).then(() => true, () => false) ? path : null;
+  },
+};

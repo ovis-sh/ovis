@@ -1,12 +1,12 @@
-import { Check, Circle, Copy, LoaderCircle, X } from "lucide-react";
-import { Fragment, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { Check, Circle, LoaderCircle, X } from "lucide-react";
+import { type ReactNode, useContext, useRef, useState } from "react";
 import type { Detail } from "../../protocol/v1.ts";
 import { withoutPart } from "../box/files.ts";
 import { t } from "./words.ts";
 import { type Asked, askedIn, chosenIn, NOTED } from "./asked.ts";
-import { copy } from "../copy.ts";
-import { Drawing, isDrawing } from "./drawing.tsx";
-import { BoxAddress } from "./markdown.tsx";
+import { CopyButton } from "./code.tsx";
+import { isDrawing } from "./drawing.tsx";
+import { BoxAddress, Linked } from "./linked.tsx";
 import { more as words } from "./more-words.ts";
 import { upTo } from "./scroll.ts";
 
@@ -14,12 +14,8 @@ type Given = Detail["given"];
 /** Of an answer with more lines than this so many are shown. */
 const LONG = 30, HEAD = 20;
 const TEXT = "break-words whitespace-pre-wrap px-3 py-2";
-
-function CopyIt({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  useEffect(() => { if (!done) return; const timer = setTimeout(() => setDone(false), 1_500); return () => clearTimeout(timer); }, [done]);
-  return <button type="button" className="float-right mt-1 mr-1 ml-1 grid size-7 flex-none place-items-center rounded-sm text-dim hover:bg-hover touch:size-11" aria-label={done ? t.copied : t.copy} title={t.copy} onClick={() => void copy(text).then(setDone)}>{done ? <Check size={13} className="text-done" /> : <Copy size={13} />}</button>;
-}
+/** A command and its answer, or two changes, lie on one ground: the page is seen between them. */
+const APART = "border-t-2 border-panel";
 
 /** The file a step worked on, at the head of what it did there. */
 function File({ path, more = "" }: { path: string; more?: string }) {
@@ -32,7 +28,7 @@ function Folded({ many, size, children }: { many: number; /** All of it in lette
   const [open, setOpen] = useState(false), long = many > LONG || size > 6_000, box = useRef<HTMLDivElement>(null);
   const fold = (): void => { setOpen(!open); if (open) upTo(box.current!); };
   return <div ref={box} className="flow-root">{children(open || !long)}
-    {long && <button type="button" className="block min-h-8.5 w-full border-t border-line px-3 text-left font-mono text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : many > LONG ? t.allLines(many) : words.allSigns(size)}</button>}
+    {long && <button type="button" className="block min-h-8.5 w-full px-3 text-left font-sans text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : many > LONG ? t.allLines(many) : words.allSigns(size)}</button>}
   </div>;
 }
 /** A text by its lines, the first of them where it is long. */
@@ -40,13 +36,13 @@ function Long({ text, children }: { text: string; children?: ReactNode }) {
   const lines = text.replace(/\n+$/, "").split("\n");
   return <Folded many={lines.length} size={text.length}>{(open) => {
     const shown = open ? text : lines.slice(0, HEAD).join("\n").slice(0, 4_000);
-    return <><CopyIt text={text} /><pre className={isDrawing(shown) ? "overflow-x-auto overscroll-x-contain px-3 py-2" : TEXT}>{children}<Drawing text={shown} /></pre></>;
+    return <><CopyButton text={text} look="float-right mt-1 mr-1 ml-1" /><pre className={isDrawing(shown) ? "overflow-x-auto overscroll-x-contain px-3 py-2" : TEXT}>{children}<Linked text={shown} cut={shown.length < text.length && !/\s/.test(text[shown.length]!)} /></pre></>;
   }}</Folded>;
 }
 
 type Sign = "+" | "-" | "@" | "";
 const Lines = ({ lines }: { lines: readonly (readonly [Sign, string])[] }) => <Folded many={lines.length} size={0}>{(open) => <pre className="overflow-x-auto overscroll-x-contain py-2"><div className="w-max min-w-full">{(open ? lines : lines.slice(0, HEAD)).map(([sign, text], i) =>
-  <div key={i} className={`px-3 ${sign === "+" ? "bg-done-soft" : sign === "-" ? "bg-blocked-soft" : sign === "@" ? "text-dim" : ""}`}>{sign === "@" ? text : `${sign || " "} ${text}`}{"\n"}</div>)}</div></pre>}</Folded>;
+  <div key={i} className={`px-3 ${sign === "+" ? "bg-done-soft" : sign === "-" ? "bg-blocked-soft" : sign === "@" ? "text-dim" : ""}`}><Linked text={sign === "@" ? text : `${sign || " "} ${text}`} />{"\n"}</div>)}</div></pre>}</Folded>;
 
 /** What became of the lines of a text. Two long ones are told apart by their beginnings and ends alone. */
 export function linesOf(before: string, after: string): [Sign, string][] {
@@ -82,7 +78,7 @@ function Patch({ text }: { text: string }) {
     // the first place needs no sign that another one begins
     else if (!/^\*\*\* End/.test(line) && !(line.trim() === "@@" && files[files.length - 1]!.lines.length === 0)) files[files.length - 1]!.lines.push(/^[+-]/.test(line) ? [line[0] as Sign, line.slice(1)] : /^(?:@@|\*\*\*)/.test(line) ? ["@", line] : ["", line.slice(1)]);
   }
-  return <>{files.map(({ path, more, lines }, i) => <Fragment key={i}><File path={path} more={more} />{lines.some(([, line]) => line) && <Lines lines={lines} />}</Fragment>)}</>;
+  return <>{files.map(({ path, more, lines }, i) => <div key={i} className={i > 0 ? APART : ""}><File path={path} more={more} />{lines.some(([, line]) => line) && <Lines lines={lines} />}</div>)}</>;
 }
 
 /** The steps of a plan, by how far each is. */
@@ -99,7 +95,7 @@ const Questions = ({ asked }: { asked: readonly Asked[] }) => <ol className="fle
   const { header, question, options } = one, { labels, own } = chosenIn(one);
   const line = (label: string, chosen: boolean, more?: ReactNode): ReactNode => <li key={label} className={`flex gap-2 ${chosen ? "" : "text-dim"}`}>{chosen ? <Check size={13} className="mt-1 flex-none text-done" /> : <Circle size={13} className="mt-1 flex-none" />}<div className="min-w-0 flex-1 wrap-anywhere">{chosen && <span className="sr-only">{words.answer} </span>}{label}{more}</div></li>;
   return <li key={i}>{header && <p className="text-xs text-dim">{header}</p>}<p className="font-medium wrap-anywhere whitespace-pre-wrap text-strong">{question}</p>
-    <ul className="mt-1.5 flex flex-col gap-1">{options.map(({ label, description, preview }) => line(label, labels.includes(label), <>{description && <p className="text-xs text-dim">{description}</p>}{preview && <pre className="mt-1 overflow-x-auto overscroll-x-contain rounded-sm bg-raised p-2 text-xs/normal"><Drawing text={preview} /></pre>}</>))}{own && line(own, true)}</ul></li>;
+    <ul className="mt-1.5 flex flex-col gap-1">{options.map(({ label, description, preview }) => line(label, labels.includes(label), <>{description && <p className="text-xs text-dim">{description}</p>}{preview && <pre className="mt-1 overflow-x-auto overscroll-x-contain rounded-sm bg-raised p-2 text-xs/normal"><Linked text={preview} /></pre>}</>))}{own && line(own, true)}</ul></li>;
 })}</ol>;
 
 /** What a tool was given, the way a person reads it: a command, a change, a question, a plan, a file, or else each thing by its name. null where its line said all of it. `whole`: what came of it stands there too. */
@@ -112,7 +108,7 @@ function given(input: Given, summary: string, answer: string, ok: boolean | null
   const file = named(["file_path", "path", "filePath", "notebook_path", "target_file", "TargetFile", "AbsolutePath", "Path"]), head = file && <File path={file} />;
   const was = ["old_string", "oldText", "old_str", "oldString", "Target"], is = ["new_string", "newText", "new_str", "newString", "Replacement"];
   const edits = (list(input["edits"]) ?? [input]).filter((edit) => [...was, ...is].some((name) => typeof edit[name] === "string"));
-  if (edits.length > 0) return { shown: <>{head}{edits.map((edit, i) => <Lines key={i} lines={linesOf(named(was, edit) ?? "", named(is, edit) ?? "")} />)}</>, whole: ok === true };
+  if (edits.length > 0) return { shown: <>{head}{edits.map((edit, i) => <div key={i} className={i > 0 ? APART : ""}><Lines lines={linesOf(named(was, edit) ?? "", named(is, edit) ?? "")} /></div>)}</>, whole: ok === true };
   const asked = askedIn(input, answer);
   if (asked) return { shown: <Questions asked={asked} />, whole: asked.every(({ answer }) => answer) && !NOTED.test(answer) };
   const steps = list(input["todos"]) ?? list(input["plan"]);
@@ -130,5 +126,5 @@ function given(input: Given, summary: string, answer: string, ok: boolean | null
 export function Step({ detail: { given: input, answer }, ok, summary }: { detail: Detail; ok: boolean | null; summary: string }) {
   const { shown, whole } = given(input, summary, answer ?? "", ok), said = answer?.trim() && !whole ? answer : null;
   if (!shown && said === null) return <p className="px-3 pb-2 text-xs text-dim">{t.nothingMore}</p>;
-  return <div className="mb-2 divide-y divide-hair overflow-hidden rounded-md border border-hair-strong bg-code font-mono text-xs/normal">{shown}{said !== null && <Long text={said} />}</div>;
+  return <div className="mb-2 overflow-hidden rounded-lg bg-code font-mono text-xs/normal forced-colors:border">{shown}{said !== null && <div className={shown ? APART : ""}><Long text={said} /></div>}</div>;
 }
