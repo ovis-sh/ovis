@@ -58,7 +58,7 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 contrast-more:bg-raised contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, front, drafts, draftKey, model, asked, conversation, send, returned }: { address: string; pane: Pane; front: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[], over: string | undefined) => Promise<void>; /** Takes what a stop gave back. */ returned: (back: Back) => void }) {
+export function Composer({ address, pane, front, drafts, draftKey, model, asked, conversation, send, returned }: { address: string; pane: Pane; front: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void>; /** Takes what a stop gave back. */ returned: (messages: Back) => void }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
@@ -144,13 +144,21 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     write("");
   };
 
+  /** A syllable still being put together goes into the box before `then`; else the keyboard would write it over what comes there, or into the emptied one. */
+  const composed = (then: () => void): void => {
+    const field = box.current;
+    if (!composing.current || !field) return then();
+    composing.current = false;
+    field.blur();
+    field.focus();
+    setTimeout(() => composed(then));
+  };
   /** When something was sent: a double tap does so once, also where another chip or the way to stop has come under the finger. */
   const tapped = useRef(0);
   const submit = (): void => {
     if (Date.now() - since.current < FRESH_MS) return;
     const field = box.current!;
-    // a syllable still being put together goes into the box first; else the keyboard would write it into the emptied one
-    if (composing.current) { composing.current = false; field.blur(); field.focus(); setTimeout(submit); return; }
+    if (composing.current) return composed(submit);
     // whatever it was: with an empty box the way to stop comes in place of this one
     tapped.current = Date.now();
     if (asked) return reply(asked);
@@ -188,9 +196,8 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     return true;
   };
   const say = (text: string, files: readonly File[]): void => {
-    const first = waiting(text), over = drafts.over.get(draftKey);
-    drafts.over.delete(draftKey);
-    went(draftKey, first, send(withComments(first, text), files, over));
+    const first = waiting(text);
+    went(draftKey, first, send(withComments(first, text), files));
   };
 
   /** Ends what the agent does now. It is worth nothing later, so without a connection it only says so. */
@@ -200,7 +207,8 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     if (stopped === t.stopping) return;
     setStopped(t.stopping);
     const receipt = await act(`${at}/stop`, { request: uuid() }).catch(() => navigator.onLine ? { result: "unclear" as const } : null);
-    if (receipt?.result === "delivered" && receipt.back) returned(receipt.back);
+    const back = receipt?.result === "delivered" && receipt.back;
+    if (back) composed(() => returned(back));
     setStopped(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
   };
 

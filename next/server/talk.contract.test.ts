@@ -106,7 +106,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
 
   it("puts a message in the place of the words that stand in the line, once somebody has seen them", async () => {
     await using ovis = await open();
-    await ovis.agent({ draft: "half a thou\n\nand more" });
+    await ovis.agent({ draft: "half a thou\n\nand ", behind: "more" });
     await until(() => ovis.screen(), (screen) => screen.includes("and more"));
     const refused = await ovis.message("Fix it");
     expect(refused).toMatchObject({ result: "refused", why: "draft", draft: "half a thou and more" });
@@ -120,13 +120,18 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await using ovis = await open();
     await ovis.agent({ holds: true });
     const words = ["The first one", "The second\none (it's longer)"];
-    for (const text of words) expect(await ovis.message(text)).toMatchObject({ result: "delivered" });
-    const stopped = await ovis.stop();
-    expect(stopped).toMatchObject({ result: "delivered", back: { messages: words, line: "The first one The second one (it's longer)" } });
-    expect(await ovis.message("Another one", { over: stopped.result === "delivered" ? stopped.back!.line : undefined })).toMatchObject({ result: "delivered" });
+    const back: { request: string; text: string }[] = [];
+    for (const text of words) back.push({ request: (await ovis.message(text)).request, text });
+    // somebody who writes on before the stop is over is not asked either
+    const [stopped, next] = await Promise.all([ovis.stop(), ovis.message("Another one")]);
+    expect([stopped, next]).toMatchObject([{ result: "delivered", back }, { result: "delivered" }]);
     expect((await ovis.agent()).messages).toEqual([...words, "Another one"]);
     // of this turn it gives back what was said in it
-    expect(await ovis.stop()).toMatchObject({ back: { messages: ["Another one"] } });
+    expect(await ovis.stop()).toMatchObject({ back: [{ request: next.request, text: "Another one" }] });
+    // what somebody made of it in the terminal is theirs
+    await ovis.agent({ draft: "Another one, and more" });
+    await until(() => ovis.screen(), (screen) => screen.includes("and more"));
+    expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "draft", draft: "Another one, and more" });
   }, 60_000);
 
   it("sends a message that ends in the sign for a new line", async () => {

@@ -71,9 +71,9 @@ export class ScriptedPc {
   /** What happens in the terminal when an answer or a message was typed. */
   onAnswer: (question: Question, answer: Answer) => void = (question) => { this.gone(keyOf(question)); };
   onMessage: (pane: string, message: Message) => void = () => {};
-  /** By pane, what stands in the line of its terminal, and what a stop puts there. */
+  /** By pane, what stands in the line of its terminal; and what a stop gives back. */
   readonly lines = new Map<string, string>();
-  puts: string[] = [];
+  back: { request: string; text: string }[] = [];
   /** Every change asked of its tabs, and what happens then: the pane it made. */
   readonly layouts: Change[] = [];
   onChange: ((change: Change) => string | null) | null = null;
@@ -332,8 +332,7 @@ export class ScriptedPc {
     } else {
       this.typed.push(`${pane} stops`);
       this.change(pane, { status: "idle" });
-      const messages = this.puts.splice(0), line = messages.join(" ");
-      if (line) return this.lines.set(pane, line), { request, result: "delivered", back: { messages, line } };
+      if (this.back.length > 0) return { request, result: "delivered", back: this.back.splice(0) };
     }
     return { request, result: "delivered" };
   }

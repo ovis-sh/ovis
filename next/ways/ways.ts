@@ -463,9 +463,10 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay clears half a thought", "pay gets Fix it"]);
   } },
 
-  "what a stop gives back is in the box again with its files, and the next message takes its place in the terminal": { async walk({ page, pc, open }) {
+  "what a stop gives back is in the box again with its files, before what was begun since": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
+    pc.onMessage = (_, { request, text, files }) => { pc.back.push({ request, text: [text, ...files].join("\n") }); };
     await open();
     await write(page, "The first one");
     await until(() => pc.typed.length === 1);
@@ -473,19 +474,24 @@ export const WAYS: Ways = {
     await page.locator("input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") });
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);
-    // the last one came from another device
-    pc.puts = ["The first one", "And this\n/shop/.ovis/shot.png", "Theirs"];
+    // and one from another device
+    pc.back.push({ request: crypto.randomUUID(), text: "Theirs" });
     await Bun.sleep(1_000);
+    pc.delayMs = 1_000;
     await page.getByRole("button", { name: "Stop" }).tap();
-    await until(async () => await box(page).inputValue() === "The first one\nAnd this\nTheirs");
+    // begun while it stops, with a syllable that is still being put together. Only Chromium lets a test do so
+    const keys = page.context().browser()!.browserType().name() === "chromium" ? await page.context().newCDPSession(page) : null;
+    await box(page).tap();
+    await page.keyboard.type("Or ");
+    if (keys) await keys.send("Input.imeSetComposition", { text: "한", selectionStart: 1, selectionEnd: 1 }); else await page.keyboard.type("한");
+    await until(async () => await box(page).inputValue() === "The first one\nAnd this\nTheirs\nOr 한");
+    await page.keyboard.type("글");
+    equal(await box(page).inputValue(), "The first one\nAnd this\nTheirs\nOr 한글");
     await see(page.locator("form").getByText("shot.png"));
     equal(await page.locator(".mine", { hasText: "The first one" }).count(), 0);
-    await write(page, "Another one");
-    await until(() => pc.typed.length === 5);
-    deepEqual(pc.typed.slice(2), ["pay stops", "pay clears The first one And this\n/shop/.ovis/shot.png Theirs", "pay gets Another one /shop/.ovis/shot.png"]);
-    await write(page, "And one more");
-    await until(() => pc.typed.length === 6);
-    deepEqual(pc.typed[5], "pay gets And one more");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 4);
+    deepEqual(pc.typed.slice(2), ["pay stops", "pay gets The first one\nAnd this\nTheirs\nOr 한글 /shop/.ovis/shot.png"]);
   } },
 
   "a key that is held sends no command it took from the list, and stops nobody": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

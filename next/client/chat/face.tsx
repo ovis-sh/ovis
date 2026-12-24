@@ -3,6 +3,7 @@ import { addressOf, linkToFile, pictureOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { Card } from "../card.tsx";
 import { type Back, Composer } from "../composer.tsx";
+import type { Draft } from "../drafts.ts";
 import { useModel } from "../model.tsx";
 import { answerTo } from "../news.ts";
 import type { Sent } from "../outbox.ts";
@@ -38,14 +39,15 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceP
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
   }), [terminal, outbox, drafts, reader, address, pane.id, draftKey, pc.watch]);
   const send = (what: Sent["what"]): Promise<void> => outbox.send(address, pane.id, what);
-  // into the box, with its files where it was sent from here, and out of the chat, whose record does not have it
-  const returned = ({ messages, line }: Back): void => {
-    const here = [...sent];
-    drafts.over.set(draftKey, line);
-    for (const said of messages) {
-      const at = here.findLastIndex(({ what }) => what.kind === "message" && [what.text.trimEnd(), ...what.files.map(({ path }) => path)].filter(Boolean).join("\n") === said);
-      if (at < 0) drafts.add(draftKey, { text: said, files: [] }); else act.edit(here.splice(at, 1)[0]!);
-    }
+  // into the box, with their files where they were sent from here, before what was begun since; and out of the chat, whose record does not have them
+  const returned = (messages: Back): void => {
+    const all = messages.map(({ request, text }): Draft => {
+      const what = outbox.items().find((item) => item.request === request)?.what;
+      outbox.forget(request);
+      return what?.kind === "message" ? { text: what.text, files: what.files.map(({ file }) => file) } : { text, files: [] };
+    });
+    all.push(drafts.of(draftKey));
+    drafts.put(draftKey, { text: all.map(({ text }) => text).filter(Boolean).join("\n"), files: all.flatMap(({ files }) => files) });
   };
   const answered = question && answerTo(sent, address, question);
   const answer = (options: string[], text: string | null): void => { if (question) void send({ kind: "answer", question, options, text }); };
@@ -57,7 +59,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceP
       {/* a dialog that only the terminal can answer leaves nothing to write */}
       {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} front={front} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
         returned={returned}
-        send={(text, files, over) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end(), over })} />}
+        send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
     </PictureAddress.Provider></BoxAddress.Provider>
   );
 }
