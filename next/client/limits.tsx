@@ -1,7 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { Check, ChevronDown, ChevronRight, Clock, Layers, Monitor, RefreshCw, RotateCw } from "lucide-react";
-import { type ReactElement, type ReactNode, useState } from "react";
+import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Account, type Choice, foldable, isOver, percentOf, serviceOf, SORTS, sourcesOf, type Tone, toneOf, type Window } from "./allowance.ts";
 import { within } from "./outbox.ts";
 import { Mark } from "./parts.tsx";
@@ -10,7 +10,7 @@ import { pcOf } from "./pcs.ts";
 import { amount, clock, percent, since, t, until } from "./words.ts";
 
 /** What a finger presses is larger than what it sees. */
-const SMALL = "relative flex h-6 flex-none items-center rounded-sm text-xs font-medium text-dim hover:bg-hover hover:text-text touch:after:absolute touch:after:-inset-2.5 touch:after:content-['']";
+const SMALL = "relative flex h-6 flex-none items-center rounded-sm text-xs font-medium text-dim hover:bg-hover hover:text-text touch:after:absolute touch:after:-inset-x-1 touch:after:-inset-y-2.5 touch:after:content-['']";
 const TEXT: Record<Tone, string> = { high: "text-blocked", warn: "text-notice", ok: "text-strong" }, BAR: Record<Tone, string> = { high: "bg-blocked", warn: "bg-notice", ok: "bg-primary" };
 
 interface Shown { chosen: Choice; change: (some: Partial<Choice>) => void; now: number }
@@ -23,15 +23,18 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
     setAsking(true);
     void Promise.allSettled(shown.filter(({ connection }) => connection === "live").map(({ address }) => fetch(`${address}/v1/limits`, { cache: "no-store", signal: within(20_000) }))).then(() => setAsking(false));
   };
+  // it takes the place of the button that was pressed while this was loading
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (tapped) button.current?.focus({ preventScroll: true }); }, []);
   return (
     <Popover.Root defaultOpen={tapped}>
-      <Popover.Trigger render={children} />
+      <Popover.Trigger ref={button} render={children} />
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={6} collisionPadding={12} className="z-10">
           <Popover.Popup initialFocus={false} className="flex max-h-[min(var(--available-height),calc(var(--height,100vh)-10rem))] w-95 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-lg border border-hair-strong bg-panel shadow-menu outline-none">
             <div className="flex flex-none flex-col gap-2 border-b border-hair px-3 py-2.5">
               <header className="flex items-center gap-1 touch:gap-2">
-                <Popover.Title className="mr-auto flex-none text-sm/none font-semibold tracking-tight text-strong">{t.usage}</Popover.Title>
+                <Popover.Title className="mr-auto min-w-0 truncate text-sm/tight font-semibold tracking-tight text-strong">{t.usage}</Popover.Title>
                 {pcs.length > 1 && <Source pcs={pcs} source={shown.length === pcs.length ? "*" : shown[0]!.address} change={change} />}
                 <button type="button" className={`${SMALL} border border-hair px-2`} onClick={() => change({ count: chosen.count === "left" ? "used" : "left" })}>{t.counts[chosen.count]}</button>
                 <button type="button" className={`${SMALL} w-6 justify-center`} aria-label={t.readAgain} title={t.readAgain} aria-busy={asking} onClick={askAgain}><RefreshCw size={12} className={asking ? "animate-spin motion-reduce:animate-none" : ""} /></button>
@@ -62,7 +65,7 @@ function Source({ pcs, source, change }: { pcs: readonly PcView[]; source: strin
       <Menu.Trigger className={`${SMALL} min-w-0 max-w-34 shrink gap-1 border border-hair px-2`} aria-label={`${t.readFrom}: ${name}`}><Icon size={11} className="flex-none" /><span className="truncate">{name}</span><ChevronDown size={10} className="flex-none" /></Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner align="end" sideOffset={4} className="z-20">
-          <Menu.Popup className="min-w-45 rounded-lg border border-hair-strong bg-raised p-1 shadow-menu outline-none">
+          <Menu.Popup className="max-h-(--available-height) min-w-45 overflow-y-auto overscroll-contain rounded-lg border border-hair-strong bg-raised p-1 shadow-menu outline-none">
             <Menu.RadioGroup value={source} onValueChange={(address: string) => change({ source: address === "*" ? address : decodeURIComponent(address.slice("/pc/".length)) })}>{all.map(({ address, name, icon: Icon }) =>
               <Menu.RadioItem key={address} value={address} closeOnClick className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm outline-none data-highlighted:bg-hover touch:min-h-11">
                 <Icon size={14} className="flex-none text-dim" /><span className="min-w-0 flex-1 truncate">{name}</span><Menu.RadioItemIndicator><Check size={14} /></Menu.RadioItemIndicator>
