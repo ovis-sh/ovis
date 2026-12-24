@@ -159,7 +159,7 @@ const fetchChat = (): void => { useChat.get().catch(() => {}); };
 const root = createRoot(document.getElementById("root")!);
 async function start(): Promise<void> {
   document.documentElement.lang = language;
-  followTheme();
+  const themed = followTheme();
   followKeyboard();
   // an iPad, which may have an app in a window
   if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});
@@ -171,7 +171,7 @@ async function start(): Promise<void> {
     event.preventDefault();
     go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
   });
-  const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open()]);
+  const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open(), Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 

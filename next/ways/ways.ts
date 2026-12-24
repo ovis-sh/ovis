@@ -1440,6 +1440,43 @@ export const WAYS: Ways = {
     equal(pc.looked, 1);
   } },
 
+  "a light page is light from its first picture on": { async walk({ page, open }) {
+    // the page without what draws it
+    await page.route(/\/assets\/index-[^/]*\.js$/, (route) => route.abort());
+    const colour = (): Promise<string> => page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()"), [light, dark] = ["#fbfcfd", "#15171b"];
+    await page.emulateMedia({ colorScheme: "light" });
+    await open();
+    equal(await colour(), light);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.reload();
+    equal(await colour(), dark);
+    // and not where somebody has a dark theme for the light side, their own or one of ours
+    for (const [kept, wanted] of [[{ settings: { theme: "light" } }, light], [{ themes: { lightTheme: "tokyo-night" } }, dark], [{ "custom-themes": { light: "a" }, "custom-theme-rows": { light: { id: "custom:a", mode: "dark" } } }, dark], [{ themes: {}, "custom-themes": {} }, light]] as const) {
+      await page.evaluate((kept) => { for (const [name, value] of Object.entries(kept)) localStorage.setItem(`ovis:${name}`, JSON.stringify(value)); }, kept);
+      await page.reload();
+      equal(await colour(), wanted);
+    }
+  } },
+
+  "a theme that somebody brought to the old client is here as well, also in the terminal": { async walk({ page, open }) {
+    const names = "bg bg-panel bg-elevated bg-hover bg-input border border-strong text text-dim text-strong accent accent-tint primary primary-text notice scrim shadow-card shadow-drawer status-working status-working-tint status-blocked status-blocked-tint status-done status-done-tint syntax-function syntax-keyword syntax-string syntax-number syntax-type syntax-variable syntax-meta".split(" ");
+    const vars = { ...Object.fromEntries(names.map((name) => [name, "#aabbcc"])), bg: "#102030", "bg-panel": "#203040", "shadow-card": "0 0 0 1px var(--border)" }, terminal = { background: "#112233", foreground: "#ddeeff", cursor: "#ddeeff", selectionBackground: "#33445580" };
+    const rows = (more: object): string => JSON.stringify({ dark: { id: "custom:0123abcd", mode: "dark", vars: { ...vars, ...more }, terminal } });
+    await page.addInitScript(([themes, rows]) => { localStorage.setItem("ovis:settings", '{"theme":"dark","darkTheme":"codex"}'); localStorage.setItem("ovis:custom-themes", themes!); if (!localStorage.getItem("ovis:custom-theme-rows")) localStorage.setItem("ovis:custom-theme-rows", rows!); }, [JSON.stringify({ themes: [], dark: "0123abcd", light: null }), rows({})]);
+    await open("/next/pane/pay/terminal");
+    const terminalIs = (color: string): Promise<void> => until(async () => await page.locator("section.terminal").evaluate((box) => getComputedStyle(box).backgroundColor) === color);
+    await terminalIs("rgb(17, 34, 51)");
+    equal(await page.evaluate("getComputedStyle(document.querySelector('.pane')).backgroundColor"), "rgb(32, 48, 64)");
+    equal(await page.locator('meta[name="theme-color"]').getAttribute("content"), "#0d1a27");
+    // one with something else than a colour in it is not drawn at all
+    await page.evaluate((rows) => { localStorage.setItem("ovis:custom-theme-rows", rows); }, rows({ text: "url(https://example.invalid/)" }));
+    await page.reload();
+    await see(page.locator("section.terminal"));
+    await Bun.sleep(300);
+    equal(await page.locator("html").getAttribute("data-palette"), "codex");
+    equal(await page.evaluate("document.documentElement.style.getPropertyValue('--own-bg')"), "");
+  } },
+
   "on a PC where nothing was begun yet, the guide for the first run comes once, from today's screens": { async walk({ page, pc, first, open }) {
     pc.gone(...[...pc.entities.keys()].filter((key) => !key.startsWith("pc")));
     const asked: string[] = [];

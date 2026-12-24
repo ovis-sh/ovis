@@ -1,3 +1,4 @@
+import { ONE_SIDED } from "./one-sided.ts";
 import { recall, remember } from "./remember.ts";
 import { PAGE } from "./way.ts";
 
@@ -109,9 +110,6 @@ export function lastOpen(id: string): string | undefined {
   return Array.isArray(kept) ? kept.find((entry): entry is [string, string] => Array.isArray(entry) && entry[0] === `pc:${id}:${id}` && typeof entry[1] === "string")?.[1] : undefined;
 }
 
-/** The themes that are only dark or only light. Somebody can choose one for the other as well, and then has it as it is. */
-const ONE_SIDED: Readonly<Record<string, "dark" | "light">> = { "catppuccin-latte": "light", "tokyo-night": "dark", "tokyo-night-day": "light" };
-
 /**
  * The theme somebody chose for light or for dark; one this client has no colours for is Codex. A record from before
  * there was one for each has its palette, and Amber where it names none.
@@ -122,15 +120,24 @@ function chosen(mode: "dark" | "light"): string {
   return typeof name === "string" ? name : "codex";
 }
 
-/** Light or dark, as chosen or as the device is, and the colours, sizes and fonts chosen. */
-export function followTheme(): void {
+/** The terminal's colours of a theme somebody brought along, once the page is drawn in it (own-theme.ts). */
+export const brought: { terminal?: Readonly<Record<string, string>> } = {};
+
+/** Light or dark, as chosen or as the device is, and the colours, sizes and fonts chosen. Over once the page has its colours. */
+export function followTheme(): Promise<void> {
   const dark = matchMedia("(prefers-color-scheme: dark)");
+  let shown: "dark" | "light", drawn = Promise.resolve();
+  // a phone's own bars, or that of the installed app's window, take the colour of the header beside them, and their signs what stands out on it
+  const bar = (): void => document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim());
   const paint = (): void => {
-    const mode = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode);
+    const mode = shown = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode);
     // both halves of a pair have one name here
     Object.assign(document.documentElement.dataset, { theme: ONE_SIDED[name] ?? mode, palette: name.replace(/-(?:latte|day)$/, "") });
-    // a phone's own bars take the colour of the header beside them, and their signs what stands out on it
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim());
+    bar();
+    // a theme file somebody brought along
+    const own = (saved("ovis:custom-themes") as Record<string, unknown> | null)?.[mode];
+    if (typeof own === "string") drawn = import("./own-theme.ts").then(({ draw }) => { if (shown === mode) { draw(mode, own); bar(); } })
+      .catch((error: unknown) => { console.warn(error); setTimeout(() => { if (shown === mode) paint(); }, 10_000); });
   };
   dark.addEventListener?.("change", paint);
   paint();
@@ -142,4 +149,5 @@ export function followTheme(): void {
   if (settings.chatWidth) dataset["chat"] = settings.chatWidth;
   if (uiFont) style.setProperty("--font-ui", uiFont === "system-ui" ? "system-ui, sans-serif" : withOurs(uiFont));
   if (chatFont) style.setProperty("--font-chat", withOurs(chatFont));
+  return drawn;
 }
