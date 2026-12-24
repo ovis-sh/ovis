@@ -26,9 +26,10 @@ function prose(text: string): string {
 /** The newest first of what somebody wrote and of the answers that hold `words`, in this order and whatever blanks are between them. */
 export async function search(records: Records, record: string, words: string, before?: string): Promise<Omit<Finds, "conversation">> {
   const pattern = new RegExp(words.trim().split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join(" "), "iu");
-  const finds: Finds["finds"] = [], until = Date.now() + LONG_MS;
+  const finds: Finds["finds"] = [], ends: string[] = [], until = Date.now() + LONG_MS;
   for (let at = before; ;) {
     const page = await records.read(record, at === undefined ? {} : { before: at });
+    if (at !== undefined) ends.push(at);
     for (const entry of (page?.entries ?? []).toReversed()) {
       if ((entry.type !== "user" && entry.type !== "text") || (entry.type === "text" && entry.update)) continue;
       // what a person wrote stands there as they wrote it
@@ -36,10 +37,10 @@ export async function search(records: Records, record: string, words: string, be
       if (!found) continue;
       const { index, 0: { length } } = found, end = index + length;
       const lead = index <= LEAD ? text.slice(0, index) : `…${text.slice(index - LEAD, index).replace(/^\S*\s/, "")}`;
-      finds.push({ entry: entry.id, mine: entry.type === "user", at: entry.at, lead, words: text.slice(index, end), rest: text.slice(end, end + REST) });
+      finds.push({ entry: entry.id, mine: entry.type === "user", at: entry.at, end: at ?? null, lead, words: text.slice(index, end), rest: text.slice(end, end + REST) });
     }
-    if (!page || page.before === null || page.before === at) return { finds, before: null };
+    if (!page || page.before === null || page.before === at) return { finds, ends, before: null };
     at = page.before;
-    if (finds.length >= MANY || Date.now() > until) return { finds, before: at };
+    if (finds.length >= MANY || Date.now() > until) return { finds, ends, before: at };
   }
 }
