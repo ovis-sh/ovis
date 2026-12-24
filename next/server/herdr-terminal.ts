@@ -43,16 +43,22 @@ export interface Asked {
   place(): Promise<string>;
 }
 
-const ROW = new RegExp(`${"\x1b"}\\[(\\d+);1H`);
-/** Whether an update paints every cell of a screen of this size: herdr writes each row from its first one on. A letter that is not ASCII may have two. */
+const PLACE = new RegExp(`${"\x1b"}\\[(\\d+);(\\d+)H`);
+/** Whether an update paints every cell of a screen of this size. A letter that is not ASCII may have two, and herdr says the place of what stands after it. */
 function isWhole(update: string, { columns, rows }: Grid): boolean {
-  const cells = new Map<number, string>(), parts = Buffer.from(update, "latin1").toString().split(ROW);
-  for (let at = 1; at < parts.length; at += 2) cells.set(Number(parts[at]), (cells.get(Number(parts[at])) ?? "") + Bun.stripANSI(parts[at + 1]!));
-  return cells.size === rows && Array.from({ length: rows }, (_, row) => cells.get(row + 1) ?? "").every((row) => /^[ -~]*$/.test(row) ? row.length === columns : row.replace(/[^ -~]/gu, "  ").length >= columns);
+  /** For each row the first cell after those that are painted. */
+  const next = new Map<number, number>(), parts = Buffer.from(update, "latin1").toString().split(PLACE);
+  for (let at = 1; at < parts.length; at += 3) {
+    const row = Number(parts[at]), column = Number(parts[at + 1]), { length } = Bun.stripANSI(parts[at + 2]!).replace(/[^ -~]/gu, "  ");
+    if (length > 0 && column <= (next.get(row) ?? 1)) next.set(row, column + length);
+  }
+  return Array.from({ length: rows }, (_, row) => next.get(row + 1) ?? 0).every((end) => end > columns);
 }
 
-/** herdr throws a paste away that is longer than 1 MiB, so it goes in several, none of which ends in the middle of a letter or of a line's end. */
-const PASTE = new RegExp(`(${"\x1b"}\\[200~)([^]*?)(${"\x1b"}\\[201~)`, "g"), PIECES = /[^]{1,1000000}(?![\x80-\xbf]|(?<=\r)\n)/g;
+/** herdr takes 1 MiB at once at most. None of these ends in the middle of a letter or of a line's end. */
+export const PIECES = /[^]{1,1000000}(?![\x80-\xbf]|(?<=\r)\n)/g;
+const PASTE = new RegExp(`(${"\x1b"}\\[200~)([^]*?)(${"\x1b"}\\[201~)`, "g");
+/** A longer paste goes in several: herdr throws it away as a whole. */
 function pieces(bytes: Uint8Array): Uint8Array {
   if (bytes.length < 1_000_000) return bytes;
   return Buffer.from(Buffer.from(bytes).toString("latin1").replace(PASTE, (_, begin: string, text: string, end: string) => text.replace(PIECES, (piece) => begin + piece + end)), "latin1");
