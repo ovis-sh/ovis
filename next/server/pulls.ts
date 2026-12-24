@@ -11,6 +11,8 @@ const WITHOUT_MS = 10 * 60_000;
 const MOST = 50;
 /** So many that were spoken of in a workspace, looked for in so many pages of a chat. */
 const SPOKEN = 8, PAGES = 10;
+/** After so long without a look a record may have grown by a night of work: it is gone through page by page again. */
+const LONG_MS = 10 * FRESH_MS;
 const ORDER: readonly Pull["state"][] = ["failing", "changes", "pending", "open", "draft", "merged", "closed"];
 const ADDRESS = /https:\/\/github\.com\/([A-Za-z0-9][\w.-]{0,99})\/([A-Za-z0-9][\w.-]{0,99})\/pull\/([1-9]\d{0,8})(?![\w-])/g;
 
@@ -40,12 +42,12 @@ export class Pulls {
   #repos = new Map<string, { branches: readonly string[]; pulls: Map<string, Known[]>; next: number }>();
   /** By workspace, those that were spoken of there. */
   #spoken = { next: 0, asking: false, of: new Map<string, Known[]>() };
-  /** By pane, what was found in its chat, how its terminal and its record stood then, and how far that was read. */
-  #found = new Map<string, { mark: string | undefined; chat: NonNullable<Chat>; said: string; after: string | null; all: readonly Mention[] }>();
+  /** By pane, what was found in its chat, how its terminal and its record stood then, and how far that was read, and when. */
+  #found = new Map<string, { mark: string; chat: NonNullable<Chat>; said: string; after: string | null; at: number; all: readonly Mention[] }>();
 
   constructor(private readonly chats: { find(pane: string): Promise<{ agent?: { records?: Records | undefined } | undefined; chat: Chat }> }, private readonly gh: readonly string[] = ["gh"]) {}
 
-  /** `marks`: by pane, what changes with its terminal. */
+  /** `marks`: by each pane with an agent, what changes with its terminal and with the conversation in it. */
   place(workspaces: readonly Workspace[], marks: ReadonlyMap<string, string>): Workspace[] {
     const repos = new Map<string, { folder: string; branches: Set<string> }>();
     for (const { repo, folder, branch } of workspaces) if (repo && folder && branch) {
@@ -84,12 +86,12 @@ export class Pulls {
   }
 
   async #ofChats(workspaces: readonly Workspace[], marks: ReadonlyMap<string, string>): Promise<Map<string, Known[]>> {
-    const spoken = new Map<string, string[]>(), panes = new Set(workspaces.flatMap(({ panes }) => panes));
-    for (const pane of this.#found.keys()) if (!panes.has(pane)) this.#found.delete(pane);
+    const spoken = new Map<string, string[]>(), open = new Set(workspaces.flatMap(({ panes }) => panes.filter((pane) => marks.has(pane))));
+    for (const pane of this.#found.keys()) if (!open.has(pane)) this.#found.delete(pane);
     for (const { id, panes } of workspaces) {
       const all: Mention[] = [];
       // one after the other: nobody waits for it, and it must not hold up what somebody waits for
-      for (const pane of panes) all.push(...await this.#mentionsIn(pane, marks.get(pane)).catch(() => this.#found.get(pane)?.all ?? []));
+      for (const pane of panes) if (open.has(pane)) all.push(...await this.#mentionsIn(pane, marks.get(pane)!).catch(() => this.#found.get(pane)?.all ?? []));
       if (all.length > 0) spoken.set(id, newest(all).map(({ address }) => address));
     }
     const addresses = [...new Set([...spoken.values()].flat())], known = new Map<string, Known[]>();
@@ -106,14 +108,14 @@ export class Pulls {
   }
 
   /** What the pane's agent and its person wrote last is looked through, and what the commands printed that opened one. */
-  async #mentionsIn(pane: string, mark: string | undefined): Promise<readonly Mention[]> {
-    const before = this.#found.get(pane);
+  async #mentionsIn(pane: string, mark: string): Promise<readonly Mention[]> {
+    const before = this.#found.get(pane), now = Date.now();
     // an agent may be at work for an hour, in which only its record changes
-    if (before && before.mark === mark && await before.chat.records.mark(before.chat.record).catch(() => null) === before.said) return before.all;
+    if (before && before.mark === mark && await before.chat.records.mark(before.chat.record).catch(() => null) === before.said) { before.at = now; return before.all; }
     const { agent, chat } = await this.chats.find(pane);
     if (!chat) {
-      // the agent is gone, and not only its record not found for now
-      if (!agent?.records) this.#found.delete(pane);
+      // another agent is there now, and not only the record of this one not found for now
+      if (agent?.records !== before?.chat.records) this.#found.delete(pane);
       return this.#found.get(pane)?.all ?? [];
     }
     const { records, record } = chat, said = await records.mark(record), found: Mention[] = [];
@@ -121,7 +123,7 @@ export class Pulls {
       const texts = [...stretch?.entries.flatMap((entry) => entry.type === "text" || entry.type === "user" ? [entry] : []) ?? [], ...stretch?.opened ?? []];
       found.push(...texts.flatMap(({ at, text }) => [...text.matchAll(ADDRESS)].map(([address]) => ({ address: address.toLowerCase(), at: at ?? 0 }))).reverse());
     };
-    const since = before?.chat.record === record && before.after !== null ? await records.read(record, { after: before.after }) : null;
+    const since = before?.chat.record === record && before.after !== null && now - before.at < LONG_MS ? await records.read(record, { after: before.after }) : null;
     let after = since?.after ?? null;
     if (since) look(since);
     else for (let page = 0, at: string | null = null; page < PAGES && newest(found).length < SPOKEN && (page === 0 || at !== null); page++) {
@@ -132,8 +134,8 @@ export class Pulls {
       // whoever waits for something else goes first
       await Bun.sleep(5);
     }
-    const all = newest([...found, ...since ? before!.all : []]);
-    this.#found.set(pane, { mark, chat, said, after, all });
+    const all = newest([...found, ...before?.chat.record === record ? before.all : []]);
+    this.#found.set(pane, { mark, chat, said, after, at: now, all });
     return all;
   }
 

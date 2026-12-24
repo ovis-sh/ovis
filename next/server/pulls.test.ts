@@ -43,6 +43,7 @@ it.skipIf(process.platform === "win32")("asks once for all branches of a reposit
 
 it.skipIf(process.platform === "win32")("tells those that were spoken of in a workspace or opened there by a command, also while its agent is still at work", async () => {
   const { gh, asked } = scripted("spoken", {}, { p0: { pullRequest: pull(7, {}, "PENDING") }, p1: { pullRequest: null }, p2: null });
+  let other: { records?: typeof records } | null = null;
   const record = join(root, "talk.jsonl"), at = (minute: number): string => new Date(Date.UTC(2026, 0, 1, 9, minute)).toISOString();
   const says = (minute: number, content: object[], type = "assistant"): void => appendFileSync(record, `${JSON.stringify({ type, uuid: `u${minute}`, timestamp: at(minute), message: { role: type, content } })}\n`);
   const runs = (minute: number, command: string, answer: string): void => {
@@ -54,7 +55,7 @@ it.skipIf(process.platform === "win32")("tells those that were spoken of in a wo
   runs(2, "rg -n 'gh pr create' docs", "docs/a.md: gh pr create prints https://github.com/c/d/pull/4");
   runs(3, "git push && gh pr create --fill", "https://github.com/A/b/pull/8");
   says(4, [{ type: "text", text: "It follows https://github.com/a/b/pull/7/files." }]);
-  const pulls = new Pulls({ find: async () => ({ chat: { records, record } }) }, [gh]), all = [{ ...workspace("a", "r"), panes: ["p"] }], marks = new Map([["p", "working"]]);
+  const pulls = new Pulls({ find: async () => other ? { agent: other, chat: null } : { agent: { records }, chat: { records, record } } }, [gh]), all = [{ ...workspace("a", "r"), panes: ["p"] }], marks = new Map([["p", "working"]]);
   await until(() => told(pulls, all, marks)[0] !== undefined);
   expect(told(pulls, all, marks)).toEqual(["7 pending"]);
   const numbers = (question: string): string[] => [...question.matchAll(/owner:"(\w+)",name:"\w+"\)\{pullRequest\(number:(\d+)/g)].map(([, owner, number]) => `${owner} ${number}`);
@@ -75,4 +76,11 @@ it.skipIf(process.platform === "win32")("tells those that were spoken of in a wo
   told(pulls, all, marks);
   await until(() => asked().length > 3);
   expect(numbers(asked()[3]!)[0]).toBe("c 6");
+  // its record is not found for now, and then another agent is there
+  for (const [at, agent, left] of [[244_000, { records }, 5], [305_000, {}, 0]] as const) {
+    other = agent;
+    now.mockImplementation(() => real() + at);
+    // the last look may still be going on
+    await until(() => { const [now] = told(pulls, all, new Map([["p", `${at}`]])); return left ? asked().length === left : now === undefined; });
+  }
 });
