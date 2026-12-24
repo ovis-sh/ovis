@@ -53,6 +53,16 @@ it("follows the stream, keeps what it knows through a lost connection, and is to
   await until((view) => view.connection === "signed_out");
 });
 
+it("tries again at once after a cut, however short the stream was, but not twice in a row", async () => {
+  const asked: number[] = [], retryMs = 1_000;
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { asked.push(performance.now()); return new Response(line({ type: "all", entities: [pc] })); } });
+  opened(server.url.origin, retryMs);
+  while (asked.length < 3) await Bun.sleep(5);
+  const [first, again, third] = asked as [number, number, number];
+  expect(again - first).toBeLessThan(retryMs / 2);
+  expect(third - again).toBeGreaterThan(retryMs - 50);
+});
+
 it("keeps what is known of a PC whose runtime has not answered since its Ovis was started", async () => {
   let say!: (event: Event) => void;
   server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: () => new Response(new ReadableStream({ start(controller) { say = (event) => controller.enqueue(new TextEncoder().encode(line(event))); say({ type: "all", entities: [{ ...pc, workspaces: ["w"] }, pane] }); } })) });
