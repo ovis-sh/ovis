@@ -102,7 +102,7 @@ export function shop(): Map<string, ScriptedPc> {
     ...workspace("landing", "landing", ["copy"]),
     pane("copy", agy, "idle", "첫 화면 문구", { since: now - 25 * 60 * MINUTE }),
   );
-  desk.agents = [claude, codex, agy, pi];
+  desk.agents = [{ ...claude, permissions: ["acceptEdits", "plan", "bypassPermissions"], efforts: ["low", "high"] }, codex, agy, pi];
   desk.earlier.set("/home/me/shop", [
     { agent: claude, resume: "7f1c", title: "결제 중복 막기", at: now - MINUTE, pane: "pay" }, { agent: codex, resume: "a2b4", title: "환불 메일 문구", at: now - 26 * 60 * MINUTE, pane: null }, { agent: claude, resume: "c3d9", title: "결제 화면의 느린 첫 그림", at: now - 90 * 60 * MINUTE, pane: null },
   ]);

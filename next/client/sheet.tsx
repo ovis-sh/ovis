@@ -4,7 +4,7 @@ import type { Choice } from "./more.tsx";
 import { UNDER } from "./parts.tsx";
 import { t } from "./words.ts";
 
-const EASE = "duration-300 ease-[cubic-bezier(.32,.72,0,1)] data-swiping:duration-0";
+const EASE = "duration-200 ease-[cubic-bezier(.32,.72,0,1)] data-swiping:duration-0";
 
 /** A panel that comes in over the page from below. It goes with a swipe, a tap beside it, Escape. */
 export function Sheet({ label, trigger, tapped, open, onClose, focus, children }: { label: string; children: ReactNode } & ({ trigger: ReactElement; tapped: boolean; open?: never; onClose?: never; focus?: never } | { trigger?: never; tapped?: never; open: true; onClose: () => void; focus: () => HTMLElement | null })) {
