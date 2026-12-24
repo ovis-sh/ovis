@@ -27,10 +27,10 @@ export function Mark({ agent, size = 18, tint = "" }: { agent: { id: string; nam
 }
 
 /** How a pane stands, as the one small sign the tabs and the list have for it. At rest it has none. */
-export function StatusSign({ status, failed = false }: { status: Status; failed?: boolean | undefined }): ReactNode {
+export function StatusSign({ status, failed = false, background = false }: { status: Status; failed?: boolean | undefined; background?: boolean | undefined }): ReactNode {
   if (failed) return <TriangleAlert size={14} className="flex-none text-blocked" role="img" aria-label={t.stopped} />;
   switch (status) {
-    case "working": return <i className="mx-px block size-2 flex-none rounded-full bg-working" role="img" aria-label={t.working} />;
+    case "working": return background ? <i className="mx-px block size-2 flex-none rounded-full border-2 border-working" role="img" aria-label={t.background} /> : <i className="mx-px block size-2 flex-none rounded-full bg-working" role="img" aria-label={t.working} />;
     case "blocked": return <i className="w-2.5 flex-none text-center text-sm/none font-semibold text-blocked not-italic" role="img" aria-label={t.question}>?</i>;
     case "done": return <Check size={12} strokeWidth={2.5} className="flex-none text-done" role="img" aria-label={t.done} />;
     case "idle": case "unknown": return null;
