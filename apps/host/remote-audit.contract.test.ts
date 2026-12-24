@@ -91,3 +91,28 @@ it("logs a WebSocket frame of a program that names itself, without the text it t
   ]);
   expect(readFileSync(join(root, AUDIT_FILE), "utf8")).not.toContain("hunter2");
 });
+
+it("logs who types into a terminal of the new screens, or takes it, and on which pane, but not what", async () => {
+  const before = lines().length;
+  const open = async (more: string) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/v1/panes/w9%3Ap9/terminal?viewer=v&columns=80&rows=24&fit=always${more}`, { headers: { "x-ovis-client": "phone" } } as unknown as string[]);
+    const opened = deferred<void>();
+    ws.addEventListener("open", () => opened.resolve());
+    await bounded(opened.promise, 10_000, "the terminal's socket");
+    const closed = deferred<void>();
+    ws.addEventListener("close", () => closed.resolve());
+    // once it is closed the server has heard all that was sent
+    return { type: (text: string) => ws.send(new TextEncoder().encode(text)), close: async () => { ws.close(); await bounded(closed.promise, 10_000, "its end"); } };
+  };
+  // that it is looked at, and a mouse on its way over it: nobody typed that
+  const looks = await open("");
+  for (const text of ["\x1b[I", "\x1b[<35;4;5M"]) looks.type(text);
+  await looks.close();
+  expect(lines().length).toBe(before);
+  const types = await open("&take=1");
+  for (const text of ["hunter2", "\r"]) types.type(text);
+  await types.close();
+  const phone = { who: { via: "local" }, client: "phone", target: { pane: "w9:p9" }, outcome: "handled" };
+  expect(lines().slice(before).map(({ at: _at, ...line }) => line)).toEqual([{ ...phone, what: "ws take-over" }, { ...phone, what: "ws input" }]);
+  expect(readFileSync(join(root, AUDIT_FILE), "utf8")).not.toContain("hunter2");
+});

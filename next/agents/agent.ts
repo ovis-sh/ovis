@@ -57,11 +57,11 @@ export interface Agent {
   unsaid?(terminal: string): string | null;
   /**
    * What tells that its turn has ended while something it started in it goes on, and wakes it when it ends: `told`, its
-   * words to the runtime beside its status; or, where the runtime does not hand those on, `shown`, its screen at rest,
-   * null while something covers that. The screen counts what an earlier turn started too, which nobody waits for: the
-   * `work` of a record leaves that out.
+   * words to the runtime beside its status; or, where the runtime does not hand those on, the `work` of its record, and
+   * with it `shown`, its screen at rest, null while something covers that. The screen counts what an earlier turn started
+   * too, which nobody waits for: the record leaves that out.
    */
-  background?: { told(words: string): boolean; shown(screen: Screen): boolean | null };
+  background?: { told?(words: string): boolean; shown?(screen: Screen): boolean | null };
   /**
    * What it calls the conversation, by the title it gives its terminal: null while that has no name, undefined where the
    * title only tells what it does now. Without this function all of the title is the name.
