@@ -124,7 +124,7 @@ function Row({ label, back, value, part, tone, old }: { label: string; back?: Re
   // less than half a percent is an empty bar, and nearly all of it a full one
   const width = part === undefined || part < .5 ? 0 : part >= 99.5 ? 100 : part;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-2 gap-y-1.5 text-xs/tight">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-2 gap-y-1.5 text-xs/4">
       <span className={`truncate font-medium ${old ? "text-dim" : "text-text"}`}>{label}</span>
       <span className="text-2xs/none text-dim tabular-nums">{back}</span>
       <b className={`min-w-[5.2em] text-right font-semibold tracking-tight tabular-nums ${old || !tone ? "text-dim" : TEXT[tone]}`}>{value}</b>
