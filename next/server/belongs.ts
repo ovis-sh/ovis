@@ -37,7 +37,7 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
   };
   /**
    * That of a line which began above the terminal, whose first or second row then goes on in the middle of it: in the first
-   * Codex keeps what was asked. Its own beginning and end there are enough, as links are drawn otherwise.
+   * Codex keeps what was asked. How that row goes on and how the line ends are enough, as a link between may be drawn otherwise.
    */
   const rest = (line: string): [at: number, much: number] => {
     const end = line.length > HEAD ? text.lastIndexOf(line.slice(-HEAD)) : -1, at = starts.slice(0, 2).find((row) => row <= end && line.includes(text.slice(row, row + HEAD)));
@@ -72,10 +72,10 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     const own = [...places].flatMap(([at, much]) => much === top.get(at) ? [at] : []);
     if (own.length === 0) continue;
     if (index === known) agrees = true;
-    // then whether it alone ends with the lowest, as a fork does in which the last words were said again. Then how many there are,
-    // then whether it ends there and is known and named, then how few are missing. Of two that say the same it is the known one,
-    // then the likelier, which comes first
-    const here = [lowest.filter((at) => own.includes(at)).length, Number(alone && ends && own.includes(lowest[0]!)), own.length, Number(ends && named && index === 0 && index === known), own.length / all];
+    // then whether all of it is there and it alone has the lowest, as a fork in which the last words were said again. Then how many
+    // there are, then whether it ends there and is known and named, then how few are missing. Of two that say the same it is the
+    // known one, then the likelier, which comes first
+    const here = [lowest.filter((at) => own.includes(at)).length, Number(alone && places.size === all && own.includes(lowest[0]!)), own.length, Number(ends && named && index === 0 && index === known), own.length / all];
     const differs = here.findIndex((value, at) => value !== most[at]);
     if (differs < 0 ? older(index) + (index === known ? 0.5 : 0) > older(best) : here[differs]! > most[differs]!) { best = index; most = here; }
   }

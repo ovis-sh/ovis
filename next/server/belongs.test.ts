@@ -87,6 +87,10 @@ it("follows into a fork in which the last words are said again", () => {
   const long = Array.from({ length: 90 }, (_, at) => `rule ${at} of the shop`).join(", "), fork = ["Go on", "Step three is done."];
   for (const before of [["Build the shop", "The door is done."], ["Build the shop", long]]) for (const just of [true, false])
     expect(belongs(shown(...before[1] === long ? [long.slice(-600)] : before, "Go on", "Step two is done.", ...fork), [[...before, "Go on", "Step two is done."], fork], 0, just, "", true).at).toBe(1);
+  // but words that are not sent yet, or an answer drawn otherwise, are not another one's that ends so
+  const own = ["Build the shop", "The door is done.", "And the window", "Done."], other = [...invoice, "The bill", "It is paid.", "And the stamp", "Done.", "Go on"];
+  for (const just of [true, false]) expect(belongs(shown(...own, "❯ Go on"), [own, other], 0, just, "", true).at).toBe(0);
+  expect(belongs(shown(...own, "Go on", "• Ran git status", "Done"), [[...own, "Go on", "git status"], [...other, "Done."]], 0, false, "", true).at).toBe(0);
 });
 
 it("takes the known one where it is named too and another agrees alike, and none for its name alone", () => {
