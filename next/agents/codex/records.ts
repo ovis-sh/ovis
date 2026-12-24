@@ -43,12 +43,11 @@ function tell(line: Json): Told[] {
     case "function_call": case "custom_tool_call": {
       const input = inputOf(payload["arguments"] ?? payload["input"]);
       // a question it goes on without: a message answers it
-      if (payload["name"] === ASIDE) return text("text", ((input["questions"] ?? []) as Json[]).map(({ title, options }) => [title, ...(options ?? []).map((option: string) => `- ${option}`)].join("\n")).join("\n\n"));
+      if (payload["name"] === ASIDE) return text("text", ((input["questions"] ?? []) as Json[]).map(({ title, options }) => [title, ...(options ?? []).map((option: string) => `- ${option}`)].join("\n")).join("\n\n")).map((told) => ({ ...told, call: payload["call_id"] }));
       return [{ type: "call", at, call: payload["call_id"], name: payload["name"], input }];
     }
     case "function_call_output": case "custom_tool_call_output": {
       const answer = textOf(payload["output"]);
-      if (answer === '{"accepted":true}') return [];
       return [{ type: "answer", call: payload["call_id"], ok: !failed(answer), text: answer }];
     }
     default: return [];
