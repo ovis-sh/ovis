@@ -29,10 +29,11 @@ export class ChatReader {
   /** The last thing asked of the PC: one at a time, or an older page and the news could cross. */
   #last: Promise<unknown> = Promise.resolve();
   #changed = new Set<() => void>();
-  readonly #at: string;
+  /** Where the PC tells of it. */
+  readonly at: string;
 
   constructor(private readonly address: string, private readonly pane: string) {
-    this.#at = `${address}/v1/panes/${encodeURIComponent(pane)}/chat`;
+    this.at = `${address}/v1/panes/${encodeURIComponent(pane)}/chat`;
     void kept<{ view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, entries: known(Entry, before.view.entries) }); });
   }
 
@@ -75,13 +76,13 @@ export class ChatReader {
 
   /** All of an entry that shows only its summary. */
   readonly detail = async (entry: string): Promise<Detail> => {
-    const answer = await fetch(`${this.#at}/${encodeURIComponent(entry)}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`, { signal: AbortSignal.timeout(PATIENCE_MS) });
+    const answer = await fetch(`${this.at}/${encodeURIComponent(entry)}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`, { signal: AbortSignal.timeout(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`${answer.status}`);
     return Detail.parse(await answer.json());
   };
 
   /** Where the picture `n` of an entry is. */
-  readonly picture = (entry: string, n: number): string => `${this.#at}/${encodeURIComponent(entry)}/${n}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`;
+  readonly picture = (entry: string, n: number): string => `${this.at}/${encodeURIComponent(entry)}/${n}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`;
 
   #anew({ from, conversation, entries, before, after, runs, program }: Chat): ChatView {
     // a terminal does not always show what the program runs
@@ -98,7 +99,7 @@ export class ChatReader {
   }
 
   async #ask(from: Record<string, string>): Promise<Chat> {
-    const answer = await fetch(`${this.#at}?${new URLSearchParams(from)}`, { signal: AbortSignal.timeout(PATIENCE_MS) });
+    const answer = await fetch(`${this.at}?${new URLSearchParams(from)}`, { signal: AbortSignal.timeout(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`The chat answered ${answer.status}`);
     const chat = Chat.parse(await answer.json());
     this.#fail(false);

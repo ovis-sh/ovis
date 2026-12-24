@@ -1,6 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, type Load, Message, ModelChange, type Models, type NamedFiles, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, type Finds, type Load, Message, ModelChange, type Models, type NamedFiles, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts } from "./alerts.ts";
@@ -145,6 +145,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     } catch (error) { return refusal(error); }
   }
 
+  async function search(pane: string, asked: URLSearchParams): Promise<Response> {
+    const words = asked.get("words") ?? "";
+    if (!words.trim() || words.length > 200) return failure(400, "invalid", "Say with `words` what to look for, in 200 letters at most");
+    const finds = await chats.search(pane, words, asked.get("conversation") ?? undefined, asked.get("before") ?? undefined).catch(() => undefined);
+    return finds ? Response.json(finds satisfies Finds) : finds === null ? failure(409, "gone", "The pane is in another conversation, or in none that is written down") : failure(404, "not_found", `There is no chat of ${pane}`);
+  }
+
   let changing: Promise<unknown> = Promise.resolve();
   /** A change of the tabs, one after the other: each finds what the last one left. */
   async function change(request: Request, until: Until | undefined): Promise<Response> {
@@ -224,6 +231,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const pane = decodeURIComponent(id!);
       if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (n !== undefined) return use("GET") ?? picture(request, pane, entry!, Number(n), searchParams.get("conversation") ?? "");
+      if (entry === "search") return use("GET") ?? search(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));

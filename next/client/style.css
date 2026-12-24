@@ -76,6 +76,9 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* with a mouse the time and the copies of what it is on, with a finger those of what was tapped */
 .foot { opacity: 0; }
 .row[data-over] .foot, .foot:focus-within { opacity: 1; }
+/* what somebody looked for is seen at once */
+.row[data-found] { border-radius: .5rem; animation: found 3s; }
+@keyframes found { 0%, 60% { background: var(--accent-soft); box-shadow: 0 0 0 .5rem var(--accent-soft); } }
 @media (pointer: coarse) { .row:not([data-over]) .foot:not(:focus-within) { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); } }
 /* what takes two cells of a terminal does so here */
 .wide { display: inline-block; width: 2ch; text-align: center; }

@@ -1,0 +1,31 @@
+import type { Records } from "../agents/agent.ts";
+import type { Finds } from "../protocol/v1.ts";
+
+/** One answer reads on so long, and has so many; its `before` goes on from there. */
+const LONG_MS = 400, MANY = 50;
+/** So much of the text stands before the words that were found, and after them. */
+const LEAD = 32, REST = 160;
+
+/** What a reader sees of Markdown, on one line. */
+const prose = (text: string): string => text.replace(/^ {0,3}(?:#{1,6}|>|[-*+]|\d{1,9}[.)])[ \t]+/gm, "").replace(/^ {0,3}(?:```|~~~).*$/gm, "")
+  .replace(/!?\[([^[\]\n]*)\]\([^()\n]*\)/g, "$1").replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim();
+
+/** The newest first of what somebody wrote and of the answers that hold `words`, in this order and whatever blanks are between them. */
+export async function search(records: Records, record: string, words: string, before?: string): Promise<Omit<Finds, "conversation">> {
+  const pattern = new RegExp(words.trim().split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")).join(" "), "iu");
+  const finds: Finds["finds"] = [], until = Date.now() + LONG_MS;
+  for (let at = before; ;) {
+    const page = await records.read(record, at === undefined ? {} : { before: at });
+    for (const entry of (page?.entries ?? []).toReversed()) {
+      if ((entry.type !== "user" && entry.type !== "text") || (entry.type === "text" && entry.update)) continue;
+      const text = prose(entry.text), found = pattern.exec(text);
+      if (!found) continue;
+      const { index, 0: { length } } = found, end = index + length;
+      const lead = index <= LEAD ? text.slice(0, index) : `…${text.slice(index - LEAD, index).replace(/^\S*\s/, "")}`;
+      finds.push({ entry: entry.id, mine: entry.type === "user", at: entry.at, lead, words: text.slice(index, end), rest: text.slice(end, end + REST) });
+    }
+    if (!page || page.before === null || page.before === at) return { finds, before: null };
+    at = page.before;
+    if (finds.length >= MANY || Date.now() > until) return { finds, before: at };
+  }
+}

@@ -1,8 +1,8 @@
 import { useLayoutEffect } from "react";
 import { settings } from "./settings.ts";
 
-/** Everything a key does, wherever one types, with the old client's name for it. The one for who waits is new; no browser takes it for itself. */
-const KEYS = { waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"], quote: ["9", "quote-chat"] } as const;
+/** Everything a key does, wherever one types, with the old client's name for it. What has none is only pressed. The one for who waits is new; no browser takes it for itself. */
+const KEYS = { waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"], quote: ["9", "quote-chat"], find: [null, null] } as const;
 export type Key = keyof typeof KEYS;
 
 const MAC = /Mac|iP/.test(navigator.platform);

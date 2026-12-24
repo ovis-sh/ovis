@@ -1,4 +1,4 @@
-import { Answer, type AsideAnswer, type AsideQuestion, type Changes, type Commands, type Detail, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type NamedFiles, type Pane, type Question, type Receipt, type Runs } from "../protocol/v1.ts";
+import { Answer, type AsideAnswer, type AsideQuestion, type Changes, type Commands, type Detail, type Entity, type Entry, type Event, type Finds, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type NamedFiles, type Pane, type Question, type Receipt, type Runs } from "../protocol/v1.ts";
 import { join, normalize, resolve } from "node:path";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
@@ -115,6 +115,14 @@ export class ScriptedPc {
     const picture = entry && /^.+\/(\d+)$/.exec(entry) && this.pictures.get(entry);
     if (picture) return new Response(Buffer.from(picture, "base64"), { headers: { "content-type": "image/png" } });
     if (what === "chat" && query.has("before")) await this.older;
+    if (what === "chat" && entry === "search") {
+      const all = this.chats.get(pane) ?? [], words = query.get("words")!, end = Number(query.get("before") ?? all.length), start = Math.max(0, end - this.page);
+      const finds = all.slice(start, end).toReversed().flatMap((entry): Finds["finds"] => {
+        const at = entry.type === "user" || entry.type === "text" ? entry.text.toLowerCase().indexOf(words.toLowerCase()) : -1;
+        return at < 0 || !("text" in entry) ? [] : [{ entry: entry.id, mine: entry.type === "user", at: entry.at, lead: entry.text.slice(0, at), words: entry.text.slice(at, at + words.length), rest: entry.text.slice(at + words.length) }];
+      });
+      return Response.json({ conversation: this.#conversationOf(pane), before: start > 0 ? String(start) : null, finds } satisfies Finds);
+    }
     if (what === "chat") return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(pane, query);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "aside") {

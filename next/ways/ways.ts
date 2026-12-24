@@ -901,6 +901,25 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await until(() => inView(page.getByText("The very last")));
   } },
 
+  "words are found in the whole conversation, and the chat goes there": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 200 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${i === 12 ? "A retry **was the cause** of it." : "More words of it."}` }))));
+    await open();
+    await see(page.getByText("Line 199."));
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    await tap(page.getByText("Search conversation"));
+    const field = page.getByRole("combobox", { name: "Search conversation" });
+    await field.fill("nobody said this");
+    await see(page.getByText("No message or answer holds this."));
+    await field.fill("the cause");
+    await see(page.getByRole("option"));
+    equal(await page.getByRole("option").count(), 1);
+    await field.press("Enter");
+    await gone(field);
+    await until(() => inView(page.getByText("Line 12.")));
+    await see(page.getByRole("button", { name: "To the newest" }));
+  } },
+
   "the chat follows the terminal to another conversation": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();

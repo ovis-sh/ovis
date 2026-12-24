@@ -44,7 +44,7 @@ function Take({ label, words, done, sign = true, children }: { label: string; wo
 
 const DAY = 86_400_000;
 /** `14:05`, `yesterday at 14:05`, `12/3 14:05`. */
-function timeOf(at: number): string {
+export function timeOf(at: number): string {
   const said = (how: Intl.DateTimeFormatOptions): string => new Intl.DateTimeFormat(language, how).format(at);
   const time = said({ hour: "2-digit", minute: "2-digit" }), today = new Date(), days = Math.round((today.setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY);
   if (days <= 0) return time;

@@ -2,6 +2,8 @@ import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "
 
 /** So near the end, a reader is at the end and stays there. */
 const NEAR = 32;
+/** So far below the upper edge stands what somebody looked for. */
+const UPPER = 80;
 
 /** Where somebody left a chat above its end: the first row on the screen, and how far below the edge it stood. */
 const places = new Map<string, { row: string; below: number }>();
@@ -11,7 +13,7 @@ const places = new Map<string, { row: string; below: number }>();
  * line is in place without a script, and older ones that come in above move nothing. Only what grows below a reader has
  * to be made up for: the first row on the screen is remembered, and put back where it was.
  */
-export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null): { atEnd: boolean; onScroll: () => void; toEnd: () => void } {
+export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null): { atEnd: boolean; onScroll: () => void; toEnd: () => void; /** Brings a row to the reader; false where it is not here. */ toRow: (id: string) => boolean } {
   const [now, setNow] = useState({ key, end: true });
   /** Where it was left holds from the first moment on. */
   const atEnd = now.key === key ? now.end : key === null || !places.has(key);
@@ -36,7 +38,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (!box || !row) return;
     // it became another one, as a stretch of work that goes on further up
     if (!row.isConnected) return hold();
-    const wanted = top! - (box.scrollTop - at!), moved = row.getBoundingClientRect().top - wanted;
+    // rows that turned out lower than they were taken to be can end before the place that was scrolled to: the browser cut that, and nobody scrolled
+    const wanted = top! - (box.scrollTop - Math.max(at!, box.clientHeight - box.scrollHeight)), moved = row.getBoundingClientRect().top - wanted;
     if (Math.abs(moved) < 2) return;
     box.scrollTop += moved;
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up
@@ -68,17 +71,22 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   }, [scroller, content, hold, settle]);
 
   const toEnd = useCallback((): void => { held.current = null; scroller.current?.scrollTo({ top: 0 }); }, [scroller]);
-  // another conversation begins where it was left, or at its end, whatever was read in the one before
-  useLayoutEffect(() => {
-    const box = scroller.current, place = key === null ? undefined : places.get(key);
-    const row = place && Array.from(content.current?.children ?? []).find((one) => (one as HTMLElement).dataset["id"] === place.row);
-    if (!box || !row) return toEnd();
-    const top = box.getBoundingClientRect().top + place.below;
+  const stand = useCallback(({ row: id, below }: { row: string; below: number }): boolean => {
+    const box = scroller.current, row = Array.from(content.current?.children ?? []).find((one) => (one as HTMLElement).dataset["id"] === id);
+    if (!box || !row) return false;
+    const top = box.getBoundingClientRect().top + below;
     box.scrollTop += row.getBoundingClientRect().top - top;
     held.current = { row, top, at: box.scrollTop };
     setAtEnd(false);
-  }, [scroller, content, key, toEnd, setAtEnd]);
-  return { atEnd, onScroll, toEnd };
+    return true;
+  }, [scroller, content, setAtEnd]);
+  // another conversation begins where it was left, or at its end, whatever was read in the one before
+  useLayoutEffect(() => {
+    const place = key === null ? undefined : places.get(key);
+    if (!place || !stand(place)) toEnd();
+  }, [key, stand, toEnd]);
+  const toRow = useCallback((row: string): boolean => stand({ row, below: UPPER }), [stand]);
+  return { atEnd, onScroll, toEnd, toRow };
 }
 
 /** The first of `rows` that reaches below `top`: they stand in order, so half of them is ruled out at each look. */

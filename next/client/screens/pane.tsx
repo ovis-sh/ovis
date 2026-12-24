@@ -1,4 +1,4 @@
-import { CircleHelp, Columns2, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, GitPullRequest, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
+import { CircleHelp, Columns2, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, GitPullRequest, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Search, SquareTerminal, TextSearch } from "lucide-react";
 import { type ComponentType, type MouseEvent, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
 import { fixed, linkToFile } from "../box/files.ts";
@@ -84,6 +84,7 @@ export function PaneScreen(props: ScreenProps) {
   const more = pc && pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
+      ...!shown && pane.agent ? [{ icon: TextSearch, label: t.findInChat, act: () => press("find") }] : [],
       ...narrow ? boxes : [],
       // on a phone both have their buttons in sight, and no keys
       ...narrow ? [] : [

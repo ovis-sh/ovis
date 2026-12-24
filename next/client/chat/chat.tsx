@@ -4,14 +4,19 @@ import type { Entry, Pane } from "../../protocol/v1.ts";
 import type { Drafts } from "../drafts.ts";
 import type { Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
+import { useKey } from "../keys.ts";
+import { later } from "../later.ts";
 import { settings } from "../settings.ts";
 import { t } from "../words.ts";
 import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
+import type { Revealed } from "./search.tsx";
 import { isPersons, type Row, rowsOf, shown } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
+
+const useSearch = later(() => import("./search.tsx"));
 
 /** So near its beginning, the chat reads on by itself. */
 const EARLY = 400;
@@ -32,7 +37,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   const failed = useSyncExternalStore(reader.subscribe, reader.failed);
   const [older, setOlder] = useState(false);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
-  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd } = useReading(scroller, content, key), passage = usePassage();
+  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, toRow } = useReading(scroller, content, key), passage = usePassage();
 
   // at first, with each connection, and whenever the PC says that there is more
   useEffect(() => { if (connected) void reader.read(); }, [reader, connected, pane.chat, pane.status]);
@@ -53,6 +58,23 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
     near.observe(more.current!);
     return () => near.disconnect();
   }, [before, connected, failed, readOlder]);
+  /** What somebody found in it: older ones are read until it is here. */
+  const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching);
+  useKey("find", () => setSearching(true));
+  const reveal = async (entry: string, closed: AbortSignal): Promise<Revealed> => {
+    for (let at; !reader.view()?.entries.some(({ id }) => id === entry);) {
+      const now = reader.view();
+      if (now?.before == null || now.conversation !== conversation) return "missing";
+      if (now.before === at) return "failed";
+      at = now.before;
+      await reader.older();
+      if (closed.aborted) return "missing";
+    }
+    await new Promise(requestAnimationFrame);
+    if (!toRow(entry)) return "missing";
+    setMarked(entry);
+    return "shown";
+  };
   /** The part of the chat whose time and copies are in sight: the one under the mouse, or the one that was tapped. */
   const [over, setOver] = useState<string | null>(null), selecting = useRef(false);
   const partAt = ({ target, currentTarget }: MouseEvent): string | null => target instanceof Element && currentTarget.contains(target) ? target.closest<HTMLElement>(".row")?.dataset["part"] ?? null : null;
@@ -83,7 +105,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
               // whether the oldest one here begins its part is not known while there are older ones
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
               if (mine || first || (isOutside(rows[i - 1]) && !isOutside(row))) part = row.id;
-              return <div key={`${conversation}|${row.id}`} data-id={row.id} data-part={part} data-over={over === part || undefined} className={`row ${i === 0 || row.kind === "foot" ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+              return <div key={`${conversation}|${row.id}`} data-id={row.id} data-part={part} data-over={over === part || undefined} data-found={row.id === marked || undefined} className={`row ${i === 0 || row.kind === "foot" ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} />}
@@ -94,6 +116,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
         </div>
       </div>
       {!atEnd && <button type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={toEnd}>{news && t.newBelow}<ArrowDown size={18} /></button>}
+      {searching && search && <search.Search at={reader.at} conversation={conversation ?? null} agent={pane.agent} reveal={reveal} onClose={() => { setSearching(false); scroller.current?.focus({ preventScroll: true }); }} />}
       {passage && drafts && <passage.Passage chat={draftKey} scroller={scroller} drafts={drafts} />}
     </div>
   );
