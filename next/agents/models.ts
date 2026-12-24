@@ -8,7 +8,9 @@ export interface ModelChoice {
   list(): Promise<Models["models"] | null>;
   /** Also keeps what is picked as its default for new sessions. */
   keeps?: true;
-  /** All that stands in its line for messages, without the sign before it; null where the line is not on the screen. */
+  /** The runtime knows nothing of it before its first turn, and calls it `unknown`. */
+  late?: true;
+  /** All that stands in its line for messages, without the sign before it; null where the line is not on the screen, or takes an answer. */
   written(screen: Screen): string | null;
   /** How the terminal is told to take one of `models`, or one of the efforts of the model it runs. */
   change(to: ModelChange, runs: Runs, models: Models["models"]): Typed;
@@ -27,9 +29,9 @@ const ASK_MS = 20_000, ASK_CHARS = 8_000_000, KEPT_MS = 10 * 60_000, MISSED_MS =
 
 /**
  * Asks a program of an agent that is started for this alone, in the home folder, and ended with the first line of its
- * answer that `read` takes. null where it did not start, or said nothing of the kind in time.
+ * output that `read` answers to. null where it did not start, or said nothing of the kind in time.
  */
-export async function askProgram<T>([program, ...rest]: readonly string[], input: string, read: (line: any) => T | undefined): Promise<T | null> {
+export async function askProgram<T>([program, ...rest]: readonly string[], input: string, read: (line: string) => T | undefined | void): Promise<T | null> {
   const found = await locate(program!);
   if (!found) return null;
   let child: Bun.Subprocess<"pipe", "pipe", "ignore">;
@@ -52,14 +54,18 @@ export async function askProgram<T>([program, ...rest]: readonly string[], input
       const whole = (text + part.value).split("\n");
       text = whole.pop()!;
       for (const line of whole) {
-        let answer: T | undefined;
-        try { answer = read(JSON.parse(line)); } catch { /* another line */ }
-        if (answer !== undefined) return answer;
+        const answer = read(line);
+        if (answer !== undefined) return answer as T;
       }
     }
     return null;
   } catch { return null; } finally { clearTimeout(over); end(); void lines.cancel().catch(() => {}); }
 }
+
+/** For a program that answers in lines of JSON; what `read` fails on is another line. */
+export const jsonOf = <T>(read: (line: any) => T | undefined) => (line: string): T | undefined => { try { return read(JSON.parse(line)); } catch { return undefined; } };
+/** Text as a pattern that finds it. */
+export const literal = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
 
 /** `ask`, asked again only after a while. */
 export function keptList<T>(ask: () => Promise<T | null>): () => Promise<T | null> {

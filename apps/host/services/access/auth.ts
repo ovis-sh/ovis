@@ -112,8 +112,11 @@ export function bearerMatches(request: Request, token: string): boolean {
   return matches(authorization.slice(BEARER_PREFIX.length), token);
 }
 
-/** The new Ovis's own API (next/), which no caller reaches without signing in. */
-export const isNextApi = (pathname: string): boolean => pathname.startsWith("/v1/");
+/** The path in the new Ovis's own API (next/), of this PC or, behind `/pc/:id`, of another one it passes requests on to. null: none of it. */
+export const nextPath = (pathname: string): string | null => /^(?:\/pc\/[^/]+)?(\/v1\/.*)$/.exec(pathname)?.[1] ?? null;
+
+/** No caller reaches it without signing in. */
+export const isNextApi = (pathname: string): boolean => nextPath(pathname) !== null;
 
 /** /api/health, /api/auth and /api/devices/pair stay open so a client can discover the gate and pass it. */
 export function requiresAuth(pathname: string): boolean {

@@ -35,6 +35,11 @@ describe("resource builders round trip through the per-PC scope", () => {
     for (const path of ["/api/browser/results/G1-a_b", "/api/machines/p620/browser/results/G1", "/api/browser/results", "/api/browser/tabs"]) expect(isRelayResourceTarget(path)).toBe(false);
   });
 
+  it("carries a file of the new screens, of this PC or of one behind it", () => {
+    for (const path of ["/v1/files?path=a.png&pane=p&v=%221%22", "/pc/p620/v1/files?path=a.png"]) expect(relayResourceTarget(scope, relayResourcePath(id, path))).toBe(path);
+    for (const path of ["/v1/files/x", "/v1/events", "/pc/../v1/files", "/pc/v1/files", "/pc/a/b/v1/files"]) expect(isRelayResourceTarget(path)).toBe(false);
+  });
+
   it("refuses mutations and encoded route or scope tricks without normalizing them", () => {
     for (const target of ["/api/devices", "/api/fs/stat", "/api/fs/file/../file", "/api/fs/%66ile",
       "/api//fs/file", "/api/fs/file#x", "/api/machines/../fs/file", "/api/machines/%2e%2E/fs/file", "//api/fs/file", "/api/fs/file\n"]) {

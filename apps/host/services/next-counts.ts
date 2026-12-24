@@ -1,7 +1,7 @@
 import type { Counting } from "../../../next/protocol/v1.ts";
 import type { Counts } from "../../../next/server/counts.ts";
-import { DONE, NOTICE, PRESSED, SHOWN } from "../../../next/protocol/counted.ts";
-import { TELEMETRY_COUNTERS, type TelemetryCounter, type TelemetryIngress, type TelemetryShown, telemetrySurface } from "../../../packages/protocol/telemetry.ts";
+import { AGENTS, DONE, NOTICE, PRESSED, SHOWN } from "../../../next/protocol/counted.ts";
+import { TELEMETRY_COUNTERS, type TelemetryCounter, type TelemetryHarness, type TelemetryIngress, type TelemetryShown, telemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import { NOTICE_VERSION } from "../../../packages/protocol/telemetry-notice.ts";
 import type { TelemetryVisit } from "./telemetry-records.ts";
 import type { Telemetry } from "./telemetry.ts";
@@ -9,6 +9,7 @@ import type { Telemetry } from "./telemetry.ts";
 /** What the new client counts has a name here: another one does not compile. */
 export const NEXT_COUNTED: readonly TelemetryCounter[] = [...DONE, ...PRESSED];
 export const NEXT_SHOWN: readonly TelemetryShown[] = SHOWN;
+export const NEXT_AGENTS: readonly TelemetryHarness[] = AGENTS;
 /** And its notice is the one of today's client. */
 export const NEXT_NOTICE: typeof NOTICE_VERSION = NOTICE;
 

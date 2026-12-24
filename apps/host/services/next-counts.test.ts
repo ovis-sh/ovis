@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { tempFolders } from "../../../packages/protocol/fs-test-helpers.ts";
-import { TELEMETRY_COUNTERS } from "../../../packages/protocol/telemetry.ts";
+import { TELEMETRY_COUNTERS, TELEMETRY_HARNESSES } from "../../../packages/protocol/telemetry.ts";
 import { NOTICE_VERSION } from "../../../packages/protocol/telemetry-notice.ts";
 import { createNext } from "../../../next/server/index.ts";
 import type { Runtime } from "../../../next/server/runtime.ts";
-import { cameBy, NEXT_COUNTED, nextCounts } from "./next-counts.ts";
+import { cameBy, NEXT_AGENTS, NEXT_COUNTED, nextCounts } from "./next-counts.ts";
 import { Telemetry } from "./telemetry.ts";
 import type { TelemetryVisit } from "./telemetry-records.ts";
 
@@ -55,7 +55,7 @@ test("an answer from its card is one of Ovis, and an alert it sent or that was t
 test("a page tells its own presses, and none from before the counts were turned off; a device that may only watch, that it opened Ovis", async () => {
   const { counts, today, visits } = server(), none = (): never => { throw new Error("only the counts"); };
   const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none };
-  const next = createNext(runtime, null, { usage: () => false, hidden: () => new Set(), order: () => [], kept: [], access: () => "all", muted: () => false, counts });
+  const next = createNext(runtime, null, { usage: () => false, hidden: () => new Set(), order: () => [], kept: [], access: () => "all", muted: () => false, others: () => [], counts });
   const tell = async (body: object, drives = true): Promise<unknown> => (await next.fetch(new Request("http://pc/v1/counts", { method: "POST", headers: { "x-ovis-screen": "narrow" }, body: JSON.stringify(body) }), undefined, null, drives))!.json();
   expect(await tell({ opened: "mobile-pwa" })).toEqual({ untold: true, since: null });
   expect(visits).toEqual([]);
@@ -67,7 +67,8 @@ test("a page tells its own presses, and none from before the counts were turned 
   await tell({ used: ["to_next"] });
   expect(today().narrow?.counts).toEqual({ usage_open: 1, view_chat_claude: 1 });
   visits.length = 0;
-  expect(await tell({ since, opened: "browser", used: ["to_next"], off: true }, false)).toEqual({ untold: false, since });
+  expect(await tell({ since, opened: "browser", used: ["to_next"] }, false)).toEqual({ untold: false, since: null });
+  expect(await tell({ off: true }, false)).toMatchObject({ error: { code: "read_only" } });
   expect([visits.length, today().narrow?.counts]).toEqual([1, { usage_open: 1, view_chat_claude: 1 }]);
   expect(await tell({ off: true })).toEqual({ untold: false, since: null });
 });
@@ -88,4 +89,7 @@ test("nothing is kept once it is off, and nobody is asked where the environment 
   }
 });
 
-test("every name the new client counts is one the receiver keeps", () => { expect(NEXT_COUNTED.filter((name) => !TELEMETRY_COUNTERS.includes(name))).toEqual([]); });
+test("every name the new client counts is one the receiver keeps, and it knows the same agents", () => {
+  expect(NEXT_COUNTED.filter((name) => !TELEMETRY_COUNTERS.includes(name))).toEqual([]);
+  expect(TELEMETRY_HARNESSES.filter((name) => !NEXT_AGENTS.includes(name))).toEqual(["other"]);
+});
