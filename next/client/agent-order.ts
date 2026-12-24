@@ -7,7 +7,7 @@ export interface Order { by: "state" | "workspace" | "waiting" | "activity" | "n
 const KEPT = "ovis:next-agent-order";
 const fields = (key: string): Record<string, unknown> => { const kept = saved(key); return typeof kept === "object" && kept !== null ? kept as Record<string, unknown> : {}; };
 
-/** What somebody chose here, and until then what they had in today's Ovis. That says "waiting" also for whoever never chose. */
+/** What somebody chose here, and until then what they had in today's Ovis. That says "waiting" also for whoever never chose, so it counts as no choice. */
 export function orderNow(): Order {
   if (recall(KEPT) !== null) {
     const { by, within, reverse } = fields(KEPT);
@@ -16,7 +16,8 @@ export function orderNow(): Order {
   const groups = saved("ovis:agent-groups") === true, sort = fields("ovis:agent-sort"), order = fields("ovis:settings")["agentOrder"], within = saved("ovis:agent-group-sort");
   return {
     by: groups ? "state" : sort["by"] === "name" ? "name" : order === "workspace" || order === "activity" ? order : "state",
-    within: groups && (within === "wait" || within === "name") ? within : "recent",
+    // grouped there, whoever never chose had the longest wait first
+    within: !groups || within === "recent" ? "recent" : within === "name" ? within : "wait",
     reverse: sort["reverse"] === true,
   };
 }
@@ -50,8 +51,8 @@ export function familiesOf<T>(all: readonly T[], starterOf: (one: T) => T | unde
     const passed = new Set([one]);
     for (let up = starterOf(one), root = one; ; root = up, up = starterOf(up)) {
       if (up === undefined) return root;
-      // two that name each other stand each by itself
-      if (passed.has(up)) return one;
+      // two that name each other stand each by itself, and a third with the one that started it
+      if (passed.has(up)) return up;
       passed.add(up);
     }
   };
