@@ -41,7 +41,6 @@ export function keyBytes(key: string, held: StickyModifiers, { arrows, otherKeys
 /** Letters that come as close together as this an agent takes for a paste, and an Enter after them for one more line of it. In brackets they are what they are. */
 const PASTE_MS: Readonly<Record<string, number>> = { codex: 8 };
 const BURST = /^[\p{L}\p{M}\p{N} ]{2,64}$/u;
-const mouse = (data: string): boolean => data.startsWith("\x1b[<") || data.startsWith("\x1b[M");
 const KOREAN = /\p{Script=Hangul}/u;
 const HANGUL = /^[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]$/u;
 
@@ -51,8 +50,8 @@ const ENTER_AFTER_MS = 150;
 export interface TypingOptions {
   touch: boolean;
   agent: () => string | null;
-  /** what the person typed, pasted or clicked, as the program is to read it */
-  typed: (bytes: Uint8Array<ArrayBuffer>) => void;
+  /** what the person typed, pasted or clicked, as the program is to read it. `mouse`: it is a report of the mouse */
+  typed: (bytes: Uint8Array<ArrayBuffer>, mouse: boolean) => void;
   /** a key pressed on the terminal: false keeps it from the program */
   key: (event: KeyboardEvent) => boolean;
   /** Ctrl, Alt and Shift held on a key bar for the next key; `used` when that was pressed */
@@ -79,7 +78,7 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
 
   // ── What comes out of the engine, and what is said for it ──
   /** the terminal reports by itself too, as that it got the focus: another viewer of the pane has it at the same time */
-  let byPerson = false;
+  let byPerson = false, byMouse = false;
   let pasting = false;
   /** goes out as it is */
   let raw = false;
@@ -105,19 +104,19 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     if (HANGUL.test(data)) syllable = now;
     return burst ? bracketTextForPaste(data, true) : data;
   };
-  term.onUserInput(() => { byPerson = true; });
+  term.onUserInput((mouse) => { byPerson = true; byMouse = mouse; });
   term.onData((data) => {
     if (!byPerson) return;
     byPerson = false;
     const typed = said(data);
     if (typed === null) return;
-    if (!mouse(typed)) noteTyped(options.pc, options.pane, typed, secret(), (line) => echoed(beforeCursor(text.active()), line));
-    options.typed(utf8.encode(typed));
+    if (!byMouse) noteTyped(options.pc, options.pane, typed, secret(), (line) => echoed(beforeCursor(text.active()), line));
+    options.typed(utf8.encode(typed), byMouse);
   });
   // a mouse report in the old encoding: one byte a character
   term.onBinary((data) => {
     byPerson = false;
-    options.typed(Uint8Array.from(data, (letter) => letter.charCodeAt(0)));
+    options.typed(Uint8Array.from(data, (letter) => letter.charCodeAt(0)), true);
   });
 
   // ── Keys the engine types as less than they are ──
@@ -157,10 +156,29 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     event.preventDefault();
     type(to);
   });
-  on("paste", () => {
-    pasting = true;
-    queueMicrotask(() => { pasting = false; });
+  // the engine's own way with it does not know that it is a paste and no key, for which Ctrl may be held
+  on("paste", (event) => {
+    const pasted = event.clipboardData?.getData("text/plain");
+    if (!pasted) return;
+    event.preventDefault();
+    event.stopPropagation();
+    paste(pasted);
   }, true);
+
+  // the engine empties its field when the focus goes, and would lose the last word of a keyboard that composes
+  on("blur", () => term.commitComposition(), true);
+
+  /** the keyboard holds a word */
+  let composing = false;
+  on("compositionstart", () => { composing = true; }, true);
+  on("compositionend", () => { composing = false; }, true);
+  /** The keyboard begins a new word, and stays up. */
+  const letGo = (): void => { term.blur(); term.focus(); };
+  /** What is being composed goes out as it is, and the keyboard has done with it: it would come once more with its next letter. */
+  const commit = (): void => {
+    term.commitComposition();
+    if (composing) letGo();
+  };
 
   // A phone's keyboard keeps a word to itself until it is whole, and Safari a Korean syllable. With Ctrl or Alt held its
   // first letter is the key, and counts as sent; the keyboard then begins a new word, and stays up.
@@ -175,17 +193,13 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
       term.input(letter);
       term.markCompositionSent();
     }
-    term.blur();
-    term.focus();
+    letGo();
   });
 
   // an iPhone repeats a held ⌫ only in a field that has text and wraps
   const field = term.textarea!;
   if (keyboardNeedsText(navigator)) {
     field.style.whiteSpace = "pre-wrap";
-    let composing = false;
-    on("compositionstart", () => { composing = true; }, true);
-    on("compositionend", () => { composing = false; }, true);
     const keep = (event: Event): void => {
       if (composing || ((event instanceof KeyboardEvent || event instanceof InputEvent) && event.isComposing)) return;
       if (event.type !== "input") restoreDeleteRepeatCaret(field);
@@ -199,18 +213,22 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
 
   const type = (bytes: string): void => {
     // a syllable still being composed comes before it
-    term.commitComposition();
+    commit();
     raw = true;
     try { term.input(bytes); } finally { raw = false; }
   };
   const paste = (pasted: string): void => {
-    term.commitComposition();
+    // a word whose end is still to come would be lost with what stands in the field
+    commit();
     pasting = true;
     try { term.paste(pasted); } finally { pasting = false; }
   };
   const press = (key: string, held: StickyModifiers): void => type(keyBytes(key, held, modes()));
+  let sent: Promise<void> = Promise.resolve(), over = false;
   return {
-    type, paste, press,
+    type, paste, press, commit,
+    /** Settles once the Enter of the last line is out. */
+    sent: (): Promise<void> => sent,
     /** A whole line, and the Enter that ends it. */
     send: (line: string): void => {
       const from = cursorRow(term);
@@ -218,12 +236,19 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
       else type(line);
       forgetTyped(options.pane);
       const enter = (): void => press("Enter", NO_STICKY_MODIFIERS);
-      if (options.agent()) setTimeout(enter, ENTER_AFTER_MS);
+      if (options.agent()) sent = new Promise((done) => { setTimeout(() => {
+        // also of a line that was the last thing done here
+        if (over) options.typed(utf8.encode("\r"), false); else enter();
+        done();
+      }, ENTER_AFTER_MS); });
       else enter();
       if (!secret()) rememberOnceEchoed(term, options.pc, line, from);
     },
     /** before a whole new screen, which says anew what the program asked for */
     reset: (): void => { otherKeys = 0; },
-    detach: (): void => { for (const undo of off) undo(); },
+    detach: (): void => {
+      over = true;
+      for (const undo of off) undo();
+    },
   };
 }

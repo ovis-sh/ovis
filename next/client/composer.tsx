@@ -190,7 +190,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
     useAside.get().then(({ ask }) => {
       const why = ask(draftKey, `${at}/aside`, of, { text, question: question[1] ?? "" }, files, drafts), draft = drafts.of(draftKey);
       if (why) setRefused(why); else if (draft.text === text) drafts.put(draftKey, { ...draft, text: "" });
-    }, () => setRefused(t.noConnection)).finally(() => { asking.current = false; });
+    }, () => setRefused(t.connection.lost)).finally(() => { asking.current = false; });
     return true;
   };
   const say = (text: string, files: readonly File[]): void => {
@@ -207,7 +207,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
     setStopped(t.stopping);
     const receipt = await act(`${at}/stop`, { request: uuid() }).catch(() => navigator.onLine ? { result: "unclear" } : null);
     // it may come when what was to end is over, and another has begun
-    if (turn.current === of) setStopped(!receipt ? t.noConnection : receipt.result === "delivered" ? null : t.stopUnclear);
+    if (turn.current === of) setStopped(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
   };
 
   const chip = (text: string): void => {

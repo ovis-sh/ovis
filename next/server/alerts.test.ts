@@ -3,8 +3,8 @@ import { createDecipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Alert, AlertDevice, Entity, Event, Pane, Question } from "../protocol/v1.ts";
-import { Alerts } from "./alerts.ts";
+import type { Alert, AlertDevice, Entity, Event, Pane, Pc, Question } from "../protocol/v1.ts";
+import { Alerts, type Source } from "./alerts.ts";
 import { type Access, Push } from "./push.ts";
 
 /** A browser that subscribed: it reads what it is sent, as RFC 8291 says, and nobody else can. */
@@ -21,17 +21,17 @@ function browser(name: string, more: Partial<AlertDevice> = {}) {
     // what follows the last bracket is padding
     return JSON.parse(text.slice(0, text.lastIndexOf("}") + 1)) as Alert;
   };
-  const device: AlertDevice = { endpoint: `https://push.example/${name}`, keys: { p256dh: ecdh.getPublicKey("base64url"), auth: auth.toString("base64url") }, language: "en", wishes: { questions: true, finished: "long", failed: true }, over: true, ...more };
+  const device: AlertDevice = { endpoint: `https://push.example/${name}`, keys: { p256dh: ecdh.getPublicKey("base64url"), auth: auth.toString("base64url") }, language: "en", wishes: { questions: true, finished: "long", failed: true, off: [] }, over: true, ...more };
   return { device, heard, read };
 }
 
 let folder: string, service: Mock<typeof fetch>, status: number, posts: { to: string; headers: Record<string, string> }[], browsers: ReturnType<typeof browser>[];
-let access: (owner: string | null) => Access, busy: boolean, tell: (event: Event) => void, listening: boolean;
+let access: (owner: string | null) => Access, busy: boolean, tell: (event: Event) => void, listening: boolean, others: Source[];
 
 beforeEach(() => {
   jest.useFakeTimers();
   folder = mkdtempSync(join(tmpdir(), "next-alerts-"));
-  [status, posts, browsers, access, busy, listening] = [201, [], [], () => "all", false, false];
+  [status, posts, browsers, access, busy, listening, others] = [201, [], [], () => "all", false, false, []];
   service = spyOn(globalThis, "fetch").mockImplementation((async (to: string, init: { headers: Record<string, string>; body: Uint8Array }) => {
     posts.push({ to, headers: init.headers });
     if (status === 201) { const one = browsers.find(({ device }) => device.endpoint === to)!; one.heard.push(one.read(Buffer.from(init.body))); }
@@ -43,21 +43,23 @@ afterEach(() => { service.mockRestore(); jest.useRealTimers(); rmSync(folder, { 
 /** Ovis as it starts, on a PC that shows `entities`. */
 async function start(...entities: Entity[]) {
   const push = new Push(folder, (owner) => access(owner));
-  const alerts = new Alerts(push, join(folder, "next-called.json"), {
+  const alerts = new Alerts(push, join(folder, "next-called.json"), () => [{
+    id: null, name: "desk", server: "a0",
     listen: async (listener) => { listening = true; tell = listener; listener({ type: "all", entities }); return () => { listening = false; }; },
-  }, () => busy);
-  await alerts.follow();
+  }, ...others], () => busy);
+  alerts.follow();
   return { push, alerts };
 }
 async function subscribe({ push, alerts }: Awaited<ReturnType<typeof start>>, name: string, more?: Partial<AlertDevice>, owner: string | null = null) {
   const one = browser(name, more);
   browsers.push(one);
   expect(push.subscribe(one.device, owner)).toBe("taken");
-  await alerts.follow();
+  alerts.follow();
+  await pass(0);
   return one.heard;
 }
 const pass = async (seconds: number): Promise<void> => {
-  for (let i = 0; i < seconds; i++) { jest.advanceTimersByTime(1_000); for (let turn = 0; turn < 20; turn++) await Promise.resolve(); }
+  for (let i = 0; i <= seconds; i++) { if (i > 0) jest.advanceTimersByTime(1_000); for (let turn = 0; turn < 20; turn++) await Promise.resolve(); }
 };
 const put = (...entities: Entity[]): void => tell({ type: "change", put: entities, gone: [] });
 
@@ -142,9 +144,82 @@ it("calls for the end of a long turn and for an error, not for what was there be
   await pass(200);
   expect(phone).toHaveLength(2);
   busy = false;
-  await start(pane("done", { id: "old" }));
+  await start(pane("done", { id: "old", failed: true }));
+  await pass(5);
+  put(pane("working", { id: "new" }));
   await pass(120);
   expect(phone).toHaveLength(2);
+});
+
+it("calls once for the end of a turn, also where a little later it is told better when that was, and again for the next one that nobody saw begin", async () => {
+  const ovis = await start(pane("working")), phone = await subscribe(ovis, "phone"), always = await subscribe(ovis, "always", { wishes: { questions: true, finished: "always", failed: true } });
+  await pass(70);
+  put(pane("done"));
+  await pass(2);
+  put(pane("done", { since: Date.now() - 3_000 }));
+  await pass(65);
+  expect([phone.length, always.length]).toEqual([1, 1]);
+  put(pane("done"));
+  await pass(12);
+  expect([phone.length, always.length]).toEqual([1, 2]);
+});
+
+it("calls once for what waits on another PC, by its name, and neither while that one is away nor where somebody wants to hear nothing of it", async () => {
+  let say: (event: Event) => void = () => {}, left = false;
+  const mini: Source = { id: "b", name: "Mini", server: "b0", listen: (listener) => { say = listener; return () => { left = true; }; } };
+  others = [mini];
+  const ovis = await start(pane("working")), phone = await subscribe(ovis, "phone");
+  const wishes = { questions: true, finished: "always", failed: true } as const, deaf = [await subscribe(ovis, "server", { wishes: { ...wishes, off: ["b0"] } }), await subscribe(ovis, "name", { wishes: { ...wishes, off: ["Mini"] } })];
+  // a client from before does not know that an alert may be of another PC
+  deaf.push(await subscribe(ovis, "older", { wishes }));
+  const asks = (...entities: Entity[]): void => say({ type: "all", pc: "b", entities: [pane("blocked"), ...entities] });
+  asks(question());
+  await pass(12);
+  expect(phone).toMatchObject([{ kind: "call", tag: "b p", pc: "b", pane: "p", title: "Mini · Fix the shop", question: "q1", buttons: [{ option: "0" }, { option: "2" }] }]);
+  // the pane of the same name here is another one
+  put(pane("blocked"), question());
+  await pass(12);
+  expect(phone.slice(1)).toMatchObject([{ kind: "call", tag: "p", title: "Fix the shop" }]);
+  // a short cut is no news, and one that was asked just before it calls when it can be answered
+  say({ type: "away", pc: "b", why: "off" });
+  await pass(60);
+  asks(question({ id: "q2" }));
+  await pass(12);
+  expect(phone).toHaveLength(2);
+  asks(question({ id: "q3", about: "ls" }));
+  say({ type: "away", pc: "b", why: "off" });
+  await pass(60);
+  expect(phone.slice(2)).toMatchObject([{ kind: "over", tag: "b p" }]);
+  asks(question({ id: "q4", about: "ls" }));
+  await pass(1);
+  expect(phone.slice(3)).toMatchObject([{ kind: "call", tag: "b p", question: "q4" }]);
+  // its Ovis is started anew and has not read what is there; then the question is gone
+  const pc: Pc = { kind: "pc", name: "Mini", runtime: "herdr", version: null, problem: "no answer yet", workspaces: [] };
+  say({ type: "all", pc: "b", entities: [pc] });
+  await pass(20);
+  expect(phone).toHaveLength(4);
+  say({ type: "change", pc: "b", put: [], gone: ["limit:claude"] });
+  await pass(1);
+  expect(phone).toHaveLength(4);
+  say({ type: "all", pc: "b", entities: [{ ...pc, version: "1", problem: null }, pane("working", { id: "other" })] });
+  await pass(1);
+  expect(phone.slice(4)).toMatchObject([{ kind: "over", tag: "b p" }]);
+  asks(question({ id: "q5", about: "ls" }));
+  await pass(12);
+  expect(phone).toHaveLength(6);
+  // Ovis is started anew here, and that PC says only later what still waits there
+  jest.clearAllTimers();
+  await start(pane("blocked"), question());
+  await pass(60);
+  expect(phone).toHaveLength(6);
+  asks(question({ id: "q6", about: "ls" }));
+  await pass(12);
+  expect(phone).toHaveLength(6);
+  // it is taken out of the list
+  others = [];
+  await pass(1);
+  expect([phone.slice(6), left]).toEqual([[{ kind: "over", language: "en", tag: "b p", mark: (phone[5] as { mark: string }).mark }], true]);
+  expect(deaf.map((heard) => heard.map(({ tag }) => tag))).toEqual([["p"], ["p"], ["p"]]);
 });
 
 it("tries again while the push service is busy, and lets go of a device that is gone, was locked out, or ends it", async () => {
@@ -163,6 +238,16 @@ it("tries again while the push service is busy, and lets go of a device that is 
   // let in again, as after a list of devices that could not be read for a while
   access = () => "all";
   await pass(60);
+  // muted between two tries
+  status = 503;
+  put(pane("blocked"), question({ about: "pwd" }));
+  await pass(12);
+  const tried = posts.length;
+  put(pane("blocked", { quiet: true }));
+  await pass(60);
+  expect(tried).toBeGreaterThan(3);
+  expect(posts).toHaveLength(tried);
+  tell({ type: "change", put: [pane("working")], gone: ["question:q1"] });
   ovis.push.unsubscribe("https://push.example/phone", "d2");
   expect(ovis.push.devices()).toHaveLength(1);
   status = 410;

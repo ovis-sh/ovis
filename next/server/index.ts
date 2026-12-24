@@ -1,11 +1,14 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, type Finds, type Load, Message, ModelChange, type Models, type NamedFiles, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Finds, type Found, type Load, Message, ModelChange, type Models, type NamedFiles, type OtherPc, type Receipt, Seen, Stop, Tapped, Told, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
-import { Alerts } from "./alerts.ts";
+import { Alerts, type Source } from "./alerts.ts";
 import { Asides } from "./aside.ts";
+import { Refusal } from "./ask.ts";
 import { Chats } from "./chats.ts";
+import { type Begins, BY_CHANGE, type Counts, delivered, isPressed } from "./counts.ts";
+import { Far } from "./far.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
@@ -20,6 +23,7 @@ import { Talk } from "./talk.ts";
 import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 import { keep } from "./upload.ts";
+import { change as begin, conversations, installed } from "./work.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
 export type Until = (end: () => void) => () => void;
@@ -28,7 +32,7 @@ export interface Next {
   /** Answers a request that was already let in, or null when its path is none of these. `owner`: who asks, as the host knows them; null for the person at this PC. `types`: it may type, not only look, which it is told; what it asks for is let in or refused before. */
   fetch(request: Request, until?: Until, owner?: string | null, types?: boolean): Promise<Response | null>;
   /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. */
-  socket(url: URL, types: boolean): Wired | null;
+  socket(url: URL, types: boolean, until?: Until): Wired | null;
   /** Ends what it started beside the terminals; over once nothing of it is left. */
   stop(): Promise<void>;
 }
@@ -45,10 +49,14 @@ export interface Host {
   kept: readonly string[];
   /** What the owner of a device may do now. */
   access(owner: string | null): Access;
-  /** Nobody wants to hear of this pane. */
-  muted(pane: string): boolean;
-  /** The other PCs it passes requests on to, in the order they are listed. */
-  others(): { id: string; name: string }[];
+  /** Nobody wants to hear of this pane, on this PC or on another one. */
+  muted(pane: string, pc?: string): boolean;
+  /** What this PC is by itself, and the other ones it passes requests on to, in the order they are listed. */
+  server(): string | undefined;
+  others(): OtherPc[];
+  /** Asks one of them for `path` of its /v1. `waits`: somebody waits for it, so one that is off is tried again now. */
+  ask(pc: string, path: string, signal: AbortSignal, waits: boolean): Promise<Response>;
+  counts?: Counts;
 }
 
 const failure = (status: number, code: string, message: string): Response =>
@@ -73,24 +81,27 @@ function refusal(error: unknown): Response {
 /** Another page, also one of another port of this PC, must not even draw what it cannot read. */
 const isForeign = (request: Request): boolean => !["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"));
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|commands|changes|model|aside)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
+/** What is read or written on this PC's own disk. */
+const DISK = /^\/v1\/(?:files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined, host ? () => host.others() : undefined)): Next {
-  const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined, host ? () => ({ server: host.server(), others: host.others(), usage: host.usage() }) : undefined)): Next {
+  const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const asides = new Asides(chats), named = new Named(files.closed);
   const turns = new Turns(), terminals = new Terminals(runtime, turns);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
   /** What types: each checks its body, and answers with a receipt. */
-  const acts: Record<string, (pane: string, body: unknown, access: AbortSignal) => Promise<Receipt> | null> = {
-    answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access) : null; },
-    message: (pane, body, access) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access) : null; },
-    model: (pane, body, access) => { const given = ModelChange.safeParse(body); return given.success ? talk.model(pane, given.data, access) : null; },
-    stop: (pane, body, access) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data, access) : null; },
+  const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request) => Promise<Receipt> | null> = {
+    answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access, answered(pane)) : null; },
+    message: (pane, body, access, request) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access, delivered(counts, request, ["chat_send"])) : null; },
+    model: (pane, body, access, request) => { const given = ModelChange.safeParse(body); return given.success ? talk.model(pane, given.data, access, delivered(counts, request, ["model_change"])) : null; },
+    stop: (pane, body, access, request) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data, access, delivered(counts, request, ["composer_stop"])) : null; },
   };
+  const answered = (pane: string): Begins => () => { const ends = counts?.answering(pane); return ({ result }) => ends?.(result === "delivered"); };
 
   /** A picture out of a record, which stays what it is: the browser asks for it once. */
   async function picture(request: Request, pane: string, entry: string, n: number, conversation: string): Promise<Response> {
@@ -132,7 +143,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
         parts.push(part);
       }
-      return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, Buffer.concat(parts), access.signal) } });
+      const etag = await files.write(path, folder, tag, Buffer.concat(parts), access.signal);
+      counts?.used(request, ["file_save"]);
+      return new Response(null, { status: 204, headers: { etag } });
     } catch (error) { return refusal(error); } finally { done?.(); }
   }
 
@@ -153,21 +166,37 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   let changing: Promise<unknown> = Promise.resolve();
-  /** A change of the tabs, one after the other: each finds what the last one left. */
+  /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts. */
+  const inOrder: Runtime = { ...runtime, change(wanted, access) {
+    const done = changing.then(() => { if (access?.aborted) throw revoked(); return runtime.change(wanted, access); });
+    changing = done.catch(() => {});
+    return done;
+  } };
   async function change(request: Request, until: Until | undefined): Promise<Response> {
     const access = new AbortController(), over = until?.(() => access.abort());
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
-      const done = changing.then(() => { if (access.signal.aborted) throw revoked(); return runtime.change(wanted.data, access.signal); });
-      changing = done.catch(() => {});
-      return Response.json({ pane: await done } satisfies Changed);
+      const pane = await begin(inOrder, wanted.data, turns, access.signal), use = BY_CHANGE[wanted.data.do];
+      if (use) counts?.used(request, [use]);
+      return Response.json({ pane } satisfies Changed);
     } catch (error) {
-      return error instanceof Refused ? refusal(error) : failure(409, "not_done", error instanceof Error ? error.message : String(error));
+      if (error instanceof Refused) return refusal(error);
+      return error instanceof Refusal && error.kind === "unsure" ? failure(504, "unsure", error.message) : failure(409, "not_done", error instanceof Error ? error.message : String(error));
     } finally {
       over?.();
       void list.refresh();
     }
+  }
+
+  /** Scrolls the pane for everybody, and so ends with the right to that. */
+  async function find(pane: string, request: Request, until: Until | undefined): Promise<Response> {
+    if (!runtime.find) return failure(404, "not_found", "Whoever looks at a terminal of this runtime has its old lines, and finds it there");
+    const access = new AbortController(), over = until?.(() => access.abort());
+    try {
+      const asked = Find.safeParse(await request.json().catch(() => null));
+      return asked.success ? Response.json(await runtime.find(pane, asked.data, AbortSignal.any([access.signal, request.signal])) satisfies Found) : failure(400, "invalid", "This is nothing to find");
+    } catch { return access.signal.aborted ? refusal(revoked()) : failure(409, "not_done", `${pane} could not be searched now`); } finally { over?.(); }
   }
 
   async function commands(pane: string): Promise<Response> {
@@ -183,10 +212,20 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       : failure(known ? 502 : 404, known ? "not_told" : "not_found", known ? "The program did not say which models it has" : `The model of ${pane} is chosen in its terminal`);
   }
 
+  /** The lists of the other PCs, with the accounts and without. */
+  const lists = new Map<string, Far>();
+  const far = (id: string, usage: string): Far => {
+    const known = lists.get(id + usage) ?? new Far(id, (signal, waits) => host!.ask(id, `/v1/events${usage}`, signal, waits), (pane) => host!.muted(pane, id));
+    lists.set(id + usage, known);
+    return known;
+  };
+
   let here = -Infinity;
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
-  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS);
-  void alerts?.follow();
+  const calling = (): Source[] => [{ id: null, name: hostname(), server: host!.server(), listen: (listener) => list.listen(listener) },
+    ...host!.others().map((pc): Source => ({ ...pc, listen: (listener) => far(pc.id, "").listen(listener) }))];
+  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), calling, () => Date.now() - here < HERE_MS, counts);
+  alerts?.follow();
 
   async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
     if (!push || !alerts) return failure(404, "not_found", "This PC sends no alerts");
@@ -197,15 +236,32 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const result = given.success ? push.subscribe(given.data, owner) : "invalid";
       if (result !== "taken") return result === "gone" ? failure(410, "gone", "The push service has given this address up") : failure(400, "invalid", "This is no device for alerts");
     } else return failure(405, "method_not_allowed", "Use GET, PUT or DELETE");
-    void alerts.follow();
+    alerts.follow();
     return new Response(null, { status: 204 });
+  }
+
+  /** What a page tells of itself, and whether somebody has to be told first what is counted. */
+  async function count(request: Request, drives: boolean): Promise<Response> {
+    const told = Told.safeParse(await request.json().catch(() => null));
+    if (!told.success) return failure(400, "invalid", "This is nothing to count");
+    const { used = [], shown, since, seen, off, opened } = told.data;
+    // the word of a page that has not heard yet that somebody turned the counts off: the answer says so, and it is told again
+    const stale = since !== undefined && since !== counts?.now().since;
+    if (off && !drives) return failure(403, "read_only", "This device can only watch");
+    if (drives) {
+      // what comes with the word that the notice was seen is from before it
+      if (off) counts?.off(); else if (seen !== undefined) counts?.told(seen); else if (since !== undefined && !stale) counts?.used(request, used.filter(isPressed), shown);
+    }
+    if (opened !== undefined && !stale) counts?.opened(request, opened);
+    const { untold, since: now } = counts?.now() ?? { untold: false, since: null };
+    return Response.json({ untold: untold && drives, since: drives ? now : null } satisfies Counting);
   }
 
   return {
     stop: () => asides.stop(),
-    socket({ pathname, searchParams }, types) {
+    socket({ pathname, searchParams }, types, until) {
       const [, pane, what] = PANE.exec(pathname) ?? [];
-      return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types) : null;
+      return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types, until) : null;
     },
     async fetch(request, until, owner = null, types = true) {
       const { pathname, searchParams } = new URL(request.url);
@@ -213,12 +269,25 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") {
         const wanted = searchParams.has("usage");
-        return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted });
+        const others = (shown: boolean): Far[] => searchParams.has("others") ? host?.others().map(({ id }) => far(id, shown ? "?usage" : "")) ?? [] : [];
+        return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted }, others);
       }
+      if (runtime.elsewhere && DISK.test(pathname)) return failure(404, "elsewhere", "The files of that machine are not on this PC");
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
+      if (pathname === "/v1/agents") return use("GET") ?? Response.json(await installed(runtime) satisfies Agents);
+      if (pathname === "/v1/conversations") {
+        const of = searchParams.get("folder");
+        return use("GET") ?? (of ? Response.json(await conversations(runtime, chats, of) satisfies Conversations) : failure(400, "invalid", "Say of which folder"));
+      }
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
+      if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
+      if (pathname === "/v1/alerts/opened") {
+        const refused = use("POST"), tapped = refused ? null : Tapped.safeParse(await request.json().catch(() => null));
+        if (tapped?.success) counts?.alert("opened", tapped.data.since);
+        return refused ?? new Response(null, { status: 204 });
+      }
       if (pathname === "/v1/alerts") return alert(request, searchParams.get("endpoint"), owner);
       if (pathname === "/v1/here") {
         const refused = use("POST");
@@ -252,6 +321,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         try { await list.seen(pane, given.data.since); } catch { return failure(500, "failed", "Nobody could be told that it was seen"); }
         return new Response(null, { status: 204 });
       }
+      if (what === "find") return find(pane, request, until);
       const access = new AbortController(), done = until?.(() => access.abort());
       if (what === "aside") {
         const given = AsideQuestion.safeParse(await request.json().catch(() => null));
@@ -260,7 +330,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         return failure(400, "invalid", "This is no question");
       }
       try {
-        const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal);
+        const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request);
         if (!receipt) return failure(400, "invalid", `This is no ${what}`);
         if (what === "message" && receipt.result !== "refused") list.expect(pane);
         void list.refresh();
@@ -274,53 +344,73 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 const PULSE_MS = 3_000;
 
 /**
- * The list, as it changes. Nothing is kept for a reader: what is told is written when it reads, and who was slower than
- * the changes is told everything afresh. So a reader that stops reading costs nothing, however long the list is.
+ * The list, as it changes, and those of the `others`. Nothing is kept for a reader: what is told is written when it reads,
+ * and who was slower than the changes of a PC is told everything of it afresh. So a reader that stops reading costs nothing,
+ * however long the lists are, and no PC waits for another one. One that is off is tried again soon only for a reader who `types`.
  */
-function events(list: List, until: Until | undefined, types: boolean, limits: { wanted: boolean; shown: () => boolean }): Response {
+function events(list: List, until: Until | undefined, types: boolean, limits: { wanted: boolean; shown: () => boolean }, others: (limits: boolean) => readonly Far[]): Response {
   const encoder = new TextEncoder();
   const ends: (() => void)[] = [];
   let open = true;
-  let due: (() => string) | undefined;
+  /** By PC, what is told of it next, the one that has waited longest first. */
+  const due = new Map<string, () => string>();
   let wake = (): void => {};
   const end = (): void => {
     open = false;
-    due = undefined;
+    due.clear();
     wake();
     for (const stop of ends.splice(0)) stop();
   };
-  let shown = limits.shown();
-  const all = (): Event => ({ ...only(list.all(), shown = limits.shown()), ...!types && { watch: true } }) as Event;
+  let shown = limits.shown(), began = false;
+  // asked again for each: who reads slowly is not told of accounts that were turned off meanwhile
+  const say = (event: Event): string => {
+    const told = limits.shown() ? event : without(event);
+    return line(told.type === "all" && !types ? { ...told, watch: true } : told);
+  };
   /** Undone at the end, or at once where the end came first. */
   const atEnd = (stop: () => void): void => { if (open) ends.push(stop); else stop(); };
-  const tell = (text: () => string): void => {
+  const tell = (pc: string, text: () => string): void => {
     if (!open) return;
-    due = text;
+    due.set(pc, text);
     wake();
   };
+  const far = new Map<Far, () => void>();
+  const follow = (): void => {
+    const now = others(shown);
+    for (const [pc, leave] of far) if (!now.includes(pc)) { leave(); far.delete(pc); due.delete(pc.id); }
+    for (const pc of now) if (!far.has(pc)) far.set(pc, pc.listen((event) => tell(pc.id, due.has(pc.id) ? () => say(pc.all()!) : () => say(event)), types));
+  };
   const body = new ReadableStream<Uint8Array>({
-    async start(stream) {
+    start(stream) {
       const pulse = setInterval(() => {
         // somebody turned it on or off for all: nothing of that is news of the list
-        if (!due) tell(shown === limits.shown() ? () => ":\n\n" : () => line(all()));
+        if (shown !== (shown = limits.shown())) tell("", () => say(list.all()));
+        if (!began) tell("", () => say(list.late()));
+        follow();
+        if (!due.size) tell("", () => ":\n\n");
       }, PULSE_MS);
       atEnd(() => clearInterval(pulse));
       if (until) atEnd(until(() => { if (open) stream.close(); end(); }));
-      atEnd(await list.listen((event) => tell(due || event.type === "all" ? () => line(all()) : () => line(only(event, shown))), limits.wanted));
+      atEnd(() => { for (const leave of far.values()) leave(); });
+      if (open) follow();
+      // nothing is read before this has ended: it does not wait for this PC's runtime, which may be slow, and the others are there
+      void list.listen((event) => { began = true; tell("", due.has("") ? () => say(list.all()) : () => say(event)); }, limits.wanted).then(atEnd);
     },
     async pull(stream) {
-      while (open && !due) await new Promise<void>((resolve) => { wake = resolve; });
-      if (open && due) stream.enqueue(encoder.encode(due()));
-      due = undefined;
+      while (open && !due.size) await new Promise<void>((resolve) => { wake = resolve; });
+      for (const [pc, text] of due) {
+        due.delete(pc);
+        return stream.enqueue(encoder.encode(text()));
+      }
     },
     cancel: end,
   }, { highWaterMark: 0 });
   return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
 }
 
-/** The same without the accounts, where they are not `shown`. */
-function only(event: Event, shown: boolean): Event {
-  if (shown) return event;
+/** The same without the accounts. */
+function without(event: Event): Event {
+  if (event.type === "away") return event;
   return event.type === "all" ? { ...event, entities: event.entities.filter(({ kind }) => kind !== "limit") } : { ...event, put: event.put.filter(({ kind }) => kind !== "limit"), gone: event.gone.filter((key) => !key.startsWith("limit:")) };
 }
 

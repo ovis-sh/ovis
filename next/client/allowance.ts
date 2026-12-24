@@ -1,6 +1,6 @@
 import type { Limit } from "../protocol/v1.ts";
 import type { PcView } from "./pc.ts";
-import { pcOf } from "./pcs.ts";
+import { ownOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { saved } from "./settings.ts";
 
@@ -54,8 +54,7 @@ const bare = (id: string): string => id.replace(/^(?:account|shell-pc)-(?=[0-9a-
 /** The PCs whose accounts are shown. In place of one that is not in the list any more it is this one. */
 export function sourcesOf(pcs: readonly PcView[], source: string): readonly PcView[] {
   if (source === "*") return pcs;
-  const one = pcs.find(({ address }) => source !== "" && address !== "" && bare(decodeURIComponent(address.slice("/pc/".length))) === bare(source));
-  return one ? [one] : pcs.slice(0, 1);
+  return [pcs.find(({ id }) => id !== null && bare(id) === bare(source)) ?? ownOf(pcs)];
 }
 
 /** Each account once, by its service, in the order somebody wants. */
@@ -65,7 +64,7 @@ export function accountsOf(pcs: readonly PcView[], sort: Choice["sort"], glance:
   const worth = ({ problem, read, off, windows, extra, spare }: Account): number => (read ?? 0) + (problem ? 0 : 2e15) + (windows.length > 0 || extra || spare?.count ? 1e15 : 0) + (off ? 0 : 1);
   // a change of the order comes as a change of each account: they stay where they were in what is known of the PC
   for (const pc of pcs) for (const entity of [...pc.entities.values()].filter((entity) => entity.kind === "limit").sort((a, b) => (a.place ?? 0) - (b.place ?? 0))) {
-    read.set(entity.id, [...read.get(entity.id) ?? [], { ...entity, pc: pc.address === "" ? null : pcOf(pc)?.name ?? "PC", off: pc.connection !== "live" && !pc.brief }]);
+    read.set(entity.id, [...read.get(entity.id) ?? [], { ...entity, pc: pc.address === "" ? null : pc.name, off: pc.connection !== "live" && !pc.brief }]);
   }
   const services = new Map<string, Account[]>();
   for (const readings of read.values()) {

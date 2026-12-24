@@ -9,7 +9,7 @@ export function saved(key: string): unknown {
 }
 
 const record = saved("ovis:settings");
-const all = typeof record === "object" && record !== null ? record as Record<string, unknown> : {};
+export const all = typeof record === "object" && record !== null ? record as Record<string, unknown> : {};
 const oneOf = <T extends string>(name: string, words: readonly T[]): T | null => words.find((word) => word === all[name]) ?? null;
 const sized = (name: string, least: number, most: number): number | null => Number.isFinite(all[name]) ? Math.min(most, Math.max(least, Math.round(all[name] as number))) : null;
 /** What the sizes somebody chose are measured against: the old client's body text, which was smaller where it was "compact". */
@@ -23,8 +23,9 @@ const enter = saved("ovis:enter-sends");
 const filters = saved("ovis:alert-filters");
 const heard = typeof filters === "object" && filters !== null ? filters as Record<string, unknown> : {};
 const own = all["shortcutOverrides"];
+const ids = (key: string): readonly string[] => { const kept = saved(key); return Array.isArray(kept) ? kept.filter((id) => typeof id === "string") : []; };
 
-const touch = matchMedia("(pointer: coarse)").matches, chat = sized("chatFontSize", 9, 24);
+export const touch = matchMedia("(pointer: coarse)").matches, chat = sized("chatFontSize", 9, 24);
 
 export const settings = {
   // the oldest records name a palette and no theme: Ovis was dark then
@@ -33,6 +34,12 @@ export const settings = {
   /** What is left of the accounts is shown on this device, where nobody said it for all of them. */
   usage: all["showUsage"] === true,
   pcLoad: saved("ovis:pc-load") !== false,
+  /** What a pane shows that was not looked at yet; null as the device is. */
+  opensWith: oneOf("defaultView", ["chat", "terminal"]),
+  /** The PCs by their ids, `local` the one the page came from: in the order somebody put them in, and those they do not want to see here. */
+  pcOrder: ids("ovis:pc-order"), hiddenPcs: ids("ovis:hidden-pcs"),
+  /** The PCs somebody wants to hear nothing of on this device, each by what it is by itself or, where that was not known, by its name. */
+  silentPcs: Array.isArray(heard["pcsOff"]) ? heard["pcsOff"].filter((pc): pc is string => typeof pc === "string") : [],
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
   longPaste: all["composerAttachLongPaste"] !== false,
   /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */

@@ -1,34 +1,87 @@
-import { afterEach, expect, it, spyOn } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, expect, it, spyOn } from "bun:test";
+import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { records } from "../agents/claude/records.ts";
 import type { Workspace } from "../protocol/v1.ts";
 import { Pulls } from "./pulls.ts";
 
 const root = mkdtempSync(join(tmpdir(), "pulls-")), real = Date.now;
 const now = spyOn(Date, "now");
-afterEach(() => { now.mockRestore(); rmSync(root, { recursive: true }); });
+afterEach(() => { now.mockImplementation(real); });
+afterAll(() => { now.mockRestore(); rmSync(root, { recursive: true }); });
 
 const workspace = (id: string, repo: string, branch?: string): Workspace => ({ kind: "workspace", id, name: id, panes: [], tabs: [], folder: root, repo: { id: repo, linked: false }, branch });
 const pull = (number: number, more: object = {}, checks: string | null = "SUCCESS") =>
-  ({ number, url: `https://github.com/a/b/pull/${number}`, state: "OPEN", isDraft: false, isCrossRepository: false, reviewDecision: null, commits: { nodes: [{ commit: { statusCheckRollup: checks && { state: checks } } }] }, ...more });
+  ({ number, title: `T${number}`, url: `https://github.com/a/b/pull/${number}`, state: "OPEN", isDraft: false, isCrossRepository: false, reviewDecision: null, commits: { nodes: [{ commit: { statusCheckRollup: checks && { state: checks } } }] }, ...more });
+
+/** A `gh` that writes down what it was asked, and answers `branches` or `spoken`. */
+function scripted(name: string, branches: object, spoken: object): { gh: string; asked: () => string[] } {
+  const gh = join(root, name), log = join(root, `${name}.log`);
+  writeFileSync(log, "");
+  writeFileSync(gh, `#!/bin/sh\necho "$@" >> '${log}'\ncase "$*" in *headRefName*) cat <<'END'\n${JSON.stringify({ data: { repository: branches } })}\nEND\n;; *) cat <<'END'\n${JSON.stringify({ data: spoken })}\nEND\nexit 1;; esac\n`);
+  chmodSync(gh, 0o755);
+  return { gh, asked: () => readFileSync(log, "utf8").trim().split("\n") };
+}
+const until = async (is: () => boolean): Promise<void> => { while (!is()) await Bun.sleep(20); };
+const told = (pulls: Pulls, all: readonly Workspace[], marks = new Map<string, string>()): unknown[] => pulls.place(all, marks).map((one) => one.pulls?.map(({ number, state }) => `${number} ${state}`).join(", "));
 
 it.skipIf(process.platform === "win32")("asks once for all branches of a repository, once a minute, and tells how each stands", async () => {
-  const gh = join(root, "gh"), log = join(root, "log");
-  const answer = { data: { repository: { b0: { nodes: [pull(1, { state: "MERGED" }), pull(2, {}, "FAILURE"), pull(3, { isCrossRepository: true })] }, b1: { nodes: [pull(4, { isDraft: true })] }, b2: { nodes: [] } } } };
-  writeFileSync(gh, `#!/bin/sh\necho "$@" >> '${log}'\ncat <<'END'\n${JSON.stringify(answer)}\nEND\n`);
-  chmodSync(gh, 0o755);
-  const pulls = new Pulls([gh]), all = [workspace("a", "r", "feat/a"), workspace("b", "r", 'od"d'), workspace("c", "r", "main"), workspace("d", "r"), { ...workspace("e", "r"), repo: undefined }];
-  const told = (): unknown[] => pulls.place(all).map((one) => one.pull && [one.pull.number, one.pull.state]), asked = (): string[] => readFileSync(log, "utf8").trim().split("\n");
-  const until = async (is: () => boolean): Promise<void> => { while (!is()) await Bun.sleep(20); };
+  const { gh, asked } = scripted("gh", { b0: { nodes: [pull(1, { state: "MERGED" }), pull(2, {}, "FAILURE"), pull(3, { isCrossRepository: true })] }, b1: { nodes: [pull(4, { isDraft: true })] }, b2: { nodes: [] } }, {});
+  const pulls = new Pulls({ find: async () => ({ chat: null }) }, [gh]), all = [workspace("a", "r", "feat/a"), workspace("b", "r", 'od"d'), workspace("c", "r", "main"), workspace("d", "r"), { ...workspace("e", "r"), repo: undefined }];
   // it asks for the list again and again, and `gh` only once
-  await until(() => told()[0] !== undefined);
-  expect(told()).toEqual([[2, "failing"], [4, "draft"], undefined, undefined, undefined]);
+  await until(() => told(pulls, all)[0] !== undefined);
+  expect(told(pulls, all)).toEqual(["2 failing, 1 merged", "4 draft", undefined, undefined, undefined]);
   expect(asked()).toHaveLength(1);
   expect(asked()[0]).toContain('b1:pullRequests(headRefName:"od\\"d",last:5)');
   now.mockImplementation(() => real() + 61_000);
-  told();
+  told(pulls, all);
   await until(() => asked().length > 1);
-  told();
+  told(pulls, all);
   expect(asked()).toHaveLength(2);
+});
+
+it.skipIf(process.platform === "win32")("tells those that were spoken of in a workspace or opened there by a command, also while its agent is still at work", async () => {
+  const { gh, asked } = scripted("spoken", {}, { p0: { pullRequest: pull(7, {}, "PENDING") }, p1: { pullRequest: null }, p2: null });
+  let other: { records?: typeof records } | null = null;
+  const record = join(root, "talk.jsonl"), at = (minute: number): string => new Date(Date.UTC(2026, 0, 1, 9, minute)).toISOString();
+  const says = (minute: number, content: object[], type = "assistant"): void => appendFileSync(record, `${JSON.stringify({ type, uuid: `u${minute}`, timestamp: at(minute), message: { role: type, content } })}\n`);
+  const runs = (minute: number, command: string, answer: string): void => {
+    says(minute, [{ type: "tool_use", id: `c${minute}`, name: "Bash", input: { command, description: "Publish changes" } }]);
+    says(minute, [{ type: "tool_result", tool_use_id: `c${minute}`, content: answer }], "user");
+  };
+  says(1, [{ type: "text", text: "https://github.com/no/where/pull/1, https://github.com/a/b/pull/9x" }]);
+  runs(2, "cat notes.md", "gh pr create\nhttps://github.com/c/d/pull/4");
+  runs(2, "rg -n 'gh pr create' docs", "docs/a.md: gh pr create prints https://github.com/c/d/pull/4");
+  runs(2, "rg 'other|gh pr create' docs", "https://github.com/c/d/pull/4");
+  runs(3, "git push && gh pr create --fill", "https://github.com/A/b/pull/8");
+  says(4, [{ type: "text", text: "It follows https://github.com/a/b/pull/7/files." }]);
+  const pulls = new Pulls({ find: async () => other ? { agent: other, chat: null } : { agent: { records }, chat: { records, record } } }, [gh]), all = [{ ...workspace("a", "r"), panes: ["p"] }], marks = new Map([["p", "working"]]);
+  await until(() => told(pulls, all, marks)[0] !== undefined);
+  expect(told(pulls, all, marks)).toEqual(["7 pending"]);
+  const numbers = (question: string): string[] => [...question.matchAll(/owner:"(\w+)",name:"\w+"\)\{pullRequest\(number:(\d+)/g)].map(([, owner, number]) => `${owner} ${number}`);
+  expect(numbers(asked()[0]!)).toEqual(["a 7", "a 8", "no 1"]);
+  runs(5, "gh pr create", "https://github.com/c/d/pull/5");
+  now.mockImplementation(() => real() + 61_000);
+  told(pulls, all, marks);
+  await until(() => asked().length > 1);
+  expect(numbers(asked()[1]!)).toEqual(["c 5", "a 7", "a 8", "no 1"]);
+  // a person's own command, which has not answered yet when it is read
+  const typed = (minute: number, content: string): void => appendFileSync(record, `${JSON.stringify({ type: "user", uuid: `t${minute}`, timestamp: at(minute), message: { role: "user", content } })}\n`);
+  typed(6, "<bash-input>gh pr create --fill</bash-input>");
+  now.mockImplementation(() => real() + 122_000);
+  told(pulls, all, marks);
+  await until(() => asked().length > 2);
+  typed(7, "<bash-stdout>https://github.com/c/d/pull/6</bash-stdout><bash-stderr></bash-stderr>");
+  now.mockImplementation(() => real() + 183_000);
+  told(pulls, all, marks);
+  await until(() => asked().length > 3);
+  expect(numbers(asked()[3]!)[0]).toBe("c 6");
+  // its record is not found for now, and then another agent is there
+  for (const [at, agent, left] of [[244_000, { records }, 5], [305_000, {}, 0]] as const) {
+    other = agent;
+    now.mockImplementation(() => real() + at);
+    // the last look may still be going on
+    await until(() => { const [now] = told(pulls, all, new Map([["p", `${at}`]])); return left ? asked().length === left : now === undefined; });
+  }
 });
