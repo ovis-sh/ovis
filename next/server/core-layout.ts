@@ -57,7 +57,7 @@ export const appLayout = (document: unknown): Kept[] | null => document === null
 
 /** Whether that document is one to read and to write, not a newer Ovis's. */
 export const isOwn = (document: unknown): boolean => document === null || document === undefined || (document as Node)["schema"] === 1;
-export const ownLayout = (document: unknown): Kept[] => !isOwn(document) ? [] : listOf((document as Node | null | undefined)?.["workspaces"]).map((workspace) => ({
+export const ownLayout = (document: unknown): Kept[] | null => !isOwn(document) ? null : listOf((document as Node | null | undefined)?.["workspaces"]).map((workspace) => ({
   id: String(workspace["id"]), name: null, folder: null,
   tabs: listOf(workspace["tabs"]).map((tab) => ({ id: String(tab["id"]), name: null, shape: ownShape(tab["root"] as Node | undefined), alone: textOf(tab["zoomed"]) })),
 }));

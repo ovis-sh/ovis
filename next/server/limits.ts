@@ -7,6 +7,8 @@ import { readJson } from "../agents/homes.ts";
 import type { Limit } from "../protocol/v1.ts";
 
 const FRESH_MS = 5 * 60_000;
+/** So soon a maker is asked again where a person wants to know. */
+const SOON_MS = 30_000;
 /** How often it is looked who is signed in on this PC. */
 const LOOK_MS = 60_000;
 
@@ -20,8 +22,8 @@ const HubHidden = z.object({ hub: z.nullish(z.string()), accounts: z.record(z.st
 
 /** Why an account is not read now, and for how long not to ask again. */
 class Fault extends Error {
-  /** `refused`: the maker wants to hear no more of this account for now, whoever asks. */
-  constructor(readonly problem: NonNullable<Limit["problem"]>, readonly waitMs = FRESH_MS, readonly refused = false) { super(problem); }
+  /** `quietMs`: so long the maker wants to hear no more of this account, whoever asks. `refused`: it said so of the account, not of itself. */
+  constructor(readonly problem: NonNullable<Limit["problem"]>, readonly waitMs = FRESH_MS, readonly quietMs = 0, readonly refused = false) { super(problem); }
 }
 
 /** What `retry-after` says: seconds, or a date. */
@@ -35,9 +37,9 @@ interface Source { agent: string; account: Pick<Account, "name" | "workspace">; 
  * that is five minutes old, so nobody is asked while nobody looks. An account is never asked with a key that Ovis renewed.
  */
 export class Limits {
-  #known = new Map<string, { limit: Limit; next: number; names: readonly string[]; hub: boolean }>();
+  #known = new Map<string, { limit: Limit; next: number; soonest: number; names: readonly string[]; hub: boolean }>();
   #looked = 0;
-  #reading = false;
+  #reading: Promise<void> | null = null;
   /** The hub's key as it was refused: a hub locks out who comes with it again and again. */
   #refused = "";
   /** The hub's accounts as they were told last. */
@@ -51,10 +53,18 @@ export class Limits {
     if (!hidden) return [];
     if (!this.#reading && Date.now() - this.#looked >= LOOK_MS) {
       this.#looked = Date.now();
-      this.#reading = true;
-      void this.#read().catch(() => { /* the next look finds what is wrong now */ }).finally(() => { this.#reading = false; });
+      this.#reading = this.#read().catch(() => { /* the next look finds what is wrong now */ }).finally(() => { this.#reading = null; });
     }
     return [...this.#known.values()].filter(({ names }) => !this.#isHidden(names)).map(({ limit }) => limit);
+  }
+
+  /** Somebody wants to know now, and waits for it. Who was asked a moment ago, or wants to be left alone, is not asked. */
+  async again(): Promise<void> {
+    await this.#reading;
+    for (const known of this.#known.values()) if (known.soonest <= Date.now()) known.next = 0;
+    this.#looked = 0;
+    this.now();
+    await this.#reading;
   }
 
   /** Asked anew before every use of a key: a person may hide an account while it is read. */
@@ -74,32 +84,34 @@ export class Limits {
     for (const [id, known] of this.#known) {
       if (accounts.has(id)) continue;
       if (hub || !known.hub) this.#known.delete(id);
-      else this.#known.set(id, { ...known, limit: { ...known.limit, problem: "failed" }, next: 0 });
+      else this.#known.set(id, { ...known, limit: { ...known.limit, problem: "failed" }, next: known.soonest });
     }
     await Promise.all([...accounts].map(async ([id, sources]) => {
       const { agent, account } = sources[0]!, names = sources.flatMap((source) => source.names), before = this.#known.get(id), from = { names, hub: sources.every((source) => source.hub) };
       if (this.#isHidden(names)) return this.#known.delete(id);
       if (before && before.next > Date.now()) return;
       const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.limit, problem: null };
-      let problem: Limit["problem"] = null, wait = 0;
+      let problem: Limit["problem"] = null, wait = 0, quiet = SOON_MS;
       for (const source of sources) {
         try {
           const left = await agentOf(agent)!.limits!.read(async (url, headers = {}) => {
             if (this.#isHidden(names)) throw new Fault("failed");
             const answer = await source.get(url, { accept: "application/json", "user-agent": "ovis", ...headers });
             if (answer.ok) return await answer.json();
-            throw new Fault(answer.status === 401 || answer.status === 403 ? "signed_out" : "failed", Math.max(FRESH_MS, waitOf(answer.headers.get("retry-after"))), answer.status === 429);
+            const said = waitOf(answer.headers.get("retry-after")), refused = answer.status === 429;
+            throw new Fault(answer.status === 401 || answer.status === 403 ? "signed_out" : "failed", Math.max(FRESH_MS, said), said || (refused ? FRESH_MS : 0), refused);
           }, source.account);
-          this.#known.set(id, { ...from, limit: { ...limit, ...left, read: Date.now() }, next: Date.now() + FRESH_MS });
+          this.#known.set(id, { ...from, limit: { ...limit, ...left, read: Date.now() }, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet });
           return;
         } catch (error) {
           const fault = error instanceof Fault ? error : new Fault("failed");
           problem = fault.problem;
           wait = Math.max(wait, fault.waitMs);
+          quiet = Math.max(quiet, fault.quietMs);
           if (fault.refused) break;
         }
       }
-      this.#known.set(id, { ...from, limit: { ...limit, problem }, next: Date.now() + wait });
+      this.#known.set(id, { ...from, limit: { ...limit, problem }, next: Date.now() + wait, soonest: Date.now() + quiet });
     }));
   }
 

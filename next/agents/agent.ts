@@ -10,7 +10,7 @@ export interface Agent {
   id: string;
   /** What a person reads. */
   name: string;
-  /** The names herdr and herdr-core have for it, where they differ from `id`. */
+  /** The names herdr, herdr-core and the Herdr app have for it, where they differ from `id`. */
   reportedAs?: readonly string[];
   /** The agent it is built on, where a runtime takes it for that one, and how its own command is told from that one's. */
   builtOn?: { id: string; runs(argv: readonly string[]): boolean };
