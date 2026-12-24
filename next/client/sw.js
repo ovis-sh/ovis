@@ -23,7 +23,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || origin !== location.origin) return;
   // a file that is opened alone or drawn in a frame is a page of its own, and so is the way back from a sign-in
   if (request.mode === "navigate") { if (OURS.test(pathname)) event.respondWith(page(event)); }
-  else if (pathname.startsWith("/next/assets/")) event.respondWith(file(request));
+  else if (pathname.startsWith("/next/assets/")) event.respondWith(file(event));
 });
 
 async function page(event) {
@@ -38,13 +38,13 @@ async function page(event) {
   ]);
 }
 
-/** A file's name changes with what is in it, so a kept one is always right. */
-async function file(request) {
-  const all = await cache, kept = await all.match(request);
+/** A file's name changes with what is in it, so a kept one is always right. A new one goes to the page as it comes, and is kept beside that. */
+async function file(event) {
+  const { request } = event, all = await cache, kept = await all.match(request);
   if (kept) return kept;
   const answer = await fetch(request);
   // a full disk takes nothing, and the page needs its file all the same. An Ovis from before has a page for whatever it does not know
-  if (answer.ok && !answer.headers.get("content-type")?.includes("text/html")) await all.put(request, answer.clone()).catch(() => {});
+  if (answer.ok && !answer.headers.get("content-type")?.includes("text/html")) event.waitUntil(all.put(request, answer.clone()).catch(() => {}));
   return answer;
 }
 
@@ -70,7 +70,7 @@ async function keepPage(answer) {
   const code = await Promise.all(files.map(async (path) => (await all.match(path)).text()));
   const named = new Set([...code.join().matchAll(/(?:assets|[`"']\.)\/([\w.-]+\.(?:png|svg|js|css))/g)].map(([, name]) => `/next/assets/${name}`));
   // one that is not to be had takes no other with it: it is asked for again when it is needed
-  await Promise.all([...named].filter((path) => !LARGE.test(path)).map((path) => all.add(path).catch(() => {})));
+  await Promise.all([...named].filter((path) => !files.includes(path) && !LARGE.test(path)).map((path) => all.add(path).catch(() => {})));
   await all.put(PAGE, answer);
   // letters stay: they are many files, and the same in the next page
   for (const { url } of await all.keys()) if (!url.endsWith(".woff2") && ![PAGE, DEVICE, ...files, ...named].includes(new URL(url).pathname)) await all.delete(url);
