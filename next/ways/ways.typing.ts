@@ -1,12 +1,13 @@
 import { equal } from "node:assert/strict";
 import type { Page } from "playwright-core";
 import { type Device, until, type Ways } from "./ways.ts";
+import { wordAt } from "./ways.terminal.ts";
 
 /** An edit the browser makes: its type, the text it puts in, and how many characters before the caret that text replaces. */
 type Edit = [type: string, data: string, back: number];
 /** One recorded key with its edits; Safari makes them before it tells of the key. A keydown the terminal cancels makes none. */
 interface Key { key: string; keyCode: number; press?: string; edits: Edit[]; first?: "edits" }
-type Step = string | Key | { edits: Edit[] } | { compose: string[]; commit?: string | null } | { again: string };
+type Step = string | Key | { edits: Edit[] } | { compose: string[]; commit?: string | null } | { again: string } | { mark: string };
 
 // Safari on a Mac: the edit first, then its keydown 229; no composition events
 const safari = (...parts: string[]): Step[] => parts.map((part, at) => ({ key: part, keyCode: 229, first: "edits", edits: [[at === 0 ? "insertText" : "insertReplacementText", part, at === 0 ? 0 : 1]] }));
@@ -56,6 +57,10 @@ const DEVICES: Record<string, { on: "chromium" | "webkit"; device: Device; size:
     "Chinese: nihao to 你好": [[{ compose: ["n", "ni", "ni h", "ni hao"], commit: "你好" }, "Enter"], "你好⏎"],
     "a composition given up": [[{ compose: ["ㅎ", "하"], commit: null }, "a"], "a"],
     "Linux: a digit picks a candidate": [[pick("2", 50, "地"), pick("1", 49, "的")], "地的"],
+    // a word that is marked stands in the terminal's hidden field, for Linux to paste
+    "한글 after a word was marked": [["a", { mark: "deploy" }, ...composed, "Enter"], "a한글⏎"],
+    "Linux: a period from an input method after a word was marked": [["a", "b", { mark: "deploy" }, { key: "Process", keyCode: 229, edits: [["insertText", ".", 0]] }, "Enter"], "ab.⏎"],
+    "a word is marked with a syllable open": [[...open, { mark: "deploy" }, "Enter"], "한글⏎"],
   } },
 };
 
@@ -102,6 +107,7 @@ async function type(page: Page, steps: readonly Step[]): Promise<void> {
   const composes = steps.some((step) => typeof step === "object" && "compose" in step) ? await page.context().newCDPSession(page) : null;
   for (const step of steps) {
     if (typeof step === "string") await page.keyboard.press(step);
+    else if ("mark" in step) await page.mouse.dblclick(...await wordAt(page, step.mark));
     else if ("compose" in step) {
       for (const text of step.compose) {
         // the key itself: an input method's keydown carries 229
@@ -128,7 +134,9 @@ export const TYPING_WAYS: Ways = Object.fromEntries(Object.entries(DEVICES).flat
   ...on,
   walk: async ({ page, pc, open }) => {
     const terminal = pc.terminal("pay");
-    terminal.print("한글 프롬프트\r\n$ ");
+    // where a page may not write there, a copy takes the focus for a moment
+    await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } })");
+    terminal.print("한글 프롬프트 deploy\r\n$ ");
     await open("/next/pane/pay/terminal");
     // a phone folds the lines, and shows them in place of the terminal's own
     await field(page).waitFor({ state: "attached" });
