@@ -7,7 +7,7 @@ const useSheet = later(() => import("./sheet.tsx"));
 const useMenu = later(() => import("./menu.tsx"));
 
 /** One thing a menu does: go somewhere, or `act`. */
-export interface Choice { icon: LucideIcon; label: string; hint?: string; href?: string; act?: () => void }
+export interface Choice { icon: LucideIcon; label: string; hint?: string; /** The key that does it too. */ keys?: string | undefined; href?: string; act?: () => void }
 
 /** A button with a list of things to do: a menu at the button with a mouse, a sheet from below on a phone. */
 export const More = (props: MoreProps) => useNarrow() ? <OnPhone {...props} /> : <OnPc {...props} />;
@@ -15,7 +15,7 @@ export const More = (props: MoreProps) => useNarrow() ? <OnPhone {...props} /> :
 interface MoreProps { label: string; head?: string | undefined; choices: readonly Choice[]; trigger: ReactNode }
 
 const row = "flex w-full items-center rounded-md px-2 text-left text-text outline-none";
-const inside = ({ icon: Icon, label, hint }: Choice): ReactNode => <><Icon size={18} className="flex-none text-dim wide:size-4" /><span className="flex-1">{label}</span>{hint && <small className="text-xs text-dim">{hint}</small>}</>;
+const inside = ({ icon: Icon, label, hint, keys }: Choice): ReactNode => <><Icon size={18} className="flex-none text-dim wide:size-4" /><span className="flex-1">{label}</span>{hint && <small className="text-xs text-dim">{hint}</small>}{keys && <kbd className="ml-4 font-sans text-xs text-dim max-wide:hidden">{keys}</kbd>}</>;
 
 /** The button until its menu is here, which then opens for a tap that came before. */
 function useEarly(label: string, trigger: ReactNode) {

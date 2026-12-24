@@ -1,7 +1,7 @@
 import { panesIn, shareAt } from "../protocol/shape.ts";
 import type { Change, Tab } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
-import { isOwn, type Kept, OTHER, ownDocument, splitAt, withPanes } from "./core-layout.ts";
+import { isOwn, type Kept, OTHER, ownDocument, ownId, splitAt, tabId, withPanes } from "./core-layout.ts";
 import type { Reading } from "./runtime.ts";
 
 /** herdr-core as it was read last, with what a change of its tabs has to know. */
@@ -15,8 +15,8 @@ export interface Seen extends Omit<Reading, "version"> {
 
 /** Whether Ovis may change how the panes of this tab stand: labels make it one, so that it can take another pane, and nobody else arranges it. */
 export const isOurs = ({ terminals, byApp, document }: Omit<Seen, keyof Reading>, { id, shape }: Tab): boolean => {
-  const [first] = panesIn(shape);
-  return !byApp && isOwn(document.value) && terminals.find(({ address }) => address === first)?.labels["herdr.tab"] === id;
+  const [first] = panesIn(shape), labels = terminals.find(({ address }) => address === first)?.labels;
+  return !byApp && isOwn(document.value) && !!labels?.["herdr.tab"] && id === tabId(labels["herdr.space"] ?? "", labels["herdr.tab"]);
 };
 
 /** What a terminal of the same workspace is labeled with too, so that neither its name nor its worktree goes with the first one that is closed. */
@@ -35,11 +35,21 @@ export async function changeCore(
   ask: (method: string, params: object) => Promise<unknown>, look: () => Promise<Seen>, env: () => Promise<Record<string, string>>, change: Change,
 ): Promise<string | null> {
   const seen = await look();
-  const label = (panes: readonly string[], labels: Record<string, string>) => Promise.all(panes.map((terminal) => ask("terminal.label", { terminal, labels })));
-  const end = (panes: readonly string[]) => Promise.all(panes.map(async (terminal) => {
+  /** Each of them, also where one refuses, which is said once all are done. */
+  const each = async (panes: readonly string[], act: (terminal: string) => Promise<unknown>): Promise<void> => {
+    for (const one of await Promise.allSettled(panes.map(act))) if (one.status === "rejected") throw one.reason;
+  };
+  const label = (panes: readonly string[], labels: Record<string, string>) => each(panes, (terminal) => ask("terminal.label", { terminal, labels }));
+  const end = (panes: readonly string[]) => each(panes, async (terminal) => {
     await ask("terminal.kill", { terminal });
-    await ask("terminal.rm", { terminal });
-  }));
+    // takes away what is still said of it; one that did not end after all refuses that
+    await ask("terminal.rm", { terminal }).catch((error: unknown) => { if (error instanceof Refusal && error.kind === "live") throw error; });
+  });
+  /** One the list shows: herdr-core would pass `vps/t14` on to another machine. */
+  const listed = (pane: string): string => {
+    if (!seen.panes.some(({ id }) => id === pane)) throw new Error(`There is no pane ${pane}`);
+    return pane;
+  };
   /** The tab a change is of, by its own name or by that of a pane in it. */
   const tabOf = (now: Seen, { tab, pane }: { tab?: string; pane?: string }): Tab => {
     const found = now.tabs.find(({ id, shape }) => pane ? panesIn(shape).includes(pane) : id === tab);
@@ -57,14 +67,14 @@ export async function changeCore(
   };
   const mayArrange = (now: Seen, id: string): void => {
     mayChange(now);
-    if (!isOurs(now, tabOf(now, { tab: id }))) throw new Error("This terminal is in no tab that can be divided");
+    if (tabOf(now, { tab: id }).fixed) throw new Error("This terminal is in no tab that can be divided");
   };
   /** Writes the document with one tab changed; from the start again where somebody else has written it in between. */
-  const arrange = async (id: string, edit: (tab: Tab) => Partial<Tab>, now: Seen, tries = 2): Promise<void> => {
+  const arrange = async (id: string, edit: (tab: Tab, now: Seen) => Partial<Tab>, now: Seen, tries = 2): Promise<void> => {
     mayArrange(now, id);
     const workspaces = now.workspaces.filter((workspace) => workspace.id !== OTHER).map((workspace): Kept => ({
       id: workspace.id, name: null, folder: null,
-      tabs: now.tabs.filter((tab) => workspace.tabs.includes(tab.id) && isOurs(now, tab)).map((tab) => tab.id === id ? { ...tab, ...edit(tab) } : tab),
+      tabs: now.tabs.filter((tab) => workspace.tabs.includes(tab.id) && !tab.fixed).map((tab) => ({ ...tab, ...tab.id === id ? edit(tab, now) : {}, id: ownId(tab.id) })),
     }));
     try { await ask("doc.set", { name: "ovis-layout", value: ownDocument(workspaces), version: now.document.version }); } catch (error) {
       if (tries === 1 || !(error instanceof Refusal && error.kind === "conflict")) throw error;
@@ -77,7 +87,7 @@ export async function changeCore(
       mayChange(seen);
       const workspace = seen.workspaces.find(({ id }) => id === change.workspace);
       if (!workspace) throw new Error(`There is no workspace ${change.workspace}`);
-      const [beside] = workspace.panes, folder = change.folder ?? seen.panes.find(({ id }) => id === beside)!.folder;
+      const [beside] = workspace.panes, folder = change.folder ?? workspace.folder ?? seen.panes.find(({ id }) => id === beside)!.folder;
       return await run(folder, workspace.id === OTHER ? {} : {
         ...labelsOf(seen, workspace.panes, SHARED), "ovis.workspace": workspace.name, "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}`,
       });
@@ -88,20 +98,22 @@ export async function changeCore(
       const made = await run(seen.panes.find(({ id }) => id === change.pane)!.folder, {
         ...labelsOf(seen, beside, SHARED), ...labelsOf(seen, [change.pane], ["ovis.tab", "herdr.space", "herdr.tab"]),
       });
-      const edit = ({ shape }: Tab): Partial<Tab> => {
+      const edit = ({ shape }: Tab, now: Seen): Partial<Tab> => {
         const panes = panesIn(shape);
         if (!panes.includes(change.pane) || !panes.includes(made)) throw new Error("somebody moved one of the two");
-        return { shape: splitAt(withPanes(shape, panes.filter((pane) => pane !== made)), change.pane, made, change.to), alone: null };
+        // as it stood before the new one came, which took of all of them
+        const before = now.document.version === seen.document.version ? tab.shape : shape;
+        return { shape: splitAt(withPanes(before, panes.filter((pane) => pane !== made)), change.pane, made, change.to), alone: null };
       };
       try { await arrange(tab.id, edit, await look()); } catch (error) {
         throw new Error(`The new terminal runs, but not where it was wanted: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
       }
       return made;
     }
-    case "close": await end([change.pane]); break;
+    case "close": await end([listed(change.pane)]); break;
     case "close_tab": await end(panesIn(tabOf(seen, change).shape)); break;
     // a label only Ovis reads, and nothing moves by it: also where somebody else arranges the tabs
-    case "name": await label([change.pane], { "ovis.pane": change.name }); break;
+    case "name": await label([listed(change.pane)], { "ovis.pane": change.name }); break;
     case "name_tab":
       mayChange(seen);
       await label(panesIn(tabOf(seen, change).shape), { "ovis.tab": change.name });

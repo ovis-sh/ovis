@@ -2,17 +2,26 @@ import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Question } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
-import { push } from "./shop.ts";
+import { push, talk } from "./shop.ts";
 
 /** The ways people use the client. Each stands for a promise somebody relies on; the faults they once met are in the names. */
 export const WAYS: Record<string, { size?: { width: number; height: number }; walk(way: Way): Promise<void> }> = {
+  "from an alert to an answer": { async walk({ page, pc, open }) {
+    await open();
+    await tap(option(page, 1));
+    await gone(card(page));
+    await see(page.getByText("예 · git push origin feat/idempotency"));
+    deepEqual(pc.typed, ["pay answers q1: 1"]);
+  } },
+
   "a tap on a card nobody can have read yet does nothing": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
-    await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+    await see(page.getByText("원인은 재시도였습니다."));
+    // pressed in the frame it comes in: a busy runner is too slow for a tap from outside
+    const pressed = page.evaluate(`new Promise((done) => { const look = () => { const yes = document.querySelector(".option"); if (!yes) return requestAnimationFrame(look); yes.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); yes.click(); done(); }; look(); })`);
     pc.put(push());
-    await see(card(page));
-    await option(page, 1).tap({ force: true });
+    await pressed;
     await Bun.sleep(300);
     deepEqual(pc.typed, []);
     await tap(option(page, 1));
@@ -41,6 +50,27 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.getByRole("link", { name: "Terminal", exact: true }).tap();
     await page.getByRole("link", { name: "Chat", exact: true }).tap();
     equal(await option(page, 2).getAttribute("aria-pressed"), "true");
+  } },
+
+  "an answer whose receipt was lost is typed once": { async walk({ page, pc, open }) {
+    pc.loseNext = 1;
+    pc.onAnswer = () => {};
+    await open();
+    await tap(option(page, 1));
+    await until(() => [...pc.asked.values()][0] === 2);
+    pc.gone("question:q1");
+    await see(page.locator(".answered"));
+    deepEqual(pc.typed, ["pay answers q1: 1"]);
+  } },
+
+  "a late answer says that it was too late": { async walk({ page, pc, open }) {
+    pc.next = (request) => { pc.gone("question:q1"); return { request, result: "gone", now: null }; };
+    await open();
+    await tap(option(page, 1));
+    await see(page.getByText("Too late: the question was gone. Nothing was typed."));
+    await page.getByRole("button", { name: "Dismiss" }).tap();
+    await gone(page.locator(".answered"));
+    deepEqual(pc.typed, []);
   } },
 
   "an answer without a connection waits, and goes out with it": { async walk({ page, pc, open }) {
@@ -145,6 +175,64 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(new URL(page.url()).pathname, "/next/pane/pay");
     // a phone's own back leads out of the pane and not through the list again
     equal(await page.evaluate<number>("history.length"), entries);
+  } },
+
+  "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
+    pc.details.set("e1", "the whole file");
+    await open();
+    const work = page.getByRole("button", { name: /Worked 6m · 2 edits · 1 read · 3 commands/ });
+    await show(work);
+    await Bun.sleep(300);
+    await work.tap();
+    await page.getByRole("button", { name: /src\/routes\/payments.ts/ }).first().tap();
+    await see(page.getByText("the whole file"));
+  } },
+
+  "what is read stays where it is while the chat grows above and below": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 200 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    await open();
+    await see(page.getByText("Line 199."));
+    const line = page.getByText("Line 170.");
+    await show(line);
+    await Bun.sleep(300);
+    const top = async (): Promise<number> => Math.round((await line.boundingBox())!.y);
+    const before = await top();
+    for (let i = 0; i < 5; i++) { pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}\n\nand more\n\nand more` }); await Bun.sleep(60); }
+    await see(page.getByRole("button", { name: "New below" }));
+    // looked at between two frames it may stand elsewhere for a moment, which nobody sees
+    await until(async () => Math.abs(await top() - before) <= 2);
+
+    const oldest = page.getByText("Line 150.");
+    await show(page.getByRole("button", { name: "Show earlier messages" }));
+    await Bun.sleep(300);
+    const at = Math.round((await oldest.boundingBox())!.y);
+    await page.getByRole("button", { name: "Show earlier messages" }).dispatchEvent("click");
+    await see(page.getByText("Line 101."));
+    const now = Math.round((await oldest.boundingBox())!.y);
+    ok(Math.abs(now - at) <= 2, `moved from ${at} to ${now} when it grew above`);
+
+    await page.getByRole("button", { name: "New below" }).tap();
+    await see(page.getByText("News 4"));
+    pc.say("pay", { type: "text", id: "last", at: Date.now(), text: "The very last" });
+    await until(() => inView(page.getByText("The very last")));
+  } },
+
+  "the chat follows the terminal to another conversation": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(page.getByText("원인은 재시도였습니다."));
+    pc.another("pay", talk({ type: "text", text: "A new beginning" }));
+    await see(page.getByText("A new beginning"));
+    await gone(page.getByText("원인은 재시도였습니다."));
+  } },
+
+  "nothing an agent writes runs in the page": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk({ type: "text", text: `<img src=x onerror="document.title='run'"> [a](javascript:document.title='run') **중요(important)**은 굵게` }));
+    await open();
+    await see(page.locator("strong", { hasText: "중요(important)" }));
+    equal(await page.locator(".says img, .says a").count(), 0);
   } },
 
   "the list: the folders of every PC, found by what is in them": { async walk({ page, open }) {
@@ -327,6 +415,20 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
   } },
 
+  "the branch's pull request and the load of the PC stand in the status line, and a pull request is found by its number": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
+    await open("/next/pane/refund");
+    const line = page.locator("main footer");
+    equal(await line.getByRole("link", { name: /#482/ }).getAttribute("href"), "https://github.com/me/shop/pull/482");
+    await line.getByRole("button", { name: /CPU 12%.*Memory 39%.*Disk 90%/ }).click();
+    await see(page.getByText("71 GB / 184 GB"));
+    await see(page.getByText("up for 5d"));
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Search" }).click();
+    await page.getByRole("searchbox").fill("#482");
+    await see(page.locator(".workspace a").filter({ hasText: "환불 화면" }));
+    equal(await page.locator(".pc").count(), 1);
+  } },
+
   "the list beside the chat keeps the sizes it was drawn to, and folds to a strip": { size: { width: 1280, height: 700 }, async walk({ page, open }) {
     await page.addInitScript(() => { localStorage.setItem("ovis:sidebar-width", "400"); });
     await open("/next/pane/pay");
@@ -350,7 +452,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.locator(".list"));
     equal(await width(), 256);
     equal(await height(), low + 16);
-    await page.getByRole("button", { name: "Hide the list" }).click();
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
     await until(async () => await page.locator(".list").count() === 0);
     await page.reload();
     await page.getByRole("link", { name: /^내보내기 버튼/ }).click();
@@ -358,8 +460,43 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     // who waits elsewhere is said once, at the foot
     await see(page.locator("footer").getByRole("link", { name: /1/ }));
     equal(await page.getByRole("button", { name: "More" }).locator("b").count(), 0);
-    await page.getByRole("button", { name: "Show the list" }).click();
+    await page.getByRole("button", { name: "Show workspace list" }).click();
     equal(await width(), 256);
+  } },
+
+  "keys go to who waits one after the other, to the search, and between chat and terminal": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.change("refund", { status: "blocked" });
+    await open("/next/pane/count");
+    await see(page.locator(".pane nav a"));
+    const at = async (path: string): Promise<void> => { await page.waitForURL(`**${path}`); };
+    // in the order of the list, and round again
+    for (const pane of ["refund", "pay", "refund"]) { await page.keyboard.press("ControlOrMeta+Shift+Digit1"); await at(`/pane/${pane}`); }
+    await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+    await at("/pane/refund/terminal");
+    await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+    await at("/pane/refund");
+    // as a Korean keyboard says it, with the list folded
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
+    await page.evaluate(`dispatchEvent(new KeyboardEvent("keydown", { key: "ㅏ", code: "KeyK", shiftKey: true, [/Mac/.test(navigator.platform) ? "metaKey" : "ctrlKey"]: true, cancelable: true }))`);
+    await see(search(page));
+    await page.keyboard.type("재고");
+    await page.keyboard.press("Enter");
+    await at("/pane/count");
+    await page.getByRole("button", { name: "More" }).click();
+    await see(page.getByRole("menuitem", { name: "Open the next one that waits" }).getByText(/^(Ctrl\+Shift\+|⇧⌘)1$/));
+    await page.getByRole("menuitem", { name: "Search" }).click();
+    await see(search(page));
+  } },
+
+  "the search has a key on one narrow window too, and a key somebody chose is theirs": { async walk({ page, open }) {
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { palette: ",", "toggle-view": null } }))`);
+    await open("/next/pane/count");
+    // the list behind the pane is made ready once that stands
+    await page.locator(".list").waitFor({ state: "attached" });
+    await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+    await page.keyboard.press("ControlOrMeta+Shift+Comma");
+    await page.waitForURL("**/next/");
+    await see(search(page));
   } },
 
   "a PC that falls silent is told of though nothing closed": { async walk({ page, pcs, open }) {
@@ -370,6 +507,8 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   } },
 };
 
+/** The field of the search, while one types into it. */
+const search = (page: Page): Locator => page.locator("input[type=search]:focus");
 const card = (page: Page): Locator => page.getByRole("region", { name: "Question" });
 const option = (page: Page, nth: number): Locator => card(page).locator(".option").nth(nth - 1);
 const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });
@@ -380,6 +519,9 @@ async function written(page: Page): Promise<void> {
   await until(() => page.evaluate<boolean>(`caches.open("ovis-next").then((all) => all.match("/next/")).then((kept) => kept !== undefined)`));
   await Bun.sleep(1_200);
 }
+
+/** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
+const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
 
 /** Taps once the card has been there long enough to be read. */
 async function tap(what: Locator): Promise<void> {
