@@ -5,7 +5,8 @@ import { ACCOUNT_SESSION_EVENT, indexedAccountStore, watchAccountWrites } from "
 import { browserCandidates, browserPcOpen } from "../lib/account/browserPcs.ts";
 import { type AccountListing, signedInAccount } from "../lib/account/useAccountPcs.ts";
 import { indexedDeviceStore, SAVED_PCS_CHANGED_EVENT, watchSavedDeviceWrites } from "../lib/relay/device.ts";
-import { LISTED, stillReady } from "../lib/nextShell.ts";
+import { LISTED } from "../lib/nextKept.ts";
+import { stillReady } from "../lib/nextShell.ts";
 import { nativeDirectSocket, nativeDirectTailnet } from "../lib/relay/directSocket.ts";
 import type { OtherPcCandidate, OtherPcsDeps, OtherPcTransport } from "../lib/relay/otherPcs.ts";
 import { PC_RECHECK_MS } from "../lib/relay/pcHub.ts";
@@ -17,7 +18,8 @@ import { failureOf } from "../lib/relay/shellState.ts";
 import { compareVersions, parseVersion } from "../lib/relay/skew.ts";
 import { openRelayTransport, type RelayTransport } from "../lib/relay/transport.ts";
 import { CarrierDownError } from "../lib/transport.ts";
-import { kept, ready, remember, says, type Shown, sleep, until } from "./shown.ts";
+import { ready, sleep } from "./ready.ts";
+import { kept, remember, says, type Shown, until } from "./shown.ts";
 import { holdBack } from "./socket.ts";
 
 /** After an open that failed, and longer after each one more: until then who asks hears at once that the PC is away. Whoever looks at the page again asks anew. */

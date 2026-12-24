@@ -5,7 +5,8 @@ import type { PhonePc, PhonePcs } from "./pcs.ts";
 import { inNativeApp } from "../lib/nativeApp.ts";
 import { currentSurface } from "../lib/telemetrySurface.ts";
 import { reserveTab } from "../lib/externalLink.ts";
-import { ITSELF, ready, says, type Shown, until } from "./shown.ts";
+import { ready } from "./ready.ts";
+import { ITSELF, says, type Shown, until } from "./shown.ts";
 import { LateSocket } from "./socket.ts";
 
 /** How long an address that a tab was given stays, for a browser that begins to read it only later. */

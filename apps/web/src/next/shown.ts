@@ -1,13 +1,8 @@
 import type { Reached } from "../../../../next/client/way.ts";
-import { SHOWN } from "../lib/nextShell.ts";
+import { SHOWN } from "../lib/nextKept.ts";
 
 /** An answer that no PC gave. `Response.json` is missing on iOS 16. */
 export const says = (status: 401 | 409 | 503, code: string): Response => new Response(JSON.stringify({ error: { code, message: code } }), { status, headers: { "content-type": "application/json" } });
-
-/** So long a press waits for a connection that is being made, as after a start. */
-const PRESS_MS = 5_000;
-
-export const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 export function until<T>(come: Promise<T>, signal?: AbortSignal | null): Promise<T> {
   if (!signal) return come;
@@ -20,19 +15,6 @@ export function until<T>(come: Promise<T>, signal?: AbortSignal | null): Promise
 }
 
 export const looks = ({ method = "GET" }: RequestInit): boolean => method === "GET" || method === "HEAD";
-
-/**
- * What a request needs before a PC can hear of it. Who only looks waits as long as they like. All else is given up
- * soon, and answered as not done: to stop an agent, or to say yes to it, is meant for what it does now.
- */
-export function ready<T>(come: Promise<T>, init: RequestInit): Promise<T | Response> {
-  if (looks(init)) return until(come, init.signal);
-  const none = (): Response => says(503, "machine_offline");
-  return new Promise((resolve) => {
-    const late = setTimeout(() => { resolve(none()); }, PRESS_MS);
-    void until(come, init.signal).catch(none).then(resolve).finally(() => { clearTimeout(late); });
-  });
-}
 
 export function kept<T>(key: string): T | null {
   try { return JSON.parse(localStorage.getItem(key) ?? "null") as T | null; } catch { return null; }
