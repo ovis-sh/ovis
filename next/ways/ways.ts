@@ -2460,6 +2460,16 @@ export const WAYS: Ways = {
     }
   } },
 
+  "whoever asks for more contrast writes on plain ground, not on frosted glass": { async walk({ page, open }) {
+    await open("/next/pane/export");
+    const box = page.locator("form", { has: page.getByRole("combobox") });
+    await box.waitFor();
+    const isGlass = (): Promise<boolean> => box.evaluate((form) => getComputedStyle(form).backdropFilter.startsWith("blur"));
+    equal(await isGlass(), true);
+    await page.emulateMedia({ contrast: "more" });
+    equal(await isGlass(), false);
+  } },
+
   "a theme that somebody brought to the old client is here as well, also in the terminal": { async walk({ page, pc, open }) {
     const names = "bg bg-panel bg-elevated bg-hover bg-input border border-strong text text-dim text-strong accent accent-tint primary primary-text notice scrim shadow-card shadow-drawer status-working status-working-tint status-blocked status-blocked-tint status-done status-done-tint syntax-function syntax-keyword syntax-string syntax-number syntax-type syntax-variable syntax-meta".split(" ");
     const vars = { ...Object.fromEntries(names.map((name) => [name, "#aabbcc"])), bg: "#102030", "bg-panel": "#203040", "shadow-card": "0 0 0 1px var(--border)" }, terminal = { background: "#112233", foreground: "#ddeeff", cursor: "#ddeeff", selectionBackground: "#33445580" };
@@ -4668,6 +4678,25 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await top(), before);
   } },
 
+  "the line at the bottom and the row of a PC stay as they are while a cut is short": { size: { width: 1280, height: 800 }, async walk({ page, pcs, open }) {
+    await open("/next/pane/refund");
+    const line = page.locator("main footer"), row = page.getByRole("region", { name: "맥미니" }), sign = (said: string) => row.getByRole("img", { name: said }), begins = row.getByRole("link", { name: /· 맥미니$/ });
+    await see(line.getByText("Connected"));
+    await see(line.getByText("CPU 12%"));
+    await see(sign("Connected"));
+    equal(await begins.count(), 1);
+    // what comes and goes in between counts, too
+    await line.evaluate((line) => { new MutationObserver(() => { line.setAttribute("data-moved", ""); }).observe(line, { subtree: true, childList: true, characterData: true }); });
+    // first the one behind the PC of the page, then all
+    for (const some of [[pcs.get("mini")!], pcs.values()]) {
+      for (const pc of some) { pc.off = true; pc.cut(); }
+      await Bun.sleep(700);
+      deepEqual([await line.getAttribute("data-moved"), await sign("Connected").count(), await begins.count()], [null, 1, 1]);
+    }
+    await see(line.getByText("No connection"));
+    await see(sign("No connection"));
+  } },
+
   "a wide window has the list beside the chat": { size: { width: 1280, height: 420 }, async walk({ page, open }) {
     await open("/next/");
     await page.locator(".agents").getByRole("link", { name: /재시도 테스트/ }).click();
@@ -5129,7 +5158,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       if (isOther) await page.evaluate("others.postMessage([others.said[0], -1])");
       // what is told between windows comes when it comes
       await Bun.sleep(300);
-      await page.clock.runFor(1_500);
+      await page.clock.runFor(5_500);
       await Bun.sleep(100);
       deepEqual(await heard(page), isOther ? [] : [660, 880]);
     }
@@ -5216,7 +5245,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     };
     await putAway("Anyone who can reach 192.168.0.7 on your network", "Connect devices", `/?settings=environments${back}`);
     await putAway(/A new device joined at .+: Pixel, approved on iPhone\./, "Connect devices", `/?settings=environments${back}`);
-    await putAway("This device gets no alerts", "Turn alerts on again");
+    await putAway(/Alerts come only while this page is open|The alerts could not be turned on/, "Turn alerts on again");
     // who was looked at here is looked at on every device
     equal(pc.notices.devices.length, 0);
     await putAway("Ovis v0.6.1 is available.", "What's new", `/?settings=about${back}`);
@@ -5301,6 +5330,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     });
     const told: string[] = [];
     page.on("request", (request) => { if (request.method() !== "GET" && request.url().includes("/v1/alerts")) told.push(`${request.method()} ${request.method() === "PUT" ? (request.postDataJSON() as { endpoint: string }).endpoint : new URL(request.url()).searchParams.get("endpoint")}`); });
+    // the bell does not say that they come, wherever the page was opened
+    await open("/next/pane/count");
+    await page.getByRole("button", { name: "More", exact: true }).tap();
+    await see(page.getByRole("button", { name: "Alerts on this device Off" }));
+    told.length = 0;
     await open("/next/");
     const line = page.getByRole("status").getByText("The push service refused the last alert to this device.");
     await see(line);
@@ -5352,6 +5386,117 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(page.getByRole("menuitem", { name: "맥미니" }));
     await pcs.click();
     await see(page.getByRole("menuitem", { name: "맥미니" }));
+  } },
+
+  "where no alert can come the bell says why, and what helps": { size: { width: 1280, height: 800 }, device: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15", platform: "iPhone", touch: 5 }, async walk({ page, open }) {
+    await page.addInitScript(() => {
+      delete (globalThis as { PushManager?: unknown }).PushManager;
+      if (sessionStorage.getItem("http")) Object.defineProperty(globalThis, "isSecureContext", { value: false });
+      if (sessionStorage.getItem("app")) Object.assign(globalThis, { Capacitor: {} });
+    });
+    const bell = page.locator(".pane header").getByRole("button", { name: "Alerts on this device" }), said = page.locator(".pane header").getByRole("status");
+    await open("/next/pane/count");
+    await bell.tap();
+    await see(said.getByText("only to the app on the Home Screen: Share > Add to Home Screen"));
+    equal(await bell.getAttribute("aria-pressed"), "false");
+    await page.evaluate("sessionStorage.setItem('http', '1')");
+    await page.reload();
+    await bell.tap();
+    await see(said.getByText("Alerts need an address with https"));
+    // an app that shows this page has alerts of its own
+    await page.evaluate("sessionStorage.setItem('app', '1')");
+    await page.reload();
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    equal(await bell.count(), 0);
+  } },
+
+  "where another page looks after the alerts, what is wrong with them is not told of this one": { async walk({ page, open }) {
+    // as in the apps and on app.ovis.sh
+    await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, served: false, troubled: () => Promise.resolve("unmade") });`);
+    await open("/next/");
+    await see(page.getByText("This device gets no alerts: its push subscription could not be made."));
+    await page.getByRole("link", { name: /^landing/ }).tap();
+    await see(page.getByRole("button", { name: "More", exact: true }));
+    equal(await page.getByRole("button", { name: "Alerts on this device" }).count(), 0);
+  } },
+
+  "a page that is open shows its alerts by itself where no push brings them, and takes them back": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
+    const mini = pcs.get("mini")!, context = page.context();
+    await context.addInitScript(() => {
+      let up: { title: string; body: string; tag: string; data: object; close(): void }[] = [{ title: "of a page that is gone", body: "", tag: "alone |gone", data: {}, close: () => { up = up.slice(1); } }];
+      Object.assign(globalThis, { Notification: class { static permission = "granted"; static requestPermission = () => Promise.resolve("granted"); }, PushManager: class {} });
+      const one = { scope: "", active: { postMessage() {} }, update: () => Promise.resolve(),
+        // as in Brave until somebody allows it there
+        pushManager: { getSubscription: () => Promise.resolve(null), subscribe: () => Promise.reject(new DOMException("Registration failed", "AbortError")) },
+        getNotifications: ({ tag }: { tag?: string } = {}) => Promise.resolve(up.filter((shown) => tag === undefined || shown.tag === tag)),
+        showNotification: (title: string, given: { body: string; tag: string; data: object }) => { const shown = { title, ...given, close: () => { up = up.filter((other) => other !== shown); } }; up = [...up.filter(({ tag }) => tag !== given.tag), shown]; return Promise.resolve(); },
+      };
+      for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
+    });
+    await page.clock.install();
+    await elsewhere(page, open);
+    const shown = (): Promise<unknown[]> => page.evaluate("navigator.serviceWorker.getRegistration('/').then((one) => one.getNotifications()).then((all) => all.map(({ title, body, data }) => [title, body, data.pc ?? '', data.pane]))");
+    const hide = (hidden: boolean): Promise<void> => page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    // the time that whoever sits there has to answer it
+    const wait = async (): Promise<void> => { await Bun.sleep(300); await page.clock.fastForward(10_500); await Bun.sleep(300); };
+    await until(async () => await page.evaluate("localStorage.getItem('ovis:next-alerts')") === "push");
+    await until(async () => (await shown()).length === 0);
+    // and it says so, and the bell is not lit
+    const bell = page.locator(".pane header").getByRole("button", { name: "Alerts on this device" }), said = page.locator(".pane header").getByRole("status");
+    await see(page.locator(".list").getByText("Alerts come only while this page is open"));
+    equal(await bell.getAttribute("aria-pressed"), "mixed");
+    // while somebody sees the page its own note tells them
+    asks(pc, "refund");
+    await see(note(page));
+    await wait();
+    deepEqual(await shown(), []);
+    pc.gone("question:refund?");
+    await gone(note(page));
+    // or sees another window of Ovis
+    const other = await context.newPage();
+    await other.goto(new URL("/next/", page.url()).href);
+    await see(other.getByText("landing"));
+    await until(async () => await other.evaluate("navigator.locks.query().then(({ held }) => held.filter(({ name }) => name === 'ovis-next-seen').length)") === 2);
+    await hide(true);
+    asks(mini, "flag");
+    await wait();
+    deepEqual(await shown(), []);
+    await other.close();
+    // one that is answered at once calls nobody
+    asks(mini, "flag", { id: "at once" });
+    await Bun.sleep(300);
+    mini.gone("question:at once");
+    await wait();
+    deepEqual(await shown(), []);
+    asks(mini, "flag", { id: "later" });
+    await Bun.sleep(300);
+    deepEqual(await shown(), []);
+    await wait();
+    deepEqual(await shown(), [["맥미니 · --retry 옵션", "Do you want to proceed?\ngit push origin feat/idempotency", "mini", "flag"]]);
+    // its PC is away for a while, and it still waits there
+    mini.off = true;
+    mini.cut();
+    await wait();
+    equal((await shown()).length, 1);
+    mini.off = false;
+    await wait();
+    equal((await shown()).length, 1);
+    mini.gone("question:later");
+    await until(async () => (await shown()).length === 0);
+    // a press turns them off, and the next one tries again and says what is in the way
+    await hide(false);
+    await bell.click();
+    await see(said.getByText("Alerts are off."));
+    equal(await bell.getAttribute("aria-pressed"), "false");
+    await bell.click();
+    await see(said.getByText("Check that push messaging is allowed"));
+    equal(await bell.getAttribute("aria-pressed"), "mixed");
+    // where only the PC does not answer, that is not the browser's fault
+    await bell.click();
+    pc.alertsFail = true;
+    await bell.click();
+    await see(said.getByText("The alerts could not be turned on."));
+    equal(await bell.getAttribute("aria-pressed"), "false");
   } },
 
   "what somebody turned off is not told": { async walk({ page, pc, open }) {

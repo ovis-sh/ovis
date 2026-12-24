@@ -46,6 +46,9 @@ export class News {
   #back = 0;
   #looked: string | undefined;
 
+  /** Hears of what comes while nobody sees the page. */
+  unseen: ((item: Item) => void) | undefined;
+
   /** `say` has a screen reader tell of each once, with where that is: also of short work, and while the alerts are off. */
   constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly say?: (item: Item, where: string) => void) {
     pcs.subscribe(this.#follow);
@@ -72,6 +75,11 @@ export class News {
     if (placeOf(item) === this.#looked) return true;
     const views = this.pcs.views(), looked = views.find(({ address }) => this.#looked === `${address}|${item.pane.id}`);
     return looked?.server !== undefined && isOn(looked) && looked.server === views.find(({ address }) => address === item.address)?.server;
+  }
+  /** Whether nothing waits there any more, as far as its PC says: one that is away for a while says nothing of it. */
+  isOver(item: Item): boolean {
+    const view = this.pcs.views().find(({ address }) => address === item.address);
+    return !view || (view.connection === "live" && !pcOf(view)?.problem && !this.#now(item, view, false));
   }
   drop(key: string): void { this.#set(this.#items.filter((item) => item.key !== key)); }
 
@@ -116,6 +124,7 @@ export class News {
       if (!news) continue;
       if (!shown || document.hasFocus()) void sounds?.then((loaded) => { loaded?.sound(question || pane.failed ? "question" : "done", key, shown, question !== undefined || pane.since !== undefined); });
       if (!old) found.push({ key, address, pane, question });
+      else this.unseen?.({ key, address, pane, question });
     }
     this.#known.set(address, known);
     return found;
