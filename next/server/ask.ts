@@ -27,7 +27,7 @@ export function ask(socket: string, method: string, params: object = {}, ms = 10
         else resolve(answer.result);
       } catch { fail("the answer is no JSON", "unsure"); }
     },
-    error: (_, error) => fail(error.message),
+    error: (_, error) => fail(error.message, "unsure"),
     close: () => fail("closed without an answer", "unsure"),
   } });
   connecting.catch((error: Error) => fail(error.message));
