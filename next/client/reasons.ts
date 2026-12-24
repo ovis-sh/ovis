@@ -81,7 +81,7 @@ const SENTENCES: readonly (readonly [RegExp, string])[] = [
   [/^This PC no longer lists that account\. Refresh and try again\.$/, "이 PC에 이제 없는 계정이에요. 새로 고친 뒤 다시 해 보세요."],
   [/^This account is signed in in more than one credential folder\b.*$/s, "이 PC에서 폴더 여럿에 로그인된 계정이라 어느 것을 새로 할지 알 수 없어요. 원하는 폴더의 터미널에서 로그인하세요."],
   [/^Ovis cannot read this account's credential folder\b.*$/s, "이 계정의 로그인 폴더를 읽을 수 없어요. PC에서 그 폴더의 권한을 확인하세요."],
-  [/^Ovis cannot read its record of the sign-ins\b.*$/s, "이 PC에서 진행 중인 로그인 기록을 읽을 수 없어요. 열려 있는 로그인 터미널을 닫고 다시 해 보세요."],
+  [/^Ovis cannot read its record of the sign-ins\b.*$/s, "이 PC에서 진행 중인 로그인 기록(usage-logins.json)을 읽을 수 없어요. 열려 있는 로그인 탭을 닫고, 그 파일을 고치거나 지운 뒤 다시 해 보세요."],
   [/^A sign-in to this account is already open\. Finish or close it first\.$/, "이 계정의 로그인이 이미 열려 있어요. 끝내거나 닫은 뒤에 하세요."],
 ];
 
