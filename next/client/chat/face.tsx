@@ -1,0 +1,35 @@
+import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { addressOf } from "../box/files.ts";
+import { Card } from "../card.tsx";
+import type { Sent } from "../outbox.ts";
+import { linkTo, questionIn } from "../pcs.ts";
+import type { FaceProps } from "../screens/pane.tsx";
+import { t } from "../words.ts";
+import { ChatBox } from "./chat.tsx";
+import type { Acts } from "./entries.tsx";
+import { BoxAddress } from "./markdown.tsx";
+import { ChatReader } from "./reader.ts";
+
+/** The chat of a pane, with the question that waits and the box a message is written in. */
+export function Chat({ pc, pane, outbox, drafts }: FaceProps) {
+  const { address } = pc, draftKey = `${address}|${pane.id}`;
+  const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
+  const all = useSyncExternalStore(outbox.subscribe, outbox.items);
+  const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
+  const question = questionIn(pc, pane.id);
+  const box = useCallback((named: string): string => addressOf(pc, pane.id, named), [address, pane.id]);
+  const act = useMemo((): Acts => ({
+    forget: ({ request }) => outbox.forget(request),
+    again: ({ request, what }) => { outbox.forget(request); outbox.send(address, pane.id, what.kind === "message" && reader.view() ? { ...what, ...reader.end() } : what); },
+    edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
+  }), [outbox, drafts, reader, address, pane.id, draftKey]);
+  const send = (what: Sent["what"]): void => outbox.send(address, pane.id, what);
+  const answered = question && sent.findLast(({ what }) => what.kind === "answer" && what.question.id === question.id);
+  const answer = (options: string[], text: string | null): void => { if (question) send({ kind: "answer", question, options, text }); };
+  return (
+    <BoxAddress.Provider value={box}>
+      <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} />
+      {question && <Card key={question.id} question={question} sent={answered} answer={answer} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
+    </BoxAddress.Provider>
+  );
+}

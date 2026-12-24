@@ -10,7 +10,8 @@ import { Drawing, isDrawing } from "./drawing.tsx";
 const reader = new Marked(cjkFriendly());
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return <>{blocks(reader.lexer(text))}</>;
+  // thousands of quotes in quotes are too deep for the stack; one such answer must not take the chat with it
+  try { return <>{blocks(reader.lexer(text))}</>; } catch { return <p className="whitespace-pre-wrap">{text}</p>; }
 });
 
 const each = (tokens: readonly Token[] | undefined, show: (token: Token) => ReactNode): ReactNode => tokens?.map((token, i) => <Fragment key={i}>{show(token)}</Fragment>);
