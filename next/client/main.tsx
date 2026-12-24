@@ -6,11 +6,12 @@ import { Beside } from "./beside.tsx";
 import { Drafts } from "./drafts.ts";
 import { go, onNavigate } from "./go.ts";
 import { keptUnder } from "./kept.ts";
+import { useKey } from "./keys.ts";
 import { later } from "./later.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { Pcs } from "./pcs.ts";
+import { Pcs, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List } from "./screens/list.tsx";
@@ -56,6 +57,8 @@ function App({ all, outbox, drafts, read }: { all: Pcs } & Pick<ScreenProps, "ou
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
   const chosen = at["pane"] === undefined ? undefined : `${at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`}|${at["pane"]}`;
   useEffect(() => { if (here && chosen !== undefined) view(chosen); });
+  const waiting = waitingAfter(pcs, here && chosen)[0];
+  useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   const list = <List {...given} chosen={chosen} />;
   const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
   if (narrow) return <>{shown ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}

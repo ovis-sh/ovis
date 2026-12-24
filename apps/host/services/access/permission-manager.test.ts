@@ -30,7 +30,7 @@ it("applies the same watch policy to this host, its local alias and a different 
 });
 
 it("shows a watching device the new Ovis's list and chats, and nothing else of the PC", () => {
-  for (const path of ["events", "panes/p/chat", "panes/p/chat/e1", "panes/p/terminal"]) expect([path, refusal(watch, `/v1/${path}`)]).toEqual([path, undefined]);
+  for (const path of ["events", "load", "panes/p/chat", "panes/p/chat/e1", "panes/p/terminal"]) expect([path, refusal(watch, `/v1/${path}`)]).toEqual([path, undefined]);
   for (const path of ["files", "panes/p/commands", "chat", "whatever/comes/next"]) expect([path, refusal(watch, `/v1/${path}`)]).toEqual([path, "read_only"]);
   expect(refusal(watch, "/v1/panes/p/answer", "POST")).toBe("read_only");
 });
@@ -92,4 +92,10 @@ it("adds a PC by its address only for this PC itself or a device paired with it 
   const as = (via: "local" | "device" | "token" | "open" | "relay") => refusal({ level: "full", via, role: "drive" }, "/api/machines/address", "POST");
   expect([as("local"), as("device"), as("token")]).toEqual([undefined, undefined, undefined]);
   expect([as("open"), as("relay")]).toEqual(["owner_only", "owner_only"]);
+});
+
+it("lets a device that may only watch have alerts of the new Ovis, and type nothing there", () => {
+  expect(refusal(watch, "/v1/alerts", "PUT")).toBeUndefined();
+  expect(refusal(watch, "/v1/here", "POST")).toBeUndefined();
+  expect(refusal(watch, "/v1/panes/p/answer", "POST")).toBe("read_only");
 });

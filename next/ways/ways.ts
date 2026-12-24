@@ -435,6 +435,20 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
   } },
 
+  "the branch's pull request and the load of the PC stand in the status line, and a pull request is found by its number": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
+    await open("/next/pane/refund");
+    const line = page.locator("main footer");
+    equal(await line.getByRole("link", { name: /#482/ }).getAttribute("href"), "https://github.com/me/shop/pull/482");
+    await line.getByRole("button", { name: /CPU 12%.*Memory 39%.*Disk 90%/ }).click();
+    await see(page.getByText("71 GB / 184 GB"));
+    await see(page.getByText("up for 5d"));
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Search" }).click();
+    await page.getByRole("searchbox").fill("#482");
+    await see(page.locator(".workspace a").filter({ hasText: "환불 화면" }));
+    equal(await page.locator(".pc").count(), 1);
+  } },
+
   "the list beside the chat keeps the sizes it was drawn to, and folds to a strip": { size: { width: 1280, height: 700 }, async walk({ page, open }) {
     await page.addInitScript(() => { localStorage.setItem("ovis:sidebar-width", "400"); });
     await open("/next/pane/pay");
@@ -470,6 +484,41 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await width(), 256);
   } },
 
+  "keys go to who waits one after the other, to the search, and between chat and terminal": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.change("refund", { status: "blocked" });
+    await open("/next/pane/count");
+    await see(page.locator(".pane nav a"));
+    const at = async (path: string): Promise<void> => { await page.waitForURL(`**${path}`); };
+    // in the order of the list, and round again
+    for (const pane of ["refund", "pay", "refund"]) { await page.keyboard.press("ControlOrMeta+Shift+Digit1"); await at(`/pane/${pane}`); }
+    await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+    await at("/pane/refund/terminal");
+    await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+    await at("/pane/refund");
+    // as a Korean keyboard says it, with the list folded
+    await page.getByRole("button", { name: "Hide the list" }).click();
+    await page.evaluate(`dispatchEvent(new KeyboardEvent("keydown", { key: "ㅏ", code: "KeyK", shiftKey: true, [/Mac/.test(navigator.platform) ? "metaKey" : "ctrlKey"]: true, cancelable: true }))`);
+    await see(search(page));
+    await page.keyboard.type("재고");
+    await page.keyboard.press("Enter");
+    await at("/pane/count");
+    await page.getByRole("button", { name: "More" }).click();
+    await see(page.getByRole("menuitem", { name: "Open the next one that waits" }).getByText(/^(Ctrl\+Shift\+|⇧⌘)1$/));
+    await page.getByRole("menuitem", { name: "Search" }).click();
+    await see(search(page));
+  } },
+
+  "the search has a key on one narrow window too, and a key somebody chose is theirs": { async walk({ page, open }) {
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { palette: ",", "toggle-view": null } }))`);
+    await open("/next/pane/count");
+    // the list behind the pane is made ready once that stands
+    await page.locator(".list").waitFor({ state: "attached" });
+    await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+    await page.keyboard.press("ControlOrMeta+Shift+Comma");
+    await page.waitForURL("**/next/");
+    await see(search(page));
+  } },
+
   "a PC that falls silent is told of though nothing closed": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("landing"));
@@ -478,6 +527,8 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   } },
 };
 
+/** The field of the search, while one types into it. */
+const search = (page: Page): Locator => page.locator("input[type=search]:focus");
 const card = (page: Page): Locator => page.getByRole("region", { name: "Question" });
 const option = (page: Page, nth: number): Locator => card(page).locator(".option").nth(nth - 1);
 const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });

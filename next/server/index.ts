@@ -1,12 +1,15 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { AlertDevice, type AlertKey, Answer, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, type Load, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
+import { Alerts } from "./alerts.ts";
 import { Chats } from "./chats.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
+import { load } from "./load.ts";
+import { type Access, Push } from "./push.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import { Rests } from "./rests.ts";
@@ -18,20 +21,27 @@ import { keep } from "./upload.ts";
 export type Until = (end: () => void) => () => void;
 
 export interface Next {
-  /** Answers a request that was already let in, or null when its path is none of these. */
-  fetch(request: Request, until?: Until): Promise<Response | null>;
+  /** Answers a request that was already let in, or null when its path is none of these. `owner`: who asks, as the host knows them; null for the person at this PC. */
+  fetch(request: Request, until?: Until, owner?: string | null): Promise<Response | null>;
 }
 
-/** What the host knows that next/ does not. Without it no allowance is read. */
+/** What the host knows that next/ does not. Without it no allowance is read and nobody is alerted. */
 export interface Host {
   /** The ids of accounts whose allowance is not to be read, null for all. */
   hidden(): ReadonlySet<string> | null;
   /** Folders with the host's records, beside its own one: nobody reaches into them. */
   kept: readonly string[];
+  /** What the owner of a device may do now. */
+  access(owner: string | null): Access;
+  /** Nobody wants to hear of this pane. */
+  muted(pane: string): boolean;
 }
 
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
+
+/** So long after a device said that somebody uses Ovis there, nothing calls. It says so again every 30 seconds. */
+const HERE_MS = 45_000;
 
 /** Why a file was not given, not written or not compared. */
 function refusal(error: unknown): Response {
@@ -50,9 +60,9 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
- * `folder` is where it keeps what must outlive it; without one nothing does.
+ * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.hidden()) : null)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.hidden()) : null, host ? (pane) => host.muted(pane) : undefined)): Next {
   const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")));
   /** What types: each checks its body, and answers with a receipt. */
@@ -112,13 +122,38 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return known ? Response.json({ commands: known } satisfies Commands) : failure(404, "not_found", `Nobody knows the commands of ${pane}`);
   }
 
+  let here = -Infinity;
+  const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
+  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS);
+  void alerts?.follow();
+
+  async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
+    if (!push || !alerts) return failure(404, "not_found", "This PC sends no alerts");
+    if (request.method === "GET") return Response.json({ key: push.key() } satisfies AlertKey);
+    if (request.method === "DELETE") push.unsubscribe(endpoint ?? "", owner);
+    else if (request.method === "PUT") {
+      const given = AlertDevice.safeParse(await request.json().catch(() => null));
+      const result = given.success ? push.subscribe(given.data, owner) : "invalid";
+      if (result !== "taken") return result === "gone" ? failure(410, "gone", "The push service has given this address up") : failure(400, "invalid", "This is no device for alerts");
+    } else return failure(405, "method_not_allowed", "Use GET, PUT or DELETE");
+    void alerts.follow();
+    return new Response(null, { status: 204 });
+  }
+
   return {
-    async fetch(request, until) {
+    async fetch(request, until, owner = null) {
       const { pathname, searchParams } = new URL(request.url);
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
+      if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
+      if (pathname === "/v1/alerts") return alert(request, searchParams.get("endpoint"), owner);
+      if (pathname === "/v1/here") {
+        const refused = use("POST");
+        if (!refused) here = Date.now();
+        return refused ?? new Response(null, { status: 204 });
+      }
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
       const pane = decodeURIComponent(id!);
