@@ -3,7 +3,7 @@ import type { Pane, Pc, Question, Stopped, Tab, Workspace } from "../protocol/v1
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
 import { onHidden, settings, touch } from "./settings.ts";
-import { HOME, isElsewhere, isReached, type Reached, reached } from "./way.ts";
+import { HOME, isElsewhere, isReached, type Reached, reached, SERVED } from "./way.ts";
 import { t } from "./words.ts";
 import { lastOf } from "./workspaces.ts";
 
@@ -27,6 +27,8 @@ export class Pcs {
     this.#open();
     reached?.follow(this.#open);
     onHidden(this.#tell);
+    // why a PC is not reached is another matter then
+    for (const turned of ["online", "offline"]) window.addEventListener(turned, this.#tell);
   }
 
   readonly views = (): readonly PcView[] => this.#views ??= arranged(this.#known());
@@ -108,8 +110,18 @@ export function shownOf(pcs: readonly PcView[]): readonly PcView[] {
 export const isOn = ({ connection, brief }: PcView): boolean => connection === "live" || brief;
 /** It does not answer, and that is not for this device having no connection: what stood there last asks nobody now. */
 export const isAway = (pcs: readonly PcView[], pc: PcView): boolean => !isOn(pc) && pc.connection !== "connecting" && (isSaid(pc) || pcs.some(isOn));
+/** Why what is shown of `pc` may be old, or nothing of it is, and what to do; empty while it tells all. */
+export function troubleOf(pc: PcView): string {
+  const { connection, cause } = pc, now = pcOf(pc);
+  if (isOn(pc)) return !now?.problem ? "" : now.off ? t.runtimeOff[now.runtime] : t.runtimeSilent(now.runtime);
+  if (connection === "lost") {
+    // a page of this very PC needs no network
+    return !navigator.onLine && !(SERVED && /^(?:localhost|127\.|\[::1\])/.test(location.hostname)) ? t.away.network : t.away[cause ?? "pc"];
+  }
+  return connection === "off" ? t.away.pc : connection === "refused" ? t.away.refused : connection === "signed_out" ? pc.id === null ? t.signIn : t.away.signed_out : t.connection[connection];
+}
 /** Why there is nothing to see of a pane of `pc`, which may not be in the list. */
-export const whyNone = (pcs: readonly PcView[], pc = ownOf(pcs)): string => isOn(pc) ? t.gone : t.connection[pc.connection];
+export const whyNone = (pcs: readonly PcView[], pc = ownOf(pcs)): string => isOn(pc) ? t.gone : troubleOf(pc);
 
 export const pcOf = ({ entities }: PcView): Pc | undefined => entities.get("pc") as Pc | undefined;
 export const paneOf = ({ entities }: PcView, id: string): Pane | undefined => entities.get(`pane:${id}`) as Pane | undefined;

@@ -41,6 +41,8 @@ export const Pc = z.object({
   version: z.nullable(z.string()),
   /** Why the runtime does not answer now; what it said last stays in the list. */
   problem: z.nullable(z.string()),
+  /** Told with `problem`: it does not run, and somebody has to start it. */
+  off: z.optional(z.boolean()),
   /** The workspaces in the order to show them. */
   workspaces: z.array(id),
   others: z.optional(z.array(OtherPc)),
@@ -135,6 +137,8 @@ export const Pane = z.object({
   parent: z.optional(id),
   /** herdr 1: nothing is above what its agent shows. The wheel goes to the agent then, and does not move old lines of herdr's. */
   whole: z.optional(z.boolean()),
+  /** herdr 1 could not bring it back when it was started anew, and says so why: there is no terminal in it, and nobody can type there. */
+  unrestored: z.optional(z.string()),
 });
 export type Pane = z.infer<typeof Pane>;
 

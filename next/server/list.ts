@@ -1,4 +1,5 @@
 import { type Entity, type Event, keyOf, type Pane, type Pc, type Question, type Status } from "../protocol/v1.ts";
+import { Refusal } from "./ask.ts";
 import { Chats } from "./chats.ts";
 import { Names } from "./names.ts";
 import type { Limits } from "./limits.ts";
@@ -120,7 +121,7 @@ export class List {
     try {
       const { version, workspaces, tabs, panes: found, marks } = await this.runtime.read();
       const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.#ask(this.#names.of(found, tabs), marks).then((panes) => this.rests.of(panes, marks)), this.chats.marks(found.map(({ id }) => id))]), first = this.#pc.version === null;
-      this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id), ...this.told() };
+      this.#pc = { ...this.#pc, version, problem: null, off: undefined, workspaces: workspaces.map(({ id }) => id), ...this.told() };
       const here = new Set(found.map(({ id }) => id));
       // herdr tells of a closed tab, not of its panes: the host may still name one that ended with it
       const known = ({ id, parent }: Pane): Partial<Pane> => {
@@ -130,7 +131,7 @@ export class List {
       this.#take([this.#pc, ...this.runtime.elsewhere ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...known(pane) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
-      this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), ...this.told() };
+      this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), off: error instanceof Refusal && error.kind === "not_running" || undefined, ...this.told() };
       const now = (pane: Pane): Pane => { const { quiet, finish } = this.known(pane.id); return { ...pane, quiet, finish }; };
       this.#take([this.#pc, ...[...this.#entities.values()].map(({ entity }) => entity.kind === "pane" ? now(entity) : entity).filter(({ kind }) => kind !== "pc" && kind !== "limit"), ...this.limits?.now() ?? []]);
     }

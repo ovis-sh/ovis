@@ -29,7 +29,7 @@ const Snapshot = z.object({
     })),
     panes: z.array(z.object({
       pane_id: z.string(), terminal_id: z.string(), workspace_id: z.string(), tab_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"),
-      label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text,
+      label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text, restore_error: text,
       scroll: z.nullish(z.object({ max_offset_from_bottom: z.number() })),
     })),
     agents: z._default(z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0), completion_seq: z.nullish(z.number()), agent_session: Session })), []),
@@ -150,7 +150,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           return {
             kind: "pane", id: pane.pane_id, ...own !== pane.pane_id ? { own } : {}, agent, status: ended.has(pane.pane_id) ? "done" : pane.agent_status, folder,
             given: pane.label || null, ...pane.label ? { named: true as const } : {}, titled: pane.title || pane.terminal_title || null, terminal: `${runs?.terminal_id}.${runs?.agent_session?.value}`,
-            ...agent && pane.scroll?.max_offset_from_bottom === 0 ? { whole: true } : {},
+            ...agent && pane.scroll?.max_offset_from_bottom === 0 ? { whole: true } : {}, ...pane.restore_error ? { unrestored: pane.restore_error } : {},
           };
         })),
       };

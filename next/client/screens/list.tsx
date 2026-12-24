@@ -1,6 +1,7 @@
-import { ChevronDown, ChevronRight, GitBranch, Monitor, PanelLeft, Plus, Settings } from "lucide-react";
+import { ChevronDown, ChevronRight, GitBranch, Monitor, PanelLeft, Plus, RotateCw, Settings } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
+import { Helps } from "../away.tsx";
 import { Edge, useSize } from "../edge.tsx";
 import { go } from "../go.ts";
 import { useKey, written } from "../keys.ts";
@@ -10,7 +11,7 @@ import { type Choice, More } from "../more.tsx";
 import { joins } from "../moves.ts";
 import { SettingsLink, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { canBegin, isAway, isOn, linkTo, ownOf, panesOf as panesNow, pcAt, pcOf, shownOf, tabOf, workspacesOf } from "../pcs.ts";
+import { canBegin, isAway, isOn, linkTo, ownOf, panesOf as panesNow, pcAt, shownOf, tabOf, troubleOf, workspacesOf } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { recall, remember } from "../remember.ts";
@@ -213,25 +214,26 @@ const pullsOf = ({ pulls = [] }: Workspace): string[] => pulls.map(({ number, ti
 
 /** Why the rows may not be what the PC the page came from shows now. It stands over what is left of the allowances, where it comes and goes without moving a row. */
 function Connection({ pc }: { pc: PcView }) {
-  const { connection, brief, seen } = pc, now = pcOf(pc), last = connection === "lost" && !brief && seen !== null && t.lastSeen(clock(seen));
-  const why = isOn(pc) ? now?.problem && t.runtimeSilent(now.runtime) : t.connection[connection];
-  return <p className="connection absolute inset-0 z-1 flex items-center bg-chrome px-2 text-[1em]/tight text-notice empty:hidden" role="status">{why && <span className="line-clamp-2">{[why, last].filter(Boolean).join(" · ")}</span>}</p>;
+  const { connection, brief, seen } = pc, last = connection === "lost" && !brief && seen !== null && t.lastSeen(clock(seen)), said = [troubleOf(pc), last].filter(Boolean).join(" · ");
+  return <div className="connection absolute inset-0 z-1 flex items-center bg-chrome pl-1.5 text-xs/tight text-notice not-has-[span]:hidden"><p role="status" className="min-w-0 flex-1">{said && <span className="line-clamp-2" title={said}>{said}</span>}</p>
+    {!isOn(pc) && <Helps pc={pc} look={`${BUTTON} text-dim aria-disabled:opacity-50`}><RotateCw size={16} /></Helps>}</div>;
 }
 
 /** Why the rows of another PC may not be what it shows now, below its name; and what can be done about it from here. */
 function Whereabouts({ pc, away, watch }: { pc: PcView; away: boolean; /** This device may only look. */ watch: boolean }) {
   const { id, connection, seen, update } = pc;
-  const [asked, setAsked] = useState<"asks" | "refused" | null>(null), now = pcOf(pc);
+  const [asked, setAsked] = useState<"asks" | "refused" | null>(null);
   useEffect(() => { setAsked(null); }, [update]);
   const ask = async (): Promise<void> => {
     setAsked("asks");
     const taken = await fetch(`/api/machines/${encodeURIComponent(id!)}/update`, { method: "POST", headers: { "x-herdr-machine": "1", "x-herdr-update": "1" } }).then(({ ok }) => ok, () => false);
     if (!taken) setAsked("refused");
   };
-  const why = !away ? now?.problem && t.runtimeSilent(now.runtime) : update === "runs" ? t.updatesOvis : connection === "update" && (update === "failed" || asked === "refused") ? t.notUpdated : pc.cut ? t.cut : t.connection[connection];
+  const why = !away ? isOn(pc) && troubleOf(pc) : update === "runs" ? t.updatesOvis : connection === "update" && (update === "failed" || asked === "refused") ? t.notUpdated : pc.cut ? t.cut : troubleOf(pc);
   const old = away && connection === "update";
   return <div role="status" className={`flex flex-wrap items-center gap-x-2 gap-y-1 pr-2 pb-1 pl-8 text-dim empty:hidden ${SMALL}`}>
     {why && <p className={old ? "w-full" : "min-w-0 flex-1"}>{why}{away && (connection === "lost" || connection === "off") && seen !== null && ` · ${t.lastSeen(clock(seen))}`}</p>}
+    {away && !pc.cut && <Helps pc={pc} />}
     {old && !watch && update && update !== "runs" && <button type="button" aria-disabled={asked === "asks"} className="min-h-7 flex-none rounded-md border border-line-strong px-2 font-medium text-strong hover:bg-hover aria-disabled:opacity-50 touch:min-h-11" onClick={() => { if (asked !== "asks") void ask(); }}>{t.updateOvis}</button>}
     {/* it shows that PC still, with what somebody had open there last */ old && <a className="flex-none py-1 text-accent touch:py-3" href={today(pc.address, lastOpen(id!))}>{t.openInOld}</a>}
   </div>;

@@ -1,4 +1,4 @@
-/** `kind`: the runtime's own word for why, as `conflict`, and `unsure` where it was asked and nobody knows whether it was done. */
+/** `kind`: the runtime's own word for why, as `conflict`; `unsure` where it was asked and nobody knows whether it was done; `not_running` where there is nobody to ask. */
 export class Refusal extends Error { constructor(message: string, readonly kind?: string) { super(message); } }
 
 /**
@@ -31,7 +31,7 @@ export function ask(socket: string, method: string, params: object = {}, ms = 10
     error: (_, error) => fail(error.message, "unsure"),
     close: () => fail("closed without an answer", "unsure"),
   } }));
-  connecting.catch((error: Error) => fail(error.message));
+  connecting.catch((error: Error & { code?: string }) => fail(error.message, error.code === "ENOENT" || error.code === "ECONNREFUSED" ? "not_running" : undefined));
   return promise.finally(() => {
     clearTimeout(timer);
     // one that opens only now must not ask any more: who asked was told that it failed

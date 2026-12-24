@@ -14,10 +14,12 @@ import { pcRefusal } from "../lib/relay/pcRefusals.ts";
 import { asEventStream } from "../lib/relay/relayStreams.ts";
 import { readRemovals, subscribeRemovals } from "../lib/relay/removedPcs.ts";
 import { revokeResourceUrl } from "../lib/relay/resources.ts";
+import { RelayRefusedError, RelayUnreachableError } from "../lib/relay/channel.ts";
 import { failureOf } from "../lib/relay/shellState.ts";
 import { compareVersions, parseVersion } from "../lib/relay/skew.ts";
 import { openRelayTransport, type RelayTransport } from "../lib/relay/transport.ts";
 import { CarrierDownError } from "../lib/transport.ts";
+import type { Reached } from "../../../../next/client/way.ts";
 import { ready, sleep } from "./ready.ts";
 import { kept, remember, says, type Shown, until } from "./shown.ts";
 import { holdBack } from "./socket.ts";
@@ -66,8 +68,8 @@ export class PhonePc {
   readonly #waits = new Set<() => void>();
   readonly #open: OtherPcsDeps["open"];
 
-  /** `told` hears of a PC that only today's screens can open: its Ovis is from before the new ones, or it does not let this device in. */
-  constructor(readonly candidate: OtherPcCandidate, private readonly told: () => void, open = opens) {
+  /** `told` hears of a PC that only today's screens can open: its Ovis is from before the new ones, or it does not let this device in. `because` hears whenever there is another cause why it is not reached. */
+  constructor(readonly candidate: OtherPcCandidate, private readonly told: () => void, open = opens, private readonly because: () => void = () => {}) {
     this.#open = open((yes) => { if (yes) this.#away.resolve(); });
   }
 
@@ -93,6 +95,19 @@ export class PhonePc {
     for (const look of [...this.#waits]) look();
   }
 
+  /** Why it is not reached, where that is not for the PC. */
+  get cause(): Reached["cause"] {
+    const error = this.#failed?.error, found = this.#transport?.unreached;
+    if (this.#transport) return found === "pc" ? undefined : found;
+    return error instanceof RelayRefusedError ? "turned_away" : error instanceof RelayUnreachableError ? "relay" : undefined;
+  }
+
+  /** Somebody does not want to wait for the next try. */
+  again(): void {
+    this.wake();
+    if (this.#transport?.route === undefined) this.#transport?.reconnectNow?.();
+  }
+
   /** Somebody looks at the page again. */
   wake(): void {
     if (this.#failed) this.#failed = { ...this.#failed, until: 0, pause: AGAIN_MS };
@@ -113,6 +128,7 @@ export class PhonePc {
       const pause = Math.min(this.#failed ? this.#failed.pause * 2 : AGAIN_MS, LONGEST_MS);
       this.#failed = { error, until: Date.now() + pause, pause };
       this.#gone();
+      this.because();
       if (answerFor(error).status !== 503) this.told();
     };
     if (!this.#opening) {
@@ -121,7 +137,10 @@ export class PhonePc {
         .then((opened) => {
           if (this.#closed.signal.aborted) { opened.close(); throw new CarrierDownError(); }
           this.#failed = undefined;
-          return this.#transport = opened;
+          this.#transport = opened;
+          opened.onRouteChange?.(this.because);
+          this.because();
+          return opened;
         }, (error: unknown) => { lost(error); throw error; })
         .finally(() => { this.#opening = undefined; });
       // whoever asked for it may be gone when it fails
@@ -223,6 +242,7 @@ export class PhonePcs {
 
   constructor(private readonly shown: Shown<string | null>, private readonly told: (serverId: string) => void, private readonly from: { devices: Pick<typeof indexedDeviceStore, "list">; accounts: Pick<typeof indexedAccountStore, "get">; account: () => Pick<ReturnType<typeof signedInAccount>, "list"> } = RECORDS, private readonly otherwise: () => ReadonlySet<string> = () => new Set()) {
     this.#account = from.account();
+    shown.again = (serverId) => { this.#pcs.get(serverId)?.again(); };
     this.#known = this.look();
     watchSavedDeviceWrites();
     window.addEventListener(SAVED_PCS_CHANGED_EVENT, () => void this.look());
@@ -287,8 +307,11 @@ export class PhonePcs {
     const others = this.otherwise();
     const candidates = browserCandidates(account?.pcs ?? [], [], "", account?.account ?? "", account?.browserSignInId ?? "", readRemovals(), devices).filter(({ server_id }) => !others.has(server_id));
     const were = [...this.#pcs.keys()];
-    for (const [id, pc] of this.#pcs) if (!candidates.some((now) => now.server_id === id && pc.isStill(now))) { this.#pcs.delete(id); pc.close(); }
-    for (const candidate of candidates) if (!this.#pcs.has(candidate.server_id)) this.#pcs.set(candidate.server_id, new PhonePc(candidate, () => { this.told(candidate.server_id); }));
+    for (const [id, pc] of this.#pcs) if (!candidates.some((now) => now.server_id === id && pc.isStill(now))) { this.#pcs.delete(id); pc.close(); this.shown.because(id, undefined); }
+    for (const candidate of candidates) if (!this.#pcs.has(candidate.server_id)) {
+      const pc: PhonePc = new PhonePc(candidate, () => { this.told(candidate.server_id); }, undefined, () => { if (this.#pcs.get(candidate.server_id) === pc) this.shown.because(candidate.server_id, pc.cause); });
+      this.#pcs.set(candidate.server_id, pc);
+    }
     // by the name it was paired under, which the PC itself sent, and not by that of the account (lib/pcNames.ts)
     this.shown.set(candidates.map(({ server_id, name, saved }) => ({ server_id, name: saved ? devices.find((device) => device.server_id === server_id)?.name ?? null : name })));
     for (const id of were) if (!this.#pcs.has(id)) this.told(id);
