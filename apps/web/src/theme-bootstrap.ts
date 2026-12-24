@@ -5,9 +5,11 @@
  * first frame instead of the stylesheet's default until React applies the settings.
  * Same-origin and external, never inline: the app's policy allows `script-src 'self'` only.
  */
+import { openNext } from "./lib/nextShell.ts";
 import { applyThemeEntry, savedMarkdownStyle, savedThemeEntry, SETTINGS_STORAGE_KEY } from "./lib/themeBoot.ts";
 import { preloadDictionary } from "./lib/i18n/language.ts";
 
+openNext();
 const root = document.documentElement;
 const entry = savedThemeEntry(() => window.localStorage);
 applyThemeEntry(root, entry);

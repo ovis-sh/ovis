@@ -1,17 +1,41 @@
 /**
- * The new screens (next/client) in the hosted shell and the phone apps, as a page of its own at `/s/<server_id>/next/`,
- * beside today's at `/s/<server_id>/` and inside the scope of an installed app.
+ * The new screens (next/client) in the hosted shell and the phone apps: a page of its own at `/s/<server_id>/next/`,
+ * beside today's at `/s/<server_id>/` and inside the scope of an installed app. A build has it only when it was made with
+ * OVIS_NEXT_SHELL=1 (scripts/next-shell-build.ts), and says so in its first page; in every other build nothing here does anything.
+ *
+ * Today's page stays the way in: it pairs, signs in, updates a PC, and says what is wrong. Once it has reached a PC whose
+ * Ovis has the new API it goes on to the new page, and from then on that PC opens there at once. A PC that turns out not
+ * to have it, or that does not let this device in, comes back here.
  */
+import { SERVER_ID_PATTERN } from "../../../../packages/protocol/relay-id.ts";
+import { firstTabVisit, markTabVisited } from "./relay/shellRoute.ts";
+import type { Transport } from "./transport.ts";
+import { workerAnswers } from "./workerAnswers.ts";
 
+export const NEXT_META = "ovis-next";
 /**
  * The PCs whose new screens open at once: each by its id with the sign-in it was opened under last on today's page, the
  * one that was open last at the end. What today's page does for the account at each start (accountController.ts) is done
  * for these, and under another sign-in not yet.
  */
 const READY = "ovis:next-ready";
-/** The PCs as the new page showed them last (next/shown.ts), and as the account named them last (next/pcs.ts). It stands with them before it has read who is signed in. */
+/** Somebody asked for today's Ovis: this tab stays there until it is closed. */
+const STAY = "ovis:next-stay";
+/** How often the new page of a PC led back to today's in this tab, by the PC, since it last reached that: more than twice, and the two would go round for ever. */
+const BACK = "ovis:next-back:", ROUNDS = 2;
+/** When the new page was opened, until it shows something. One that does not after so long, as where a file of it is missing, leaves the next start to today's. */
+const OPENED = "ovis:next-opened", OPENS_MS = 10_000;
+/** The PCs as the new page showed them last (next/shown.ts), and as the account named them last (next/pcs.ts). It stands with them before it has read who is signed in, */
 export const SHOWN = "ovis:next-pcs", LISTED = "ovis:next-account-pcs";
+/** so those of an account that somebody signs out of are forgotten at once. */
+export const forgetShown = (): void => { try { for (const key of [SHOWN, LISTED]) localStorage.removeItem(key); } catch { /* nothing was kept */ } };
 const OTHER_PC = "shell-pc-";
+
+/** This page is on its way to the new one, which it is told to more than once while that loads; or it stays, as somebody uses it by now, or the new one did not show anything the last time. */
+let gone = false, stayed = false;
+
+/** Whether this build has the new screens. */
+export const inBuild = (): boolean => document.querySelector(`meta[name="${NEXT_META}"]`) !== null;
 
 type Ready = readonly [serverId: string, signIn: string];
 
@@ -26,6 +50,26 @@ function ready(): Ready[] {
 export function setReady(serverId: string, signIn: string | null): void {
   const others = ready().filter(([id]) => id !== serverId);
   try { localStorage.setItem(READY, JSON.stringify(signIn === null ? others : [...others, [serverId, signIn]])); } catch { /* today's page asks the PC again */ }
+}
+
+const back = (serverId: string): number => { try { return Number(sessionStorage.getItem(BACK + serverId)); } catch { return 0; } };
+/** The new page of this PC leads back to today's, or has `reached` the PC. */
+export function countBack(serverId: string, reached: boolean): void {
+  try { sessionStorage.setItem(BACK + serverId, String(reached ? 0 : back(serverId) + 1)); } catch { /* today's page asks the PC again */ }
+}
+
+/** The new page shows something. */
+export function nextShows(): void { try { localStorage.removeItem(OPENED); } catch { /* it was not written down either */ } }
+function open(next: string): void {
+  gone = true;
+  try { localStorage.setItem(OPENED, String(Date.now())); } catch { /* nobody will know */ }
+  location.replace(next);
+}
+
+/** Today's page shows its PC. From the first press on it is in use, and not taken from under somebody's hands: the new one opens at the next start. */
+export function stayOnceUsed(): void {
+  if (!inBuild()) return;
+  for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, () => { stayed = true; }, { capture: true, once: true });
 }
 
 /** The new page of this PC is open: it is the last one now, unless somebody has signed in or out since today's page opened it. */
@@ -44,3 +88,64 @@ export function nextPane(serverId: string, machine: string, pane: string, view?:
 }
 
 export const nextHome = (serverId: string): string => `/s/${serverId}/next/#`;
+
+const asked = ({ search, hash }: Pick<URL, "search" | "hash">): URLSearchParams => new URLSearchParams(search.length > 1 ? search : hash.slice(1));
+
+/** Whether today's page, which loads this before it shows anything, was opened for a pane; null once it has reached its PC, from when on the pane it shows is the one somebody looks at. */
+let forPane: boolean | null = "location" in globalThis && asked(location).has("pane");
+
+/** Where the new screens show what today's address `url` does; null where today's page is the one to open. */
+export function nextAddress(url: string, isReady: (serverId: string) => boolean): string | null {
+  const place = new URL(url), id = /^\/s\/([^/]+)\/$/.exec(place.pathname)?.[1];
+  if (!id || !SERVER_ID_PATTERN.test(id) || !isReady(id)) return null;
+  const want = asked(place), pane = want.get("pane");
+  // a link to pair with, a sign-in, a setting, a file to read or a form is today's page's own
+  if ([...want.keys()].some((name) => !["machine", "ws", "pane", "view", "sidebar", "picked"].includes(name))) return null;
+  return nextHome(id) + (pane ? nextPane(id, want.get("machine") ?? "local", pane, want.get("view")) : "/");
+}
+
+const stays = (): boolean => { try { return sessionStorage.getItem(STAY) !== null; } catch { return false; } };
+
+/** For the first script of today's page: goes on to the new one before anything else of today's is loaded. */
+export function openNext(): void {
+  if (!inBuild()) return;
+  const today = new URLSearchParams(location.hash.slice(1));
+  if (today.has("today")) {
+    try { sessionStorage.setItem(STAY, "1"); } catch { /* it goes on at the next load */ }
+    today.delete("today");
+    const rest = today.toString();
+    history.replaceState(history.state, "", location.pathname + (rest && `#${rest}`));
+    return;
+  }
+  if (stays()) return;
+  const opened = (() => { try { return Number(localStorage.getItem(OPENED)); } catch { return 0; } })();
+  if (opened && Date.now() - opened > OPENS_MS) { nextShows(); stayed = true; return; }
+  const known = ready().map(([id]) => id), last = known.at(-1);
+  // a launch opens the PC that was open last, and shows the others beside it, whether that one is on or not
+  const next = location.href === `${location.origin}/` && last !== undefined && firstTabVisit() ? `${nextHome(last)}/` : nextAddress(location.href, (id) => known.includes(id));
+  if (next === null) return;
+  markTabVisited();
+  open(next);
+}
+
+/**
+ * For today's page once it has reached the PC: whether its Ovis has the new API is asked of the PC itself, and the page
+ * goes on if so. `signIn` as in setReady: null where something for the account is left to do, which the next start tries again.
+ */
+export async function goOnToNext(serverId: string, pc: Pick<Transport, "fetch">, signIn: string | null): Promise<void> {
+  if (!inBuild()) return;
+  const over = new AbortController();
+  // undefined where the line broke first, as it does once after pairing: the next one asks again
+  const has = await pc.fetch("/v1/events", { signal: over.signal }).then(({ ok, headers }) => ok && headers.get("content-type")?.startsWith("text/event-stream") === true, () => undefined);
+  over.abort();
+  const worker = has ? (await navigator.serviceWorker?.getRegistration())?.active : null;
+  // a worker from before the new page would keep that as today's; the one of this build takes its place before long
+  if (worker && !await workerAnswers(worker, NEXT_META)) return;
+  const round = back(serverId) >= ROUNDS;
+  setReady(serverId, has && !round ? signIn : null);
+  const next = stays() || round || gone || stayed ? null : nextAddress(location.href, () => has === true), picked = forPane === false;
+  if (has !== undefined) forPane = null;
+  if (next === null) return;
+  // the pane that today's page picked by itself while it came up is nobody's wish: the list is
+  open(picked ? `${nextHome(serverId)}/` : next);
+}

@@ -1,0 +1,68 @@
+import type { Way } from "../../../../next/client/way.ts";
+import { APP_BACK_EVENT } from "../lib/nativeApp.ts";
+import { countBack, nextHome, nextPane, nextShows, setReady, stillReady } from "../lib/nextShell.ts";
+import { notificationTargets } from "../lib/notificationTarget.ts";
+import { serverIdOfPath } from "../lib/shellMode.ts";
+import { Shown } from "./shown.ts";
+import { nextWay, todays } from "./way.ts";
+
+/** Before the new client starts: the page at `/s/<server_id>/next/` hands it the way to the PCs of this device. */
+const page = serverIdOfPath(location.pathname)!;
+
+const shown = new Shown(page), root = document.getElementById("root")!;
+new MutationObserver((_, shows) => { if (root.childElementCount) { shows.disconnect(); nextShows(); } }).observe(root, { childList: true });
+// WebKit shows a page that somebody comes back to as it was left: another may be signed in by now, and in the app nothing that it waits for comes any more
+window.addEventListener("pageshow", ({ persisted }) => { if (persisted) location.reload(); });
+
+let leaving = false;
+/** Today's page updates that PC, pairs with it anew or says what is wrong, and leads here again once it can: to the pane that is open now. */
+const opensToday = (serverId: string): void => {
+  setReady(serverId, null);
+  if (serverId !== page || leaving) return;
+  leaving = true;
+  countBack(page, false);
+  const [, pc, pane, view] = /^#((?:\/pc\/[^/]+)+)\/pane\/([^/]+)(?:\/(terminal))?/.exec(location.hash) ?? [];
+  location.replace(pc?.startsWith(`/pc/${page}`) ? todays(page, pc, decodeURIComponent(pane!), view) : todays(page));
+};
+const pcs = import("./pcs.ts").then(({ PhonePcs }) => new PhonePcs(shown, opensToday));
+// this device may have been told to forget the PC since
+void pcs.then((all) => all.find(page)).then((pc) => { if (!pc) opensToday(page); }, () => { opensToday(page); });
+let latest: Parameters<NonNullable<Way["shows"]>>[0] = [], settled = false;
+const tidy = async (): Promise<void> => { if (settled) await (await import("./alerts.ts")).tidyAlerts(page, () => latest); };
+Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
+stillReady(page);
+
+// an alert was tapped: the worker, and in the Android app the app itself, tells the page that is open
+notificationTargets(navigator.serviceWorker, window)(({ machine_id, pane_id, view }) => { show(nextPane(page, machine_id, pane_id, view)); });
+// and Back in the Android app: a screen that nothing here led to, as after a start from an alert, leads to the list and not out
+window.addEventListener(APP_BACK_EVENT, (event) => {
+  if (location.hash.length <= "#/".length || (history.state as { from?: string } | null)?.from !== undefined) return;
+  event.preventDefault();
+  show("/", true);
+});
+
+/** As the client goes to a screen itself (next/client/go.ts), which is told as if the browser had. */
+function show(place: string, replace = false): void {
+  const here = location.pathname + (location.hash || "#/"), there = nextHome(page) + place;
+  if (there === here) return;
+  if (replace) history.replaceState(null, "", there); else history.pushState({ from: here }, "", there);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
+/** What today's page does for the alerts at each of its starts, and a phone that opens here would never do again: once the PC is there, and whenever somebody comes back and finds them otherwise. */
+let stayed = false;
+const stay = async (): Promise<void> => {
+  const transport = await (await (await pcs).find(page))?.connected();
+  if (!transport) return;
+  countBack(page, true);
+  await (await import("./alerts.ts")).stayRegistered(page, transport);
+  stayed = true;
+};
+const lookAfter = async (): Promise<void> => { if (settled && !document.hidden && (!stayed || await (await import("./alerts.ts")).isAmiss())) await stay(); };
+const warn = (error: unknown): void => { console.warn("Ovis: this device's alerts were not looked after", error); };
+void pcs.then(async () => { (await import("./alerts.ts")).answerRings((serverId) => { location.assign(todays(serverId, "", undefined, undefined, "today")); }); }).catch(warn);
+// after what somebody came to see
+setTimeout(() => { settled = true; tidy().catch(warn); lookAfter().catch(warn); }, 5_000);
+setInterval(() => { if (!stayed) lookAfter().catch(warn); }, 30_000);
+document.addEventListener("visibilitychange", () => { lookAfter().catch(warn); });
+navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ type?: unknown } | null>) => { if (data?.type === "push-subscription-change") stay().catch(warn); });

@@ -1,11 +1,92 @@
-import { expect, it } from "bun:test";
-import { nextPane } from "./nextShell.ts";
+import { afterEach, beforeEach, expect, it } from "bun:test";
+import { countBack, goOnToNext, nextAddress, nextPane, nextShows, setReady } from "./nextShell.ts";
 
-const PC = "a".repeat(32), OTHER = "b".repeat(32);
+const PC = "a".repeat(32), OTHER = "b".repeat(32), at = `https://app.test/s/${PC}/`;
+const leads = (url: string): string | null => nextAddress(url, (id) => id === PC);
 
-it("knows a pane of today's address on the new screens, whichever PC it is on", () => {
-  expect(nextPane(PC, "local", "w1:p2")).toBe(`/pc/${PC}/pane/w1%3Ap2`);
-  expect(nextPane(PC, `shell-pc-${OTHER}`, "w1:p2", "terminal")).toBe(`/pc/${OTHER}/pane/w1%3Ap2/terminal`);
+it("leads from today's address of a pane to the same one on the new screens, whichever PC it is on", () => {
+  expect(leads(at)).toBe(`/s/${PC}/next/#/`);
+  expect(leads(`${at}#machine=local&pane=w1%3Ap2&view=chat`)).toBe(`/s/${PC}/next/#/pc/${PC}/pane/w1%3Ap2`);
+  expect(leads(`${at}?machine=shell-pc-${OTHER}&pane=w1%3Ap2&view=terminal`)).toBe(`/s/${PC}/next/#/pc/${OTHER}/pane/w1%3Ap2/terminal`);
   // one that the page's PC reaches, and no device of its own
   expect(nextPane(PC, "build-box", "p1")).toBe(`/pc/${PC}/pc/build-box/pane/p1`);
+});
+
+it("leaves today's page what only that can do, and the PCs without the new screens", () => {
+  for (const own of ["#offer=x", "#settings=devices", "?file=a.md&pane=p1", "#new=1"]) expect(leads(at + own)).toBeNull();
+  expect(leads(`https://app.test/s/${OTHER}/`)).toBeNull();
+  expect(leads("https://app.test/#my-pcs")).toBeNull();
+});
+
+const had = new Map(["window", "location", "document", "localStorage", "sessionStorage", "navigator"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+const stand = (name: string, value: unknown): void => { Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); };
+/** Today's page at `hash`. It says where that went. */
+function todays(hash = "", id = PC): string[] {
+  const went: string[] = [];
+  stand("location", { href: `https://app.test/s/${id}/${hash}`, origin: "https://app.test", pathname: `/s/${id}/`, search: "", hash, replace: (url: string) => { went.push(url); } });
+  return went;
+}
+const has = { fetch: async () => new Response("", { headers: { "content-type": "text/event-stream" } }) };
+beforeEach(() => {
+  const storage = (): object => { const kept = new Map<string, string>(); return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); }, removeItem: (key: string) => { kept.delete(key); } }; };
+  stand("window", Object.assign(new EventTarget(), { history: { state: null, replaceState: () => {} } }));
+  stand("document", { querySelector: () => ({}) });
+  stand("localStorage", storage());
+  stand("sessionStorage", storage());
+});
+afterEach(() => { for (const [name, was] of had) { if (was) Object.defineProperty(globalThis, name, was); else Reflect.deleteProperty(globalThis, name); } });
+
+it("stays where a worker from before the new page would keep that as today's", async () => {
+  const went = todays(), worker = (answers: boolean): void => { stand("navigator", { serviceWorker: { getRegistration: async () => ({ active: { postMessage: ({ type }: { type: string }, [port]: MessagePort[]) => { if (answers) port!.postMessage({ type }); } } }) } }); };
+  worker(false);
+  await goOnToNext(PC, has, "");
+  expect([went, localStorage.getItem("ovis:next-ready")]).toEqual([[], null]);
+});
+
+it("goes on to the list once, also when the line broke first and today's page has picked a pane meanwhile", async () => {
+  todays();
+  await goOnToNext(PC, { fetch: async () => { throw new Error("the line broke"); } }, "");
+  const went = todays("#machine=local&pane=w1%3Ap1");
+  await goOnToNext(PC, has, "");
+  await goOnToNext(PC, has, "");
+  expect(went).toEqual([`/s/${PC}/next/#/`]);
+});
+
+it("does not go round for ever with a new page that cannot reach the PC, and goes on again once it could", async () => {
+  countBack(PC, false);
+  countBack(PC, false);
+  todays();
+  await goOnToNext(PC, has, "");
+  expect(localStorage.getItem("ovis:next-ready")).toBe("[]");
+  countBack(PC, true);
+  await goOnToNext(PC, has, "");
+  expect(localStorage.getItem("ovis:next-ready")).toBe(JSON.stringify([[PC, ""]]));
+});
+
+/** A page's own copy of it, as each load has one. */
+const load = (): Promise<typeof import("./nextShell.ts")> => import(`./nextShell.ts?${Math.random()}`);
+
+it("leaves today's page to who uses it by then, and opens the new one at the next start", async () => {
+  const went = todays(), page = await load();
+  page.stayOnceUsed();
+  window.dispatchEvent(new Event("pointerdown"));
+  await page.goOnToNext(PC, has, "");
+  expect(went).toEqual([]);
+  (await load()).openNext();
+  expect(went).toEqual([`/s/${PC}/next/#/`]);
+});
+
+it("opens today's page once after a start at which the new one showed nothing", async () => {
+  setReady(PC, "");
+  const went = todays();
+  (await load()).openNext();
+  localStorage.setItem("ovis:next-opened", String(Date.now() - 60_000));
+  const page = await load();
+  page.openNext();
+  await page.goOnToNext(PC, has, "");
+  expect(went.length).toBe(1);
+  (await load()).openNext();
+  nextShows();
+  (await load()).openNext();
+  expect(went.length).toBe(3);
 });
