@@ -5,7 +5,7 @@ import { arrange } from "./core.ts";
 import { appLayout as layoutOf, ownLayout } from "./core-layout.ts";
 import { createNext } from "./index.ts";
 import { List } from "./list.ts";
-import type { Found, Reading, Runtime } from "./runtime.ts";
+import { type Found, Homes, type Reading, type Runtime } from "./runtime.ts";
 
 const reading: Reading = {
   version: "1", workspaces: [{ kind: "workspace", id: "w", name: "shop", panes: ["p"], tabs: ["t"] }], tabs: [{ kind: "tab", id: "t", name: null, shape: { pane: "p" }, alone: null }],
@@ -270,6 +270,12 @@ it("tells which checkout a herdr-core workspace is on, from its terminals' label
   const terminal = (address: string, labels: Record<string, string>) => ({ address, state: "live", cwd: `/${address}`, labels, records: {}, foreground: { cwd: "/elsewhere" } });
   const { workspaces } = arrange([terminal("t1", { "herdr.space": "a" }), terminal("t2", { "herdr.space": "a", "ovis.worktree": JSON.stringify(checkout) }), terminal("t3", { "herdr.space": "b", "ovis.worktree": "{" }), terminal("t4", {})], null, []);
   expect(workspaces.map(({ id, folder, repo }) => [id, folder, repo])).toEqual([["a", "/trees/retry", { id: "/shop/.git", linked: true }], ["b", "/t3", undefined], ["hc-other", undefined, undefined]]);
+});
+
+it("leaves a herdr-core workspace in its folder when a tab is put before the others, until no terminal of that folder is left", () => {
+  const places = new Homes(), folder = (...order: string[]) => arrange(["t1", "t2"].map((address) => ({ address, state: "live", cwd: `/${address}`, labels: { "herdr.space": "a", "herdr.tab": address }, records: {} })).filter(({ address }) => order.includes(address)),
+    null, ownLayout({ schema: 1, workspaces: [{ id: "a", tabs: order.map((id) => ({ id, root: { leaf: id } })) }] }), undefined, places).workspaces[0]!.folder;
+  expect([folder("t1", "t2"), folder("t2", "t1"), folder("t2")]).toEqual(["/t1", "/t1", "/t2"]);
 });
 
 it("shows a herdr-core turn as finished until somebody looked, on whichever client", () => {

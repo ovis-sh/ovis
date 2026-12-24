@@ -111,6 +111,8 @@ export const whyNone = (pcs: readonly PcView[], pc = ownOf(pcs)): string => isOn
 
 export const pcOf = ({ entities }: PcView): Pc | undefined => entities.get("pc") as Pc | undefined;
 export const paneOf = ({ entities }: PcView, id: string): Pane | undefined => entities.get(`pane:${id}`) as Pane | undefined;
+/** The id by which the pane is told that herdr itself has as `own`, where that is another one: it went to another workspace. */
+export const toldBy = ({ entities }: PcView, own: string): string | undefined => [...entities.values()].find((entity): entity is Pane => entity.kind === "pane" && entity.own === own)?.id;
 export const panesOf = (pc: PcView, workspace: Workspace): Pane[] => workspace.panes.flatMap((id) => paneOf(pc, id) ?? []);
 export const workspacesOf = (pc: PcView): Workspace[] =>
   (pcOf(pc)?.workspaces ?? []).flatMap((id) => pc.entities.get(`workspace:${id}`) as Workspace | undefined ?? []);

@@ -460,6 +460,8 @@ export class TerminalInput {
 
     if (result.type === KeyboardResultType.SELECT_ALL) {
       this.host.selectAll?.();
+      // the browser would mark what the hidden field holds too, and the next syllable would replace it there, unsent
+      return this.cancel(event, true);
     }
 
     if (this._isThirdLevelShift(this.platform, event)) {

@@ -180,6 +180,8 @@ export class TerminalBox {
 
   /** Says what was typed and did not arrive, once the Enter of the last line is out too. */
   async close(): Promise<string> {
+    // a key that leads away takes the terminal along with the syllable Safari still composes in it
+    this.view.commit();
     this.#closed = true;
     this.#touch?.detach();
     for (const undo of this.#off) undo();

@@ -13,7 +13,7 @@ export class Far {
   /** It lets this PC only look. */
   #watch: { watch?: true } = {};
 
-  /** `quiet`: here nobody wants to hear of this pane. What somebody wants there is for who asks there. */
+  /** `quiet`: here nobody wants to hear of this pane, which it is asked by the id today's Ovis has for it. What somebody wants there is for who asks there. */
   constructor(readonly id: string, private readonly ask: (signal: AbortSignal, waits: boolean) => Promise<Response>, private readonly quiet: (pane: string) => boolean) {}
 
   /** Tells `listener` all that is known, then each change, until the function it answers is called. */
@@ -38,11 +38,11 @@ export class Far {
   /** That one does not say when somebody mutes a pane here. */
   #muted = (): void => {
     if (!(this.#known instanceof Map)) return;
-    const put = [...this.#known.values()].filter((entity) => entity.kind === "pane" && (entity.quiet ?? false) !== this.quiet(entity.id)).map(this.#ours);
+    const put = [...this.#known.values()].filter((entity) => entity.kind === "pane" && (entity.quiet ?? false) !== this.quiet(entity.own ?? entity.id)).map(this.#ours);
     if (put.length > 0) this.#take({ type: "change", put, gone: [] });
   };
 
-  #ours = (entity: Entity): Entity => entity.kind === "pane" ? { ...entity, quiet: this.quiet(entity.id) || undefined } : entity;
+  #ours = (entity: Entity): Entity => entity.kind === "pane" ? { ...entity, quiet: this.quiet(entity.own ?? entity.id) || undefined } : entity;
 
   #hear = (said: unknown): void => {
     const event = Event.safeParse(said).data as Event | undefined;
