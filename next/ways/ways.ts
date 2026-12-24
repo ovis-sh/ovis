@@ -387,7 +387,7 @@ export const WAYS: Ways = {
     await open();
     await box(page).fill("half a thought");
     await page.getByRole("link", { name: /^Back/ }).tap();
-    await page.locator(".agents").getByRole("button", { name: "Agents" }).tap();
+    await page.locator(".agents").getByRole("button", { name: /^Agents/ }).tap();
     await page.locator(".agents").getByRole("link", { name: /재시도 테스트/ }).tap();
     await page.waitForURL("**/pane/retry");
     equal(await box(page).inputValue(), "");
@@ -1053,7 +1053,7 @@ export const WAYS: Ways = {
     // the list over it, another chat, and one of another PC
     await page.getByRole("link", { name: /^Back/ }).tap();
     await until(() => pc.seen.length === 0);
-    await page.locator(".agents").getByRole("button", { name: "Agents" }).tap();
+    await page.locator(".agents").getByRole("button", { name: /^Agents/ }).tap();
     await page.locator(".agents").getByRole("link", { name: /재시도 테스트/ }).tap();
     await until(() => pc.seen.join() === "|retry");
     await open("/next/pc/mini/pane/flag");
@@ -1193,7 +1193,6 @@ export const WAYS: Ways = {
     const names = (): Promise<string[]> => page.locator(".workspace .title").allTextContents(), all = ["checkout-api", "brave-valley", "환불 화면", "cli-tools", "landing"];
     deepEqual(await names(), all);
     // by its name, its branch, and the agents in it; a worktree is found below its folder
-    await page.getByRole("button", { name: "Search" }).tap();
     for (const [word, found] of [["landing", ["landing"]], ["refund-page", ["checkout-api", "환불 화면"]], ["재고", ["checkout-api", "brave-valley"]], ["재시도", ["checkout-api"]], ["backoff", ["checkout-api"]], ["영수증", ["checkout-api", "환불 화면"]]] as const) {
       await page.getByRole("searchbox").fill(word);
       deepEqual(await names(), found);
@@ -1202,33 +1201,31 @@ export const WAYS: Ways = {
     await page.getByRole("searchbox").fill("checkout");
     deepEqual(await names(), ["checkout-api", "brave-valley", "환불 화면"]);
     ok((await page.locator(".agents .title").allTextContents()).includes("환불 단추 만들기"));
-    await page.getByRole("searchbox").fill("");
-    await page.getByRole("button", { name: "Search" }).tap();
+    await page.keyboard.press("Escape");
+    deepEqual([await page.getByRole("searchbox").inputValue(), await names()], ["", all]);
     // nothing is folded that nobody folded, and what somebody did fold stays so
     await page.reload();
     await see(page.getByText("landing"));
     deepEqual(await names(), all);
-    await page.getByRole("button", { name: "쓰래드리퍼" }).tap();
+    await page.getByRole("button", { name: /^쓰래드리퍼/ }).tap();
     deepEqual(await names(), ["cli-tools", "landing"]);
     await page.reload();
     await see(page.getByText("landing"));
     deepEqual(await names(), ["cli-tools", "landing"]);
     // what is looked for is found there too
-    await page.getByRole("button", { name: "Search" }).tap();
     await page.getByRole("searchbox").fill("재시도");
     deepEqual(await names(), ["checkout-api"]);
-    await page.getByRole("searchbox").fill("");
-    await page.getByRole("button", { name: "Search" }).tap();
+    await page.keyboard.press("Escape");
     // what was looked at is at rest
     const agents = page.locator(".agents");
-    await agents.getByRole("button", { name: "Agents" }).tap();
+    await agents.getByRole("button", { name: /^Agents/ }).tap();
     // what a person called it comes first, then what the agent calls it
-    await see(agents.getByRole("link", { name: /^재시도 테스트\s*Backoff in the payment client · checkout-api/ }));
-    await see(agents.getByRole("link", { name: "내보내기 버튼" }).getByRole("img", { name: "Done" }));
+    await see(agents.getByRole("link", { name: /^재시도 테스트\s*checkout-api · Backoff in the payment client/ }));
+    await see(rowOf(agents, "내보내기 버튼").getByRole("img", { name: "Done" }));
     await agents.getByText("내보내기 버튼").tap();
     await see(page.getByRole("heading", { name: "내보내기 버튼" }));
     await page.getByRole("link", { name: /^Back/ }).tap();
-    await see(agents.getByRole("button", { name: "+3 ready" }));
+    await see(agents.getByRole("button", { name: /^Ready\s*3/ }));
     equal(await page.getByRole("img", { name: "Done" }).count(), 0);
   } },
 
@@ -1300,24 +1297,83 @@ export const WAYS: Ways = {
     // a question may stand far down among the folders: the folded head tells of it on the first screen
     await see(agents.locator("h2 b", { hasText: "1" }));
     deepEqual(await names(), []);
-    await agents.getByRole("button", { name: "Agents" }).tap();
-    deepEqual(await names(), ["결제 중복 막기", "내보내기 버튼", "재시도 테스트", "환불 단추 만들기", "--retry 옵션"]);
+    await agents.getByRole("button", { name: /^Agents/ }).tap();
+    deepEqual(await names(), ["결제 중복 막기", "내보내기 버튼", "--retry 옵션", "환불 단추 만들기", "재시도 테스트"]);
     equal(await agents.locator("h2 b").count(), 0);
     // a turn that ended while its command goes on is not finished
     pc.change("retry", { background: true, since: undefined });
-    await see(agents.getByRole("link", { name: "재시도 테스트" }).getByRole("img", { name: "Background" }));
+    await see(rowOf(agents, "재시도 테스트").getByRole("img", { name: "Background" }));
     pcs.get("mini")!.change("flag", { status: "blocked" });
     await until(async () => (await names())[1] === "--retry 옵션");
-    await agents.getByRole("button", { name: "+2 ready" }).tap();
+    await agents.getByRole("button", { name: /^Ready\s*2/ }).tap();
     deepEqual((await names()).slice(-2), ["재고 세기", "첫 화면 문구"]);
     // no row moves away under the pointer; once that has left, who asks goes up
     const before = await names();
     await agents.getByText("재고 세기").hover();
     pc.change("count", { status: "blocked" });
-    await see(agents.getByRole("link", { name: "재고 세기" }).getByRole("img", { name: "Question" }));
+    await see(rowOf(agents, "재고 세기").getByRole("img", { name: "Question" }));
     deepEqual(await names(), before);
     await page.locator(".workspace").first().hover();
-    await until(async () => (await names())[1] === "재고 세기");
+    await until(async () => (await names())[2] === "재고 세기");
+  } },
+
+  "the agents stand as somebody orders them, and at first as they had them in the old client": { size: { width: 1280, height: 900 }, async walk({ page, open }) {
+    await page.addInitScript(`localStorage.setItem("ovis:agent-sort", '{"by":"name"}')`);
+    await open("/next/pane/pay");
+    const agents = page.locator(".agents"), names = (): Promise<string[]> => agents.locator(".title").allTextContents(), order = (name: string): Locator => agents.getByRole("button", { name: `Sort agents: ${name}` });
+    const pick = async (now: string, wanted: string): Promise<void> => { await order(now).click(); await page.getByRole("menuitem", { name: wanted }).click(); await page.mouse.move(900, 400); };
+    await see(order("Name"));
+    await until(async () => (await names()).join() === ["--retry 옵션", "결제 중복 막기", "내보내기 버튼", "재고 세기", "재시도 테스트", "첫 화면 문구", "환불 단추 만들기"].join());
+    await pick("Name", "Grouped by workspace");
+    await see(order("Grouped by workspace"));
+    deepEqual(await agents.locator("h3 .truncate").allTextContents(), ["checkout-api", "brave-valley", "환불 화면", "cli-tools", "landing"]);
+    await agents.getByRole("button", { name: /^brave-valley/ }).click();
+    await gone(agents.getByText("재고 세기"));
+    await pick("Grouped by workspace", "Priority");
+    const working = async (): Promise<string[]> => (await names()).slice(2);
+    await until(async () => (await working()).join() === ["--retry 옵션", "환불 단추 만들기", "재시도 테스트"].join());
+    await pick("Priority", "Longest wait");
+    await until(async () => (await working()).join() === ["재시도 테스트", "환불 단추 만들기", "--retry 옵션"].join());
+    // it is kept, whatever the old client's order is
+    await page.reload();
+    await see(order("Priority"));
+    await until(async () => (await working()).join() === ["재시도 테스트", "환불 단추 만들기", "--retry 옵션"].join());
+  } },
+
+  "the helpers of an agent stand under it, and where they are folded away one that asks comes out": { async walk({ page, pc, open }) {
+    pc.change("refund", { parent: "retry" });
+    // a helper's own helper stands with the others
+    pc.change("count", { parent: "refund" });
+    await open("/next/");
+    const agents = page.locator(".agents"), names = (): Promise<string[]> => agents.locator(".title").allTextContents(), under = agents.locator("li li .title");
+    await agents.getByRole("button", { name: /^Agents\s*5/ }).tap();
+    deepEqual(await names(), ["결제 중복 막기", "내보내기 버튼", "--retry 옵션", "재시도 테스트", "재고 세기", "환불 단추 만들기"]);
+    deepEqual(await under.allTextContents(), ["재고 세기", "환불 단추 만들기"]);
+    await agents.getByRole("button", { name: "Helpers of 재시도 테스트" }).tap();
+    equal(await under.count(), 0);
+    // its agent stands among those that ask then
+    pc.change("count", { status: "blocked" });
+    await until(async () => (await names()).slice(0, 3).join() === ["결제 중복 막기", "재시도 테스트", "재고 세기"].join());
+    deepEqual(await under.allTextContents(), ["재고 세기"]);
+    // one whose agent is gone stands by itself
+    pc.gone("pane:retry");
+    await until(async () => (await names()).includes("환불 단추 만들기") && !(await names()).includes("재시도 테스트"));
+  } },
+
+  "the button of the PCs leads back to where one was on each, and new work begins on the one that is open": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
+    await open("/next/pane/export");
+    const pcs = (name: string): Locator => page.getByRole("button", { name: `PCs: ${name}` }), begin = page.getByRole("link", { name: "New work", exact: true });
+    equal(await begin.getAttribute("href"), "/next/new");
+    await pcs("쓰래드리퍼").click();
+    // where one never was on a PC, it is what stands in front there
+    await page.getByRole("menuitem", { name: "맥미니" }).click();
+    await see(page.getByRole("heading", { name: "--retry 옵션" }));
+    equal(await begin.getAttribute("href"), await page.getByRole("link", { name: "New work · 맥미니" }).getAttribute("href"));
+    await pcs("맥미니").click();
+    await see(page.getByRole("menuitem", { name: /^쓰래드리퍼.*1 needs you/ }));
+    equal(await page.getByRole("menuitem", { name: "Add a PC" }).getAttribute("href"), await page.getByRole("menuitem", { name: "Manage PCs" }).getAttribute("href"));
+    await page.getByRole("menuitem", { name: "쓰래드리퍼" }).click();
+    await see(page.getByRole("heading", { name: "내보내기 버튼" }));
   } },
 
   "an agent that an error stopped keeps its sign, also once it was looked at": { async walk({ page, pcs, open }) {
@@ -1325,8 +1381,8 @@ export const WAYS: Ways = {
     landing.change("copy", { status: "done", failed: true, since: Date.now(), said: "API Error: 529 Overloaded" });
     await open("/next/");
     await see(marked);
-    await page.locator(".agents").getByRole("button", { name: "Agents" }).tap();
-    const agent = page.locator(".agents a", { has: sign, hasText: "첫 화면 문구" });
+    await page.locator(".agents").getByRole("button", { name: /^Agents/ }).tap();
+    const agent = page.locator(".agents li", { has: sign, hasText: "첫 화면 문구" });
     await see(agent);
     landing.change("copy", { status: "idle" });
     await see(page.locator(".agents a", { hasText: "재시도 테스트" }));
@@ -2043,7 +2099,7 @@ export const WAYS: Ways = {
     for (const pc of pcs.values()) { pc.off = true; pc.cut(); }
     await page.reload();
     await see(page.getByText("cli-tools"));
-    ok(await page.locator("header img:visible").evaluate((logo) => (logo as unknown as { decode(): Promise<void> }).decode().then(() => true, () => false)));
+    ok(await page.locator(".list img[src*=sheep]").evaluate((logo) => (logo as unknown as { decode(): Promise<void> }).decode().then(() => true, () => false)));
     await see(page.locator(".connection").getByText(/^No connection · Last seen/));
     // the parts that come after the first picture are here too; letters it never showed are not
     deepEqual(lost, []);
@@ -2069,7 +2125,7 @@ export const WAYS: Ways = {
     await page.reload();
     await see(old);
     equal(await old.getAttribute("href"), `/?machine=hatch&ws=w1&pane=w1%3Ap2&view=${stays}`);
-    await row.getByRole("button", { name: "Update Ovis" }).tap();
+    await row.getByRole("button", { name: "Update Ovis", exact: true }).tap();
     await until(() => hatch.updates === 1);
     others("runs");
     await see(row.getByText("Updating Ovis there…"));
@@ -2091,7 +2147,7 @@ export const WAYS: Ways = {
     await page.addInitScript(`localStorage.setItem("ovis:pc-order", '["mini","gone","local"]'); localStorage.setItem("ovis:hidden-pcs", '["attic"]'); localStorage.setItem("ovis:pc-collapsed:hatch", "1")`);
     await open("/next/");
     await see(page.getByText("cli-tools").first());
-    deepEqual(await page.locator(".pc h2 button span").allTextContents(), ["맥미니", "쓰래드리퍼 · 0105a", "호스트해치", "쓰래드리퍼 · 0105b"]);
+    deepEqual(await page.locator(".pc h3 button .truncate").allTextContents(), ["맥미니", "쓰래드리퍼 · 0105a", "호스트해치", "쓰래드리퍼 · 0105b"]);
     equal(await page.getByText("landing").count(), 0);
     // its own question, and one on each of the other two
     await until(async () => await page.title() === "(3) Ovis");
@@ -2125,7 +2181,7 @@ export const WAYS: Ways = {
   "a browser that lets the page store nothing shows the list all the same": { async walk({ page, open }) {
     await page.addInitScript(() => { for (const name of ["localStorage", "indexedDB"]) Object.defineProperty(globalThis, name, { get() { throw new DOMException("denied", "SecurityError"); } }); });
     await open("/next/");
-    await page.getByRole("button", { name: "쓰래드리퍼" }).tap();
+    await page.getByRole("button", { name: /^쓰래드리퍼/ }).tap();
     deepEqual(await page.locator(".workspace .title").allTextContents(), ["cli-tools", "landing"]);
   } },
 
@@ -2178,7 +2234,6 @@ export const WAYS: Ways = {
     await see(page.getByText("71 GB / 184 GB"));
     await see(page.getByText("up for 5d"));
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Search" }).click();
     await page.getByRole("searchbox").fill("#482");
     await see(page.locator(".workspace a").filter({ hasText: "환불 화면" }));
     equal(await page.locator(".pc").count(), 1);
@@ -2526,6 +2581,8 @@ export const WAYS: Ways = {
 };
 
 /** The field of the search, while one types into it. */
+/** The row of an agent below the workspaces. */
+const rowOf = (agents: Locator, name: string): Locator => agents.locator("li > div", { hasText: name });
 const search = (page: Page): Locator => page.locator("input[type=search]:focus");
 /** Opens a pane at rest, and waits until what is there already is no news. */
 async function elsewhere(page: Page, open: Way["open"]): Promise<void> {
