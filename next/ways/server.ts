@@ -1,6 +1,5 @@
 import { join, normalize, resolve } from "node:path";
-import { type Agents, Answer, type AsideAnswer, type AsideQuestion, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace } from "../protocol/v1.ts";
-import { type Source, type Told as Words, telling } from "../server/writing.ts";
+import { type Agents, Answer, type AsideAnswer, type AsideQuestion, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
@@ -86,7 +85,7 @@ export class ScriptedPc {
   #readers = new Set<{ tell(event: Event): void; end(): void }>();
   #conversation = new Map<string, number>();
   /** By pane, what its agent writes, and who hears that; by the name of its stream, what each page looks at. */
-  readonly #words = new Map<string, Words>();
+  readonly #words = new Map<string, Pick<Writing, "conversation" | "after" | "text">>();
   readonly #hearers = new Map<string, Set<() => void>>();
   readonly #pages = new Map<string, (panes: Look["panes"]) => void>();
   /** The chats that the last page to say so had on its screen. */
@@ -120,14 +119,18 @@ export class ScriptedPc {
     this.#words.set(pane, { conversation: this.#conversationOf(pane), after: this.chats.get(pane)?.at(-1)?.id ?? null, text });
     for (const changed of this.#hearers.get(pane) ?? []) changed();
   }
-  readonly #writing: Source = {
-    now: (pane) => this.#words.get(pane) ?? { conversation: null, after: null, text: "" },
-    follow: (pane, changed) => {
-      const all = this.#hearers.get(pane) ?? new Set();
-      this.#hearers.set(pane, all.add(changed));
-      return () => { all.delete(changed); };
-    },
-  };
+  /** Tells what the agent of a pane writes, at once and as it changes, until the function it answers is called. */
+  #hears(pane: string, tell: (event: Writing) => void): () => void {
+    let had = "";
+    const say = (): void => {
+      const { text, ...where } = this.#words.get(pane) ?? { conversation: null, after: null, text: "" }, keep = text.startsWith(had) ? had.length : 0;
+      had = text;
+      tell({ type: "writing", pane, ...where, keep, text: text.slice(keep) });
+    }, all = this.#hearers.get(pane) ?? new Set();
+    this.#hearers.set(pane, all.add(say));
+    say();
+    return () => { all.delete(say); };
+  }
 
   /** The pane goes on with another conversation, as after `/clear`. */
   another(pane: string, entries: Entry[]): void {
@@ -319,11 +322,11 @@ export class ScriptedPc {
     let end = (): void => {};
     return new Response(new ReadableStream<Uint8Array>({
       start: (stream) => {
-        const tell = (event: Event | ReturnType<ReturnType<typeof telling>>): void => stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        const tell = (event: Event | Writing): void => stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
         let leaves: (() => void)[] = [];
         const look = (panes: Look["panes"]): void => {
           for (const leave of leaves) leave();
-          leaves = panes.map(({ pc, pane }) => { const source = (pc ? behind.get(pc)! : this).#writing, said = telling(source, pane, pc); tell(said()); return source.follow(pane, () => tell(said())); });
+          leaves = panes.map(({ pc, pane }) => pc ? behind.get(pc)!.#hears(pane, (event) => tell({ ...event, pc })) : this.#hears(pane, tell));
         };
         this.#pages.set(page, look);
         ends.push(() => { look([]); if (this.#pages.get(page) === look) this.#pages.delete(page); });
