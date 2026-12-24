@@ -1,6 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
@@ -54,6 +54,8 @@ export interface Host {
   access(owner: string | null): Access;
   /** Nobody wants to hear of this pane, on this PC or on another one. */
   muted(pane: string, pc?: string): boolean;
+  /** Keeps whether that is so, by the id today's Ovis has for the pane. When it cannot, the error says why. */
+  mute(pane: string, on: boolean, pc?: string): void;
   /** Somebody uses Ovis on a device, `until` then at least: the host's own alerts wait as well. */
   here?(until: number): void;
   /** Whose the finish of a pane of this PC is, and that a person typed into one or read it, which may change that. */
@@ -262,6 +264,20 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return known;
   };
 
+  /** Whether somebody wants to hear of a pane, which everybody is told at once. */
+  async function mute(request: Request): Promise<Response> {
+    const given = Mute.safeParse(await request.json().catch(() => null));
+    if (!given.success || !host) return failure(400, "invalid", "This mutes no pane");
+    const { pane, on, pc } = given.data;
+    if (pc !== undefined && !host.others().some(({ id }) => id === pc)) return failure(404, "not_found", "There is no such PC here");
+    // it may be kept, and something that follows from it not
+    try { host.mute(pane, on, pc); } catch (error) { return failure(500, "failed", error instanceof Error ? error.message : String(error)); } finally {
+      void list.news();
+      for (const one of lists.values()) one.heed();
+    }
+    return new Response(null, { status: 204 });
+  }
+
   /** What the agents of the other PCs write. */
   const farWriting = new Map<string, FarWriting>();
   const writes = (pc?: string): Writes => {
@@ -342,6 +358,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
           return () => { readers.delete(reader); };
         });
       }
+      if (pathname === "/v1/mute") return use("POST") ?? mute(request);
       if (pathname === "/v1/look") return use("POST") ?? look(request, owner);
       if (runtime.elsewhere && DISK.test(pathname)) return failure(404, "elsewhere", "The files of that machine are not on this PC");
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);

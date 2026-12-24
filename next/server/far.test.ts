@@ -5,7 +5,7 @@ import { until } from "./live.fixture.ts";
 import type { Runtime } from "./runtime.ts";
 
 const runtime = { kind: "herdr", read: async () => ({ version: "1", workspaces: [], tabs: [], panes: [], marks: new Map() }) } as unknown as Runtime;
-const quiet: Host = { usage: () => false, hidden: () => null, order: () => [], kept: [], run: () => undefined, access: () => "all", finish: () => undefined, typed: () => {}, seen: () => {}, muted: () => false, server: () => undefined, others: () => [], ask: async () => Response.json({}, { status: 404 }) };
+const quiet: Host = { usage: () => false, hidden: () => null, order: () => [], kept: [], run: () => undefined, access: () => "all", finish: () => undefined, typed: () => {}, seen: () => {}, mute: () => {}, muted: () => false, server: () => undefined, others: () => [], ask: async () => Response.json({}, { status: 404 }) };
 const desk: Pc = { kind: "pc", name: "far", runtime: "herdr", version: "1", problem: null, workspaces: [] };
 
 const ends: (() => void)[] = [];
@@ -79,7 +79,7 @@ it("says of a PC at once that it is away and why, and that it is back, while the
 
 it("tells whether a pane there is muted here, as soon as it is, and not whether it is there", async () => {
   const there = far(), muted = new Set<string>(), pane: Pane = { kind: "pane", id: "p", agent: null, status: "idle", title: "", folder: "/" };
-  const told = await reads(createNext(runtime, null, { ...quiet, muted: (pane, pc) => muted.has(`${pc} ${pane}`), others: () => [{ id: "b", name: "far" }], ask: async (_, path, signal) => there.answer(path, signal) }));
+  const next = createNext(runtime, null, { ...quiet, muted: (pane, pc) => muted.has(`${pc} ${pane}`), mute: (pane, on, pc) => { if (on) muted.add(`${pc} ${pane}`); else muted.delete(`${pc} ${pane}`); }, others: () => [{ id: "b", name: "far" }], ask: async (_, path, signal) => there.answer(path, signal) }), told = await reads(next);
   const last = () => told.findLast(({ pc }) => pc === "b");
   await there.say({ type: "all", entities: [desk, { ...pane, quiet: true }] });
   await until(last);
@@ -87,6 +87,9 @@ it("tells whether a pane there is muted here, as soon as it is, and not whether 
   muted.add("b p");
   await there.say({ type: "change", put: [], gone: [] });
   await until(() => JSON.stringify(last()).includes('"quiet":true'));
+  const answer = await next.fetch(new Request("http://pc/v1/mute", { method: "POST", body: JSON.stringify({ pane: "p", pc: "b", on: false }) }));
+  expect(answer!.status).toBe(204);
+  await until(() => !JSON.stringify(last()).includes('"quiet":true'));
 });
 
 it("tells of the others also while the runtime of this PC does not answer", async () => {
