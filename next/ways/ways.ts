@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Limit, Pane, Pc, Question, Shape } from "../protocol/v1.ts";
+import type { Entry, Limit, Pane, Pc, Question, Shape } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -1837,10 +1837,21 @@ export const WAYS: Ways = {
     await gone(asks);
     pc.change("count", { status: "idle" });
     await see(asks);
-    await page.getByRole("combobox").fill("count the bolts");
-    await page.getByRole("button", { name: "Send" }).tap();
+    const send = async (text: string, then: Entry[]): Promise<void> => {
+      pc.onMessage = () => pc.another("count", then);
+      await page.getByRole("combobox").fill(text);
+      await page.getByRole("button", { name: "Send" }).tap();
+    };
+    await send("count the bolts", []);
     await see(page.getByRole("log").getByText("count the bolts"));
     equal(await asks.count(), 0);
+    await see(page.getByRole("log").getByText("Delivered"));
+    // answered and emptied at once, that goes with the conversation it began
+    pc.another("count", talk({ type: "user", text: "count the bolts" }, { type: "text", text: "There are 40." }));
+    await see(page.getByText("There are 40."));
+    await send("/clear", []);
+    await see(asks);
+    equal(await page.getByRole("log").getByText("count the bolts").count(), 0);
   } },
 
   "new work: an agent in a folder, an earlier conversation in a new tab, and all of it closed again": { async walk({ page, pc, open }) {
