@@ -1,4 +1,5 @@
 import type { AlertDevice, AlertKey } from "../protocol/v1.ts";
+import { within } from "./outbox.ts";
 import { recall, remember } from "./remember.ts";
 import { settings } from "./settings.ts";
 import { language } from "./words.ts";
@@ -7,7 +8,7 @@ import { language } from "./words.ts";
 const ON = "ovis:next-alerts";
 export const alertsOn = (): boolean => recall(ON) === "on" && canAlert() && Notification.permission === "granted";
 /** An iPhone can only as an app on the home screen, and a page without https nowhere. */
-export const canAlert = (): boolean => "Notification" in window && "PushManager" in window && "serviceWorker" in navigator;
+export const canAlert = (): boolean => "Notification" in window && "PushManager" in window && "serviceWorker" in navigator && "locks" in navigator;
 
 /** Only Chrome and what is built from it, on Android and on a PC, may show less after a push than before. */
 const TAKES_BACK = "userAgentData" in navigator;
@@ -21,23 +22,29 @@ const READY_MS = 10_000;
 
 const where = (endpoint = ""): string => `/v1/alerts${endpoint && `?endpoint=${encodeURIComponent(endpoint)}`}`;
 
-let turning: Promise<unknown> = Promise.resolve();
-/** One after the other: two at once would subscribe twice, and the PC would call an address that nobody hears. */
-const inTurn = <T>(turn: () => Promise<T>): Promise<T> => { const turned = turning.then(turn); turning = turned.catch(() => {}); return turned; };
+/** One after the other, over all windows and the worker: one that still subscribes would undo what another turned off. */
+const inTurn = <T>(turn: () => Promise<T>) => navigator.locks.request("ovis-next-alerts", turn);
 
-/** Asks the browser and tells the PC; false where the person or the browser says no. Also at each start, as both may have forgotten it. */
+/** At each start, as the browser and the PC may both have forgotten this device. */
+export const stayOn = async (): Promise<void> => { if (alertsOn()) await inTurn(async () => alertsOn() && subscribe()); };
+
+/** Asks the browser and tells the PC; false where the person or the browser says no. */
 export async function turnOn(): Promise<boolean> {
   // before any wait: Safari and Firefox ask only on a press
   return canAlert() && await Notification.requestPermission() === "granted" && inTurn(subscribe);
 }
 
-/** This client's own worker once it is ready. Where it was never made, the browser would hand out that of the old client, with the old client's alerts. */
-const worker = (): Promise<ServiceWorkerRegistration> => navigator.serviceWorker.register("/next/sw.js").then(() => navigator.serviceWorker.ready);
+/** This client's own worker once it runs. `ready` would hand out that of the old client on a page at `/next`, with the old client's alerts. */
+async function worker(): Promise<ServiceWorkerRegistration> {
+  const own = await navigator.serviceWorker.register("/next/sw.js"), next = own.installing ?? own.waiting;
+  if (!own.active && next) await new Promise<void>((resolve) => { next.addEventListener("statechange", () => { if (next.state === "activated") resolve(); }); });
+  return own;
+}
 
 async function subscribe(): Promise<boolean> {
   // one that is not allowed or never gets ready would leave the button without a word
   const late = new Promise<never>((_, reject) => { setTimeout(() => reject(new Error("The service worker is not ready")), READY_MS); });
-  const [{ pushManager }, answer] = await Promise.all([Promise.race([worker(), late]), fetch(where())]);
+  const [{ pushManager }, answer] = await Promise.all([Promise.race([worker(), late]), fetch(where(), { signal: within(READY_MS) })]);
   if (!answer.ok) throw new Error(`The PC has no alerts: ${answer.status}`);
   const { key } = await answer.json() as AlertKey;
   let subscription = await pushManager.getSubscription();
@@ -47,10 +54,11 @@ async function subscribe(): Promise<boolean> {
     subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
     const { endpoint, keys } = subscription.toJSON();
     const device = { endpoint: endpoint!, keys: { p256dh: keys!["p256dh"]!, auth: keys!["auth"]! }, language, wishes: WISHES, ...TAKES_BACK ? { over: true } : {} } satisfies AlertDevice;
-    const { ok, status } = await fetch(where(), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(device) });
+    const { ok, status } = await fetch(where(), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(device), signal: within(READY_MS) });
     if (ok) {
       remember(ON, "on");
-      await (await kept()).put(where(), new Response(JSON.stringify(device)));
+      // without it only a new address waits for the next page
+      await kept().then((all) => all.put(where(), new Response(JSON.stringify(device)))).catch((error: unknown) => { console.warn(error); });
       return true;
     }
     if (status !== 410) throw new Error(`The PC did not take this device: ${status}`);
@@ -62,11 +70,12 @@ async function subscribe(): Promise<boolean> {
 
 export const turnOff = (): Promise<void> => inTurn(async () => {
   remember(ON, "off");
-  await (await kept()).delete(where());
+  await kept().then((all) => all.delete(where())).catch((error: unknown) => { console.warn(error); });
   const own = await navigator.serviceWorker.getRegistration("/next/"), subscription = own?.scope.endsWith("/next/") ? await own.pushManager.getSubscription() : null;
   if (!subscription) return;
   // a PC that is off finds the address gone when it uses it next
-  await Promise.all([subscription.unsubscribe(), fetch(where(subscription.endpoint), { method: "DELETE" }).catch(() => {})]);
+  void fetch(where(subscription.endpoint), { method: "DELETE", keepalive: true }).catch(() => {});
+  await subscription.unsubscribe();
 });
 
 const text = (key: ArrayBuffer | null): string => btoa(String.fromCharCode(...new Uint8Array(key ?? new ArrayBuffer(0)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
