@@ -13,7 +13,7 @@ const time = z.number();
 /** Columns or rows of a terminal, also as an address says them. */
 const cells = z.coerce.number().check(z.int(), z.gte(1), z.lte(1_000));
 
-// ── What a PC tells by itself: GET /v1/events ────────────────────────────────────────────────────────────────────────
+// ── What a PC tells by itself: GET /v1/events, or a WebSocket there ──────────────────────────────────────────────────
 
 /** herdr's five words. `done` is finished and not looked at yet; `blocked` waits for an answer. */
 export const Status = z.enum(["working", "blocked", "done", "idle", "unknown"]);
@@ -39,6 +39,8 @@ export const Pc = z.object({
   runtime: z.enum(["herdr", "herdr-core"]),
   /** The runtime's version, null until it answered once. */
   version: z.nullable(z.string()),
+  /** Another one whenever the runtime was started anew: it gives the ids of its panes out again then. */
+  run: z.optional(z.string()),
   /** Why the runtime does not answer now; what it said last stays in the list. */
   problem: z.nullable(z.string()),
   /** The workspaces in the order to show them. */
