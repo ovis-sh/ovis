@@ -215,13 +215,13 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await page.locator(".note").getByRole("button", { name: "Yes", exact: true }).count(), 0);
     await open("/next/pane/export");
     await see(page.getByText("This device can only watch."));
-    // nor does new work begin on this PC, but on the others
+    // nor does new work begin on any PC
     await page.getByRole("button", { name: "More" }).tap();
     await see(page.getByText("Copy link"));
     deepEqual([await page.getByText("New tab here").count(), await page.getByText("Close the workspace").count()], [0, 0]);
     await open("/next/new");
-    await see(page.getByRole("button", { name: "맥미니", pressed: true }));
-    equal(await page.getByRole("button", { name: "쓰래드리퍼" }).count(), 0);
+    await see(page.getByText("This device can only watch."));
+    equal(await page.getByRole("button", { name: "Start" }).count(), 0);
     await open("/next/pane/export");
     await see(page.getByText("This device can only watch."));
     await Bun.sleep(500);

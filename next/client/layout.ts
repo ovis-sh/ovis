@@ -14,7 +14,7 @@ export async function change(address: string, wanted: Change): Promise<Outcome> 
   try {
     const answer = await fetch(`${address}/v1/layout`, { method: "POST", body: JSON.stringify(wanted), signal: within(PATIENCE_MS) });
     // no PC has heard of it
-    if (answer.status === 503) return { failed: t.noConnection };
+    if (answer.status === 503) return { failed: t.connection.lost };
     const said: unknown = await answer.json();
     if (answer.ok) return Changed.parse(said);
     // what is no answer of the PC's is one of what stands before it, that got none

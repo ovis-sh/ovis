@@ -8,8 +8,8 @@ import { change as ask } from "./layout.ts";
 import type { ScreenProps } from "./main.tsx";
 import { within } from "./outbox.ts";
 import { Mark, TOOL, useNow } from "./parts.tsx";
-import type { PcView } from "./pc.ts";
-import { linkTo, paneOf, panesOf, pcOf, workspacesOf } from "./pcs.ts";
+import { isSaid, type PcView } from "./pc.ts";
+import { linkTo, paneOf, panesOf, workspacesOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { fetch, HOME } from "./way.ts";
 import { age, t } from "./words.ts";
@@ -31,8 +31,10 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
   const named = at["workspace"] === undefined || workspace;
   // where nobody chose it is the first one, and stays that one: when it is gone somebody has to choose
   if (address === null && may[0]) setAddress(may[0].address);
-  const choice = at["workspace"] === undefined && may.length > (pc ? 1 : 0) && <Field label={t.pc}><div className="flex flex-wrap gap-2" role="group" aria-label={t.pc}>
-    {may.map((one) => <button key={one.address} type="button" aria-pressed={one === pc} className={CHOICE} onClick={() => setAddress(one.address)}>{pcOf(one)?.name ?? one.address}</button>)}
+  // one that is off, or whose Ovis is too old for this, is not offered, but whoever had chosen it keeps what they wrote
+  const offered = may.filter((one) => one === pc || !isSaid(one));
+  const choice = at["workspace"] === undefined && offered.length > (pc ? 1 : 0) && <Field label={t.pc}><div className="flex flex-wrap gap-2" role="group" aria-label={t.pc}>
+    {offered.map((one) => <button key={one.address} type="button" aria-pressed={one === pc} className={CHOICE} onClick={() => setAddress(one.address)}>{one.name || one.address}</button>)}
   </div></Field>;
   return (
     <main className="flex h-full min-w-0 flex-col bg-panel">
@@ -44,7 +46,7 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
       </header>
       {pc && named ? <Form key={pc.address} pc={pc} workspace={workspace} covered={covered}>{choice}</Form>
         : choice && pcs[0]!.seen !== null ? <div className="mx-auto w-full max-w-176 px-safe-4 py-5">{choice}</div>
-        : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null ? t.connecting : pc || may.length === pcs.length ? t.goneWorkspace : t.onlyWatches}</p>}
+        : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? t.goneWorkspace : t.onlyWatches}</p>}
     </main>
   );
 }
@@ -77,7 +79,7 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
     const wanted = resumed(change), path = talksIn(folder);
     // it may be open by now, where another device went on with it or an agent changed to it
     const talks = wanted && path ? await get<Conversations>(pc, path).catch(() => null) : { conversations: [] };
-    if (!talks) return setState({ failed: t.noConnection, ...maybe ? { maybe } : {} });
+    if (!talks) return setState({ failed: t.connection.lost, ...maybe ? { maybe } : {} });
     const open = talks.conversations.find((one) => one.pane !== null && keyOf(one) === wanted);
     if (open) return setState({ pane: open.pane! });
     const outcome = await ask(pc.address, change);
@@ -117,7 +119,7 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
       </div>
       <footer className="flex-none border-t border-hair bg-chrome pb-safe">
         <div className="mx-auto flex max-w-176 items-center gap-3 px-safe-4 py-2.5">
-          <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? t.starting : failed ? <span className="text-blocked">{failed}</span> : !live && t.noConnection}</p>
+          <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? t.starting : failed ? <span className="text-blocked">{failed}</span> : !live && t.connection[pc.connection]}</p>
           <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || (!folder && asks) || agent === null}>{maybe ? t.startAnyway : t.start}</button>
         </div>
       </footer>
