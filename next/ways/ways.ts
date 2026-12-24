@@ -215,6 +215,15 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await page.locator(".note").getByRole("button", { name: "Yes", exact: true }).count(), 0);
     await open("/next/pane/export");
     await see(page.getByText("This device can only watch."));
+    // nor does new work begin on any PC
+    await page.getByRole("button", { name: "More" }).tap();
+    await see(page.getByText("Copy link"));
+    deepEqual([await page.getByText("New tab here").count(), await page.getByText("Close the workspace").count()], [0, 0]);
+    await open("/next/new");
+    await see(page.getByText("This device can only watch."));
+    equal(await page.getByRole("button", { name: "Start" }).count(), 0);
+    await open("/next/pane/export");
+    await see(page.getByText("This device can only watch."));
     await Bun.sleep(500);
     equal(pc.forbidden, 0);
     // and it may again
@@ -1050,6 +1059,123 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     // what somebody chose stays chosen
     await page.reload();
     await see(strip.getByText("90%"));
+  } },
+
+  "new work: an agent in a folder, an earlier conversation in a new tab, and all of it closed again": { async walk({ page, pc, open }) {
+    await open("/next/");
+    await page.getByRole("link", { name: "New work" }).tap();
+    await see(page.getByRole("heading", { name: "New work" }));
+    // the folder is found by going into the ones above it
+    await page.getByRole("button", { name: "Browse" }).tap();
+    await page.getByRole("button", { name: "src", exact: true }).tap();
+    equal(await page.getByRole("textbox", { name: "Folder" }).inputValue(), "/home/me/shop/src");
+    await page.getByRole("button", { name: "Codex" }).tap();
+    // what the PC says went wrong is read here, and nothing that was chosen is lost
+    pc.refuses = "There is no folder /home/me/shop/src";
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByText("There is no folder /home/me/shop/src"));
+    pc.refuses = null;
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByRole("heading", { name: "Codex" }));
+    equal(pc.typed.at(-1), JSON.stringify({ do: "new_workspace", folder: "/home/me/shop/src", start: { agent: "codex" } }));
+    // a phone's own back leads to where one was, and not to the form that is done with
+    await page.goBack();
+    equal(new URL(page.url()).pathname, "/next/");
+
+    await open("/next/pane/pay");
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("button", { name: "New tab here" }).or(page.getByRole("link", { name: "New tab here" })).tap();
+    await see(page.getByRole("heading", { name: "New tab in checkout-api" }));
+    // one that is open now is gone to, not opened twice
+    equal(await page.getByRole("link", { name: /결제 중복 막기/ }).last().getAttribute("href"), "/next/pane/pay");
+    await page.getByRole("button", { name: /환불 메일 문구/ }).tap();
+    await see(page.getByRole("heading", { name: "Codex" }));
+    equal(pc.typed.at(-1), JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4" } }));
+
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("button", { name: "Close the workspace" }).tap();
+    await see(page.getByText(/All 4 terminals in it end/));
+    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await see(page.getByRole("link", { name: /cli-tools/ }));
+    equal(await page.getByRole("link", { name: /checkout-api/ }).count(), 0);
+  } },
+
+  "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {
+    await open("/next/");
+    await page.getByRole("link", { name: "New work" }).tap();
+    pc.loseNext = 1;
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByText(/It may have started all the same/));
+    pc.delayMs = 400;
+    await page.getByRole("button", { name: "Start all the same" }).tap();
+    await page.goBack();
+    await until(() => pc.typed.length === 2);
+    await Bun.sleep(500);
+    equal(new URL(page.url()).pathname, "/next/");
+    // nor does it lead away from the next work somebody begins
+    await page.getByRole("link", { name: "New work" }).tap();
+    await Bun.sleep(300);
+    await see(page.getByRole("button", { name: "Start", exact: true }));
+    equal(new URL(page.url()).pathname, "/next/new");
+  } },
+
+  "new work says where it starts, also when only one PC of several can be reached": { async walk({ page, pcs, open }) {
+    pcs.get("hatch")!.old = true;
+    await page.addInitScript(`localStorage.setItem("ovis:pc-order", '["mini","local","hatch"]')`);
+    await open("/next/");
+    await see(page.getByText("cli-tools"));
+    pcs.get("mini")!.off = true;
+    pcs.get("mini")!.cut();
+    await see(page.getByRole("region", { name: "맥미니" }).getByText(/^No connection/));
+    await page.getByRole("link", { name: "New work" }).tap();
+    const choice = page.getByRole("group", { name: "PC", exact: true }).getByRole("button");
+    await see(choice);
+    deepEqual([await choice.allTextContents(), await choice.getAttribute("aria-pressed")], [["쓰래드리퍼"], "true"]);
+  } },
+
+  "a file that was open last stands behind the list of a phone as it was left": { async walk({ page, open }) {
+    await open("/next/pane/pay/changes");
+    await see(page.getByText("payments.ts").first());
+    await open("/next/");
+    await see(page.getByRole("dialog"));
+    await see(page.getByText("payments.ts").first());
+    equal(await page.getByText("This terminal is not open any more.").count(), 0);
+  } },
+
+  "an earlier conversation is not opened twice, and what may have begun is begun once more only as it was": { async walk({ page, pc, open }) {
+    await open("/next/new/checkout");
+    const talk = page.getByRole("button", { name: /환불 메일 문구/ }), wanted = JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4" } });
+    pc.loseNext = 1;
+    pc.delayMs = 400;
+    await talk.tap();
+    // a phone that is turned meanwhile keeps what was begun
+    await page.setViewportSize({ width: 844, height: 390 });
+    await see(page.getByText(/It may have started all the same/));
+    equal(await talk.isDisabled(), true);
+    pc.delayMs = 0;
+    await page.getByRole("button", { name: "Start all the same" }).tap();
+    await see(page.getByRole("heading", { name: "Codex" }));
+    deepEqual(pc.typed, [wanted, wanted]);
+
+    // an agent changes to another conversation, which no list tells
+    await open("/next/new/checkout");
+    await see(talk);
+    const all = pc.earlier.get("/home/me/shop")!;
+    pc.earlier.set("/home/me/shop", all.map((one) => one.resume === "a2b4" ? { ...one, pane: "pay" } : one));
+    await talk.tap();
+    await until(() => new URL(page.url()).pathname === "/next/pane/pay");
+    equal(pc.typed.length, 2);
+  } },
+
+  "the question before a workspace is closed goes away with the workspace it asks about": { async walk({ page, pc, open }) {
+    await open("/next/pane/pay");
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("button", { name: "Close the workspace" }).tap();
+    await see(page.getByText(/terminals in it end/));
+    // as a tapped alert does
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
+    await gone(page.getByText(/terminals in it end/));
+    deepEqual(pc.typed, []);
   } },
 
   "a note on a changed line is there again after a reload, until it goes with the message": { async walk({ page, pc, open }) {
