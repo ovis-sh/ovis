@@ -49,7 +49,8 @@ export async function copy(text: string): Promise<boolean> {
 
 export const Code = memo(function Code({ code, language }: { code: string; language: string }) {
   const [done, setDone] = useState<{ code: string; tokens: Token[] } | null>(null);
-  const tokens = done?.code === code ? done.tokens : null;
+  // what is still being written keeps its colours, and the rest gets them a moment later
+  const tokens = done && code.startsWith(done.code) ? [...done.tokens, { text: code.slice(done.code.length), type: undefined }] : null;
   const drawn = isDrawing(code);
   const [wrap, setWrap] = useState(false);
   useEffect(() => {

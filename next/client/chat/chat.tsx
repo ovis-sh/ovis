@@ -32,11 +32,11 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   const conversation = view?.conversation;
   useLayoutEffect(toEnd, [conversation, toEnd]);
 
-  const entries = view?.entries ?? NONE;
+  const writing = view?.writing, record = view?.entries ?? NONE, entries = useMemo(() => writing ? [...record, writing] : record, [record, writing]);
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
   const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded)), [entries, sent, resting, carded]);
-  const newest = rows.at(-1)?.id;
+  const nameOf = ({ id }: Row): string => reader.names.get(id) ?? id, newest = rows.length > 0 ? nameOf(rows.at(-1)!) : undefined;
   const seen = useRef(newest);
   if (atEnd) seen.current = newest;
 
@@ -58,7 +58,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
             {rows.map((row, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
-              return <div key={`${conversation}|${row.id}`} className={`row ${i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+              return <div key={`${conversation}|${nameOf(row)}`} className={`row ${i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && first && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{pane.agent.name}</p>}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <RowView row={row} live={i === liveAt ? live : null} detail={reader.detail} act={act} />}

@@ -1,6 +1,7 @@
 import { Entity, Event, keyOf, known, type OtherPc, type Pc } from "../protocol/v1.ts";
 import { Stream } from "../protocol/stream.ts";
 import { fetch } from "./way.ts";
+import { hear, READER, streams } from "./writing.ts";
 
 /** What the client knows of a PC, and what the list of the PC the page came from says of it. A lost connection leaves `entities` as they were, and `seen` says of when they are. */
 export interface PcView extends Pick<OtherPc, "server" | "way" | "update"> {
@@ -45,10 +46,11 @@ export class PcConnection {
   /** `before` is what was kept of each PC, by its address. */
   constructor(private readonly address = "", retryMs?: number, private readonly before = new Map<string, PcKept>(), /** The accounts are shown on this device. */ usage = false) {
     this.#place();
-    this.#stream = new Stream((signal) => fetch(`${address}/v1/events?others${usage ? "&usage" : ""}`, { signal }), {
+    this.#stream = new Stream((signal) => fetch(`${address}/v1/events?others&reader=${READER}${usage ? "&usage" : ""}`, { signal }), {
       word: () => { for (const view of this.#known.values()) if (view.connection === "live") view.seen = Date.now(); },
-      event: (said) => this.#hear(said),
+      event: (said) => { this.#hear(said); streams(true); },
       end: (answer) => {
+        streams(false);
         const out = answer?.status === 401 || answer?.status === 403;
         for (const view of [...this.#known.values()]) if (!isSaid(view)) this.#lose(view.address, out ? "signed_out" : "lost");
       },
@@ -106,8 +108,7 @@ export class PcConnection {
 
   #hear(said: unknown): void {
     const event = Event.safeParse(said);
-    // a newer PC's event of a kind this client does not know
-    if (!event.success) return;
+    if (!event.success) return hear(said);
     const { data } = event, address = data.pc === undefined ? this.address : this.#behind(data.pc);
     if (data.type === "away") return this.#lose(address, data.why);
     const before = this.#at(address).entities, told = byKey(data.type === "all" ? data.entities : data.put), pc = told.get("pc") as Pc | undefined;

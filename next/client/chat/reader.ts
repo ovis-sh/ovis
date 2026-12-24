@@ -1,6 +1,7 @@
 import { Chat, Detail, Entry, known, type Runs } from "../../protocol/v1.ts";
 import { fetch } from "../way.ts";
 import { keep, kept, keptUnder } from "../kept.ts";
+import type { Words } from "../writing.ts";
 
 /** What is known of a pane's conversation. */
 export interface ChatView {
@@ -15,6 +16,8 @@ export interface ChatView {
   runs?: Runs | undefined;
   /** Names the program whose model can be changed. */
   program?: string | undefined;
+  /** What the agent writes now, as the entry it will be. */
+  writing?: Extract<Entry, { type: "text" }> | undefined;
 }
 
 /** So many entries of so many chats are kept on the device. */
@@ -29,6 +32,11 @@ export class ChatReader {
   /** The last thing asked of the PC: one at a time, or an older page and the news could cross. */
   #last: Promise<unknown> = Promise.resolve();
   #changed = new Set<() => void>();
+  /** What the PC said last of what its agent writes, and the last of it that had its place in this view. */
+  #said: Words | undefined;
+  #placed: Words | undefined;
+  /** By its id, the name under which an entry was seen while it was written: on the screen it stays the same one. */
+  readonly names = new Map<string, string>();
   readonly #at: string;
 
   constructor(private readonly address: string, private readonly pane: string) {
@@ -46,6 +54,30 @@ export class ChatReader {
 
   /** Where a message written now belongs: in this conversation, after its newest entry. */
   end(): { conversation: string | null; after: string | null } { return { conversation: this.#view?.conversation ?? null, after: this.#view?.entries.at(-1)?.id ?? null }; }
+
+  /** The agent writes something else now, or nothing any more. */
+  readonly hear = (words: Words): void => {
+    const view = this.#view, asked = this.#said?.after;
+    this.#said = words;
+    if (!view) return;
+    // the record has come further than this view: what was written may be in it, and gives its place to that and not to nothing
+    const behind = words.text ? words.conversation === view.conversation && !this.#has(words) : view.writing !== undefined;
+    if (!behind) this.#show(view); else if (!words.text || words.after !== asked) void this.read();
+  };
+
+  #has({ after }: Words): boolean { return after === null || this.#view!.entries.some(({ id }) => id === after); }
+
+  /** Its words stand after the entry that was the newest when the PC told them, until a text comes after that: they are in it. */
+  #writing(): ChatView["writing"] {
+    const { conversation, entries, writing } = this.#view!;
+    const text = ({ after }: Words): Entry | undefined => entries.slice(entries.findIndex(({ id }) => id === after) + 1).find(({ type }) => type === "text");
+    const landed = this.#placed && text(this.#placed);
+    if (landed && writing) this.names.set(landed.id, writing.id);
+    if (this.#said && this.#has(this.#said)) this.#placed = this.#said;
+    const now = this.#placed;
+    if (!now?.text || now.conversation !== conversation || text(now)) return undefined;
+    return writing && !landed ? { ...writing, text: now.text } : { type: "text", id: `writing ${this.names.size}`, at: null, text: now.text };
+  }
 
   /** Reads what is new. */
   read(): Promise<void> {
@@ -104,6 +136,8 @@ export class ChatReader {
 
   #show(view: ChatView): void {
     this.#view = view;
+    const writing = this.#writing();
+    if (writing?.text !== view.writing?.text || writing?.id !== view.writing?.id) this.#view = { ...view, writing };
     this.#tell();
   }
 
@@ -116,7 +150,7 @@ export class ChatReader {
   #tell(): void { for (const changed of this.#changed) changed(); }
 
   async #keep(): Promise<void> {
-    const { entries, ...rest } = this.#view!;
+    const { entries, writing: _, ...rest } = this.#view!;
     // cut short, what stands before the kept ones is not known: without `after` the next visit reads the newest page
     const whole = entries.length <= KEPT_ENTRIES;
     await keep(this.#key, { at: Date.now(), view: { ...rest, entries: entries.slice(-KEPT_ENTRIES), ...whole ? {} : { before: null, after: null } } });

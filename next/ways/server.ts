@@ -1,5 +1,6 @@
 import { join, normalize, resolve } from "node:path";
-import { type Agents, Answer, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace } from "../protocol/v1.ts";
+import { type Agents, Answer, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Look, Message, type ModelChange, type Models, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace } from "../protocol/v1.ts";
+import { type Source, type Told as Words, telling } from "../server/writing.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
@@ -71,6 +72,12 @@ export class ScriptedPc {
   #receipts = new Map<string, Receipt>();
   #readers = new Set<{ tell(event: Event): void; end(): void }>();
   #conversation = new Map<string, number>();
+  /** By pane, what its agent writes, and who hears that; by the name of its stream, what each page looks at. */
+  readonly #words = new Map<string, Words>();
+  readonly #hearers = new Map<string, Set<() => void>>();
+  readonly #pages = new Map<string, (panes: Look["panes"]) => void>();
+  /** The chats that the last page to say so had on its screen. */
+  seen: string[] = [];
 
   put(...entities: Entity[]): void {
     for (const entity of entities) this.entities.set(keyOf(entity), entity);
@@ -95,6 +102,20 @@ export class ScriptedPc {
     this.change(pane, { chat: `${this.#conversation.get(pane) ?? 0}.${chat.length}.${Math.random()}` });
   }
 
+  /** Its agent writes this now, and the record does not have it yet; nothing where that has it. */
+  writes(pane: string, text: string): void {
+    this.#words.set(pane, { conversation: this.#conversationOf(pane), after: this.chats.get(pane)?.at(-1)?.id ?? null, text });
+    for (const changed of this.#hearers.get(pane) ?? []) changed();
+  }
+  readonly #writing: Source = {
+    now: (pane) => this.#words.get(pane) ?? { conversation: null, after: null, text: "" },
+    follow: (pane, changed) => {
+      const all = this.#hearers.get(pane) ?? new Set();
+      this.#hearers.set(pane, all.add(changed));
+      return () => { all.delete(changed); };
+    },
+  };
+
   /** The pane goes on with another conversation, as after `/clear`. */
   another(pane: string, entries: Entry[]): void {
     this.#conversation.set(pane, (this.#conversation.get(pane) ?? 0) + 1);
@@ -117,7 +138,13 @@ export class ScriptedPc {
   async fetch(request: Request, path: string, query: URLSearchParams, behind: ReadonlyMap<string, ScriptedPc>): Promise<Response> {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
-    if (path === "/v1/events") return this.#events(query.has("others") ? behind : new Map());
+    if (path === "/v1/events") return this.#events(query.has("others") ? behind : new Map(), query.get("reader") ?? "");
+    if (path === "/v1/look") {
+      const { reader, panes } = Look.parse(await request.json());
+      this.seen = panes.map(({ pc = "", pane }) => `${pc}|${pane}`);
+      this.#pages.get(reader)?.(panes);
+      return new Response(null, { status: this.#pages.has(reader) ? 204 : 404 });
+    }
     if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
     if (path === "/v1/load") return Response.json(this.load);
     if (path === "/v1/counts") {
@@ -261,12 +288,19 @@ export class ScriptedPc {
   }
 
   /** What it tells, and what each PC `behind` it does. */
-  #events(behind: ReadonlyMap<string, ScriptedPc>): Response {
+  #events(behind: ReadonlyMap<string, ScriptedPc>, page: string): Response {
     const encoder = new TextEncoder(), ends: (() => void)[] = [];
     let end = (): void => {};
     return new Response(new ReadableStream<Uint8Array>({
       start: (stream) => {
-        const tell = (event: Event): void => stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        const tell = (event: Event | ReturnType<ReturnType<typeof telling>>): void => stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        let leaves: (() => void)[] = [];
+        const look = (panes: Look["panes"]): void => {
+          for (const leave of leaves) leave();
+          leaves = panes.map(({ pc, pane }) => { const source = (pc ? behind.get(pc)! : this).#writing, said = telling(source, pane, pc); tell(said()); return source.follow(pane, () => tell(said())); });
+        };
+        this.#pages.set(page, look);
+        ends.push(() => { look([]); if (this.#pages.get(page) === look) this.#pages.delete(page); });
         const pulse = setInterval(() => { if (!this.hung) stream.enqueue(encoder.encode(":\n\n")); }, 1_000);
         end = () => { clearInterval(pulse); for (const leave of ends) leave(); };
         ends.push(this.#listen({ tell, end: () => { end(); stream.close(); } }));

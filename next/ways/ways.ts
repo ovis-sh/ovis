@@ -654,6 +654,98 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await until(() => inView(page.getByText("The very last")));
   } },
 
+  "an answer is seen while it is written, and the record's takes its place without a jump or a line twice": { async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await open();
+    await see(page.getByText("원인은 재시도였습니다."));
+    const first = "먼저 **영수증**을 봅니다.", whole = `${first}\n\n1. \`receipts.ts\`에 영수증을 남깁니다.\n2. 같은 번호가 오면 그것으로 답합니다.`;
+    pc.writes("pay", first);
+    await see(page.locator(".says strong", { hasText: "영수증" }));
+    // at every frame, how often its first line stands there
+    await page.evaluate(`{ window.written = [...document.querySelectorAll(".says")].at(-1); window.frames = []; const look = () => { frames.push([...document.querySelectorAll(".says p")].filter((p) => p.textContent.startsWith("먼저 영수증")).length); requestAnimationFrame(look); }; look(); }`);
+    for (const end of [40, 60, whole.length]) { pc.writes("pay", whole.slice(0, end)); await Bun.sleep(60); }
+    await see(page.locator(".says li", { hasText: "그것으로 답합니다" }));
+    // the record has it now, and the way there takes its time
+    pc.delayMs = 400;
+    pc.say("pay", { type: "text", id: "whole", at: Date.now(), text: `${whole}\n3. 끝.` });
+    pc.writes("pay", "");
+    await see(page.locator(".says li", { hasText: "끝." }));
+    pc.delayMs = 0;
+    pc.writes("pay", "그리고 테스트를 돌립니다.");
+    await see(page.getByText("그리고 테스트를 돌립니다."));
+    const frames = await page.evaluate("frames") as number[];
+    ok(frames.length > 10 && frames.every((times) => times === 1), `the line was there ${[...new Set(frames)].join(" and ")} times`);
+    equal(await page.evaluate(`document.contains(window.written) && window.written.textContent.includes("끝.")`), true);
+    deepEqual(pc.seen, ["|pay"]);
+
+    // stopped: the agent took it back, and no record has it
+    pc.writes("pay", "");
+    await gone(page.getByText("그리고 테스트를 돌립니다."));
+    // and in another conversation nothing of this one is written
+    pc.writes("pay", "Words of the old one");
+    await see(page.getByText("Words of the old one"));
+    pc.another("pay", talk({ type: "text", text: "A new beginning" }));
+    await see(page.getByText("A new beginning"));
+    await gone(page.getByText("Words of the old one"));
+
+    // another chat, and one of another PC
+    await page.getByRole("link", { name: /^Back/ }).tap();
+    await page.locator(".agents").getByRole("button", { name: "Agents" }).tap();
+    await page.locator(".agents").getByRole("link", { name: /재시도 테스트/ }).tap();
+    await until(() => pc.seen.join() === "|retry");
+    await open("/next/pc/mini/pane/flag");
+    await until(() => pc.seen.join() === "mini|flag");
+    pcs.get("mini")!.writes("flag", "From the other PC");
+    await see(page.getByText("From the other PC"));
+  } },
+
+  "somebody who reads further up stays there while an answer is written": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    await open();
+    await see(page.getByText("Line 59."));
+    const lines = Array.from({ length: 60 }, (_, i) => `Written ${i}. ${"And some more words. ".repeat(i % 5)}`), stays = async (what: Locator, change: () => Promise<void>): Promise<void> => {
+      await show(what);
+      await Bun.sleep(300);
+      const top = async (): Promise<number> => (await what.boundingBox())!.y, before = await top();
+      await change();
+      await until(async () => Math.abs(await top() - before) <= 2);
+    };
+    // in the conversation over it
+    await stays(page.getByText("Line 40."), async () => { for (let i = 1; i <= 30; i += 3) { pc.writes("pay", lines.slice(0, i).join("\n\n")); await Bun.sleep(40); } });
+    await see(page.getByRole("button", { name: "New below" }));
+    // and in the answer itself, also when the record's takes its place
+    await stays(page.getByText("Written 4."), async () => {
+      for (let i = 30; i <= 60; i += 5) { pc.writes("pay", lines.slice(0, i).join("\n\n")); await Bun.sleep(40); }
+      pc.say("pay", { type: "text", id: "whole", at: Date.now(), text: lines.join("\n\n") });
+      pc.writes("pay", "");
+      await until(async () => await page.getByText("Written 59.").count() === 1);
+    });
+    await page.getByRole("button", { name: /below|end/i }).tap();
+    await until(() => inView(page.getByText("Written 59.")));
+  } },
+
+  "a page that nobody sees asks for no words, and has them all when it is seen again": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await open();
+    await until(() => pc.seen.length === 1);
+    pc.writes("pay", "One.");
+    await see(page.getByText("One."));
+    const hide = (hidden: boolean): Promise<unknown> => page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    await hide(true);
+    await until(() => pc.seen.length === 0);
+    pc.writes("pay", "One. Two.");
+    await hide(false);
+    await see(page.getByText("One. Two."));
+    // a connection that was cut begins anew
+    pc.cut();
+    pc.writes("pay", "One. Two. Three.");
+    await see(page.getByText("One. Two. Three."));
+  } },
+
   "the chat follows the terminal to another conversation": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();

@@ -87,7 +87,7 @@ it("connects at once when the page is looked at again, after a failure and after
 it("shows each PC behind the first as that one tells of it, and only a longer loss", async () => {
   let say!: (event: Event) => void;
   server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: ({ url }) => {
-    expect(new URL(url).search).toBe("?others");
+    expect(new URL(url).searchParams.has("others")).toBe(true);
     return new Response(new ReadableStream({ start: (controller) => { say = (event) => controller.enqueue(new TextEncoder().encode(line(event))); say({ type: "all", entities: [{ ...pc, others: [{ id: "b", name: "far" }, { id: "c", name: "old" }] }] }); } }));
   } });
   const until = opened(server.url.origin, 10), far = () => connection!.views().slice(1).map(({ address, connection, brief, entities }) => [address.slice(server!.url.origin.length), connection, brief, entities.size]);
