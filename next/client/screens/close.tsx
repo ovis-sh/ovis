@@ -19,10 +19,10 @@ export function CloseWorkspace({ pc, workspace, under = [], onClose }: { pc: PcV
     for (const { id } of all) {
       const outcome = await change(pc.address, { do: "close_workspace", workspace: id });
       if ("pane" in outcome) continue;
-      setFailed("failed" in outcome ? outcome.failed : t.maybeClosed);
+      setFailed("failed" in outcome ? outcome.failed : words.maybeClosed);
       return setSent(false);
     }
     onClose();
   };
-  return <Sure title={t.closeWhat(workspace.name)} text={[failed, under.length > 0 && words.withWorktrees(under.length), t.closesAll(ends)].filter(Boolean).join(" ")} yes={sent ? t.closing : t.close} busy={sent} act={() => void close()} onClose={onClose} />;
+  return <Sure title={t.closeWhat(workspace.name)} text={[failed, under.length > 0 && words.withWorktrees(under.length), words.closesAll(ends)].filter(Boolean).join(" ")} yes={sent ? words.closing : t.close} busy={sent} act={() => void close()} onClose={onClose} />;
 }

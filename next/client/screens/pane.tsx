@@ -3,9 +3,8 @@ import { type ComponentType, type MouseEvent, useEffect, useRef, useState, useSy
 import { panesIn } from "../../protocol/shape.ts";
 import type { Pane } from "../../protocol/v1.ts";
 import { AlertButton, useAlerts } from "../alert-switch.tsx";
-import { fixed, linkToFile } from "../box/files.ts";
-import { NO_PAGE } from "../box/pages.ts";
-import { change, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
+import { fixed, linkToFile } from "../box/first.ts";
+import { change, NO_PAGE, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
 import { copyTold } from "../copy.ts";

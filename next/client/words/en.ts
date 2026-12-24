@@ -5,8 +5,6 @@ export const words = {
   workspaces: "Workspaces", worktreesOf: (name: string) => `Worktrees of ${name}`, agents: "Agents", hideList: "Hide workspace list", showList: "Show workspace list", listWidth: "Width of the list. Drag it, or double-click to put it back", agentsHeight: "Height of the agents. Drag it, or double-click to put it back", nothingOpen: "Nothing is open on this PC.",
   nothingFound: "Nothing found.", search: "Search", searchOvis: "Search Ovis", settings: "Settings", back: "Back", backWaiting: (n: number) => `Back, ${n} waiting elsewhere`,
   question: "Question", done: "Done", stopped: "Stopped on an error", terminal: "Terminal", chat: "Chat", notHandedOver: "Not delivered", unsent: "Not sent yet",
-  usage: "Subscription usage", counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent,
-  spans: { session: "Session", day: "Daily", week: "Weekly", month: "Monthly" },
   onlyWatches: "This device can only watch.",
   justNow: "just now", ago: (time: string) => `${time} ago`,
   minutes: (n: number) => `${n}m`, hours: (n: number) => `${n}h`, days: (n: number) => `${n}d`,
@@ -16,16 +14,9 @@ export const words = {
   gone: "This terminal is not open any more.", pick: "Pick an agent on the left.", noneOpen: "Nothing is open on this PC.", toLast: "Open the last one",
   more: "More", chosen: "Chosen", nextWaiting: "Open the next one that waits", toFace: { terminal: "Switch to the terminal", chat: "Switch to the chat" }, copyLink: "Copy link", openInOld: "Open in the old Ovis", toEarlier: "Back to the earlier screens",
   pulls: (n: number, state: string) => `${n} pull requests, first: ${state}`, pullState: { failing: "Checks fail", changes: "Changes requested", pending: "Checks are running", open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" },
-  memory: "Memory", disk: "Disk", load: "Load", loadOf: (name: string) => `What ${name} has to do`, loadAverage: "On average over 1, 5 and 15 minutes", cores: (n: number) => n === 1 ? "1 core" : `${n} cores`, upFor: (time: string) => `up for ${time}`,
   needYou: (n: number) => n === 1 ? "1 needs you" : `${n} need you`,
-  // the note on top
-  news: "News from other panes", yes: "Yes", no: "No", view: "View", others: (n: number) => `${n} more`,
-  // the question card
-  recommended: "Recommended", grants: { once: "This time only", always: "Keep allowing", deny: "Deny" }, orOwnWords: "Or type your own answer",
-  wholeQuestion: "Whole question", answerInTerminal: "Ovis cannot read this dialog. Answer it in the terminal.", unreadable: "Ovis cannot read this dialog.", ownWords: "Say it in your own words", submit: "Send answer",
-  sending: "Sending…", waitsForConnection: "No connection. Goes out as soon as there is one, within 15 minutes.",
-  answerGone: "Too late: the question was gone. Nothing was typed.", answerUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.",
-  answerExpired: "No connection for 15 minutes, so this answer was dropped. If the question is still there, answer it again.", answerRefused: "Not answered. Nothing was typed.", dismiss: "Dismiss",
+  // an answer
+  sending: "Sending…", answerGone: "Too late: the question was gone. Nothing was typed.", dismiss: "Dismiss",
   // the chat
   loading: "Reading the conversation…", tryAgain: "Try again",
   toEnd: "To the newest",
@@ -33,26 +24,19 @@ export const words = {
   copy: "Copy", copied: "Copied",
   // the composer
   attach: "Attach files", send: "Send",
-  messageWaits: "No connection. Goes out as soon as there is one.", messageUnsure: "No answer from the PC. It may have arrived already. Asking again.", messageUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.",
   showMore: "Show more",
   edit: "Edit", cancel: "Cancel",
   alerts: "Alerts on this device", alertsNow: (on: boolean): string => on ? "On" : "Off", alertsOn: "Alerts are on.", alertsOff: "Alerts are off.", alertsBlocked: "This browser does not allow alerts from Ovis.", alertsFailed: "The alerts could not be turned on.",
   // files and what changed
-  files: "Files", changes: "Changed files", opening: "Opening…", notLoaded: "This part of Ovis did not load.", folderAbove: "Folder above", andMore: "There are more.",
+  files: "Files", changes: "Changed files", opening: "Opening…", notLoaded: "This part of Ovis did not load.",
   what: { new: "New", added: "Added", changed: "Changed", renamed: "Renamed", deleted: "Deleted", conflict: "In conflict" },
   copyAll: "Copy all of it",
   changedFiles: (n: number) => `Changed files ${n}`,
   // new work
-  newWork: "New work", newIn: (name: string) => `New tab in ${name}`, newHere: "New tab here", pc: "PC", folder: "Folder", browse: "Browse", recentFolders: "Recent folders", agent: "Agent", onlyTerminal: "Terminal only", lookingForAgents: "Looking for the agents on this PC…",
-  goOnWith: "Go on with an earlier conversation", openNow: "open now", start: "Start", startAnyway: "Start all the same", starting: "Starting…", maybeStarted: "No answer from the PC. It may have started all the same: look in the list first.", startedAndGone: "It started, but its terminal is not there. It may have ended at once.",
-  maybeClosed: "No answer from the PC. It may be closed already.", goneWorkspace: "This workspace is not open any more.", closeWorkspace: "Close workspace", closing: "Closing…", closeWhat: (name: string) => `Close ${name}?`, closesAll: (n: number) => `${n === 1 ? "The terminal in it ends" : `All ${n} terminals in it end`}, with the agents and programs that run there. Files and conversations stay.`,
+  newWork: "New work", newHere: "New tab here", startedAndGone: "It started, but its terminal is not there. It may have ended at once.",
+  closeWorkspace: "Close workspace", closeWhat: (name: string) => `Close ${name}?`,
   close: "Close",
   webPage: "Web page",
-  noFile: {
-    connection: "No connection.", failed: "This could not be read.", not_found: "There is no such file.", secret: "Ovis does not open keys, passwords and its own records.", too_large: "This text is too long to show here.",
-    not_allowed: "The PC does not allow it.", exists: "Something of this name is there already.", invalid: "This is no name for a file or a folder.", linked: "This file has a second name on the disk, so Ovis does not open it.", no_file: "This is no ordinary file.", moved: "The file was replaced just now. Try again.",
-    outside: "Only a file below this terminal's folder can be edited.", no_repository: "This folder is in no Git repository.", not_trusted: "Git does not trust this folder, as it belongs to another user.", no_base: "This repository has no main branch to compare with.", too_slow: "Git did not answer in time.", read_only: "This device may only watch.", drive_only: "Only a device that is signed in may do this.",
-  },
   quickReplies: ["continue", "commit and push", "retry"],
   // tabs and splits
   tab: (n: number) => `Tab ${n}`, newTab: "New tab", moreTabs: (n: number) => `${n} more tabs`, renameTab: "Rename tab", closeTab: "Close tab", closePane: "Close pane", renamePane: "Rename pane", splitRight: "Split right", splitDown: "Split down", zoomPane: "Zoom pane", unzoomPane: "Unzoom pane", resizeSplit: "Resize split",

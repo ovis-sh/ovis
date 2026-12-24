@@ -1,7 +1,7 @@
 import { Ellipsis, Maximize2, Minimize2, Pencil, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Pane, Tab, Workspace } from "../../protocol/v1.ts";
-import { nameOf } from "../box/files.ts";
+import { nameOf } from "../box/first.ts";
 import { go } from "../go.ts";
 import { type Choice, More } from "../more.tsx";
 import { Mark, SMALL, StatusSign } from "../parts.tsx";

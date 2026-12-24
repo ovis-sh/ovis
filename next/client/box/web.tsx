@@ -3,7 +3,8 @@ import { useState } from "react";
 import { SERVED } from "../way.ts";
 import { t } from "./words.ts";
 import { type BoxProps, Frame, Note, TOOL } from "./frame.tsx";
-import { NO_PAGE, pageTyped, reached } from "./pages.ts";
+import { NO_PAGE } from "./open.ts";
+import { pageTyped, reached } from "./pages.ts";
 
 /** A page that a program on the PC serves, such as the site an agent works on. */
 export function WebBox({ pc, at, ends }: BoxProps & { at: string }) {

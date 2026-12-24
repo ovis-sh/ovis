@@ -23,9 +23,13 @@ import { drafts, newTree, TreeFields, treeName, Trees, treeWords, type Tree } fr
 /** The agent that was started last on this device, by its id; "" for a plain terminal. */
 const AGENT = "ovis:next-agent";
 const WORDS = {
-  en: { permissions: "Permissions", usual: "Agent default", once: "This launch only", startsWith: (how: string) => `Starts with ${how}, as in your settings.`, workspaceName: "Workspace name (optional)", tabName: "Tab name (optional)", noFolders: "No folders here.", nameFirst: "Make the new folder first, or cancel it.",
+  en: { newIn: (name: string) => `New tab in ${name}`, pc: "PC", folder: "Folder", browse: "Browse", recentFolders: "Recent folders", agent: "Agent", onlyTerminal: "Terminal only", lookingForAgents: "Looking for the agents on this PC…", goneWorkspace: "This workspace is not open any more.",
+    goOnWith: "Go on with an earlier conversation", openNow: "open now", start: "Start", startAnyway: "Start all the same", starting: "Starting…", maybeStarted: "No answer from the PC. It may have started all the same: look in the list first.",
+    permissions: "Permissions", usual: "Agent default", once: "This launch only", startsWith: (how: string) => `Starts with ${how}, as in your settings.`, workspaceName: "Workspace name (optional)", tabName: "Tab name (optional)", noFolders: "No folders here.", nameFirst: "Make the new folder first, or cancel it.",
     may: { on: "Run without asking", acceptEdits: "Accept edits", auto: "Auto", plan: "Plan", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions", readOnly: "Read only", fullAccess: "Full access" } },
-  ko: { permissions: "권한", usual: "에이전트 기본값", once: "이번 실행에만", startsWith: (how: string) => `설정해 둔 대로 ${how}로 시작해요.`, workspaceName: "워크스페이스 이름 (선택)", tabName: "탭 이름 (선택)", noFolders: "여기에는 폴더가 없어요.", nameFirst: "새 폴더를 먼저 만들거나 취소하세요.",
+  ko: { newIn: (name: string) => `${name}에 새 탭`, pc: "PC", folder: "폴더", browse: "찾아보기", recentFolders: "최근 폴더", agent: "에이전트", onlyTerminal: "터미널만", lookingForAgents: "이 PC에 있는 에이전트를 찾는 중…", goneWorkspace: "이 워크스페이스는 이제 없어요.",
+    goOnWith: "이전 대화 이어서 하기", openNow: "열려 있음", start: "시작", startAnyway: "그래도 시작", starting: "시작하는 중…", maybeStarted: "PC가 답하지 않았어요. 그래도 시작됐을 수 있으니 먼저 목록을 보세요.",
+    permissions: "권한", usual: "에이전트 기본값", once: "이번 실행에만", startsWith: (how: string) => `설정해 둔 대로 ${how}로 시작해요.`, workspaceName: "워크스페이스 이름 (선택)", tabName: "탭 이름 (선택)", noFolders: "여기에는 폴더가 없어요.", nameFirst: "새 폴더를 먼저 만들거나 취소하세요.",
     may: { on: "묻지 않고 실행", acceptEdits: "편집 자동 허용", auto: "자동", plan: "계획", dontAsk: "묻지 않기", bypassPermissions: "권한 확인 건너뛰기", readOnly: "읽기 전용", fullAccess: "전체 권한" } },
 }[language];
 type Earlier = Conversations["conversations"][number];
@@ -52,7 +56,7 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
   // one that is off, or whose Ovis is too old for this, is not offered, but whoever had chosen it keeps what they wrote
   const offered = may.filter((one) => one === pc || (shown.includes(one) && !isSaid(one)));
   // the only one there is needs no name, but one that stands in for a PC that is off or hidden does
-  const choice = at["workspace"] === undefined && offered.length > 0 && (!pc || may.length > 1) && <Field label={t.pc}><div className="flex flex-wrap gap-2" role="group" aria-label={t.pc}>
+  const choice = at["workspace"] === undefined && offered.length > 0 && (!pc || may.length > 1) && <Field label={WORDS.pc}><div className="flex flex-wrap gap-2" role="group" aria-label={WORDS.pc}>
     {offered.map((one) => <button key={one.address} type="button" aria-pressed={one === pc} className={CHOICE} onClick={() => setAddress(one.address)}>{one.name || one.address}</button>)}
   </div></Field>;
   return (
@@ -60,12 +64,12 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
       <header className="flex-none border-b border-hair bg-chrome pt-safe">
         <div className="flex h-12.75 items-center gap-1 px-safe-3 wide:h-10.25">
           <a className={TOOL} href={cameFrom() ?? `${HOME}/`} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>
-          <h1 className="min-w-0 truncate font-semibold tracking-tight text-strong">{!workspace ? t.newWork : tree ? treeWords[tree === "make" ? "makeIn" : "openIn"](workspace.name) : t.newIn(workspace.name)}</h1>
+          <h1 className="min-w-0 truncate font-semibold tracking-tight text-strong">{!workspace ? t.newWork : tree ? treeWords[tree === "make" ? "makeIn" : "openIn"](workspace.name) : WORDS.newIn(workspace.name)}</h1>
         </div>
       </header>
       {/* its folders are known once it has told them */ pc && pc.seen !== null && named ? <Form key={pc.address} pc={pc} own={ownOf(pcs)} workspace={workspace} covered={covered} earlier={at["for"] === "earlier"} {...{ tree, setTree }}>{choice}</Form>
         : choice && pcs[0]!.seen !== null ? <div className="mx-auto w-full max-w-176 px-safe-4 py-5">{choice}</div>
-        : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null || pc?.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? t.goneWorkspace : t.onlyWatches}</p>}
+        : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null || pc?.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? WORDS.goneWorkspace : t.onlyWatches}</p>}
     </main>
   );
 }
@@ -131,7 +135,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, chil
     // but for what was written since, by somebody who came back meanwhile
     const kept = "pane" in outcome && drafts.get(draft);
     if (kept) { if (change.do !== "new_worktree") drafts.set(draft, { ...kept, agent: undefined }); else if (kept.branch.trim() === change.branch) drafts.delete(draft); }
-    setState("unsure" in outcome ? { failed: t.maybeStarted, maybe: change } : "failed" in outcome ? { failed: treeWords.whyNot[outcome.code ?? ""] ?? outcome.failed, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined });
+    setState("unsure" in outcome ? { failed: WORDS.maybeStarted, maybe: change } : "failed" in outcome ? { failed: treeWords.whyNot[outcome.code ?? ""] ?? outcome.failed, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined });
   };
   const begin = (chosen: Start | undefined): void => void start({ ...from && tree ? { do: "new_worktree", workspace: from.id, branch: planned.branch.trim(), ...planned.base.trim() && { base: planned.base.trim() } } : workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...(tree ? treeName(planned) : name).trim() ? { name: (tree ? treeName(planned) : name).trim() } : {}, ...chosen ? { start: chosen } : {} });
 
@@ -147,13 +151,13 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, chil
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <fieldset disabled={starting} className="mx-auto flex max-w-176 min-w-0 flex-col gap-6 px-safe-4 py-5">
           {children}
-          {asks && <Field label={t.folder}>
+          {asks && <Field label={WORDS.folder}>
             <div className="flex gap-2">
-              <input className={`${FIELD} font-mono text-sm`} value={folder} aria-label={t.folder} required onChange={({ target }) => setFolder(target.value)} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} />
-              <button type="button" className={`${CHOICE} flex-none`} aria-pressed={browsing} onClick={() => { setBrowsing(!browsing); unname(() => null); }}><FolderOpen size={16} />{t.browse}</button>
+              <input className={`${FIELD} font-mono text-sm`} value={folder} aria-label={WORDS.folder} required onChange={({ target }) => setFolder(target.value)} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} />
+              <button type="button" className={`${CHOICE} flex-none`} aria-pressed={browsing} onClick={() => { setBrowsing(!browsing); unname(() => null); }}><FolderOpen size={16} />{WORDS.browse}</button>
             </div>
             {browsing ? <Browse {...{ pc, naming, setNaming, making, unname }} at={folder} onPick={setFolder} />
-              : known.length > 1 && <ul className="flex flex-wrap gap-2" aria-label={t.recentFolders}>{(every ? known : known.slice(0, 6)).map((one) => <li key={one} className="min-w-0"><button type="button" title={one} aria-pressed={one === folder} className={CHOICE} onClick={() => setFolder(one)}><FolderIcon size={14} className="flex-none text-dim" /><span className="truncate">{nameOf(one)}</span></button></li>)}
+              : known.length > 1 && <ul className="flex flex-wrap gap-2" aria-label={WORDS.recentFolders}>{(every ? known : known.slice(0, 6)).map((one) => <li key={one} className="min-w-0"><button type="button" title={one} aria-pressed={one === folder} className={CHOICE} onClick={() => setFolder(one)}><FolderIcon size={14} className="flex-none text-dim" /><span className="truncate">{nameOf(one)}</span></button></li>)}
                 {!every && known.length > 6 && <li><button type="button" className={`${CHOICE} text-dim`} onClick={() => showEvery(true)}>{t.showMore} +{known.length - 6}</button></li>}</ul>}
           </Field>}
           {(from ?? tree) && <Field label={treeWords.worktree}>
@@ -163,11 +167,11 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, chil
             {tree === "open" && from && <Trees key={from.id} pc={pc} workspace={from} onPick={(path) => void start({ do: "open_worktree", workspace: from.id, path })} />}
           </Field>}
           {tree === "make" && <TreeFields tree={planned} field={FIELD} first={workspace ? !covered : pressed} onChange={(tree) => { plan(tree); setState({}); }} />}
-          {tree !== "open" && <><Field label={t.agent}>
-            <div className="grid grid-cols-2 gap-2 wide:grid-cols-3" role="group" aria-label={t.agent}>
-              {agents === null && <p className="col-span-full text-sm text-dim">{t.lookingForAgents}</p>}
+          {tree !== "open" && <><Field label={WORDS.agent}>
+            <div className="grid grid-cols-2 gap-2 wide:grid-cols-3" role="group" aria-label={WORDS.agent}>
+              {agents === null && <p className="col-span-full text-sm text-dim">{WORDS.lookingForAgents}</p>}
               {agents?.map((one) => <button key={one.id} type="button" aria-pressed={one.id === agent} className={CHOICE} onClick={() => setPicked(one.id)}><Mark agent={one} tint="text-text" /><span className="truncate">{one.name}</span></button>)}
-              <button type="button" aria-pressed={agent === ""} className={CHOICE} onClick={() => setPicked("")}><Mark agent={null} /><span className="truncate">{t.onlyTerminal}</span></button>
+              <button type="button" aria-pressed={agent === ""} className={CHOICE} onClick={() => setPicked("")}><Mark agent={null} /><span className="truncate">{WORDS.onlyTerminal}</span></button>
             </div>
             {one && Object.keys(runs).length > 0 && <p className="text-sm text-dim">{WORDS.startsWith([runs.model, runs.effort].filter(Boolean).join(" · "))}</p>}
           </Field>
@@ -183,8 +187,8 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, chil
       </div>
       <footer className="flex-none border-t border-hair bg-chrome pb-safe">
         <div className="mx-auto flex max-w-176 items-center gap-3 px-safe-4 py-2.5">
-          <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : t.starting : failed ? <span className="text-blocked">{failed}</span> : !live ? t.connection[pc.connection] : unmade ? WORDS.nameFirst : tree && !from && treeWords.notNow}</p>
-          {tree !== "open" && <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || /* its settings are not known yet */ own.connection === "connecting" || unmade || (!folder && asks) || agent === null || (tree === "make" && !(from && planned.branch.trim()))}>{maybe ? t.startAnyway : tree ? treeWords.create : t.start}</button>}
+          <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : WORDS.starting : failed ? <span className="text-blocked">{failed}</span> : !live ? t.connection[pc.connection] : unmade ? WORDS.nameFirst : tree && !from && treeWords.notNow}</p>
+          {tree !== "open" && <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || /* its settings are not known yet */ own.connection === "connecting" || unmade || (!folder && asks) || agent === null || (tree === "make" && !(from && planned.branch.trim()))}>{maybe ? WORDS.startAnyway : tree ? treeWords.create : WORDS.start}</button>}
         </div>
       </footer>
     </form>
@@ -247,10 +251,10 @@ function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: stri
   const answer = useAnswer<Conversations>(pc, talksIn(folder), panes), found = answer?.conversations ?? [], list = useRef<HTMLUListElement>(null), some = found.length > 0;
   // who came for them sees them, below however many agents
   useEffect(() => { if (sought && some) list.current?.parentElement?.scrollIntoView({ block: "start" }); }, [sought, some]);
-  if (!some) return sought && answer && <Field label={t.goOnWith}><p className="text-sm text-dim">{t.nothingFound}</p></Field>;
-  return <Field label={t.goOnWith}><ul ref={list} className="flex flex-col">
+  if (!some) return sought && answer && <Field label={WORDS.goOnWith}><p className="text-sm text-dim">{t.nothingFound}</p></Field>;
+  return <Field label={WORDS.goOnWith}><ul ref={list} className="flex flex-col">
     {(all ? found : found.slice(0, 6)).map((one) => {
-      const inside = <><Mark agent={one.agent} tint="text-text" /><span className="min-w-0 flex-1 truncate">{one.title}</span><small className="flex-none text-xs text-dim">{one.pane === null ? age(now - one.at) : t.openNow}</small>{one.pane === null ? <History size={14} className="flex-none text-dim" /> : <ExternalLink size={14} className="flex-none text-dim" />}</>;
+      const inside = <><Mark agent={one.agent} tint="text-text" /><span className="min-w-0 flex-1 truncate">{one.title}</span><small className="flex-none text-xs text-dim">{one.pane === null ? age(now - one.at) : WORDS.openNow}</small>{one.pane === null ? <History size={14} className="flex-none text-dim" /> : <ExternalLink size={14} className="flex-none text-dim" />}</>;
       return <li key={keyOf(one)}>{one.pane === null ? <button type="button" className={`${ROW} pl-2 disabled:opacity-50`} disabled={maybe && keyOf(one) === resumed(maybe)} onClick={() => onPick(one)}>{inside}</button> : <a className={`${ROW} pl-2`} href={linkTo(pc, one.pane)} data-replace>{inside}</a>}</li>;
     })}
     {!all && found.length > 6 && <li><button type="button" className={`${ROW} pl-2 text-dim`} onClick={() => setAll(true)}>{t.showMore} +{found.length - 6}</button></li>}
@@ -294,7 +298,7 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
   // those of the folder before go nowhere while the next one is on its way
   return <fieldset disabled={of !== at && !why} className="flex max-h-72 min-w-0 flex-col rounded-md border border-line p-1">
     {folder && <div className="flex flex-none items-center">
-      {above ? <button type="button" className={`${ROW} min-w-0 flex-1 pl-2 text-dim`} onClick={() => onPick(above.length > 1 && !/^[a-z]:\\$/i.test(above) ? above.slice(0, -1) : above)}><FolderIcon size={16} className="flex-none" />{t.folderAbove}</button> : <span className="flex-1" />}
+      {above ? <button type="button" className={`${ROW} min-w-0 flex-1 pl-2 text-dim`} onClick={() => onPick(above.length > 1 && !/^[a-z]:\\$/i.test(above) ? above.slice(0, -1) : above)}><FolderIcon size={16} className="flex-none" />{files.folderAbove}</button> : <span className="flex-1" />}
       {!why && <><button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-pressed={hidden} aria-label={files.showHidden} title={files.showHidden} onClick={() => setHidden(!hidden)}>{hidden ? <Eye size={16} /> : <EyeOff size={16} />}</button>
         {may && <button type="button" className={`${TOOL} text-dim`} aria-label={files.newFolder} title={files.newFolder} aria-expanded={naming !== null} onClick={() => unname(() => naming ? null : { name: "" })}><FolderPlus size={16} /></button>}</>}
     </div>}
@@ -309,12 +313,12 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
         }} />
       {naming.name.trim() && <button type="button" className={`${TOOL} text-accent disabled:opacity-50`} disabled={naming.making} aria-label={files.make} title={files.make} onClick={() => void store()}><Check size={16} /></button>}
       <button type="button" className={TOOL} aria-label={t.cancel} title={t.cancel} onClick={() => unname(() => null)}><X size={16} /></button></div>}
-    {naming?.why && <p role="alert" className="flex-none py-1 pl-8 text-sm text-blocked">{t.noFile[naming.why as keyof typeof t.noFile] ?? files.notMade}</p>}
+    {naming?.why && <p role="alert" className="flex-none py-1 pl-8 text-sm text-blocked">{files.noFile[naming.why as keyof typeof files.noFile] ?? files.notMade}</p>}
     <div className="min-h-0 overflow-y-auto overscroll-contain">
-      {why && <p className="p-2 text-sm text-dim" role="status">{t.noFile[why as keyof typeof t.noFile] ?? t.noFile.failed}</p>}
+      {why && <p className="p-2 text-sm text-dim" role="status">{files.noFile[why as keyof typeof files.noFile] ?? files.noFile.failed}</p>}
       {!why && shown.map(({ name }) => <button key={name} type="button" className={`${ROW} pl-2`} onClick={() => onPick(into(name))}><FolderIcon size={16} className="flex-none text-dim" /><span className="truncate">{name}</span></button>)}
       {!why && folder && shown.length === 0 && <p className="p-2 text-sm text-dim">{WORDS.noFolders}</p>}
-      {!why && folder?.cut && <p className="p-2 text-sm text-dim">{t.andMore}</p>}
+      {!why && folder?.cut && <p className="p-2 text-sm text-dim">{files.andMore}</p>}
     </div>
   </fieldset>;
 }
