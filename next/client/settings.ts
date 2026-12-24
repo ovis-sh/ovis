@@ -12,7 +12,7 @@ export function saved(key: string): unknown {
 }
 
 const record = saved("ovis:settings");
-const fields = (kept: unknown): Record<string, unknown> => typeof kept === "object" && kept !== null ? kept as Record<string, unknown> : {};
+export const fields = (kept: unknown): Record<string, unknown> => typeof kept === "object" && kept !== null ? kept as Record<string, unknown> : {};
 export const all = fields(record);
 const oneOf = <T extends string>(name: string, words: readonly T[]): T | null => words.find((word) => word === all[name]) ?? null;
 const sized = (name: string, least: number, most: number): number | null => Number.isFinite(all[name]) ? Math.min(most, Math.max(least, Math.round(all[name] as number))) : null;
@@ -59,6 +59,8 @@ export const settings = {
   /** What the models thought is shown among their work, and opened at once. */
   thinking: all["showThinking"] === true,
   thoughtsOpen: saved("ovis:expand-thinking") === true,
+  /** The pages that Claude put on the web are listed at the message box. */
+  artifacts: saved("ovis:composer-artifacts") === true,
   /** The same while the page is open; null where the alerts are off, which another window may have done. */
   get alerts() { return alertsOff() ? null : alertsOf; },
   /** An open page sounds for the same, also while nobody looks at it. */
@@ -74,16 +76,6 @@ export const settings = {
   chatFont: font(all["chatFontFamily"]),
   chatWidth: oneOf("chatWidth", ["narrow", "wide", "full"]),
 };
-
-/** How somebody has an agent started: what it may do without asking, its model, and how hard it thinks; "" where they chose nothing. As it is now: they may have changed it beside this page. */
-export function startsWith(agent: string): Record<"permission" | "model" | "effort", string> {
-  const all = fields(saved("ovis:settings")), text = (value: unknown): string => typeof value === "string" ? value : "";
-  // the two that today's client knew first have keys of their own
-  if (agent === "claude" || agent === "codex") return { permission: text(all[`${agent}LaunchMode`]), model: text(all[`${agent}LaunchModel`]), effort: text(all[`${agent}LaunchEffort`]) };
-  const of = (key: string): unknown => { const kept = all[key]; return typeof kept === "object" && kept !== null && Object.hasOwn(kept, agent) ? (kept as Record<string, unknown>)[agent] : undefined; };
-  const own = of("agentModels") as Record<string, unknown> | null | undefined;
-  return { permission: text(of("agentPermissions")), model: text(own?.["model"]), effort: text(own?.["effort"]) };
-}
 
 /** Whether somebody turned the alerts of this device off, in either client and in whichever window. */
 export const alertsOff = (): boolean => fields(saved("ovis:settings"))["alertsOn"] === false;
