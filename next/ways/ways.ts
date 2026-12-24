@@ -863,19 +863,26 @@ export const WAYS: Ways = {
     await see(page.getByText("Line 199."));
     const line = page.getByText("Line 170.");
     await show(line);
-    const top = async (): Promise<number> => Math.round((await line.boundingBox())!.y);
-    // the rows around it are drawn as they come into view, which may take a slow machine a while
-    let before = NaN;
-    await until(async () => { const was = before; before = await top(); await Bun.sleep(300); return was === before && before === await top(); });
+    const top = async (line: Locator): Promise<number> => Math.round((await line.boundingBox())!.y);
+    /** Where a line is once it stays: the rows around it are drawn as they come into view, which may take a slow machine a while. */
+    const rest = async (line: Locator): Promise<number> => {
+      let at = NaN;
+      await until(async () => { const was = at; at = await top(line); await Bun.sleep(300); return was === at && at === await top(line); });
+      return at;
+    };
+    const before = await rest(line);
     for (let i = 0; i < 5; i++) { pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}\n\nand more\n\nand more` }); await Bun.sleep(60); }
     await see(page.getByRole("button", { name: "New below" }));
-    // looked at between two frames it may stand elsewhere for a moment, which nobody sees
-    await until(async () => Math.abs(await top() - before) <= 2);
+    await page.getByText("News 4").waitFor({ state: "attached" });
+    // between two frames it may stand elsewhere for a moment, which nobody sees; and no finger jumps from there
+    const after = await rest(line);
+    ok(Math.abs(after - before) <= 2, `${before}, and after the news ${after}`);
 
     // near the beginning it reads on by itself
     const oldest = page.getByText("Line 151."), at = await oldest.evaluate((line) => { line.scrollIntoView(); return line.getBoundingClientRect().y; });
     await page.getByText("Line 101.").waitFor({ state: "attached" });
-    await until(async () => Math.abs((await oldest.boundingBox())!.y - at) <= 2);
+    const then = await rest(oldest);
+    ok(Math.abs(then - at) <= 2, `${at}, and after the older ones ${then}`);
 
     await page.getByRole("button", { name: "New below" }).tap();
     await see(page.getByText("News 4"));
