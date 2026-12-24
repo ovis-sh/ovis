@@ -14,27 +14,15 @@ const ASKS = "\x1b[?1016$p\x1b[c", ANSWER = "\x1b[?1016;4$y\x1b[?1;2c", ANSWER_M
  * Its own key as it is pressed: plainly, in kitty's way, also with Caps Lock or Num Lock on or with its letter as text, or in xterm's. `ctrl+b q`
  * leaves it, and twice is the key itself for the program. Held or let go of, it is a key like others.
  */
-const KEYS = new RegExp(`${"\x1b"}\\[20([01])~|${"\x02"}|${"\x1b"}\\[(?:(\\d+)(?:::(\\d+))?;(?:5|69|133|197)(?::1)?(?:;[\\d:]+)?u|27;5;98~)`, "g"), LEAVE = "\x02q";
+const KEYS = new RegExp(`${"\x1b"}\\[200~[^]*?${"\x1b"}\\[201~|${"\x02"}|${"\x1b"}\\[(?:(\\d+)(?:::(\\d+))?;(?:5|69|133|197)(?::1)?(?:;[\\d:]+)?u|27;5;98~)`, "g"), LEAVE = "\x02q";
 /** Kitty's way names the letter, and where it is on an English keyboard. That place counts where the letter is not Latin: ctrl+ㅠ is ctrl+b. */
 const isB = (letter: number, place: number): boolean => letter === 98 || (place === 98 && letter >= 0x370 && !/\p{Script=Latin}/u.test(String.fromCodePoint(letter)));
-/** What is typed, with that key twice, and once in a paste, where it is text. A paste and a key may come in parts. */
-function typing(): (bytes: Uint8Array) => Buffer {
-  let before = "", pasting = false;
-  return (bytes) => {
-    const text = before + Buffer.from(bytes).toString("latin1");
-    const typed = text.replace(KEYS, (key: string, edge: string | undefined, letter: string | undefined, place: string | undefined, at: number) => {
-      if (at + key.length <= before.length) return key;
-      if (edge) pasting = edge === "0";
-      if (edge || pasting || (letter && !isB(Number(letter), Number(place)))) return key;
-      // by its Latin name every herdr knows it: 0.9.3 does not go by the place
-      const own = letter ? key.replace(/\d+(?:::\d+)?(;[\d:]+)(?:;[\d:]+)?/, "98$1") : key;
-      return (at < before.length ? key : own) + own;
-    }).slice(before.length);
-    // more than any of them is long
-    before = text.slice(-32);
-    return Buffer.from(typed, "latin1");
-  };
-}
+/** What is typed, with that key twice, and once in a paste, where it is text. */
+const typing = (bytes: Uint8Array): Buffer => Buffer.from(Buffer.from(bytes).toString("latin1").replace(KEYS, (key: string, letter: string | undefined, place: string | undefined) => {
+  if (key.startsWith("\x1b[200~") || (letter && !isB(Number(letter), Number(place)))) return key;
+  // by its Latin name every herdr knows it: 0.9.3 does not go by the place
+  return (letter ? key.replace(/\d+(?:::\d+)?(;[\d:]+)(?:;[\d:]+)?/, "98$1") : key).repeat(2);
+}), "latin1");
 
 /**
  * The size a program's terminal has now. herdr tells only the place it has for it, which borders and a scrollbar take from.
@@ -52,7 +40,6 @@ const SIZED_MS = 100;
 
 /** `herdr terminal attach`, on a PTY. */
 export function attaching(command: readonly string[], socket: string, terminal: string): Holds {
-  const typedAs = typing();
   return (grid, take, took) => {
     const from = Date.now(), silent = Promise.withResolvers<void>();
     let sized = 0;
@@ -67,7 +54,7 @@ export function attaching(command: readonly string[], socket: string, terminal: 
     return {
       // its last words may still be on their way when it is gone
       over: Promise.all([child.exited, Promise.race([silent.promise, Bun.sleep(500)])]),
-      type: (bytes) => void child.terminal!.write(typedAs(bytes)),
+      type: (bytes) => void child.terminal!.write(typing(bytes)),
       size(to) {
         sized = Date.now();
         child.terminal!.resize(to.columns, to.rows);
@@ -86,6 +73,8 @@ const UP = "\x1b[5~", DOWN = "\x1b[6~";
 /** What the attach does not type as it is: a report of the mouse, and those keys, unless they stand in a paste. */
 const REPORTS = new RegExp(`(${"\x1b"}\\[200~[^]*?${"\x1b"}\\[201~|${"\x1b"}\\[(?:<\\d+;\\d+;\\d+[Mm]|[56]~))`);
 const REPORT = new RegExp(`^${"\x1b"}\\[<(\\d+);(\\d+);(\\d+)([Mm])$`);
+/** How long the control may leave what is typed unread. */
+const READS_MS = 10_000;
 /** Lines a turn of the wheel goes. */
 const WHEEL = 3;
 
@@ -142,7 +131,12 @@ export function controlling(command: readonly string[], socket: string, terminal
     return {
       // one that says what nobody can read is held no longer
       over: Promise.all([child.exited, read().catch(() => child.kill())]),
-      type: (bytes) => say(...Buffer.from(bytes).toString("latin1").split(REPORTS).flatMap((part) => part.startsWith("\x1b[200~") ? part : inPieces(part)).flatMap((part) => said(part, grid.rows) ?? [])),
+      async type(bytes) {
+        const parts = Buffer.from(bytes).toString("latin1").split(REPORTS).flatMap((part) => part.startsWith("\x1b[200~") ? part : inPieces(part));
+        const { promise: unread, reject } = Promise.withResolvers<never>();
+        const late = setTimeout(() => { child.kill(); reject(new Error("herdr's control does not read")); }, READS_MS);
+        try { await Promise.race([say(...parts.flatMap((part) => said(part, grid.rows) ?? [])), unread]); } finally { clearTimeout(late); }
+      },
       size,
       paint: () => size(grid),
       leave: () => tell({ type: "terminal.release" }),

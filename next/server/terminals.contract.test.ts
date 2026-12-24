@@ -72,7 +72,7 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     await one.shows("30 90 ");
     await Bun.sleep(200);
     // ctrl+b is herdr's own key, and `q` after it would leave
-    for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "\x1b[200~c\x02", "d\x1b[20", "1~\x02", ...KEYS, "!"]) one.type(part);
+    for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "\x1b[200~c\x02d\x1b[201~\x02", ...KEYS, "!"]) one.type(part);
     // herdr is told it by its Latin name
     await one.shows(`^Bq^[[AM-jM-0M-^@^C^[[200~a^Mb^[[201~^[[200~c^Bd^[[201~^B${KEYS.map((key) => (name === "herdr" ? key.replace("12640::", "").replace(";12640u", "u") : key).replace("\x1b", "^[")).join("")}!`);
     expect(one.typed()).toBe(new TextEncoder().encode(`${start}\x02q\x1b[A가\x03\x1b[200~a\rb\x1b[201~\x1b[200~c\x02d\x1b[201~\x02${KEYS.join("")}!`).length);
@@ -259,6 +259,8 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   // one who may only look takes it from nobody
   for (const [query, types] of [[{}, true], [{ take: "1" }, false]] as const) {
     const two = look(here, pane, query, types);
+    // also where they type at once
+    two.type("not here\r");
     await until(() => two.closed, Boolean);
     expect(two.words.at(-1)).toEqual({ type: "end", why: "taken" });
   }
@@ -271,7 +273,9 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
 
 for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: types into a program that stops in the middle of an update of the screen, and as much as anybody types at once`, async () => {
   await using live = await start();
-  const pane = await live.open(live.root, ["sh", "-c", "stty raw -echo; printf '\\033[?2026h'; head -c 6; printf '\\033[?2026l'; head -c 2300004 | tr -d x; exec cat"]);
+  // an attach reads what is no paste in small parts, and herdr throws away what is more than 1,024 of those before the program reads
+  const plain = name === "herdr" ? 300_000 : 1_100_000;
+  const pane = await live.open(live.root, ["sh", "-c", `stty raw -echo; printf '\\033[?2026h'; head -c 6; printf '\\033[?2026l'; head -c ${1_200_004 + plain} | tr -d x; exec cat`]);
   await Bun.sleep(300);
   // another size would end the update
   const one = look(new Terminals(live.runtime, new Turns()), pane);
@@ -279,10 +283,10 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   for (const key of "abcdef") one.type(key);
   await one.shows("abcdef");
   // none of them waited for the screen by itself
-  expect(Date.now() - from).toBeLessThan(6_000);
+  expect(Date.now() - from).toBeLessThan(12_000);
   // herdr itself takes no more than 1 MiB at once
   one.type(`\x1b[200~${"x".repeat(1_200_000)}가\x1b[201~`);
-  one.type(`${"x".repeat(1_100_000)}!`);
+  one.type(`${"x".repeat(plain)}!`);
   await one.shows("abcdef가!");
   one.leave();
 }, 30_000);

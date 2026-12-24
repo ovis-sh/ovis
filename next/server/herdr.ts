@@ -170,10 +170,12 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       const size = async (): Promise<Grid> => {
         const { scroll, area, rect: { width, height, panes } } = await stands(), rows = scroll?.viewport_rows ?? 0, open = hasWindow(area);
         const near = rows === height - 2 || rows === height - 1, framed = open ? near : panes > 1 && rows !== height;
+        // what somebody left who looked at it wider goes no further than its borders
+        const most = width - (framed && !open ? 2 : 0);
         // a full screen has no scrollbar, which nobody tells: it is as wide as what stands there
         const shown = (await text(pane_id, { source: "visible", format: "ansi", strip_ansi: false })).split("\n").map((line) => Bun.stringWidth(line));
         return {
-          columns: Math.min(width, Math.max(width - (framed ? 3 : 1), ...shown)),
+          columns: Math.min(most, Math.max(width - (framed ? 3 : 1), ...shown)),
           rows: rows && (open || (framed && near)) ? rows : height - (framed ? 2 : 0),
         };
       };

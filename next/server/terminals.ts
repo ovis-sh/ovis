@@ -33,7 +33,7 @@ interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; 
 interface Place { room: Room; grid: Grid; sizes: boolean; alone: boolean; watching?: ReturnType<typeof setInterval>; showing: Showing; looks?: Looks }
 
 /** What its screen is made of. `told`: what it has not said to have seen; `seen`: how much came before that. */
-interface Showing { id: string; told: (string | Uint8Array)[]; seen: number; look?: Look }
+interface Showing { id: string; told: (string | Uint8Array)[]; seen: number; look?: Look; over?: true }
 const newShowing = (): Showing => ({ id: crypto.randomUUID(), told: [], seen: 0 });
 
 /** Somebody who looks at one terminal, over all the connections it needs for that. With other rights it is somebody else. */
@@ -153,6 +153,7 @@ export class Terminals {
     };
     const tellWord = (word: TerminalWord): void => { flush(); tell(JSON.stringify(word)); };
     const over = async (why?: "exited" | "taken"): Promise<void> => {
+      showing.over = true;
       flush();
       // for all: who comes from now on opens it anew
       if (this.#rooms.get(room.pane) === room) this.#rooms.delete(room.pane);
@@ -194,6 +195,8 @@ export class Terminals {
       }
       try { await terminal.type(own); } catch {
         this.#viewers.delete(viewer.key);
+        // it is about to hear why
+        if (place.showing.over) return;
         const { wire } = viewer;
         this.#leave(viewer, false);
         return wire?.close(AGAIN);

@@ -9,8 +9,11 @@ const MODES = new RegExp(`${"\x1b"}\\[(?:\\?(\\d+)[hl]|([<>])[\\d;]*([um])|\\d* 
 const CUT = new RegExp(`${"\x1b"}(?:\\[[<=>?]?[\\d;]*[$ ]?)?$`);
 /** How long a whole screen is waited for before it is asked for again, and herdr's window needs to give its panes their sizes. */
 const AGAIN_MS = 300, LAID_OUT_MS = 250;
-/** How long a hold's first screen is waited for with what is typed, and then for a word that herdr did not let it in. */
-const READY_MS = 2_000, LET_IN_MS = 4_000;
+/**
+ * How long a hold's first screen is waited for with what is typed, and then for a word that herdr did not let it in: it
+ * says so at once when it has answered, and its command waits 5 s for that answer.
+ */
+const READY_MS = 2_000, LET_IN_MS = 8_000;
 /** How often it is seen whether herdr's window has given the pane another place. */
 const LOOK_MS = 2_000;
 
@@ -47,8 +50,10 @@ export interface Asked {
 const least = ({ columns, rows }: Grid): Grid => ({ columns: Math.max(4, columns), rows: Math.max(2, rows) });
 
 const PLACE = new RegExp(`${"\x1b"}\\[(\\d+);(\\d+)H`);
-/** Letters that may have two cells: from the Korean ones on, but for dots, lines, blocks and Braille. */
-const MAYBE_TWO = /(?![\u2010-\u2027\u2500-\u259f\u2800-\u28ff])[\u1100-\u{10ffff}]/gu;
+/** Letters not every terminal gives the same cells: pictures, flags, and those that are newer than this program. */
+const MAYBE_TWO = /[\p{Extended_Pictographic}\p{RI}\p{Cn}]/gu;
+/** How many cells they have; those for private use, as in the prompts of shells, one each. */
+const cells = (text: string): number => Bun.stringWidth(text.replace(/\p{Co}/gu, " "));
 /**
  * Whether an update paints every cell of a screen of this size, and none beside it: it may have been painted before the
  * size it has now. herdr says the place of what stands after a letter that may have two cells.
@@ -57,10 +62,10 @@ function isWhole(update: string, { columns, rows }: Grid): boolean {
   /** For each row the first cell after those that are painted. */
   const next = new Map<number, number>(), parts = Buffer.from(update, "latin1").toString().split(PLACE);
   for (let at = 1; at < parts.length; at += 3) {
-    const row = Number(parts[at]), column = Number(parts[at + 1]), text = Bun.stripANSI(parts[at + 2]!), { length } = text.replace(MAYBE_TWO, "  ");
-    if (length === 0) continue;
-    if (row > rows || column + text.replace(MAYBE_TWO, "").replace(/\p{M}|\p{Cf}/gu, "").length > columns + 1) return false;
-    if (column <= (next.get(row) ?? 1)) next.set(row, column + length);
+    const row = Number(parts[at]), column = Number(parts[at + 1]), text = Bun.stripANSI(parts[at + 2]!), most = cells(text.replace(MAYBE_TWO, "  "));
+    if (most === 0) continue;
+    if (row > rows || column + cells(text.replace(MAYBE_TWO, "")) > columns + 1) return false;
+    if (column <= (next.get(row) ?? 1)) next.set(row, column + most);
   }
   return Array.from({ length: rows }, (_, row) => next.get(row + 1) ?? 0).every((end) => end > columns);
 }

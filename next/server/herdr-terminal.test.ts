@@ -27,6 +27,24 @@ it("is over for who looks where herdr cannot hold it again, so that they come ag
   await terminal.leave();
 });
 
+it("does not take a change of some cells for the whole screen", async () => {
+  const told: string[] = [];
+  let print = (_: string): void => {};
+  const terminal = await herdrTerminal({
+    size: async () => ({ columns: 4, rows: 2 }), place: async () => "",
+    hold: (_, __, took) => {
+      print = (screen) => took(Buffer.from(`\x1b[?2026h${screen}\x1b[?2026l`).toString("latin1"));
+      return { over: new Promise(() => {}), type() {}, size() {}, paint() {}, leave() {}, kill() {} };
+    },
+  }, null, false);
+  terminal.look({ screen: () => told.push("screen"), print: (bytes) => told.push(Bun.stripANSI(Buffer.from(bytes).toString())), shown: () => told.push("shown"), end() {} }, 0);
+  // the last letter of both rows was there before
+  print("\x1b[1;1Hde→\x1b[2;1Hde→");
+  expect(told).toEqual([]);
+  print("\x1b[1;1Hde→\x1b[1;4HX\x1b[2;1H한\x1b[2;3H글");
+  expect(told).toEqual(["screen", "de→X한글", "shown"]);
+});
+
 it("does not say that herdr has what was typed where herdr then lets nobody in", async () => {
   const over = Promise.withResolvers<void>();
   let got = 0;
