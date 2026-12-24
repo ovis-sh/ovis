@@ -9,13 +9,13 @@ import type { ScreenProps } from "../main.tsx";
 import { isTrouble, type Sent } from "../outbox.ts";
 import { Mark, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, panesOf, pcOf, tabOf, workspacesOf } from "../pcs.ts";
+import { isAway, isOn, linkTo, ownOf, panesOf as panesNow, pcOf, shownOf, tabOf, workspacesOf } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
-import { remember } from "../remember.ts";
+import { recall, remember } from "../remember.ts";
 import { saved } from "../settings.ts";
 import { Usage } from "../usage.tsx";
-import { HOME, today } from "../way.ts";
+import { fetch, HOME, today } from "../way.ts";
 import { age, clock, t } from "../words.ts";
 import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
 
@@ -34,7 +34,10 @@ const TREE = "relative before:absolute before:top-0 before:bottom-0 before:left-
 const SCROLLS = "overflow-y-auto overscroll-contain [scrollbar-gutter:stable] [scrollbar-width:thin]";
 
 /** The folders and their worktrees in the order each PC has them, and below them every agent. `chosen` is the pane shown beside it. */
-export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { chosen?: string | undefined }) {
+export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & { chosen?: string | undefined }) {
+  const pcs = shownOf(all), own = ownOf(all);
+  // nobody knows what an agent does on a PC that is off
+  const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, since: undefined } : pane);
   const now = useNow();
   const sent = useSyncExternalStore(outbox.subscribe, outbox.items);
   const seen = useSyncExternalStore(read.subscribe, read.panes);
@@ -44,7 +47,8 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   const narrow = useNarrow();
   /** How high the folders are above the agents, once somebody moved the edge between them. */
   const [height, resize] = useSize("ovis:next-folders-height", "ovis:sidebar-split");
-  const many = pcs.length > 1;
+  /** One that stands alone needs no name, but for another one than the PC the page came from. */
+  const many = pcs.length > 1 || pcs[0]!.id !== null;
   const field = useRef<HTMLInputElement>(null);
   // a phone's list has to come first
   useKey("search", () => { if (narrow) go(`${HOME}/`); setWanted(wanted ?? ""); field.current?.select(); });
@@ -55,7 +59,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   const branchesOf = (pc: PcView): Branch[] => treeOf(workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0));
   /** A folder that is found by its own name or branch brings its worktrees along, and their agents. */
   const along = new Set(word ? pcs.flatMap(branchesOf).filter(({ workspace }) => [workspace.name, workspace.branch, pullOf(workspace)].some((text) => text?.toLowerCase().includes(word))).flatMap(({ under }) => under) : []);
-  const fits = ({ pc, workspace, pane }: Place): boolean => !word || along.has(workspace) || [pane.title, pane.topic, tabOf(pc, pane)?.name, pane.agent?.name, workspace.name, workspace.branch, pullOf(workspace), pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
+  const fits = ({ pc, workspace, pane }: Place): boolean => !word || along.has(workspace) || [pane.title, pane.topic, tabOf(pc, pane)?.name, pane.agent?.name, workspace.name, workspace.branch, pullOf(workspace), pc.name].some((text) => text?.toLowerCase().includes(word));
   const placesOf = (pc: PcView, workspace: Workspace): Place[] => panesOf(pc, workspace).map((pane) => ({ pc, workspace, pane })).filter(fits);
   const places = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => placesOf(pc, workspace)));
   /** Finished and looked at on this device is as good as at rest. */
@@ -78,7 +82,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   const letGo = (ms: number): void => { clearTimeout(letting.current); letting.current = setTimeout(() => setHeld(null), ms); };
   const agent = (place: Place) => <li key={keyOf(place)}><a href={linkTo(place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${OPENS} pl-2`}>
     <Mark agent={place.pane.agent} tint="text-text" />{/* where the name leaves too little room for what stands behind it, that falls below the line, unseen */}
-    <span className="flex h-5 min-w-0 flex-1 flex-wrap items-baseline gap-x-2 overflow-hidden"><span className="title max-w-full truncate leading-5">{place.pane.title}</span><small className="min-w-[4.5em] flex-[1_1_4.5em] truncate text-xs font-normal text-dim touch:sr-only">{[place.pane.topic, nameOf(place.workspace)].filter((name) => name && name !== place.pane.title).join(" · ")}</small></span>
+    <span className="flex h-5 min-w-0 flex-1 flex-wrap items-baseline gap-x-2 overflow-hidden"><span className="title max-w-full truncate leading-5">{place.pane.title}</span><small className="min-w-[4.5em] flex-[1_1_4.5em] truncate text-xs font-normal text-dim touch:sr-only">{[place.pane.topic, nameOf(place.workspace), place.pc.id !== null && place.pc.name].filter((name) => name && name !== place.pane.title).join(" · ")}</small></span>
     {place.pane.since !== undefined && statusOf(place) !== "unknown" && <small className="flex-none text-xs font-normal tabular-nums">{age(now - place.pane.since)}</small>}<State place={place} status={statusOf(place)} sent={sent} />
   </a></li>;
 
@@ -107,22 +111,26 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
     </a>;
   };
   /** What there is to show of a folder: all of it, or what fits what is looked for, below its folder. */
-  const shownOf = (pc: PcView, { workspace, under }: Branch): Branch[] => {
+  const fitsOf = (pc: PcView, { workspace, under }: Branch): Branch[] => {
     const fit = (other: Workspace): boolean => placesOf(pc, other).length > 0, left = under.filter(fit);
     return left.length > 0 || fit(workspace) ? [{ workspace, under: left }] : [];
   };
-  const trees = pcs.map((pc) => ({ pc, branches: branchesOf(pc).flatMap((branch) => shownOf(pc, branch)) }));
+  const trees = pcs.map((pc) => ({ pc, branches: branchesOf(pc).flatMap((branch) => fitsOf(pc, branch)) }));
 
-  if (pcs[0]!.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></section>;
+  if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></section>;
   return (
     <section className="list flex h-full min-h-0 flex-col border-hair bg-chrome max-wide:border-r" aria-label={t.workspaces}>
       <div className={`min-h-0 flex-1 px-safe-3 py-2 ${SCROLLS}`} style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
-        {trees.every(({ branches }) => branches.length === 0) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
+        {(word || !many) && trees.every(({ branches }) => branches.length === 0) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
         {trees.map(({ pc, branches }) => {
-          const shut = many && !word && !isOpen(`pc:${pc.address}`);
-          return branches.length > 0 && <section key={pc.address} className="pc mb-2">
-            {many && <h2><Fold open={!shut} onClick={() => fold(`pc:${pc.address}`)}><Monitor size={14} className="flex-none" /><span className="truncate">{pcOf(pc)?.name}</span>
-              {!isOn(pc) && pc.seen !== null && <small className="ml-auto truncate font-normal">{t.lastSeen(clock(pc.seen))}</small>}</Fold></h2>}
+          // as it was folded in the old client, until somebody turns it here
+          const shut = many && !word && !isOpen(`pc:${pc.address}`, recall(`ovis:pc-collapsed:${pc.id ?? "local"}`) !== "1");
+          return (branches.length > 0 || (many && !word)) && <section key={pc.address} className={`pc pb-2 ${many ? "-mx-3 border-hair px-3 not-first:border-t" : ""}`} aria-label={many ? pc.name : undefined}>
+            {many && <h2><button type="button" className={`${ROW} pl-2 text-xs hover:bg-row-hover ${chosen?.startsWith(`${pc.address}|`) ? "font-semibold text-strong" : "text-dim"} ${isAway(all, pc) ? "opacity-60" : ""}`} aria-expanded={!shut} onClick={() => fold(`pc:${pc.address}`)}><Monitor size={18} className="flex-none text-dim" /><span className="truncate">{pc.name}</span>
+              {(pc.id === null || t.ways[pc.way ?? ""]) && <small className="flex-none text-xs font-normal text-dim">{pc.id === null ? t.host : t.ways[pc.way!]}</small>}
+              {pc.connection === "connecting" && isOn(own) && <small className="ml-auto truncate text-xs font-normal">{t.connection.connecting}</small>}</button></h2>}
+            {pc.id !== null && <Whereabouts pc={pc} away={isAway(all, pc)} watch={own.watch} />}
+            {!shut && branches.length === 0 && pc.connection === "live" && <p className="pl-8.5 text-xs text-dim">{t.nothingOpen}</p>}
             {!shut && <ul className={isOn(pc) ? "" : "opacity-60"}>{branches.map(({ workspace, under }) => {
               const key = `${pc.address}|${workspace.id}`, open = word !== "" || isOpen(key);
               // the one that is open beside the list stays in sight
@@ -161,7 +169,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
               if (opens) go(linkTo(found.pc, found.pane.id));
               if (opens || key === "Escape") setWanted(null);
             }} />
-            : <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connections pcs={pcs} /><Usage pcs={pcs} /></div>}
+            : <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} /><Usage pcs={all} /></div>}
         </div>
       </footer>
     </section>
@@ -203,23 +211,28 @@ const keyOf = ({ pc, pane }: Place): string => `${pc.address}|${pane.id}`;
 const troubleIn = (sent: readonly Sent[], { pc, pane }: Place): boolean => sent.some((item) => item.address === pc.address && item.pane === pane.id && isTrouble(item));
 const openIn = (sent: readonly Sent[], { pc, pane }: Place): boolean => sent.some((item) => item.address === pc.address && item.pane === pane.id && item.state === "waiting");
 
-const isOn = ({ connection, brief }: PcView): boolean => connection === "live" || brief;
+/** Why the rows may not be what the PC the page came from shows now. It stands over what is left of the allowances, where it comes and goes without moving a row. */
+function Connection({ pc }: { pc: PcView }) {
+  const { connection, brief, seen } = pc, now = pcOf(pc), last = connection === "lost" && !brief && seen !== null && t.lastSeen(clock(seen));
+  const why = isOn(pc) ? now?.problem && t.runtimeSilent(now.runtime) : t.connection[connection];
+  return <p className="connection absolute inset-0 flex items-center bg-chrome px-1 text-xs/tight text-notice empty:hidden" role="status">{why && <span className="line-clamp-2">{[why, last].filter(Boolean).join(" · ")}</span>}</p>;
+}
 
-/** Why the rows of a PC may not be what it shows now. It stands over what is left of the allowances, where it comes and goes without moving a row. */
-function Connections({ pcs }: { pcs: readonly PcView[] }) {
-  const said = new Map<string, PcView[]>();
-  // two reasons fit: what is gone stands before what may be here in a moment
-  const rank = (pc: PcView): number => isOn(pc) ? 1 : pc.connection === "connecting" ? 2 : 0;
-  for (const pc of [...pcs].sort((a, b) => rank(a) - rank(b))) {
-    const entity = pcOf(pc);
-    const why = isOn(pc) ? entity?.problem && t.runtimeSilent(entity.runtime) : pc.connection === "connecting" ? t.connecting : t.noConnection;
-    if (why) said.set(why, [...said.get(why) ?? [], pc]);
-  }
-  // of several PCs each says it at its name
-  const last = ([pc, other]: PcView[]): string => !other && !isOn(pc!) && pc!.seen !== null ? ` · ${t.lastSeen(clock(pc!.seen))}` : "";
-  return <p className="connections absolute inset-0 flex flex-col justify-center bg-chrome px-1 text-xs/tight text-notice empty:hidden" role="status">{[...said].map(([why, those]) => (
-    <span key={why} className="line-clamp-1 only:line-clamp-2">{why}{pcs.length > 1 && <>: <b className="font-medium">{those.map((pc) => pcOf(pc)?.name ?? pc.address).join(", ")}</b></>}{last(those)}</span>
-  ))}</p>;
+/** Why the rows of another PC may not be what it shows now, below its name; and what can be done about it from here. */
+function Whereabouts({ pc, away, watch }: { pc: PcView; away: boolean; /** This device may only look. */ watch: boolean }) {
+  const { id, connection, seen, update } = pc;
+  const [asked, setAsked] = useState<"asks" | "refused" | null>(null), now = pcOf(pc);
+  useEffect(() => { setAsked(null); }, [update]);
+  const ask = async (): Promise<void> => {
+    setAsked("asks");
+    const taken = await fetch(`/api/machines/${encodeURIComponent(id!)}/update`, { method: "POST", headers: { "x-herdr-machine": "1", "x-herdr-update": "1" } }).then(({ ok }) => ok, () => false);
+    if (!taken) setAsked("refused");
+  };
+  const why = !away ? now?.problem && t.runtimeSilent(now.runtime) : update === "runs" ? t.updatesOvis : connection === "update" && (update === "failed" || asked === "refused") ? t.notUpdated : t.connection[connection];
+  return <div role="status" className="flex items-center gap-2 pr-2 pb-1 pl-8.5 text-xs text-dim empty:hidden">
+    {why && <p className="min-w-0 flex-1">{why}{away && (connection === "lost" || connection === "off") && seen !== null && ` · ${t.lastSeen(clock(seen))}`}</p>}
+    {away && !watch && connection === "update" && update && update !== "runs" && <button type="button" aria-disabled={asked === "asks"} className="min-h-7 flex-none rounded-md border border-line-strong px-2 font-medium text-strong hover:bg-hover aria-disabled:opacity-50 touch:min-h-11" onClick={() => { if (asked !== "asks") void ask(); }}>{t.updateOvis}</button>}
+  </div>;
 }
 
 function State({ place, status, sent }: { place: Place; status: Status; sent: readonly Sent[] }): ReactNode {

@@ -41,7 +41,7 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   const status = async (path: string, init: RequestInit = {}) => (await ask(path, init)).status;
   await until(async () => await status("/v1/load") === 200);
 
-  expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).others).toEqual([{ id, name: "Desk" }]);
+  expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).others).toMatchObject([{ id, name: "Desk", way: "address" }]);
   // it passes on what is its own only: there the list goes no further
   expect(await pcOf(await ask("/v1/events"))).toMatchObject({ kind: "pc", others: [] });
   expect((await fetch(`${a.base}/pc/nobody/v1/load`, { headers: signedIn })).status).toBe(404);
@@ -71,7 +71,7 @@ function there(answer: (request: Request) => Response) {
   });
   const forward = openAddressPcForward(`http://127.0.0.1:${pc.port}`, "fictional-device-token", () => {});
   cleanup.push(() => { forward.close(); return pc.stop(true); });
-  return { asked, heard, socket: sockets.promise, closed: closed.promise, machines: { endpoint: () => forward.endpoint, kindOf: () => "address" as const, retryNow: () => {} } };
+  return { asked, heard, socket: sockets.promise, closed: closed.promise, machines: { endpoint: () => forward.endpoint, kindOf: () => "address" as const, stateOf: () => "connected" as const, retryNow: () => {} } };
 }
 
 it("edits a file there with the tag it was read with, and says no word of who asks", async () => {
@@ -111,18 +111,18 @@ it("lets who may only watch look at a terminal there, and neither type, size nor
     passed.bind({ send: (message) => told.push(typeof message === "string" ? message : [...message]), close: () => {} });
     // sent before the other end is there, and still told in their order
     const typed = Buffer.from("ls");
-    for (const message of [typed, '{"type":"seen","frames":1}', '{"type":"size","columns":10,"rows":10}']) passed.message(message);
+    for (const message of [typed, '{"type":"seen","frames":1}', '{"type":"there"}', '{"type":"size","columns":10,"rows":10}']) passed.message(message);
     typed.fill("x");
     const far = await bounded(socket);
     far.send("word");
     far.send(new Uint8Array([1, 2]));
-    await until(() => told.length === 2 && heard.length === (watches ? 1 : 3));
+    await until(() => told.length === 2 && heard.length === (watches ? 2 : 4));
     // it was lost, so its place there is kept for a while
     passed.close();
     expect(await bounded(closed)).not.toBe(1000);
     expect(told).toEqual(["word", [1, 2]]);
     return [asked[0]!.url, heard];
   };
-  expect(await look(true)).toEqual(["/v1/panes/p/terminal?viewer=watches+v&columns=80&rows=24", ['{"type":"seen","frames":1}']]);
-  expect(await look(false)).toEqual(["/v1/panes/p/terminal?viewer=v&columns=80&rows=24&fit=always&take=1", ["ls", '{"type":"seen","frames":1}', '{"type":"size","columns":10,"rows":10}']]);
+  expect(await look(true)).toEqual(["/v1/panes/p/terminal?viewer=watches+v&columns=80&rows=24&watches=1", ['{"type":"seen","frames":1}', '{"type":"there"}']]);
+  expect(await look(false)).toEqual(["/v1/panes/p/terminal?viewer=v&columns=80&rows=24&fit=always&take=1", ["ls", '{"type":"seen","frames":1}', '{"type":"there"}', '{"type":"size","columns":10,"rows":10}']]);
 });

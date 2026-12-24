@@ -209,7 +209,7 @@ function Stop({ at, round }: { at: string; round: string }) {
   const stop = async (): Promise<void> => {
     setSaid(t.stopping);
     const receipt = await act(`${at}/stop`, { request: uuid() }).catch(() => navigator.onLine ? { result: "unclear" } : null);
-    setSaid(!receipt ? t.noConnection : receipt.result === "delivered" ? null : t.stopUnclear);
+    setSaid(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
   };
   return <><span className="min-w-0 truncate text-xs text-dim" role="status">{said}</span><button type="button" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} disabled={said === t.stopping} onClick={() => void stop()}><i className={`${round} group-disabled:opacity-70`}><Square size={16} /></i></button></>;
 }

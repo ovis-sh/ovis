@@ -21,6 +21,8 @@ const Keys = z.object({ publicKey: z.string(), privateKey: z.string() });
 /** `owner`: who subscribed it, as the host knows them; null for the person at this PC. `gone`: its push service said so, and a browser may still hand that address over. */
 const Device = z.extend(AlertDevice, { owner: z.nullable(z.string()), gone: z.optional(z.boolean()) });
 type Device = z.infer<typeof Device>;
+/** `answers`: it may also answer. */
+export type Listener = Device & { answers: boolean };
 
 /** What a device may do now; null: it is not let in any more. */
 export type Access = "all" | "watch" | null;
@@ -54,8 +56,8 @@ export class Push {
     this.#devices = devices;
   }
 
-  /** The devices that may be told now. `answers`: it may also answer. */
-  devices(): (Device & { answers: boolean })[] {
+  /** The devices that may be told now. */
+  devices(): Listener[] {
     return this.#all().flatMap((device) => { const access = device.gone ? null : this.access(device.owner); return access ? [{ ...device, answers: access === "all" }] : []; });
   }
 
@@ -77,12 +79,13 @@ export class Push {
     this.#put(this.#all().filter((device) => device.gone || device.endpoint !== endpoint || (owner !== null && device.owner !== owner)));
   }
 
-  /** Sends `alert`, again and again while the push service is busy and it is `still` true; whether that took it. */
-  async send(endpoint: string, alert: Alert, { lasting, still = () => true }: { lasting: boolean; still?: () => boolean }): Promise<boolean> {
+  /** Sends what `alertFor` the device there is, again and again while the push service is busy and there is one; whether that took it. */
+  async send(endpoint: string, alertFor: (device: Listener) => Alert | null, lasting: boolean): Promise<boolean> {
     for (const wait of [0, ...AGAIN_MS]) {
       if (wait > 0) await Bun.sleep(wait);
       const device = this.devices().find((one) => one.endpoint === endpoint);
-      if (!device || !still()) return false;
+      const alert = device && alertFor(device);
+      if (!alert) return false;
       const status = await this.#post(device, alert, lasting ? LASTING_S : PASSING_S).catch(() => null);
       if (status === 404 || status === 410) {
         // subscribed anew meanwhile: that one is not gone
