@@ -1,7 +1,7 @@
 import * as z from "zod/mini";
 import { agentNamed, isAgent } from "../agents/index.ts";
 import { panesIn } from "../protocol/shape.ts";
-import type { Pane, Status } from "../protocol/v1.ts";
+import type { Pane, Status, Workspace } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
 import { changeCore, isOurs, type Seen } from "./core-change.ts";
@@ -24,6 +24,12 @@ type Terminal = z.infer<typeof Terminal>;
 const Terminals = z.object({ terminals: z.array(Terminal) });
 /** `version` is what it is written back with: herdr-core refuses that where somebody else has written it since. */
 const Document = z.object({ value: z.optional(z.unknown()), version: z.number() });
+
+/** The checkout Ovis opened a workspace on, which it writes on the workspace's terminals. */
+const Checkout = z.object({ repo_key: z.string(), checkout_path: z.string(), is_linked_worktree: z.boolean() });
+function checkoutOf({ labels }: Terminal): z.infer<typeof Checkout> | undefined {
+  try { return Checkout.parse(JSON.parse(labels["ovis.worktree"] ?? "")); } catch { return undefined; }
+}
 
 /** By address, the turn each terminal had when it was first read. */
 type FirstTurns = Map<string, number>;
@@ -99,12 +105,19 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
     const given = members.map(({ labels }) => labels["ovis.workspace"] || labels["where"]?.split(" / ")[0]).find(Boolean);
     return space?.name || given || folderName(space?.folder || paneOf(members[0]!, first).folder);
   };
+  /** Where a workspace works. The other terminals have nothing in common. */
+  const placeOf = (id: string, members: readonly Terminal[]): Pick<Workspace, "folder" | "repo"> => {
+    if (id === OTHER) return {};
+    const checkout = members.map(checkoutOf).find(Boolean);
+    if (checkout) return { folder: checkout.checkout_path, repo: { id: checkout.repo_key, linked: checkout.is_linked_worktree } };
+    return { folder: app?.find((candidate) => candidate.id === id)?.folder || members[0]!.cwd };
+  };
   const ids = new Set([...kept.map(({ id }) => id), ...tabs.map(({ workspace }) => workspace)]);
   const others = ids.delete(OTHER) ? [OTHER] : [];
   return {
     workspaces: [...ids, ...others].flatMap((id) => {
-      const own = tabs.filter(({ workspace }) => workspace === id), panes = own.flatMap(({ tab }) => panesIn(tab.shape));
-      return own.length ? [{ kind: "workspace" as const, id, name: nameOf(id, panes.map((pane) => live.get(pane)!)), panes, tabs: own.map(({ tab }) => tab.id) }] : [];
+      const own = tabs.filter(({ workspace }) => workspace === id), panes = own.flatMap(({ tab }) => panesIn(tab.shape)), members = panes.map((pane) => live.get(pane)!);
+      return own.length ? [{ kind: "workspace" as const, id, name: nameOf(id, members), panes, tabs: own.map(({ tab }) => tab.id), ...placeOf(id, members) }] : [];
     }),
     tabs: tabs.map(({ tab }) => tab),
     panes: [...live.values()].map((terminal) => paneOf(terminal, first)),

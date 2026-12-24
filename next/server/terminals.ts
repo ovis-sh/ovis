@@ -23,12 +23,14 @@ const LOST_MS = 15_000;
 const COUNTED_MS = 24 * 60 * 60_000;
 /** What a connection is closed with that nobody needs any more, and one that its viewer is to open again. */
 const DONE = 1000, AGAIN = 1012;
+/** How often it is seen whether somebody opened a window of herdr since. */
+const WATCH_MS = 2_000;
 
 /** A terminal that is open here, and who looks at it. The last of `sizing` sizes it. */
 interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; sizing: Place[] }
 
-/** Where a viewer is. `sizes`: it wants to size it; `told`: what its screen is made of and it has not said to have seen; `seen`: how much came before that. */
-interface Place { room: Room; grid: Grid; sizes: boolean; told: (string | Uint8Array)[]; seen: number; look?: Look; looks?: Looks }
+/** Where a viewer is. `sizes`: it wants to size it; `alone`: runs while that is only as long as nobody else looks; `told`: what its screen is made of and it has not said to have seen; `seen`: how much came before that. */
+interface Place { room: Room; grid: Grid; sizes: boolean; alone?: ReturnType<typeof setInterval>; told: (string | Uint8Array)[]; seen: number; look?: Look; looks?: Looks }
 
 /** Somebody who looks at one terminal, over all the connections it needs for that. With other rights it is somebody else. */
 interface Viewer {
@@ -111,6 +113,10 @@ export class Terminals {
     this.#rooms.set(pane, room);
     room.places.add(place);
     if (there) this.#size(place, place.sizes && (fit === "always" || first));
+    // herdr-core gives the size to whoever types. A window of herdr 1 would show the pane as small as it is here
+    if (place.sizes && fit === "alone" && this.runtime.kind === "herdr") place.alone = setInterval(() => {
+      if (room.sizing.at(-1) === place) void this.runtime.watched(pane).then((watched) => { if (watched && place.alone) this.#size(place, false); }, () => {});
+    }, WATCH_MS);
     return place;
   }
 
@@ -183,6 +189,7 @@ export class Terminals {
     if (!types) return;
     if (word?.type === "size") {
       place.grid = { columns: word.columns, rows: word.rows };
+      stopWatching(place);
       this.#size(place, true);
     }
     if (word?.type === "own") this.#size(place, false);
@@ -229,6 +236,7 @@ export class Terminals {
   /** Its place goes, once all that it sent is typed. */
   #giveUp(viewer: Viewer, place: Place | null): void {
     if (!place) return;
+    stopWatching(place);
     place.look?.leave();
     void viewer.last.then(() => {
       const { room } = place;
@@ -236,10 +244,16 @@ export class Terminals {
       this.#size(place, false);
       if (room.places.size) return;
       if (this.#rooms.get(room.pane) === room) this.#rooms.delete(room.pane);
-      const gone = room.terminal.then((terminal) => terminal.leave(), () => {}).then(() => { if (this.#leaving.get(room.pane) === gone) this.#leaving.delete(room.pane); });
+      const gone = room.terminal.then((terminal) => terminal.leave()).catch(() => {}).then(() => { if (this.#leaving.get(room.pane) === gone) this.#leaving.delete(room.pane); });
       this.#leaving.set(room.pane, gone);
     });
   }
+}
+
+/** The size it has now is wanted whoever looks, or not any more. */
+function stopWatching(place: Place): void {
+  clearInterval(place.alone);
+  delete place.alone;
 }
 
 const say = ({ wire, greeted }: Viewer, word: TerminalWord): void => { if (greeted) wire?.send(JSON.stringify(word)); };
