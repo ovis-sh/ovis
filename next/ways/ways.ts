@@ -1004,6 +1004,9 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await gone(field);
     await until(() => inView(page.getByText("Line 12.")));
     await see(page.getByRole("button", { name: "To the newest" }));
+    // the key that finds in the terminal
+    await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+    await see(field);
   } },
 
   "the chat follows the terminal to another conversation": { async walk({ page, pc, open }) {
