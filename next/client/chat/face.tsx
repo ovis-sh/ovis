@@ -1,27 +1,32 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { addressOf, linkToFile, pictureOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
+import { Broken } from "../broken.tsx";
 import { Card } from "../card.tsx";
 import { Composer } from "../composer.tsx";
+import { Held } from "../held.tsx";
 import { useModel } from "../model.tsx";
 import { answerTo } from "../news.ts";
-import type { Sent } from "../outbox.ts";
+import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { linkTo, questionIn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { use, viewed } from "../used.ts";
 import { t } from "./words.ts";
 import { look } from "../writing.ts";
 import { ChatBox } from "./chat.tsx";
-import type { Acts } from "./entries.tsx";
+import { type Acts, RowView } from "./entries.tsx";
 import { BoxAddress, PictureAddress } from "./markdown.tsx";
 import { ChatReader } from "./reader.ts";
 
 /** The chat of a pane, with the question that waits and the box a message is written in. */
 export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceProps) {
-  const { address } = pc, draftKey = `${address}|${pane.id}`;
+  const { address } = pc, connected = pc.connection === "live", draftKey = `${address}|${pane.id}`;
   const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
   const seen = !behind && !covered;
   useEffect(() => seen ? look(address, pane.id, reader.hear) : undefined, [address, pane.id, reader, seen]);
+  const conversation = useSyncExternalStore(reader.subscribe, () => reader.view()?.conversation);
+  // at first, with each connection, and whenever the PC says that there is more
+  useEffect(() => { if (connected) void reader.read(); }, [reader, connected, pane.chat, pane.status]);
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
   const asks = questionIn(pc, pane.id), model = useModel(address, pane, reader, asks?.id);
@@ -42,7 +47,8 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceP
   const answer = (options: string[], text: string | null): void => { if (question) void send({ kind: "answer", question, options, text }); };
   return (
     <BoxAddress.Provider value={box}><PictureAddress.Provider value={picture}>
-      <ChatBox reader={reader} pane={pane} where={pc.name} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} />
+      {/* one can still answer and write, and sees what did not go */}
+      <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{sent.filter((one) => isOpen(one) || isTrouble(one)).map((sent) => <RowView key={sent.request} row={{ kind: "sent", id: sent.request, sent }} reader={reader} act={act} />)}</div>}><ChatBox reader={reader} pane={pane} where={pc.name} connected={connected} known={connected || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} /></Held>
       {question && <Card key={question.id} question={question} behind={behind} sent={answered} answer={answer} watch={pc.watch} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace {...use(...viewed("terminal", "pane", pane.agent))}>{t.seeTerminal}</a>} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
