@@ -21,9 +21,9 @@ function newest({ folder, processes, session, past }: Running): string[] {
   using list = threads();
   if (!list) return [];
   // the rest is what programs and Codex's own helpers said to it
-  return list.query<{ path: string }, string[]>(`SELECT rollout_path AS path FROM threads
+  return list.query<{ path: string }, string[]>(`SELECT path FROM (SELECT rollout_path AS path, id, cwd IN (?3, '\\\\?\\' || ?3) AS here, updated_at AS at FROM threads
     WHERE id IN (?1, ?2) OR (source IN ('cli', 'vscode') AND archived = 0)
-    ORDER BY id = ?1 DESC, (id = ?2 OR cwd IN (?3, '\\\\?\\' || ?3)) DESC, updated_at DESC LIMIT 40`).all(...named as [string, string], folder).map(({ path }) => path).filter((path) => existsSync(path) || (past && existsSync(`${path}.zst`)));
+    ORDER BY id IN (?1, ?2) DESC, here DESC, at DESC LIMIT 40) ORDER BY id = ?1 DESC, (id = ?2 OR here) DESC, at DESC`).all(...named as [string, string], folder).map(({ path }) => path).filter((path) => existsSync(path) || (past && existsSync(`${path}.zst`)));
 }
 
 const about: Records["about"] = (record) => {

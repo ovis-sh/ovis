@@ -47,6 +47,8 @@ it("tells two agents that gave the same long answer apart by what was said befor
     // the last line is drawn otherwise than it was written
     expect(belongs(shown(...same.slice(0, -1), "Step fourteen"), [one, two], known, just)).toMatchObject({ at: Math.max(known, 0), ahead: false });
   }
+  // nor do words that stand in the line, and are not sent yet
+  expect(belongs(shown(...same, "❯ Go on"), [["Build the shop", ...same], ["Go on", ...same]], 0, true, "Go on").at).toBe(0);
   // one that has all that is there, and less besides, is no more this pane's than the known one
   const three = ["Read the plan", "Build the shop"], more = [...three, "The door is drawn otherwise", "And so is the window"];
   expect(belongs(shown(...three), [[...three, "Something that is not there"], more], 1, true)).toEqual({ at: 1, ahead: false, thin: true });

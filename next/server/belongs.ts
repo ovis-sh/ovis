@@ -49,7 +49,7 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
   });
   const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST);
   /** Where the newest lines are the same, as of two agents that gave the same long answer: how many of those before them are there. */
-  const older = (index: number): number => [...new Set(records[index]!.map(bare))].filter((line) => line && place(line)[0] >= 0).length;
+  const older = (index: number): number => [...new Set(records[index]!.map(bare))].filter((line) => line && !unsent.includes(line) && place(line)[0] >= 0).length;
   let best = -1, most = [0, 0, 0], agrees = false;
   for (const [index, { all, fit, ends, places }] of found.entries()) {
     // a third of them, or the very last one with another: a diagram is drawn as no record has it, and may push the rest away.
