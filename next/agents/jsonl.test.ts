@@ -136,18 +136,18 @@ it("knows what its last turn started in the background and has not ended, as far
 
 it("reads a record it follows once, and then what is new in it, each line one time however many ask", async () => {
   let told = 0;
-  const { work } = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => { told++; return [line as Told]; } }), step = (name: string, more: Json = {}): string => line(call(name)) + line({ ...answer(name, "x".repeat(9_000)), ...more });
+  const read = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => { told++; return [line as Told]; } }), work = (file: string) => read.work!(file), step = (name: string, more: Json = {}): string => line(call(name)) + line({ ...answer(name, "x".repeat(9_000)), ...more });
   const file = record(line(said("go")), step("suite", { background: "suite" }), ...Array.from({ length: 100 }, (_, at) => step(`${at}`)));
-  expect([await work!(file), told]).toEqual([{ background: true }, 203]);
-  await work!(file);
+  expect([await work(file), told]).toEqual([{ background: true }, 203]);
+  await work(file);
   expect(told).toBe(203);
   // a line that is being written is none yet, and may be longer than what is read at once
   const end = line({ type: "ended", background: "suite", more: "x".repeat(600_000) });
   appendFileSync(file, step("more") + end.slice(0, 500_000));
-  expect([await work!(file), told]).toEqual([{ background: true }, 205]);
+  expect([await work(file), told]).toEqual([{ background: true }, 205]);
   appendFileSync(file, end.slice(500_000) + line(said("done", "text")));
-  expect([await Promise.all([work!(file), work!(file)]), told]).toEqual([[{}, {}], 207]);
+  expect([await Promise.all([work(file), work(file)]), told]).toEqual([[{}, {}], 207]);
   // one that was written anew
   writeFileSync(file, line(said("go")) + step("lint", { background: "lint" }));
-  expect(await work!(file)).toEqual({ background: true });
+  expect(await work(file)).toEqual({ background: true });
 });
