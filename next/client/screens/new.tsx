@@ -1,6 +1,6 @@
+import { Awaited } from "../awaited.tsx";
 import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
-import { t } from "../words.ts";
 
 const useForm = later(() => import("../new.tsx"));
 
@@ -8,5 +8,5 @@ const useForm = later(() => import("../new.tsx"));
 export function NewScreen(props: ScreenProps) {
   const form = useForm();
   // another place to begin in is another form
-  return form ? <form.NewWork key={`${props.at["pc"] ?? ""}|${props.at["workspace"] ?? ""}`} {...props} /> : <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{t.opening}</main>;
+  return form ? <form.NewWork key={`${props.at["pc"] ?? ""}|${props.at["workspace"] ?? ""}`} {...props} /> : <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim"><Awaited part={useForm} /></main>;
 }

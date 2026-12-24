@@ -1,24 +1,32 @@
-import { Bell, BellRing, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Plus, Search, Settings } from "lucide-react";
+import { Bell, BellRing, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Plus, Search } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
 import { alertsOn, canAlert, turnOff, turnOn } from "../alerts.ts";
 import { Edge, useSize } from "../edge.tsx";
 import { go } from "../go.ts";
 import { useKey } from "../keys.ts";
+import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { isTrouble, type Sent } from "../outbox.ts";
-import { Mark, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
+import { Mark, SettingsLink, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { isAway, isOn, linkTo, ownOf, panesOf as panesNow, pcOf, shownOf, tabOf, workspacesOf } from "../pcs.ts";
+import { canBegin, isAway, isOn, linkTo, ownOf, panesOf as panesNow, pcOf, shownOf, tabOf, workspacesOf } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { recall, remember } from "../remember.ts";
 import { lastOpen, saved } from "../settings.ts";
 import { Usage } from "../usage.tsx";
-import { fetch, HOME, today } from "../way.ts";
-import { use, used } from "../used.ts";
+import { fetch, FIRST_HERE, HOME, today } from "../way.ts";
+import { used } from "../used.ts";
 import { age, clock, t } from "../words.ts";
 import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
+
+const useNewHere = later(() => import("../new-here.tsx"));
+/** Whoever knows the earlier screens is told once that these are new. */
+// who has seen no pane in the earlier screens does not know them; a browser that keeps nothing cannot say, and would be told at every load
+const KNOWS_EARLIER = recall("ovis:last-viewed-pane") !== null;
+if (FIRST_HERE && !KNOWS_EARLIER) remember("ovis:next-told", "1");
+const NEW_HERE = FIRST_HERE && KNOWS_EARLIER && recall("ovis:next-told") === null;
 
 /** A pane where it stands. */
 interface Place { pc: PcView; workspace: Workspace; pane: Pane }
@@ -53,7 +61,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
   const field = useRef<HTMLInputElement>(null);
   // a phone's list has to come first
   useKey("search", () => { if (narrow) go(`${HOME}/`); setWanted(wanted ?? ""); field.current?.select(); });
-  const searching = wanted !== null, away = narrow && !covered;
+  const searching = wanted !== null, away = narrow && !covered, newHere = useNewHere(NEW_HERE);
   useEffect(() => { if (searching && !away) field.current?.focus(); }, [searching, away]);
 
   const word = wanted?.trim().toLowerCase() ?? "";
@@ -127,9 +135,10 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
           // as it was folded in the old client, until somebody turns it here
           const shut = many && !word && !isOpen(`pc:${pc.address}`, recall(`ovis:pc-collapsed:${pc.id ?? "local"}`) !== "1");
           return (branches.length > 0 || (many && !word)) && <section key={pc.address} data-away={pc.address ? "" : undefined} className={`pc pb-2 ${many ? "-mx-3 border-hair px-3 not-first:border-t" : ""}`} aria-label={many ? pc.name : undefined}>
-            {many && <h2><button type="button" className={`${ROW} pl-2 text-xs hover:bg-row-hover ${chosen?.startsWith(`${pc.address}|`) ? "font-semibold text-strong" : "text-dim"} ${isAway(all, pc) ? "opacity-60" : ""}`} aria-expanded={!shut} onClick={() => fold(`pc:${pc.address}`)}><Monitor size={18} className="flex-none text-dim" /><span className="truncate">{pc.name}</span>
+            {many && <h2 className="group/pc relative"><button type="button" className={`${ROW} pl-2 text-xs group-focus-within/pc:pr-9 group-hover/pc:pr-9 hover:bg-row-hover touch:pr-11 ${chosen?.startsWith(`${pc.address}|`) ? "font-semibold text-strong" : "text-dim"} ${isAway(all, pc) ? "opacity-60" : ""}`} aria-expanded={!shut} onClick={() => fold(`pc:${pc.address}`)}><Monitor size={18} className="flex-none text-dim" /><span className="truncate">{pc.name}</span>
               {(pc.id === null || t.ways[pc.way ?? ""]) && <small className="flex-none text-xs font-normal text-dim">{pc.id === null ? t.host : t.ways[pc.way!]}</small>}
-              {pc.connection === "connecting" && isOn(own) && <small className="ml-auto truncate text-xs font-normal">{t.connection.connecting}</small>}</button></h2>}
+              {pc.connection === "connecting" && isOn(own) && <small className="ml-auto truncate text-xs font-normal">{t.connection.connecting}</small>}</button>
+              {isOn(pc) && canBegin(all, pc) && <span className="absolute inset-y-0 right-0 grid items-center opacity-0 group-focus-within/pc:opacity-100 group-hover/pc:opacity-100 touch:-right-2.5 touch:opacity-100"><a className="grid size-7 place-items-center rounded-sm text-dim hover:bg-hover touch:size-11" href={`${HOME}${pc.address}/new`} aria-label={`${t.newWork} · ${pc.name}`} title={t.newWork}><Plus size={18} /></a></span>}</h2>}
             {pc.id !== null && <Whereabouts pc={pc} away={isAway(all, pc)} watch={own.watch} />}
             {!shut && branches.length === 0 && pc.connection === "live" && <p className="pl-8.5 text-xs text-dim">{t.nothingOpen}</p>}
             {!shut && <ul className={isOn(pc) ? "" : "opacity-60"}>{branches.map(({ workspace, under }) => {
@@ -147,6 +156,8 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
             })}</ul>}
           </section>;
         })}
+        {/* beside the list on a PC it stands on top of it, and of several PCs each has its own, where any can take it */}
+        {narrow && !word && isOn(own) && canBegin(all, own) && !(many && pcs.some((pc) => canBegin(all, pc))) && <a className={`${ROW} pl-2 text-dim hover:bg-row-hover`} href={`${HOME}/new`}><Plus size={18} className="flex-none" />{t.newWork}</a>}
       </div>
       {everyone.length > 0 && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen("agents", !narrow)) fold("agents"); }}
         className="relative mx-3 h-6 flex-none cursor-row-resize touch:h-11 outline-none before:absolute before:inset-x-0 before:top-1/2 before:h-px before:bg-line hover:before:bg-line-strong focus-visible:before:bg-accent active:before:bg-accent touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
@@ -157,10 +168,10 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
         {agents && ready.length > 0 && <div className="pt-2"><Fold open={rest} onClick={() => fold("ready")}>{t.ready(ready.length)}</Fold></div>}
         {agents && <ul>{ready.filter(isShown).map(agent)}</ul>}
       </section>}
+      {newHere && !away && <newHere.NewHere />}
       <footer className="flex-none px-safe-3 pb-safe">
         <div className="relative flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
-          <a className={`${TOOL} text-dim`} href={today()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}><Settings size={18} /></a>
-          {!own.watch && <a className={`${TOOL} text-dim`} href={`${HOME}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={18} /></a>}
+          <SettingsLink size={18} />
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
           <AlertSwitch />
           {wanted !== null ? <input ref={field} autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={({ target: { value } }) => { if (wanted === "" && value !== "") used("sidebar_filter"); setWanted(value); }}

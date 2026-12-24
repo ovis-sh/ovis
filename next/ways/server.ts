@@ -1,4 +1,5 @@
 import { join, normalize, resolve } from "node:path";
+import { FIRST } from "../protocol/first.ts";
 import { type Agents, Answer, type AsideAnswer, type AsideQuestion, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
@@ -49,6 +50,8 @@ export class ScriptedPc {
   watch = false;
   /** Off: every request ends without an answer. */
   off = false;
+  /** The files of its page that it has no more, as after an update. */
+  lacks: RegExp | null = null;
   /** Its Ovis is from before /v1. */
   old = false;
   /** How often it was asked to be updated from the PC the page came from. */
@@ -64,6 +67,9 @@ export class ScriptedPc {
   /** What happens in the terminal when an answer or a message was typed. */
   onAnswer: (question: Question, answer: Answer) => void = (question) => { this.gone(keyOf(question)); };
   onMessage: (pane: string, message: Message) => void = () => {};
+  /** Every change asked of its tabs, and what happens then: the pane it made. */
+  readonly layouts: Change[] = [];
+  onChange: ((change: Change) => string | null) | null = null;
 
   /** What a person is told who wants the limits read again. */
   onRead: () => void = () => {};
@@ -140,7 +146,9 @@ export class ScriptedPc {
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
     if (path === "/v1/layout") {
       if (this.delayMs) await Bun.sleep(this.delayMs);
-      const made = this.#layout(Change.parse(await request.json()));
+      const change = Change.parse(await request.json());
+      this.layouts.push(change);
+      const made = this.onChange ? Response.json({ pane: this.onChange(change) } satisfies Changed) : this.#layout(change);
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
@@ -318,7 +326,12 @@ export class ScriptedPc {
 }
 
 /** The built client and the scripted PCs behind one address, as an Ovis serves them: the first is the PC itself, the others are at /pc/:id. */
-export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, port = 0): ReturnType<typeof Bun.serve> {
+export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, port = 0, first = false): ReturnType<typeof Bun.serve> {
+  const page = async (): Promise<Response> => {
+    const file = Bun.file(join(dist, "next", "index.html"));
+    // as a PC serves it (apps/host/routes/static.ts): one that opens the new screens first says so in it, and no script that stands in the page itself runs
+    return new Response(first ? (await file.text()).replace("</title>", `</title><meta name="${FIRST}" content="1" />`) : file, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } });
+  };
   return Bun.serve<Viewing>({
     port, hostname: "127.0.0.1", idleTimeout: 0,
     async fetch(request, server) {
@@ -333,9 +346,9 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (updated) { const asked = ["x-herdr-machine", "x-herdr-update"].every((name) => request.headers.get(name) === "1"); pcs().get(updated)!.updates += asked ? 1 : 0; return new Response(null, { status: asked ? 202 : 403 }); }
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const file = Bun.file(join(dist, normalize(pathname)));
-      if (pathname.startsWith("/next/assets/")) return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
+      if (pathname.startsWith("/next/assets/")) return await file.exists() && !pcs().get("")!.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
       if (pathname === "/next/sw.js") return new Response(Bun.file(join(dist, "next", "sw.js")));
-      return pathname.startsWith("/next") ? new Response(Bun.file(join(dist, "next", "index.html"))) : new Response(null, { status: 404 });
+      return pathname.startsWith("/next") ? await page() : new Response(null, { status: 404 });
     },
     websocket: {
       open: (wire) => wire.data.terminal.open(wire),

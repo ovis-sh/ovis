@@ -18,6 +18,8 @@ const FRESH_MS = 400;
 const LOOKS = 12;
 /** What stops an agent is not pressed again sooner: Hermes quits at a second Ctrl+C within 2 s. */
 const AGAIN_MS = 2_000;
+/** Between the two keys of what stops an agent or queues a message. */
+const KEY_MS = 50;
 /** How long a change of the model may take, through whatever the program asks for it, and how often its terminal is read for the word that it did it. */
 const CHANGE_MS = 10_000, TOLD_MS = 150, TOLD_LINES = 200;
 /** So many looks in a row the line must be empty before that alone says a command was taken: "/clear" leaves nothing else to see. */
@@ -287,7 +289,9 @@ export class Talk {
 
   /** One key, or two parted by a space. */
   async #press(pane: string, keys: string, access?: AbortSignal): Promise<void> {
-    for (const key of keys.split(" ")) {
+    for (const [at, key] of keys.split(" ").entries()) {
+      // two Esc that come together are one key to a program that waits for the rest of one, as OpenCode does for 20 ms
+      if (at > 0) await Bun.sleep(KEY_MS);
       access?.throwIfAborted();
       await this.runtime.type(pane, { key });
     }
