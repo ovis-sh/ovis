@@ -48,9 +48,6 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow } = useReading(scroller, content, key), passage = usePassage();
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
 
-  // at first, with each connection, and whenever the PC says that there is more
-  useEffect(() => { if (connected) void reader.read(); }, [reader, connected, pane.chat, pane.status]);
-
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
   useLayoutEffect(() => { if (resting) reader.rest(); }, [reader, resting, view?.unsure, view?.writing]);
