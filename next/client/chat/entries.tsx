@@ -229,7 +229,7 @@ function Went({ sent, act }: { sent: Sent; act: Acts }) {
     {(sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
   </p>;
 }
-export function MessageRow({ sent, act }: { sent: Sent; act: Acts }) {
+function MessageRow({ sent, act }: { sent: Sent; act: Acts }) {
   const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ file }) => !isPicture(file)), pictures = useMemo(() => files.filter(({ file }) => isPicture(file)), [files]), shots = useShots(pictures.length > 0);
   if (sent.what.kind !== "message") return null;
   return (

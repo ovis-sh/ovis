@@ -14,7 +14,7 @@ import { use, viewed } from "../used.ts";
 import { t } from "../words.ts";
 import { look } from "../writing.ts";
 import { ChatBox } from "./chat.tsx";
-import { type Acts, MessageRow } from "./entries.tsx";
+import { type Acts, RowView } from "./entries.tsx";
 import { BoxAddress, PictureAddress } from "./markdown.tsx";
 import { ChatReader } from "./reader.ts";
 
@@ -46,7 +46,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceP
   return (
     <BoxAddress.Provider value={box}><PictureAddress.Provider value={picture}>
       {/* one can still answer and write, and sees what did not go */}
-      <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{sent.filter((one) => isOpen(one) || isTrouble(one)).map((sent) => <MessageRow key={sent.request} sent={sent} act={act} />)}</div>}><ChatBox reader={reader} pane={pane} connected={connected} known={connected || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} /></Held>
+      <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{sent.filter((one) => isOpen(one) || isTrouble(one)).map((sent) => <RowView key={sent.request} row={{ kind: "sent", id: sent.request, sent }} reader={reader} act={act} />)}</div>}><ChatBox reader={reader} pane={pane} connected={connected} known={connected || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} /></Held>
       {question && <Card key={question.id} question={question} behind={behind} sent={answered} answer={answer} watch={pc.watch} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace {...use(...viewed("terminal", "pane", pane.agent))}>{t.seeTerminal}</a>} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}

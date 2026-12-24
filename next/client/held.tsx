@@ -1,12 +1,13 @@
 import { Component, type ReactNode } from "react";
 import type { BrokenProps } from "./broken.tsx";
 import { later } from "./later.ts";
+import { t } from "./words.ts";
 
 /** What stands in the place of a part that broke; main.tsx fetches it after the first picture. */
 export const useBroken = later(() => import("./broken.tsx"));
 export function Broke(given: BrokenProps) {
-  const part = useBroken();
-  return part && <part.Broken {...given} />;
+  const part = useBroken(), failed = useBroken.useFailed();
+  return part ? <part.Broken {...given} /> : failed && <button data-broke type="button" className="m-auto p-3 text-accent" onClick={() => location.reload()}>{t.reload}</button>;
 }
 
 interface Props {

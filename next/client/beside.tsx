@@ -29,7 +29,7 @@ export function Beside({ list, children, ...strip }: StripProps & { list: ReactN
   const open = <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={t.showList} onClick={fold(false)}><PanelLeftOpen size={16} /></button>;
   return (
     <div className="flex h-full overflow-clip bg-chrome">
-      {list && (folded ? <Held instead={() => open}><Strip {...strip} open={open} plus={plus} unfold={fold(false)} /></Held> : <>
+      {list && (folded ? <Held instead={() => <div className="pt-[calc(.5rem+var(--top))]">{open}</div>}><Strip {...strip} open={open} plus={plus} unfold={fold(false)} /></Held> : <>
         <div ref={stands} className="flex flex-none flex-col border-r border-hair bg-chrome" style={{ width: `min(${width ?? 320}px, 50vw)` }}>
           <header className="flex h-[calc(2.625rem+var(--top))] flex-none items-center pr-2 pl-3.5 pt-safe"><Logo height={20} /><span className="flex-1" />{plus}
             <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.hideList} title={t.hideList} onClick={fold(true)}><PanelLeft size={16} /></button></header>
