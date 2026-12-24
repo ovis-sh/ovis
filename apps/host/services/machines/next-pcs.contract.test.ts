@@ -111,18 +111,18 @@ it("lets who may only watch look at a terminal there, and neither type, size nor
     passed.bind({ send: (message) => told.push(typeof message === "string" ? message : [...message]), close: () => {} });
     // sent before the other end is there, and still told in their order
     const typed = Buffer.from("ls");
-    for (const message of [typed, '{"type":"seen","frames":1}', '{"type":"size","columns":10,"rows":10}']) passed.message(message);
+    for (const message of [typed, '{"type":"seen","frames":1}', '{"type":"there"}', '{"type":"size","columns":10,"rows":10}']) passed.message(message);
     typed.fill("x");
     const far = await bounded(socket);
     far.send("word");
     far.send(new Uint8Array([1, 2]));
-    await until(() => told.length === 2 && heard.length === (watches ? 1 : 3));
+    await until(() => told.length === 2 && heard.length === (watches ? 2 : 4));
     // it was lost, so its place there is kept for a while
     passed.close();
     expect(await bounded(closed)).not.toBe(1000);
     expect(told).toEqual(["word", [1, 2]]);
     return [asked[0]!.url, heard];
   };
-  expect(await look(true)).toEqual(["/v1/panes/p/terminal?viewer=watches+v&columns=80&rows=24", ['{"type":"seen","frames":1}']]);
-  expect(await look(false)).toEqual(["/v1/panes/p/terminal?viewer=v&columns=80&rows=24&fit=always&take=1", ["ls", '{"type":"seen","frames":1}', '{"type":"size","columns":10,"rows":10}']]);
+  expect(await look(true)).toEqual(["/v1/panes/p/terminal?viewer=watches+v&columns=80&rows=24&watches=1", ['{"type":"seen","frames":1}', '{"type":"there"}']]);
+  expect(await look(false)).toEqual(["/v1/panes/p/terminal?viewer=v&columns=80&rows=24&fit=always&take=1", ["ls", '{"type":"seen","frames":1}', '{"type":"there"}', '{"type":"size","columns":10,"rows":10}']]);
 });

@@ -98,6 +98,7 @@ export function passOnSocket(machines: Pick<MachineManager, "endpoint">, id: str
   const url = new URL(there.url.replace(/^http/, "ws") + path);
   if (watches) {
     for (const right of ["fit", "take"]) url.searchParams.delete(right);
+    url.searchParams.set("watches", "1");
     // there all who come from here may type: under the name of one who does, it would go on in their place
     url.searchParams.set("viewer", `watches ${url.searchParams.get("viewer")}`);
   }
@@ -114,7 +115,7 @@ export function passOnSocket(machines: Pick<MachineManager, "endpoint">, id: str
       far.onclose = socketHandler(({ code }: CloseEvent) => wire.close(code === DONE ? DONE : AGAIN), lost);
     },
     message(message) {
-      if (watches && !seen(message)) return;
+      if (watches && !looks(message)) return;
       // the connection it came on may write its next message over this one; `slice` of a Buffer is no copy
       const own = typeof message === "string" ? message : new Uint8Array(message);
       if (far?.readyState === WebSocket.CONNECTING) early.push(own);
@@ -124,8 +125,8 @@ export function passOnSocket(machines: Pick<MachineManager, "endpoint">, id: str
   };
 }
 
-/** Whether a message only says how much was shown. */
-function seen(message: string | Uint8Array): boolean {
+/** Whether a message only says how much was shown, or asks whether the line still carries. */
+function looks(message: string | Uint8Array): boolean {
   if (typeof message !== "string") return false;
-  try { return ViewerWord.safeParse(JSON.parse(message)).data?.type === "seen"; } catch { return false; }
+  try { return ["seen", "there"].includes(ViewerWord.parse(JSON.parse(message)).type); } catch { return false; }
 }

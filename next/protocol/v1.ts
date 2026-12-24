@@ -348,19 +348,26 @@ export type Changed = z.infer<typeof Changed>;
 
 /**
  * What opens the WebSocket /v1/panes/:pane/terminal, in its address. Binary frames on it are the terminal's own bytes:
- * what it prints one way, what somebody types the other. Text frames are the words below.
+ * what it prints one way, what somebody types the other, a paste in brackets whole in one of them. Text frames are the
+ * words below.
  *
  *   viewer         an id this viewer makes up and keeps while it shows the terminal, over every connection it needs for that
  *   seen           how many frames of the screen it has shown so far: the binary ones, `screen` and `shown`. It comes back
+ *   mark           and what it was told with the last `here`: only then do both count the same
  *   columns, rows  what it has room for. `fit`: the terminal is to have that size, "always", or "alone": where nobody
- *                  else looks when it is opened, and as long as nobody does on the PC itself
+ *                  else looks when it is opened, and as long as nobody does on the PC itself. Without it no size is wanted.
+ *                  `wish`: how often it has said another word on that (ViewerWord), as the last one may be lost with its
+ *                  connection
  *   history        so many lines of what is above the screen, where whoever looks keeps them (herdr-core). herdr 1 keeps them
  *                  itself for all who look, and the wheel moves them there
  *   take           from whoever has the terminal open, where the runtime gives it to one only (`end`, "taken")
+ *   watches        whoever looks may do no more than that, though the PC may that passes it on
  */
 export const TerminalQuery = z.object({
   viewer: id, seen: z.optional(z.coerce.number().check(z.int(), z.gte(0))),
-  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")),
+  mark: z.optional(z.string().check(z.maxLength(100))),
+  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")),
+  wish: z._default(z.coerce.number().check(z.int(), z.gte(0)), 0),
   history: z._default(z.coerce.number().check(z.int(), z.gte(0), z.lte(100_000)), 0),
 });
 export type TerminalQuery = z.input<typeof TerminalQuery>;
@@ -370,9 +377,9 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
  *
  *   here    the first word. `goes_on`: what follows comes after the frames the viewer has seen; else a whole new screen
  *           comes, and frames are counted from 0. `typed`: so many of its bytes are typed, over all its connections. What it
- *           had sent beyond that is not, and is to be sent again. null: this server does not know the viewer, as it is new
- *           or the server is. What had been sent may be typed or not, which only the person can tell from the screen, and
- *           bytes are counted from 0
+ *           had sent beyond that is not, and is to be sent again. null: what the viewer knows is not of this server, as it
+ *           is new or the server is. What had been sent may be typed or not, which only the person can tell from the
+ *           screen, and bytes are counted from 0. `types`: whether this device may type and size it, or only look
  *   typed   so many are typed by now
  *   screen  here begins a whole new screen of this size: the terminal was opened, or its size has changed. `yours`: it has
  *           it because this viewer wants it, and not because another one does or it had it before
@@ -381,7 +388,7 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
  *           without this was lost, and the viewer comes back
  */
 export const TerminalWord = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("here"), typed: z.nullable(z.number()), goes_on: z.boolean() }),
+  z.object({ type: z.literal("here"), mark: z.string(), typed: z.nullable(z.number()), goes_on: z.boolean(), types: z.boolean() }),
   z.object({ type: z.literal("typed"), bytes: z.number() }),
   z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean() }),
   z.object({ type: z.literal("shown") }),
@@ -393,15 +400,22 @@ export type TerminalWord = z.infer<typeof TerminalWord>;
  * What a viewer says there.
  *
  *   seen   how many frames of the screen it has shown, as in the address. Once more than 256 KiB have come beyond what it has
- *          seen, nothing more comes until it has
- *   size   the terminal is to have this size. It has it until the viewer leaves or says "own", or another one that wants a
+ *          seen, nothing more comes until it has; and so much again where it was so far behind that a whole new screen begins
+ *   size   what the viewer has room for now. The terminal gets that size too where it has the one of this viewer. With `wish`
+ *          it is to have it from now on, whoever looks, until the viewer leaves or says "own", or another one that wants a
  *          size types or says so. By looking alone, or by typing alone, nobody changes it
  *   own    this viewer wants no size any more
+ *   there  asks a PC that has been quiet for long whether it is there. `typed` is the answer
+ *   looks  the colours here and the pixels of a cell, for a program that asks: it is told those of who typed last, where
+ *          the runtime knows how
  */
+const colour = z.string().check(z.regex(/^#[0-9a-f]{6}$/i)), pixels = z.int().check(z.gte(1), z.lte(1_000));
 export const ViewerWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("seen"), frames: z.int() }),
-  z.object({ type: z.literal("size"), columns: cells, rows: cells }),
-  z.object({ type: z.literal("own") }),
+  z.object({ type: z.literal("size"), columns: cells, rows: cells, wish: z.optional(z.int()) }),
+  z.object({ type: z.literal("own"), wish: z.int() }),
+  z.object({ type: z.literal("there") }),
+  z.object({ type: z.literal("looks"), text: colour, back: colour, cursor: colour, cell: z.tuple([pixels, pixels]) }),
 ]);
 export type ViewerWord = z.infer<typeof ViewerWord>;
 

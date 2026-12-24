@@ -28,7 +28,7 @@ export interface Next {
   /** Answers a request that was already let in, or null when its path is none of these. `owner`: who asks, as the host knows them; null for the person at this PC. `types`: it may type, not only look, which it is told; what it asks for is let in or refused before. */
   fetch(request: Request, until?: Until, owner?: string | null, types?: boolean): Promise<Response | null>;
   /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. */
-  socket(url: URL, types: boolean): Wired | null;
+  socket(url: URL, types: boolean, until?: Until): Wired | null;
   /** Ends what it started beside the terminals; over once nothing of it is left. */
   stop(): Promise<void>;
 }
@@ -208,9 +208,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   return {
     stop: () => asides.stop(),
-    socket({ pathname, searchParams }, types) {
+    socket({ pathname, searchParams }, types, until) {
       const [, pane, what] = PANE.exec(pathname) ?? [];
-      return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types) : null;
+      return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types, until) : null;
     },
     async fetch(request, until, owner = null, types = true) {
       const { pathname, searchParams } = new URL(request.url);
