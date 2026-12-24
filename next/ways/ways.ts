@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Limit, Pane, Question } from "../protocol/v1.ts";
+import type { Limit, Pane, Pc, Question } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -1045,12 +1045,57 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.reload();
     await see(page.getByText("cli-tools"));
     ok(await page.locator("header img:visible").evaluate((logo) => (logo as unknown as { decode(): Promise<void> }).decode().then(() => true, () => false)));
-    await see(page.locator(".connections").getByText(/^No connection: 쓰래드리퍼, 맥미니, 호스트해치/));
-    await see(page.locator(".pc h2", { hasText: "맥미니" }).getByText(/^Last seen/));
+    await see(page.locator(".connection").getByText(/^No connection · Last seen/));
     // the parts that come after the first picture are here too; letters it never showed are not
     deepEqual(lost, []);
     pcs.get("")!.off = false;
-    await see(page.locator(".connections").getByText(/^No connection: 맥미니, 호스트해치/));
+    for (const name of ["맥미니", "호스트해치"]) await see(page.getByRole("region", { name }).getByText(/^No connection · Last seen/));
+  } },
+
+  "one connection tells of every PC, also why one is away, and an old Ovis there is updated from here": { async walk({ page, pc, pcs, open }) {
+    const asked: string[] = [], hatch = pcs.get("hatch")!, desk = pc.entities.get("pc") as Pc;
+    page.on("request", (request) => { if (request.url().includes("/v1/events")) asked.push(request.url()); });
+    hatch.old = true;
+    const others = (update: "offered" | "runs"): void => pc.put({ ...desk, others: desk.others!.map((other) => other.id === "hatch" ? { ...other, update } : other) });
+    others("offered");
+    await open("/next/");
+    await see(page.getByText("cli-tools"));
+    const row = page.getByRole("region", { name: "호스트해치" });
+    await see(row.getByText("Update Ovis there to see it here"));
+    await row.getByRole("button", { name: "Update Ovis" }).tap();
+    await until(() => hatch.updates === 1);
+    others("runs");
+    await see(row.getByText("Updating Ovis there…"));
+    pcs.get("mini")!.off = true;
+    pcs.get("mini")!.cut();
+    await see(page.getByRole("region", { name: "맥미니" }).getByText(/^No connection · Last seen/));
+    hatch.old = false;
+    await see(page.getByText("landing"));
+    equal(await row.getByText(/Update|Updating|connection/).count(), 0);
+    equal(asked.length, 1);
+  } },
+
+  "the PCs stand as somebody put them in the old client, and one that is off asks for nobody": { async walk({ page, pc, pcs, open }) {
+    const desk = pc.entities.get("pc") as Pc, mini = pcs.get("mini")!;
+    pc.put({ ...desk, server: "0105aa", others: [...desk.others!, { id: "spare", name: "쓰래드리퍼", server: "0105bb" }, { id: "attic", name: "다락" }] });
+    pcs.set("spare", mini);
+    mini.change("flag", { status: "blocked" });
+    await page.addInitScript(`localStorage.setItem("ovis:pc-order", '["mini","gone","local"]'); localStorage.setItem("ovis:hidden-pcs", '["attic"]'); localStorage.setItem("ovis:pc-collapsed:hatch", "1")`);
+    await open("/next/");
+    await see(page.getByText("cli-tools").first());
+    deepEqual(await page.locator(".pc h2 span").allTextContents(), ["맥미니", "쓰래드리퍼 · 0105a", "호스트해치", "쓰래드리퍼 · 0105b"]);
+    equal(await page.getByText("landing").count(), 0);
+    // its own question, and one on each of the other two
+    await until(async () => await page.title() === "(3) Ovis");
+    mini.off = true;
+    mini.cut();
+    await until(async () => await page.title() === "(1) Ovis");
+    // nor again when this device has no connection either
+    pc.off = true;
+    pc.cut();
+    await see(page.locator(".connection").getByText(/No connection/));
+    equal(await page.title(), "(1) Ovis");
+    await see(page.getByText("cli-tools").first());
   } },
 
   "a browser that lets the page store nothing shows the list all the same": { async walk({ page, open }) {
@@ -1066,9 +1111,9 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     const top = async (): Promise<number> => (await page.locator(".workspace a").first().boundingBox())!.y, before = await top();
     for (const pc of pcs.values()) pc.cut();
     await Bun.sleep(1_500);
-    equal(await page.locator(".connections").textContent(), "");
+    equal(await page.locator(".connection").textContent(), "");
     for (const pc of pcs.values()) { pc.off = true; pc.cut(); }
-    await see(page.locator(".connections").getByText(/No connection/));
+    await see(page.locator(".connection").getByText(/No connection/));
     equal(await top(), before);
   } },
 
@@ -1359,7 +1404,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await open("/next/");
     await see(page.getByText("landing"));
     pcs.get("")!.hung = true;
-    await page.locator(".connections").getByText(/No connection/).waitFor({ timeout: 15_000 });
+    await page.locator(".connection").getByText(/No connection/).waitFor({ timeout: 15_000 });
   } },
 };
 
