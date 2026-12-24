@@ -23,13 +23,19 @@ it("shows the PC that was chosen, also this one, which it is too where that one 
 it("has an account once: as it was read last, but not without numbers nor where it went wrong", () => {
   expect(shown([pc("", limit("a", .1, { read: NOW - 9 })), pc("mini", limit("a", .2))])).toEqual([["a", .2, null]]);
   expect(shown([pc("", limit("a", .1, { read: NOW - 9 })), pc("mini", limit("a", 0, { windows: [] }), limit("b", .3))])).toEqual([["a", .1, null], ["b", .3, "mini"]]);
-  expect(shown([pc("", limit("a", .1, { read: NOW - 9 })), pc("mini", limit("a", .2, { problem: "failed" }))])).toEqual([["a", .1, null]]);
+  expect(shown([pc("", limit("a", .1, { read: NOW - 9 })), pc("mini", limit("a", 0, { problem: "failed", windows: [] }))])).toEqual([["a", .1, null]]);
+  // the last numbers before it went wrong may still be the newest
+  expect(shown([pc("", limit("a", .1, { read: NOW - 9 })), pc("mini", limit("a", .2, { problem: "failed" }))])).toEqual([["a", .2, null]]);
+  // credits are numbers too, and what one does not say another may
+  const credits = { currency: null, used: null, most: null, left: 5 };
+  expect(accountsOf([pc("", limit("a", .1, { read: NOW - 9, plan: "pro" })), pc("mini", limit("a", 0, { windows: [], extra: credits }))], "manual", "session", NOW)[0]![1]).toMatchObject([{ plan: "pro", extra: credits, windows: [{ used: .1 }] }]);
 });
 
 it("keeps the week that only an older reading has, until that starts anew", () => {
-  const week = (resets: number): Limit["windows"][number] => ({ span: "week", of: null, used: .7, resets }), older = (resets: number): Limit => limit("a", .1, { read: NOW - 9, windows: [{ span: "session", of: null, used: .1, resets: NOW + 1 }, week(resets)] });
-  const spans = (resets: number): unknown[] => accountsOf([pc("", older(resets)), pc("mini", limit("a", .2))], "manual", "session", NOW)[0]![1][0]!.windows.map(({ span, used }) => [span, used]);
+  const week = (resets: number | null): Limit["windows"][number] => ({ span: "week", of: null, used: .7, resets }), older = (resets: number | null): Limit => limit("a", .1, { read: NOW - 9, windows: [{ span: "session", of: null, used: .1, resets: NOW + 1 }, week(resets)] });
+  const spans = (resets: number | null): unknown[] => accountsOf([pc("", older(resets)), pc("mini", limit("a", .2))], "manual", "session", NOW)[0]![1][0]!.windows.map(({ span, used }) => [span, used]);
   expect(spans(NOW + 1)).toEqual([["session", .2], ["week", .7]]);
+  expect(spans(null)).toEqual([["session", .2], ["week", .7]]);
   expect(spans(NOW - 1)).toEqual([["session", .2]]);
 });
 

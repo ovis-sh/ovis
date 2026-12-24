@@ -61,17 +61,21 @@ export function sourcesOf(pcs: readonly PcView[], source: string): readonly PcVi
 export function accountsOf(pcs: readonly PcView[], sort: Choice["sort"], glance: "session" | "week", now: number): [agent: string, accounts: Account[]][] {
   const read = new Map<string, Account[]>();
   // a newer reading is better, and one that went wrong or has no numbers is worse than any other
-  const worth = ({ problem, read, off, windows }: Account): number => (read ?? 0) + (problem ? 0 : 2e15) + (windows.length > 0 ? 1e15 : 0) + (off ? 0 : 1);
+  const worth = ({ problem, read, off, windows, extra }: Account): number => (read ?? 0) + (problem ? 0 : 2e15) + (windows.length > 0 || extra ? 1e15 : 0) + (off ? 0 : 1);
   for (const pc of pcs) for (const entity of pc.entities.values()) {
     if (entity.kind !== "limit") continue;
     read.set(entity.id, [...read.get(entity.id) ?? [], { ...entity, pc: pc.address === "" ? null : pcOf(pc)?.name ?? "PC", off: pc.connection !== "live" && !pc.brief }]);
   }
   const services = new Map<string, Account[]>();
   for (const readings of read.values()) {
-    const [best, ...others] = [...readings].sort((a, b) => worth(b) - worth(a)) as [Account, ...Account[]], windows = [...best.windows];
-    // what only an older reading has, a week say, holds until it starts anew
-    for (const window of others.flatMap(({ windows }) => windows)) if (window.resets !== null && !isOver(window, now) && !windows.some(({ span, of }) => span === window.span && of === window.of)) windows.push(window);
-    services.set(best.agent, [...services.get(best.agent) ?? [], { ...best, windows, pc: !best.off && readings.some(({ pc }) => pc === null) ? null : best.pc }]);
+    const [best, ...others] = [...readings].sort((a, b) => worth(b) - worth(a)) as [Account, ...Account[]], newest = best.windows.map((window) => ({ window, read: best.read ?? 0 }));
+    // each window as it was read last, wherever that was; what only an older reading has, a week say, holds until it starts anew
+    for (const { read, windows } of others) for (const window of windows) {
+      const same = newest.find(({ window: { span, of } }) => span === window.span && of === window.of);
+      if (!same) { if (!isOver(window, now)) newest.push({ window, read: read ?? 0 }); } else if ((read ?? 0) > same.read) Object.assign(same, { window, read });
+    }
+    const told = <Key extends "plan" | "extra">(key: Key): Account[Key] | null => [best, ...others].find((one) => one[key] !== null)?.[key] ?? null;
+    services.set(best.agent, [...services.get(best.agent) ?? [], { ...best, plan: told("plan"), extra: told("extra"), windows: newest.map(({ window }) => window), pc: !best.off && readings.some(({ pc }) => pc === null) ? null : best.pc }]);
   }
   if (sort === "manual") return [...services];
   const usedOf = (window: Window | undefined): number => !window || isOver(window, now) ? 0 : window.used;

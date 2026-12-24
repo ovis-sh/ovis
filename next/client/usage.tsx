@@ -18,8 +18,10 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
   // the ones without room go to a second line, which is not seen
   const [hidden, setHidden] = useState(0), line = useRef<HTMLSpanElement>(null);
   const count = useCallback(() => {
-    const entries = [...line.current?.children ?? []] as HTMLElement[];
-    setHidden(entries.filter(({ offsetTop }) => offsetTop > entries[0]!.offsetTop).length);
+    const strip = line.current, entries = [...strip?.children ?? []] as HTMLElement[], more = strip?.nextElementSibling as HTMLElement | null | undefined;
+    // the "+1" takes room that the last one may do with
+    const room = !strip ? 0 : more ? more.getBoundingClientRect().right - strip.getBoundingClientRect().left : strip.clientWidth, needed = entries.reduce((width, entry) => width + entry.offsetWidth + 4, -4);
+    setHidden(needed <= room ? 0 : entries.filter(({ offsetTop }) => offsetTop > entries[0]!.offsetTop).length);
   }, []);
   // a longer number may leave no room for the last one, and the line stays as wide as it was
   useLayoutEffect(count);

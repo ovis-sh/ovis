@@ -1,10 +1,152 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Limit } from "../protocol/v1.ts";
+import type { Limit, Question } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
+import { push } from "./shop.ts";
 
 /** The ways people use the client. Each stands for a promise somebody relies on; the faults they once met are in the names. */
 export const WAYS: Record<string, { size?: { width: number; height: number }; walk(way: Way): Promise<void> }> = {
+  "a tap on a card nobody can have read yet does nothing": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+    pc.put(push());
+    await see(card(page));
+    await option(page, 1).tap({ force: true });
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    await tap(option(page, 1));
+    await gone(card(page));
+    deepEqual(pc.typed, ["pay answers q1: 1"]);
+  } },
+
+  "a double tap does not answer the next question": { async walk({ page, pc, open }) {
+    pc.onAnswer = () => { pc.gone("question:q1"); if (pc.typed.length === 1) pc.put({ ...push("q2"), text: "Delete everything?" }); };
+    await open();
+    await see(card(page));
+    await Bun.sleep(700);
+    const { x, y } = (await option(page, 1).boundingBox())!;
+    for (let i = 0; i < 4; i++) { await page.touchscreen.tap(x + 20, y + 20); await Bun.sleep(50); }
+    await see(page.getByText("Delete everything?"));
+    deepEqual(pc.typed, ["pay answers q1: 1"]);
+  } },
+
+  "the card says which answer was pressed while it is on its way": { async walk({ page, pc, open }) {
+    pc.delayMs = 1_500;
+    await open();
+    await tap(option(page, 2));
+    await see(card(page).getByText("Sending…"));
+    equal(await option(page, 2).getAttribute("aria-pressed"), "true");
+    // also after somebody looked elsewhere
+    await page.getByRole("link", { name: "Terminal", exact: true }).tap();
+    await page.getByRole("link", { name: "Chat", exact: true }).tap();
+    equal(await option(page, 2).getAttribute("aria-pressed"), "true");
+  } },
+
+  "an answer without a connection waits, and goes out with it": { async walk({ page, pc, open }) {
+    await open();
+    await see(card(page));
+    pc.off = true;
+    pc.cut();
+    await tap(option(page, 1));
+    await see(card(page).getByText("No connection. Goes out as soon as there is one"));
+    pc.off = false;
+    await gone(card(page));
+    deepEqual(pc.typed, ["pay answers q1: 1"]);
+  } },
+
+  "an answer that found no connection for 15 minutes is dropped and says so": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    await open();
+    await see(card(page));
+    await page.clock.runFor(700);
+    pc.off = true;
+    pc.cut();
+    await option(page, 1).tap();
+    await see(card(page).getByText("No connection. Goes out"));
+    await page.clock.fastForward("16:00");
+    await see(card(page).getByText("this answer was dropped"));
+    pc.off = false;
+    await page.clock.fastForward("00:10");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+  } },
+
+  "a long question folds, and keeps what was ticked": { async walk({ page, pc, open }) {
+    pc.put({ ...push(), many: true, about: Array.from({ length: 80 }, (_, i) => `rm -rf build/part-${i}`).join("\n") });
+    await open();
+    await tap(option(page, 1));
+    const fold = card(page).getByRole("button", { name: "Whole question" });
+    await fold.click();
+    await gone(option(page, 1));
+    ok((await card(page).boundingBox())!.height < 90);
+    await fold.click();
+    // it comes back under the finger, so it takes no tap at first
+    const { x, y } = (await option(page, 1).boundingBox())!;
+    await page.touchscreen.tap(x + 20, y + 20);
+    equal(await option(page, 1).getAttribute("aria-pressed"), "true");
+    deepEqual(pc.typed, []);
+  } },
+
+  "a long command is read before yes can be reached": { async walk({ page, pc, open }) {
+    pc.put({ ...push(), about: Array.from({ length: 80 }, (_, i) => `rm -rf build/part-${i}`).join("\n") });
+    await open();
+    await see(card(page).getByText("rm -rf build/part-79"));
+    ok(!await inView(option(page, 1)));
+    await tap(option(page, 1));
+    await gone(card(page));
+    deepEqual(pc.typed, ["pay answers q1: 1"]);
+  } },
+
+  "several answers and one's own words": { async walk({ page, pc, open }) {
+    const choice: Question = { ...push(), text: "Which checks?", about: null, many: true, write: true, options: ["Lint", "Types", "Unit"].map((label, i) => ({ id: String(i + 1), label, detail: null })) };
+    pc.put(choice);
+    pc.onAnswer = () => { pc.gone("question:q1"); if (pc.typed.length === 1) pc.put({ ...choice, id: "q2", many: false }); };
+    await open();
+    await tap(option(page, 3));
+    await option(page, 1).tap();
+    await page.getByRole("button", { name: "Send answer" }).tap();
+    await until(() => pc.typed.length === 1);
+    await Bun.sleep(700);
+    await card(page).getByRole("textbox").fill("none of them");
+    await page.getByRole("button", { name: "Send answer" }).tap();
+    await until(() => pc.typed.length === 2);
+    deepEqual(pc.typed, ["pay answers q1: 3 1", "pay answers q2: none of them"]);
+  } },
+
+  "a dialog Ovis cannot read leads to the terminal": { async walk({ page, pc, open }) {
+    pc.put({ ...push(), options: [] });
+    await open();
+    await see(page.getByText("Answer it in the terminal."));
+    await page.getByRole("link", { name: "See the terminal" }).tap();
+    await page.waitForURL("**/pane/pay/terminal");
+  } },
+
+  "the list lies over the chat, and a tap beside it goes back there": { async walk({ page, pc, open }) {
+    await open();
+    await see(card(page));
+    await page.getByRole("link", { name: /^Back/ }).tap();
+    await see(page.locator(".agents"));
+    // what finishes behind the list has not been looked at
+    pc.gone("question:q1");
+    pc.change("pay", { status: "done" });
+    await Bun.sleep(400);
+    equal((pc.entities.get("pane:pay") as { status: string }).status, "done");
+    const entries = await page.evaluate<number>("history.length");
+    await page.touchscreen.tap(370, 500);
+    await gone(page.locator(".agents"));
+    await page.waitForURL("**/pane/pay");
+    // two quick taps on the way back are one step
+    await page.getByRole("link", { name: /^Back/ }).tap();
+    await see(page.locator(".agents"));
+    await Bun.sleep(400);
+    await page.locator(".workspace a[aria-current=page]").evaluate((row) => { for (let taps = 0; taps < 2; taps += 1) (row as unknown as { click(): void }).click(); });
+    await Bun.sleep(300);
+    equal(new URL(page.url()).pathname, "/next/pane/pay");
+    // a phone's own back leads out of the pane and not through the list again
+    equal(await page.evaluate<number>("history.length"), entries);
+  } },
+
   "the list: the folders of every PC, found by what is in them": { async walk({ page, open }) {
     await open("/next/");
     await see(page.getByRole("link", { name: /landing/ }));
@@ -260,7 +402,10 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   } },
 };
 
+const card = (page: Page): Locator => page.getByRole("region", { name: "Question" });
+const option = (page: Page, nth: number): Locator => card(page).locator(".option").nth(nth - 1);
 const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });
+const gone = (what: Locator): Promise<void> => what.first().waitFor({ state: "hidden" });
 
 /** Until the device has kept the page itself, and what it shows. */
 async function written(page: Page): Promise<void> {
@@ -268,7 +413,19 @@ async function written(page: Page): Promise<void> {
   await Bun.sleep(1_200);
 }
 
+/** Taps once the card has been there long enough to be read. */
+async function tap(what: Locator): Promise<void> {
+  await see(what);
+  await Bun.sleep(700);
+  await what.tap();
+}
+
 async function until(done: () => boolean | Promise<boolean>): Promise<void> {
   for (let i = 0; i < 100; i++) { if (await done()) return; await Bun.sleep(50); }
   throw new Error(`Never came true: ${done.toString()}`);
+}
+
+async function inView(what: Locator): Promise<boolean> {
+  const size = what.page().viewportSize()!, place = await what.boundingBox();
+  return place !== null && place.y >= 0 && place.y + place.height <= size.height;
 }
