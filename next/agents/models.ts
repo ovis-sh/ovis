@@ -8,8 +8,8 @@ export interface ModelChoice {
   list(): Promise<Models["models"] | null>;
   /** Also keeps what is picked as its default for new sessions. */
   keeps?: true;
-  /** How the terminal is told; null where this change cannot be made while it runs `runs`. */
-  change(to: ModelChange, runs: Runs, models: Models["models"]): Typed | null;
+  /** How the terminal is told to take one of `models`, or one of the efforts of the model it runs. */
+  change(to: ModelChange, runs: Runs, models: Models["models"]): Typed;
 }
 export interface Typed {
   /** Typed into the empty line. */

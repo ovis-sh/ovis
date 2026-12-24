@@ -170,8 +170,10 @@ export class Talk {
       const ready = (now: Look | null): boolean => !now || now.question !== null || (rests(now.state) && line(now) !== null);
       const models = (await this.#look(pane))?.agent?.models, listed = await models?.list();
       if (!models) return { result: "refused", why: "no_agent" };
-      const change = listed && models.change(to, await this.chats.runs(pane), listed);
-      if (!change) return { result: "refused", why: "failed" };
+      const runs = listed && await this.chats.runs(pane), now = listed?.filter(({ id }) => id === ("model" in to ? to.model : runs?.model?.id));
+      // only what it lists itself; for a model it does not list, an effort that any of them has
+      if (!runs || !("model" in to ? now!.length > 0 : (now!.length > 0 ? now! : listed).some(({ efforts }) => efforts.includes(to.effort)))) return { result: "refused", why: "failed" };
+      const change = models.change(to, runs, listed);
       const told = async (): Promise<number> => (await this.runtime.history(pane, TOLD_LINES)).replace(/\s+/g, " ").split(change.done).length;
       const before = await told();
       // the last look before it types

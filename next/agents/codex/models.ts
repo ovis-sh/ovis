@@ -13,7 +13,7 @@ export const modelOf = (id: string): NonNullable<Runs["model"]> =>
 
 /** The line under its box says it at once, its record only with the next turn. */
 export function runs(screen: Screen, recorded: Runs): Runs {
-  const [, name, effort] = [...Bun.stripANSI(screen).matchAll(/^ {2}(\S[^·]*?) (default|none|minimal|low|medium|high|xhigh|max|ultra|persistent) · /gm)].at(-1) ?? [];
+  const [, name, effort] = [...Bun.stripANSI(screen).matchAll(/^ {2}(\S[^·\n]*?) (default|none|minimal|low|medium|high|xhigh|max|ultra|persistent) · /gm)].at(-1) ?? [];
   if (!name) return recorded;
   const id = name.toLowerCase().replaceAll(" ", "-");
   return { model: { id, name: modelOf(id).name === id ? name : name.replace(/^gpt/, "GPT") }, effort: effort === "default" ? null : effort! };
@@ -28,15 +28,14 @@ function pick(screen: Screen, wanted: (label: string) => boolean): Press | null 
   return at < 0 ? null : { at: `models ${rows[at]!.label}`, key: to === at ? "enter" : to >= 0 && to < at ? "up" : "down" };
 }
 
-/** The list of efforts, and that of the two greatest behind its last row. Without one that is wanted, the row it stands at. */
+/** The list of efforts, and that of the two greatest behind its last row. Without a wanted one, the row it stands at. */
 function choose(screen: Screen, effort: string | null): Press | null {
   const asked = question(screen);
   if (!asked || !/^(?:Select Reasoning Level for|Advanced Reasoning)/.test(asked.text)) return null;
   const at = (label: string): string | undefined => asked.options.find((option) => option.label.replace(/(?: \((?:default|current)\))+$/, "") === label)?.id;
-  const to = (effort && (at(LEVELS[effort] ?? effort) ?? at("More reasoning…"))) || standing(screen);
-  return to ? press(screen, { options: [to], text: null }) : null;
+  const to = effort ? at(LEVELS[effort] ?? effort) ?? at("More reasoning…") : /^› (\d+)\. /m.exec(Bun.stripANSI(screen))?.[1];
+  return to ? press(screen, { options: [to], text: null }) : { at: "none", key: "esc" };
 }
-const standing = (screen: Screen): string | undefined => /^› (\d+)\. /m.exec(Bun.stripANSI(screen))?.[1];
 
 export const models: ModelChoice = {
   list: keptList(() => askProgram(["codex", "app-server"], [
@@ -47,7 +46,6 @@ export const models: ModelChoice = {
       ({ id: id as string, name: (displayName || modelOf(id).name) as string, efforts: supportedReasoningEfforts.map(({ reasoningEffort }: any) => reasoningEffort) as string[], usual: (defaultReasoningEffort ?? null) as string | null })))),
   change(to, { effort }, listed) {
     const model = "model" in to ? listed.find(({ id }) => id === to.model) : undefined;
-    if ("model" in to && !model) return null;
     // another model keeps the effort, where it has that one
     const level = "effort" in to ? to.effort : effort && model!.efforts.includes(effort) ? effort : null;
     return {
