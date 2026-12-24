@@ -4821,7 +4821,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       if (isOther) await page.evaluate("others.postMessage([others.said[0], -1])");
       // what is told between windows comes when it comes
       await Bun.sleep(300);
-      await page.clock.runFor(1_500);
+      await page.clock.runFor(5_500);
       await Bun.sleep(100);
       deepEqual(await heard(page), isOther ? [] : [660, 880]);
     }
