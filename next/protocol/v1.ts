@@ -300,14 +300,16 @@ export type Changed = z.infer<typeof Changed>;
 
 /**
  * What opens the WebSocket /v1/panes/:pane/terminal, in its address. Binary frames on it are the terminal's own bytes:
- * what it prints one way, what somebody types the other. Text frames are the words below.
+ * what it prints one way, what somebody types the other, a paste in brackets whole in one of them. Text frames are the
+ * words below.
  *
  *   viewer         an id this viewer makes up and keeps while it shows the terminal, over every connection it needs for that
  *   seen           how many frames of the screen it has shown so far: the binary ones, `screen` and `shown`. It comes back
  *   mark           and what it was told with the last `here`: only then do both count the same
  *   columns, rows  what it has room for. `fit`: the terminal is to have that size, "always", or "alone": where nobody
- *                  else looks when it is opened, and as long as nobody does on the PC itself. `wish`: how often it has said
- *                  another word on that (ViewerWord), as the last one may be lost with its connection
+ *                  else looks when it is opened, and as long as nobody does on the PC itself. Without it no size is wanted.
+ *                  `wish`: how often it has said another word on that (ViewerWord), as the last one may be lost with its
+ *                  connection
  *   history        so many lines of what is above the screen, where whoever looks keeps them (herdr-core). herdr 1 keeps them
  *                  itself for all who look, and the wheel moves them there
  *   take           from whoever has the terminal open, where the runtime gives it to one only (`end`, "taken")
