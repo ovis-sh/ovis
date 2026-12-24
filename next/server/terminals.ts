@@ -106,6 +106,14 @@ export class Terminals {
     };
   }
 
+  /** Lets another program have the terminal of a pane, by the runtime's own id for that, where the runtime gives it to one only, and has who looks here look on. false where nobody here holds it. */
+  async giveWay(own: string): Promise<boolean> {
+    const is = (pane: string): boolean => (this.runtime.own?.(pane) ?? pane) === own, room = [...this.#rooms.values()].find(({ pane }) => is(pane));
+    const leaving = [...this.#leaving].find(([pane]) => is(pane))?.[1];
+    if (!room) return leaving?.then(() => true) ?? false;
+    return await room.terminal.then((terminal) => terminal.giveWay?.() ?? false, () => false);
+  }
+
   #enter(wire: Wire, pane: string, query: z.output<typeof TerminalQuery>, types: boolean): Viewer {
     const key = `${types} ${pane} ${query.viewer}`, known = this.#viewers.get(key), before = known?.wire;
     const viewer = known ?? { key, id: crypto.randomUUID(), wire, greeted: false, place: null, typed: 0, last: Promise.resolve(), wish: query.wish };
@@ -209,7 +217,7 @@ export class Terminals {
       if (!isHere()) return;
       showing.look = terminal.look({
         // on herdr-core somebody at the PC may have given it another one
-        screen: (grid) => tellWord({ type: "screen", ...grid, yours: room.sizing.at(-1) === place && same(grid, place.grid) }),
+        screen: (grid, theirs) => tellWord({ type: "screen", ...grid, yours: room.sizing.at(-1) === place && same(grid, place.grid), ...theirs && { theirs: true as const } }),
         print: (bytes) => { if (parts.push(bytes) === 1) queueMicrotask(flush); },
         shown: () => tellWord({ type: "shown" }),
         end: (why) => void over(why),

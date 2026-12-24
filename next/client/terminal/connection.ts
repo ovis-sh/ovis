@@ -6,8 +6,8 @@ export interface Grid { columns: number; rows: number }
 
 /** Where what the PC tells is shown. Each says when that is done. */
 export interface Screen {
-  /** A whole screen in place of the one before, in one step. `yours`: the terminal has this size because it is wanted here. */
-  show(grid: Grid, yours: boolean, bytes: Uint8Array): Promise<void>;
+  /** A whole screen in place of the one before, in one step. `whose`: the terminal has this size because it is wanted here, or by another program, which alone can change it. */
+  show(grid: Grid, whose: "yours" | "theirs" | null, bytes: Uint8Array): Promise<void>;
   print(bytes: Uint8Array): Promise<void>;
 }
 
@@ -78,7 +78,7 @@ export class TerminalConnection {
   #missed: "screen" | "answer" = "screen";
   #telling: ReturnType<typeof setTimeout> | undefined;
   /** A screen that is on its way. */
-  #whole: { grid: Grid; yours: boolean; parts: Uint8Array[] } | null = null;
+  #whole: { grid: Grid; whose: "yours" | "theirs" | null; parts: Uint8Array[] } | null = null;
 
   /** Bytes the PC has said to have typed, and what came after them. */
   #typed = 0;
@@ -257,14 +257,14 @@ export class TerminalConnection {
       // it takes the place of one that was not whole yet, whose frames need not be shown any more
       if (this.#whole) this.#shown += this.#whole.parts.length + 1;
       this.#came++;
-      this.#whole = { grid: word, yours: word.yours, parts: [] };
+      this.#whole = { grid: word, whose: word.yours ? "yours" : word.theirs ? "theirs" : null, parts: [] };
     }
     if (word?.type === "shown" && this.#whole) {
-      const { grid, yours, parts } = this.#whole;
+      const { grid, whose, parts } = this.#whole;
       this.#whole = null;
       // the word that opened it and this one are shown with it
       this.#came++;
-      this.#account(this.screen.show(grid, yours, joined(parts)), parts.length + 2, 0);
+      this.#account(this.screen.show(grid, whose, joined(parts)), parts.length + 2, 0);
       this.#catch();
     }
     if (word?.type === "end") this.#show({ state: word.why, since: Date.now() });
