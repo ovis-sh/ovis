@@ -4035,7 +4035,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("cli-tools").first());
   } },
 
-  "what the old client sends, and an answer, stand in no second box": { async walk({ page, open }) {
+  "what the old client sends, and an answer, stand in no second box": { async walk({ page, pc, open }) {
     await page.addInitScript(`if (!localStorage.seeded) Object.assign(localStorage, { seeded: "1", "ovis:pane-lifetime:local": "first", "ovis:composer-draft:export": "did it go?", "ovis:composer-command:ovis:composer-draft:export": "x:1", "ovis:composer-draft:retry": "on its way", "ovis:composer-sending:ovis:composer-draft:retry": JSON.stringify({ sent: "on its way", at: Date.now() }) })`);
     const old = (pane: string): Promise<unknown> => page.evaluate(`localStorage["ovis:composer-draft:${pane}"] ?? null`);
     for (const [pane, words] of [["export", "did it go?"], ["retry", "on its way"]] as const) {
@@ -4054,6 +4054,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await other.evaluate("localStorage.removeItem('ovis:composer-draft:retry'); localStorage.removeItem('ovis:composer-sending:ovis:composer-draft:retry')");
     await gone(page.getByText("may not have arrived"));
     await until(async () => { await box(page).fill("and this too"); return await old("retry") === "and this too"; });
+    pc.put(inWords());
     await open("/next/pane/pay");
     await box(page).fill("an answer");
     equal(await old("pay"), null);
