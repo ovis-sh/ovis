@@ -28,6 +28,8 @@ export interface Shown {
   above: boolean;
   /** Marked by a finger: what, and where its ends are. */
   marks: { text: string; at: Handles | null } | null;
+  /** Marked by the mouse, which has copied it; not where `marks` has it. */
+  marked: string;
   /** The keys of the key bar that are held for the next one. */
   latch: ModifierLatch;
   /** What came of looking for a text. */
@@ -94,7 +96,7 @@ export class TerminalBox {
   readonly view: TerminalView;
   readonly line: TerminalConnection;
   readonly #finder: Finder;
-  #shown: Shown = { ready: false, grid: null, foreign: false, theirs: false, asked: false, wraps: settings.wide !== "original", question: null, above: false, marks: null, latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
+  #shown: Shown = { ready: false, grid: null, foreign: false, theirs: false, asked: false, wraps: settings.wide !== "original", question: null, above: false, marks: null, marked: "", latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
   #changed = new Set<() => void>();
   #off: (() => void)[] = [];
   /** The size of letters a person wants, and the one they have to be for a larger terminal to fit. */
@@ -265,7 +267,12 @@ export class TerminalBox {
   }
   #marked(text: string, as: Taken): void {
     // only of several lines can one be a part of another
-    void this.copy(text, text.includes("\n") ? this.#hearing?.then(as) : undefined);
+    const late = text.includes("\n") ? this.#hearing?.then(as) : undefined;
+    if (!touch) {
+      this.#show({ marked: text });
+      void late?.then((marked) => { if (this.#shown.marked === text) this.#show({ marked }); });
+    }
+    void this.copy(text, late);
   }
   async copy(text: string, late?: Promise<string>): Promise<void> {
     // a finger held on an empty place marks a blank
@@ -405,7 +412,8 @@ export class TerminalBox {
     const hasMark = this.view.markEnds !== null;
     if (hasMark && !this.#hasMark) this.#hear();
     this.#hasMark = hasMark;
-    const { above, marks } = this.#shown;
+    const { above, marks, marked } = this.#shown;
+    if (marked && !hasMark) this.#show({ marked: "" });
     const text = touch ? this.view.marked() : "", now = this.opened.keeps ? this.view.behind > 0 : this.#up > 0;
     if (text || marks) this.#show({ above: now, marks: text ? { text: this.#marking ? "" : text, at: this.view.handles(this.box) } : null });
     else if (now !== above) this.#show({ above: now });

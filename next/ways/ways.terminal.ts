@@ -1,7 +1,7 @@
 import { deepEqual, equal, notEqual, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import { panesIn } from "../protocol/shape.ts";
-import type { Shape } from "../protocol/v1.ts";
+import type { Pane, Shape } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
 import type { ScriptedTerminal } from "./terminal.ts";
 import { box, gone, see, show, tap, until, type Ways } from "./ways.ts";
@@ -1230,6 +1230,70 @@ export const TERMINAL_WAYS: Ways = {
     await gone(newest);
   } },
 
+  "a finger quotes what it marked in a terminal in the message to its agent": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), { title } = pc.entities.get("pane:pay") as Pane, quote = page.getByRole("button", { name: "Quote in message" });
+    terminal.grid = { columns: 40, rows: 20 };
+    terminal.print("see the harbour from here\r\n$ ");
+    await open("/next/pane/pay");
+    await box(page).fill("Why?");
+    await open(TERMINAL);
+    await shows(page, "harbour");
+    await hold(page, "harbour");
+    await tap(quote);
+    await see(page.getByText("Added to the message draft"));
+    await gone(quote);
+    await open("/next/pane/pay");
+    equal(await box(page).inputValue(), `Why?\n\n${title}:\n\`\`\`\nharbour\n\`\`\`\n`);
+    equal(terminal.typed.replace(REPORTS, ""), "");
+  } },
+  "what a terminal shows is quoted behind no command, which would run it, and not where it is too much to send": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), side = (name: string): Locator => page.getByRole("link", { name, exact: true });
+    terminal.grid = { columns: 40, rows: 20 };
+    terminal.print("see the harbour from here\r\n$ ");
+    await open("/next/pane/pay");
+    for (const [draft, why] of [["! ls", "Not quoted: the draft is a command"], ["a".repeat(19_990), "Too long to quote"]] as const) {
+      await box(page).fill(draft);
+      // so much at once comes as a file first
+      if (draft.length > 1_000) await tap(page.getByRole("button", { name: /^Paste as text/ }));
+      await until(async () => await box(page).inputValue() === draft);
+      await tap(side("Terminal"));
+      await shows(page, "harbour");
+      await hold(page, "harbour");
+      await tap(page.getByRole("button", { name: "Quote in message" }));
+      await see(page.getByText(why));
+      await tap(side("Chat"));
+      equal(await box(page).inputValue(), draft);
+    }
+    equal(terminal.typed.replace(REPORTS, ""), "");
+  } },
+  "a mouse quotes what it marked in a terminal in the message to its agent, where somebody may write one": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), { title } = pc.entities.get("pane:pay") as Pane, quote = page.getByRole("button", { name: "Quote in message" });
+    terminal.print("see the harbour from here\r\n$ ");
+    await open(TERMINAL);
+    await shows(page, "harbour");
+    // its button goes along with the mark
+    await page.mouse.dblclick(...await drawnAt(page, "harbour"));
+    await see(quote);
+    await page.mouse.click(...await drawnAt(page, "see"));
+    await gone(quote);
+    await page.mouse.dblclick(...await drawnAt(page, "harbour"));
+    await quote.click();
+    await open("/next/pane/pay");
+    equal(await box(page).inputValue(), `${title}:\n\`\`\`\nharbour\n\`\`\`\n`);
+    pc.watch = true;
+    terminal.types = false;
+    pc.cut();
+    await open(TERMINAL);
+    await shows(page, "harbour");
+    await page.mouse.dblclick(...await drawnAt(page, "harbour"));
+    await until(async () => await face(page).locator(".xterm-selection div").count() > 0);
+    equal(await quote.count(), 0);
+    equal(terminal.typed.replace(REPORTS, ""), "");
+  } },
+
   "a finger that stays on a word marks it, and the whole text is there for the phone to mark": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     terminal.grid = { columns: 40, rows: 20 };
@@ -1372,11 +1436,17 @@ export const TERMINAL_WAYS: Ways = {
     await shows(page, "Tests");
     const first = String(await take());
     ok(first.startsWith(said + "\n  Tests"), first);
+    await page.getByRole("button", { name: "Quote in message" }).click();
+    await see(page.getByText("Added to the message draft"));
     await page.unroute("**/v1/panes/pay/chat*");
     equal(String(await take()), first);
     // a line of a shell ends where it ends
     pc.change("pay", { agent: null });
     await until(async () => String(await take()).split("\n").length === 3);
+    // and so it was quoted
+    pc.change("pay", { agent: "claude" });
+    await open("/next/pane/pay");
+    ok((await box(page).inputValue()).includes(`\n${said}\n`), await box(page).inputValue());
   } },
   "a file's name and an address in the output are links, the address without the Korean right behind it": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
