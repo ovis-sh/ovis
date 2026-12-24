@@ -30,6 +30,8 @@ export const settings = {
   // the oldest records name a palette and no theme: Ovis was dark then
   theme: oneOf("theme", ["dark", "light"]) ?? ("palette" in all && !("theme" in all || "darkTheme" in all || "lightTheme" in all) ? "dark" : null),
   language: oneOf("language", ["en", "ko", "ja", "zh"]),
+  /** What is left of the accounts is shown on this device, where nobody said it for all of them. */
+  usage: all["showUsage"] === true,
   pcLoad: saved("ovis:pc-load") !== false,
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
   /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */

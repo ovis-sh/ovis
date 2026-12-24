@@ -1,0 +1,46 @@
+{
+ "entries": [
+  {
+   "id": "0.0",
+   "type": "user",
+   "at": 1798074354562,
+   "text": "Run the long suite",
+   "files": []
+  },
+  {
+   "type": "tool",
+   "id": "605.0",
+   "at": 1798074354616,
+   "name": "Bash",
+   "summary": "Run the long suite",
+   "ok": true,
+   "detail": true
+  },
+  {
+   "id": "3423.0",
+   "type": "text",
+   "at": 1798074354664,
+   "text": "ok"
+  },
+  {
+   "id": "4615.0",
+   "type": "note",
+   "at": 1798074363682,
+   "text": "Background command \"Run the long suite\" completed (exit code 0)"
+  },
+  {
+   "id": "5771.0",
+   "type": "text",
+   "at": 1798074363697,
+   "text": "ok"
+  }
+ ],
+ "shown": [
+  "Run the long suite",
+  "sleep 9",
+  "ok",
+  "ok"
+ ],
+ "before": null,
+ "after": "6963"
+}

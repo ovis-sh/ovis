@@ -16,6 +16,8 @@ const EXPECTED_MS = 10_000;
 export class List {
   #entities = new Map<string, { entity: Entity; json: string }>();
   #listeners = new Set<(event: Event) => void>();
+  /** So many of those who are told have the accounts shown. */
+  #wantLimits = 0;
   #pc: Pc;
   #reading: Promise<void> | undefined;
   #watching = false;
@@ -32,13 +34,17 @@ export class List {
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [] };
   }
 
+  /** Somebody who is told now has the accounts shown. */
+  get wantsLimits(): boolean { return this.#wantLimits > 0; }
+
   /** Tells `listener` everything, then each change, until the function it answers is called. */
-  async listen(listener: (event: Event) => void): Promise<() => void> {
+  async listen(listener: (event: Event) => void, wantsLimits = false): Promise<() => void> {
+    if (wantsLimits) this.#wantLimits += 1;
     await this.refresh();
     listener(this.all());
     this.#listeners.add(listener);
     void this.#watch();
-    return () => { this.#listeners.delete(listener); };
+    return () => { if (this.#listeners.delete(listener) && wantsLimits) this.#wantLimits -= 1; };
   }
 
   all(): Event {
