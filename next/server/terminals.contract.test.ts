@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { join } from "node:path";
+import { unpacker } from "../protocol/unpack.ts";
 import type { TerminalQuery, TerminalWord, ViewerWord } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { HERDR, type Live, LIVE, LIVE_ON_WINDOWS, until } from "./live.fixture.ts";
@@ -13,8 +14,8 @@ type Say = Extract<TerminalWord, { type: "screen" }>;
 
 /** Somebody who looks at a terminal, and says so long after each part to have seen it, or `together` with those that came meanwhile: what it is told, and what was printed since its last whole screen began. */
 function look(terminals: Terminals, pane: string, query: Partial<Record<keyof TerminalQuery, string>> = {}, types = true, seesAfterMs = 0, together = false) {
-  let waits = false;
-  const words: TerminalWord[] = [], decoder = new TextDecoder();
+  let waits = false, silent = false;
+  const words: TerminalWord[] = [], decoder = new TextDecoder(), unpack = query.packed ? unpacker() : (bytes: Uint8Array) => bytes;
   const seen = { words, text: "", bytes: 0, frames: Number(query.seen ?? 0), closed: undefined as number | undefined };
   let refuse = (): void => {};
   const wired = terminals.connect(pane, new URLSearchParams({ viewer: crypto.randomUUID(), columns: "90", rows: "30", ...query }), types, (end) => { refuse = end; return () => {}; })!;
@@ -26,10 +27,10 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
       if (word?.type === "here" && !word.goes_on) seen.frames = 0;
       if (word?.type === "screen") seen.text = "";
       if (typeof message !== "string") {
-        seen.text += decoder.decode(message, { stream: true });
+        seen.text += decoder.decode(unpack(message), { stream: true });
         seen.bytes += message.length;
       }
-      if (word && word.type !== "screen" && word.type !== "shown") return;
+      if (word && word.type !== "screen" && word.type !== "shown" || silent) return;
       const frames = ++seen.frames;
       if (together && waits) return;
       waits = true;
@@ -47,6 +48,8 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
     type: (text: string) => wired.message(new TextEncoder().encode(text)),
     /** herdr goes over blank cells instead of printing them. */
     shows: (text: string) => until(() => Bun.stripANSI(seen.text).replace(/\s/g, ""), (shown) => shown.includes(text.replace(/\s/g, ""))),
+    /** Nothing arrives there any more, which nobody here knows. */
+    dies: () => { silent = true; },
     leave: () => wired.close(1000), lose: () => wired.close(), refuse: () => refuse(),
   };
 }
@@ -282,6 +285,46 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     await until(() => five.words.length, Boolean);
     expect(five.words[0]).toMatchObject({ goes_on: true });
     five.leave();
+  }, 30_000);
+
+  it("packs what is printed for who can read that, and goes on so on the next connection, which may begin with one letter", async () => {
+    const pane = await shell(), plain = look(terminals, pane), viewer = "phone-2", one = look(terminals, pane, { viewer, packed: "1" });
+    await Promise.all([plain.size(), one.size()]);
+    plain.type("seq 1 3000; echo 가''나''다\r");
+    await Promise.all([plain.shows("가나다"), one.shows("가나다")]);
+    expect(one.bytes).toBeLessThan(plain.bytes / 2);
+    one.lose();
+    const two = look(terminals, pane, { viewer, packed: "1", seen: String(one.frames), mark: one.mark });
+    await until(() => two.words.length, Boolean);
+    expect(two.words[0]).toMatchObject({ goes_on: true, packed: true });
+    plain.type("x");
+    await two.shows("x");
+    for (const viewer of [plain, two]) viewer.leave();
+  }, 30_000);
+
+  it("sends no more ahead than a connection takes, also of what cannot be packed, and so all that was missed when it comes back", async () => {
+    const pane = await shell(), viewer = "phone-2", one = look(terminals, pane, { viewer, packed: "1" });
+    await one.size();
+    one.type("seq 1 3000; echo 가''나''다\r");
+    await one.shows("가나다");
+    one.dies();
+    const before = one.bytes, query = { viewer, packed: "1", seen: String(one.frames), mark: one.mark } as const;
+    one.type("head -c 3000000 /dev/urandom | base64; echo 라''마''바\r");
+    // it waits to hear that somebody has seen it
+    await until(async () => { const now = one.bytes; await Bun.sleep(300); return now > before && now === one.bytes; }, Boolean);
+    expect(one.bytes - before).toBeLessThan(700_000);
+    one.lose();
+    // as the host does it, in the middle of what is sent at once
+    let parts = 0;
+    const cut = terminals.connect(pane, new URLSearchParams({ columns: "90", rows: "30", ...query }), true)!;
+    cut.bind({ send: (message) => { if (typeof message !== "string" && ++parts === 2) cut.close(); }, close: () => {} });
+    await until(() => parts, (parts) => parts > 1);
+    // whoever is told all at once has not seen it while that is still sent
+    const two = look(terminals, pane, query, true, 1);
+    await two.shows("라마바");
+    expect(two.words[0]).toMatchObject({ goes_on: true });
+    expect(parts).toBe(2);
+    two.leave();
   }, 30_000);
 
   it("does not know what a viewer had typed before it began, also when the viewer misses the first time it is told", async () => {

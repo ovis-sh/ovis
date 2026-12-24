@@ -54,6 +54,8 @@ export interface OpenPanel {
   url: string;
   profile?: string | undefined;
   placement?: BrowserPanelPlacement | undefined;
+  /** the pane whose agent asked for it, wherever it is put; none where a person did at a window */
+  agentPane?: string | undefined;
 }
 
 export interface BrowserPanelsOptions {
@@ -104,6 +106,8 @@ export class BrowserPanels {
   private readonly panels = new Map<string, KeptPanel>();
   /** the owners read ahead of this PC's kept roster, by panel and tab, each with when it was read (ROSTER_LAG_MS) */
   private readonly ahead = new Map<string, number>();
+  /** by the terminal of an agent's pane on this PC, which agent it was and the panel it opened last since this server started, with the tab it was put into */
+  private readonly byAgents = new Map<string, { agent: string | undefined; id: string; tab: string; at: number }>();
   /** set while an owner is held for having been read ahead: the rosters are asked again then, whether or not one changes */
   private recheck: ReturnType<typeof setTimeout> | undefined;
   private readonly path: string;
@@ -183,6 +187,19 @@ export class BrowserPanels {
     return () => { this.listeners.delete(listener); };
   }
 
+  /** The page the pane's agent opened last, as long as the tab it was put into holds it, and that agent is there. */
+  openedByAgent(paneId: string): { url: string; at: number } | undefined {
+    const opened = this.byAgents.size === 0 ? undefined : this.agentIn(paneId), last = opened && this.byAgents.get(opened.terminal);
+    const panel = last && this.panels.get(last.id);
+    return last && last.agent === opened.agent && panel?.owners.some(({ tab_id }) => tab_id === last.tab) ? { url: panel.url, at: last.at } : undefined;
+  }
+
+  /** A pane of this PC as its roster shows it now: another one may get its id later, but not its terminal. */
+  private agentIn(paneId: string): { terminal: string; agent: string | undefined } | undefined {
+    const pane = this.options.machines().find(({ id }) => id === LOCAL_MACHINE)?.snapshot?.panes.find(({ pane_id }) => pane_id === paneId);
+    return pane && { terminal: pane.terminal_id || paneId, agent: pane.agent ?? undefined };
+  }
+
   private held(id: string): KeptPanel {
     const panel = this.panels.get(id);
     if (panel === undefined) throw new BrowserPanelRefused("browser_panel_closed");
@@ -234,7 +251,7 @@ export class BrowserPanels {
    * a new one. A localhost page is the pane's own PC's; a site opens on this PC alone, whose agent browser draws it.
    * Every refusal leaves what is kept as it was.
    */
-  async open({ machineId, paneId, url: given, profile, placement }: OpenPanel): Promise<BrowserPanel> {
+  async open({ machineId, paneId, url: given, profile, placement, agentPane }: OpenPanel): Promise<BrowserPanel> {
     const url = browserPanelUrl(given);
     if (url === null) throw new BrowserPanelRefused("browser_not_web");
     const drawn = drawnBy(url);
@@ -252,6 +269,8 @@ export class BrowserPanels {
       this.panels.set(panel.id, panel);
     }
     this.listed.add(machineId);
+    const by = agentPane === undefined ? undefined : this.agentIn(agentPane);
+    if (by) this.byAgents.set(by.terminal, { agent: by.agent, id: panel.id, tab: owner.tab_id, at: this.now() });
     const held = panel.owners.find((kept) => kept.tab_id === owner.tab_id);
     if (held === undefined || !sameOwner(held, owner)) {
       panel.owners = [...panel.owners.filter((kept) => kept !== held), owner];

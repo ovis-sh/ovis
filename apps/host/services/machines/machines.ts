@@ -30,7 +30,7 @@ import { addressBootId, addressOrigin, AddressPcError, AddressPcRefused, checkAd
 import { predatesFinish, snapshotAfterStatus } from "../../../../packages/protocol/pane-status.ts";
 import { RemoteFailures } from "./remote-failures.ts";
 import { deleteLegacyRelayPc, readLegacyRelayPcs, readLegacyRelayPcsSnapshot, type LegacyRelayPc, type LegacyRelayPcsSnapshot } from "./legacy-relay-pcs.ts";
-import { DEMANDED_RETRY_INTERVAL_MS, forAlerts, HC_MACHINE_MANAGED, MOVE_OFFER_MS, olderOrderRead, OWN_CHECK_WAIT_MS, OWN_UPDATE_POLL_MS, OWN_UPDATE_START_MS, OWN_UPDATES_AT_ONCE, type Runtime, savedOrigin, SOURCE_CHECK_INTERVAL_MS, type SourceCheck, type SourceProof, type StoredMachine } from "./machines-parts.ts";
+import { DEMANDED_RETRY_INTERVAL_MS, forAlerts, HC_MACHINE_MANAGED, MOVE_OFFER_MS, olderOrderRead, OWN_CHECK_WAIT_MS, OWN_UPDATE_POLL_MS, OWN_UPDATE_START_MS, OWN_UPDATES_AT_ONCE, QUICK_TRIES, type Runtime, savedOrigin, SOURCE_CHECK_INTERVAL_MS, type SourceCheck, type SourceProof, type StoredMachine } from "./machines-parts.ts";
 
 export { DEMANDED_RETRY_INTERVAL_MS, olderOrderRead, OWN_UPDATE_START_MS, OWN_UPDATES_AT_ONCE, PcUpdateRefused, type Runtime, SOURCE_CHECK_INTERVAL_MS, type SourceProof } from "./machines-parts.ts";
 export { AgentNews, bridgeAgentNews } from "./agent-news.ts";
@@ -574,7 +574,7 @@ export class MachineManager {
   }
   private retryLater(runtime: Runtime): void {
     runtime.machine.state = "reconnecting";
-    const delay = Math.min(60_000, 1000 * 2 ** Math.min(runtime.attempts++, 6));
+    const delay = Math.min(60_000, 1000 * 2 ** Math.max(0, ++runtime.attempts - QUICK_TRIES));
     runtime.retryAt = this.now() + delay;
     runtime.retry = setTimeout(() => { runtime.retry = undefined; void this.reconnect(runtime); }, delay); runtime.retry.unref();
     this.emit();

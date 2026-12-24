@@ -1,6 +1,6 @@
 import * as z from "zod/mini";
 import type { Records, Stretch } from "../agents/agent.ts";
-import type { Workspace } from "../protocol/v1.ts";
+import { isSaid, type Workspace } from "../protocol/v1.ts";
 
 type Pull = NonNullable<Workspace["pulls"]>[number];
 
@@ -120,7 +120,7 @@ export class Pulls {
     }
     const { records, record } = chat, said = await records.mark(record), found: Mention[] = [];
     const look = (stretch: Stretch | null): void => {
-      const texts: { at: number | null; text: string; entry?: string }[] = [...stretch?.entries.flatMap((entry) => entry.type === "text" || entry.type === "user" ? [{ at: entry.at, text: entry.text, entry: entry.id }] : []) ?? [], ...stretch?.opened ?? []];
+      const texts: { at: number | null; text: string; entry?: string }[] = [...stretch?.entries.flatMap((entry) => isSaid(entry) ? [{ at: entry.at, text: entry.text, entry: entry.id }] : []) ?? [], ...stretch?.opened ?? []];
       found.push(...texts.flatMap(({ at, text, entry }) => [...text.matchAll(ADDRESS)].map(([address]) => ({ address: address.toLowerCase(), at: at ?? 0, ...entry && { entry } }))).reverse());
     };
     const since = before?.chat.record === record && before.after !== null && now - before.at < LONG_MS ? await records.read(record, { after: before.after }) : null;
