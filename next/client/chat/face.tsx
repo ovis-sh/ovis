@@ -5,10 +5,11 @@ import { Broken } from "../broken.tsx";
 import { Card } from "../card.tsx";
 import { type Back, Composer } from "../composer.tsx";
 import type { Draft } from "../drafts.ts";
+import { go, led, overlays } from "../go.ts";
 import { Held } from "../held.tsx";
 import { useModel } from "../model.tsx";
 import { answerTo } from "../news.ts";
-import { isOpen, isTrouble, type Sent } from "../outbox.ts";
+import { isOpen, isTrouble, openedIn, type Sent } from "../outbox.ts";
 import { later } from "../later.ts";
 import { linkTo, questionIn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
@@ -21,6 +22,9 @@ import { BoxAddress, Live, PictureAddress } from "./markdown.tsx";
 import { ChatReader } from "./reader.ts";
 
 const useOpened = later(() => import("./opened.tsx"));
+/** So long after they sent a command nobody expects any more to be led anywhere for it. */
+const LEADS_MS = 5_000;
+
 /** The chat of a pane, with the question that waits and the box a message is written in. */
 export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }: FaceProps) {
   const { address } = pc, connected = pc.connection === "live", draftKey = `${address}|${pane.id}`;
@@ -51,6 +55,14 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
     again: pc.watch ? null : ({ request, what, draft }) => { outbox.forget(request); void send(what.kind === "message" ? { ...what, ...reader.view() && reader.end(), over: draft ?? what.over } : what); },
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
   }), [terminal, outbox, send, drafts, reader, draftKey, pc.watch]);
+  // a view that a command opened is only in the terminal: it leads there, but nobody who has gone on to something else
+  const view = openedIn(sent);
+  useEffect(() => {
+    const next = drafts.of(draftKey), writes = next.text !== "" || next.files.length > 0 || document.activeElement?.matches(":read-write:not(.composer [role=combobox])");
+    if (!view || !front || document.hidden || overlays() || writes || Date.now() - view.made > LEADS_MS) return;
+    led.at = performance.now();
+    go(linkTo(pc, pane.id, "terminal"), true);
+  }, [view?.request]);
   // into the box, with their files where they were sent from here, before what was begun since; and out of the chat, whose record does not have them
   const returned = (messages: Back): void => {
     const all = messages.map(({ request, text }): Draft => {
@@ -72,7 +84,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
   return (
     <BoxAddress.Provider value={box}><PictureAddress.Provider value={picture}><Live.Provider value={pc.connection === "live"}>
       {/* one can still answer and write, and sees what did not go */}
-      <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{sent.filter((one) => isOpen(one) || isTrouble(one)).map((sent) => <RowView key={sent.request} row={{ kind: "sent", id: sent.request, sent }} reader={reader} act={act} />)}</div>}><ChatBox ref={chat} reader={reader} pane={pane} where={pc.name} connected={connected} known={connected || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} offer={offer} /></Held>
+      <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{sent.filter((one) => isOpen(one) || isTrouble(one)).map((sent) => <RowView key={sent.request} row={{ kind: "sent", id: sent.request, sent }} reader={reader} act={act} />)}</div>}><ChatBox ref={chat} reader={reader} pc={pc} pane={pane} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} offer={offer} /></Held>
       {question && <Card key={question.id} question={question} behind={behind} sent={answered} answer={answer} watch={pc.watch} terminal={terminal} />}
       {pane.page && pane.agent && opened && <opened.Opened key={pane.page.at} pc={pc} pane={pane.id} page={pane.page} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}

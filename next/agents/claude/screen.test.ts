@@ -57,6 +57,15 @@ it.each(dialogs.filter((name) => !name.includes("tabs-typed")))("hands in the op
   expect(press(screen, { options: [], text: null })).toBeNull();
 });
 
+it("shows a table in a plan with its left side, and a quoted command without its bar", () => {
+  const table = ["┌──────┬───────┐", "│ Part │ State │", "├──────┼───────┤", "│ Cart │ done  │", "└──────┴───────┘"];
+  for (const name of ["2.1.356-plan.txt", "2.1.356-plan-tall.txt"]) {
+    const screen = recorded(name).replace(/^ +3\. .*$/m, table.map((row) => `   ${row}`).join("\n"));
+    expect(question(screen)?.about).toContain(`\n${table.join("\n")}`);
+  }
+  expect(question(recorded("2.1.356-approve-long-46.txt"))?.about).not.toContain("│");
+});
+
 it("hands in one's own words, alone and beside ticks", () => {
   for (const name of ["2.1.340-ask-one-50.ansi", "2.1.356-plan.txt", "2.1.340-ask-multi-120.ansi"]) {
     expect(handedIn(recorded(name), { options: [], text: "only on Friday" })).toBe("only on Friday");

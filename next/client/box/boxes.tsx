@@ -13,16 +13,16 @@ import { FileBox } from "./file.tsx";
 import { fixed } from "./files.ts";
 import { ChangesBox } from "./changes.tsx";
 import { type BoxProps, TOOL } from "./frame.tsx";
-import { change, type Open, type Place, withBack } from "./open.ts";
+import { change, type Open, type Place, thingAt, withBack, withMeant } from "./open.ts";
 import { WebBox } from "./web.tsx";
 
 /** Each stands for one thing alone: what it holds is not to be taken for that of another. */
-const nameOf = ({ at, pc, pane }: Pick<BoxProps, "pc" | "pane"> & Pick<Place, "at">): string => [pc.address, fixed(pane, at), at === "changes" && pane.folder].join("|");
+const nameOf = ({ at, pc, pane }: Pick<BoxProps, "pc" | "pane"> & Pick<Place, "at">): string => [pc.address, thingAt(fixed(pane, at)), at === "changes" && pane.folder].join("|");
 /** What stands at a place: a file or a folder, what changed, or a page. */
 export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
-  const [kind, name] = at.split("/"), what = decodeURIComponent(name ?? "");
+  const [kind, name = ""] = at.split("/"), [what = "", named] = name.split(";").map(decodeURIComponent);
   const key = nameOf({ at, ...given });
-  return kind === "file" ? <FileBox key={key} {...given} at={what} /> : kind === "web" ? <WebBox key={key} {...given} at={what} /> : <ChangesBox key={key} {...given} />;
+  return kind === "file" ? <FileBox key={key} {...given} at={what} named={named} /> : kind === "web" ? <WebBox key={key} {...given} at={what} /> : <ChangesBox key={key} {...given} />;
 }
 
 /** The boxes beside a pane, one under the other, and the edge between them and it. */
@@ -47,7 +47,7 @@ function OneBox({ pc, pane, workspace, box: { id, at, pinned, was }, busy }: { p
   </>;
   return <div ref={stands} data-box={id} className="flex min-h-48 flex-1 basis-0 flex-col rounded-md p-0.75">
     <Held of={nameOf({ at, pc, pane })} instead={(again, error) => <section className={`box h-full ${CARD}`}><div className="flex justify-end p-0.75">{after}</div><Broken again={again} error={error} /></section>}><Box pc={pc} pane={pane} at={at} ends={{
-      editing, show: (at) => change(workspace, (all) => all.map((box) => box.id === id ? { ...box, at } : box)),
+      editing, show: (at, meant) => change(workspace, (all) => meant ? withMeant(all, id, at) : all.map((box) => box.id === id ? { ...box, at } : box)),
       before: was.length > 0 && <button type="button" className={`${TOOL} -ml-1.5`} aria-label={t.back} title={t.back} onClick={() => change(workspace, (all) => withBack(all, id))}><ChevronLeft size={18} /></button>,
       after,
     }} /></Held>

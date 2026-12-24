@@ -7,6 +7,8 @@ import { isOpen, type Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
 import { useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
+import type { PcView } from "../pc.ts";
+import { isOn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { settings } from "../settings.ts";
 import { t } from "./words.ts";
@@ -42,14 +44,16 @@ const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]"
 
 export interface Shown { toEnd: () => void }
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
-export function ChatBox({ ref, reader, pane, where, connected, known, sent, carded, act, drafts, draftKey, front, offer }: Pick<FaceProps, "front" | "offer"> & { ref: Ref<Shown>; reader: ChatReader; pane: Pane; /** The name of its PC. */ where: string; connected: boolean; /** What the PC said of the pane still holds. */ known: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
+export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, offer }: Pick<FaceProps, "front" | "offer"> & { ref: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
+  // what the PC said of the pane still holds for a moment after a cut
+  const connected = pc.connection === "live", known = isOn(pc);
   const failed = useSyncExternalStore(reader.subscribe, reader.failed);
   const [reading, setReading] = useState<"older" | "between" | null>(null);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
   // what the browser did to the place is only to be told from a finger before other rows come in
   const settled = useRef((): unknown => null), subscribe = useCallback((changed: () => void) => reader.subscribe(() => { settled.current(); changed(); }), [reader]);
   const view = useSyncExternalStore(subscribe, reader.view);
-  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow, under } = useReading(scroller, content, key), passage = usePassage();
+  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow, under, marking } = useReading(scroller, content, key), passage = usePassage();
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
   const toNewest = useCallback((): void => { reader.leave(); toEnd(); }, [reader, toEnd]);
   useImperativeHandle(ref, () => ({ toEnd: toNewest }), [toNewest]);
@@ -83,7 +87,7 @@ export function ChatBox({ ref, reader, pane, where, connected, known, sent, card
   // where somebody went to what they had found: its last turn goes on in what is left out
   const apart = view?.apart, rows = useMemo(() => apart ? [...rowsOf(apart.entries, [], { resting: false, thinking: settings.thinking, begun: apart.before === null }), GAP, ...own] : own, [apart, own]);
   const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, newest = rows.findLast(({ kind }) => kind !== "foot");
-  if (key !== null && newest && (atEnd || !seen.has(key))) seen.set(key, newest.id);
+  if (key !== null && newest && ((atEnd && !marking.current) || !seen.has(key))) seen.set(key, newest.id);
 
   const read = useCallback((what: "older" | "between", how: Promise<void>): void => { setReading(what); void how.finally(() => setReading(null)); }, []);
   const readOlder = useCallback((): void => read("older", reader.older()), [reader, read]);
@@ -140,7 +144,11 @@ export function ChatBox({ ref, reader, pane, where, connected, known, sent, card
     setNear(part === near ? null : part);
   };
   let part = "";
-  const live: Live = known && status ? { status, since: pane.since } : null;
+  // without a word an agent at work would seem to be done. Before the first connection only that one has its line, or another chat would jump
+  const { connection } = pc, cut = known || (connection === "connecting" && status !== "working") ? null
+    : pc.update === "runs" ? t.updatesOvis : connection === "lost" || connection === "off" ? t.noPc : connection === "update" || connection === "refused" ? `${pc.name} · ${t.connection[connection]}` : t.connection[connection];
+  // where the row of its work stands last, that says it, and nothing moves
+  const live: Live = !status ? null : known ? { status, since: pane.since } : cut && rows.at(-1)?.kind === "work" ? { status: "cut", since: undefined, says: cut } : null;
   // the line that says so: the work it does now, or what led to its question
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
   // it waits for the first word of who may say it. A question of its own comes first
@@ -152,10 +160,10 @@ export function ChatBox({ ref, reader, pane, where, connected, known, sent, card
         <div className={`mx-auto w-full ${begins ? "my-auto" : "mb-auto"} max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text`}>
           {before != null && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={reading === "older"} onClick={readOlder}>{reading === "older" ? t.loading : t.older}</button>}
           {view?.from === "screen" && pane.agent && <p className={note}>{t.fromScreen}</p>}
-          {!view && !failed && <p className={note}>{connected ? t.loading : t.connection.lost}</p>}
+          {!view && !failed && <p className={note}>{connected ? t.loading : cut ?? t.connection[connection]}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
           {empty && !begins && <p className={note}>{t.empty}</p>}
-          {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{where} · {pane.folder}</p></div>}
+          {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{pc.name} · {pane.folder}</p></div>}
           <div ref={content} onCopy={copying} onClickCapture={({ target }) => onPress(target as Element)} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setNear(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
             {rows.map((row, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
@@ -169,6 +177,7 @@ export function ChatBox({ ref, reader, pane, where, connected, known, sent, card
               </div>;
             })}
             {live?.status === "working" && rows.length > 0 && rows.at(-1)!.kind !== "work" && <p className="mt-3 flex min-h-8.5 items-center gap-2 px-1 text-sm text-dim touch:min-h-11"><Working since={live.since} /></p>}
+            {cut && view && !live && <p className="mt-3 flex min-h-8.5 items-center px-1 text-sm text-dim touch:min-h-11" role="status">{cut}</p>}
           </div>
         </div>
       </div>
