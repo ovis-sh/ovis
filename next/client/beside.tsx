@@ -5,7 +5,7 @@ import { Logo, Mark, StatusSign, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { linkTo, panesOf, pcOf, workspacesOf } from "./pcs.ts";
 import { isRead, type ReadMarks } from "./read.ts";
-import { recall, remember } from "./settings.ts";
+import { recall, remember } from "./remember.ts";
 import { t } from "./words.ts";
 
 interface StripProps { pcs: readonly PcView[]; read: ReadMarks; chosen: string | undefined }

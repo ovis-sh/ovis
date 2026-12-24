@@ -210,9 +210,18 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await boxes.nth(1).getByRole("button", { name: "Close" }).click();
     equal(await frame.getByRole("textbox", { name: "note" }).inputValue(), "kept");
     await stand("README.md", `localhost:${served.port}`);
+    // their edge follows the mouse over the page too, which would keep the mouse for itself
+    const width = async (): Promise<number> => Math.round((await boxes.first().boundingBox())!.width), before = await width(), edge = (await page.getByRole("separator", { name: /^Width of the boxes/ }).boundingBox())!;
+    await page.mouse.move(edge.x, 700);
+    await page.mouse.down();
+    await page.mouse.move(edge.x + 40, 700);
+    await page.mouse.move(edge.x + 90, 700);
+    await page.mouse.up();
+    equal(await width(), before - 90);
     await page.reload();
     await see(frame.getByRole("heading", { name: "Payments" }));
     await stand("README.md", `localhost:${served.port}`);
+    equal(await width(), before - 90);
   } },
 
   "a PC that is off stays readable, with the time it was seen": { async walk({ page, pcs, open }) {

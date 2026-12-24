@@ -1,10 +1,10 @@
 import { ChevronLeft, Pin, X } from "lucide-react";
-import { type PointerEvent, type ReactNode, type RefObject, useCallback, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback } from "react";
 import type { Pane } from "../../protocol/v1.ts";
+import { Edge, useSize } from "../edge.tsx";
 import { TOOL } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { paneOf } from "../pcs.ts";
-import { recall, remember } from "../remember.ts";
 import { t } from "../words.ts";
 import { FileBox } from "./file.tsx";
 import { ChangesBox } from "./changes.tsx";
@@ -20,24 +20,14 @@ export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
   return kind === "file" ? <FileBox key={key} {...given} at={what} /> : kind === "web" ? <WebBox key={key} {...given} at={what} /> : <ChangesBox key={key} {...given} />;
 }
 
-const SHARE = "ovis:next-boxes-share", least = 25;
-
-/** The boxes beside a pane, one under the other, and the edge that shares the width between them. */
-export function Beside({ pc, pane: beside, workspace, boxes, face, busy }: { pc: PcView; pane: Pane; workspace: string; boxes: readonly Open[]; /** The other face of the pane. */ face: ReactNode; busy: RefObject<Set<number>> }) {
-  const [share, setShare] = useState(() => Number(recall(SHARE)) || 50), [dragging, setDragging] = useState(false), edge = useRef<HTMLDivElement>(null);
-  const put = (percent: number): void => { const next = Math.min(100 - least, Math.max(least, percent)); setShare(next); remember(SHARE, String(next)); };
-  const drag = ({ clientX, buttons }: PointerEvent): void => {
-    const all = edge.current!.parentElement!.getBoundingClientRect();
-    if (dragging && buttons & 1) put((all.right - clientX) / all.width * 100);
-  };
-  const stop = (): void => setDragging(false);
+/** The boxes beside a pane, one under the other, and the edge between them and it. */
+export function Boxes({ pc, pane: beside, workspace, boxes, face, busy }: { pc: PcView; pane: Pane; workspace: string; boxes: readonly Open[]; /** The other face of the pane. */ face: ReactNode; busy: RefObject<Set<number>> }) {
+  const [size, resize] = useSize("ovis:next-beside-boxes");
   return <>
-    <div ref={edge} role="separator" aria-orientation="vertical" aria-label={t.widthOfBoxes} aria-valuenow={Math.round(share)} aria-valuemin={least} aria-valuemax={100 - least} tabIndex={0}
-      className="relative z-1 -mr-2 w-2 flex-none cursor-col-resize touch-none border-l border-hair hover:bg-hover focus-visible:bg-hover"
-      onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); setDragging(true); }} onPointerMove={drag} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop}
-      onDoubleClick={() => put(50)} onKeyDown={({ key }) => { if (key === "ArrowLeft") put(share + 5); else if (key === "ArrowRight") put(share - 5); }} />
+    <Edge way="across" label={t.widthOfBoxes} size={size} least={280} most={(room) => room * 3 / 4} resize={resize}
+      className="peer relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-0.5 before:w-2 after:absolute after:inset-y-0 after:-left-px after:w-px after:bg-hair hover:after:bg-line-strong focus-visible:after:bg-accent active:after:bg-accent" />
     {/* a page in a box would take the pointer from the edge */}
-    <div style={{ width: `${share}%` }} className={`flex flex-none flex-col divide-y divide-hair overflow-y-auto ${dragging ? "pointer-events-none" : ""}`}>
+    <div style={{ width: size === null ? "50%" : `clamp(25%, 100% - ${size}px, 75%)` }} className="flex flex-none flex-col divide-y divide-hair overflow-y-auto peer-active:pointer-events-none">
       {boxes.map((box) => box.at === "face" ? <div key={box.id} className="flex min-h-48 flex-1 basis-0 flex-col">{face}</div> : <OneBox key={box.id} pc={pc} pane={paneOf(pc, box.pane) ?? beside} workspace={workspace} box={box} busy={busy} />)}
     </div>
   </>;

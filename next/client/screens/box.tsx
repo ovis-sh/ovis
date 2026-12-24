@@ -9,7 +9,7 @@ import { TOOL, useNarrow } from "../parts.tsx";
 import { linkTo, paneOf, workspacesOf } from "../pcs.ts";
 import { t } from "../words.ts";
 
-const useBoxes = later(() => import("../box/beside.tsx"));
+const useBoxes = later(() => import("../box/boxes.tsx"));
 
 /** The box that its address names: alone on a phone, and on a PC beside its pane, whose address it then takes. */
 export function BoxScreen({ pcs, at }: ScreenProps) {
