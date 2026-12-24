@@ -3,6 +3,7 @@ import { Popover } from "@base-ui/react/popover";
 import { AppWindow, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, CircleX, ExternalLink, Layers, ListChecks, type LucideIcon } from "lucide-react";
 import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { type Page, type Pane, type Step, type Task, Work } from "../../protocol/v1.ts";
+import { handy, useBack } from "../back.ts";
 import { within } from "../outbox.ts";
 import { StatusSign, useNarrow, useNow } from "../parts.tsx";
 import { settings } from "../settings.ts";
@@ -83,6 +84,8 @@ function Chip({ label, says, look, seen, onOpen, inside, children }: { label: st
   useEffect(() => { if (!seen) setOpen(false); }, [seen]);
   useEffect(() => { onOpen?.(open); }, [open]);
   const close = (): void => setOpen(false);
+  // from below it is a sheet, which has this itself
+  useBack(close, open && !narrow && handy());
   return <>
     <Popover.Root open={open && !narrow} onOpenChange={setOpen}>
       <Popover.Trigger ref={button} aria-label={says} title={says} className={`relative flex h-8.5 flex-none items-center gap-1.5 rounded-full px-2.5 text-xs tabular-nums touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-1.25 ${look}`}>{children}</Popover.Trigger>

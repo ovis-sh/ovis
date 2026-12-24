@@ -21,7 +21,7 @@ export const FOLDER = made("folder", BLUE), PLAIN = made("default", GREY);
 
 /** The sign of a file, or of a language, by its name; null for one that is of no kind it knows. */
 export function signOf(name: string): Sign | null {
-  const last = name.toLowerCase().replace(/(?::\d+)+$|#l[\d-l]+$/, "").split(/[\\/]/).at(-1)!, ends = last.split(".");
+  const last = name.toLowerCase().replace(/(?::\d+)+(?:-\d+)?$|#l[\d-l]+$/, "").split(/[\\/]/).at(-1)!, ends = last.split(".");
   return BY_NAME.get(last) ?? BY_NAME.get(ends.at(-1)!) ?? null;
 }
 /** The sign of a language of code; null where others have the same one, as C++ has that of C: its word says more. */

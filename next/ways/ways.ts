@@ -1151,12 +1151,12 @@ export const WAYS: Ways = {
     await open();
     const chip = page.locator(".composer").getByRole("button", { name: "1 background task" }), all = page.getByRole("dialog", { name: "Background tasks" }), beside = page.locator("[data-box]");
     // a PC from before knows no helpers, and tells what is said in the pane: those are not the words of one
-    await page.route("**/v1/panes/pay/chat?helper=*", async (route) => { const { helper: _, ...chat } = await (await route.fetch()).json(); await route.fulfill({ json: chat }); });
+    pc.knowsHelpers = false;
     await chip.click();
     await all.getByRole("link", { name: "Read the till" }).click();
     await see(beside.getByRole("alert"));
-    equal(await beside.getByText("It rounds each line.").count(), 0);
-    await page.unroute("**/v1/panes/pay/chat?helper=*");
+    equal(await beside.getByText("테스트 14개가 모두 통과했습니다").count(), 0);
+    pc.knowsHelpers = true;
     await beside.getByRole("button", { name: "Try again" }).click();
     for (const [title, text] of [["Read the till", "It rounds each line."], ["Read the tax", /It rounds the sum/]] as const) {
       await chip.click();
@@ -1671,15 +1671,23 @@ export const WAYS: Ways = {
 
   "a file named in an answer is the sign of its kind and its bare name, and a copy has the whole path": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.another("pay", talk({ type: "text", text: "Look at `src/api/index.ts:12`, src/web/index.ts and docs/plan.md로, also `next/client/`.\n\n[plan.md](/work/docs/plan.md:3) and [what comes next](docs/plan.md), [`cart.ts`](https://example.com/cart.ts)" }));
+    pc.another("pay", talk({ type: "text", text: "Look at `src/api/index.ts:12`, src/web/index.ts and docs/plan.md로, also `next/client/`.\n\n[plan.md](/work/docs/plan.md:3) and [what comes next](docs/plan.md), [`cart.ts`](https://example.com/cart.ts)" },
+      // what only begins as a file keeps all its words, and so does the middle that Markdown takes for strong ones
+      { type: "text", text: "Run `vendor/bin/phpunit tests/a.php` on **src**/pay/a.ts, a `res.json` of TypeScript/Node.js" },
+      { type: "text", text: Array.from({ length: 24 }, (_, n) => `${"x".repeat(n % 9)} src/some-folder/a${n}.ts`).join(" ") }));
     await open();
-    const files = page.locator(".says .file");
+    const files = page.locator(".says").first().locator(".file");
     await until(async () => await files.count() === 6);
     deepEqual(await bare(files), ["api/index.ts:12", "web/index.ts", "plan.md", "client/", "plan.md:3", "what comes next"]);
+    equal(await page.locator(".says").nth(1).innerText(), "Run vendor/bin/phpunit tests/a.php on src/pay/a.ts, a res.json of TypeScript/Node.js");
+    // wherever a line ends, the sign stands on the one its name begins on
+    const rows = page.locator(".says").nth(2).locator(".name");
+    equal(await rows.count(), 24);
+    deepEqual(await rows.evaluateAll((names) => names.filter((name) => { const range = name.ownerDocument.createRange(); range.setStart(name.firstChild!, 0); range.setEnd(name.firstChild!, 1); const letter = range.getBoundingClientRect(), sign = name.lastElementChild!.getBoundingClientRect(); return sign.right > letter.left || Math.abs(sign.top - letter.top) > 8; }).length), 0);
     deepEqual(await Promise.all((await files.all()).map((one) => one.getAttribute("title"))), ["src/api/index.ts:12", "src/web/index.ts", "docs/plan.md", "next/client/", "/work/docs/plan.md:3", "docs/plan.md"]);
     // nothing of the folder has any room, and each has its sign
     for (const whole of await page.locator(".says .file .whole").all()) equal(await whole.evaluate((folder) => folder.getBoundingClientRect().width), 0);
-    await until(async () => await page.locator(".says .file .kind svg").count() === 6);
+    await until(async () => await files.locator(".kind svg").count() === 6);
     // who hears it hears the whole path, and a link says its own words
     for (const [name, to] of [["src/api/index.ts:12", "src%2Fapi%2Findex.ts%3A12"], ["what comes next", "docs%2Fplan.md"]] as const) ok((await page.getByRole("link", { name, exact: true }).getAttribute("href"))!.startsWith(`/next/pane/pay/file/${to}`));
     equal(await page.getByRole("link", { name: "cart.ts", exact: true }).getAttribute("href"), "https://example.com/cart.ts");
@@ -1692,18 +1700,19 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     const at = Date.now(), step = (name: string, summary: string): Entry => ({ type: "tool", id: summary, at, name, summary, ok: true, detail: true });
     pc.another("pay", [
-      { type: "user", id: "go", at, text: "Look at @src/web/index.ts", files: [] }, step("Read", "/work/src/api/index.ts"), step("Edit", "/work/src/web/index.ts"), step("Read", "/work/docs/a plan.md"), step("Bash", "cat docs/plan.md"),
+      { type: "user", id: "go", at, text: "Look at @src/web/index.ts", files: [] }, step("Read", "/work/src/api/index.ts"), step("Edit", "/work/src/web/index.ts"), step("Read", "/work/docs/a plan.md"), step("Edit", "/work/app/(auth)/[id]/page.tsx"), step("Bash", "cat docs/plan.md"), step("Grep", "/api/users"),
       { type: "text", id: "done", at, text: "Done" }, { type: "files", id: "changed", at, changed: ["src/web/index.ts", "docs/a plan.md", "old.py"], added: ["docs/a plan.md"], deleted: ["old.py"] },
     ]);
     await open();
     await see(page.locator(".me .file"));
     deepEqual(await bare(page.locator(".me .file")), ["index.ts"]);
     await page.locator(".work").getByRole("button").tap();
-    // the command is told as it was given, and the two that are called the same are told apart
+    // a command and what is looked for are told as they were given, and the two that are called the same are told apart
     const steps = page.locator(".work li");
-    await until(async () => await steps.count() === 4);
-    deepEqual(await bare(steps.locator(".file")), ["api/index.ts", "web/index.ts", "a plan.md"]);
+    await until(async () => await steps.count() === 6);
+    deepEqual(await bare(steps.locator(".file")), ["api/index.ts", "web/index.ts", "a plan.md", "page.tsx"]);
     await see(steps.getByText("cat docs/plan.md"));
+    await see(steps.getByText("/api/users"));
     await see(page.getByRole("button", { name: "Read /work/src/api/index.ts" }));
     // what became of a file stands before its sign; one that is gone opens nothing
     const changed = page.getByText("3 files changed").locator("xpath=..");
@@ -1714,6 +1723,20 @@ export const WAYS: Ways = {
     const offered = page.getByRole("option").filter({ hasText: "payments.ts" });
     await see(offered);
     await until(async () => await offered.locator(".kind svg").count() === 1);
+  } },
+
+  "a copy out of a file that is read as a page has the whole path of what is named by its end": { async walk({ page, pc, open }) {
+    pc.files.set("/home/me/shop/notes.md", "See `src/api/index.ts` first");
+    await page.addInitScript(`addEventListener("copy", () => { globalThis.wide = document.querySelector(".whole").getBoundingClientRect().width; })`);
+    await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/notes.md")}`);
+    const whole = page.locator("article .whole"), wide = (): Promise<number> => whole.evaluate((folder) => folder.getBoundingClientRect().width);
+    await until(async () => await whole.count() === 1);
+    equal(await wide(), 0);
+    await page.evaluate(`getSelection().selectAllChildren(document.querySelector("article p"))`);
+    await page.keyboard.press("ControlOrMeta+KeyC");
+    // the browser takes the look along: with no size the folder would be pasted unseen
+    await until(async () => await page.evaluate("globalThis.wide > 20"));
+    await until(async () => await wide() === 0);
   } },
 
   "a tap on a message shows its time, and a second hides it": { async walk({ page, pc, open }) {
@@ -3208,6 +3231,39 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.getByRole("log").getByText("count the bolts").count(), 0);
   } },
 
+  "what a PC says went wrong is read in Korean, but for the words of herdr and Git": { async walk({ page, pc, open }) {
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ language: "ko" }))`);
+    await open("/next/new");
+    const start = page.getByRole("button", { name: "시작", exact: true });
+    for (const [said, read] of [["There is no folder /home/me/shop", "폴더가 없어요: /home/me/shop"], ["workspace.create: too many", "workspace.create: too many"]] as const) {
+      pc.refuses = said;
+      await start.tap();
+      await see(page.getByText(read, { exact: true }));
+    }
+  } },
+
+  "a link and a path that are copied from a menu are told of, and what could not be copied": { async walk({ page, open }) {
+    await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { if (globalThis.forbids) throw new Error(); taken.push(text); } } })");
+    await open("/next/pane/pay");
+    const said = page.locator("body > p[role=status]"), copy = async (what: string): Promise<void> => {
+      await page.getByRole("button", { name: "More", exact: true }).tap();
+      await page.getByText(what, { exact: true }).tap();
+    };
+    await copy("Copy link");
+    await see(said.getByText("Link copied", { exact: true }));
+    // it goes by itself
+    await until(async () => await said.textContent() === "");
+    await page.evaluate("globalThis.forbids = true; document.execCommand = () => false");
+    await copy("Copy link");
+    await see(said.getByText("Not copied: the browser did not allow it"));
+    await page.evaluate("globalThis.forbids = false");
+    await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop")}`);
+    await see(page.getByRole("searchbox", { name: "Find a file by its name" }));
+    await copy("Copy path");
+    await see(said.getByText("Path copied", { exact: true }));
+    deepEqual(await page.evaluate("taken"), ["/home/me/shop"]);
+  } },
+
   "new work: an agent in a folder, an earlier conversation in a new tab, and all of it closed again": { async walk({ page, pc, open }) {
     await open("/next/");
     await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
@@ -3700,6 +3756,77 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => path() === "/next/");
   } },
 
+  "a pane that ends leads on once, however long the browser takes and whatever is told or done meanwhile": { async walk({ page, pc, open }) {
+    await slowBack(page);
+    const over = page.getByText("This terminal is not open any more."), search = page.getByRole("search"), lost: string[] = [];
+    page.on("websocket", (socket) => { if (socket.url().includes("/v1/events")) socket.on("close", () => { lost.push(socket.url()); }); });
+    const arrives = async (path: string): Promise<void> => {
+      equal(await over.count(), 0);
+      await page.evaluate("ways.shift()()");
+      await until(() => new URL(page.url()).pathname === path);
+      await until(async () => await search.count() === 0);
+      equal(await page.evaluate("ways.length"), 0);
+      equal(await over.count(), 0);
+    };
+    const waits = (): Promise<void> => until(() => page.evaluate<boolean>("ways.length === 1"));
+    const ends = async (pane: string, meanwhile: () => Promise<void>, path: string): Promise<void> => { pc.ends(pane); await waits(); await meanwhile(); await arrives(path); };
+    const tells = async (change: () => void): Promise<void> => { const title = await page.title(); change(); await until(async () => await page.title() !== title); };
+    const finds = async (pane: string): Promise<void> => {
+      await open(`/next/pane/${pane}/terminal`);
+      await page.getByRole("button", { name: "More" }).tap();
+      await page.getByText("Find in terminal").tap();
+      await see(search);
+    };
+    await open("/next/");
+    await page.getByRole("link", { name: /환불 화면/ }).first().tap();
+    await page.waitForURL("**/next/pane/refund");
+    await ends("refund", () => tells(() => pc.change("retry", { status: "blocked" })), "/next/");
+    // what lies over it is closed by somebody too
+    await finds("log");
+    await ends("log", async () => { await tells(() => pc.change("export", { status: "blocked" })); await search.getByRole("button", { name: "Close" }).tap(); }, "/next/pane/count");
+    // the one beside it ends as well
+    await finds("export");
+    await ends("export", () => tells(() => { pc.ends("retry"); }), "/next/pane/pay");
+    pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", "late", "later"], tabs: ["pay-tab", "late-tab", "later-tab"] }, ...["late", "later"].flatMap((id) => [{ ...pc.entities.get("pane:pay") as Pane, id, title: id, status: "blocked" as const }, { kind: "tab" as const, id: `${id}-tab`, name: null, shape: { pane: id }, alone: null }]));
+    // somebody was on their way to its chat
+    await finds("later");
+    await page.locator("a[data-replace][href='/next/pane/later']").tap();
+    await waits();
+    await tells(() => { pc.ends("later"); });
+    await arrives("/next/pane/late");
+    // and the connection is lost
+    await finds("late");
+    lost.length = 0;
+    await ends("late", async () => { pc.off = true; pc.cut(); await until(() => lost.length > 0); }, "/next/pane/pay");
+  } },
+
+  "whoever ends a terminal and presses once more, as the browser takes long, does not end the next one": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    await slowBack(page);
+    const [count, log] = ["count", "log"].map((pane) => { const terminal = pc.terminal(pane); terminal.print("$ "); return terminal; });
+    const types = (pane: string): Promise<void> => until(async () => page.url().endsWith(`/pane/${pane}/terminal`) && await page.evaluate<boolean>("document.activeElement?.matches('.terminal textarea') === true"));
+    await open("/next/pane/count/terminal");
+    await types("count");
+    await page.evaluate("document.body.append(Object.assign(document.createElement('a'), { id: 'to', href: '/next/pane/log/terminal' })); document.getElementById('to').click()");
+    await types("log");
+    await until(() => log!.opened === 1);
+    await page.keyboard.press("Control+D");
+    pc.ends("log");
+    await until(() => page.evaluate<boolean>("ways.length === 1"));
+    // later than what is pressed at once with the first, and held until they see it
+    await Bun.sleep(600);
+    await page.keyboard.down("Control");
+    await page.keyboard.down("d");
+    await page.evaluate("ways.shift()()");
+    await types("count");
+    await page.keyboard.down("d");
+    await page.keyboard.up("d");
+    await page.keyboard.up("Control");
+    await Bun.sleep(600);
+    await page.keyboard.type("ls");
+    await until(() => count!.typed.includes("ls"));
+    equal(count!.typed, "ls");
+  } },
+
   "the keyboard goes along with who ended a terminal, and with nobody who types elsewhere": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
     pc.put({ ...pc.entities.get("workspace:stock") as Workspace, panes: ["count"], tabs: ["count-tab"] }, { ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", "export", "retry", "log", "late"], tabs: ["pay-tab", "log-tab", "late-tab"] }, { ...pc.entities.get("pane:log") as Pane, id: "late", title: "late" }, { kind: "tab", id: "late-tab", name: null, shape: { pane: "late" }, alone: null }, { kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: .3, first: { pane: "pay" }, second: { split: "right", share: .5, first: { pane: "export" }, second: { pane: "retry" } } }, alone: null });
@@ -4149,6 +4276,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/pay");
     await line.getByRole("button", { name: "2 pull requests, first: Checks are running" }).click();
     await see(page.getByRole("menuitem", { name: /#479 A retry waits longer each time.*Merged/ }));
+  } },
+
+  "a list that was folded while Ovis was updated has what is left of the accounts": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-list-folded", "1"); });
+    // no worker keeps the files, as at an address without https, and what nobody waits for comes without the wait of a first visit
+    await page.addInitScript("Object.defineProperty(navigator, 'serviceWorker', { value: { controller: {}, addEventListener() {}, register: () => new Promise(() => {}) } })");
+    await open();
+    // it is listed there once it has come
+    await until(() => page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => name.includes("/usage-"))));
+    pc.lacks = /\/usage-/;
+    await page.getByRole("button", { name: "Show workspace list" }).click();
+    await page.getByRole("button", { name: /^Subscription usage/ }).click();
+    await see(page.getByRole("dialog", { name: "Subscription usage" }));
   } },
 
   "the list beside the chat keeps the sizes it was drawn to, and folds to a strip": { size: { width: 1280, height: 700 }, async walk({ page, open }) {
@@ -4627,11 +4767,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
 
   "a press on a button counts though its menu comes in the middle of it": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
-    let bring = (): void => {};
-    const asked = new Promise<void>((done) => { bring = done; });
-    await page.context().route(({ pathname }) => /\/assets\/menu-(?!words)/.test(pathname), async (route) => { await asked; await route.continue(); });
+    let bring = (): void => {}, hold = (): void => {};
+    const asked = new Promise<void>((done) => { bring = done; }), held = new Promise<void>((done) => { hold = done; });
+    // what the service worker fetches cannot be held back in WebKit, and it may be there before the menu is asked for
+    await page.addInitScript("delete Navigator.prototype.serviceWorker");
+    await page.context().route(({ pathname }) => /\/assets\/menu-(?!words)/.test(pathname), async (route) => { hold(); await asked; await route.continue(); });
     // the page is not all there before its menu is
     const opened = open("/next/pane/export");
+    await held;
     const pcs = page.getByRole("button", { name: "PCs: 쓰래드리퍼" });
     // one that ended elsewhere just before counts for nothing
     await pcs.hover();
@@ -4730,6 +4873,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 const rowOf = (agents: Locator, name: string): Locator => agents.locator("li > div", { hasText: name });
 /** The field of the search, while one types into it. */
 const search = (page: Page): Locator => page.locator("input[type=search]:focus");
+/** The browser goes back in its history once it is let: `ways` has each step that waits. */
+const slowBack = (page: Page): Promise<unknown> => page.addInitScript(`window.ways = []; for (const name of ["back", "go"]) { const own = History.prototype[name]; History.prototype[name] = function (...to) { ways.push(() => own.apply(this, to)); }; }`);
+
 /** Opens a pane at rest, and waits until what is there already is no news. */
 async function elsewhere(page: Page, open: Way["open"]): Promise<void> {
   await open("/next/pane/count");
@@ -4824,7 +4970,7 @@ export async function tap(what: Locator): Promise<void> {
 }
 
 /** What is to be read of each file: its name, without its sign and the folder that is there for a copy. */
-const bare = (files: Locator): Promise<string[]> => files.evaluateAll((all) => all.map((file) => [...file.childNodes].filter((part) => !/^(?:whole|kind)$/.test((part as unknown as Element).className ?? "")).map(({ textContent }) => textContent).join("")));
+const bare = (files: Locator): Promise<string[]> => files.locator(".name").allTextContents();
 
 async function write(page: Page, text: string): Promise<void> {
   await box(page).fill(text);
