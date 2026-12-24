@@ -86,7 +86,8 @@ export function ModelPill({ control, pane }: { control: ModelControl; pane: Pane
   const inside = <><Mark agent={model && makerOf(model.id) === "agy" ? { id: "agy", name: "" } : pane.agent} size={14} />
     <span className="flex h-5 min-w-0 flex-wrap gap-x-2 overflow-hidden text-left leading-5">
       <span className={`max-w-full truncate text-text group-hover:text-strong ${!model ? "" : model.name === model.id ? "font-mono" : "font-medium"}`} title={model?.id}>{model?.name ?? t.chooseModel}</span>
-      {effort && <span title={t.effort(effort)}>{effort}</span>}
+      {/* behind a name alone, "off" would be said of the model */}
+      {effort && <span title={t.effort(effort)}>{/^(?:off|none)$/.test(effort) && "· "}{effort}</span>}
     </span></>;
   const shape = "group flex h-8.5 min-w-0 items-center gap-2 rounded-full bg-pill px-3 text-xs text-dim";
   if (!program) return <span className={shape} aria-label={t.modelAndEffort}>{inside}</span>;
