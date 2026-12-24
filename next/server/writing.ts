@@ -31,7 +31,19 @@ const LINGER_MS = 10_000;
 
 interface Watched { changed: Set<() => void>; told: Told; until: number; left: number }
 /** What is known of the agent in a pane, from one look to the next. */
-interface Turn { agent: Agent; read(screen: Screen): Words | null; screen: Screen; asks: boolean; words: Words | null; tried: number; telling: Telling | null }
+interface Turn {
+  agent: Agent;
+  read(screen: Screen): Words | null;
+  screen: Screen;
+  asks: boolean;
+  words: Words | null;
+  /** Its record, how that was, and when it was last looked for, and for which part. */
+  chat: { records: Records; record: string } | null;
+  mark: string;
+  tried: number;
+  sought: number | undefined;
+  telling: Telling | null;
+}
 /** The part of an answer that is told, and its record. */
 interface Telling {
   /** null once it was gone from the screen: what comes next may be of another conversation. */
@@ -85,7 +97,7 @@ export class Writing implements Source {
       if ((status === "working" && !background) || (status !== was && (status === "unknown" || status === "blocked"))) this.expect(pane);
       was = status;
       if (!agent?.writes || Date.now() > watched.until) turn = undefined;
-      else if (turn?.agent !== agent) turn = { agent, read: agent.writes(), screen: "", asks: false, words: null, tried: 0, telling: null };
+      else if (turn?.agent !== agent) turn = { agent, read: agent.writes(), screen: "", asks: false, words: null, chat: null, mark: "", tried: 0, sought: undefined, telling: null };
       // a pane that ends just now, or a record that is written anew: the next look tells
       const told = turn ? await this.#look(pane, turn).catch(() => null) : { ...watched.told, text: "" };
       if (!told || (told.text === watched.told.text && (!told.text || told.conversation === watched.told.conversation))) continue;
@@ -104,18 +116,23 @@ export class Writing implements Source {
       if (asks && !turn.asks) {
         // the list looks once a second, and only where the runtime says that somebody has to answer
         this.list.expect(pane);
-        void this.list.refresh();
+        void this.list.news();
       }
       Object.assign(turn, { screen, asks, words: turn.read(screen) });
     }
     const { words } = turn;
+    if (!words) turn.sought = undefined;
     if (!words && turn.telling) turn.telling.part = null;
-    if (words && words.part !== turn.telling?.part && now - turn.tried >= AGAIN_MS) {
-      turn.tried = now;
+    if ((!turn.chat || (words && words.part !== turn.telling?.part)) && (words?.part !== turn.sought || now - turn.tried >= AGAIN_MS)) {
       const { chat } = await this.chats.find(pane);
+      Object.assign(turn, { chat, tried: now, sought: words?.part });
       // what stays in its conversation though nothing on the screen is of that may show the words of a helper
-      if (chat?.agrees) [turn.telling, turn.tried] = [{ part: words.part, conversation: chat.conversation, records: chat.records, record: chat.record, at: now, mark: "", cursor: null, old: [], last: null, landed: false }, 0];
+      if (words && chat?.agrees) turn.telling = { part: words.part, conversation: chat.conversation, records: chat.records, record: chat.record, at: now, mark: "", cursor: null, old: [], last: null, landed: false };
     }
+    const mark = await turn.chat?.records.mark(turn.chat.record) ?? "";
+    // whoever looks is told at once that the record has more, and not at the list's next reading
+    if (mark !== turn.mark) void this.list.news();
+    turn.mark = mark;
     const { telling } = turn, before = this.now(pane);
     if (!telling) return { ...before, text: "" };
     const own = words?.part === telling.part ? words : null;

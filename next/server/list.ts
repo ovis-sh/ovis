@@ -88,6 +88,12 @@ export class List {
     return this.#reading ??= this.#read().finally(() => { this.#reading = undefined; });
   }
 
+  /** The same for who knows of something new: what is being read since before may not have it. */
+  async news(): Promise<void> {
+    await this.#reading;
+    await this.refresh();
+  }
+
   /** Reads the accounts' limits again for somebody who wants to know now. */
   async readLimits(): Promise<void> {
     await this.limits?.again();
