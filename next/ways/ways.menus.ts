@@ -1,6 +1,7 @@
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Pane, Workspace } from "../protocol/v1.ts";
+import type { ScriptedPc } from "./server.ts";
 import { gone, see, tap, until, type Ways } from "./ways.ts";
 import { fingers, middle } from "./ways.terminal.ts";
 
@@ -38,6 +39,16 @@ async function rest(page: Page, on: Locator, ms: number, by = 0): Promise<void> 
   await Bun.sleep(ms);
   await own.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }
+
+const FOLDER = "/home/me/.herdr/worktrees/shop/feat-refund-page";
+const SHOP = { kind: "workspace" as const, id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"], folder: "/home/me/shop", repo: { id: "/home/me/shop/.git", linked: false }, worktrees: "starts" as const };
+/** A repository with a worktree that is open and others that are not. */
+function withTrees(pc: ScriptedPc): void {
+  pc.put(SHOP, { kind: "workspace", id: "refund", name: "환불 화면", panes: ["refund"], tabs: ["refund-tab"], folder: `${FOLDER}/web`, checkout: FOLDER, repo: { id: "/home/me/shop/.git", linked: true }, worktrees: "deletes" });
+  pc.trees = [{ path: "/home/me/shop", branch: "main", open: "checkout" }, { path: FOLDER, branch: "feat/refund-page", open: "refund" }, { path: "/home/me/old", branch: null, detached: true }, { path: "/home/me/lost", branch: "lost", gone: true }];
+}
+const make = (page: Page): Locator => page.getByRole("button", { name: "Create worktree" });
+const field = (page: Page, name: string): Locator => page.getByRole("textbox", { name, exact: true });
 
 export const MENU_WAYS: Ways = {
   "a right click on a workspace has what can be done with it, and a group closes with its worktrees first": { ...PC, async walk({ page, pc, open }) {
@@ -80,71 +91,73 @@ export const MENU_WAYS: Ways = {
     await until(() => new URL(page.url()).pathname === "/next/");
   } },
 
-  "a worktree is made and opened from the menu of its workspace, and its checkout deleted with its changes only when somebody says so twice": { ...PC, async walk({ page, pc, open }) {
-    const home = { kind: "workspace" as const, id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"], folder: "/home/me/shop", worktrees: "starts" as const };
-    const folder = "/home/me/.herdr/worktrees/shop/feat-refund-page", linked = { kind: "workspace" as const, id: "refund", name: "환불 화면", panes: ["refund"], tabs: ["refund-tab"], folder: `${folder}/web`, checkout: folder, worktrees: "deletes" as const };
-    pc.put({ ...home, repo: { id: "/home/me/shop/.git", linked: false } }, { ...linked, repo: { id: "/home/me/shop/.git", linked: true } });
-    pc.trees = [{ path: "/home/me/shop", branch: "main", open: "checkout" }, { path: folder, branch: "feat/refund-page", open: "refund" }, { path: "/home/me/old", branch: null, detached: true }, { path: "/home/me/lost", branch: "lost", gone: true }];
+  "a worktree is made and opened from the menu of its workspace, and what was written waits for whoever looks something up": { ...PC, async walk({ page, pc, open }) {
+    withTrees(pc);
     await open("/next/pane/pay");
-    const checkout = row(page, "workspace", "|checkout"), make = page.getByRole("button", { name: "Create worktree" }), field = (name: string): Locator => page.getByRole("textbox", { name, exact: true });
+    const checkout = row(page, "workspace", "|checkout");
     deepEqual(await menuOf(page, checkout), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close group", "New worktree", "Open worktree…", "Collapse"]);
     await entry(page, "New worktree").click();
     await see(page.getByRole("heading", { name: "New worktree · checkout-api" }));
-    ok(/^worktree\/[a-z]+-[a-z]+-[0-9a-f]{4}$/.test(await field("Branch").inputValue()));
+    ok(/^worktree\/[a-z]+-[a-z]+-[0-9a-f]{4}$/.test(await field(page, "Branch").inputValue()));
     // the proposed name is typed over
-    await has(field("Branch"));
+    await has(field(page, "Branch"));
     await page.keyboard.type("fix/pay twice");
-    equal(await field("Name").inputValue(), "fix-pay twice");
+    equal(await field(page, "Name").inputValue(), "fix-pay twice");
     pc.refuses = "fatal: 'fix/pay twice' is not a valid branch name";
     pc.because = "bad_branch";
-    await make.click();
+    await make(page).click();
     await see(page.getByText("Git can't use this branch name."));
     pc.refuses = null;
-    await field("Branch").fill("fix/pay");
-    await field("Start from").fill("v1.2");
-    await make.click();
+    await field(page, "Branch").fill("fix/pay");
+    await field(page, "Start from").fill("v1.2");
+    await make(page).click();
     await until(() => /\/pane\/new\d+/.test(page.url()));
     deepEqual(pc.layouts.at(-1), { do: "new_worktree", workspace: "checkout", branch: "fix/pay", base: "v1.2", name: "fix-pay", start: { agent: "claude" } });
     // what was written waits for whoever looks something up in between
     await menuOf(page, checkout);
     await entry(page, "New worktree").click();
-    await field("Branch").fill("fix/later");
+    await field(page, "Branch").fill("fix/later");
     await row(page, "agent", "|export").click();
-    await gone(make);
+    await gone(make(page));
     await menuOf(page, checkout);
     await entry(page, "New worktree").click();
-    await see(make);
-    equal(await field("Branch").inputValue(), "fix/later");
+    await see(make(page));
+    equal(await field(page, "Branch").inputValue(), "fix/later");
     // where that is not to be had for a while, the form stays what it is and begins nothing else
-    pc.put({ ...home, worktrees: undefined });
+    pc.put({ ...SHOP, worktrees: undefined });
     await see(page.getByText("Worktrees cannot be made or opened here just now."));
-    ok(await make.isDisabled());
-    pc.put(home);
-    await until(() => make.isEnabled());
+    ok(await make(page).isDisabled());
+    pc.put(SHOP);
+    await until(() => make(page).isEnabled());
     await page.getByRole("group", { name: "Worktree" }).getByRole("button", { name: "Open worktree…" }).click();
-    await gone(make);
+    await gone(make(page));
     await menuOf(page, checkout);
     await entry(page, "New worktree").click();
-    await see(make);
+    await see(make(page));
     await menuOf(page, checkout);
     await entry(page, "Open worktree…").click();
-    await gone(make);
+    await gone(make(page));
     ok(await page.getByRole("button", { name: /^lost/ }).isDisabled());
     equal(await page.getByRole("button", { name: /^main/ }).count(), 0);
     await page.getByRole("button", { name: /^Detached HEAD/ }).click();
     await until(() => pc.layouts.length === 3);
     deepEqual(pc.layouts[2], { do: "open_worktree", workspace: "checkout", path: "/home/me/old" });
+  } },
+
+  "new work becomes a worktree of the folder that is typed, and nothing begins but what was meant": { ...PC, async walk({ page, pc, open }) {
+    withTrees(pc);
+    const checkout = row(page, "workspace", "|checkout");
     // a folder whose name goes on after that of an open one is typed to its end
     await open("/next/new");
     const at = page.getByRole("textbox", { name: "Folder" });
     await at.fill("/home/me/shop");
     await page.getByRole("button", { name: "New worktree" }).click();
-    await has(field("Branch"));
+    await has(field(page, "Branch"));
     // a shell that goes elsewhere takes nobody's form away
-    pc.put({ ...home, folder: "/home/me/shop/web" });
+    pc.put({ ...SHOP, folder: "/home/me/shop/web" });
     await Bun.sleep(300);
-    ok(await make.isEnabled());
-    pc.put(home);
+    ok(await make(page).isEnabled());
+    pc.put(SHOP);
     await at.fill("");
     await at.pressSequentially("/home/me/shop-site");
     equal(await at.inputValue(), "/home/me/shop-site");
@@ -152,29 +165,32 @@ export const MENU_WAYS: Ways = {
     await open("/next/new/checkout");
     await page.getByRole("button", { name: "Codex", exact: true }).click();
     await page.getByRole("button", { name: "New worktree" }).click();
-    await see(make);
+    await see(make(page));
     equal(await page.getByRole("button", { name: "Codex", exact: true }).getAttribute("aria-pressed"), "true");
     // and what nobody answered for in the one is not begun from the other
     pc.loseNext = 1;
     pc.onChange = () => null;
-    await make.click();
+    await make(page).click();
     await see(page.getByRole("button", { name: "Start all the same" }));
     pc.onChange = null;
     await menuOf(page, checkout);
     await entry(page, "New tab with agent…").click();
     await see(page.getByRole("button", { name: "Start", exact: true }));
-    pc.layouts.pop();
+  } },
+
+  "the checkout of a worktree is deleted with its changes only when somebody says so twice": { ...PC, async walk({ page, pc, open }) {
+    withTrees(pc);
     await open("/next/pane/refund");
     pc.dirty.add("refund");
     deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close workspace", "Delete worktree checkout…"]);
     await entry(page, "Delete worktree checkout…").click();
-    await see(asks(page).getByText(`The folder at ${folder} is deleted`));
+    await see(asks(page).getByText(`The folder at ${FOLDER} is deleted`));
     await asks(page).getByRole("button", { name: "Delete", exact: true }).dblclick();
     await see(asks(page).getByRole("alert"));
-    equal(pc.layouts.length, 4);
+    equal(pc.layouts.length, 1);
     await asks(page).getByRole("button", { name: "Delete anyway" }).click();
     await until(() => new URL(page.url()).pathname === "/next/");
-    deepEqual(pc.layouts.slice(3), [{ do: "delete_worktree", workspace: "refund", folder }, { do: "delete_worktree", workspace: "refund", folder, force: true }]);
+    deepEqual(pc.layouts, [{ do: "delete_worktree", workspace: "refund", folder: FOLDER }, { do: "delete_worktree", workspace: "refund", folder: FOLDER, force: true }]);
   } },
 
   "earlier sessions of a workspace, and new work on another PC, are one right click away": { ...PC, async walk({ page, open }) {
