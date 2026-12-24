@@ -50,8 +50,8 @@ function saidBy(row: Json): Told[] {
       ];
     }
     case "tool": {
-      // a service that is connected answers with a list
-      const said = parsed(text), code = said?.["exit_code"], failed = [said, ...Array.isArray(said?.["results"]) ? said["results"] as (Json | null)[] : []].some((one) => one?.["error"]);
+      // under the answer, one line of JSON, Hermes may write what else the model should know. A service that is connected answers with a list
+      const said = parsed(text) ?? parsed(text.split("\n")[0]!), code = said?.["exit_code"], failed = [said, ...Array.isArray(said?.["results"]) ? said["results"] as (Json | null)[] : []].some((one) => one?.["error"]);
       return [{ type: "answer", call: row["tool_call_id"], ok: !code && !failed && !/^\[Tool execution (?:cancelled|skipped)/.test(text), text: typeof code === "number" ? [said!["output"], said!["error"]].filter(Boolean).join("\n") : text, edits: said?.["no_change"] ? [] : Array.isArray(said?.["files_modified"]) ? said["files_modified"] : undefined }];
     }
     default: return [];

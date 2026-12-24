@@ -40,7 +40,7 @@ it("tells which files a turn changed once it is over, wherever reading began", a
   row("assistant", "", null, edit("a", "write_file", "/shop/a.ts"));
   row("tool", JSON.stringify({ bytes_written: 3 }), "a");
   row("assistant", "", null, edit("b", "patch", "/shop/not.ts"));
-  row("tool", JSON.stringify({ error: "no match" }), "b");
+  row("tool", `${JSON.stringify({ error: "no match" })}\n\n[Subdirectory context discovered: shop/AGENTS.md]\nUse tabs`, "b");
   row("assistant", "", null, edit("c", "patch", "b.ts"));
   row("tool", JSON.stringify({ success: true, files_modified: ["/shop/b.ts"] }), "c");
   // it stood there already
