@@ -32,8 +32,9 @@ export interface Way {
   today: (pc?: string, pane?: string, view?: string) => string;
 }
 
-/** The PC opens these screens before today's. Today's are then somebody's choice, or opened for a moment for what only those have, and an address of them has to say so. */
-export const FIRST_HERE = document.querySelector(`meta[name="${FIRST}"]`) !== null;
+const app = (globalThis as { readonly ovisWay?: Way }).ovisWay;
+/** The PC that has served this page opens these screens before today's. Today's are then somebody's choice, or opened for a moment for what only those have, and an address of them has to say so. */
+export const FIRST_HERE = app === undefined && document.querySelector(`meta[name="${FIRST}"]`) !== null;
 const stay = FIRST_HERE ? { [TODAY]: "1" } : {};
 
 const browsers: Way = {
@@ -46,7 +47,7 @@ const browsers: Way = {
   today: (pc = "", pane, view = "") => pc === "" && pane === undefined ? FIRST_HERE ? `/?${TODAY}=1` : "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", ...pane === undefined ? { sidebar: "shown" } : { ws: pane.split(":")[0]!, pane, view }, ...stay })}`,
 };
 
-const way = (globalThis as { readonly ovisWay?: Way }).ovisWay ?? browsers;
+const way = app ?? browsers;
 export const { home: HOME, app: APP, served: SERVED, openSocket, address, download, openAlone, today } = way;
 /** The settings, which only today's Ovis has. Where these screens come first, closing them leads back to the one that is open now. */
 export const settingsAt = (): string => FIRST_HERE ? `/?${new URLSearchParams({ settings: "menu", ...backHere() })}` : today();
