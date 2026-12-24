@@ -103,11 +103,23 @@ export function hermesHomeInPsLine(text: string): string | null {
 }
 
 // The installed launcher sets HERMES_HOME after exec, invisible to Linux /proc/environ.
-// Only interpret a leading launcher option, never a prompt or a subcommand argument.
 async function launcherProfileHome(argv: readonly string[], home: string | null): Promise<string | null> {
   if (!home || !isAbsolute(home) || argv[2] !== "-c" || !isHermesInstalledLauncher(argv)) return null;
-  const flag = argv[4];
-  const selector = flag === "-p" || flag === "--profile" ? argv[5] : flag?.match(/^--profile=(.+)$/)?.[1];
+  // Resuming can put the session ID before the profile. Skip only known launcher
+  // options so a prompt, subcommand or argument after -- cannot select a store.
+  let i = 4;
+  while (i < argv.length) {
+    const arg = argv[i];
+    if (arg === "--cli" || arg?.startsWith("--resume=") || arg?.startsWith("-r=")) {
+      i++;
+    } else if (arg === "--resume" || arg === "-r") {
+      const id = argv[i + 1];
+      if (!id || id.startsWith("-")) return null;
+      i += 2;
+    } else break;
+  }
+  const flag = argv[i];
+  const selector = flag === "-p" || flag === "--profile" ? argv[i + 1] : flag?.match(/^--profile=(.+)$/)?.[1];
   const name = selector?.trim().toLowerCase();
   if (!name || name === "default" || !/^[a-z0-9_][a-z0-9_-]*$/.test(name)) return null;
   const root = await realpath(join(home, ".hermes"));

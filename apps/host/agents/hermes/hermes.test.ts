@@ -75,6 +75,12 @@ describe("a Hermes process's own store", () => {
     try {
       const lookup = (...args: string[]) => processHermesHome(child.pid, [...hermesLauncherArgv, ...args]);
       expect(await lookup("-p", "work", "--cli", "--resume", "previous")).toBe(profile);
+      expect(await lookup("--resume", "previous", "-p", "work")).toBe(profile);
+      expect(await lookup("--cli", "-r", "previous", "--profile", "Work")).toBe(profile);
+      expect(await lookup("--resume=previous", "--profile=work")).toBe(profile);
+      expect(await lookup("--resume", "previous", "--", "-p", "work")).toBeNull();
+      expect(await lookup("--resume", "previous", "-q", "--profile=work")).toBeNull();
+      expect(await lookup("--resume", "--", "-p", "work")).toBeNull();
       expect(await lookup("--profile=work")).toBe(profile);
       expect(await lookup("--profile", "work")).toBe(profile);
       writeFileSync(join(home, ".hermes", "state.db"), "");
