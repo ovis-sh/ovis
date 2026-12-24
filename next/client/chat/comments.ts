@@ -12,8 +12,8 @@ export interface Comment { id: string; quote: string; comment: string; source?: 
 const KEPT = "ovis:reply-comments:", SENDING = "ovis:composer-sending:", DRAFT = "ovis:composer-draft:", LEASE_MS = 120_000;
 /** `chat` names a pane as its draft does: the address of its PC, `|`, its id. */
 export function keyOf(chat: string): string {
-  const [, address, pane] = /^([^|]*)\|(.*)$/s.exec(chat)!;
-  return KEPT + (address ? `remote:${encodeURIComponent(oldName(address))}:${encodeURIComponent(pane!)}` : pane);
+  const [, address, pane] = /^([^|]*)\|(.*)$/s.exec(chat)!, pc = oldName(address!);
+  return KEPT + (pc === "local" ? pane : `remote:${encodeURIComponent(pc)}:${encodeURIComponent(pane!)}`);
 }
 
 const NONE: readonly Comment[] = [];
