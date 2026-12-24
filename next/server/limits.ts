@@ -27,7 +27,8 @@ class Fault extends Error {
   /** `quiet`: so long the maker wants to hear no more of this account, whoever asks. `status`: what it said, or would have said of a key that is none. */
   constructor(readonly problem: NonNullable<Limit["problem"]>, readonly wait = FRESH_MS, readonly quiet = 0, readonly status = 0) { super(problem); }
 }
-const problemOf = (status: number): NonNullable<Limit["problem"]> => status === 401 || status === 403 ? "signed_out" : status === 429 ? "slow_down" : status >= 500 ? "down" : "failed";
+/** `isOver`: a 403 is of a sign-in that is over. */
+const problemOf = (status: number, isOver: boolean): NonNullable<Limit["problem"]> => status === 401 || (status === 403 && isOver) ? "signed_out" : status === 429 ? "slow_down" : status >= 500 ? "down" : "failed";
 
 /** What went wrong, without what it was about: that may be an address. */
 const kindOf = (error: unknown): string => error instanceof Fault ? error.problem : error instanceof Error ? error.name : typeof error;
@@ -196,7 +197,8 @@ export class Limits {
             const said = waitOf(answer.headers.get("retry-after")) || (answer.status === 429 ? FRESH_MS : 0);
             // also where the reader can do without this answer
             quiet = Math.max(quiet, said);
-            throw new Fault(problemOf(answer.status), Math.max(FRESH_MS, said), said, answer.status);
+            const { revoked } = agentOf(agent)!.limits!;
+            throw new Fault(problemOf(answer.status, !revoked || (answer.status === 403 && revoked.test(await answer.text().catch(() => "")))), Math.max(FRESH_MS, said), said, answer.status);
           }, { ...source.account, ids: source.names }, check);
           // this key has none of it, and another one of the same account may
           if (!left) { hasNone = true; if (quiet > SOON_MS) break; continue; }

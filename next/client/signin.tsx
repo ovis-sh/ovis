@@ -3,10 +3,12 @@ import { Check, Copy, ExternalLink, SquareTerminal, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import * as z from "zod/mini";
 import { serviceOf } from "./allowance.ts";
+import { handy, useBack } from "./back.ts";
 import { copy } from "./copy.ts";
 import { go } from "./go.ts";
 import { within } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
+import { inWords } from "./refused.ts";
 import { fetch, HOME, ownAddress } from "./way.ts";
 import { t } from "./limits-words.ts";
 
@@ -30,7 +32,7 @@ async function ask(path: string, body?: unknown): Promise<unknown> {
   const said: unknown = answer.status === 204 ? null : await answer.json().catch(() => null);
   if (answer.ok) return said;
   const { data } = Failed.safeParse(said);
-  throw new Refused(data?.error.code === "follow_unsupported" ? t.onlyInTerminal : data?.error.code === "read_only" ? t.onlyWatches : data?.error.message ?? t.signInFailed, answer.status, data?.error.code ?? "");
+  throw new Refused(data?.error.code === "follow_unsupported" ? t.onlyInTerminal : data?.error.code === "read_only" ? t.onlyWatches : data ? await inWords(data.error.message) : t.signInFailed, answer.status, data?.error.code ?? "");
 }
 /** Whether it is over. Also from a page that is being closed: nobody could end it afterwards, and until it ends the account takes no other sign-in. */
 async function end(login: string): Promise<boolean> {
@@ -128,6 +130,7 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
     setSending(false);
   };
 
+  useBack(close, handy());
   const over = failed !== null || step?.ended === true, main = "flex min-h-8.5 items-center gap-2 self-start rounded-md bg-primary px-4 font-medium text-on-primary disabled:opacity-50 touch:min-h-11";
   const body = (): ReactNode => {
     if (moving) return <p>{t.signInStarts}</p>;

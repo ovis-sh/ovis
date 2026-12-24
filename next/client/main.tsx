@@ -5,7 +5,7 @@ import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
-import { cameAlone, go, onNavigate, led } from "./go.ts";
+import { cameAlone, go, isLeaving, led, onNavigate } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
@@ -16,8 +16,9 @@ import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
 import { besideOf, canBegin, inNeed, isAway, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
+import { useArrange } from "./screens/agents.tsx";
 import { BoxScreen } from "./screens/box.tsx";
-import { List, useListMenu } from "./screens/list.tsx";
+import { List, useListMenu, useUsage } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
 import { LAST, recall, remember } from "./remember.ts";
@@ -27,6 +28,7 @@ import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "
 import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
 import { say } from "./writing.ts";
+import { None } from "./why.tsx";
 import { view } from "./workspaces.ts";
 import "./style.css";
 
@@ -74,12 +76,14 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const here = find(path);
   const shown = here ?? (narrow ? find(recall(LAST) ?? "") : undefined);
 
-  // whoever looks at a pane when it ends goes to the one beside it. Until they are there it is drawn as it was, or all that stands around it would be taken away and made anew
-  const stood = useRef<{ key: string; views: readonly PcView[]; pc: PcView; pane: string }>(undefined), [, again] = useState(0);
+  // whoever looks at a pane when it ends goes to the one beside it, or to the next if that ends before they are there. The browser may take a moment, in which the pane is drawn as it was whatever else is told: or all that stands around it would be taken away and made anew
+  const stood = useRef<{ key: string; views: readonly PcView[]; pc: PcView; pane: string; /** Where it leads, once it does, and whether that is somebody's own doing. */ next?: string; mine?: boolean }>(undefined), [, again] = useState(0);
   const pane = shown?.Screen === PaneScreen ? shown.at["pane"]! : undefined, key = pane === undefined ? "" : `${shown!.at["pc"]}|${pane}`, pc = views.find(({ address }) => address === shown?.at["pc"]);
-  const gone = stood.current?.key === key && pc?.connection === "live" && !paneOf(pc, pane!) ? stood.current : undefined, pcs = gone && here ? gone.views : views;
+  const missing = pane !== undefined && (!pc || (pc.connection === "live" && !paneOf(pc, pane)));
+  const was = stood.current, leads = here && isLeaving() && was?.next !== undefined && was.key === key;
+  const gone = leads || (pc && missing && (was?.key === key || was?.next === key)) ? was : undefined, pcs = gone && here ? gone.views : views;
   // where nothing stands beside the list of a wide window, what was looked at last does; and what was before that, where its PC now says that it has ended, or does not answer while others do
-  const opened = useRef<string>(undefined), came = opened.current === HOME + path, missing = pane !== undefined && (!pc || (pc.connection === "live" && !paneOf(pc, pane)));
+  const opened = useRef<string>(undefined), came = opened.current === HOME + path;
   const last = !narrow && (!shown || (came && (missing || isAway(views, pc!)))) ? lastLooked(views) : undefined;
   useLayoutEffect(() => {
     // its keyboard is for who types nowhere else, nor had begun to in the one before it
@@ -89,18 +93,24 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     if (!came || missing || pc?.connection === "live") opened.current = undefined;
   });
   useLayoutEffect(() => {
+    if (leads) return;
     if (!gone) {
+      const there = was?.next === key;
+      // a key pressed once more, as nothing seemed to happen, is not meant for this one
+      if (there && was.mine) led.at = performance.now();
       // one that is not there when somebody comes to it, as from an old alert, is not answered with another
-      if (pane === undefined || (pc?.connection === "live" && !paneOf(pc, pane))) stood.current = undefined; else if (pc?.connection === "live") stood.current = { key, views, pc, pane };
+      if (pane === undefined || (pc && missing)) stood.current = undefined; else if (pc?.connection === "live") stood.current = { key, views, pc, pane };
+      // whether this one is still there is told later. What led here leads nobody who comes back to it
+      else if (was?.next !== undefined) stood.current = there || was.key === key ? { key, views: was.views, pc: was.pc, pane: was.pane } : undefined;
       return;
     }
     const beside = besideOf(gone.pc, pc!, gone.pane), next = beside === undefined ? "/" : linkTo(pc!, beside).slice(HOME.length);
     // under the list of a phone it is only another one that waits there
     if (!here || beside === undefined) remember(LAST, beside === undefined ? null : next);
     if (!here) { stood.current = undefined; return again((n) => n + 1); }
-    // it is drawn as it was until the address is another: a phone takes a moment to go back, and more may come in meanwhile
-    const mine = ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS;
+    const mine = gone.mine ?? (ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS);
     if (mine) led.at = performance.now();
+    stood.current = { ...gone, key, next: beside === undefined ? "" : `${pc!.address}|${beside}`, mine };
     go(HOME + next, true, !mine);
   });
   useEffect(() => { if (here && !gone) remember(LAST, path); });
@@ -139,10 +149,9 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
 
 /** What a wide window says beside its list while there is nothing to show there. */
 function Nothing({ pcs }: { pcs: readonly PcView[] }) {
-  const own = ownOf(pcs), silent = pcOf(own);
+  const own = ownOf(pcs);
   if (shownOf(pcs).some((pc) => !isAway(pcs, pc) && workspacesOf(pc).length > 0)) return t.pick;
-  if (own.connection !== "live") return t.connection[own.connection];
-  if (silent?.problem) return t.runtimeSilent(silent.runtime);
+  if (own.connection !== "live" || pcOf(own)?.problem) return <None pcs={pcs} pc={own} />;
   return canBegin(pcs, own) ? <a className="text-accent" href={`${HOME}${own.address}/new`}>{t.newWork}</a> : t.noneOpen;
 }
 
@@ -253,7 +262,7 @@ void first.then(() => setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
   withOld().catch(() => {});
-  for (const part of [useNote, useListMenu, usePaneMenu, useBroken, useBoxes]) part.want();
+  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes]) part.want();
 }, navigator.serviceWorker?.controller ? 0 : 3_000));
 // it keeps this page for a time without a connection
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => { await first; active?.postMessage({ keep: `${HOME}/` }); }).catch((error: unknown) => { console.warn(error); });

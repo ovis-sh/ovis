@@ -128,7 +128,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const writing = new Writing(runtime, chats, list);
   const asides = new Asides(chats), named = new Named(files.closed);
-  const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane));
+  const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane), folder && join(folder, "next-sizes.json"));
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns, (pane) => host?.typed(pane));
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request) => Promise<Receipt> | null> = {
@@ -153,7 +153,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     const [conversation, before, after, helper] = ["conversation", "before", "after", "helper"].map((name) => asked.get(name) ?? undefined);
     try {
       if (!entry) {
-        const from = { conversation, before, after }, read = helper === undefined ? await chats.read(pane, from) : await chats.helper(pane, helper, from);
+        const from = { conversation, before, after, once: asked.has("once") }, read = helper === undefined ? await chats.read(pane, from) : await chats.helper(pane, helper, from);
         return read ? Response.json(read satisfies Chat) : failure(404, "not_found", `The agent of ${pane} has no such helper, or is in another conversation`);
       }
       const detail = await chats.detail(pane, conversation ?? "", entry, helper);
@@ -169,7 +169,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     try {
       const folder = pane === null ? null : (await runtime.running(pane)).folder;
       if (request.method === "GET") {
-        const read = (path: string): Promise<Response> => files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
+        const read = (path: string): Promise<Response> => files.read(path, folder, { range: request.headers.get("range"), known: request.headers.get("if-none-match"), download: asked.has("download"), anyLetters: asked.has("letters"), until });
         const answer = await read(path).catch(async (error: unknown) => {
           if (folder === null || !isMissing(error)) throw error;
           const meant = await files.meant(path, folder, asked.get("named"), (below, end) => named.ending(below, end)), [one] = meant.files;
@@ -397,7 +397,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   return {
     alerts: { tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
-    stop() { alerts?.end(); return asides.stop(); },
+    stop() { alerts?.end(); terminals.stop(); return asides.stop(); },
     giveWay: (own) => terminals.giveWay(own),
     socket({ pathname, searchParams }, types, until, owner = null) {
       if (pathname === "/v1/events") return carried(() => news(searchParams, until, owner, types));
