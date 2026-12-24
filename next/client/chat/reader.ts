@@ -61,7 +61,7 @@ export class ChatReader {
       if (!now?.conversation || now.before === null) return;
       const chat = await this.#ask({ conversation: now.conversation, before: now.before });
       // the pane went on to another conversation meanwhile
-      if (chat.fresh) { const { from, conversation, entries, before, after } = chat; this.#show({ from, conversation, entries, before, after }); return; }
+      if (chat.fresh) { const { from, conversation, entries, before, after } = chat; this.#show({ from, conversation, entries, before, after }); return this.#keep(); }
       const have = new Set(now.entries.map(({ id }) => id));
       this.#show({ ...now, entries: [...chat.entries.filter(({ id }) => !have.has(id)), ...now.entries], before: chat.before });
     });
@@ -77,7 +77,7 @@ export class ChatReader {
   get #key(): string { return `chat:${this.address}|${this.pane}`; }
 
   #turn(ask: () => Promise<void>): Promise<void> {
-    const turn = this.#last.then(ask).then(() => { this.#fail(false); }, (error: unknown) => { console.warn(error); this.#fail(true); });
+    const turn = this.#last.then(ask).catch((error: unknown) => { console.warn(error); this.#fail(true); });
     this.#last = turn;
     return turn;
   }
@@ -86,6 +86,7 @@ export class ChatReader {
     const answer = await fetch(`${this.#at}?${new URLSearchParams(from)}`, { signal: AbortSignal.timeout(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`The chat answered ${answer.status}`);
     const chat = Chat.parse(await answer.json());
+    this.#fail(false);
     return { ...chat, entries: known(Entry, chat.entries) };
   }
 

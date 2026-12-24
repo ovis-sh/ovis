@@ -34,7 +34,12 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   }, [scroller]);
 
   // a scroll can be told before the growth of the same moment is: to hold the row where it is now would lose its place
-  const onScroll = useCallback((): void => { settle(); hold(); }, [settle, hold]);
+  const onScroll = useCallback((): void => {
+    // told of what `settle` did, and nobody moved anything since
+    if (held.current && scroller.current?.scrollTop === held.current.at) return;
+    settle();
+    hold();
+  }, [scroller, settle, hold]);
 
   useLayoutEffect(() => {
     const box = scroller.current, rows = content.current;

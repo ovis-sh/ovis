@@ -9,7 +9,7 @@ export type Row =
 
 /** The rows of a conversation, with the answers given from this device at their time and its messages at the end until the record has them. */
 export function rowsOf(entries: readonly Entry[], sent: readonly Sent[]): Row[] {
-  const answers = sent.filter(({ what }) => what.kind === "answer");
+  const answers = sent.filter(({ what }) => what.kind === "answer").sort((a, b) => askedAt(a) - askedAt(b));
   const rows: Row[] = [];
   let before: number | null = null;
   for (const entry of entries) {
@@ -35,8 +35,11 @@ export function hasArrived({ what, state, unsure }: Sent, entries: readonly Entr
   // what never left is not there, though somebody may have written the same elsewhere
   if (what.kind !== "message" || state === "refused" || (state === "waiting" && !unsure)) return false;
   const from = entries.findIndex(({ id }) => id === what.after) + 1;
+  // what it came after is not in sight: only one that was delivered may be anywhere here
+  if (from === 0 && what.after !== null && state !== "delivered") return false;
   // files follow the words as paths
-  return entries.slice(from).some((entry) => entry.type === "user" && (what.text.trim() ? words(entry.text).startsWith(words(what.text)) : what.files.length > 0));
+  const mine = words(what.text), isMine = (said: string): boolean => said === mine || (what.files.length > 0 && said.startsWith(mine));
+  return entries.slice(from).some((entry) => entry.type === "user" && isMine(words(entry.text)));
 }
 
 /**
