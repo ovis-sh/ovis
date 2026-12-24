@@ -3,6 +3,7 @@ import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Edge, useSize } from "./edge.tsx";
 import { press, useKey, written } from "./keys.ts";
+import { stands } from "./moves.ts";
 import { Logo, Mark, StatusSign, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { canBegin, isAway, isOn, linkTo, ownOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
@@ -27,7 +28,7 @@ export function Beside({ list, children, ...strip }: StripProps & { list: ReactN
   return (
     <div className="flex h-full">
       {list && (folded ? <Strip {...strip} plus={plus} unfold={fold(false)} /> : <>
-        <div className="flex flex-none flex-col border-r border-hair bg-chrome" style={{ width: `min(${width ?? 320}px, 50vw)` }}>
+        <div ref={stands} className="flex flex-none flex-col border-r border-hair bg-chrome" style={{ width: `min(${width ?? 320}px, 50vw)` }}>
           <header className="flex h-10.5 flex-none items-center pr-2 pl-3.5"><Logo height={20} /><span className="flex-1" />{plus}
             <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.hideList} title={t.hideList} onClick={fold(true)}><PanelLeft size={16} /></button></header>
           <div className="min-h-0 flex-1">{list}</div>

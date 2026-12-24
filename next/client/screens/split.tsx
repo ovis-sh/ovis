@@ -2,6 +2,7 @@ import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRe
 import { fair, panesIn, shareAt } from "../../protocol/shape.ts";
 import type { Pane, Shape, Tab } from "../../protocol/v1.ts";
 import { go } from "../go.ts";
+import { stands } from "../moves.ts";
 import { CARD } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, paneOf } from "../pcs.ts";
@@ -66,7 +67,7 @@ function Frame({ pc, pane, on, area, head, children }: { pc: PcView; pane: Pane;
   const choose = (): void => { if (!on) go(linkTo(pc, pane.id), true); };
   return (
     <section style={css(area)} aria-label={pane.title} onPointerDownCapture={choose} onFocus={choose} className="absolute flex flex-col wide:p-0.75">
-      <div data-on={(head && on) || undefined} className={CARD}>{head}{children}</div>
+      <div ref={stands} data-on={(head && on) || undefined} className={CARD}>{head}{children}</div>
     </section>
   );
 }
