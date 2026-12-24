@@ -171,6 +171,26 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     for (const one of [left, right]) one.leave();
   }, 30_000);
 
+  it("hands the size on, once the last who had it is gone, to who wants it only as long as nobody else does", async () => {
+    // a page that is loaded again is somebody else, and comes while the connection it had before still counts
+    const pane = await shell(), query = { columns: "50", rows: "20", fit: "alone" } as const, before = look(terminals, pane, query), page = look(terminals, pane, query);
+    expect(await page.size()).toBe("50x20");
+    before.leave();
+    page.type("stty size\r");
+    await page.shows("20 50");
+    expect(page.words.flatMap((word) => word.type === "screen" ? [`${word.columns}x${word.rows}`] : [])).toEqual(["50x20"]);
+    // from then on it is its own
+    page.say({ type: "size", columns: 45, rows: 22 });
+    expect(await until(page.size, (size) => size === "45x22")).toBe("45x22");
+    // who said since then to want none gets none
+    const [other, not] = [["70", "25"], ["60", "24"]].map(([columns, rows]) => look(terminals, pane, { columns: columns!, rows: rows!, fit: "alone" })) as [ReturnType<typeof look>, ReturnType<typeof look>];
+    expect(await Promise.all([other.size(), not.size()])).toEqual(["45x22", "45x22"]);
+    not.say({ type: "own", wish: 1 });
+    page.leave();
+    expect(await until(not.size, (size) => size === "70x25")).toBe("70x25");
+    for (const one of [other, not]) one.leave();
+  }, 30_000);
+
   it("goes on where a lost connection was: types what that sent once, tells how much that is, and shows only what is new", async () => {
     const pane = await shell(), viewer = "phone-1";
     const one = look(terminals, pane, { viewer, fit: "always" });
