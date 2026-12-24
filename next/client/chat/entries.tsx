@@ -26,7 +26,6 @@ type Tool = Extract<Entry, { type: "tool" }>;
 /** What the agent does now, for the row that says so: since when it works, or that it waits for an answer. */
 export type Live = { status: "working" | "blocked" | "cut"; since: number | undefined; /** Why nobody can say how it goes on. */ says?: string } | null;
 
-const BUBBLE = "me ml-auto w-fit max-w-[92%] rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-4 py-3 text-chat/[1.65] text-strong wide:max-w-[80%]";
 const LINE = "flex min-h-8.5 w-full items-center gap-2 rounded-md px-1 text-left text-sm text-dim touch:min-h-11";
 
 /** One row of the chat. It is drawn again only when something in it changed, however long the chat is. */
@@ -48,15 +47,18 @@ function RowIn({ row, live = null, reader, act }: RowProps) {
   switch (entry.type) {
     case "user": return <>
       <Pictures of={entry} reader={reader} look="justify-end" />
-      {(entry.text !== "" || !entry.pictures) && <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
-        <div className={`${BUBBLE} m-0 min-w-0`}><Said text={entry.text} /><Files names={entry.files} /></div><Foot text={entry.text} at={entry.at} own />
-      </div>}
+      {(entry.text !== "" || !entry.pictures) && <Bubble text={entry.text} files={entry.files} at={entry.at} />}
     </>;
     case "text": return <>{entry.text !== "" && <div className="says"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
     case "note": return <NoteRow note={entry} />;
     case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
   }
 }
+
+/** A message of a person, with its time and a copy of it: the same on its way and once the record has it. */
+const Bubble = ({ text, files, at, look = "" }: { text: string; files: readonly string[]; at: number | null; look?: string }): ReactNode => <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
+  <div className={`me m-0 ml-auto w-fit max-w-[92%] min-w-0 rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-4 py-3 text-chat/[1.65] text-strong wide:max-w-[80%] ${look}`}><Said text={text} /><Files names={files} /></div><Foot text={text} at={at} own />
+</div>;
 
 type Reader = Pick<ChatReader, "detail" | "picture">;
 
@@ -241,7 +243,7 @@ const WHILE_MS = 2_000;
 /** Whether it is a while since then. */
 function useWhile(since: number): boolean {
   const [now, setNow] = useState(Date.now);
-  useEffect(() => { const timer = setTimeout(() => setNow(Date.now()), Math.max(0, since + WHILE_MS - Date.now())); return () => clearTimeout(timer); }, [since]);
+  useEffect(() => { const timer = setTimeout(() => setNow(since + WHILE_MS), Math.max(0, since + WHILE_MS - Date.now())); return () => clearTimeout(timer); }, [since]);
   return now - since >= WHILE_MS;
 }
 /** What is to be told of a message, but for one that simply goes or went: only where that takes a while, and at the last of so many (`n`). */
@@ -269,7 +271,7 @@ function MessageRow({ sent, waits, act }: { sent: Sent; waits: Extract<Row, { ki
   return (
     <div className="mine">
       {pictures.length > 0 && <div className={`${SHOTS} justify-end ${look}`}>{shots && <shots.Leaving files={pictures} />}</div>}
-      {(sent.what.text !== "" || others.length > 0) && <div className={`${BUBBLE} ${look}`}><Said text={sent.what.text} /><Files names={others.map(({ name }) => name)} /></div>}
+      {(sent.what.text !== "" || others.length > 0) && <Bubble text={sent.what.text} files={others.map(({ name }) => name)} at={sent.made} look={look} />}
       <Went sent={sent} act={act} said={said} />
     </div>
   );

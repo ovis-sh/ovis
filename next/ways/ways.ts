@@ -563,13 +563,15 @@ export const WAYS: Ways = {
     await gone(page.getByRole("button", { name: "Stop" }));
   } },
 
-  "a message that went is told to a screen reader alone, and stands as it does once the record has it": { async walk({ page, pc, open }) {
+  "a message that went is told to a screen reader alone, and stands as it does once the record has it": { size: { width: 700, height: 844 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.another("pay", talk({ type: "user", text: "hello" }, { type: "text", text: "Hello to you" }));
+    // longer than the window, so that whatever grows moves the others
+    pc.another("pay", talk({ type: "user", text: "hello" }, ...Array.from({ length: 30 }, (_, i) => ({ type: "text" as const, text: `Hello to you, ${i}` }))));
     pc.change("pay", { status: "idle" });
     await open();
-    await see(page.getByText("Hello to you"));
-    await write(page, "Fix it");
+    await see(page.getByText("Hello to you, 29"));
+    const send = async (text: string): Promise<void> => { await box(page).fill(text); await box(page).press("Enter"); };
+    await send("Fix it");
     await said(page, "Sent");
     const words = page.getByText("Fix it"), before = await rest(words);
     await Bun.sleep(1_000);
@@ -577,6 +579,41 @@ export const WAYS: Ways = {
     pc.say("pay", { type: "user", id: "fix", at: Date.now(), text: "Fix it", files: [] });
     await gone(page.locator(".mine"));
     equal(await rest(words), before);
+    // one that goes while nobody sees the page is told once somebody does
+    const hide = (hidden: boolean): Promise<unknown> => page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    pc.delayMs = 500;
+    await send("And this");
+    await hide(true);
+    await Bun.sleep(1_000);
+    equal(await page.locator("[aria-live=polite]").getByText("Sent", { exact: true }).count(), 1);
+    await hide(false);
+    await said(page, "Sent", 2);
+  } },
+
+  "of what was sent only that waits its turn which the agent is not at yet": { async walk({ page, pc, open }) {
+    // there is no record before its first words
+    pc.another("count", []);
+    await open("/next/pane/count");
+    const tells = (...all: string[]): Promise<void> => until(async () => JSON.stringify(await page.locator(".mine").getByRole("status").allTextContents()) === JSON.stringify(all));
+    await write(page, "Count the bolts");
+    pc.change("count", { status: "working", since: Date.now() });
+    // a command is carried out at once
+    for (const words of ["/status", "And the nuts", "And the screws"]) await write(page, words);
+    await tells("", "", "", "2 messages wait their turn");
+    // the next one is its own as soon as a turn ends, and between two it rests for a moment
+    await page.evaluate(`{ globalThis.lines = []; new MutationObserver(() => lines.push([...document.querySelectorAll(".mine [role=status]")].at(-1)?.textContent)).observe(document.querySelector("[role=log]"), { subtree: true, childList: true, characterData: true }); }`);
+    pc.say("count", { type: "user", id: "bolts", at: Date.now(), text: "Count the bolts", files: [] }, { type: "text", id: "forty", at: Date.now(), text: "There are 40.", ends: true });
+    await tells("", "", "Waits its turn");
+    pc.change("count", { status: "idle" });
+    await Bun.sleep(500);
+    pc.change("count", { status: "working", since: Date.now() });
+    await Bun.sleep(500);
+    await tells("", "", "Waits its turn");
+    equal((await page.evaluate<(string | undefined)[]>("lines")).includes(""), false);
+    // nobody knows how far it is while the PC cannot be reached
+    pc.off = true;
+    pc.cut();
+    await tells("", "", "");
   } },
 
   "a message says when it takes long, and the last of those that wait for the agent how many they are": { async walk({ page, pc, open }) {
@@ -781,16 +818,16 @@ export const WAYS: Ways = {
     await until(() => pc.typed.length === 2);
     pc.change("pay", { status: "working" });
     await page.clock.fastForward("00:30");
-    const row = page.locator(".mine", { hasText: "Look into the refunds" }), both = page.getByText("2 messages wait their turn"), waits = row.getByText("Waits its turn");
+    const row = page.locator(".mine", { hasText: "Look into the refunds" }), waits = row.getByText("Waits its turn");
     // while it works, it may still come to it, also where its record is not found for a moment
-    await see(both);
+    await see(waits);
     pc.unread.add("pay");
     pc.change("pay", { chat: "unread" });
     await see(page.getByText("Only the terminal"));
     await Bun.sleep(300);
     pc.unread.delete("pay");
     pc.change("pay", { chat: "read" });
-    await see(both);
+    await see(waits);
     // it makes its conversation shorter at rest, and keeps what is said meanwhile
     pc.waits.add("pay");
     pc.change("pay", { status: "done" });

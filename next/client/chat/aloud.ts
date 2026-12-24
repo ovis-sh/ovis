@@ -31,9 +31,11 @@ export function Aloud({ reader, address, pane, question, sent, here, live }: { r
   // who sees the page sees no word of it
   const going = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => {
-    if (hears && sent.some(({ request, what, state, opened }) => what.kind === "message" && state === "delivered" && !opened && going.current.has(request))) say(t.sent);
+    // what went while nobody saw the page is said once somebody does
+    if (here && hidden) return;
+    if (here && sent.some(({ request, what, state, opened }) => what.kind === "message" && state === "delivered" && !opened && going.current.has(request))) say(t.sent);
     going.current = new Set(sent.filter(isOpen).map(({ request }) => request));
-  }, [hears, sent]);
+  }, [here, hidden, sent]);
 
   const view = useSyncExternalStore(reader.subscribe, reader.view), heard = useSyncExternalStore(reader.subscribe, reader.heard), conversation = view?.conversation;
   // of one that nobody knows the status of it may be only a step, and so it is where anything but the text ends the turn
