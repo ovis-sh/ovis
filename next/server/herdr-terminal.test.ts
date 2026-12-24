@@ -29,7 +29,7 @@ it("is over for who looks where herdr cannot hold it again, so that they come ag
 
 it("does not take a change of some cells for the whole screen", async () => {
   const told: string[] = [];
-  let print = (_: string): void => {};
+  let print!: (screen: string) => void;
   const terminal = await herdrTerminal({
     size: async () => ({ columns: 4, rows: 2 }), place: async () => "",
     hold: (_, __, took) => {
