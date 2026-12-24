@@ -3,6 +3,7 @@ import { type FileHandle, lstat, open, readdir, readFile, realpath, stat } from 
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import type { Folder } from "../protocol/v1.ts";
+import type { Until } from "./index.ts";
 
 /** Why a file is not given or not written; `message` names no path. */
 export class Refused extends Error {
@@ -42,8 +43,8 @@ export class Files {
   /** `kept`: folders nobody reaches into, beside the ones in KEYS: where Ovis has its own records. */
   constructor(private readonly kept: readonly string[] = []) {}
 
-  /** The folder's entries, or the file, whole or the part that `range` wants. `folder` is the pane's, for a path that begins nowhere. */
-  async read(path: string, folder: string, { range = null, download = false }: { range?: string | null; download?: boolean } = {}): Promise<Response> {
+  /** The folder's entries, or the file, whole or the part that `range` wants, `until` the right to it ends. `folder` is the pane's, for a path that begins nowhere. */
+  async read(path: string, folder: string, { range = null, download = false, until }: { range?: string | null; download?: boolean; until?: Until | undefined } = {}): Promise<Response> {
     const real = await this.reach(path, folder);
     if ((await lstat(real)).isDirectory()) return Response.json(await list(real), { headers: { "cache-control": "no-store" } });
     const file = await this.#open(real, constants.O_RDONLY);
@@ -71,7 +72,7 @@ export class Files {
       const init = { status: wanted ? 206 : 200, headers };
       if (to <= start.length) return new Response(start.subarray(from, to), init);
       streams = true;
-      return new Response(stream(file, from, to), init);
+      return new Response(stream(file, from, to, until), init);
     } finally { if (!streams) await file.close(); }
   }
 
@@ -96,6 +97,9 @@ export class Files {
           await put(file, before).catch(() => { /* the first fault is the one to tell */ });
           throw error;
         }
+        // an editor that puts a new file in the place of the old one did so meanwhile: ours went into the old one
+        const mine = await file.stat({ bigint: true });
+        if (await identity(real) !== `${mine.dev}:${mine.ino}`) throw new Refused(409, "moved", "The file was replaced just now");
         return tagOf(text);
       } finally { await file.close(); }
     });
@@ -239,25 +243,34 @@ async function put(file: FileHandle, bytes: Uint8Array): Promise<void> {
   await file.sync();
 }
 
-/** The file from one place to before another, closed at the end and when nobody reads on. */
-function stream(file: FileHandle, from: number, to: number): ReadableStream<Uint8Array> {
-  let at = from;
+/** The file from one place to before another, closed at the end, when nobody reads on and when the right to it ends. */
+function stream(file: FileHandle, from: number, to: number, until: Until | undefined): ReadableStream<Uint8Array> {
+  let at = from, open = true, released = (): void => {};
+  const close = async (): Promise<void> => {
+    if (!open) return;
+    open = false;
+    released();
+    await file.close();
+  };
   return new ReadableStream<Uint8Array>({
+    start(reader) { released = until?.(() => { if (open) reader.error(new Error("The right to this file ended")); void close().catch(() => {}); }) ?? released; },
     async pull(reader) {
       try {
         const bytes = await part(file, at, Math.min(PART, to - at));
+        if (!open) return;
         at += bytes.length;
         if (bytes.length > 0) reader.enqueue(bytes);
         // cut short meanwhile: an end before the length that was told is a fault to who reads
         if (bytes.length === 0) throw new Error("The file ended early");
         if (at < to) return;
-        await file.close();
+        await close();
         reader.close();
       } catch (error) {
-        await file.close().catch(() => {});
+        if (!open) return;
+        await close().catch(() => {});
         reader.error(error);
       }
     },
-    cancel: () => file.close().catch(() => {}),
+    cancel: () => close().catch(() => {}),
   }, { highWaterMark: 0 });
 }
