@@ -9,6 +9,7 @@ import { Code } from "./code.tsx";
 import { Drawing, isDrawing } from "./drawing.tsx";
 import { t } from "../words.ts";
 import { formulas } from "./formula.ts";
+import { isPath, pathsIn } from "./paths.ts";
 
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
 const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas });
@@ -32,7 +33,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
 
 const each = (tokens: readonly Token[] | undefined, show: (token: Token) => ReactNode): ReactNode => tokens?.map((token, i) => <Fragment key={i}>{show(token)}</Fragment>);
 const blocks = (tokens: readonly Token[]): ReactNode => each(tokens, block);
-const inline = (tokens: readonly Token[] | undefined, text = ""): ReactNode => tokens ? each(tokens, words) : plain(text);
+const inline = (tokens: readonly Token[] | undefined, text = ""): ReactNode => tokens ? each(tokens, words) : pathsIn(plain(text)).map((part, i) => typeof part === "string" ? part : <OfThePc key={i} path={part.path}>{part.path}</OfThePc>);
 
 function block(token: Token): ReactNode {
   switch (token.type) {
@@ -114,7 +115,7 @@ function words(token: Token): ReactNode {
     case "strong": return <strong>{inline(token.tokens)}</strong>;
     case "em": return <em>{inline(token.tokens)}</em>;
     case "del": return <del>{inline(token.tokens)}</del>;
-    case "codespan": { const code = <code>{token["text"]}</code>; return isLocalPage(token["text"]) ? <Link href={token["text"]}>{code}</Link> : FILE.test(token["text"]) ? <OfThePc path={token["text"]}>{code}</OfThePc> : code; }
+    case "codespan": { const code = <code>{token["text"]}</code>; return isLocalPage(token["text"]) ? <Link href={token["text"]}>{code}</Link> : isPath(token["text"]) ? <OfThePc path={token["text"]}>{code}</OfThePc> : code; }
     case "br": return <br />;
     // the list draws its own
     case "checkbox": return null;
@@ -157,9 +158,6 @@ export const PictureAddress = createContext<(named: string) => string | null>(()
 export const Live = createContext(true);
 /** In the words of a link, which leads where it says and not to a file they name. */
 const Within = createContext(false);
-/** A word that is surely a file: it has a folder before it and an end after its name. */
-const FILE = /^(?:~\/|\.{0,2}\/|\.{1,2}\\|[a-z]:[\\/])?(?:[\p{L}\p{N}\p{M}_@.+-]+[\\/])+[\p{L}\p{N}\p{M}_@+-][\p{L}\p{N}\p{M}_@.+-]*\.[a-z\d]{1,8}(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?$/iu;
-
 function OfThePc({ path, children }: { path: string; children: ReactNode }) {
   const address = useContext(BoxAddress);
   if (useContext(Within)) return children;
