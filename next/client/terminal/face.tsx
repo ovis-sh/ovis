@@ -6,6 +6,7 @@ import { looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../
 import { Uploaded } from "../../protocol/v1.ts";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
+import { behind, isCommand, MOST } from "../chat/comments.ts";
 import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { pcOf } from "../pcs.ts";
@@ -78,11 +79,14 @@ export function TerminalFace({ pc, pane, drafts, front, offer }: FaceProps) {
     };
   }, [address, id, keeps, round]);
   const quote = pane.agent && types ? (text: string): void => {
-    const to = `${address}|${id}`, words = quoted(pane.title, text);
+    const to = `${address}|${id}`, draft = drafts.of(to), words = quoted(pane.title, text), all = behind(draft.text, words);
+    if (!words) return box!.unmark();
+    // after a `!` what stands in a terminal would be run
+    const why = isCommand(draft.text) ? t.noQuote : all.length > MOST ? t.tooLong : null;
+    box!.note(why ?? t.isQuoted);
+    if (why) return;
     box!.unmark();
-    if (!words) return;
-    drafts.add(to, { text: `${drafts.of(to).text ? "\n" : ""}${words}`, files: [] }, (all) => !looksLikeKey(all));
-    box!.note(t.isQuoted);
+    drafts.put(to, { ...draft, text: all });
   } : null;
   return (
     <section className="terminal relative flex min-h-0 flex-1 flex-col px-safe-0" style={{ background: colorsNow().background }}>
@@ -121,9 +125,9 @@ function Over({ box, quote, again }: { box: TerminalBox; quote: ((text: string) 
   const [shown, line] = useBox(box);
   const { above, foreign, asked, copy, note, marked } = shown;
   return <>
-    <Notices box={box} line={line} shown={shown} again={again}>{copy !== null && <Said><span className="min-w-0 flex-1 truncate">{t.wantsCopy}</span><button type="button" className={`${SMALL} bg-hover`} onClick={() => void box.copy(copy)}>{t.copy}</button><button type="button" className={`${SMALL} text-dim`} onClick={() => box.uncopied()}>{t.dismiss}</button></Said>}</Notices>
+    <Notices box={box} line={line} shown={shown} again={again}>{copy !== null && <Said><span className="min-w-0 flex-1 truncate">{t.wantsCopy}</span><button type="button" className={`${SMALL} bg-hover`} onClick={() => void box.copy(copy)}>{t.copy}</button><button type="button" className={`${SMALL} text-dim`} onClick={() => box.uncopied()}>{t.dismiss}</button></Said>}
+      {marked && quote && <button type="button" className="pointer-events-auto flex min-h-8.5 items-center gap-2 self-center rounded-lg border border-hair-strong bg-raised px-3 text-sm font-medium text-strong shadow-card" onMouseDown={(event) => event.preventDefault()} onClick={() => quote(marked)}><Quote size={16} />{t.quote}</button>}</Notices>
     {note !== null && <p className="pointer-events-none absolute inset-x-0 bottom-3 z-10 mx-auto w-max max-w-[90%] truncate rounded-full border border-hair-strong bg-raised px-3 py-1.5 text-sm shadow-card" role="status">{note}</p>}
-    {marked && quote && <button type="button" className="absolute bottom-2 left-2 z-10 flex min-h-8.5 items-center gap-2 rounded-lg border border-hair-strong bg-raised px-3 text-sm font-medium text-strong shadow-card" onMouseDown={(event) => event.preventDefault()} onClick={() => quote(marked)}><Quote size={16} />{t.quote}</button>}
     {above && <button type="button" className={ROUND} aria-label={t.toEnd} title={t.toEnd} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
       // a glide that a finger stops takes the click with it in Chromium. One from a keyboard has none of the pointer's
       onPointerUp={() => box.toEnd()} onClick={({ detail }) => { if (detail === 0) box.toEnd(); }}><ArrowDown size={18} /></button>}

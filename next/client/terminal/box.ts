@@ -25,7 +25,7 @@ export interface Shown {
   above: boolean;
   /** Marked by a finger: what, and where its ends are. */
   marks: { text: string; at: Handles | null } | null;
-  /** Marked by the mouse, which has copied it. */
+  /** Marked by the mouse, which has copied it; not where `marks` has it. */
   marked: string;
   /** The keys of the key bar that are held for the next one. */
   latch: ModifierLatch;
@@ -111,7 +111,7 @@ export class TerminalBox {
       noKey: () => this.note(t.noKey),
       typed: (bytes, mouse) => this.#typed(bytes, mouse),
       link: opened.link,
-      marked: (text) => { this.#show({ marked: text }); void this.copy(text); },
+      marked: (text) => { if (!touch) this.#show({ marked: text }); void this.copy(text); },
       // the other way to copy takes the focus, in the middle of what somebody types: that is for a tap
       copies: (text) => { if (settings.copies) void (async () => navigator.clipboard.writeText(text))().catch(() => this.#show({ copy: text })); },
       secret: (question) => this.#show({ question }),
