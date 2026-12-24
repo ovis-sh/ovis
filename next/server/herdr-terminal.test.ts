@@ -1,0 +1,58 @@
+import { expect, it } from "bun:test";
+import { herdrTerminal, inPieces } from "./herdr-terminal.ts";
+
+it("cuts a long paste in no letter and at no line's end in two", () => {
+  const cut = (end: string): string[] => inPieces(Buffer.from(`${"x".repeat(999_999)}${end}more`).toString("latin1")).map((piece) => Buffer.from(piece, "latin1").toString().replace(/^x+/, ""));
+  expect(cut("가")).toEqual(["", "가more"]);
+  expect(cut("\r\n")).toEqual(["", "\r\nmore"]);
+  expect(cut("!")).toEqual(["!", "more"]);
+  // bytes that are no letters at all are all there too
+  const none = "\x80".repeat(1_000_001);
+  expect(inPieces(none).join("") === none).toBe(true);
+});
+
+it("is over for who looks where herdr cannot hold it again, so that they come again", async () => {
+  let holds = 0;
+  const over = Promise.withResolvers<void>(), ended = Promise.withResolvers<string | undefined>();
+  const terminal = await herdrTerminal({
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "another",
+    hold: () => {
+      if (holds++) throw new Error("no such program");
+      return { over: over.promise, type() {}, size() {}, paint() {}, leave: over.resolve, kill() {} };
+    },
+  }, null, true);
+  terminal.look({ screen() {}, print() {}, shown() {}, end: ended.resolve }, 0);
+  expect(await ended.promise).toBeUndefined();
+  expect(holds).toBe(2);
+  await terminal.leave();
+});
+
+it("does not take a change of some cells for the whole screen", async () => {
+  const told: string[] = [];
+  let print!: (screen: string) => void;
+  const terminal = await herdrTerminal({
+    size: async () => ({ columns: 4, rows: 2 }), place: async () => "",
+    hold: (_, __, took) => {
+      print = (screen) => took(Buffer.from(`\x1b[?2026h${screen}\x1b[?2026l`).toString("latin1"));
+      return { over: new Promise(() => {}), type() {}, size() {}, paint() {}, leave() {}, kill() {} };
+    },
+  }, null, false);
+  terminal.look({ screen: () => told.push("screen"), print: (bytes) => told.push(Bun.stripANSI(Buffer.from(bytes).toString())), shown: () => told.push("shown"), end() {} }, 0);
+  // the last letter of both rows was there before
+  print("\x1b[1;1Hde→\x1b[2;1Hde→");
+  expect(told).toEqual([]);
+  print("\x1b[1;1Hde→\x1b[1;4HX\x1b[2;1H한\x1b[2;3H글");
+  expect(told).toEqual(["screen", "de→X한글", "shown"]);
+});
+
+it("does not say that herdr has what was typed where herdr then lets nobody in", async () => {
+  const over = Promise.withResolvers<void>();
+  let got = 0;
+  const terminal = await herdrTerminal({
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "",
+    // a program that is slow to answer reads its input all the same
+    hold: () => ({ over: over.promise, type() { got++; setTimeout(over.resolve, 100); }, size() {}, paint() {}, leave() {}, kill() {} }),
+  }, null, false);
+  expect(await terminal.type(Buffer.from("rm x\r")).catch(() => "nobody knows")).toBe("nobody knows");
+  expect(got).toBe(1);
+});

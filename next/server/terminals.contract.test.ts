@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { join } from "node:path";
 import type { TerminalQuery, TerminalWord, ViewerWord } from "../protocol/v1.ts";
-import { HERDR, type Live, LIVE, until } from "./live.fixture.ts";
+import { ask } from "./ask.ts";
+import { HERDR, type Live, LIVE, LIVE_ON_WINDOWS, until } from "./live.fixture.ts";
 import { Terminals } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 
@@ -50,7 +52,7 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
 }
 
 // herdr-core is there with OVIS_TEST_HC_BIN
-for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
+for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(!here)(name, () => {
   let live: Live, turns: Turns, terminals: Terminals;
   beforeAll(async () => {
     live = await start();
@@ -71,10 +73,23 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await one.shows("30 90 ");
     await Bun.sleep(200);
     // ctrl+b is herdr's own key, and `q` after it would leave
-    for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "\x1b[200~c\x02", "d\x1b[20", "1~\x02", ...KEYS, "!"]) one.type(part);
+    for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "\x1b[200~c\x02d\x1b[201~\x02", ...KEYS, "!"]) one.type(part);
     // herdr is told it by its Latin name
     await one.shows(`^Bq^[[AM-jM-0M-^@^C^[[200~a^Mb^[[201~^[[200~c^Bd^[[201~^B${KEYS.map((key) => (name === "herdr" ? key.replace("12640::", "").replace(";12640u", "u") : key).replace("\x1b", "^[")).join("")}!`);
     expect(one.typed()).toBe(new TextEncoder().encode(`${start}\x02q\x1b[A가\x03\x1b[200~a\rb\x1b[201~\x1b[200~c\x02d\x1b[201~\x02${KEYS.join("")}!`).length);
+  }, 30_000);
+
+  it("gives a program that asks for the mouse its clicks and the wheel", async () => {
+    const pane = await shell(), one = look(terminals, pane, { fit: "always" });
+    await one.size();
+    one.type("stty raw -echo; printf '\\033[?1002h\\033[?1006h'; exec cat -v\r");
+    await until(() => one.typed(), Boolean);
+    await Bun.sleep(300);
+    const reports = ["[<0;5;3M", "[<32;6;3M", "[<0;6;3m", "[<64;5;3M", "[<65;5;3M"];
+    // one that somebody only writes about is text
+    for (const part of [...reports.map((report) => `\x1b${report}`), "[<0;1;1M"]) one.type(part);
+    await one.shows(`${reports.map((report) => `^[${report}`).join("")}[<0;1;1M`);
+    one.leave();
   }, 30_000);
 
   it("keeps the size of who is there when somebody else looks or types, and gives it back when who wanted another leaves", async () => {
@@ -250,8 +265,8 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
   }, 30_000);
 });
 
-const [{ here, start }, core] = LIVE;
-it.skipIf(!here)("herdr: says when somebody else has the terminal, and takes it when asked to", async () => {
+const core = LIVE[1];
+for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: says when somebody else has the terminal, and takes it when asked to`, async () => {
   await using live = await start();
   const pane = await live.open(live.root, ["sh"]);
   // two servers, as the old Ovis and the new one are
@@ -261,6 +276,8 @@ it.skipIf(!here)("herdr: says when somebody else has the terminal, and takes it 
   // one who may only look takes it from nobody
   for (const [query, types] of [[{}, true], [{ take: "1" }, false]] as const) {
     const two = look(here, pane, query, types);
+    // also where they type at once
+    two.type("not here\r");
     await until(() => two.closed, Boolean);
     expect(two.words.at(-1)).toEqual({ type: "end", why: "taken" });
   }
@@ -269,6 +286,65 @@ it.skipIf(!here)("herdr: says when somebody else has the terminal, and takes it 
   await until(() => one.closed, Boolean);
   expect(one.words.at(-1)).toEqual({ type: "end", why: "taken" });
   three.leave();
+}, 30_000);
+
+for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: types into a program that stops in the middle of an update of the screen, and as much as anybody types at once`, async () => {
+  await using live = await start();
+  // an attach reads what is no paste in small parts, and herdr throws away what is more than 1,024 of those before the program reads
+  const plain = name === "herdr" ? 300_000 : 1_100_000;
+  const pane = await live.open(live.root, ["sh", "-c", `stty raw -echo; printf '\\033[?2026h'; head -c 6; printf '\\033[?2026l'; head -c ${1_200_004 + plain} | tr -d x; exec cat`]);
+  await Bun.sleep(300);
+  // another size would end the update
+  const one = look(new Terminals(live.runtime, new Turns()), pane);
+  const from = Date.now();
+  for (const key of "abcdef") one.type(key);
+  await one.shows("abcdef");
+  // none of them waited for the screen by itself
+  expect(Date.now() - from).toBeLessThan(12_000);
+  // herdr itself takes no more than 1 MiB at once
+  one.type(`\x1b[200~${"x".repeat(1_200_000)}가\x1b[201~`);
+  one.type(`${"x".repeat(plain)}!`);
+  await one.shows("abcdef가!");
+  one.leave();
+}, 30_000);
+
+it.skipIf(!LIVE[0].here)("herdr: opens a pane by the name it had in another workspace", async () => {
+  await using live = await LIVE[0].start();
+  const pane = await live.open(live.root, ["sh", "-c", "echo moved; exec cat"]);
+  await live.open(live.root, ["sh"]);
+  await ask(live.socket, "pane.move", { pane_id: pane, destination: { type: "new_workspace" } });
+  const one = look(new Terminals(live.runtime, new Turns()), pane);
+  await one.shows("moved");
+  one.leave();
+}, 30_000);
+
+it.skipIf(!LIVE_ON_WINDOWS.here)("herdr as on Windows: opens a pane that has all of its tab for now in that size, and one its window has no room for", async () => {
+  await using live = await LIVE_ON_WINDOWS.start();
+  const pane = await live.open(live.root, ["sh"]), other = (fit: object) => look(new Terminals(live.runtime, new Turns()), pane, fit);
+  // a row less than its place is no border there: somebody left it so
+  await other({ columns: "60", rows: "39", fit: "always" }).size();
+  const after = other({ take: "1" });
+  expect(await after.size()).toBe("119x40");
+  after.leave();
+  // a program that has all of the screen has no scrollbar beside it
+  const full = await live.open(live.root, ["sh", "-c", "printf '\\033[?1049h'; sleep 1; stty size > full; printf '%*s' $(cut -d' ' -f2 full) | tr ' ' x; exec cat"]);
+  const [fullRows, fullColumns] = (await until(() => Bun.file(join(live.root, "full")).text(), Boolean)).trim().split(" ");
+  await Bun.sleep(300);
+  const wide = look(new Terminals(live.runtime, new Turns()), full);
+  expect(await wide.size()).toBe(`${fullColumns}x${fullRows}`);
+  wide.leave();
+  await live.runtime.change({ do: "split", pane, to: "right" });
+  await live.runtime.change({ do: "alone", pane, on: true });
+  await ask(live.socket, "pane.send_text", { pane_id: pane, text: "stty size > size\r" });
+  const [rows, columns] = (await until(() => Bun.file(join(live.root, "size")).text(), Boolean)).trim().split(" ");
+  const one = look(new Terminals(live.runtime, new Turns()), pane);
+  expect(await one.size()).toBe(`${columns}x${rows}`);
+  one.leave();
+  let least = pane;
+  for (let left = 40; left >= 1; left /= 2) least = (await live.runtime.change({ do: "split", pane: least, to: "down" }))!;
+  const small = look(new Terminals(live.runtime, new Turns()), least);
+  expect(await small.size()).toMatch(/x2$/);
+  small.leave();
 }, 30_000);
 
 it.skipIf(!core.here)("herdr-core: shows one who is far behind the end of a program that is over by then", async () => {
@@ -421,7 +497,7 @@ it.skipIf(!core.here)("herdr-core: tells a program that asks the colours and the
   two.leave();
 }, 30_000);
 
-it.skipIf(!here)("herdr: gives a pane back its size when a window of herdr is opened, unless the size is wanted whoever looks", async () => {
+for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: gives a pane back its size when a window of herdr is opened, unless the size is wanted whoever looks`, async () => {
   await using live = await start();
   const terminals = new Terminals(live.runtime, new Turns()), query = { columns: "50", rows: "20", fit: "alone" } as const;
   const [first, second] = [await live.open(live.root, ["sh"]), await live.open(live.root, ["sh"])];
@@ -439,7 +515,10 @@ it.skipIf(!here)("herdr: gives a pane back its size when a window of herdr is op
   await until(phone.size, (size) => Number(size?.split("x")[0]) > 100);
   expect(phone.words.findLast((word) => word.type === "screen")).toMatchObject({ yours: false });
   expect(await wants.size()).toBe("50x20");
-  for (const one of [phone, wants]) one.leave();
+  // one who takes it away and wants no size gets that of the window, and not what the other made of it
+  const taken = look(new Terminals(live.runtime, new Turns()), second, { take: "1" });
+  await until(taken.size, (size) => size?.split("x").every((cells) => Number(cells) > 40) ?? false);
+  for (const one of [phone, wants, taken]) one.leave();
   window.kill();
   await window.exited;
 }, 30_000);

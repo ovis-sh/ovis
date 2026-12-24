@@ -3,10 +3,10 @@
  * reached is known here and nowhere else in what the new Ovis uses. Who may ask for what is decided before, by the same
  * rules as for this PC itself (nextPath in ../access/auth.ts): the other PC only sees this one, which drives it.
  */
-import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
-import type { Until } from "../../../../next/server/index.ts";
+import { LOCAL_MACHINE, pcServerId } from "../../../../packages/protocol/machines.ts";
+import type { Host, Until } from "../../../../next/server/index.ts";
 import type { Wired } from "../../../../next/server/terminals.ts";
-import { ViewerWord } from "../../../../next/protocol/v1.ts";
+import { type OtherPc, ViewerWord } from "../../../../next/protocol/v1.ts";
 import { jsonResponse } from "../../platform/http.ts";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
 import { socketHandler } from "../../platform/socket-handler.ts";
@@ -23,16 +23,26 @@ const ANSWERED = ["content-type", "content-range", "content-disposition", "accep
 const ANSWER_MS = 55_000;
 
 /** The other PCs as today's list names and orders them. A machine of herdr-core does not answer `/v1` yet. */
-export const nextPcs = (machines: Pick<MachineManager, "list">): { id: string; name: string }[] =>
-  machines.list().filter(({ id, kind }) => id !== LOCAL_MACHINE && kind !== "hc").map(({ id, name }) => ({ id, name }));
+const nextPcs = (machines: Pick<MachineManager, "list">): OtherPc[] =>
+  machines.list().filter(({ id, kind }) => id !== LOCAL_MACHINE && kind !== "hc").map((machine) => {
+    const { id, name, kind, updating, ovis_update, update_error } = machine;
+    return { id, name, server: pcServerId(machine), way: kind, update: updating ? "runs" : ovis_update?.updatable ? update_error ? "failed" : "offered" : undefined };
+  });
+
+/** What the new Ovis is told of them, and how it asks one itself. */
+export const nextHost = (machines: MachineManager | null): Pick<Host, "server" | "others" | "ask"> => ({
+  server: () => machines?.list().find(({ id }) => id === LOCAL_MACHINE)?.server_id,
+  others: () => machines ? nextPcs(machines) : [],
+  ask: async (pc, path, signal, waits) => machines ? passOn(machines, pc, path, new Request(`http://pc${path}`, { signal }), !waits) : fail(404, "not_found", "There is no such PC here"),
+});
 
 /** Passes a request on to `path` (`/v1/…`, with its query) of a PC, `until` the right to it ends. `watches`: who asks may only watch, and does not hurry a PC that is off. */
-export async function passOn(machines: Pick<MachineManager, "endpoint" | "kindOf" | "retryNow">, id: string, path: string, request: Request, watches: boolean, until?: Until): Promise<Response> {
+export async function passOn(machines: Pick<MachineManager, "endpoint" | "kindOf" | "stateOf" | "retryNow">, id: string, path: string, request: Request, watches: boolean, until?: Until): Promise<Response> {
   if (machines.kindOf(id) === undefined) return fail(404, "not_found", "There is no such PC here");
   const there = machines.endpoint(id);
   if (!there) {
     if (!watches) machines.retryNow(id);
-    return fail(503, "machine_offline", "This PC is disconnected");
+    return machines.stateOf(id) === "error" ? refused() : fail(503, "machine_offline", "This PC is disconnected");
   }
   const headers = pick(request.headers, ASKED);
   headers.set("authorization", `Bearer ${there.token}`);
@@ -47,7 +57,7 @@ export async function passOn(machines: Pick<MachineManager, "endpoint" | "kindOf
     const passed = pick(answer.headers, ANSWERED), type = passed.get("content-type") ?? "";
     // an Ovis from before /v1 answers a path it does not know with its page; and a 401 is about this PC's key, not about who asks here
     const instead = answer.ok && type.startsWith("text/html") ? fail(409, "pc_update_required", "Update Ovis on that PC to see it here.")
-      : answer.status === 401 ? fail(502, "machine_refused", "That PC does not let this one in any more") : null;
+      : answer.status === 401 ? refused() : null;
     if (instead || !answer.body) {
       over();
       await answer.body?.cancel();
@@ -82,6 +92,9 @@ function ending(body: ReadableStream<Uint8Array>, over: () => void): ReadableStr
     cancel(why) { over(); return reader.cancel(why); },
   }, { highWaterMark: 0 });
 }
+
+/** That PC took back what it once gave this one, which is no reason to sign in here. */
+const refused = (): Response => fail(502, "machine_refused", "That PC does not let this one in any more");
 
 const pick = (headers: Headers, names: readonly string[]): Headers => new Headers(names.flatMap((name) => {
   const value = headers.get(name);

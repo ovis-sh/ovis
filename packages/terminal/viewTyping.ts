@@ -224,8 +224,11 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     try { term.paste(pasted); } finally { pasting = false; }
   };
   const press = (key: string, held: StickyModifiers): void => type(keyBytes(key, held, modes()));
+  let sent: Promise<void> = Promise.resolve(), over = false;
   return {
     type, paste, press, commit,
+    /** Settles once the Enter of the last line is out. */
+    sent: (): Promise<void> => sent,
     /** A whole line, and the Enter that ends it. */
     send: (line: string): void => {
       const from = cursorRow(term);
@@ -233,12 +236,19 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
       else type(line);
       forgetTyped(options.pane);
       const enter = (): void => press("Enter", NO_STICKY_MODIFIERS);
-      if (options.agent()) setTimeout(enter, ENTER_AFTER_MS);
+      if (options.agent()) sent = new Promise((done) => { setTimeout(() => {
+        // also of a line that was the last thing done here
+        if (over) options.typed(utf8.encode("\r"), false); else enter();
+        done();
+      }, ENTER_AFTER_MS); });
       else enter();
       if (!secret()) rememberOnceEchoed(term, options.pc, line, from);
     },
     /** before a whole new screen, which says anew what the program asked for */
     reset: (): void => { otherKeys = 0; },
-    detach: (): void => { for (const undo of off) undo(); },
+    detach: (): void => {
+      over = true;
+      for (const undo of off) undo();
+    },
   };
 }

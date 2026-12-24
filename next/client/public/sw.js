@@ -137,10 +137,13 @@ async function takeBack(alert) {
   setTimeout(() => { void self.registration.getNotifications({ tag: alert.tag }).then((all) => { for (const old of all) if (old.data?.mark === alert.mark) old.close(); }); }, OVER_MS);
 }
 
+/** Where the PC with the alert's pane is: another one answers and is shown behind the one that sent the alert. */
+const behind = ({ pc }) => pc === undefined ? "" : `/pc/${encodeURIComponent(pc)}`;
+
 /** Answers from the alert. Whoever does not hear that it arrived is told so. */
 async function answer(alert, option) {
   // the PC knows a request that it had before
-  const answered = await reach(`/v1/panes/${encodeURIComponent(alert.pane)}/answer`, "POST", { request: newId(), question: alert.question, options: [option], text: null });
+  const answered = await reach(`${behind(alert)}/v1/panes/${encodeURIComponent(alert.pane)}/answer`, "POST", { request: newId(), question: alert.question, options: [option], text: null });
   const result = answered?.said?.result, words = ALERT_WORDS[alert.language];
   if (result !== "delivered") await unanswered(alert, result === "gone" ? words.gone : words.unsure);
 }
@@ -151,9 +154,9 @@ async function unanswered(alert, body) {
 
 /** Of two taps the last one counts, whichever window comes to the front first. */
 let taps = 0;
-async function open({ pane }) {
+async function open(alert) {
   const tap = ++taps;
-  const there = pane ? `/next/pane/${encodeURIComponent(pane)}` : PAGE, all = await windows();
+  const there = alert.pane ? `/next${behind(alert)}/pane/${encodeURIComponent(alert.pane)}` : PAGE, all = await windows();
   const window = all.find(({ focused }) => focused) ?? all[0];
   if (!window) return self.clients.openWindow(there);
   // before it is in front, for a phone may refuse that; and after, for a page that slept did not hear it

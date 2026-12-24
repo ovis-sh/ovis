@@ -19,9 +19,18 @@ const cells = z.coerce.number().check(z.int(), z.gte(1), z.lte(1_000));
 export const Status = z.enum(["working", "blocked", "done", "idle", "unknown"]);
 export type Status = z.infer<typeof Status>;
 
+/**
+ * Another PC, which this one passes requests on to: it answers all of /v1 under /pc/:id. `server` is what a PC is by
+ * itself, whatever it is called and whoever names it. `way`: how it is reached, `address` where somebody typed its
+ * address. `update`: a newer Ovis can be put on it from here, by today's /api/machines/:id/update; that was `offered`, `runs`, or `failed` the last time.
+ */
+export const OtherPc = z.object({ id, name: z.string(), server: z.optional(z.string()), way: z.optional(z.string()), update: z.optional(z.enum(["offered", "runs", "failed"])) });
+export type OtherPc = z.infer<typeof OtherPc>;
+
 export const Pc = z.object({
   kind: z.literal("pc"),
   name: z.string(),
+  server: z.optional(z.string()),
   runtime: z.enum(["herdr", "herdr-core"]),
   /** The runtime's version, null until it answered once. */
   version: z.nullable(z.string()),
@@ -29,8 +38,9 @@ export const Pc = z.object({
   problem: z.nullable(z.string()),
   /** The workspaces in the order to show them. */
   workspaces: z.array(id),
-  /** The other PCs this one passes requests on to: each answers all of /v1 under /pc/:id. */
-  others: z.optional(z.array(z.object({ id, name: z.string() }))),
+  others: z.optional(z.array(OtherPc)),
+  /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
+  usage: z.optional(z.nullable(z.boolean())),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -165,12 +175,18 @@ export const keyOf = (entity: Entity): string => entity.kind === "pc" ? "pc" : `
  * One event. `all` comes first on every connection, and again to a reader too slow for the changes; it replaces
  * everything known, so there is nothing to catch up on. A `change` carries whole entities, never parts, and the keys
  * of those that are gone. `watch`: the device that reads may only look, and whatever would type or change something is refused.
+ *
+ * With `?others` the stream also tells of each PC of `Pc.others`, for a browser opens only six to one address: `pc` says of
+ * which, and is not there for the PC that is asked. One is `away` that says nothing: it is `off` or out of reach; its Ovis
+ * is older than this and has to be `update`d; or it `refused` the PC that asks for it. An `all` says that it is back.
  */
+const pc = z.optional(id);
 export const Event = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("all"), entities: z.array(z.unknown()), watch: z.optional(z.literal(true)) }),
-  z.object({ type: z.literal("change"), put: z.array(z.unknown()), gone: z.array(z.string()) }),
+  z.object({ type: z.literal("all"), pc, entities: z.array(z.unknown()), watch: z.optional(z.literal(true)) }),
+  z.object({ type: z.literal("change"), pc, put: z.array(z.unknown()), gone: z.array(z.string()) }),
+  z.object({ type: z.literal("away"), pc: id, why: z.enum(["off", "update", "refused"]) }),
 ]);
-export type Event = { type: "all"; entities: Entity[]; watch?: true } | { type: "change"; put: Entity[]; gone: string[] };
+export type Event = { type: "all"; pc?: string; entities: Entity[]; watch?: true } | { type: "change"; pc?: string; put: Entity[]; gone: string[] } | { type: "away"; pc: string; why: "off" | "update" | "refused" };
 
 /** The items of a list this version knows; the others belong to a newer one. */
 export const known = <Schema extends z.ZodMiniType>(schema: Schema, items: readonly unknown[]): z.infer<Schema>[] =>
@@ -334,8 +350,8 @@ export type Changed = z.infer<typeof Changed>;
 
 /**
  * What opens the WebSocket /v1/panes/:pane/terminal, in its address. Binary frames on it are the terminal's own bytes:
- * what it prints one way, what somebody types the other, a paste in brackets whole in one of them. Text frames are the
- * words below.
+ * what it prints one way, what somebody types the other, a key, a report of the mouse and a paste in brackets each whole
+ * in one of them. Text frames are the words below.
  *
  *   viewer         an id this viewer makes up and keeps while it shows the terminal, over every connection it needs for that
  *   seen           how many frames of the screen it has shown so far: the binary ones, `screen` and `shown`. It comes back
@@ -459,8 +475,8 @@ export type Load = z.infer<typeof Load>;
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
 const language = z.enum(["en", "ko"]);
-/** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. */
-export const AlertWishes = z.object({ questions: z.boolean(), finished: z.enum(["off", "long", "always"]), failed: z.boolean() });
+/** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. `off`: the PCs it wants to hear nothing of, each by its `server` or its name; one that leaves this out hears of the PC alone that it asks. */
+export const AlertWishes = z.object({ questions: z.boolean(), finished: z.enum(["off", "long", "always"]), failed: z.boolean(), off: z.optional(z.array(z.string())) });
 export type AlertWishes = z.infer<typeof AlertWishes>;
 
 /**
@@ -481,13 +497,13 @@ export const AlertDevice = z.object({ endpoint: z.string(), keys: z.object({ p25
 export type AlertDevice = z.infer<typeof AlertDevice>;
 
 /**
- * What a push carries, readable for the device alone. `call` replaces the one with the same `tag`. Its `buttons` answer
- * the `question` with one option each, as by POST /v1/panes/:pane/answer; there are some only where the text says all that
- * it is about. `over` takes back the call with this `tag` and `mark`, as it was answered elsewhere. `language` is for the
- * device's own words.
+ * What a push carries, readable for the device alone. `call` replaces the one with the same `tag`. `pc`: its pane is on
+ * that one of `Pc.others`. Its `buttons` answer the `question` with one option each, as by POST /v1/panes/:pane/answer;
+ * there are some only where the text says all that it is about. `over` takes back the call with this `tag` and `mark`, as
+ * it was answered elsewhere. `language` is for the device's own words.
  */
 export const Alert = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("call"), language, tag: z.string(), mark: z.string(), pane: id, title: z.string(), text: z.string(), question: z.optional(id), buttons: z.optional(z.array(z.object({ option: id, label: z.string() }))), since: z.optional(z.number()) }),
+  z.object({ kind: z.literal("call"), language, tag: z.string(), mark: z.string(), pc: z.optional(id), pane: id, title: z.string(), text: z.string(), question: z.optional(id), buttons: z.optional(z.array(z.object({ option: id, label: z.string() }))), since: z.optional(z.number()) }),
   z.object({ kind: z.literal("over"), language, tag: z.string(), mark: z.string() }),
 ]);
 export type Alert = z.infer<typeof Alert>;
