@@ -57,7 +57,7 @@ test("an answer from its card is one of Ovis, and an alert it sent or that was t
 test("a page tells its own presses, and none from before the counts were turned off; a device that may only watch, that it opened Ovis", async () => {
   const { counts, today, visits } = server(), none = (): never => { throw new Error("only the counts"); };
   const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none };
-  const next = createNext(runtime, null, { usage: () => false, hidden: () => new Set(), order: () => [], kept: [], access: () => "all", muted: () => false, server: () => undefined, others: () => [], ask: none, counts });
+  const next = createNext(runtime, null, { usage: () => false, hidden: () => new Set(), order: () => [], kept: [], access: () => "all", muted: () => false, finish: () => undefined, typed: () => {}, seen: () => {}, server: () => undefined, others: () => [], ask: none, counts });
   const tell = async (body: object, drives = true): Promise<unknown> => (await next.fetch(new Request("http://pc/v1/counts", { method: "POST", headers: { "x-ovis-screen": "narrow" }, body: JSON.stringify(body) }), undefined, null, drives))!.json();
   expect(await tell({ opened: "mobile-pwa" })).toEqual({ untold: true, since: null });
   expect(visits).toEqual([]);

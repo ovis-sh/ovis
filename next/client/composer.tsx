@@ -7,6 +7,7 @@ import type { Drafts } from "./drafts.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
 import { settings } from "./settings.ts";
+import { shows, use, used } from "./used.ts";
 import { fetch } from "./way.ts";
 import { t } from "./words.ts";
 
@@ -80,6 +81,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, send }
   // a question takes no files, and they must not go out with the message after it
   const attach = (files: Iterable<File>): void => asked ? setRefused(t.why.question) : write(box.current!.value, [...drafts.of(draftKey).files, ...files]);
   const put = (text: string): void => { box.current!.value = text; write(text); box.current!.focus(); };
+  const pick = ({ name }: Command): void => { if (!address) used("composer_slash"); put(`/${name} `); };
 
   // as on the card: what was sent just as the question came was not meant for it, nor an answer for what stood here once it went
   const since = useRef(0), before = useRef<string>(undefined), content = asked && askedIn(asked.question);
@@ -142,12 +144,12 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, send }
     // Enter that ends a syllable or picks a Chinese character. Safari says so only by the number
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (menu.length > 0) {
-      const pick = event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && menu[chosen]!.name !== draft.text.slice(1));
+      const picks = event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && menu[chosen]!.name !== draft.text.slice(1));
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
       if (step) setMarked((chosen + step + menu.length) % menu.length);
-      else if (pick) put(`/${menu[chosen]!.name} `);
+      else if (picks) pick(menu[chosen]!);
       else if (event.key === "Escape") setClosed(draft.text);
-      if (step || pick || event.key === "Escape") return event.preventDefault();
+      if (step || picks || event.key === "Escape") return event.preventDefault();
     }
     if (event.key !== "Enter" || event.shiftKey || event.altKey) return;
     if (settings.enterSends || event.metaKey || event.ctrlKey) { event.preventDefault(); submit(); }
@@ -172,15 +174,15 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, send }
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
   const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
   return (
-    <form className={`composer relative mx-auto w-full max-w-211 flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
-      {menu.length > 0 && <ul className="absolute inset-x-3 bottom-full z-10 mb-1 max-h-[40vh] overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-pop p-1 shadow-menu" role="listbox" id="commands">{menu.map(({ name, about }, i) => (
-        <li key={name} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
+    <form {...shows("composer")} className={`composer relative mx-auto w-full max-w-211 flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
+      {menu.length > 0 && <ul className="absolute inset-x-3 bottom-full z-10 mb-1 max-h-[40vh] overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-pop p-1 shadow-menu" role="listbox" id="commands">{menu.map((command, i) => (
+        <li key={command.name} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
           className="flex min-h-8.5 cursor-pointer items-center gap-3 rounded-lg px-3 aria-selected:bg-hover touch:min-h-11"
-          onMouseDown={(event) => event.preventDefault()} onClick={() => put(`/${name} `)}><b className="flex-none font-mono text-sm font-medium text-strong">/{name}</b><span className="truncate text-xs text-dim">{about}</span></li>
+          onMouseDown={(event) => event.preventDefault()} onClick={() => pick(command)}><b className="flex-none font-mono text-sm font-medium text-strong">/{command.name}</b><span className="truncate text-xs text-dim">{command.about}</span></li>
       ))}</ul>}
       {offers && <div className="flex gap-2 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
-        {suggestion && <button type="button" className={chips} onClick={() => chip(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
-        {replies.map((text, i) => <button key={i} type="button" className={chips} onClick={() => chip(text)}>{text}</button>)}
+        {suggestion && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => chip(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
+        {replies.map((text, i) => <button key={i} type="button" {...use("composer_quick_reply")} className={chips} onClick={() => chip(text)}>{text}</button>)}
       </div>}
       {comments.length > 0 && passage && <div className="px-1 pb-2"><passage.Comments chat={draftKey} comments={comments} wait={carried.length === 0} /></div>}
       {(refused ?? (model.open ? null : model.trouble)) && <p className="px-3 pb-2 text-xs text-notice" role="alert">{refused ?? model.trouble}</p>}
@@ -192,7 +194,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, send }
           onChange={(event) => write(event.target.value)} onKeyDown={onKeyDown} onPaste={onPaste}
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} />
         <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-2 touch:px-1 touch:pt-1.5">
-          <button type="button" className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
+          <button type="button" {...use("composer_attach")} className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
           <span className="flex min-w-0 flex-1 justify-end"><ModelPill control={model} pane={pane} /></span>
           {working && <Stop at={at} round={round} />}
@@ -211,5 +213,5 @@ function Stop({ at, round }: { at: string; round: string }) {
     const receipt = await act(`${at}/stop`, { request: uuid() }).catch(() => navigator.onLine ? { result: "unclear" } : null);
     setSaid(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
   };
-  return <><span className="min-w-0 truncate text-xs text-dim" role="status">{said}</span><button type="button" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} disabled={said === t.stopping} onClick={() => void stop()}><i className={`${round} group-disabled:opacity-70`}><Square size={16} /></i></button></>;
+  return <><span className="min-w-0 truncate text-xs text-dim" role="status">{said}</span><button type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} disabled={said === t.stopping} onClick={() => void stop()}><i className={`${round} group-disabled:opacity-70`}><Square size={16} /></i></button></>;
 }

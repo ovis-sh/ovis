@@ -134,7 +134,7 @@ After `bunx wrangler login` from `apps/telemetry/`, run
 `bun scripts/telemetry-report.ts --out ~/telemetry-report.md` from the repository root (write it outside the tree:
 it holds counts no one has published; `telemetry-report*.md` and `*.html` at the root are ignored by git for a
 slip). It runs the installs, active installs, agent kinds, screens, ways in, prompt answers, countries,
-the last 7 finished days' button counts, how each feature was used in the last 28 (`scripts/telemetry-features-report.ts`) and what became of every setting (`scripts/telemetry-settings-report.ts`), and writes them as one report; `--html <file.html>` also
+the last 7 finished days' button counts, how each feature was used in the last 28 (`scripts/telemetry-features-report.ts`), the new screens beside today's (`scripts/telemetry-screens-report.ts`) and what became of every setting (`scripts/telemetry-settings-report.ts`), and writes them as one report; `--html <file.html>` also
 writes them as one page with the shares drawn as bars. Under about ten installs a share is noise.
 
 The queries below are for reading by hand; `worker.test.ts` runs the share, country, settings and
