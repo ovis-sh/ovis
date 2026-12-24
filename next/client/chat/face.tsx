@@ -9,7 +9,7 @@ import type { Sent } from "../outbox.ts";
 import { linkTo, questionIn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { use, viewed } from "../used.ts";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { look } from "../writing.ts";
 import { ChatBox } from "./chat.tsx";
 import type { Acts } from "./entries.tsx";
