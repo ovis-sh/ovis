@@ -33,8 +33,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   "a double tap does not answer the next question": { async walk({ page, pc, open }) {
     pc.onAnswer = () => { pc.gone("question:q1"); if (pc.typed.length === 1) pc.put({ ...push("q2"), text: "Delete everything?" }); };
     await open();
-    await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     const { x, y } = (await option(page, 1).boundingBox())!;
     for (let i = 0; i < 4; i++) { await page.touchscreen.tap(x + 20, y + 20); await Bun.sleep(50); }
     await see(page.getByText("Delete everything?"));
@@ -1287,10 +1286,17 @@ async function written(page: Page): Promise<void> {
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
 const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
 
+/** A card takes no press until it has been there long enough to be read, which a slow machine counts from later on. */
+async function ready(what: Locator): Promise<void> {
+  await see(what);
+  await until(async () => await what.getAttribute("aria-disabled") !== "true");
+}
+
 /** Taps once the card has been there long enough to be read. */
 async function tap(what: Locator): Promise<void> {
   await see(what);
   await Bun.sleep(700);
+  await ready(what);
   await what.tap();
 }
 

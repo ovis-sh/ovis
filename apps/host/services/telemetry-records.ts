@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { accessSync, constants, lstatSync, readFileSync, statSync, writeFileSync, type Stats } from "node:fs";
 import { dirname } from "node:path";
-import { countBucket, emptyUsage, harnessOf, TELEMETRY_ANSWER_WAYS, telemetryAgentVersion, TELEMETRY_VERSIONS_MAX, type TelemetryAgentDay, type TelemetryAnswerWay, TELEMETRY_COUNT_MAX, TELEMETRY_COUNTERS, TELEMETRY_SHOWN, telemetryCountsChange, telemetryHarnesses, telemetrySettings, telemetrySurface, telemetryUsage, type InstallMethod, type TelemetryBucket, type TelemetryChange, type TelemetryCounter, type TelemetryHarness, type TelemetrySettings, type TelemetryShown, type TelemetrySurface, type TelemetryUsage, type TelemetryWidthCounts } from "../../../packages/protocol/telemetry.ts";
+import { countBucket, emptyUsage, harnessOf, TELEMETRY_ANSWER_WAYS, telemetryAgentVersion, TELEMETRY_VERSIONS_MAX, type TelemetryAgentDay, type TelemetryAnswerWay, TELEMETRY_COUNT_MAX, TELEMETRY_COUNTERS, TELEMETRY_SHOWN, telemetryCountsChange, telemetryHarnesses, telemetrySettings, telemetrySurface, telemetryUsage, type InstallMethod, type TelemetryBucket, type TelemetryChange, type TelemetryCounter, type TelemetryHarness, type TelemetryIngress, type TelemetrySettings, type TelemetryShown, type TelemetrySurface, type TelemetryUsage, type TelemetryWidthCounts } from "../../../packages/protocol/telemetry.ts";
 import { NOTICE_VERSION } from "../../../packages/protocol/telemetry-notice.ts";
 import { telemetrySettingsReading } from "../../../packages/protocol/telemetry-settings.ts";
 import { isJsonObject } from "../platform/http.ts";
@@ -105,6 +105,9 @@ export interface ActiveDay {
   /** the day's answers per way, exactly: `usage.answers` sends only their buckets */
   answer_counts: Partial<Record<TelemetryAnswerWay, number>>;
 }
+
+/** Where a visit was made: the kind of screen, the way in, and whether it was the new client (next/) that was opened. */
+export interface TelemetryVisit { surface?: TelemetrySurface | null | undefined; ingress?: TelemetryIngress | null | undefined; next?: boolean }
 
 /** What a visit saw of one pane: its agent, whether an Ovis server started it (launched-agents.ts), and the version its session names. */
 export interface VisitPane {
@@ -209,6 +212,9 @@ interface CountDay {
   wide: WidthTally | null;
   /** what ran without a page; null when nothing did, undefined on a day an app kept that counted no features */
   host: WidthTally | null | undefined;
+  /** the new client's; null where it was not opened, undefined on a day an app kept that did not count it */
+  next_narrow: WidthTally | null | undefined;
+  next_wide: WidthTally | null | undefined;
   claim?: SendClaim | undefined;
 }
 
@@ -230,9 +236,9 @@ function readCountDays(value: unknown): CountDay[] {
     if (days.some((known) => known.day === item["day"])) continue;
     const narrow = item["narrow"] === null ? null : readTally(item["narrow"]);
     const wide = item["wide"] === null ? null : readTally(item["wide"]);
-    const host = item["host"] === undefined ? undefined : item["host"] === null ? null : readTally(item["host"]);
-    if (narrow === null && wide === null && !host) continue;
-    days.push({ day: item["day"], version: item["version"], narrow, wide, host, claim: readClaim(item["claim"]) });
+    const [host, next_narrow, next_wide] = ["host", "next_narrow", "next_wide"].map((side) => item[side] === undefined ? undefined : item[side] === null ? null : readTally(item[side]));
+    if (narrow === null && wide === null && !host && !next_narrow && !next_wide) continue;
+    days.push({ day: item["day"], version: item["version"], narrow, wide, host, next_narrow, next_wide, claim: readClaim(item["claim"]) });
   }
   return days.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
 }

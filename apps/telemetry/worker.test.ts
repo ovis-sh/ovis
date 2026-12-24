@@ -495,7 +495,7 @@ describe("telemetry receiver: counts", () => {
   const sqliteEnv = (db: Database): Env => ({ DB: { prepare: (query) => ({ bind: (...values) => ({ run: async () => db.prepare(query).run(...(values as (string | null)[])) }) }) } });
 
   test("takes a finished day's counts per width, up to COUNTS_LATE_DAYS back, and stores no country", async () => {
-    expect(readCounts(counts, now)).toEqual({ day: "2026-10-07", install_id: event.install_id, version: "0.5.5", narrow, wide: null, host: null });
+    expect(readCounts(counts, now)).toEqual({ day: "2026-10-07", install_id: event.install_id, version: "0.5.5", narrow, wide: null, host: null, next_narrow: null, next_wide: null });
     const earliest = new Date(now.getTime() - COUNTS_LATE_DAYS * 86_400_000).toISOString().slice(0, 10);
     expect(readCounts({ ...counts, day: earliest }, now)?.day).toBe(earliest);
     expect(readCounts({ ...counts, wide: narrow, narrow: null }, now)?.wide).toEqual(narrow);
@@ -504,14 +504,42 @@ describe("telemetry receiver: counts", () => {
     expect((await handle(from(postCounts(JSON.stringify(counts)), { country: "KR" }), env, now)).status).toBe(204);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.query).toContain("INSERT OR IGNORE INTO counts");
-    expect(rows[0]!.values).toEqual(["2026-10-07", event.install_id, "0.5.5", JSON.stringify(narrow), null, null]);
+    expect(rows[0]!.values).toEqual(["2026-10-07", event.install_id, "0.5.5", JSON.stringify(narrow), null, null, null, null]);
     expect(JSON.stringify(rows)).not.toContain("KR");
+  });
+
+  const alters = () => [...readFileSync(join(import.meta.dir, "README.md"), "utf8").matchAll(/"(ALTER TABLE counts ADD COLUMN [^"]+)"/g)].map((found) => found[1]!);
+
+  test("takes the new client's sides beside today's, and refuses one without the other", async () => {
+    const next = { counts: { chat_send: 2, to_next: 1 }, shown: ["composer"] }, sides = { host, next_narrow: next, next_wide: null };
+    const { env, rows } = fakeDb();
+    for (const body of [{ ...counts, ...sides }, { ...counts, narrow: null, ...sides }]) expect((await handle(postCounts(JSON.stringify(body)), env, now)).status).toBe(204);
+    expect(rows.map(({ values }) => values.slice(3))).toEqual([narrow, null].map((today) => [today && JSON.stringify(today), null, JSON.stringify(host), JSON.stringify(next), null]));
+    // the day an install was updated from an app that counted no features
+    expect(readCounts({ ...counts, next_narrow: null, next_wide: next }, now)).toMatchObject({ host: null, next_narrow: null, next_wide: next });
+    for (const body of [{ ...counts, host, next_narrow: next }, { ...counts, ...sides, next_wide: 1 }]) expect(readCounts(body, now)).toBeNull();
+  });
+
+  test("0.5.17 to 0.5.19 are taken as before, beside an app that counts the new client", async () => {
+    const db = new Database(":memory:");
+    db.exec(readFileSync(join(import.meta.dir, "schema.sql"), "utf8"));
+    const env = sqliteEnv(db), usage = { surfaces: ["browser"], ingress: ["local"], prompt_answers: 1, alerts_delivered: 0, alerts_opened: 0, agents: {}, answers: { screen: 1 } };
+    const install = (n: number) => `7c1d2a90-4b3e-4f5a-8c6d-9e0f1a2b3c4${n}`, side = { counts: { chat_send: 1 }, shown: [] };
+    for (const [n, version] of ["0.5.17", "0.5.18", "0.5.19", "0.6.0"].entries()) {
+      const next = version === "0.6.0", known = { version, install_id: install(n) };
+      const active = { event: "active", day: "2026-10-08", ...known, os: "linux", arch: "x64", install_method: "managed", harnesses: ["claude"], usage: next ? { ...usage, next_surfaces: ["mobile-pwa"] } : usage, runtime: "herdr" };
+      const sent = new Request("https://receiver.test/v1/active", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(active) });
+      expect((await handle(sent, env, now)).status).toBe(204);
+      expect((await handle(postCounts(JSON.stringify({ ...counts, ...known, ...(next ? { host, next_narrow: side, next_wide: null } : {}) })), env, now)).status).toBe(204);
+    }
+    expect(db.query("SELECT active.version, json_extract(usage, '$.next_surfaces[0]') AS opened, json_extract(next_narrow, '$.counts.chat_send') AS sent, json_extract(narrow, '$.counts.chat_send') AS today FROM active JOIN counts USING (install_id) ORDER BY 1").all())
+      .toEqual([["0.5.17", null, null], ["0.5.18", null, null], ["0.5.19", null, null], ["0.6.0", "mobile-pwa", 1]].map(([version, opened, sent]) => ({ version, opened, sent, today: 3 })));
   });
 
   test("keeps what ran without a page beside the widths, also on a day no page was open; an older sender's row has none", async () => {
     const { env, rows } = fakeDb();
     for (const body of [{ ...counts, host }, { ...counts, narrow: null, host }, counts]) expect((await handle(postCounts(JSON.stringify(body)), env, now)).status).toBe(204);
-    expect(rows.map(({ values }) => values.slice(3))).toEqual([[JSON.stringify(narrow), null, JSON.stringify(host)], [null, null, JSON.stringify(host)], [JSON.stringify(narrow), null, null]]);
+    expect(rows.map(({ values }) => values.slice(3, 6))).toEqual([[JSON.stringify(narrow), null, JSON.stringify(host)], [null, null, JSON.stringify(host)], [JSON.stringify(narrow), null, null]]);
   });
 
   test("drops a counter, a shown control or a bucket it does not know and keeps the rest of the row", () => {
@@ -566,8 +594,8 @@ describe("telemetry receiver: counts", () => {
 
   test("a day with every counter used and every control shown, on every side, fits the body limit", async () => {
     const full: TelemetryWidthCounts = { counts: Object.fromEntries(TELEMETRY_COUNTERS.map((name) => [name, 4])), shown: [...TELEMETRY_SHOWN] };
-    const body = JSON.stringify({ ...counts, install_id: event.install_id, version: "1000.1000.1000-rc.123456789012345678", narrow: full, wide: full, host: full });
-    expect(new TextEncoder().encode(body).byteLength).toBeLessThan(16 * 1024);
+    const body = JSON.stringify({ ...counts, install_id: event.install_id, version: "1000.1000.1000-rc.123456789012345678", narrow: full, wide: full, host: full, next_narrow: full, next_wide: full });
+    expect(new TextEncoder().encode(body).byteLength).toBeLessThan(32 * 1024);
     const { env, rows } = fakeDb();
     expect((await handle(postCounts(body), env, now)).status).toBe(204);
     expect(JSON.parse(rows[0]!.values[3] as string)).toEqual(full);
@@ -606,22 +634,22 @@ describe("telemetry receiver: counts", () => {
     const create = readFileSync(join(import.meta.dir, "README.md"), "utf8").match(/"(CREATE TABLE IF NOT EXISTS counts [^"]+)"/)?.[1];
     expect(create).toBeDefined();
     db.exec(create!);
-    db.exec(readFileSync(join(import.meta.dir, "README.md"), "utf8").match(/"(ALTER TABLE counts ADD COLUMN host [^"]+)"/)![1]!);
+    for (const alter of alters()) db.exec(alter);
     expect((await handle(postCounts(JSON.stringify(counts)), env, now)).status).toBe(204);
     expect(db.query("SELECT COUNT(*) AS n FROM active").get()).toEqual({ n: 1 });
     expect(db.query("SELECT COUNT(*) AS n FROM counts").get()).toEqual({ n: 1 });
   });
 
-  test("an existing counts table takes what ran without a page only after the README's ALTER, keeping its rows", async () => {
-    const column = "  host TEXT CHECK (host IS NULL OR json_valid(host)),\n";
+  test("an existing counts table takes a side added since only after the README's ALTERs, keeping its rows", async () => {
     const schema = readFileSync(join(import.meta.dir, "schema.sql"), "utf8");
-    expect(schema.split(column)).toHaveLength(2);
+    const before = schema.replace(/  (?:host|next_narrow|next_wide) TEXT CHECK .*\n/g, "");
     const db = new Database(":memory:");
-    db.exec(schema.replace(column, ""));
+    db.exec(before);
     db.exec("INSERT INTO counts (day, install_id, version, narrow) VALUES ('2026-10-06', '11111111-2222-4333-8444-555555555555', '0.5.19', '{}')");
     const send = () => handle(postCounts(JSON.stringify({ ...counts, host })), sqliteEnv(db), now);
     await expect(send()).rejects.toThrow(/host/);
-    db.exec(readFileSync(join(import.meta.dir, "README.md"), "utf8").match(/"(ALTER TABLE counts ADD COLUMN host [^"]+)"/)![1]!);
+    for (const alter of alters()) db.exec(alter);
+    expect(db.query("SELECT name FROM pragma_table_info('counts') ORDER BY name").all()).toEqual("day host install_id narrow next_narrow next_wide version wide".split(" ").map((name) => ({ name })));
     expect((await send()).status).toBe(204);
     expect(db.query("SELECT host FROM counts ORDER BY day").all()).toEqual([{ host: null }, { host: JSON.stringify(host) }]);
   });
@@ -672,7 +700,7 @@ describe("telemetry receiver: settings", () => {
     expect((await handle(postSettings(body), env, now)).status).toBe(204);
     expect(JSON.parse(rows[0]!.values[3] as string)).toEqual(full);
     expect((await handle(postSettings({ ...body, pad: "x".repeat(MAX_SETTINGS_BYTES) }), env, now)).status).toBe(413);
-    const counts = new Request("https://receiver.test/v1/counts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pad: "x".repeat(17_000) }) });
+    const counts = new Request("https://receiver.test/v1/counts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pad: "x".repeat(33_000) }) });
     expect((await handle(counts, env, now)).status).toBe(413);
   });
 

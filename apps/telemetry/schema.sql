@@ -25,6 +25,8 @@ CREATE INDEX IF NOT EXISTS events_day ON events (day);
 -- agents seen, a sorted JSON array from packages/protocol/telemetry.ts TELEMETRY_HARNESSES) and usage (the
 -- day's TelemetryUsage as JSON: kinds of screen, ways in, and counts, and from newer senders the panes per kind of
 -- agent by who started them, their major.minor versions and the answers per way; NULL from senders before it).
+-- In usage, surfaces are the kinds of screen today's client was opened on and next_surfaces those of the new one (next/);
+-- an app that has no next_surfaces had only today's, or did not count the new one.
 CREATE TABLE IF NOT EXISTS active (
   day TEXT NOT NULL,
   install_id TEXT NOT NULL,
@@ -46,6 +48,8 @@ CREATE INDEX IF NOT EXISTS active_day ON active (day);
 -- TELEMETRY_SHOWN), or NULL when the app was not used at that width. host is the same of what ran without a page (SDK,
 -- MCP, tasks between agents, the queue), empty when nothing did, or NULL from an app older than the feature counts. A row
 -- with only host is a day no page was open. No row: the day's counts are unknown. A table made before host gets it from README.md's ALTER.
+-- narrow and wide are today's client; next_narrow and next_wide are the same of the new one (next/), NULL where it was not
+-- opened, and in every row of an app older than its count. A table made before them gets them from README.md's ALTERs.
 -- Join active on (day, install_id) for the day's agent kinds, screens and country.
 CREATE TABLE IF NOT EXISTS counts (
   day TEXT NOT NULL,
@@ -54,6 +58,8 @@ CREATE TABLE IF NOT EXISTS counts (
   narrow TEXT CHECK (narrow IS NULL OR json_valid(narrow)),
   wide TEXT CHECK (wide IS NULL OR json_valid(wide)),
   host TEXT CHECK (host IS NULL OR json_valid(host)),
+  next_narrow TEXT CHECK (next_narrow IS NULL OR json_valid(next_narrow)),
+  next_wide TEXT CHECK (next_wide IS NULL OR json_valid(next_wide)),
   PRIMARY KEY (day, install_id)
 );
 CREATE INDEX IF NOT EXISTS counts_day ON counts (day);

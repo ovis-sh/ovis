@@ -63,10 +63,11 @@ export class Terminals {
 
   constructor(private readonly runtime: Runtime, private readonly turns: Turns) {}
 
-  /** `types`: whether it may type, and size the terminal, or only look, and `until` when it may do neither any more. null: the address is not as it has to be. */
-  connect(pane: string, query: URLSearchParams, types: boolean, until?: Until): Wired | null {
+  /** `may`: whether it may type, and size the terminal, or only look, and `until` when it may do neither any more. null: the address is not as it has to be. */
+  connect(pane: string, query: URLSearchParams, may: boolean, until?: Until): Wired | null {
     const asked = TerminalQuery.safeParse(Object.fromEntries(query));
     if (!asked.success) return null;
+    const types = may && !asked.data.watches;
     let viewer: Viewer | undefined, mine: Wire | undefined, over: (() => void) | undefined;
     return {
       bind: (wire) => {

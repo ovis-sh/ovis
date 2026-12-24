@@ -11,7 +11,7 @@ const EXITED = /"reason":"(?:exited|killed)"/;
  */
 const BEHIND = AHEAD / 2, BEHIND_MS = 1_000, FEWER_LINES = 1_000;
 /** What waited in herdr-core comes so soon after there is room for it again. */
-const AT_ONCE_MS = 200;
+const AT_ONCE_MS = 500;
 
 function sizeOf({ columns, rows }: Grid): Buffer {
   const size = Buffer.alloc(4);

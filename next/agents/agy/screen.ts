@@ -122,10 +122,17 @@ export function press(screen: Screen, { options: ids, text }: Choice): Press | n
 
 /** The line stands between two rules over the status line, with no words of Antigravity's own in it. */
 export function input(screen: Screen): "empty" | "draft" | null {
+  const typed = written(screen);
+  return typed === null ? null : typed === "" ? "empty" : "draft";
+}
+
+/** All that stands in its line; null where that is not on the screen. */
+export function written(screen: Screen): string | null {
   const lines = linesOf(screen);
   const end = lines.findLastIndex((line) => /^─{8,}$/.test(line));
   const top = lines.findLastIndex((line, at) => at < end && /^─{8,}$/.test(line));
   const under = lines.slice(end + 1).filter(Boolean);
   if (top < 0 || !/^[>!](?: |$)/.test(lines[top + 1]!) || under.length === 0 || under.length > 3 || areKeys(under[0]!, Bun.stringWidth(lines[end]!))) return null;
-  return lines.slice(top + 1, end).join("") === ">" ? "empty" : "draft";
+  const typed = lines.slice(top + 1, end).join("\n");
+  return typed.startsWith("!") ? typed : typed.slice(1).trim();
 }
