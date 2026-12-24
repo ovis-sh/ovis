@@ -7,12 +7,18 @@ import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, type Told 
 
 const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
 
+/** The conversation Claude says this process is in. */
+const sessionOf = async (pid: number): Promise<string | null> => {
+  const own = await readFile(join(home(), "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null);
+  return typeof own?.sessionId === "string" ? own.sessionId : null;
+};
+
 /** The conversation Claude says this process is in, then the one herdr or its command names, then the newest of its folder. */
 const of: Records["of"] = async ({ folder, processes, session, past }) => {
   const names: string[] = [];
   for (const { pid, argv } of processes) {
-    const own = await readFile(join(home(), "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null);
-    if (typeof own?.sessionId === "string") names.unshift(own.sessionId);
+    const own = await sessionOf(pid);
+    if (own) names.unshift(own);
     names.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
   }
   const ids = [...names, session ? basename(session, ".jsonl") : ""].filter((name) => /^[\da-f-]{36}$/.test(name));
@@ -152,14 +158,20 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 const printed = (text: string): string | null =>
   /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
 
-export const records = jsonlRecords({
-  of, tell,
-  about(record, lines) {
-    const resume = basename(record, ".jsonl"), folder = lines.find((line) => typeof line["cwd"] === "string")?.["cwd"] as string | undefined;
-    // a conversation that goes on from another begins with that one's lines, its title too
-    const named = (key: string) => lines.findLast((line) => line[key] && line["sessionId"] === resume)?.[key] as string | undefined;
-    return folder ? { resume, folder, title: named("customTitle") ?? named("aiTitle") } : null;
+export const records: Records = {
+  async own({ processes: [program] }, records) {
+    const id = program && await sessionOf(program.pid);
+    return id ? records.find((path) => basename(path, ".jsonl") === id) : undefined;
   },
-  place: (line) => typeof line["uuid"] !== "string" || line["isSidechain"] ? null
-    : { id: line["uuid"], parent: line["parentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined },
-});
+  ...jsonlRecords({
+    of, tell,
+    about(record, lines) {
+      const resume = basename(record, ".jsonl"), folder = lines.find((line) => typeof line["cwd"] === "string")?.["cwd"] as string | undefined;
+      // a conversation that goes on from another begins with that one's lines, its title too
+      const named = (key: string) => lines.findLast((line) => line[key] && line["sessionId"] === resume)?.[key] as string | undefined;
+      return folder ? { resume, folder, title: named("customTitle") ?? named("aiTitle") } : null;
+    },
+    place: (line) => typeof line["uuid"] !== "string" || line["isSidechain"] ? null
+      : { id: line["uuid"], parent: line["parentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined },
+  }),
+};
