@@ -41,7 +41,7 @@ export const limits: Limits = {
       const path = join(home === usual() ? homedir() : home, ".claude.json"), signedIn = async () => (await readJson(path, Owner))?.oauthAccount;
       const owner = await signedIn();
       // a folder without a key is of nobody; the keychain is not asked for that
-      if (!owner || process.platform !== "darwin" && !await Bun.file(join(home, ".credentials.json")).exists()) return null;
+      if (!owner || process.platform !== "darwin" && !await readJson(join(home, ".credentials.json"), Keys)) return null;
       const ids = [`claude:${owner.accountUuid}`, ...Bun.file(path).size > MOST ? [placeOf("claude", home === usual() ? "default" : home)] : []];
       return {
         ids, renew: ids.at(-1)!, name: owner.emailAddress, workspace: null,

@@ -17,6 +17,9 @@ const TEXT: Record<Tone, string> = { high: "text-blocked", warn: "text-notice", 
 interface Shown { chosen: Choice; change: (some: Partial<Choice>) => void; now: number }
 
 /** Every account with all its limits and when they come back, over the button that has the short of it. */
+/** So long the server leaves an account alone after it was read, also where somebody signed in to it since. */
+const QUIET_MS = 31_000;
+
 export function Limits({ pcs, services, chosen, change, now, tapped, children }: Shown & { pcs: readonly PcView[]; services: readonly [agent: string, accounts: Account[]][]; tapped: boolean; children: ReactElement }) {
   const [asking, setAsking] = useState(false), shown = sourcesOf(pcs, chosen.source), read = Math.max(0, ...services.flatMap(([, accounts]) => accounts.map((account) => account.read ?? 0)));
   const askAgain = (): void => {
@@ -57,7 +60,7 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
-    {renewed?.renew && <SignIn agent={renewed.agent} account={renewed.renew} done={askAgain} close={() => { renew(null); button.current?.focus(); }} />}
+    {renewed?.renew && <SignIn agent={renewed.agent} account={renewed.renew} done={() => { askAgain(); setTimeout(askAgain, QUIET_MS); }} close={() => { renew(null); button.current?.focus(); }} />}
   </>;
 }
 

@@ -61,7 +61,8 @@ export const limits: Limits = {
     // Codex can be told to keep those of its usual folder in the keychain
     const read = async () => { const item = await fromKeychain("Codex Auth", Keys); return item === "locked" ? item : item?.tokens; }, tokens = await read();
     if (tokens !== "locked") lastInKeychain = tokens ? [[tokens.access_token, account("keychain", tokens, read)]] : [];
-    return eachKey([...lastInKeychain, ...all]);
+    // the old Ovis does not look there where any folder has a file
+    return eachKey([...lastInKeychain.map(([key, { renew, ...own }]) => [key, renew && all.length === 0 ? { ...own, renew } : own] as const), ...all]);
   },
 
   async read(ask, { workspace }) {

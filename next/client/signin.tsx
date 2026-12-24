@@ -72,7 +72,7 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
           if (!now.wants_code) code.current.taken = true;
           else if (code.current.sent && (code.current.taken || (code.current.looks += 1) > LOOKS)) { code.current.sent = false; setSent(false); setWrong(t.codeAgain); }
           setStep(now);
-          if (now.ended) { run.login = null; if (now.succeeded) done(); return; }
+          if (now.ended) { Object.assign(run, { login: null, followed: false }); if (now.succeeded) done(); return; }
         }
         if (Date.now() > until) throw new Error(t.signInSlow);
         await new Promise((next) => setTimeout(next, LOOK_MS));
@@ -84,7 +84,7 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
       setFailed(error instanceof Refused || error instanceof Error && [t.signInLost, t.signInSlow].includes(error.message) ? error.message : t.signInFailed);
     });
     // the browser may bring the page back as it was
-    const leave = (): void => { if (run.login) setFailed(t.signInLost); void stop(); };
+    const leave = (): void => { if (run.followed) setFailed(t.signInLost); void stop(); };
     addEventListener("pagehide", leave);
     return () => { removeEventListener("pagehide", leave); run.closed = true; void stop(); };
   }, []);
