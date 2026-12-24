@@ -327,6 +327,8 @@ export interface PushServiceOptions {
   clock?: AlertClock;
   canDeliver?: (deviceId: string | null | undefined) => boolean;
   inUse?: () => boolean;
+  /** Whether a window in use tells by itself of a terminal that ended; the pages of the new client do not. Left out: it does. */
+  endsShown?: () => boolean;
   muted?: (machineId: string, paneId: string) => boolean;
   /** how a finish of the pane is alerted, where that is not as anybody's (HerdrPane `finish_alert`) */
   finishAlert?: (machineId: string, paneId: string) => string | undefined;
