@@ -60,7 +60,8 @@ import { bridgePins } from "./herdr-core/pin-label.ts";
 import { herdrCoreFacts, rediscoverHc } from "./herdr-core/discovery.ts";
 import { HC_RELEASE, hcInstallTarget, installHc } from "./herdr-core/install.ts";
 import { userHome } from "../../packages/protocol/user-home.ts";
-import { LOCAL_MACHINE, type RuntimeFallback } from "../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, paneStorageId, type RuntimeFallback } from "../../packages/protocol/machines.ts";
+import { sharedPreferencesBody } from "../../packages/protocol/preferences.ts";
 import { paneAlertsMuted } from "../../packages/protocol/notify-policy.ts";
 import { defaultStateDir } from "./services/notify/push.ts";
 import { mergeSiblingState, recordedLegacyCredential, siblingStateDir } from "./services/state-merge.ts";
@@ -68,6 +69,7 @@ import { mergeTailnetNodes, TailnetNodes } from "./services/access/tailnet-nodes
 import { OpenCodePromptState } from "./agents/opencode/opencode-prompt.ts";
 import { noteHookCommand, readHeldApprovals } from "./panes/command-sends.ts";
 import { readToldModes } from "./panes/conversation.ts";
+import { herdrLifetime } from "./panes/finishes.ts";
 import { publishConversationDelta } from "./agents/common/conversation-delta.ts";
 import { connectUpdater } from "./services/updates/update-api.ts";
 import { HerdrUpdater } from "./services/updates/herdr-update.ts";
@@ -718,7 +720,16 @@ export function createServer(
         return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : [];
       },
       access: alertAccess(devices),
+      // asked for once the runtime has answered, so the socket that is there now is that of the one which did
+      run() { const identity = core.sessions.lifetime.observe(); return identity === null ? undefined : herdrLifetime(identity); },
       muted: (pane, pc = LOCAL_MACHINE) => paneAlertsMuted(preferences.get().muted_panes, pc, pane),
+      mute(pane, on, pc = LOCAL_MACHINE) {
+        const key = paneStorageId(pc, pane), others = (preferences.get().muted_panes ?? []).filter((one) => one !== key);
+        const wanted = sharedPreferencesBody({ settings: {}, muted_panes: on ? [...others, key] : others });
+        // what is not read back would leave no pane muted
+        if (!wanted) throw new Error("No more panes can be muted");
+        preferences.set(wanted);
+      },
       here: core.usedTill,
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
       finish: (pane) => core.workers.alertOf(pane),

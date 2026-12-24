@@ -2,7 +2,9 @@ import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
-import { settings, touch } from "./settings.ts";
+import { oldPane, recall, remember } from "./remember.ts";
+import { fits, runOf } from "./run.ts";
+import { onHidden, settings, touch } from "./settings.ts";
 import { HOME, isElsewhere, isReached, type Reached, reached } from "./way.ts";
 import { t } from "./words.ts";
 import { lastOf } from "./workspaces.ts";
@@ -26,6 +28,7 @@ export class Pcs {
     this.#written = new Map([...before].map(([address, { seen }]) => [address, seen]));
     this.#open();
     reached?.follow(this.#open);
+    onHidden(this.#tell);
   }
 
   readonly views = (): readonly PcView[] => this.#views ??= arranged(this.#known());
@@ -43,7 +46,7 @@ export class Pcs {
     for (const { address, entities, seen, watch } of views) {
       if (seen === null || seen === this.#written.get(address)) continue;
       this.#written.set(address, seen);
-      void keep(`pc:${address}`, { entities: [...entities.values()], seen, watch } satisfies PcKept);
+      void keep(`pc:${address}`, { entities: [...entities.values()].map((entity) => entity.kind === "question" ? { ...entity, screen: undefined } : entity), seen, watch } satisfies PcKept);
     }
     for (const address of this.#written.keys()) if (!views.some((view) => view.address === address)) {
       this.#written.delete(address);
@@ -97,6 +100,8 @@ function arranged(pcs: readonly PcView[]): PcView[] {
 
 /** The PC the page belongs to. */
 export const ownOf = (pcs: readonly PcView[]): PcView => pcs.find(({ id }) => id === null) ?? pcs[0]!;
+/** The PC of a place, as `address|pane`. */
+export const pcAt = (pcs: readonly PcView[], place: string | undefined): PcView | undefined => pcs.find(({ address }) => place?.startsWith(`${address}|`));
 /** Those that are not hidden on this device, in the old client; a link and an alert open a pane of any. */
 export function shownOf(pcs: readonly PcView[]): readonly PcView[] {
   const all = pcs.filter(({ twin }) => !twin), shown = all.filter(({ id }) => !settings.hiddenPcs.includes(id ?? "local"));
@@ -129,12 +134,16 @@ export function besideOf(was: PcView, now: PcView, pane: string): string | undef
 /** What a restart ended there, and this device may start again: a terminal that is gone, or in which an agent runs again, offers none. */
 export const stoppedIn = (pc: PcView): Stopped["panes"] => pc.watch || !isOn(pc) ? [] : (pcOf(pc)?.stopped?.panes ?? []).filter(({ pane }) => paneOf(pc, pane)?.agent === null);
 
-/** The face each pane was looked at with last, since the page was opened. */
-const faces = new Map<string, string>();
-export function seenWith(address: string, pane: string, face: string): void { faces.set(`${address}|${pane}`, face); }
-/** As the old client opens one that was not looked at yet: by its setting, or an agent's chat on a phone and the terminal on a PC. */
-export const agentsFace = (): string => (settings.opensWith ?? (touch ? "chat" : "terminal")) === "chat" ? "" : "terminal";
-const firstFace = (pc: PcView, pane: string): string => paneOf(pc, pane)?.agent !== null ? agentsFace() : "terminal";
+/** The face each pane was looked at with last, since the page was opened. Another one is somebody's choice, and kept where the old client keeps it. */
+const faces = new Map<string, string>(), CHOSEN = "ovis:view:";
+export function seenWith(address: string, pane: string, face: string): void {
+  const chat = `${address}|${pane}`;
+  if ((faces.get(chat) ?? face) !== face) remember(CHOSEN + oldPane(chat), face || "chat");
+  faces.set(chat, face);
+}
+/** As the old client opens one that was not looked at yet: with what was `chosen` for it, by the setting, or an agent's chat on a phone and the terminal on a PC. */
+export const agentsFace = (chosen: string | null = null): string => (chosen ?? settings.opensWith ?? (touch ? "chat" : "terminal")) === "chat" ? "" : "terminal";
+const firstFace = (pc: PcView, pane: string): string => paneOf(pc, pane)?.agent !== null ? agentsFace(fits(pc.address, runOf(pc)) ? recall(CHOSEN + oldPane(`${pc.address}|${pane}`)) : null) : "terminal";
 
 export const faceOf = (pc: PcView, pane: string): string => faces.get(`${pc.address}|${pane}`) ?? firstFace(pc, pane);
 

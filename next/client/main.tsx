@@ -6,11 +6,11 @@ import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
 import { go, onNavigate } from "./go.ts";
+import { Broke, Held, useBroken } from "./held.tsx";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
 import { later } from "./later.ts";
 import { News } from "./news.ts";
-import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
@@ -20,7 +20,7 @@ import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useChat, usePaneMenu } from "./screens/pane.tsx";
-import { recall, remember } from "./remember.ts";
+import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
 import { FIRST_HERE, HOME, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
@@ -36,7 +36,7 @@ export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string
 /** Every screen beside the list and the path it stands at, after the address of its PC. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
   ["/pane/:pane/file/:path", BoxScreen], ["/pane/:pane/web/:page", BoxScreen], ["/pane/:pane/changes", BoxScreen], ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen],
-  ["/new", NewScreen], ["/new/:workspace", NewScreen], ["/new/:workspace/:earlier", NewScreen],
+  ["/new", NewScreen], ["/new/:workspace", NewScreen], ["/new/:workspace/:for", NewScreen],
 ];
 
 /** What `path` names in `pattern`, and as `pc` the address of the PC it begins with, or null when it is another path. */
@@ -47,9 +47,8 @@ function match(pattern: string, path: string): Record<string, string> | null {
 }
 
 const useSheet = later(() => import("./sheet.tsx"));
-
-/** The last screen beside the list, on this device: what a phone shows behind its list. */
-const LAST = "ovis:next-last";
+/** Comes after the first picture, or with the first thing it has to tell. */
+const useNote = later(() => import("./note.tsx"));
 
 /**
  * The Enter or Ctrl+D somebody pressed last in a terminal or the line for messages: whoever ends a pane by their own hand
@@ -114,15 +113,15 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   // before the list is drawn, whose link to this pane leads to the face one sees
   if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
-  const list = <List {...given} chosen={chosen} />;
-  const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
+  const list = (hide?: () => void) => <Held as="list"><List {...given} chosen={chosen} hide={hide} /></Held>;
+  const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><shown.Screen {...given} /></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
-  const note = (here || !narrow) && <Note pcs={pcs} news={news} outbox={outbox} />;
+  const top = useNote(useSyncExternalStore(news.subscribe, () => news.items().length > 0)), note = top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
   return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
-    {narrow && (ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list}</Over>}{note}
+    {narrow && (ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list()}</Over>}{note}
   </div></Beside>;
 }
 
@@ -136,23 +135,6 @@ function Over({ open, onClose, children }: { open: boolean; onClose: () => void;
   if (sheet) return <sheet.Side label={t.workspaces} open={open} onClose={onClose}>{children}</sheet.Side>;
   return open && <div role="dialog" aria-modal aria-label={t.workspaces} tabIndex={-1} ref={focus} className={`fixed inset-0 bg-scrim outline-none ${UNDER}`} onKeyDown={({ key }) => { if (key === "Escape") onClose(); }}
     onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose(); }}><div className="h-full w-75 max-w-[85vw]">{children}</div></div>;
-}
-
-/**
- * An app of an iPad's home screen that stands in a window has the buttons of that window over its top left corner, since
- * iPadOS 26, and nothing tells the page. It is one when it is narrower than the screen; that Safari knows anchors tells
- * the version. The buttons keep their size at any zoom of the page.
- */
-function leaveWindowButtons(): void {
-  const view = window.visualViewport, alone = matchMedia("(display-mode: standalone)");
-  if (!view || !("ongesturestart" in window) || navigator.maxTouchPoints < 2 || !CSS.supports("anchor-name: --a")) return;
-  const fit = (): void => {
-    const upright = screen.orientation?.type.startsWith("portrait") ?? innerHeight > innerWidth, across = (upright ? Math.min : Math.max)(screen.width, screen.height);
-    const inWindow = alone.matches && view.width * view.scale < across - Math.max(1, view.scale) - 1;
-    if (inWindow) document.documentElement.style.setProperty("--top", `${Math.ceil(36 / view.scale)}px`); else document.documentElement.style.removeProperty("--top");
-  };
-  view.addEventListener("resize", fit);
-  fit();
 }
 
 /** The part of the window a keyboard leaves free, which a phone's browser does not take off the page by itself. */
@@ -172,11 +154,13 @@ function followKeyboard(): void {
 /** Without a chat on the screen it comes after the list, for the first tap on a row, and to be there while the PC is off. */
 const fetchChat = (): void => { useChat.get().catch(() => {}); };
 
+const root = createRoot(document.getElementById("root")!);
 async function start(): Promise<void> {
   document.documentElement.lang = language;
   followTheme();
   followKeyboard();
-  leaveWindowButtons();
+  // an iPad, which may have an app in a window
+  if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});
   // somebody tapped an alert, which may be while this still starts
   navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) go(data.open); });
   // and a phone app that shows this page says it so, as it does to today's. Whoever hands in the way hears it themselves
@@ -187,11 +171,13 @@ async function start(): Promise<void> {
   });
   const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open()]);
   const all = new Pcs(before, settings.usage);
+  drafts.follow(all.views());
 
   let live = "", onIcon: number | undefined;
   all.subscribe(() => {
     const pcs = all.views();
     read.follow(pcs);
+    drafts.follow(pcs);
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); fetchChat(); }
@@ -215,18 +201,18 @@ async function start(): Promise<void> {
   void stayOn().catch((error: unknown) => { console.warn(error); });
 
   const news = new News(all, outbox);
-  createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
+  root.render(<StrictMode><Held as="page"><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other
 const opened = match("/pane/:pane", screenAt(location.href).slice(HOME.length));
 if (opened) { fetchChat(); askAhead(opened["pc"]!, opened["pane"]!); }
-void start();
+start().catch((error: unknown) => { console.error(error); root.render(<Broke as="page" error={error} />); });
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come
 setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
-  for (const menu of [useListMenu, usePaneMenu]) menu.want();
+  for (const part of [useNote, useListMenu, usePaneMenu, useBroken]) part.want();
 }, navigator.serviceWorker?.controller ? 0 : 3_000);
 // it keeps this page for a time without a connection
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(({ active }) => active?.postMessage({ keep: `${HOME}/` })).catch((error: unknown) => { console.warn(error); });

@@ -1,5 +1,6 @@
 import { FIRST, SCREENS, TODAY } from "../protocol/first.ts";
 import type { Entity } from "../protocol/v1.ts";
+import { overSocket } from "./over-socket.ts";
 import { remember } from "./remember.ts";
 
 /** A PC this device reaches by itself. `id` is what today's Ovis keeps of it on this device under; null for the one the page belongs to. `name` is what somebody called it on this device or for their account; empty: as it calls itself. */
@@ -40,8 +41,8 @@ export interface Way {
   openAlone?: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
   today: (pc?: string, pane?: string, view?: string) => string;
-  /** The address of the settings, which only today's Ovis has. Closing them leads to the screen `back`, which is what stands after `home`. Without it these screens do not come before today's in the app. */
-  settings?: (back: string) => string;
+  /** The address of the settings, which only today's Ovis has, at one of their pages. Closing them leads to the screen `back`, which is what stands after `home`. Without it these screens do not come before today's in the app. */
+  settings?: (back: string, page: string) => string;
 }
 
 /** An app's own way, or what makes one of the browser's, on a page that a PC has served. */
@@ -51,11 +52,19 @@ const handed = (globalThis as { readonly ovisWay?: Handed }).ovisWay, app = type
 export const FIRST_HERE = app ? app.settings !== undefined : typeof document !== "undefined" && document.querySelector(`meta[name="${FIRST}"]`) !== null;
 const stay = FIRST_HERE ? { [TODAY]: "1" } : {};
 
+/**
+ * Over HTTP/1.1, which is all there is without https, a browser opens six connections to one address for all its windows
+ * together. The news of a PC keeps one for as long as its window is open, and with six windows nothing else went out of
+ * any of them. WebSockets are counted apart. Over https the news stays on the one connection that carries everything.
+ */
+const areFew = (): boolean => location.protocol === "http:" || (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.nextHopProtocol === "http/1.1";
+
 const browsers: Way = {
   home: "/next",
   served: true,
   page: null,
-  fetch: (url, init) => globalThis.fetch(url, init),
+  fetch: async (url, init) => init?.signal && url.startsWith("/v1/events?") && areFew()
+    && await overSocket(() => browsers.openSocket(url), () => globalThis.fetch("/api/health", init), init.signal) || globalThis.fetch(url, init),
   openSocket: (url) => new WebSocket(location.origin.replace("http", "ws") + url),
   openAlone: (url) => { window.open(url, "_blank", "noopener"); },
   // with the workspace of the pane, today's Ovis has somewhere to go if the pane is closed; without it, it shows nothing
@@ -64,8 +73,8 @@ const browsers: Way = {
 
 const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
 export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
-/** The settings, which only today's Ovis has. Where these screens come first, closing them leads back to the one that is open now. */
-export const settingsAt = (): string => FIRST_HERE ? way.settings?.(backHere()) ?? `/?${new URLSearchParams({ settings: "menu", [TODAY]: backHere() })}` : today();
+/** The settings, which only today's Ovis has, at one of their pages. Where these screens come first, closing them leads back to the one that is open now. */
+export const settingsAt = (page = "menu"): string => FIRST_HERE ? way.settings?.(backHere(), page) ?? `/?${new URLSearchParams({ settings: page, [TODAY]: backHere() })}` : page === "menu" ? today() : `${today()}${today().includes("?") ? "&" : "?"}settings=${page}`;
 const backHere = (): string => screenAt(location.href).slice(HOME.length) || "/";
 /** Where today's Ovis lets this device in, and then leads back. */
 export const unlock = (): void => location.replace(`/?${new URLSearchParams({ [TODAY]: backHere() })}`);

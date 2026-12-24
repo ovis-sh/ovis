@@ -1,4 +1,5 @@
 import { isUtf8 } from "node:buffer";
+import { type Cell, cells as cellsOf } from "../agents/screen.ts";
 import { AHEAD, type Grid, type Look, type Reader, same, type Terminal } from "./terminal.ts";
 
 /** An update of the screen as herdr writes it. Between two of them stand the modes, and where the cursor is. */
@@ -52,6 +53,8 @@ export interface Asked {
   size(): Promise<Grid>;
   /** Changes when herdr's window gives the pane another place. */
   place(): Promise<string>;
+  /** What stands in it now, with its styles. */
+  screen(): Promise<string>;
   /** Presses an arrow, and shows the end of the pane as anything typed does. */
   arrow(name: string): Promise<unknown>;
 }
@@ -61,6 +64,19 @@ const ARROWS: ReadonlyMap<string, string> = new Map([["\x1b[A", "up"], ["\x1b[B"
 const PASTES = "\x1b[200~", PASTED = "\x1b[201~";
 /** What is typed is cut at these. */
 const MARKS = new RegExp(`(${"\x1b"}\\[(?:20[01]~|[A-D]))`);
+
+/**
+ * herdr writes a cell in reverse with its colours put in, and has none for those of the terminal itself but what its last
+ * window told it, or black on white: on a page with other ones the cursor Claude Code draws cannot be seen. Such a pair
+ * goes back to plain reverse. Which one it is herdr tells when it is asked for the screen: there the cell has no colours.
+ */
+const PAINTED = new RegExp(`${"\x1b"}\\[(?:(\\d+);(\\d+)H|(0(?:;[1-9](?::\\d)?)*;)38;2;(\\d+);(\\d+);(\\d+);48;2;(\\d+);(\\d+);(\\d+)m)`, "g");
+/** The rows an update paints. Behind the last place stands only whether the cursor is seen there. */
+const ROWS = new RegExp(`${"\x1b"}\\[(\\d+);\\d+H(?!${"\x1b"}\\[(?:\\?|\\d* q))`, "g");
+/** Two colours as one number, and the same two the other way round. */
+const pairOf = (...parts: readonly string[]): number => parts.reduce((all, part) => all * 256 + Number(part), 0), swapped = (pair: number): number => pair % 2 ** 24 * 2 ** 24 + Math.floor(pair / 2 ** 24);
+/** How many pairs are looked up at once, how often at most, how long what was painted before herdr answered is on its way, and how long an answer holds. */
+const PAIRS = 100, LOOKED_UP_MS = 1_000, PAINTED_MS = 50, HOLDS_MS = 10_000;
 
 /** herdr makes no terminal smaller. */
 const least = ({ columns, rows }: Grid): Grid => ({ columns: Math.max(4, columns), rows: Math.max(2, rows) });
@@ -141,12 +157,77 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       if (stack !== "<") modes.set(name, mode);
     }
   };
-  const show = (update: string, says?: Grid & { whole: boolean }): void => {
+  /** The pair that stands for plain reverse, and the one for no colours at all, which herdr writes only where a program set its own. */
+  let reversed: number | null = null, normal: number | null = null;
+  /** Where the pairs stand that are still to be looked up, the last ones painted, and those that have been. */
+  const asks = new Map<number, { row: number; column: number; behind: string }>(), known = new Set<number>();
+  let knownTill = 0, lookedUp = false, normalStands = false;
+  const plain = (update: string): string => {
+    if (performance.now() > knownTill) {
+      known.clear();
+      // nor does herdr write it any more where its window has the same colours by now
+      if (!normalStands) normal = null;
+      normalStands = false;
+      knownTill = performance.now() + HOLDS_MS;
+    }
+    if (asks.size > 0) {
+      const rows = new Set(Array.from(update.matchAll(ROWS), ([, row]) => Number(row)));
+      for (const [pair, { row }] of asks) if (rows.has(row)) asks.delete(pair);
+    }
+    let row = 1, column = 1, from = 0;
+    const all = update.replace(PAINTED, (style: string, toRow: string | undefined, toColumn: string, before: string, r: string, g: string, b: string, r2: string, g2: string, b2: string, at: number) => {
+      if (toRow) {
+        [row, column, from] = [Number(toRow), Number(toColumn), at + style.length];
+        return style;
+      }
+      const pair = pairOf(r, g, b, r2, g2, b2);
+      if (!known.has(pair) && !asks.has(pair)) {
+        if (asks.size === PAIRS) asks.delete(asks.keys().next().value!);
+        asks.set(pair, { row, column, behind: update.slice(from, at) });
+      }
+      if (pair === normal) normalStands = true;
+      return pair === reversed ? `\x1b[${before}7m` : style;
+    });
+    if (asks.size > 0 && !lookedUp) void lookUp();
+    return all;
+  };
+  const lookUp = async (): Promise<void> => {
+    lookedUp = true;
+    const all = [...asks], lines = (await asked.screen().catch(() => null))?.split("\n"), was = reversed;
+    // a cell that changed before herdr answered is painted by then, and its pair no longer asked for there
+    await Bun.sleep(PAINTED_MS);
+    const rows = new Map<number, Cell[]>();
+    for (const [pair, spot] of lines ? all : []) {
+      if (asks.get(pair) !== spot) continue;
+      asks.delete(pair);
+      known.add(pair);
+      const line = rows.get(spot.row) ?? cellsOf(lines![spot.row - 1] ?? "");
+      rows.set(spot.row, line);
+      const column = spot.column + cells(Bun.stripANSI(Buffer.from(spot.behind, "latin1").toString()));
+      let next = 1;
+      const cell = line.find(({ char }) => (next += cells(char)) > column);
+      // some letters have other widths in herdr than here: then it may be behind the end of the line
+      if (!cell || cell.color || cell.back) continue;
+      if (cell.inverse) reversed = pair;
+      else normal = pair;
+    }
+    // among colours a program set for all of its screen, reverse is right as it comes
+    if (normal !== null && (reversed === normal || reversed === swapped(normal))) reversed = null;
+    if (reversed !== was && !over) {
+      for (const state of readers.values()) state.waits = true;
+      paint();
+    }
+    await Bun.sleep(LOOKED_UP_MS);
+    lookedUp = false;
+    if (asks.size > 0 && !over) void lookUp();
+  };
+  const show = (painted: string, says?: Grid & { whole: boolean }): void => {
     ready.resolve();
     letIn.resolve(true);
-    keep(update);
+    keep(painted);
     // painted before the size it has now
     if (says && !same(says, grid)) return;
+    const update = plain(painted);
     const waiting = [...readers.values()].some(({ waits }) => waits), whole = waiting && (says ? says.whole : isWhole(update, grid));
     for (const [reader, state] of readers) {
       if (state.waits && whole && state.ahead <= AHEAD / 2) {

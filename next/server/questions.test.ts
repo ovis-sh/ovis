@@ -41,10 +41,11 @@ it("shows the whole command of a dialog higher than its pane from the record, of
     calls(other);
     expect((await question()).id).not.toBe(read.id);
     calls(command, other);
-    expect(await question()).toEqual(unread);
+    // the same question, on a screen that came anew
+    expect(await question()).toEqual({ ...unread, screen: { id: expect.any(String), text: unread.screen!.text } });
     const chats = new Chats(runtime), talk = new Talk(runtime, new Questions(runtime, chats), chats, new Receipts(null), new Turns());
     const answer = (request: string, question: string) => talk.answer("a", { request, question, options: ["1"], text: null });
-    expect(await answer("1", read.id)).toEqual({ request: "1", result: "gone", now: unread });
+    expect(await answer("1", read.id)).toMatchObject({ request: "1", result: "gone", now: { id: unread.id, options: [] } });
     expect(await answer("2", unread.id)).toEqual({ request: "2", result: "refused", why: "failed" });
 
     meanwhile = () => { screen = recorded("fetch"); };
@@ -122,4 +123,64 @@ it("knows a question again once the runtime says that its agent waits, and takes
   expect(await id("blocked", 6, dialog)).toBe(third);
   const fourth = await id("unknown", 7, dialog);
   expect(await id("blocked", 8, dialog)).toBe(fourth);
+});
+
+it("shows the screen of a dialog that it cannot read, and types only the key or the words that somebody chose, while that very screen stands there", async () => {
+  const none = (): never => { throw new Error("Only looks and types"); };
+  const dialog = (at: number, seconds: number, own = ""): string => ["╭──────────────╮", "│ Which database?   │", ...["Postgres", "SQLite"].map((name, i) => `│ ${i === at ? "❯" : " "} ${i + 1}. ${name} │`), `│ > ${own} │`, "│ │", "│ │", "╰──────────────╯", ` ⠏ Waiting for you... (${seconds}s)`].join("\n");
+  let at = 0, own = "", seconds = 1, changes = 1, status: State["status"] = "blocked";
+  const typed: Input[] = [];
+  const runtime: Runtime = {
+    kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, history: none, running: none,
+    state: async () => ({ agent: "qwen", status, mark: `a.${changes}`, since: null }), screen: async () => dialog(at, seconds++, own),
+    type: async (_, input) => { typed.push(input); if ("key" in input && input.key === "down") at++; if ("text" in input) own = input.text; if ("key" in input && input.key === "enter") { status = "working"; changes++; } },
+  };
+  const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns());
+  const look = async () => (await questions.look("a"))!.question!;
+  const first = await look();
+  expect(first).toMatchObject({ text: "", about: null, options: [], write: false, screen: { text: "Which database?\n❯ 1. Postgres\n  2. SQLite\n>\n\n⠏ Waiting for you... (1s)" } });
+  // what runs on by itself is no other screen
+  expect(await look()).toEqual(first);
+  const answer = async (options: string[], text: string | null, screen = first.screen!.id, question = first.id) => (await talk.answer("a", { request: crypto.randomUUID(), question, options, text, screen })).result;
+  // no other key than those that a dialog wants, and none for another question
+  expect([await answer(["ctrl+c"], null), await answer([], null), await answer(["down"], null, first.screen!.id, "another")]).toEqual(["refused", "refused", "gone"]);
+  expect(typed.splice(0)).toEqual([]);
+  expect(await answer(["down"], null)).toBe("delivered");
+  // Enter was chosen for the screen before that
+  expect(await answer(["enter"], null)).toBe("gone");
+  const second = await look();
+  expect([second.id, second.screen!.id === first.screen!.id]).toEqual([first.id, false]);
+  expect(await answer([], "a big one", second.screen!.id)).toBe("delivered");
+  expect(await answer(["enter"], null, (await look()).screen!.id)).toBe("delivered");
+  expect(typed).toEqual([{ key: "down" }, { text: "a big one" }, { key: "enter" }]);
+});
+
+it("takes a screen for another one whenever something changed in it, though that is a number or only a colour, and once a key went in", async () => {
+  const none = (): never => { throw new Error("Only looks"); };
+  let screen = "", mark = "1";
+  const runtime: Runtime = {
+    kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, history: none, running: none, type: none,
+    state: async () => ({ agent: "copilot", status: "blocked", mark, since: null }), screen: async () => screen,
+  };
+  const questions = new Questions(runtime, new Chats(runtime)), look = async (shows: string) => { screen = shows; return (await questions.look("a"))!.question!.screen!; };
+  const buttons = (on: number): string => `\x1b[48;5;8m rm -rf build \x1b[0m\n${["Once", "Always", "Never"].map((name, i) => `\x1b[48;5;${i === on ? 4 : 8}m ${name} `).join("")}\x1b[0m`;
+  const shown = [await look("Prune what is older than 1h?"), await look("Prune what is older than 720h?"), await look(buttons(0)), await look(buttons(1))];
+  expect(shown.map(({ text }) => text)).toEqual(["Prune what is older than 1h?", "Prune what is older than 720h?", " rm -rf build\n▸Once  Always  Never", "rm -rf build\nOnce ▸Always  Never"]);
+  // two that look the same: asked anew, after a key, and after another one in between
+  shown.push(await look(buttons(0)));
+  mark = "2";
+  shown.push(await look(buttons(0)));
+  questions.keyed("a");
+  shown.push(await look(buttons(0)));
+  expect(new Set(shown.map(({ id }) => id)).size).toBe(7);
+  expect(await look(buttons(0))).toEqual(shown.at(-1)!);
+  // a clock in it goes on, and no further than time does
+  const waits = (row: string): string => `◆ Waiting on answers for Which day? ${row} [stop]\n❓ Which day? (${row.trim()})\n1 (●) Monday`;
+  const clock = await look(waits("     0.9s ⇣30"));
+  expect(await look(waits("    2.4s ⇣1.2k"))).toEqual(clock);
+  expect((await look(waits("  1m 30s ⇣1.2k"))).id).not.toBe(clock.id);
+  // a dot blinks before what an agent does, but in a menu a star is what is chosen
+  const same = async (one: string, other: string): Promise<boolean> => (await look(one)).id === (await look(other)).id;
+  expect([await same("● Run the tests\n  ⎿  $ make", "  Run the tests\n  ⎿  $ make"), await same("• Working (2s • esc)\n1. Yes", "◦ Working (3s • esc)\n1. Yes"), await same("✢ Baking… (4s · ↓ 9 tokens)\n1. Yes", "✳ Baking… (5s · ↓ 21 tokens)\n1. Yes")]).toEqual([true, true, true]);
+  expect([await same("* Delete all…\n· Cancel…", "· Delete all…\n* Cancel…"), await same("● Cart\n  Search", "  Cart\n● Search")]).toEqual([false, false]);
 });

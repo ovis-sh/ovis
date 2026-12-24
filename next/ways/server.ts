@@ -1,7 +1,7 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
-import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Writing } from "../protocol/v1.ts";
+import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -41,6 +41,11 @@ export class ScriptedPc {
   readonly busy = new Set<string>();
   /** Why nothing new can be opened. */
   refuses: string | null = null;
+  /** And the code of that. */
+  because = "not_done";
+  /** The worktrees of its repository, and the workspaces on one that has changes in it. */
+  trees: Worktrees["worktrees"] = [];
+  readonly dirty = new Set<string>();
   readonly patches = new Map<string, string>();
   load: Load = { cpu: .124, cores: 64, memory: { used: 71 * 1024 ** 3, size: 184 * 1024 ** 3 }, waiting: [3.2, 4, 4.4], since: Date.now() - 5 * 24 * 60 * 60_000, disks: [{ path: "/", used: 1.62 * 1024 ** 4, size: 1.8 * 1024 ** 4 }] };
   /** So many entries a page of a chat has. */
@@ -69,6 +74,8 @@ export class ScriptedPc {
   updates = 0;
   /** Hung: nothing is answered or said, and nothing closes either. */
   hung = false;
+  /** Its news comes over a request alone, as through a proxy that knows no WebSockets. */
+  requests = false;
   /** Loses the next so many: the answer to one that types or opens something, after it was carried out, or the word that a pane was looked at. */
   loseNext = 0;
   /** Before every answer. */
@@ -80,6 +87,8 @@ export class ScriptedPc {
   onMessage: (pane: string, message: Message) => void = () => {};
   /** Every change asked of its tabs, and what happens then: the pane it made. */
   readonly layouts: Change[] = [];
+  /** What it was told of the PCs it keeps: which, and what was to be done with it. */
+  readonly keeps: [pc: string, method: string, what: unknown][] = [];
   onChange: ((change: Change) => string | null) | null = null;
 
   /** What a person is told who wants the limits read again. */
@@ -183,7 +192,7 @@ export class ScriptedPc {
   async fetch(request: Request, path: string, query: URLSearchParams, behind: ReadonlyMap<string, ScriptedPc>): Promise<Response> {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
-    if (path === "/v1/events") return this.#events(query.has("others") ? behind : new Map(), query.get("reader") ?? "");
+    if (path === "/v1/events") return this.events(query, behind);
     if (path === "/v1/look") {
       const { reader, panes } = Look.parse(await request.json());
       this.seen = panes.map(({ pc = "", pane }) => `${pc}|${pane}`);
@@ -200,8 +209,14 @@ export class ScriptedPc {
     }
     // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go
     if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+    if (path === "/v1/mute") {
+      const { pane, pc = "", on } = Mute.parse(await request.json());
+      behind.get(pc)!.change(pane, { quiet: on || undefined });
+      return new Response(null, { status: 204 });
+    }
     if (path === "/v1/agents") return Response.json({ takes: true, agents: this.agents } satisfies Agents);
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
+    if (path === "/v1/worktrees") return Response.json({ worktrees: this.trees } satisfies Worktrees);
     if (path === "/v1/stopped") {
       const asked = Again.parse(await request.json()), stopped = (this.entities.get("pc") as Pc).stopped!;
       this.typed.push(`${asked.do} ${asked.panes.join(" ")}`);
@@ -294,16 +309,18 @@ export class ScriptedPc {
   #layout(change: Change): Response {
     this.typed.push(JSON.stringify(change));
     const pc = this.entities.get("pc") as Pc, id = `new${this.typed.length}`;
-    if (change.do === "close_workspace") {
+    if (change.do === "delete_worktree" && this.dirty.has(change.workspace) && !change.force) return Response.json({ error: { code: "dirty", message: "fatal: contains modified or untracked files, use --force to delete it" } }, { status: 409 });
+    if (change.do === "close_workspace" || change.do === "delete_worktree") {
       const { panes } = this.entities.get(`workspace:${change.workspace}`) as Workspace;
       this.put({ ...pc, workspaces: pc.workspaces.filter((one) => one !== change.workspace) });
       for (const pane of panes) this.gone(`pane:${pane}`);
       return Response.json({ pane: null } satisfies Changed);
     }
-    if (change.do !== "new_workspace" && change.do !== "new_tab") return Response.json({ pane: null } satisfies Changed);
-    if (this.refuses) return Response.json({ error: { code: "not_done", message: this.refuses } }, { status: 409 });
-    const before = change.do === "new_tab" ? this.entities.get(`workspace:${change.workspace}`) as Workspace : null, folder = change.folder ?? before?.folder ?? "";
-    const agent = this.agents.find((one) => one.id === change.start?.agent) ?? null, tab = { kind: "tab" as const, id: `${id}-tab`, name: null, shape: { pane: id }, alone: null };
+    const tree = change.do === "new_worktree" ? `/home/me/.herdr/worktrees/shop/${change.branch.replaceAll("/", "-")}` : change.do === "open_worktree" ? change.path : null;
+    if (change.do !== "new_workspace" && change.do !== "new_tab" && change.do !== "new_worktree" && change.do !== "open_worktree") return Response.json({ pane: null } satisfies Changed);
+    if (this.refuses) return Response.json({ error: { code: this.because, message: this.refuses } }, { status: 409 });
+    const before = change.do === "new_tab" ? this.entities.get(`workspace:${change.workspace}`) as Workspace : null, folder = tree ?? ("folder" in change ? change.folder : before?.folder) ?? "";
+    const agent = this.agents.find((one) => "start" in change && one.id === change.start?.agent) ?? null, tab = { kind: "tab" as const, id: `${id}-tab`, name: null, shape: { pane: id }, alone: null };
     const home: Workspace = before ? { ...before, panes: [...before.panes, id], tabs: [...before.tabs, tab.id] } : { kind: "workspace", id: `${id}-home`, name: folder.split("/").at(-1)!, folder, panes: [id], tabs: [tab.id] };
     // herdr tells of the terminal before it knows what runs in it
     if (agent) setTimeout(() => { if (this.entities.has(`pane:${id}`)) this.put({ kind: "pane", id, agent, status: "idle", title: agent.name, folder }); }, 200);
@@ -327,7 +344,7 @@ export class ScriptedPc {
     const open = [...this.entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane) ?? null;
     if (what === "answer") {
       const answer = Answer.parse(body);
-      if (open?.id !== answer.question) return { request, result: "gone", now: open };
+      if (open?.id !== answer.question || open.screen?.id !== answer.screen) return { request, result: "gone", now: open };
       this.typed.push(`${pane} answers ${open.id}: ${[...answer.options, ...answer.text ? [answer.text] : []].join(" ")}`);
       this.onAnswer(open, answer);
     } else if (what === "message") {
@@ -366,7 +383,8 @@ export class ScriptedPc {
   }
 
   /** What it tells, and what each PC `behind` it does. */
-  #events(behind: ReadonlyMap<string, ScriptedPc>, page: string): Response {
+  events(query: URLSearchParams, all: ReadonlyMap<string, ScriptedPc>): Response {
+    const behind = query.has("others") ? all : new Map<string, ScriptedPc>(), page = query.get("reader") ?? "";
     const encoder = new TextEncoder(), ends: (() => void)[] = [];
     let end = (): void => {};
     return new Response(new ReadableStream<Uint8Array>({
@@ -417,18 +435,22 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
     // as a PC serves it (apps/host/routes/static.ts): one that opens the new screens first says so in it, and no script that stands in the page itself runs
     return new Response(first ? (await file.text()).replace("</title>", `</title><meta name="${FIRST}" content="1" />`) : file, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } });
   };
-  return Bun.serve<Viewing>({
+  return Bun.serve<Viewing | Telling>({
     port, hostname: "127.0.0.1", idleTimeout: 0,
     async fetch(request, server) {
       const { pathname, searchParams } = new URL(request.url);
       const [, other, path] = /^(?:\/pc\/([^/]+))?(\/v1\/.*)$/.exec(pathname) ?? [];
       const looksAt = /^\/v1\/panes\/([^/]+)\/terminal$/.exec(path ?? "")?.[1], pc = looksAt && pcs().get(other ?? "");
       if (pc) return !pc.off && server.upgrade(request, { data: { terminal: pc.terminal(decodeURIComponent(looksAt)), query: searchParams } }) ? undefined : new Response(null, { status: 502 });
+      const news = path === "/v1/events" && request.headers.has("upgrade") ? pcs().get(other ?? "") : undefined;
+      if (news && !news.hung) return !news.off && !news.requests && server.upgrade(request, { data: telling(news.events(searchParams, pcs())) }) ? undefined : new Response(null, { status: 502 });
       if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams, pcs()) ?? new Response(null, { status: 502 });
       // the first one hands out the page too
       if (pcs().get("")!.off) return new Response(null, { status: 502 });
-      const [, updated] = /^\/api\/machines\/([^/]+)\/update$/.exec(pathname) ?? [];
-      if (updated) { const asked = ["x-herdr-machine", "x-herdr-update"].every((name) => request.headers.get(name) === "1"); pcs().get(updated)!.updates += asked ? 1 : 0; return new Response(null, { status: asked ? 202 : 403 }); }
+      const [, updated] = /^\/api\/machines\/([^/]+)\/update$/.exec(pathname) ?? [], asked = ["x-herdr-machine", "x-herdr-update"].every((name) => request.headers.get(name) === "1");
+      if (updated) { pcs().get(updated)!.updates += asked ? 1 : 0; return new Response(null, { status: asked ? 202 : 403 }); }
+      const [, kept] = /^\/api\/machines\/([^/]+)$/.exec(pathname) ?? [];
+      if (kept && asked) { pcs().get("")!.keeps.push([kept, request.method, await request.json().catch(() => null)]); return Response.json({ ok: true }); }
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const file = Bun.file(join(dist, normalize(pathname)));
       if (pathname.startsWith("/next/assets/")) return await file.exists() && !pcs().get("")!.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
@@ -436,9 +458,21 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       return pathname.startsWith("/next") ? await page() : new Response(null, { status: 404 });
     },
     websocket: {
-      open: (wire) => wire.data.terminal.open(wire),
-      message: (wire, message) => wire.data.terminal.message(wire, message),
-      close: (wire) => wire.data.terminal.close(wire),
+      open: (wire) => { if (isLook(wire)) wire.data.terminal.open(wire); else void (wire.data as Telling).tell(wire); },
+      message: (wire, message) => { if (isLook(wire)) wire.data.terminal.message(wire, message); },
+      close: (wire) => { if (isLook(wire)) wire.data.terminal.close(wire); else (wire.data as Telling).over(); },
     },
   });
 }
+
+/** What a PC tells over a WebSocket, each part as it comes. */
+interface Telling { tell(wire: { send(part: Uint8Array): unknown; close(): void }): Promise<void>; over(): void }
+function telling(answer: Response): Telling {
+  const parts = answer.body!.getReader();
+  return {
+    async tell(wire) { for (let part = await parts.read(); part.value; part = await parts.read()) wire.send(part.value); wire.close(); },
+    over: () => void parts.cancel(),
+  };
+}
+
+const isLook = (wire: Bun.ServerWebSocket<Viewing | Telling>): wire is Bun.ServerWebSocket<Viewing> => "terminal" in wire.data;
