@@ -2413,7 +2413,7 @@ export const WAYS: Ways = {
     await page.getByRole("link", { name: /^Back/ }).tap();
     await page.waitForURL("**/next/");
     asks(pc, "refund");
-    await see(page.locator(".agents h2 b", { hasText: "2" }));
+    await see(page.locator(".agents h3", { hasText: /^Needs you\s*2/ }));
     equal(await note(page).count(), 0);
     await page.locator(".workspace").getByRole("link", { name: "brave-valley" }).tap();
     await see(note(page).getByText("환불 단추 만들기"));
