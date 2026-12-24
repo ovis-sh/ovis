@@ -1401,14 +1401,14 @@ export const WAYS: Ways = {
     pc.chats.set("pay", talk({ type: "user", text: "Watch the build", at: ago(18 * 60) }, { type: "tool", name: "Bash", summary: "bun run build", ok: true, at: ago(18 * 60 - 1) }, { type: "text", text: "I watch it.", ends: true, at: ago(17 * 60) }));
     await open();
     // nothing tells yet when the end of a command woke it, nor that it did
-    await see(page.getByText("Working", { exact: true }));
+    await see(page.getByText("Working…"));
     equal(await page.getByText(/^· \d+[hms]/).count(), 0);
-    pc.say("pay", { type: "tool", id: "woken", name: "Bash", summary: "cat log", ok: true, at: ago(3.5) }, { type: "tool", id: "then", name: "Bash", summary: "bun test", ok: null, at: ago(2) });
+    pc.say("pay", { type: "tool", id: "woken", name: "Bash", summary: "cat log", ok: true, detail: true, at: ago(3.5) }, { type: "tool", id: "then", name: "Bash", summary: "bun test", ok: null, detail: true, at: ago(2) });
     const working = page.getByText(/^· (?:\d+h ?)?\d+m ?\d*s?$/);
     await see(working);
     match(await working.innerText(), /^· 3m/);
     // the turn before is told by itself
-    await see(page.getByText("Worked for 1h"));
+    await see(page.getByText(/^Worked 1h/));
     // what was sent just now is not in the record yet, and what stands there is over
     pc.say("pay", { type: "text", id: "said", at: ago(1), text: "It passed." });
     pc.change("pay", { status: "working", since: ago(0) });
