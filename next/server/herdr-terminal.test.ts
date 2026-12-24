@@ -14,7 +14,7 @@ it("cuts a long paste in no letter and at no line's end in two", () => {
 it("types a text as a paste where it is longer than what herdr keeps, unless that would lose it", async () => {
   const got: string[] = [];
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 80, rows: 24 }), place: async () => "",
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "", arrow: async () => {},
     hold: (_, __, took) => {
       queueMicrotask(() => took("\x1b[?2026h\x1b[?2026l"));
       return { over: new Promise(() => {}), type(bytes) { got.push(Buffer.from(bytes).toString("latin1")); }, size() {}, paint() {}, leave() {}, kill() {} };
@@ -26,14 +26,31 @@ it("types a text as a paste where it is longer than what herdr keeps, unless tha
   };
   const as = (text: Buffer): string => text.toString("latin1"), long = Buffer.from("가".repeat(400));
   expect(await typed(long)).toBe(`\x1b[200~${as(long)}\x1b[201~`);
-  for (const text of [long.subarray(3 * 200), long.subarray(1), long.subarray(0, -1), Buffer.concat([long, Buffer.from("\x1b[A")]), Buffer.concat([Buffer.from("\x7f".repeat(400)), long])]) expect(await typed(text)).toBe(as(text));
+  for (const text of [long.subarray(3 * 200), long.subarray(1), long.subarray(0, -1), Buffer.concat([long, Buffer.from("\x1b[Z")]), Buffer.concat([Buffer.from("\x7f".repeat(400)), long])]) expect(await typed(text)).toBe(as(text));
+});
+
+it("presses an arrow by its name once what was typed before it is through, and leaves one in a paste alone", async () => {
+  const got: string[] = [];
+  let typed = 0, soonest = Infinity;
+  const terminal = await herdrTerminal({
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "",
+    arrow: async (name) => { soonest = Math.min(soonest, Date.now() - typed); await Bun.sleep(5); got.push(name); },
+    hold: (_, __, took) => {
+      queueMicrotask(() => took("\x1b[?2026h\x1b[?2026l"));
+      return { over: new Promise(() => {}), type(bytes) { typed = Date.now(); got.push(Buffer.from(bytes).toString("latin1")); }, size() {}, paint() {}, leave() {}, kill() {} };
+    },
+  }, null, false);
+  const paste = "\x1b[200~a\x1b[Ab\x1b[201~";
+  await terminal.type(Buffer.from(`ls\x1b[A\x1b[B${paste}\x1b[C!\x1b[D\x1b[1;5D`));
+  expect(got).toEqual(["ls", "up", "down", paste, "right", "!", "left", "\x1b[1;5D"]);
+  expect(soonest).toBeGreaterThan(30);
 });
 
 it("is over for who looks where herdr cannot hold it again, so that they come again", async () => {
   let holds = 0;
   const over = Promise.withResolvers<void>(), ended = Promise.withResolvers<string | undefined>();
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 80, rows: 24 }), place: async () => "another",
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "another", arrow: async () => {},
     hold: () => {
       if (holds++) throw new Error("no such program");
       return { over: over.promise, type() {}, size() {}, paint() {}, leave: over.resolve, kill() {} };
@@ -49,7 +66,7 @@ it("does not take a change of some cells for the whole screen", async () => {
   const told: string[] = [];
   let print!: (screen: string) => void;
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 4, rows: 2 }), place: async () => "",
+    size: async () => ({ columns: 4, rows: 2 }), place: async () => "", arrow: async () => {},
     hold: (_, __, took) => {
       print = (screen) => took(Buffer.from(`\x1b[?2026h${screen}\x1b[?2026l`).toString("latin1"));
       return { over: new Promise(() => {}), type() {}, size() {}, paint() {}, leave() {}, kill() {} };
@@ -67,7 +84,7 @@ it("does not say that herdr has what was typed where herdr then lets nobody in",
   const over = Promise.withResolvers<void>();
   let got = 0;
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 80, rows: 24 }), place: async () => "",
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "", arrow: async () => {},
     // a program that is slow to answer reads its input all the same
     hold: () => ({ over: over.promise, type() { got++; setTimeout(over.resolve, 100); }, size() {}, paint() {}, leave() {}, kill() {} }),
   }, null, false);

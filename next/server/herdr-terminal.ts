@@ -15,6 +15,8 @@ const AGAIN_MS = 300, LAID_OUT_MS = 250;
  * says so at once when it has answered, and its command waits 5 s for that answer.
  */
 const READY_MS = 2_000, LET_IN_MS = 8_000;
+/** How long what is typed into a hold needs to the pane, at most: an arrow goes another way, and would overtake it. */
+const THROUGH_MS = 40;
 /** How often it is seen whether herdr's window has given the pane another place. */
 const LOOK_MS = 2_000;
 
@@ -45,7 +47,14 @@ export interface Asked {
   size(): Promise<Grid>;
   /** Changes when herdr's window gives the pane another place. */
   place(): Promise<string>;
+  /** Presses an arrow, and shows the end of the pane as anything typed does. */
+  arrow(name: string): Promise<unknown>;
 }
+
+/** Some programs read an arrow in a way of their own (less, vim, some shells). herdr tells nobody that they do, and sends it so only where it is asked to press it. */
+const ARROWS: Readonly<Record<string, string>> = { "\x1b[A": "up", "\x1b[B": "down", "\x1b[C": "right", "\x1b[D": "left" };
+/** What is typed is cut at these. An arrow in a paste is text. */
+const APART = new RegExp(`(${"\x1b"}\\[200~[^]*?${"\x1b"}\\[201~|${"\x1b"}\\[[A-D])`);
 
 /** herdr makes no terminal smaller. */
 const least = ({ columns, rows }: Grid): Grid => ({ columns: Math.max(4, columns), rows: Math.max(2, rows) });
@@ -244,15 +253,30 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   };
   /** Settles once herdr has all that was typed; and all that was given to the hold there is, which goes no sooner. */
   let typed: Promise<unknown> = Promise.resolve(), writing: Promise<unknown> = typed;
+  /** When the last of it that went into the hold is through. */
+  let through = 0;
   const type = async (bytes: Uint8Array): Promise<void> => {
     do {
       await moving;
       await ready.promise;
     } while (moving);
     if (over) throw new Error("herdr's terminal is over");
-    const { promise } = letIn, done = Promise.resolve(hold.type(pastes(bytes))).then(async () => {
-      if (!await promise) throw new Error("herdr did not let anybody in to type");
-    });
+    const { promise } = letIn, isIn = async (): Promise<void> => { if (!await promise) throw new Error("herdr did not let anybody in to type"); };
+    const done = (async () => {
+      for (const part of Buffer.from(bytes).toString("latin1").split(APART).filter(Boolean)) {
+        const arrow = ARROWS[part];
+        if (!arrow) {
+          await hold.type(pastes(Buffer.from(part, "latin1")));
+          through = Date.now() + THROUGH_MS;
+          continue;
+        }
+        await isIn();
+        await Bun.sleep(Math.max(0, through - Date.now()));
+        if (gone) throw new Error("herdr's terminal is over");
+        await asked.arrow(arrow);
+      }
+      await isIn();
+    })();
     writing = done.catch(() => {});
     await done;
   };

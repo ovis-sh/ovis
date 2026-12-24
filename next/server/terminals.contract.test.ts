@@ -82,6 +82,20 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     expect(one.typed()).toBe(new TextEncoder().encode(`${start}\x02q\x1b[A가\x03\x1b[200~a\rb\x1b[201~\x1b[200~c\x02d\x1b[201~\x02${KEYS.join("")}!`).length);
   }, 30_000);
 
+  // herdr-core tells the screen that the program asked, which then sends them so itself
+  it.skipIf(name === "herdr-core")("presses an arrow the way the program asked for, where it was typed, and shows the end of the pane", async () => {
+    const pane = await shell(), one = look(terminals, pane, { fit: "always" });
+    await one.size();
+    one.type("seq 100; stty raw -echo; printf '\\033[?1hrea''dy'; exec cat -v\r");
+    await one.shows("100ready");
+    await ask(live.socket, "pane.scroll", { pane_id: pane, offset_from_bottom: 20 });
+    one.type("\x1b[A");
+    await one.shows("ready^[OA");
+    for (let i = 0; i < 10; i++) for (const part of ["a", "\x1b[D"]) one.type(part);
+    await one.shows("^[OA" + "a^[OD".repeat(10));
+    one.leave();
+  }, 30_000);
+
   it("gives a program that asks for the mouse its clicks and the wheel", async () => {
     const pane = await shell(), one = look(terminals, pane, { fit: "always" });
     await one.size();
