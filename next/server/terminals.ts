@@ -30,8 +30,11 @@ const WATCH_MS = 2_000;
 /** A terminal that is open here, and who looks at it. The last of `sizing` sizes it, and `typist` typed last. */
 interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; sizing: Place[]; typist?: Place }
 
-/** Where a viewer is. `sizes`: it wants to size it; `alone`: only as long as nobody does on the PC itself, which `watching` sees. */
-interface Place { room: Room; grid: Grid; sizes: boolean; alone: boolean; watching?: ReturnType<typeof setInterval>; showing: Showing; looks?: Looks }
+/**
+ * Where a viewer is. `sizes`: it wants to size it; `alone`: only as long as nobody does on the PC itself, which `watching` sees.
+ * `waits`: that too, but somebody else was there first.
+ */
+interface Place { room: Room; grid: Grid; sizes: boolean; alone: boolean; waits: boolean; watching?: ReturnType<typeof setInterval>; showing: Showing; looks?: Looks }
 
 /** What its screen is made of. `told`: what it has not said to have seen; `seen`: how much came before that. */
 interface Showing { id: string; told: (string | Uint8Array)[]; seen: number; look?: Look; over?: true }
@@ -145,11 +148,12 @@ export class Terminals {
       this.#sizeOf(room, terminal);
       return terminal;
     }) };
-    const place: Place = { room, grid, sizes: types && fit !== undefined, alone: false, showing: newShowing() };
+    const place: Place = { room, grid, sizes: types && fit !== undefined, alone: false, waits: false, showing: newShowing() };
     this.#rooms.set(pane, room);
     room.places.add(place);
     if (there) this.#size(place, place.sizes && fit === "always");
     if (place.sizes && fit === "alone") this.#alone(place);
+    else place.waits = types && fit === "alone";
     return place;
   }
 
@@ -315,7 +319,15 @@ export class Terminals {
         delete room.typist;
         void room.terminal.then((terminal) => paint(room, terminal), () => {});
       }
+      // who had it only as long as nobody else did was perhaps this very page, before it was loaded again
+      const next = place.alone && room.sizing.length === 1 && room.sizing[0] === place
+        ? [...this.#viewers.values()].findLast(({ wire, place }) => wire && place?.room === room && place.waits)?.place : undefined;
+      if (next) {
+        next.sizes = true;
+        room.sizing.unshift(next);
+      }
       this.#size(place, false);
+      if (next) this.#alone(next);
       if (room.places.size) return;
       if (this.#rooms.get(room.pane) === room) this.#rooms.delete(room.pane);
       const gone = room.terminal.then((terminal) => terminal.leave()).catch(() => {}).then(() => { if (this.#leaving.get(room.pane) === gone) this.#leaving.delete(room.pane); });
@@ -333,7 +345,7 @@ function paint({ typist, sizing }: Room, terminal: Terminal): void {
 /** The size it has now is wanted whoever looks, or not any more. */
 function stopWatching(place: Place): void {
   clearInterval(place.watching);
-  place.alone = false;
+  place.alone = place.waits = false;
 }
 
 const say = ({ wire, greeted }: Viewer, word: TerminalWord): void => { if (greeted) wire?.send(JSON.stringify(word)); };

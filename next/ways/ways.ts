@@ -154,6 +154,23 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay answers q1: 3 1", "pay answers q2: none of them"]);
   } },
 
+  "with a keyboard Enter sends one's own words from the card too, and Shift with it makes a line": { device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.put({ ...push(), write: true });
+    await open();
+    const own = card(page).getByRole("textbox");
+    await see(own);
+    await Bun.sleep(700);
+    // an empty one hands nothing in
+    await own.press("Enter");
+    await own.pressSequentially("Put it");
+    await own.press("Shift+Enter");
+    await own.pressSequentially("in a file");
+    await ready(card(page).getByRole("button", { name: "Send answer" }));
+    await own.press("Enter");
+    await gone(card(page));
+    deepEqual(pc.typed, ["pay answers q1: Put it\nin a file"]);
+  } },
+
   "an answer can also be typed, by its number": { async walk({ page, pc, open }) {
     await open();
     await see(card(page));
@@ -271,6 +288,48 @@ export const WAYS: Ways = {
     equal(await box(page).count(), 0);
     await page.getByRole("link", { name: "See the terminal" }).tap();
     await page.waitForURL("**/pane/pay/terminal");
+  } },
+
+  "a dialog Ovis cannot read is answered from the chat with the keys of a terminal, one at a time": { async walk({ page, pc, open }) {
+    const key = (name: string): Locator => card(page).getByRole("button", { name: `Press ${name}`, exact: true });
+    const shows = (id: string, text: string): void => pc.put({ ...push(), text: "", about: null, options: [], screen: { id, text } });
+    const rows = (at: number): string => ["Which database should the shop use?", "", ...["Postgres", "SQLite", "None"].map((name, i) => `${i === at ? "❯" : " "} ${i + 1}. ${name}`), "", "↑/↓: Navigate | Enter: Select | Esc: Cancel"].join("\n");
+    shows("s0", rows(0));
+    let at = 0;
+    pc.onAnswer = (_, { options: [pressed] }) => { if (pressed === "down") shows(`s${++at}`, rows(at)); };
+    await open();
+    await see(card(page).getByText("❯ 1. Postgres"));
+    equal(await box(page).count(), 0);
+    deepEqual(await card(page).getByRole("group", { name: "Terminal keys" }).getByRole("button").allInnerTexts(), ["1", "2", "3", "↑", "↓", "Esc", "Enter"]);
+    // moving goes on without a wait
+    await tap(key("↓"));
+    await see(card(page).getByText("❯ 2. SQLite"));
+    await key("↓").tap();
+    await see(card(page).getByText("❯ 3. None"));
+    // what chooses something waits until somebody can have read the screen
+    await key("Enter").tap({ force: true });
+    await Bun.sleep(300);
+    deepEqual(pc.typed, ["pay answers q1: down", "pay answers q1: down"]);
+    // the terminal shows something else by the time a key arrives
+    pc.next = (request) => ({ request, result: "gone", now: null });
+    await tap(key("Enter"));
+    await see(card(page).getByText("Too late: the question was gone. Nothing was typed."));
+    // words go in without Enter, and stay where they did not go in
+    const words = card(page).getByRole("textbox", { name: "Type into it, without Enter" });
+    await words.fill("MariaDB");
+    pc.next = (request) => ({ request, result: "gone", now: null });
+    await tap(card(page).getByRole("button", { name: "Type", exact: true }));
+    await until(async () => pc.next === null && await words.inputValue() === "MariaDB");
+    pc.onAnswer = (_, { text }) => shows("own", `Which database?\n> ${text}\nEnter: Select`);
+    await tap(card(page).getByRole("button", { name: "Type", exact: true }));
+    await see(card(page).getByText("> MariaDB"));
+    equal(await words.inputValue(), "");
+    pc.onAnswer = () => { pc.gone("question:q1"); pc.change("pay", { status: "working" }); };
+    await tap(key("Enter"));
+    await gone(card(page));
+    deepEqual(pc.typed.slice(2), ["pay answers q1: MariaDB", "pay answers q1: enter"]);
+    // no key of it is told in the chat as an answer
+    equal(await page.locator(".answered").count(), 0);
   } },
 
   "the list lies over the chat, and a tap beside it goes back there": { async walk({ page, pc, open }) {
@@ -1245,6 +1304,62 @@ export const WAYS: Ways = {
     await open();
     await see(page.locator("strong", { hasText: "중요(important)" }));
     equal(await page.locator(".says img, .says a").count(), 0);
+  } },
+
+  "a part of a chat that cannot be drawn takes no other with it, and its words can be read": { async walk({ page, pc, open }) {
+    // no calendar has that day
+    pc.say("pay", { type: "user", id: "bad", at: 9e15, text: "Words of **that** day", files: [] }, { type: "text", id: "good", at: Date.now(), text: "And what came after" });
+    await open();
+    await see(page.getByText("Words of **that** day", { exact: true }));
+    await see(page.getByText("This part could not be shown."));
+    await see(page.getByText("And what came after"));
+    // it is drawn anew once it is another one
+    pc.say("pay", { type: "user", id: "bad", at: Date.now(), text: "Words of **today**", files: [] });
+    await see(page.locator(".me strong", { hasText: "today" }));
+    await gone(page.getByText("This part could not be shown."));
+  } },
+
+  "a chat or a box that breaks leaves all else to work with, and a press draws it anew": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.page = 3;
+    // the older messages and a long file ask for one
+    pc.files.set("/home/me/shop/long.txt", "line\n".repeat(30_000));
+    await page.addInitScript("globalThis.Watch = globalThis.IntersectionObserver; globalThis.IntersectionObserver = class { constructor() { throw new Error('no watch'); } }");
+    await open("/next/pane/pay/file/long.txt");
+    await see(page.locator("[data-box]").getByText("no watch"));
+    await until(async () => await page.getByText("no watch").count() === 2);
+    await box(page).fill("Go on");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await until(() => pc.typed.includes("pay gets Go on"));
+    // and what did not go is seen
+    pc.next = (request) => ({ request, result: "refused", why: "draft" });
+    await box(page).fill("And then");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await see(page.getByText("somebody's words stand in the terminal's input line"));
+    await page.getByRole("link", { name: "Terminal", exact: true }).click();
+    await see(page.locator(".pane-terminal"));
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
+    await page.evaluate("globalThis.IntersectionObserver = globalThis.Watch");
+    await page.getByRole("button", { name: "Try again" }).first().click();
+    await see(page.getByRole("log", { name: "Chat" }));
+    await page.locator("[data-box]").getByRole("button", { name: "Close" }).click();
+    await gone(page.locator("[data-box]"));
+  } },
+
+  "a page that breaks as a whole says so, and is loaded anew": { async walk({ page, pc, open }) {
+    await open();
+    await see(box(page).or(card(page)));
+    await page.evaluate("globalThis.URL = class { constructor() { throw new Error('no address'); } }");
+    pc.change("pay", { status: "working" });
+    await see(page.getByText("Ovis stopped on a mistake of its own."));
+    await see(page.getByRole("link", { name: "Open in the old Ovis" }));
+    await page.getByRole("button", { name: "Load again" }).tap();
+    await see(page.getByRole("log", { name: "Chat" }));
+    // or before anything of it is drawn
+    await page.addInitScript("const media = matchMedia; globalThis.matchMedia = (of) => { if (of.includes('scheme')) throw new Error('no theme'); return media(of); }");
+    await page.reload();
+    await see(page.getByText("Ovis stopped on a mistake of its own."));
+    await see(page.getByText("no theme"));
   } },
 
   "the list: the folders of every PC, found by what is in them": { async walk({ page, open }) {

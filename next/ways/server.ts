@@ -1,7 +1,7 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, type NamedFiles, type Notices, type Pane, type Pc, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Writing } from "../protocol/v1.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, type NamedFiles, type Notices, type Pane, type Pc, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -41,6 +41,11 @@ export class ScriptedPc {
   readonly busy = new Set<string>();
   /** Why nothing new can be opened. */
   refuses: string | null = null;
+  /** And the code of that. */
+  because = "not_done";
+  /** The worktrees of its repository, and the workspaces on one that has changes in it. */
+  trees: Worktrees["worktrees"] = [];
+  readonly dirty = new Set<string>();
   readonly patches = new Map<string, string>();
   load: Load = { cpu: .124, cores: 64, memory: { used: 71 * 1024 ** 3, size: 184 * 1024 ** 3 }, waiting: [3.2, 4, 4.4], since: Date.now() - 5 * 24 * 60 * 60_000, disks: [{ path: "/", used: 1.62 * 1024 ** 4, size: 1.8 * 1024 ** 4 }] };
   /** So many entries a page of a chat has. */
@@ -208,6 +213,7 @@ export class ScriptedPc {
     if (path === "/v1/alerts" && this.refusedAlert) return request.method === "GET" ? Response.json({ key: "", ...query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey) : new Response(null, { status: 204 });
     if (path === "/v1/agents") return Response.json({ takes: true, agents: this.agents } satisfies Agents);
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
+    if (path === "/v1/worktrees") return Response.json({ worktrees: this.trees } satisfies Worktrees);
     if (path === "/v1/stopped") {
       const asked = Again.parse(await request.json()), stopped = (this.entities.get("pc") as Pc).stopped!;
       this.typed.push(`${asked.do} ${asked.panes.join(" ")}`);
@@ -300,16 +306,18 @@ export class ScriptedPc {
   #layout(change: Change): Response {
     this.typed.push(JSON.stringify(change));
     const pc = this.entities.get("pc") as Pc, id = `new${this.typed.length}`;
-    if (change.do === "close_workspace") {
+    if (change.do === "delete_worktree" && this.dirty.has(change.workspace) && !change.force) return Response.json({ error: { code: "dirty", message: "fatal: contains modified or untracked files, use --force to delete it" } }, { status: 409 });
+    if (change.do === "close_workspace" || change.do === "delete_worktree") {
       const { panes } = this.entities.get(`workspace:${change.workspace}`) as Workspace;
       this.put({ ...pc, workspaces: pc.workspaces.filter((one) => one !== change.workspace) });
       for (const pane of panes) this.gone(`pane:${pane}`);
       return Response.json({ pane: null } satisfies Changed);
     }
-    if (change.do !== "new_workspace" && change.do !== "new_tab") return Response.json({ pane: null } satisfies Changed);
-    if (this.refuses) return Response.json({ error: { code: "not_done", message: this.refuses } }, { status: 409 });
-    const before = change.do === "new_tab" ? this.entities.get(`workspace:${change.workspace}`) as Workspace : null, folder = change.folder ?? before?.folder ?? "";
-    const agent = this.agents.find((one) => one.id === change.start?.agent) ?? null, tab = { kind: "tab" as const, id: `${id}-tab`, name: null, shape: { pane: id }, alone: null };
+    const tree = change.do === "new_worktree" ? `/home/me/.herdr/worktrees/shop/${change.branch.replaceAll("/", "-")}` : change.do === "open_worktree" ? change.path : null;
+    if (change.do !== "new_workspace" && change.do !== "new_tab" && change.do !== "new_worktree" && change.do !== "open_worktree") return Response.json({ pane: null } satisfies Changed);
+    if (this.refuses) return Response.json({ error: { code: this.because, message: this.refuses } }, { status: 409 });
+    const before = change.do === "new_tab" ? this.entities.get(`workspace:${change.workspace}`) as Workspace : null, folder = tree ?? ("folder" in change ? change.folder : before?.folder) ?? "";
+    const agent = this.agents.find((one) => "start" in change && one.id === change.start?.agent) ?? null, tab = { kind: "tab" as const, id: `${id}-tab`, name: null, shape: { pane: id }, alone: null };
     const home: Workspace = before ? { ...before, panes: [...before.panes, id], tabs: [...before.tabs, tab.id] } : { kind: "workspace", id: `${id}-home`, name: folder.split("/").at(-1)!, folder, panes: [id], tabs: [tab.id] };
     // herdr tells of the terminal before it knows what runs in it
     if (agent) setTimeout(() => { if (this.entities.has(`pane:${id}`)) this.put({ kind: "pane", id, agent, status: "idle", title: agent.name, folder }); }, 200);
@@ -333,7 +341,7 @@ export class ScriptedPc {
     const open = [...this.entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane) ?? null;
     if (what === "answer") {
       const answer = Answer.parse(body);
-      if (open?.id !== answer.question) return { request, result: "gone", now: open };
+      if (open?.id !== answer.question || open.screen?.id !== answer.screen) return { request, result: "gone", now: open };
       this.typed.push(`${pane} answers ${open.id}: ${[...answer.options, ...answer.text ? [answer.text] : []].join(" ")}`);
       this.onAnswer(open, answer);
     } else if (what === "message") {
