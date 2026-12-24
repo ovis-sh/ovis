@@ -7,6 +7,7 @@ import type { Drafts } from "./drafts.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
 import { settings } from "./settings.ts";
+import { fetch } from "./way.ts";
 import { t } from "./words.ts";
 
 /** Where a keyboard is at hand a pane is opened to write to it. */
