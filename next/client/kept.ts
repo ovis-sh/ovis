@@ -33,6 +33,9 @@ export async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStor
   });
 }
 
+/** Safari may freeze a page that is left with a write still open, and no page after it could read (Safari 14 has no commit). */
+export const commit = (all: IDBObjectStore): void => (all.transaction as Partial<IDBTransaction>).commit?.();
+
 export const kept = <T>(key: string): Promise<T | undefined> => run("readonly", (all) => all.get(key));
 
 /** Everything whose key begins with `prefix`, by the rest of its key. */
@@ -52,8 +55,7 @@ export async function keep(key: string, value: unknown, over?: (now: unknown) =>
   const put = (all: IDBObjectStore): void => {
     // a private window of Safari takes no file, and calls that done after a commit
     if (value === undefined) all.delete(key); else all.put(value, key).onerror = () => { stands = false; };
-    // Safari may freeze a page that is left with this still open, and no page after it could read (Safari 14 has no commit)
-    (all.transaction as Partial<IDBTransaction>).commit?.();
+    commit(all);
   };
   try {
     const done = await run<true>("readwrite", (all) => {

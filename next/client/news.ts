@@ -105,7 +105,7 @@ export class News {
       known.set(pane.id, { busy, working, told: rest && (first || !before ? "failed" : news || pane.finish === "told" ? rest : before.told) });
       if (!news || first || pane.quiet || silent) continue;
       const key = asked ?? `${address}|${pane.id} ${rest} ${pane.since}`, shown = !document.hidden && `${address}|${pane.id}` === this.#looked;
-      if (!shown || document.hasFocus()) void sounds?.then((loaded) => { loaded?.sound(question || pane.failed ? "question" : "done", key, shown); });
+      if (!shown || document.hasFocus()) void sounds?.then((loaded) => { loaded?.sound(question || pane.failed ? "question" : "done", key, shown, question !== undefined || pane.since !== undefined); });
       if (!old) found.push({ key, address, pane, question });
     }
     this.#known.set(address, known);
