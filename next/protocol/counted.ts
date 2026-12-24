@@ -9,11 +9,11 @@ export const NOTICE = 7;
 
 /** What the server counts itself, once it has done it. */
 export const DONE = [
-  "chat_send", "close_pane_by_button", "composer_attach", "composer_slash", "composer_stop", "file_save", "model_change", "new_tab_by_button", "split_by_button",
+  "chat_send", "close_pane_by_button", "composer_stop", "file_save", "model_change", "new_tab_by_button", "split_by_button",
 ] as const;
 /** What only the page knows: it was pressed there, and nothing is asked of the server. `to_next`: somebody came from today's page. */
 export const PRESSED = [
-  "composer_quick_reply", "composer_suggestion", "files_by_button", "in_app_alert", "own_shortcut", "pull_requests_open", "settings_by_button",
+  "composer_attach", "composer_quick_reply", "composer_slash", "composer_suggestion", "files_by_button", "in_app_alert", "own_shortcut", "settings_by_button",
   "sidebar_filter", "status_bar_waiting", "to_next", "usage_open",
 ] as const;
 /** What does not always stand there, so that nobody using it can be told from nobody having seen it. */

@@ -5,7 +5,7 @@ import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts } from "./alerts.ts";
 import { Chats } from "./chats.ts";
-import { type Begins, BY_CHANGE, type Counts, delivered, inMessage, isPressed } from "./counts.ts";
+import { type Begins, BY_CHANGE, type Counts, delivered, isPressed } from "./counts.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
@@ -79,7 +79,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request) => Promise<Receipt> | null> = {
     answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access, answered(pane)) : null; },
-    message: (pane, body, access, request) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access, delivered(counts, request, inMessage(given.data))) : null; },
+    message: (pane, body, access, request) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access, delivered(counts, request, ["chat_send"])) : null; },
     model: (pane, body, access, request) => { const given = ModelChange.safeParse(body); return given.success ? talk.model(pane, given.data, access, delivered(counts, request, ["model_change"])) : null; },
     stop: (pane, body, access, request) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data, access, delivered(counts, request, ["composer_stop"])) : null; },
   };
@@ -188,11 +188,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     const told = Told.safeParse(await request.json().catch(() => null));
     if (!told.success) return failure(400, "invalid", "This is nothing to count");
     const { used = [], shown, since, seen, off, opened } = told.data;
+    // the word of a page that has not heard yet that somebody turned the counts off: the answer says so, and it is told again
+    const stale = since !== undefined && since !== counts?.now().since;
     if (drives) {
       // what comes with the word that the notice was seen is from before it
-      if (off) counts?.off(); else if (seen !== undefined) counts?.told(seen); else if (counts && since === counts.now().since) counts.used(request, used.filter(isPressed), shown);
+      if (off) counts?.off(); else if (seen !== undefined) counts?.told(seen); else if (since !== undefined && !stale) counts?.used(request, used.filter(isPressed), shown);
     }
-    if (opened !== undefined) counts?.opened(request, opened);
+    if (opened !== undefined && !stale) counts?.opened(request, opened);
     const { untold, since: now } = counts?.now() ?? { untold: false, since: 0 };
     return Response.json({ untold: untold && drives, since: now } satisfies Counting);
   }

@@ -24,9 +24,6 @@ type Done = typeof DONE[number];
 
 /** Counts `names` once something was delivered. */
 export const delivered = (counts: Counts | undefined, request: Request, names: readonly Done[]): Begins => () => ({ result }) => { if (result === "delivered") counts?.used(request, names); };
-/** A message, its files, and what its agent takes as a command and not as words. */
-export const inMessage = ({ text, files }: { text: string; files: readonly string[] }): Done[] =>
-  ["chat_send", ...files.length > 0 ? ["composer_attach"] as const : [], .../^\/[\w:-]+(?:\s|$)/.test(text) ? ["composer_slash"] as const : []];
 /** A change of the tabs. Which button, menu or key asked for it nobody tells. */
 export const BY_CHANGE: Partial<Record<string, Done>> = { split: "split_by_button", new_tab: "new_tab_by_button", close: "close_pane_by_button" };
 /** What a page may say was used there: what the server does it counts itself. */
