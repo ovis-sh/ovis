@@ -45,17 +45,17 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     // on a small terminal only so many of them have room
     let room = text.length;
     const fit = Math.min(rows.length, newest.filter((line) => (room -= line.length) >= 0).length);
-    return { all: newest.length, fit, places, ends: stand[0] !== undefined && stand[0][0] >= 0 };
+    return { all: newest.length, fit, places, ends: stand[0] !== undefined && stand[0][0] >= 0, last: newest[0]?.length ?? 0 };
   });
   const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST);
-  /** Where the newest lines are the same, as of two agents that gave the same long answer: how many are there with those before them. */
-  const older = (index: number, least = 1): number => [...new Set(records[index]!.map(bare))].filter((line) => line.length >= least && !unsent.includes(line) && place(line)[0] >= 0).length;
+  /** Where the newest lines are the same, as of two agents that gave the same long answer: in how many places they stand with those before them. */
+  const older = (index: number, least = 1): number => new Set([...new Set(records[index]!.map(bare))].flatMap((line) => line.length >= least && !unsent.includes(line) ? place(line)[0] : []).filter((at) => at >= 0)).size;
   let best = -1, most = [0, 0, 0], agrees = false;
-  for (const [index, { all, fit, ends, places }] of found.entries()) {
-    // a third of them, where two or more have room. Or the very last one, with another where it is not the known one's: a diagram
-    // is drawn as no record has it, and may push the rest away
+  for (const [index, { all, fit, ends, last, places }] of found.entries()) {
+    // a third of them, where two or more have room. Or the very last one with another, or alone where it is a long one of the
+    // known record: a diagram is drawn as no record has it, and may push the rest away
     const some = places.size >= (index === known ? 1 : Math.min(all, 2));
-    if (!(some && places.size * 3 >= (fit > 1 ? fit : all)) && !(ends && (index === known || places.size > 1 || older(index, LONG) > 1))) continue;
+    if (!(some && places.size * 3 >= (fit > 1 ? fit : all)) && !(ends && ((index === known && last >= HEAD) || places.size > 1 || older(index, LONG) > (last < LONG ? 0 : 1)))) continue;
     const own = [...places].flatMap(([at, much]) => much === top.get(at) ? [at] : []);
     if (own.length === 0) continue;
     if (index === known) agrees = true;
