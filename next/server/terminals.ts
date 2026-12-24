@@ -94,6 +94,10 @@ export class Terminals {
       place.grid = grid;
       if (types && query.wish > viewer.wish) this.#wants(place, query.fit === "always");
       else if (place.room.sizing.at(-1) === place) this.#size(place, true);
+      if (!goesOn) {
+        place.showing.look?.leave();
+        place.showing = newShowing();
+      }
     } else {
       viewer.place = this.#place(pane, grid, query, types);
       this.#giveUp(viewer, place);
@@ -135,9 +139,7 @@ export class Terminals {
   }
 
   async #look(viewer: Viewer, place: Place, history: number): Promise<void> {
-    const { room } = place, showing = newShowing(), isHere = (): boolean => viewer.place === place && place.showing === showing;
-    place.showing.look?.leave();
-    place.showing = showing;
+    const { room, showing } = place, isHere = (): boolean => viewer.place === place && place.showing === showing;
     const tell = (frame: string | Uint8Array): void => {
       showing.told.push(frame);
       if (isHere() && viewer.greeted) viewer.wire?.send(frame);

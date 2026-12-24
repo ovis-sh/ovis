@@ -28,65 +28,72 @@ function sizeOf({ columns, rows }: Grid): Buffer {
 export function coreTerminal(socket: string, terminal: string, now: Grid, wanted: Grid | null): Terminal {
   const frames = new Frames(socket);
   let hand: Promise<Channel> | undefined, display: object | undefined;
+  /** What was asked for here last, and who is to know when somebody at the PC has given it another size since: then that stays. */
+  let given: Grid | null = null, taken: (() => void) | undefined;
+  /** Typing and sizes go one after another: each goes by what herdr-core made of the one before. */
+  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = (act: () => Promise<void>): Promise<void> => {
+    const done = last.then(act);
+    last = done.catch(() => {});
+    return done;
+  };
+  /** The size it has: on one connection herdr-core has done all that was said before it answers. */
+  const see = async (): Promise<void> => {
+    const { cols, rows, state } = await frames.call("terminal.get", { terminal }) as { cols: number; rows: number; state: string };
+    if (state !== "live") throw new Error(`${terminal} is over`);
+    now = { columns: cols, rows };
+    if (!taken || !given || same(now, given)) return;
+    const tell = taken;
+    [wanted, taken] = [null, undefined];
+    tell();
+  };
+
   /** What is printed goes to the observers; here it is only let go by. `resumed`: it takes the size from nobody. */
-  const attachment = (resumed: boolean, lost = (): void => {}): Promise<Channel> => {
-    const { columns: cols, rows } = wanted ?? now;
-    return frames.attach({ terminal, cols, rows, resumed, ...display && { display } }, (kind, payload, channel) => {
+  const attachment = ({ columns: cols, rows }: Grid, resumed: boolean, lost = (): void => {}): Promise<Channel> =>
+    frames.attach({ terminal, cols, rows, resumed, ...display && { display } }, (kind, payload, channel) => {
       if (kind === DATA) channel.credit(payload.length);
       if (kind === CLOSE) lost();
     });
-  };
-  const typing = (): Promise<Channel> => {
-    if (hand) return hand;
-    const lost = (): void => { if (hand === mine) hand = undefined; };
-    const mine = hand = attachment(false, lost);
-    mine.catch(lost);
-    return mine;
-  };
-  /** Only where it is there: a size nobody could set is no reason to fail, the terminal is over or herdr-core is gone. */
-  const handDoes = (act: (channel: Channel) => void): void => void hand?.then(act, () => {});
-
-  let taken: (() => void) | undefined;
-  /** Whether it still has the size last asked for here; if not, that is given up. On one connection herdr-core has done all that was said before it answers. */
-  const isOurs = async (): Promise<boolean> => {
-    if (!taken || !wanted || !hand) return true;
-    const { columns, rows } = wanted;
-    await hand;
-    const is = await frames.call("terminal.get", { terminal }) as { cols: number; rows: number };
-    if (is.cols === columns && is.rows === rows) return true;
-    now = { columns: is.cols, rows: is.rows };
-    taken?.();
-    return false;
-  };
-  const resize = (grid: Grid | null): void => {
-    wanted = grid;
-    if (grid && !hand) void typing().catch(() => {});
-    else if (grid) handDoes((channel) => channel.send(RESIZE, sizeOf(grid)));
-    else {
-      // the size goes back to whoever else types there
-      handDoes((channel) => channel.send(CLOSE));
-      hand = undefined;
+  /** The one that types, in the size it is to have. */
+  const typing = async (): Promise<Channel> => {
+    const size = wanted ?? now;
+    given = wanted ?? given;
+    if (!hand) {
+      const lost = (): void => { if (hand === mine) hand = undefined; };
+      const mine = hand = attachment(size, false, lost);
+      mine.catch(lost);
     }
+    const channel = await hand;
+    channel.send(RESIZE, sizeOf(size));
+    return channel;
   };
-  let sizes = 0;
-
-  /** Settles once herdr-core has all that was typed. */
-  let typed: Promise<unknown> = Promise.resolve();
   const type = async (bytes: Uint8Array): Promise<void> => {
     const focus = focusOf(bytes);
-    if (focus !== false) await isOurs();
+    if (focus !== false) await see();
     // whose screen loses the focus types nothing: where nobody here does, no attachment stays, which herdr-core would take the size of
-    const passing = focus === false && !hand, channel = await (passing ? attachment(true) : typing());
+    const passing = focus === false && !hand, channel = await (focus !== false ? typing() : hand ?? attachment(now, true));
     try {
-      if (focus !== false) channel.send(RESIZE, sizeOf(wanted ?? now));
       if (focus === null) channel.send(DATA, bytes);
       else channel.send(FOCUS, new Uint8Array([Number(focus)]));
       // it takes what was typed before it answers this
-      const { state } = await frames.call("terminal.get", { terminal }) as { state: string };
-      if (state !== "live") throw new Error(`${terminal} is over`);
+      await see();
     } finally {
       if (passing) channel.send(CLOSE);
     }
+  };
+  const size = async (grid: Grid | null, whenTaken?: () => void): Promise<void> => {
+    taken = whenTaken;
+    if (taken && given) {
+      await see();
+      if (!taken) return;
+    }
+    wanted = grid;
+    if (wanted) return void await typing();
+    // the size goes back to whoever else types there
+    given = null;
+    const mine = hand;
+    hand = undefined;
+    (await mine)?.send(CLOSE);
   };
 
   /** For each who reads: what tells it that the connection is gone. */
@@ -106,11 +113,12 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
       const took: Took = (kind, payload) => {
         if (kind === CLOSE) return end(EXITED.test(payload.toString()) ? "exited" : undefined);
         if (kind === RESIZE) {
-          now = { columns: payload.readUInt16LE(0), rows: payload.readUInt16LE(2) };
+          // it may be told late what was so long ago
+          const grid = { columns: payload.readUInt16LE(0), rows: payload.readUInt16LE(2) };
           painting = true;
           tail = "";
-          if (wanted && !same(now, wanted)) void isOurs().catch(() => {});
-          return reader.screen(now);
+          if (taken && given && !same(grid, given)) void inTurn(see).catch(() => {});
+          return reader.screen(grid);
         }
         if (kind !== DATA) return;
         unread += payload.length;
@@ -160,25 +168,16 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
         },
       };
     },
-    type(bytes) {
-      const done = type(bytes);
-      typed = Promise.allSettled([typed, done]);
-      return done;
-    },
-    size(grid, whenTaken) {
-      const turn = ++sizes, wasOnlyAlone = taken !== undefined;
-      taken = whenTaken;
-      if (grid && taken && wasOnlyAlone) void isOurs().then((ours) => { if (ours && turn === sizes) resize(grid); }, () => {});
-      else resize(grid);
-    },
+    type: (bytes) => inTurn(() => type(bytes)),
+    size: (grid, whenTaken) => void inTurn(() => size(grid, whenTaken)).catch(() => {}),
     looks({ text, back, cursor, cell }) {
       const next = { fg: text, bg: back, cursor, cell };
       if (JSON.stringify(next) === JSON.stringify(display)) return;
       display = next;
-      handDoes((channel) => channel.send(FACTS, JSON.stringify(next)));
+      void hand?.then((channel) => channel.send(FACTS, JSON.stringify(next)), () => {});
     },
     async leave() {
-      await typed;
+      await last;
       frames.end();
       await frames.ended;
     },
