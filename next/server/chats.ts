@@ -8,7 +8,7 @@ import type { Runtime } from "./runtime.ts";
  * A pane's terminal, and the record that agrees with it, where one does; `sure` unless it only did a
  * moment ago, or a fork of it has more of what is there: words said just now, or the pane has gone on in that one.
  */
-interface Found { terminal: string; agent: Agent | undefined; /** Names the program that runs, where that can be told. */ program: string | undefined; chat: { conversation: string; records: Records; record: string; sure: boolean } | null }
+interface Found { terminal: string; folder: string; agent: Agent | undefined; /** Names the program that runs, where that can be told. */ program: string | undefined; chat: { conversation: string; records: Records; record: string; sure: boolean } | null }
 
 export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined }
 
@@ -38,7 +38,7 @@ export class Chats {
     const [state, running, terminal] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane), this.runtime.history(pane, LINES)]);
     const agent = state && agentOf(state.agent), records = agent?.records;
     const pid = running.processes[0]?.pid, program = programOf(agent, pid);
-    if (!state || !records) return { terminal, agent: agent ?? undefined, program, chat: null };
+    if (!state || !records) return { terminal, folder: running.folder, agent: agent ?? undefined, program, chat: null };
     const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked";
     const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
@@ -49,7 +49,7 @@ export class Chats {
     const record = agrees ?? (sameStatus || (stays && last?.busy && at - last.at < CLOSE_MS) ? known : undefined);
     // one that looked later may be done before this one: what it saw stays
     if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || !last ? mark : last.mark, busy, at });
-    return { terminal, agent, program, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, sure: (agrees !== undefined && !ahead) || sameStatus } : null };
+    return { terminal, folder: running.folder, agent, program, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, sure: (agrees !== undefined && !ahead) || sameStatus } : null };
   }
 
   async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {

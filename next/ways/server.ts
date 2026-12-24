@@ -114,7 +114,7 @@ export class ScriptedPc {
       const asked = await request.json() as AsideQuestion;
       this.asides.push(asked);
       await this.answering;
-      return new Response(`  ${JSON.stringify(this.aside)}`, { headers: { "content-type": "application/json" } });
+      return new Response(`  ${JSON.stringify(this.aside)}`, { headers: { "content-type": "application/x-ndjson" } });
     }
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
     if (what === "model" && request.method === "GET") return this.models.has(pane) ? Response.json(this.models.get(pane)) : new Response(null, { status: 502 });

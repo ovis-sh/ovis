@@ -9,7 +9,7 @@ const began = async (record: string): Promise<string | undefined> =>
 export const aside: Aside = {
   copies: true,
   run: async (record, folder, words) => ({
-    argv: ["claude", "-p", "--resume", basename(record, ".jsonl"), "--fork-session", "--no-session-persistence", "--output-format", "json", "--tools", "Read,Grep,Glob", "--strict-mcp-config"], input: words,
+    argv: ["claude", "-p", "--resume", basename(record, ".jsonl"), "--fork-session", "--no-session-persistence", "--output-format", "json", "--tools", "Read,Grep,Glob", "--strict-mcp-config", "--settings", '{"disableAllHooks":true}'], input: words,
     // it finds a conversation only in the folder that began in, wherever the pane has gone since
     folder: await began(record) ?? folder,
     // what it was asked here is nothing to remember for the next conversation

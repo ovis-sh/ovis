@@ -47,6 +47,8 @@ function write(chat: string, comments: readonly Comment[]): boolean {
   return recall(keyOf(chat)) === raw;
 }
 
+/** `words` behind a draft, as a paragraph of their own. */
+export const behind = (draft: string, words: string): string => `${draft}${!draft || draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n"}${words}`;
 /** As many characters as the old client lets a message have. */
 export const MOST = 20_000;
 

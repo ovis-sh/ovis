@@ -615,7 +615,7 @@ export function createServer(
     approvals.stop();
     agentDetector.close();
     for (const listener of listeners) void listener.stop(true);
-    await Promise.all([seen.close(), stoppingMachines]);
+    await Promise.all([seen.close(), stoppingMachines, services.next?.stop()]);
   }
 
   let server: Bun.Server<SocketData>;

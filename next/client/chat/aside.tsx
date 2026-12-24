@@ -6,15 +6,17 @@ import { More } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
 import { t } from "../words.ts";
 import { copy } from "./code.tsx";
-import { isCommand, MOST, quoted } from "./comments.ts";
+import { behind, isCommand, MOST, quoted } from "./comments.ts";
 import { Markdown } from "./markdown.tsx";
 import { more } from "./more-words.ts";
 
 interface Exchange { question: string; said?: AsideAnswer | { failed: "offline" } }
 /** What somebody asks beside a conversation with `/btw`, and goes on asking there. Nothing of it reaches the conversation. */
-interface Side { id: number; at: string; conversation: string | null; exchanges: readonly Exchange[]; folded: boolean; stop: AbortController }
+interface Side { id: number; at: string; conversation: string; exchanges: readonly Exchange[]; /** The next question, as far as it is written. */ next: string; folded: boolean; stop?: AbortController }
 
 const CARDS = 5, EXCHANGES = 20, LONGEST = 4_000;
+/** A little longer than the PC waits for its agent: then nothing is heard of it any more. */
+const PATIENCE_MS = 165_000;
 const NONE: readonly Side[] = [];
 /** By chat; they live as long as the page. */
 const all = new Map<string, readonly Side[]>(), changed = new Set<() => void>();
@@ -28,24 +30,35 @@ function write(chat: string, change: (sides: readonly Side[]) => readonly Side[]
 const set = (chat: string, id: number, change: (side: Side) => Partial<Side>): void => write(chat, (sides) => sides.map((side) => side.id === id ? { ...side, ...change(side) } : side));
 
 /** Asks `question` on a card of its own, in place of the one that is open, or says why not. `at`: where the PC takes it. */
-export function ask(chat: string, at: string, conversation: string | null, question: string, files: number): string | null {
+export function ask(chat: string, at: string, conversation: string | null, question: string, files: number, drafts: Drafts): string | null {
   if (files > 0 || !question || question.length > LONGEST) return files > 0 ? more.noSideFiles : question ? more.longSide : more.noSide;
-  const side: Side = { id: ++last, at, conversation, exchanges: [], folded: false, stop: new AbortController() };
-  write(chat, (sides) => [...sides.map((one) => ({ ...one, folded: true })), side]);
+  if (conversation === null) return more.asideFailed.no_conversation;
+  const side: Side = { id: ++last, at, conversation, exchanges: [], next: "", folded: false };
+  // one that got no answer has nothing to come back to
+  write(chat, (sides) => [...sides.filter(({ exchanges: [first] }) => !first?.said || "answer" in first.said).map((one) => ({ ...one, folded: true })), side]);
   for (const { id } of all.get(chat)!.slice(0, -CARDS)) close(chat, id);
-  void go(chat, side, question);
+  void go(chat, side, question).then((answered) => {
+    // the words are there again to be sent once more, unless something else is written there by now
+    if (answered === false && !drafts.of(chat).text) drafts.put(chat, { ...drafts.of(chat), text: `/btw ${question}` });
+  });
   return null;
 }
 function close(chat: string, id: number): void {
-  write(chat, (sides) => sides.filter((side) => { if (side.id === id) side.stop.abort(); return side.id !== id; }));
+  write(chat, (sides) => sides.filter((side) => { if (side.id === id) side.stop?.abort(); return side.id !== id; }));
 }
-async function go(chat: string, { id, at, conversation, exchanges, stop }: Side, question: string): Promise<void> {
-  set(chat, id, () => ({ exchanges: [...exchanges, { question }] }));
+/** Whether there was an answer; null where nobody waits for it any more. */
+async function go(chat: string, { id, at, conversation, exchanges }: Side, question: string): Promise<boolean | null> {
+  const stop = new AbortController(), over = setTimeout(() => stop.abort(), PATIENCE_MS);
+  set(chat, id, () => ({ exchanges: [...exchanges, { question }], next: "", stop }));
   const before = exchanges.flatMap(({ question, said }) => said && "answer" in said ? [{ question, answer: said.answer }] : []);
   // blanks come first, so that nothing on the way takes a slow answer for none
   const said = await fetch(at, { method: "POST", body: JSON.stringify({ conversation, question, before } satisfies AsideQuestion), signal: stop.signal })
     .then(async (answer) => AsideAnswer.parse(await answer.json())).catch(() => ({ failed: "offline" as const }));
-  set(chat, id, () => ({ exchanges: [...exchanges, { question, said }] }));
+  clearTimeout(over);
+  if (!all.get(chat)!.some((side) => side.id === id)) return null;
+  const answered = "answer" in said;
+  set(chat, id, ({ next }) => ({ exchanges: [...exchanges, { question, said }], ...!answered && exchanges.length > 0 && !next && { next: question } }));
+  return answered;
 }
 
 /** The side questions of a chat above its message box: one open, the others folded into a line each. */
@@ -66,12 +79,12 @@ export function Sides({ chat, drafts }: { chat: string; drafts: Drafts }) {
 const ACT = "min-h-8.5 rounded-sm px-2 text-xs text-dim hover:bg-hover hover:text-text touch:min-h-11";
 
 function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts }) {
-  const { id, exchanges } = side, now = exchanges.at(-1)!, answers = exchanges.filter(({ said }) => said && "answer" in said) as { question: string; said: { answer: string; retold?: true } }[];
-  const [whole, setWhole] = useState(0), [long, setLong] = useState(false), [copied, setCopied] = useState(0), [next, setNext] = useState(""), [refused, setRefused] = useState<string | null>(null);
+  const { id, exchanges, next } = side, now = exchanges.at(-1)!, answers = exchanges.filter(({ said }) => said && "answer" in said) as { question: string; said: { answer: string; retold?: true } }[];
+  const [whole, setWhole] = useState(0), [long, setLong] = useState(false), [copied, setCopied] = useState(0), [refused, setRefused] = useState<string | null>(null);
   const answer = useRef<HTMLDivElement>(null), narrow = useNarrow(), n = exchanges.length, text = now.said && "answer" in now.said ? now.said.answer : null;
   useLayoutEffect(() => { if (answer.current && whole !== n) setLong(answer.current.scrollHeight > answer.current.clientHeight + 1); }, [text, whole, n]);
   const add = (): void => {
-    const words = drafts.of(chat).text.trimEnd(), said = answers.map(({ question, said }) => quoted(`/btw ${question}\n${said.answer}`)).join("\n"), text = words ? `${words}\n\n${said}` : said;
+    const words = drafts.of(chat).text, said = answers.map(({ question, said }) => quoted(`/btw ${question}\n${said.answer}`)).join("\n"), text = behind(words, said);
     // never cut, nor put behind a command, which would run it: then the box stays as it was
     const why = isCommand(words) ? more.noQuote : text.length > MOST ? more.sideTooLong : null;
     setRefused(why);
@@ -82,7 +95,6 @@ function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts
   const follow = (event: FormEvent): void => {
     event.preventDefault();
     if (!next.trim() || !now.said) return;
-    setNext("");
     void go(chat, side, next.trim());
   };
   return (
@@ -115,7 +127,7 @@ function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts
       </>}
       {refused && <p className="text-xs text-notice" role="alert">{refused}</p>}
       {answers.length > 0 && n < EXCHANGES && <form className="flex items-center rounded-md border border-line-strong bg-input pl-3 focus-within:border-accent" onSubmit={follow}>
-        <input className="min-w-0 flex-1 bg-transparent text-base text-text outline-none touch:text-lg" value={next} onChange={({ target }) => setNext(target.value)} placeholder={more.followUp} aria-label={more.followUp} maxLength={LONGEST} enterKeyHint="send" />
+        <input className="min-w-0 flex-1 bg-transparent text-base text-text outline-none touch:text-lg" value={next} onChange={({ target }) => set(chat, id, () => ({ next: target.value }))} placeholder={more.followUp} aria-label={more.followUp} maxLength={LONGEST} enterKeyHint="send" />
         <button type="submit" className="grid size-8.5 flex-none place-items-center text-dim hover:text-strong disabled:opacity-40 touch:size-11" aria-label={more.sendFollowUp} title={more.sendFollowUp} disabled={!now.said || !next.trim()}><ArrowUp size={14} /></button>
       </form>}
     </section>

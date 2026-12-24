@@ -28,6 +28,8 @@ export interface Next {
   fetch(request: Request, until?: Until, owner?: string | null, types?: boolean): Promise<Response | null>;
   /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. */
   socket(url: URL, types: boolean): Wired | null;
+  /** Ends what it started beside the terminals; over once nothing of it is left. */
+  stop(): Promise<void>;
 }
 
 /** What the host knows that next/ does not. Without it no allowance is read and nobody is alerted. */
@@ -73,7 +75,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  */
 export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined)): Next {
   const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
-  const asides = new Asides(runtime, chats);
+  const asides = new Asides(chats);
   const turns = new Turns(), terminals = new Terminals(runtime, turns);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
   /** What types: each checks its body, and answers with a receipt. */
@@ -179,6 +181,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   return {
+    stop: () => asides.stop(),
     socket({ pathname, searchParams }, types) {
       const [, pane, what] = PANE.exec(pathname) ?? [];
       return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types) : null;
@@ -222,11 +225,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         try { await list.seen(pane, given.data.since); } catch { return failure(500, "failed", "Nobody could be told that it was seen"); }
         return new Response(null, { status: 204 });
       }
+      const access = new AbortController(), done = until?.(() => access.abort());
       if (what === "aside") {
         const given = AsideQuestion.safeParse(await request.json().catch(() => null));
-        return given.success ? asides.ask(pane, given.data, until) : failure(400, "invalid", "This is no question");
+        if (given.success) return asides.ask(pane, given.data, access, done);
+        done?.();
+        return failure(400, "invalid", "This is no question");
       }
-      const access = new AbortController(), done = until?.(() => access.abort());
       try {
         const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal);
         if (!receipt) return failure(400, "invalid", `This is no ${what}`);

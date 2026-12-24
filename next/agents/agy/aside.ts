@@ -5,11 +5,16 @@ import { run } from "../homes.ts";
 import { jsonOf } from "../models.ts";
 import { BRAIN } from "./records.ts";
 
+/** Refused whatever the person's own settings allow. One that does not know `--settings` yet does not start. */
+const READS = JSON.stringify({ permissions: { deny: ["command", "write_file", "mcp", "execute_url", "download_url"].map((act) => `${act}(*)`) } });
+
 /** It has no copy to give, and its own `/btw` leaves a card open in the terminal: another conversation is asked, and taken away. */
 export const aside: Aside = {
-  // it ends by itself before anybody loses patience, or nobody would know what to take away
-  run: (_, folder, words) => ({ argv: ["agy", "--output-format", "json", "--disable-slash-commands", "--print-timeout", "140s", "-p", words], folder }),
-  read: jsonOf(({ status, response, conversation_id: left }) => ({ ...typeof left === "string" && /^[\da-f-]{36}$/.test(left) && { left }, ...status === "SUCCESS" ? { text: String(response) } : { failed: true as const } })),
+  // on a server that others share, it would go on after its end here
+  run: (_, folder, words) => ({ argv: ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--no-server", "--settings", READS], input: `${JSON.stringify({ event: "user", message: { content: words } })}\n`, folder }),
+  read: jsonOf(({ event, conversation_id: left, result }) =>
+    event === "init" ? typeof left === "string" && /^[\da-f-]{36}$/.test(left) ? { left } : undefined
+      : event !== "result" ? undefined : result.status === "SUCCESS" && typeof result.response === "string" ? { text: result.response as string } : { failed: true as const }),
   // its command leaves the folder there
   clear: async (left) => { if (await run(["agy", "conversations", "clean", "-y", left], 30_000) !== null) await rm(join(BRAIN, left), { recursive: true, force: true }); },
 };
