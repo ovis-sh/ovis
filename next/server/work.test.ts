@@ -21,7 +21,7 @@ it("offers the conversations of a folder by what they were about, and says which
     // its first lines are another conversation's, which it goes on from
     talk("named", shop, "Hello", { type: "custom-title", customTitle: "The old name", sessionId: "open" }, { type: "ai-title", aiTitle: "The checkout", sessionId: "named" });
     // a picture makes one long line of the first message
-    talk("long", shop, `Draw this${" ".repeat(300_000)}`);
+    talk("long", shop, `Draw this${" ".repeat(300_000)}\nImage 1: ${shop}/.ovis/0a1b2c3d-a.png\nImage 2: ${shop}/.ovis/1a1b2c3d-b.png`);
     talk("silent", shop, null);
     talk("elsewhere", other, "Something else");
     const none = (): never => { throw new Error("Only looks"); };

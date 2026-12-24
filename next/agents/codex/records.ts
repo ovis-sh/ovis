@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import type { Records, Running } from "../agent.ts";
 import { type Home, homesFor } from "../homes.ts";
 import { modelOf } from "./models.ts";
-import { type Json, jsonlRecords, patched, pictureOf, picturesOf, planOf, titled, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, patched, pictureOf, picturesOf, planOf, titled, type Told, unescaped } from "../jsonl.ts";
 
 /** Codex's own list of its conversations in this home; null where there is none yet. */
 function threads(home: string): Database | null {
@@ -50,8 +50,44 @@ const about: Records["about"] = (record) => {
   return Promise.resolve(row && title ? { resume: row["id"], folder: row["cwd"].replace(/^\\\\\?\\(?=[a-z]:\\)/i, ""), title: titled(title), at: row["updated_at"] * 1000 } : null);
 };
 
-/** What Codex tells the model in the person's place. */
-const CONTEXT = /^\s*(?:# AGENTS\.md instructions[^]*<\/INSTRUCTIONS>\s*$|<(?:environment_context|permissions instructions|turn_aborted|subagent_notification|skill|image|\/image|user_instructions)\b)/;
+/** What stands around a picture or a sound. */
+const LABEL = /^\s*<(?:(?:image|audio)(?: name=\[[^\n]*)?|\/(?:image|audio))>\s*$/;
+/**
+ * What Codex tells the model in the person's place, as it knows that itself (codex-rs/core/src/context): by all of a part,
+ * for somebody may write of such words or paste them into their own.
+ */
+const CONTEXT = new RegExp(`^\\s*(?:# AGENTS\\.md instructions[^]*</INSTRUCTIONS>|<(${[
+  "environment_context", "permissions instructions", "user_instructions", "turn_aborted", "subagent_notification", "agent_message_board_notification", "skill", "codex_internal_context", "goal_context",
+  "recommended_plugins", "hook_prompt", "external_[^\\s>]+",
+  // of a review, which stands in the answer after it once more
+  "user_action",
+].join("|")})\\b[^>]*>[^]*</\\1>)\\s*$`, "i");
+/** What somebody did with their goal, in words of Codex's own. One of more bytes than so many is left out there. */
+const GOAL = /^<codex_internal_context source="user_goal">\s*(?:User set the goal: (.*)|User set goal status: "(\w+)"\.|User (cleared) the goal\.)[^]*<\/codex_internal_context>$/, GOAL_BYTES = 700;
+/** What they did, where Codex tells the model only what came of it; undefined where this is no such thing. It may be done while the agent works, and stopping the agent pauses it. */
+function goalOf(text: string, at: number | null): Told[] | undefined {
+  const [is, set, status, cleared] = GOAL.exec(text) ?? [];
+  if (!is) return undefined;
+  if (cleared || status === "paused") return [{ type: "note", at, text: cleared ? "Goal cleared" : "Goal paused" }];
+  if (status) return status === "active" ? [{ type: "user", at, text: "/goal resume", files: [] }] : [];
+  // one that was left out stands in the event after it
+  try { return [{ type: "user", at, text: `/goal ${JSON.parse(set!) as string}`, files: [] }]; } catch { return []; }
+}
+
+const inside = (text: string, tag: string): string => { const from = text.indexOf(`<${tag}>`), to = text.lastIndexOf(`</${tag}>`); return from < 0 || to < from ? "" : text.slice(from + tag.length + 2, to).trim(); };
+/** What a schedule says for somebody, or they said to its voice; undefined where this is neither. */
+function spokenIn(text: string, kind: unknown): string | undefined {
+  const is = (tag: string): boolean => text.startsWith(`<${tag}>`) && text.endsWith(`</${tag}>`);
+  if (is("heartbeat") && (kind === undefined || kind === "user.heartbeat")) return inside(text, "instructions") || undefined;
+  if (!is("realtime_delegation") || !text.includes("<input>")) return undefined;
+  // once they have hung up it asks something of Codex's own, and what was said last stands beside it
+  const said = unescaped((!text.includes("<source>transcript_tail_flush</source>") && inside(text, "input")) || inside(text, "transcript_delta"));
+  return /^(?:user|assistant): /.test(said) ? said.split(/\n(?=(?:user|assistant): )/).flatMap((line) => line.startsWith("user: ") ? line.slice(6) : []).join("\n") : said;
+}
+
+/** A review somebody asked for. */
+const review = (at: number | null, { type, instructions }: Json, about: unknown): Told[] =>
+  [{ type: "user", at, text: type === "custom" ? `/review ${instructions}` : "/review", files: [] }, ...type !== "custom" && typeof about === "string" ? [{ type: "note" as const, at, text: about }] : []];
 
 const ASIDE = "request_user_input_async";
 const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", edits: Object.entries(changes).flatMap(([path, { type, move_path }]) => patched(type, path, move_path)) }];
@@ -75,20 +111,26 @@ function tell(line: Json): Told[] {
       const { last_token_usage: last, model_context_window: window }: Json = payload["info"] ?? {};
       return last?.total_tokens > 0 && window > 0 ? [{ type: "runs", runs: { context: { used: last.total_tokens, window } } }] : [];
     }
+    case "thread_goal_updated": {
+      const { objective, status }: Json = payload["goal"] ?? {};
+      return !payload["turnId"] && status === "active" && Buffer.byteLength(JSON.stringify(objective)) > GOAL_BYTES ? [{ type: "user", at, text: `/goal ${objective}`, files: [] }] : [];
+    }
     case "task_started": return planning(payload["collaboration_mode_kind"]);
     case "thread_settings_applied": return planning(payload["thread_settings"]?.collaboration_mode?.mode);
     case "turn_aborted": return [...note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null).map((told) => ({ ...told, of: "stop" as const })), { type: "over" }];
     case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }];
     case "reasoning": return text("thinking", textOf(payload["summary"]));
-    case "message": return payload["role"] === "user" ? said(payload["content"], at)
+    case "message": return payload["role"] === "user" ? said(payload["content"], at, payload["internal_chat_message_metadata_passthrough"]?.content_item_kinds)
       : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", withoutMemories(textOf(payload["content"])), payload["phase"] === "commentary") : [];
     case "item_completed": {
       const item: Json = payload["item"] ?? {};
+      if (item["type"] === "EnteredReviewMode") return review(at, item["target"] ?? {}, item["user_facing_hint"]);
       if (item["type"] === "FileChange" && item["status"] === "completed") return editedBy(item["changes"]);
       // what it says while its turn goes on. What it asks then is told with the call
       return item["delivery"] === "async" && !item["questions"] ? text("text", textOf(item["content"]), true) : [];
     }
     // the same in a conversation that an older Codex began
+    case "entered_review_mode": return review(at, payload["target"] ?? {}, payload["user_facing_hint"]);
     case "patch_apply_end": return payload["success"] ? editedBy(payload["changes"]) : [];
     case "image_generation_call": { const drawn = pictureOf(payload["result"]); return drawn.pictures ? [{ type: "text", at, text: "", update: true, ...drawn }] : []; }
     case "function_call": case "custom_tool_call": {
@@ -105,8 +147,12 @@ function tell(line: Json): Told[] {
   }
 }
 
-function said(content: unknown, at: number | null): Told[] {
-  const words = (Array.isArray(content) ? content : []).map((part) => String(part.text ?? "")).filter((part) => !CONTEXT.test(part)).join("\n").trim();
+/** `kinds`: what each part is, as a newer Codex says it beside them. */
+function said(content: unknown, at: number | null, kinds: unknown): Told[] {
+  const all = (Array.isArray(content) ? content : []).map((part) => String(part.text ?? "")), whole = all.join("\n").trim(), [kind]: unknown[] = Array.isArray(kinds) ? kinds : [];
+  const goal = kind === undefined || (typeof kind === "string" && kind.startsWith("user.goal")) ? goalOf(whole, at) : undefined;
+  if (goal) return goal;
+  const words = spokenIn(whole, kind) ?? all.filter((part, i) => !LABEL.test(part) && (!CONTEXT.test(part) || (Array.isArray(kinds) && kinds[i] === "user.text"))).join("\n").trim();
   const [, command, result] = /^<user_shell_command>\s*<command>\n([\s\S]*?)\n<\/command>\s*<result>\n([\s\S]*?)\s*<\/result>/.exec(words) ?? [];
   if (command) return [{ type: "user", at, text: `! ${command}`, files: [] }, { type: "note", at, text: result!.replace(/^Exit code: 0\nDuration: [^\n]*\nOutput:\n/, ""), of: "output" }];
   const [, reply] = /^<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>$/.exec(words) ?? [];

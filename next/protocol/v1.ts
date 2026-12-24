@@ -273,7 +273,8 @@ export const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "up", "down", 
 export type Answer = z.infer<typeof Answer>;
 
 /**
- * POST /v1/panes/:pane/message. `files` are paths on the PC, as an upload answered them. `conversation` is the chat's
+ * POST /v1/panes/:pane/message. `files` are the lines that tell the agent of them: each the path on the PC, as an upload
+ * answered it, and before that "Image 2: " where there are several pictures, as the box called it. `conversation` is the chat's
  * that the person wrote it to: a message that was kept for hours must not land in another one. null, as of a chat that
  * is the terminal's text, asks for nothing: a new agent has no record before its first message. `over`: the words that
  * stand in the line for messages, as a receipt told them. Where they still do, and nothing else, this one takes their place.
@@ -282,7 +283,9 @@ export type Answer = z.infer<typeof Answer>;
 export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()), over: z.optional(z.string()), stop: z.optional(request) });
 export type Message = z.infer<typeof Message>;
 
-/** POST /v1/panes/:pane/files?name=, the file as the body, at most 32 MB: where the PC keeps it, for a message's `files`. */
+/** So large a file may be that somebody sends along. */
+export const MOST_BYTES = 32 * 1024 * 1024;
+/** POST /v1/panes/:pane/files?name=, the file as the body: where the PC keeps it, for a message's `files`. */
 export const Uploaded = z.object({ path: z.string() });
 export type Uploaded = z.infer<typeof Uploaded>;
 
@@ -359,6 +362,16 @@ export const Runs = z.object({
 });
 export type Runs = z.infer<typeof Runs>;
 
+/** Something an agent started that goes on beside its answer: a command, a helper. `lost`: its program is another one by now, and took it along. */
+export const Task = z.object({
+  id, title: z.string(), state: z.enum(["runs", "done", "failed", "cancelled", "lost"]), began: z.nullable(time), ended: z.nullable(time),
+  /** It is a helper, whose own conversation is at /v1/panes/:pane/chat?helper=:task. */
+  talks: z.optional(z.literal(true)),
+  /** The tool such a helper called last. */
+  step: z.optional(z.string()),
+});
+export type Task = z.infer<typeof Task>;
+
 /**
  * GET /v1/panes/:pane/chat, the newest entries. With `?conversation=` of the last answer and its `&after=`, what came
  * since; with its `&before=`, a page of older ones. An entry with a known id replaces that one.
@@ -378,6 +391,10 @@ export const Chat = z.object({
   runs: z.optional(Runs),
   /** Its model can be changed at /v1/panes/:pane/model, by who names this: another one as soon as another program runs in the pane. */
   program: z.optional(z.string()),
+  /** Whose it is: with `?helper=` the id of a task that `talks`, all that is at /v1/panes/:pane/chat but the search is of its conversation. A PC that knows no helpers tells that of the pane. */
+  helper: z.optional(z.string()),
+  /** What that one works on, where that is not long ago. */
+  task: z.optional(Task),
 });
 export type Chat = Omit<z.infer<typeof Chat>, "entries"> & { entries: Entry[] };
 
@@ -434,16 +451,13 @@ export type Finds = z.infer<typeof Finds>;
 export const NamedFiles = z.object({ files: z.array(z.string()) });
 export type NamedFiles = z.infer<typeof NamedFiles>;
 
-/** Something an agent started that goes on beside its answer: a command, a helper. `lost`: its program is another one by now, and took it along. */
-export const Task = z.object({ id, title: z.string(), state: z.enum(["runs", "done", "failed", "cancelled", "lost"]), began: z.nullable(time), ended: z.nullable(time) });
-export type Task = z.infer<typeof Task>;
 /** A step of the plan an agent keeps: still open, what it does now, or done. */
 export const Step = z.object({ title: z.string(), state: z.enum(["open", "now", "done"]), began: z.nullable(time), ended: z.nullable(time) });
 export type Step = z.infer<typeof Step>;
 /** A page that an agent has put on the web. */
 export const Page = z.object({ url: z.string(), title: z.nullable(z.string()), at: z.nullable(time) });
 export type Page = z.infer<typeof Page>;
-/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan, both empty where nothing says so; with `?pages`, for which more is read, also those it has put on the web, the last one first. */
+/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan, both empty where nothing says so; with `?pages`, for which more is read, also those it has put on the web, the last one first. With `?steps` those that run and talk have their `step`, for which more is read. */
 export const Work = z.object({ tasks: z.array(Task), plan: z.array(Step), pages: z.optional(z.array(Page)) });
 export type Work = z.infer<typeof Work>;
 

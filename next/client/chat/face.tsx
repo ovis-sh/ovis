@@ -1,6 +1,4 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { addressOf, linkToFile, pictureOf } from "../box/files.ts";
-import { isLocalPage } from "../box/pages.ts";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { Broken } from "../broken.tsx";
 import { Card } from "../card.tsx";
 import { type Back, Composer } from "../composer.tsx";
@@ -16,10 +14,10 @@ import type { FaceProps } from "../screens/pane.tsx";
 import { use, viewed } from "../used.ts";
 import { t } from "./words.ts";
 import { look } from "../writing.ts";
+import { Aloud } from "./aloud.ts";
 import { ChatBox } from "./chat.tsx";
 import { type Acts, RowView } from "./entries.tsx";
-import { BoxAddress } from "./linked.tsx";
-import { Live, PictureAddress } from "./markdown.tsx";
+import { Reaches } from "./reaches.tsx";
 import { ChatReader } from "./reader.ts";
 
 const useOpened = later(() => import("./opened.tsx"));
@@ -40,9 +38,6 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
   const asks = questionIn(pc, pane.id), model = useModel(address, pane, reader, asks?.id);
   // what its program asks about a change made here its PC answers itself
   const question = asks && model.asks(asks.id) ? undefined : asks;
-  // a device that may only watch is given no files
-  const box = useCallback((named: string, whole?: boolean): string | null => pc.watch && (whole || !isLocalPage(named)) ? null : (whole ? linkToFile : addressOf)(pc, pane.id, named), [address, pane.id, pc.watch]);
-  const picture = useCallback((named: string): string | null => pc.watch ? null : pictureOf(address, pane.id, named), [address, pane.id, pc.watch]);
   const terminal = useMemo(() => <a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace {...use(...viewed("terminal", "pane", pane.agent))}>{t.seeTerminal}</a>, [pc.address, pane.id, pane.agent?.id]);
   // to go on, or to try again, is nothing to say to who has not begun
   const unsaid = useSyncExternalStore(reader.subscribe, () => reader.view()?.entries.length === 0);
@@ -81,7 +76,8 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
     void send({ kind: "answer", question, options, text });
   };
   return (
-    <BoxAddress.Provider value={box}><PictureAddress.Provider value={picture}><Live.Provider value={pc.connection === "live"}>
+    <Reaches pc={pc} pane={pane}>
+      <Aloud reader={reader} address={address} pane={pane} question={question} here={front} live={connected} />
       {/* one can still answer and write, and sees what did not go */}
       <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{sent.filter((one) => isOpen(one) || isTrouble(one)).map((sent) => <RowView key={sent.request} row={{ kind: "sent", id: sent.request, sent }} reader={reader} act={act} />)}</div>}><ChatBox reader={reader} pc={pc} pane={pane} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} offer={offer} /></Held>
       {question && <Card key={question.id} question={question} behind={behind} sent={answered} answer={answer} watch={pc.watch} terminal={terminal} />}
@@ -91,6 +87,6 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
       {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} front={front} seen={seen} live={connected} unsaid={unsaid} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
         returned={returned}
         send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
-    </Live.Provider></PictureAddress.Provider></BoxAddress.Provider>
+    </Reaches>
   );
 }
