@@ -73,12 +73,13 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const stand = useCallback(({ row: id, below }: Place): boolean => {
     const box = scroller.current, row = Array.from(content.current?.children ?? []).find((one) => idOf(one) === id) as HTMLElement | undefined;
     if (!box || !row) return false;
-    // somebody was in the middle of it, and what was never on the screen is only guessed to be so high
-    if (below < 0) row.style.contentVisibility = "visible";
     const gap = gapIn(content.current!);
     under.current = !gap || (gap.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    const highest = (): number => NEAR - row.getBoundingClientRect().height;
+    // of what was never on the screen the browser only guesses how high it is
+    if (below < highest()) row.style.contentVisibility = "visible";
     // what was open in it when it was left may not be any more
-    const top = topOf(box) + Math.max(below, NEAR - row.getBoundingClientRect().height);
+    const top = topOf(box) + Math.max(below, highest());
     box.scrollTop += topOf(row) - top;
     const end = box.scrollTop > -NEAR;
     // at the beginning of the chat it does not get so far down
