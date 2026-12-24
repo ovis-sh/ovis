@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, press, question } from "./screen.ts";
+import { input, opened, press, question } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/0.179.0-${name}.ansi`, import.meta.url), "utf8");
 const option = (id: string): Choice => ({ options: [id], text: null });
@@ -67,4 +67,10 @@ it("takes a message for a draft whatever it looks like", () => {
   const screen = recorded("input-draft");
   expect(input(screen.replace("leftover 글", "1. first"))).toBe("draft");
   expect(input(Bun.stripANSI(screen))).toBeNull();
+});
+
+it("takes no long message in its line, which has pushed away what stands under that, for a page of its own", () => {
+  const rule = "─".repeat(44), draft = ["› and how the page is to be closed again, and", "  under it all it should say esc to close"];
+  expect(opened([rule, ...draft, rule].join("\n"))).toBe(false);
+  expect(opened([rule, "  Skills", draft[1]].join("\n"))).toBe(true);
 });

@@ -139,7 +139,8 @@ export function written(screen: Screen): string | null {
 
 export function opened(screen: Screen): boolean {
   const lines = linesOf(screen);
-  return composer(lines) === null && CLOSES.test(joined(lines.filter(Boolean).slice(-3)));
+  // a long message in its line leaves no room for what stands under that, and may say the same
+  return composer(lines) === null && CLOSES.test(joined(lines.slice(lines.findLastIndex((line) => /^─{8,}$/.test(line)) + 1).filter(Boolean).slice(-3)));
 }
 
 /** Where the composer begins and ends. */
