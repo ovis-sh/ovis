@@ -1,4 +1,5 @@
-import type { Answer, Commands, Entry, Limit, Question } from "../protocol/v1.ts";
+import type { Answer, Commands, Entry, Limit, Question, Runs } from "../protocol/v1.ts";
+import type { ModelChoice } from "./models.ts";
 
 /**
  * All that is known about one agent program lives in its folder here, and nowhere else. The rest of next/ asks through
@@ -44,6 +45,11 @@ export interface Agent {
    * record's `background` leaves that out.
    */
   background?: { told(words: string): boolean; shown(screen: Screen): boolean | null };
+  /**
+   * What it calls the conversation, by the title it gives its terminal: null while that has no name, undefined where the
+   * title only tells what it does now. Without this function all of the title is the name.
+   */
+  topic?(title: string): string | null | undefined;
   /** The next message it proposes by itself. */
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */
@@ -55,6 +61,10 @@ export interface Agent {
    * key that stops one agent quits another that has just come to rest.
    */
   stop?(screen: Screen): string | null;
+
+  /** The model and the effort it runs, by what its terminal shows and what its record said last; null where the record says nothing new. */
+  runs?(screen: Screen, recorded: Runs | null): Runs;
+  models?: ModelChoice;
 
   /** What it does for a message that starts with `/` and one of these names, in `folder`. */
   commands?(folder: string): Promise<Command[]>;
@@ -157,4 +167,6 @@ export interface Stretch {
   background?: true | "unknown";
   /** When it goes on by itself, as its last turn set. */
   wakes?: number;
+  /** The model and the effort as these lines say them last. */
+  runs?: Runs;
 }

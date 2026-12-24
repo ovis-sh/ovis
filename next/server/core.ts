@@ -1,24 +1,24 @@
 import * as z from "zod/mini";
 import { agentNamed, agentOf, isAgent } from "../agents/index.ts";
 import { panesIn } from "../protocol/shape.ts";
-import type { Pane, Status, Workspace } from "../protocol/v1.ts";
+import type { Status, Workspace } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
 import { changeCore, type Seen } from "./core-change.ts";
 import { appLayout, checkoutOf, type Kept, OTHER, ownLayout, tabId, withPanes } from "./core-layout.ts";
 import { coreTerminal } from "./core-terminal.ts";
-import { folderName, pasted, type Reading, type Runtime, titleOf } from "./runtime.ts";
+import { type Found, folderName, pasted, type Reading, type Runtime } from "./runtime.ts";
 
 const text = z.nullish(z.string());
 /** What a program says of itself (OSC 7501). */
-const Report = z.object({ app: text, state: text, msg: text });
+const Report = z.object({ app: text, state: text, msg: text, title: text });
 
 /** What is read of a terminal in hc's `terminal.list`; it says a lot more. */
 const Terminal = z.object({
   address: z.string(), state: z.string(), cwd: z.string(), name: text, title: text, parent: text, die_with_parent: z.optional(z.boolean()),
   turn: z.nullish(z.number()), labels: z._default(z.record(z.string(), z.string()), {}),
   status: z.nullish(Report), records: z._default(z.record(z.string(), Report), {}), status_ms: z.nullish(z.number()),
-  foreground: z.nullish(z.object({ name: text, cwd: text })),
+  foreground: z.nullish(z.object({ name: text, cwd: text, pid: z.nullish(z.number()) })),
 });
 type Terminal = z.infer<typeof Terminal>;
 const Terminals = z.object({ terminals: z.array(Terminal) });
@@ -44,7 +44,7 @@ function statusOf({ address, turn, labels }: Terminal, state: string | null | un
   return now > (first.get(address) ?? now) ? "done" : state;
 }
 
-function paneOf(terminal: Terminal, first: FirstTurns): Pane {
+function paneOf(terminal: Terminal, first: FirstTurns): Found {
   const { address: id, status, records, foreground, labels, title, name } = terminal;
   const folder = foreground?.cwd || terminal.cwd;
   // a program that waits before its first report, for a trust dialog say, says so in a record of its own
@@ -52,14 +52,16 @@ function paneOf(terminal: Terminal, first: FirstTurns): Pane {
   const program = report?.app ?? (foreground?.name && isAgent(foreground.name) ? foreground.name : null);
   const agent = program ? agentNamed(program) : null, since = agent && sinceOf(terminal);
   const background = agent && report?.state === "working" && agentOf(agent.id)?.background?.told(report.msg ?? "");
-  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder), ...background ? { background } : since ? { since } : {} };
+  // Antigravity leaves its terminal the shell's title and names its conversation in its reports. Where it is known what an agent's title says, that counts
+  const titled = agent && !agentOf(agent.id)?.topic && report?.title || title;
+  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, given: labels["ovis.pane"] || name || null, titled: titled || null, terminal: `${id}.${foreground?.pid}`, ...background ? { background } : since ? { since } : {} };
 }
 
 /** What the Herdr app writes on a terminal: `<workspace> / <tab>`, a tab without a name by its number among the app's own. */
 const whereOf = ({ labels }: Terminal): string[] => (labels["where"] ?? "").split(" / ").map((part, at) => at === 1 && /^\d+$/.test(part.trim()) ? "" : part.trim());
 const letters = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 /** Whether a tab's name is only the agent's in it, which the app gives every tab until somebody names it. */
-const isAgentsName = (name: string, { agent }: Pick<Pane, "agent">): boolean =>
+const isAgentsName = (name: string, { agent }: Pick<Found, "agent">): boolean =>
   agent !== null && [agent.id, agent.name, ...agentOf(agent.id)?.reportedAs ?? []].some((called) => letters(called) === letters(name));
 
 /** A terminal of another machine this core reaches (`vps/t14`) is not this PC's. */

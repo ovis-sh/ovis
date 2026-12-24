@@ -264,7 +264,7 @@ Copyright (c) 2026 T3 Tools Inc.
   `apps/web/src/components/chat/MessagesTimeline.logic.ts`,
   `apps/web/src/components/chat/MessagesTimeline.tsx`
 - `src/components/ComposerModel.tsx`, `src/components/ComposerModel.css`,
-  `src/components/ModelPicker.tsx`, `src/components/ModelPickerChoices.tsx`,
+  `next/client/picker.tsx`, `src/components/ModelPicker.tsx`, `src/components/ModelPickerChoices.tsx`,
   `src/lib/modelPicker.ts` <-
   `apps/web/src/components/chat/ModelPickerContent.tsx`,
   `apps/web/src/components/chat/ModelPickerSidebar.tsx`,
