@@ -1,4 +1,4 @@
-import { readFile, readlink, realpath, stat } from "node:fs/promises";
+import { readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { locate } from "../agents/homes.ts";
@@ -48,7 +48,7 @@ async function begin(runtime: Runtime, pane: string, command: (shell: string) =>
   try {
     let before = "", since = 0, shell: string | undefined;
     // it shows its prompt, and nothing it was told to do first is in front of it
-    for (const end = Date.now() + SHELL_MS; Date.now() < end; await Bun.sleep(300)) {
+    for (const end = Date.now() + SHELL_MS; Date.now() < end; await Bun.sleep(200)) {
       const [screen, { folder, processes: [front] }] = await Promise.all([runtime.screen(pane).then((text) => Bun.stripANSI(text).trim()), runtime.running(pane)]);
       shell = front && shellOf(front.argv);
       const now = [front?.pid, folder, screen].join("\0");
@@ -81,8 +81,10 @@ async function isHeld(shell: number): Promise<boolean> {
   const input = (pid: number | string) => readlink(`/proc/${pid}/fd/0`).catch(() => null);
   const group = (pid: number | string) => readFile(`/proc/${pid}/stat`, "utf8").then((line) => line.slice(line.lastIndexOf(")")).split(" ")[3], () => null);
   const [children, own, job] = await Promise.all([readFile(`/proc/${shell}/task/${shell}/children`, "utf8").catch(() => ""), input(shell), group(shell)]);
+  /** One that is fed by a pipe, as `fzf` is, asks for the keyboard by its name. */
+  const asks = async (pid: string) => (await Promise.all((await readdir(`/proc/${pid}/fd`).catch(() => [])).map((fd) => readlink(`/proc/${pid}/fd/${fd}`).catch(() => null)))).includes("/dev/tty");
   // what is somebody else's by now, as `sudo` is, does not tell what it reads
-  return (await Promise.all(children.split(" ").filter(Boolean).map(async (pid) => await group(pid) === job && [own, null].includes(await input(pid))))).includes(true);
+  return (await Promise.all(children.split(" ").filter(Boolean).map(async (pid) => await group(pid) === job && ([own, null].includes(await input(pid)) || await asks(pid))))).includes(true);
 }
 
 function argvOf({ agent, resume }: Start): string[] {
