@@ -4,7 +4,9 @@ import * as os from "node:os";
 import { join } from "node:path";
 import { limits as codex } from "../agents/codex/limits.ts";
 import { placeOf } from "../agents/homes.ts";
+import { createNext } from "./index.ts";
 import { Limits } from "./limits.ts";
+import type { Runtime } from "./runtime.ts";
 
 const home = mkdtempSync(join(os.homedir(), ".next-limits-")), state = join(home, "ovis");
 const kept = { ...process.env };
@@ -138,6 +140,52 @@ there("shows what the status line said last while the maker does not answer, and
   expect(await read(limits)).toEqual([all]);
   rmSync(join(home, ".herdr"), { recursive: true });
 });
+
+there("where nobody turned it on or off for all devices, tells a device that shows it, no other, and the log how it stands", async () => {
+  await claude(".claude", "one", "one@example.com", "key-one");
+  answers = () => Response.json(USAGE);
+  let on: boolean | null = null;
+  const said: string[] = [], log = spyOn(console, "warn").mockImplementation((text: string) => { said.push(text); });
+  const none = (): never => { throw new Error("only the list is read"); };
+  const runtime: Runtime = { kind: "herdr", read: async () => ({ version: "1", workspaces: [], panes: [], marks: new Map() }), state: none, screen: none, history: none, type: none, running: none, open: none, watched: none, seen: none };
+  const next = createNext(runtime, state, { usage: () => on, hidden: () => new Set(["claude:two", "claude:three", "codex:me__shop"]), order: () => [], kept: [], access: () => null, muted: () => false });
+  /** The accounts that are told within `ms`. */
+  const told = async (path: string, ms: number): Promise<string[]> => {
+    const reader = (await next.fetch(new Request(`http://pc${path}`)))!.body!.getReader(), over = Bun.sleep(ms).then(() => null);
+    const names = new Set<string>();
+    for (let part; (part = await Promise.race([reader.read(), over])) && !part.done && names.size === 0;) for (const [, name] of new TextDecoder().decode(part.value).matchAll(/"kind":"limit".*?"account":"([^"]+)"/g)) names.add(name!);
+    await reader.cancel();
+    return [...names];
+  };
+  try {
+    expect(await told("/v1/events", 1_500)).toEqual([]);
+    expect(asked).toEqual([]);
+    expect(said.join()).toContain("none is read");
+    expect(await told("/v1/events?usage", 8_000)).toContain("one@example.com");
+    expect(said.join()).toContain("on this PC");
+    expect(said.join()).not.toContain("example.com");
+    // said for all: it holds for each
+    on = true;
+    expect(await told("/v1/events", 8_000)).toContain("one@example.com");
+    on = false;
+    expect(await told("/v1/events?usage", 1_500)).toEqual([]);
+    // of what goes away a device without them hears no name either
+    on = null;
+    const quiet = (await next.fetch(new Request("http://pc/v1/events")))!.body!.getReader();
+    let heard = "";
+    const listening = (async () => { for (let part; !(part = await quiet.read()).done;) heard += new TextDecoder().decode(part.value); })();
+    expect(await told("/v1/events?usage", 8_000)).toContain("one@example.com");
+    await Bun.sleep(1_500);
+    expect(heard).toContain('"type":"change"');
+    expect(heard).not.toContain("example.com");
+    // turned on for all, it comes to who is there already
+    on = true;
+    for (let tries = 0; tries < 80 && !heard.includes("one@example.com"); tries += 1) await Bun.sleep(100);
+    expect(heard).toContain("one@example.com");
+    await quiet.cancel();
+    await listening;
+  } finally { log.mockRestore(); }
+}, 30_000);
 
 there("has the hub ask where this PC cannot, one account once, and stops at a refused key", async () => {
   for (const name of [".claude", ".claude-work", ".claude-old", ".codex"]) rmSync(join(home, name), { recursive: true, force: true });

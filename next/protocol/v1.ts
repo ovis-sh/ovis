@@ -59,6 +59,8 @@ export const Pane = z.object({
   /** The agent that runs in it; null for a plain terminal. */
   agent: z.nullable(z.object({ id, name: z.string() })),
   status: Status,
+  /** Told with `working`: its turn has ended, and what it started in the background goes on, which wakes it when it ends. It has not finished before that. */
+  background: z.optional(z.boolean()),
   title: z.string(),
   folder: z.string(),
   /** Another one whenever its chat has something new: read on from there. Told for the panes whose chat was read last. */
@@ -170,7 +172,7 @@ export type Message = z.infer<typeof Message>;
 export const Uploaded = z.object({ path: z.string() });
 export type Uploaded = z.infer<typeof Uploaded>;
 
-/** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: it is at rest. */
+/** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: its turn is over; what it started in the background goes on. */
 export const Stop = z.object({ request });
 export type Stop = z.infer<typeof Stop>;
 

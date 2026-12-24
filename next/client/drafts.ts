@@ -1,7 +1,7 @@
 import { keep, kept, keptUnder, onKept } from "./kept.ts";
 
-/** What somebody has written and not sent, for one pane. */
-export interface Draft { text: string; files: readonly File[] }
+/** What somebody has written and not sent, for one pane; `to` is the question it was begun as an answer to. */
+export interface Draft { text: string; files: readonly File[]; to?: string | undefined }
 const NONE: Draft = { text: "", files: [] };
 
 /** The drafts of this device, by pane. They are read before the first screen, so a box never fills under one's hands. */
