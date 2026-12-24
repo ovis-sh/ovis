@@ -4,12 +4,12 @@ import { copy } from "../copy.ts";
 import { BoxAddress, Markdown } from "../chat/markdown.tsx";
 import { keep, kept } from "../kept.ts";
 import { type Choice, More } from "../more.tsx";
-import { TOOL, useNarrow } from "../parts.tsx";
+import { useNarrow } from "../parts.tsx";
 import { address, download, openAlone } from "../way.ts";
 import { t } from "../words.ts";
 import { addressOf, editOf, folderOf, madeNow, nameOf, type Opened, placed, placeIn, read, save, urlOf, wholePath } from "./files.ts";
 import { FolderBox } from "./folder.tsx";
-import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
+import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch, TOOL } from "./frame.tsx";
 import { Source } from "./source.tsx";
 
 type Text = Extract<Opened, { kind: "text" }>;
@@ -89,7 +89,7 @@ interface Given extends BoxProps { path: string }
 
 function Tools({ pc, pane, path, choices }: Omit<Given, "ends"> & { choices: readonly Choice[] }) {
   const whole = urlOf(pc.address, pane.id, path, { download: "" });
-  return <More label={t.more} head={path} trigger={<Ellipsis size={18} />} choices={[
+  return <More label={t.more} head={path} look={TOOL} trigger={<Ellipsis size={18} />} choices={[
     ...choices, { icon: Link, label: t.copyPath, act: () => void copy(wholePath(pane, path)) }, { icon: Download, label: t.download, ...download ? { act: () => download?.(whole) } : { href: whole } },
   ]} />;
 }
