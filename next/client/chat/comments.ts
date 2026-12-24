@@ -29,7 +29,13 @@ export function commentsOf(chat: string): readonly Comment[] {
 }
 
 const changed = new Set<() => void>(), tell = (): void => { for (const told of changed) told(); };
-window.addEventListener("storage", ({ key }) => { if (key === null || key.startsWith(KEPT) || key.startsWith(SENDING)) tell(); });
+/** Whether they wait changed, and not what they say: that is shown anew all the same. */
+const anew = (): void => { read.clear(); tell(); };
+window.addEventListener("storage", ({ key }) => {
+  if (key === null || key.startsWith(KEPT)) tell();
+  // the old client has until then to send them
+  if (key?.startsWith(SENDING)) { anew(); setTimeout(anew, LEASE_MS); }
+});
 const subscribe = (told: () => void): (() => void) => { changed.add(told); return () => { changed.delete(told); }; };
 export const useComments = (chat: string): readonly Comment[] => useSyncExternalStore(subscribe, () => commentsOf(chat));
 
