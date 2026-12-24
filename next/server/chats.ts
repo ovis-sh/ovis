@@ -107,12 +107,13 @@ export class Chats {
     return { entries, ...told?.goesOn(told.goesOn().background === true ? await this.#startOf(pane, processes) : 0) };
   }
 
-  /** What its agent has beside its answer, by its record. What ended a day ago nobody asks for. */
-  async work(pane: string): Promise<Work> {
+  /** What its agent has beside its answer, by its record; with `pages` also those it put on the web. What ended a day ago nobody asks for. */
+  async work(pane: string, { pages: wanted = false } = {}): Promise<Work> {
     const { processes, chat } = await this.find(pane), told = await chat?.records.work?.(chat.record, true), now = Date.now();
     if (!told) return { tasks: [], plan: [] };
     const tasks = told.tasks(told.tasks().some(({ state }) => state === "runs") ? await this.#startOf(pane, processes) : 0);
-    return { ...told.pages.length > 0 && { pages: told.pages }, plan: told.plan, tasks: tasks.filter(({ state, ended }) => state === "runs" || (ended ?? now) > now - RECENT_MS) };
+    const pages = wanted ? await chat?.records.pages?.(chat.record) ?? [] : [];
+    return { ...pages.length > 0 && { pages }, plan: told.plan, tasks: tasks.filter(({ state, ended }) => state === "runs" || (ended ?? now) > now - RECENT_MS) };
   }
 
   /** When the first of the pane's programs began, asked once for each: what goes on in the background ends with it. 0 where nobody tells. */

@@ -6,6 +6,7 @@ import type { Runs } from "../../protocol/v1.ts";
 import type { Records, Running } from "../agent.ts";
 import { type Home, homedir, homesFor, readJson } from "../homes.ts";
 import { modelOf, runsAfter } from "./models.ts";
+import { pagesIn } from "./pages.ts";
 import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, planOf, stepIs, type Told } from "../jsonl.ts";
 
 const homesOf = (running: Parameters<typeof homesFor>[0]): Promise<Home[]> =>
@@ -139,8 +140,7 @@ function tell(line: Json): Told[] {
         // they stand with the first of its words
         if (block["type"] !== "tool_result") return isText(block) ? said(block["text"], line["origin"], blocks.findIndex(isText) === i ? picturesOf(blocks) : {}) : [];
         const ok = block["is_error"] !== true, result = ok ? line["toolUseResult"] : undefined;
-        const text = textOf(block["content"]);
-        return [{ type: "answer", call: block["tool_use_id"], ok, text, ...picturesOf(block["content"]), background: startedBy(result), edits: editedBy(result), page: ok ? pageIn(result, text) : undefined }, ...changedBy(result, at)];
+        return [{ type: "answer", call: block["tool_use_id"], ok, text: textOf(block["content"]), ...picturesOf(block["content"]), background: startedBy(result), edits: editedBy(result) }, ...changedBy(result, at)];
       });
     // a message that was sent while Claude worked
     case "attachment": {
@@ -152,7 +152,7 @@ function tell(line: Json): Told[] {
     // a notice that waits: it comes once more where Claude reads it, if it does
     case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined) : [];
     case "assistant": return [...blocks.flatMap((block): Told[] => {
-      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined, page: publishes(block) }];
+      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
       if (!text.trim()) return [];
       // what the API refused, and what Claude Code says in the model's place
@@ -173,15 +173,6 @@ function handedOver({ files, caption }: Json, folder: string): string {
     return `${/\.(?:png|jpe?g|gif|webp|svg)$/i.test(path) ? "!" : ""}[${basename(path).replace(/[\\[\]*_`~<&]/g, "\\$&")}](<${path.replace(/[%<>#\\\n]/g, encodeURIComponent)}>)`;
   });
   return [...typeof caption === "string" && caption.trim() ? [caption.trim()] : [], ...links].join("\n\n");
-}
-
-/** The name of the file it puts on the web as a page, where it does that. */
-const publishes = ({ name, input }: Json): string | undefined => name === "Artifact" && (input?.action ?? "publish") === "publish" && input?.asset !== true ? basename(String(input?.file_path ?? "")) : undefined;
-/** The address of such a page, and no other: a record makes no link that leads elsewhere. */
-const PAGE = /https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9_-]+/;
-function pageIn(result: Json | undefined, text: string): { url: string; title: string | null } | undefined {
-  const [url] = PAGE.exec(String(result?.["url"] ?? "")) ?? PAGE.exec(text) ?? [], title = result?.["title"];
-  return url === undefined ? undefined : { url, title: typeof title === "string" && title.trim() ? title.trim() : null };
 }
 
 /** What an answer ran at, and how much it had to read; another model counts that anew. Claude Code signs what it says itself as `<synthetic>`. `read` below knows the window. */
@@ -243,6 +234,7 @@ async function contextOf(record: string): Promise<Runs["context"]> {
 }
 export const records: Records = {
   ...kept,
+  pages: pagesIn,
   mark: async (record) => `${await kept.mark(record)} ${(await contextOf(record))?.window ?? ""}`,
   async read(record, from = {}) {
     const stretch = await kept.read(record, from), { context, model } = stretch?.runs ?? {};

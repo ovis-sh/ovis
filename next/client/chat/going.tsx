@@ -27,7 +27,7 @@ function useWork(at: string, { chat, status, background }: Pane, asks: boolean):
       busy = true;
       wanted = false;
       // a PC that cannot be reached answers too, by whoever stands before it
-      const told = await fetch(`${at}/work`, { signal: within(PATIENCE_MS, over.signal) }).then(async (answer) => answer.ok ? Work.safeParse(await answer.json()).data ?? null : answer.status === 404 ? null : undefined).catch(() => undefined);
+      const told = await fetch(`${at}/work${settings.artifacts ? "?pages" : ""}`, { signal: within(PATIENCE_MS, over.signal) }).then(async (answer) => answer.ok ? Work.safeParse(await answer.json()).data ?? null : answer.status === 404 ? null : undefined).catch(() => undefined);
       if (over.signal.aborted) return;
       if (told !== undefined) setWork(told);
       // one that does not know what is asked will not learn it on the way
@@ -55,20 +55,22 @@ const SIGNS: Readonly<Record<State, [LucideIcon, string]>> = {
 /** How far the plan is and how many run in the background, and beside it how many pages were put on the web, for who wants to know. A press shows all of it. `seen`: this chat is on the screen. `live`: its PC is there. */
 export function Going({ at, pane, seen, live }: { at: string; pane: Pane; seen: boolean; live: boolean }) {
   const { tasks, plan, pages = [] } = useWork(at, pane, useShown() && seen && live) ?? { tasks: [], plan: [] };
+  const listed = settings.artifacts && pages.length > 0;
   return <>
-    {tasks.length + plan.length > 0 && <Beside tasks={tasks} plan={plan} pane={pane} seen={seen} />}
-    {settings.artifacts && pages.length > 0 && <Chip label={more.pages} says={more.pagesOf(pages.length)} look="text-dim hover:bg-hover" seen={seen} inside={(ref) => <Pages ref={ref} pages={pages} />}>
+    {tasks.length + plan.length > 0 && <Beside tasks={tasks} plan={plan} pane={pane} seen={seen} tight={listed} />}
+    {listed && <Chip label={more.pages} says={more.pagesOf(pages.length)} look="text-dim hover:bg-hover" seen={seen} inside={(ref) => <Pages ref={ref} pages={pages} />}>
       <AppWindow size={14} className="flex-none" /><span><span className="@min-[28rem]:hidden">{pages.length}</span><span className="hidden @min-[28rem]:inline">{more.pagesOf(pages.length)}</span></span></Chip>}
   </>;
 }
 
-function Beside({ tasks, plan, pane, seen }: Pick<Work, "tasks" | "plan"> & { pane: Pane; seen: boolean }) {
+/** `tight`: another one stands beside it, and the name of the model has its place too. */
+function Beside({ tasks, plan, pane, seen, tight }: Pick<Work, "tasks" | "plan"> & { pane: Pane; seen: boolean; tight: boolean }) {
   const run = tasks.filter(({ state }) => state === "runs").length, done = plan.filter(({ state }) => state === "done").length, current = plan.find(({ state }) => state === "now")?.title;
   const works = pane.status === "working" && !pane.background, goesOn = run > 0 || done < plan.length;
   const label = plan.length === 0 ? more.behind : tasks.length === 0 ? more.plan : more.planAndBehind;
   const says = [...plan.length > 0 ? [`${more.plan}: ${more.doneOf(done, plan.length)}`] : [], ...current ? [current] : [], ...run > 0 ? [more.run(run)] : plan.length === 0 ? [more.behind] : []].join(" · ");
   return <Chip label={label} says={says} look={!goesOn ? "text-dim hover:bg-hover" : pane.status === "blocked" ? "bg-blocked-soft text-blocked" : works ? "bg-working-soft text-working" : "bg-pill text-text"} seen={seen} inside={(ref) => <All ref={ref} tasks={tasks} plan={plan} done={done} />}>
-    {plan.length > 0 && <><ListChecks size={14} className="hidden flex-none @min-[24rem]:block" /><span className="flex-none"><span className="hidden @min-[28rem]:inline">{more.plan} </span>{done}/{plan.length}</span>{current && <span className="hidden max-w-56 truncate @min-[40rem]:block">· {current}</span>}</>}
+    {plan.length > 0 && <><ListChecks size={14} className="hidden flex-none @min-[24rem]:block" /><span className="flex-none"><span className="hidden @min-[28rem]:inline">{more.plan} </span>{done}/{plan.length}</span>{current && <span className={`hidden max-w-56 truncate ${tight ? "@min-[48rem]:block" : "@min-[40rem]:block"}`}>· {current}</span>}</>}
     {plan.length > 0 && run > 0 && <i className="hidden h-4 w-px flex-none bg-current opacity-40 @min-[24rem]:block" />}
     {(run > 0 || plan.length === 0) && <>{run > 0 ? <StatusSign status="working" background={!works} /> : <Layers size={14} className="flex-none" />}
       <span className={`flex-none ${plan.length > 0 ? "hidden @min-[24rem]:block" : ""}`}>{run > 0 && <span className={plan.length > 0 ? "" : "@min-[28rem]:hidden"}>{run}</span>}{plan.length === 0 && <span className="hidden @min-[28rem]:inline">{run > 0 ? more.run(run) : more.behind}</span>}</span></>}

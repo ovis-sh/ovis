@@ -438,7 +438,7 @@ export type Step = z.infer<typeof Step>;
 /** A page that an agent has put on the web. */
 export const Page = z.object({ url: z.string(), title: z.nullable(z.string()), at: z.nullable(time) });
 export type Page = z.infer<typeof Page>;
-/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan, both empty where nothing says so; and the pages it has put on the web, the last one first. */
+/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan, both empty where nothing says so; with `?pages`, for which more is read, also those it has put on the web, the last one first. */
 export const Work = z.object({ tasks: z.array(Task), plan: z.array(Step), pages: z.optional(z.array(Page)) });
 export type Work = z.infer<typeof Work>;
 

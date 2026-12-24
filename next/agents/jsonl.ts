@@ -20,14 +20,14 @@ export type Told =
    * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
    * is told. Only whole paths among them count, as nobody knows the folder of the others. `apart`: nobody
    * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so. `hands`: what the person
-   * gets to read if it goes well. `page`: it puts one on the web, under this name if its answer has no other.
+   * gets to read if it goes well.
    */
-  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined; hands?: string | undefined; page?: string | undefined }
+  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined; hands?: string | undefined }
   /**
    * `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of
    * what was asked for; or only that this was a file that was not there before.
    */
-  | { type: "answer"; call: string; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined; /** Where such a page is. */ page?: { url: string; title: string | null } | undefined }
+  | { type: "answer"; call: string; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined }
   /** It started these too. */
   | { type: "began"; at: number | null; tasks: { id: string; title: string }[] }
   | { type: "edited"; edits: unknown[] }
@@ -269,7 +269,7 @@ async function started(file: FileHandle, size: number, tell: (line: Json) => Tol
   return { work, end: end ?? start, size, far };
 }
 
-async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
+export async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
   // whoever reads a pipe waits for somebody who writes
   await using file = await open(record, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   const own = await file.stat();

@@ -62,21 +62,29 @@ it("shows the files that Claude handed over among its words, and none that did n
   ]);
 });
 
-it("lists the pages that Claude put on the web, each once with its last name", async () => {
-  const file = join(folder, `${crypto.randomUUID()}.jsonl`), at = "https://claude.ai/code/artifact/a-1";
-  const puts = (id: string, input: Json): Json => line({ type: "assistant", timestamp: `2026-12-24T03:00:0${id}Z`, message: { content: [{ type: "tool_use", id, name: "Artifact", input }] } });
-  const says = (id: string, toolUseResult: unknown, content = "", more: Json = {}): Json => line({ type: "user", toolUseResult, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, ...more }] } });
-  writeFileSync(file, [
-    puts("1", { file_path: "/shop/plan.html" }), says("1", { url: at, title: "The plan" }),
+it("lists the pages that Claude put on the web, each once with its last name and time, however far up", async () => {
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`), at = "https://claude.ai/code/artifact/a-1", second = (id: string): string => `2026-12-24T03:00:0${id}.000Z`;
+  const asks = (id: string, input: Json): Json => line({ type: "assistant", timestamp: second("0"), message: { content: [{ type: "tool_use", id: `toolu_${id}`, name: "Artifact", input }] } });
+  const says = (id: string, toolUseResult: unknown, content = "", more: Json = {}): Json => line({ type: "user", timestamp: second(id), toolUseResult, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${id}`, content, ...more }] } });
+  const write = (...lines: Json[]): void => appendFileSync(file, lines.map((value) => `${JSON.stringify(value)}\n`).join(""));
+  write(
+    asks("1", { file_path: "/shop/plan.html" }), says("1", { url: at, title: "The plan" }),
     // its address stands only in the words of the answer, and nobody named it
-    puts("2", { action: "publish", file_path: "/shop/till.html" }), says("2", "Published", "It is at https://claude.ai/artifact/b_2, for you only"),
-    // put there again, under a name that it had before
-    puts("3", { file_path: "/shop/plan.html" }), says("3", { url: `${at}?from=shop` }),
+    asks("2", { action: "publish", file_path: "/shop/till.html" }), says("2", "Published", "It is at https://claude.ai/artifact/b_2, for you only"),
     // none of these puts one there
-    puts("4", { action: "read", url: at }), says("4", { url: "https://claude.ai/artifact/c" }), puts("5", { asset: true, file_path: "/shop/a.png" }), says("5", { url: "https://claude.ai/artifact/d" }),
-    puts("6", { file_path: "/shop/e.html" }), says("6", { url: "https://claude.ai/artifact/e" }, "", { is_error: true }), puts("7", { file_path: "/shop/f.html" }), says("7", { url: "https://example.com/artifact/f" }),
-  ].map((value) => `${JSON.stringify(value)}\n`).join(""));
-  expect((await records.work!(file, true)).pages).toEqual([{ url: at, title: "The plan", at: Date.parse("2026-12-24T03:00:03Z") }, { url: "https://claude.ai/artifact/b_2", title: "till.html", at: Date.parse("2026-12-24T03:00:02Z") }]);
+    asks("4", { action: "read", url: at }), says("4", { url: "https://claude.ai/artifact/c" }), asks("5", { asset: true, file_path: "/shop/a.png" }), says("5", { url: "https://claude.ai/artifact/d" }),
+    asks("6", { file_path: "/shop/e.html" }), says("6", { url: "https://claude.ai/artifact/e" }, "", { is_error: true }), asks("7", { file_path: "/shop/f.html" }), says("7", { url: "https://example.com/artifact/f" }),
+    // longer than what is read at once
+    user("x".repeat(9_000_000)), asks("3", { file_path: "/shop/plan.html" }),
+  );
+  const plan = { url: at, title: "The plan", at: Date.parse(second("1")) }, till = { url: "https://claude.ai/artifact/b_2", title: "till.html", at: Date.parse(second("2")) };
+  expect(await records.pages!(file)).toEqual([till, plan]);
+  // put there again, under the name that it had
+  write(says("3", { url: `${at}?from=shop` }));
+  const again = [{ ...plan, at: Date.parse(second("3")) }, till];
+  expect(await Promise.all([records.pages!(file), records.pages!(file)])).toEqual([again, again]);
+  write(asks("8", { action: "delete", url: till.url }), says("8", {}));
+  expect((await records.pages!(file)).map(({ title }) => title)).toEqual(["The plan"]);
 });
 
 const pointer = notice('Agent "Price the path" finished', "This agent's report was delivered to you as a message from \"a1\" (its SubagentHandback call). Read it there; it is not repeated here.\n");
