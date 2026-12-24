@@ -47,8 +47,10 @@ function same(a: Row, b: Row): boolean {
 /** Files by their names, or their whole paths; with `open` a press on one shows it. */
 function Files({ names, open = false }: { names: readonly string[]; open?: boolean }) {
   const address = useContext(BoxAddress), look = "max-w-52 truncate rounded-sm bg-raised px-2 py-px font-mono text-xs/4.5 text-text";
-  return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{names.map((name, i) => open && address
-    ? <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={address(name, true)} title={name}>{nameOf(name)}</a> : <span key={i} className={look}>{nameOf(name)}</span>)}</span>;
+  return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{names.map((name, i) => {
+    const file = open ? address(name, true) : null;
+    return file === null ? <span key={i} className={look}>{nameOf(name)}</span> : <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={file} title={name}>{nameOf(name)}</a>;
+  })}</span>;
 }
 
 /** A tool in the words of a person: what it did or, while the agent is at it, does, where that is plain from its name. One that waits for a yes did nothing yet: it has only its name. */

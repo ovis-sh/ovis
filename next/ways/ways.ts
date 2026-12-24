@@ -229,8 +229,19 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByText("No connection. Goes out as soon as there is one."));
     Object.assign(pc, { off: false, watch: true });
     await see(page.getByText("Not sent."));
+    await see(page.getByText("This device can only watch."));
     equal(await page.getByRole("button", { name: "Try again" }).count(), 0);
     equal(pc.forbidden, 1);
+    // what was open beside is not asked for either, nor does a name lead to a file
+    pc.watch = false;
+    pc.cut();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await see(page.locator("[data-box]"));
+    pc.watch = true;
+    pc.cut();
+    await gone(page.locator("[data-box]"));
+    equal(await page.locator("a.file").count(), 0);
   } },
 
   "a dialog Ovis cannot read leads to the terminal": { async walk({ page, pc, open }) {
