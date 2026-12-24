@@ -277,9 +277,11 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
       return false;
     }
     insert.preventDefault();
-    if (to > from) put(value.slice(0, from) + value.slice(to), from);
     const others = drafts.of(draftKey).files.filter(({ name }) => PASTED.test(name)).map(({ name }) => Number(/\d+/.exec(name)?.[0] ?? 1));
-    attach([new File([text], `pasted-text${others.length > 0 ? `-${Math.max(...others) + 1}` : ""}.txt`, { type: "text/plain" })]);
+    const file = new File([text], `pasted-text${others.length > 0 ? `-${Math.max(...others) + 1}` : ""}.txt`, { type: "text/plain" });
+    // what is marked goes only for something that comes in its place
+    if (to > from && !fitting([file]).large) put(value.slice(0, from) + value.slice(to), from);
+    attach([file]);
     return true;
   };
   // the keyboard of a phone puts in what it kept as if it was typed
