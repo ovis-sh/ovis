@@ -40,7 +40,7 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
           {on && one.what !== "deleted" && <a className={`${TOOL} size-8 text-dim`} href={href} aria-label={t.openFile(nameOf(one.path))} title={t.openFile(nameOf(one.path))}><ExternalLink size={14} /></a>}
         </li>;
       })}{changes.cut && <li className="p-2 text-sm text-dim">{t.andMore}</li>}</ul>
-      <Patch key={`${changes.from}|${file.path}`} pc={pc} pane={pane} changes={changes} file={file} />
+      <Patch key={`${changes.from}|${file.was}|${file.path}`} pc={pc} pane={pane} changes={changes} file={file} />
     </>}
   </Frame>;
 }

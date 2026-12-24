@@ -1,6 +1,6 @@
 import { afterEach, expect, it, spyOn } from "bun:test";
 import type { PcView } from "../pc.ts";
-import { addressOf, folderOf, linkToFile, nameOf, placed, read } from "./files.ts";
+import { addressOf, folderOf, linkToFile, nameOf, placed, read, withoutPart } from "./files.ts";
 
 const asked = spyOn(globalThis, "fetch");
 afterEach(() => { asked.mockReset(); });
@@ -9,6 +9,10 @@ it("tells a file from the line in it", () => {
   expect(["a/b.ts:12", "a/b.ts:12:5", "a/b.ts#L12-L20", "C:\\a\\b.ts", "a/12"].map(placed)).toEqual([
     { path: "a/b.ts", line: 12 }, { path: "a/b.ts", line: 12 }, { path: "a/b.ts", line: 12 }, { path: "C:\\a\\b.ts", line: null }, { path: "a/12", line: null },
   ]);
+});
+
+it("takes the heading a link names off its file, and leaves a line of it", () => {
+  expect(["docs/guide.md#a-heading", "a.ts#L12", "a.ts#L12-L20", "C#/a.md", "a.md"].map(withoutPart)).toEqual(["docs/guide.md", "a.ts#L12", "a.ts#L12-L20", "C#/a.md", "a.md"]);
 });
 
 it("tells the folder of a file, also of one that stands at the root", () => {

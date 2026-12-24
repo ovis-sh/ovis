@@ -18,6 +18,11 @@ export function placed(at: string): { path: string; line: number | null } {
   const [, path, colon, hash] = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(at) ?? [];
   return path === undefined ? { path: at, line: null } : { path, line: Number(colon ?? hash) };
 }
+/** The file a link leads to, without the part of its text the link names. `#L12` is a line and stays, and so does a folder like `C#/`. */
+export function withoutPart(link: string): string {
+  const at = link.lastIndexOf("#");
+  return at < 0 || /[\\/]|^L\d+(?:-L?\d+)?$/.test(link.slice(at + 1)) ? link : link.slice(0, at);
+}
 /** Without the slashes at its end, but for one that is all there is. A pattern would take minutes over a name of a hundred thousand slashes. */
 function bare(path: string): string {
   let end = path.length;

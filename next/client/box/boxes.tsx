@@ -16,8 +16,8 @@ import { WebBox } from "./web.tsx";
 export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
   const [kind, name] = at.split("/"), what = decodeURIComponent(name ?? "");
   // each stands for one thing alone: what it holds is not to be taken for that of another
-  const key = `${given.pc.address}|${given.pane.folder}|${at}`;
-  return kind === "file" ? <FileBox key={key} {...given} at={what} /> : kind === "web" ? <WebBox key={key} {...given} at={what} /> : <ChangesBox key={key} {...given} />;
+  const key = `${given.pc.address}|${at}`;
+  return kind === "file" ? <FileBox key={key} {...given} at={what} /> : kind === "web" ? <WebBox key={key} {...given} at={what} /> : <ChangesBox key={`${key}|${given.pane.folder}`} {...given} />;
 }
 
 /** The boxes beside a pane, one under the other, and the edge between them and it. */

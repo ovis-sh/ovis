@@ -31,11 +31,13 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
     return () => stop.abort();
   }, [pc.address, pane.id, path, pane.status, live]);
   useEffect(() => { void kept<Edit>(key).then((edit) => setEdit(edit ?? null)); }, [key]);
-  const write = useCallback((edit: Edit | null): void => { setEdit(edit); void keep(key, edit ?? undefined); }, [key]);
+  const write = useCallback((edit: Edit): void => { setEdit(edit); void keep(key, edit); }, [key]);
+  /** Done with the edit `text`. Another box on this file may have kept its own since, which stays. */
+  const drop = useCallback(async (text: string): Promise<void> => { setEdit(null); if ((await kept<Edit>(key))?.text === text) await keep(key, undefined); }, [key]);
 
   if (opened?.kind === "folder") return <FolderBox pc={pc} pane={pane} ends={ends} folder={opened.folder} />;
   const given = { pc, pane, path, ends };
-  if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} onSaved={setOpened} saved={async (text) => { if ((await kept<Edit>(key))?.text === text) await keep(key, undefined); }} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => write({ tag: opened.tag, text: opened.text })} />;
+  if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} drop={drop} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
   const none = !opened || opened.kind === "text" || opened.kind === "none", shown = !none ? url({ v: opened.tag }) : "", name = nameOf(path);
   const download = <a className="text-accent" href={url({ download: "" })} download>{t.download}</a>;
@@ -74,7 +76,7 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
   </Frame>;
 }
 
-function Editor({ opened, edit, write, onSaved, saved, ...given }: Given & { opened: Text; edit: Edit; write: (edit: Edit | null) => void; onSaved: (opened: Text) => void; /** Lets go of the kept edit if it is still this text. */ saved: (text: string) => Promise<void> }) {
+function Editor({ opened, edit, write, drop, onSaved, ...given }: Given & { opened: Text; edit: Edit; write: (edit: Edit) => void; drop: (text: string) => Promise<void>; onSaved: (opened: Text) => void }) {
   const { pc, pane, path, ends } = given, narrow = useNarrow();
   const [state, setState] = useState<"saving" | { why: string } | null>(null), [theirs, setTheirs] = useState<Text | null>(null);
   const changed = edit.text !== opened.text, { editing } = ends;
@@ -84,10 +86,10 @@ function Editor({ opened, edit, write, onSaved, saved, ...given }: Given & { ope
   const latest = useRef<Edit | null>(edit);
   useEffect(() => { latest.current = edit; return () => { latest.current = null; }; }, [edit]);
   const done = (text: string, tag: string): void => {
-    if (!latest.current) return void saved(text);
+    if (!latest.current) return void drop(text);
     const { text: now } = latest.current;
     // what was typed while this was on its way is an edit of its own
-    write(now === text ? null : { tag, text: now });
+    if (now === text) void drop(text); else write({ tag, text: now });
     setState(null);
     onSaved({ ...opened, text, tag });
   };
@@ -106,14 +108,14 @@ function Editor({ opened, edit, write, onSaved, saved, ...given }: Given & { ope
       setState(now?.kind === "text" ? null : result);
     } catch { setState({ why: "connection" }); }
   }
-  const leave = (): void => { if (!changed || confirm(t.dropEdit)) write(null); };
+  const leave = (): void => { if (!changed || confirm(t.dropEdit)) void drop(edit.text); };
 
   return <Frame icon={Pencil} name={nameOf(path)} place={placeIn(pane, path)} {...ends} tools={<>
     <button type="button" className="h-8.5 flex-none rounded-md px-3 text-sm text-dim hover:bg-hover touch:h-11" onClick={leave}>{t.cancel}</button>
     <button type="button" className="h-8.5 flex-none rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-9" disabled={state === "saving" || !changed} onClick={() => void store(edit.tag)}>{state === "saving" ? t.saving : t.save}</button>
   </>}>
     {state && state !== "saving" && <p role="alert" className="flex-none border-b border-hair bg-blocked-soft px-4 py-2 text-sm">{t.notSaved} {t.noFile[state.why as keyof typeof t.noFile] ?? ""}</p>}
-    {theirs && <Both mine={edit.text} theirs={theirs.text} onMine={() => void store(theirs.tag)} onTheirs={() => { write(null); onSaved(theirs); }} onBack={() => setTheirs(null)} />}
+    {theirs && <Both mine={edit.text} theirs={theirs.text} onMine={() => void store(theirs.tag)} onTheirs={() => { void drop(edit.text); onSaved(theirs); }} onBack={() => setTheirs(null)} />}
     <textarea className={`min-h-0 w-full flex-1 resize-none bg-panel px-4 py-2 font-mono text-sm/5 outline-none touch:text-lg/6 ${narrow ? "" : "whitespace-pre"} ${theirs ? "hidden" : ""}`} aria-label={nameOf(path)} autoFocus={!narrow} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
       value={edit.text} onChange={({ target }) => write({ tag: edit.tag, text: target.value })}
       onKeyDown={(event) => { if (event.key === "s" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); if (changed) void store(edit.tag); } }} />

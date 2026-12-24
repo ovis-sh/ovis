@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Limit, Question } from "../protocol/v1.ts";
+import type { Limit, Pane, Question } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -583,6 +583,37 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByRole("link", { name: "README.md" }));
     await page.getByRole("link", { name: "Back" }).tap();
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+  } },
+
+  "an edit stays with its file: the pane goes to another folder, and a second box on it saves first": { async walk({ page, pc, open }) {
+    const path = "/home/me/shop/README.md", text = pc.files.get(path)!, field = page.getByRole("textbox", { name: "README.md" });
+    pc.files.set("/home/me/other/README.md", text);
+    await open("/next/pane/pay/file/README.md");
+    await page.getByRole("button", { name: "Edit" }).tap();
+    await field.fill("mine");
+    const known = pc.entities.get("pane:pay") as Pane;
+    pc.put({ ...known, folder: "/home/me/other" });
+    await Bun.sleep(300);
+    await page.getByRole("button", { name: "Save" }).tap();
+    await see(page.getByRole("button", { name: "Edit" }));
+    deepEqual([pc.files.get(path), pc.files.get("/home/me/other/README.md")], ["mine", text]);
+    pc.put(known);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const boxes = page.locator("[data-box]"), at = (line: string): string => `/next/pane/pay/file/${encodeURIComponent(path + line)}`;
+    await open(at(""));
+    await page.getByRole("button", { name: "Keep it here" }).click();
+    await boxes.getByRole("button", { name: "Edit" }).click();
+    await field.fill("first");
+    await written(page);
+    await open(at("#L1"));
+    await field.nth(1).fill("second");
+    await written(page);
+    await boxes.first().getByRole("button", { name: "Save" }).click();
+    await see(boxes.first().getByRole("button", { name: "Edit" }));
+    equal(pc.files.get(path), "first");
+    await page.reload();
+    await until(async () => await field.last().inputValue() === "second");
   } },
 
   "what changed: each file with what Git says of it, and a link in a text on the PC opens its file": { async walk({ page, open }) {

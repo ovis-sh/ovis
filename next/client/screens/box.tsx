@@ -21,9 +21,12 @@ export function BoxScreen({ pcs, at }: ScreenProps) {
     change(beside, (all) => withOpen(all, { pane: pane.id, at: fixed(pane, place.at) }));
     go(linkTo(pc, place.pane), true);
   }, [beside]);
-  if (!place || !pc || !pane || !boxes || beside) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{!place || (pcs[0]!.seen !== null && !(pc && pane)) ? t.gone : t.opening}</main>;
+  // the file it was opened for, wherever the pane goes: a save must not reach one of the same name in its next folder
+  const whole = place && pane && fixed(pane, place.at);
+  useEffect(() => { if (narrow && place && pane && whole && whole !== place.at) go(linkTo(pc!, place.pane, whole), true); }, [narrow, whole]);
+  if (!place || !pc || !pane || !whole || !boxes || beside) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{!place || (pcs[0]!.seen !== null && !(pc && pane)) ? t.gone : t.opening}</main>;
   // back to what was there before: the chat, or the folder it was opened from
-  return <main className="h-full min-w-0"><boxes.Box pc={pc} pane={pane} at={place.at} ends={{
+  return <main className="h-full min-w-0"><boxes.Box pc={pc} pane={pane} at={whole} ends={{
     before: <a className={`back ${TOOL}`} href={cameFrom() ?? linkTo(pc, pane.id)} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>, show: (at) => go(linkTo(pc, pane.id, at), true),
   }} /></main>;
 }
