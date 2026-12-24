@@ -13,7 +13,7 @@ import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { Pcs, waitingAfter } from "./pcs.ts";
+import { ownOf, Pcs, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List } from "./screens/list.tsx";
@@ -21,7 +21,7 @@ import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen } from "./screens/pane.tsx";
 import { recall, remember } from "./remember.ts";
 import { followTheme, settings } from "./settings.ts";
-import { HOME, screenAt, SERVED } from "./way.ts";
+import { FIRST_HERE, HOME, screenAt, SERVED, unlock } from "./way.ts";
 import { language, t } from "./words.ts";
 import { view } from "./workspaces.ts";
 import "./style.css";
@@ -118,6 +118,8 @@ async function start(): Promise<void> {
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => address).join();
     if (now !== live) { live = now; outbox.wake(); }
     const waiting = waitingAfter(pcs, undefined).length;
+    // today's Ovis asks who this is, and leads back here
+    if (FIRST_HERE && ownOf(pcs).connection === "signed_out") unlock();
     document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
   });
   read.subscribe(() => read.follow(all.views()));

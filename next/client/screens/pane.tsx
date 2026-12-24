@@ -1,4 +1,4 @@
-import { CircleHelp, Columns2, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, X } from "lucide-react";
+import { CircleHelp, Columns2, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, Undo2, X } from "lucide-react";
 import { type ComponentProps, type ComponentType, type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
 import { fixed, linkToFile } from "../box/files.ts";
@@ -21,7 +21,7 @@ import { pullChoices, PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
-import { HOME, screenAt, today } from "../way.ts";
+import { FIRST_HERE, HOME, leaveFor, screenAt, today } from "../way.ts";
 import { t } from "../words.ts";
 
 const useBoxes = later(() => import("../box/boxes.tsx"));
@@ -112,7 +112,7 @@ export function PaneScreen(props: ScreenProps) {
       { icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, `web/${NO_PAGE}`) },
       ...workspace && !pc.watch ? [{ icon: Plus, label: t.newHere, href: linkToNew(pc, workspace.id) }] : [],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
-      { icon: ExternalLink, label: t.openInOld, href: today(address, pane.id, shown || "chat") },
+      FIRST_HERE ? { icon: Undo2, label: t.toEarlier, act: () => leaveFor(today(address, pane.id, shown || "chat")) } : { icon: ExternalLink, label: t.openInOld, href: today(address, pane.id, shown || "chat") },
       ...narrow && pulls ? pullChoices(pulls) : [],
       ...workspace && !workspace.loose && !pc.watch ? [{ icon: X, label: t.closeWorkspace, act: () => setClosing({ home }) }] : [],
     ]} />;

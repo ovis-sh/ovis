@@ -40,6 +40,7 @@ import { shownSidebarLists, showsWorkspaceTree } from "../lib/settings.ts";
 import { shallowEqual, useSettingsSelector, useSettingsStore } from "../lib/settingsSelectors.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
 import { machineErrorText, saysHerdrAway } from "../lib/userError.ts";
+import { NewScreensRow } from "./NewScreensRow.tsx";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { usePressMenu } from "../lib/usePressMenu.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
@@ -451,6 +452,7 @@ export function MachineSidebar(props: Props) {
     {!hideAgentsList && !settings.agentGroups && !workspacesOnly && !agentsOnly && <SidebarSplit shell={shell} order={order} split={splits[order]} controls={listId} onSplit={changeSplit} onFold={foldSections} />}
     {!hideAgentsList && !settings.agentGroups && !workspacesOnly && !agentsOnly && agentList}
     <footer className="sidebar-footer">
+      <NewScreensRow />
       {props.footerStart}
       {/* no Install app here: a page knows it is installed only in the app's own window, so a row kept
           showing in every tab. */}

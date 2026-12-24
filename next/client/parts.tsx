@@ -1,12 +1,18 @@
 import { type ReactNode, useSyncExternalStore } from "react";
-import { Check, SquareTerminal, TriangleAlert } from "lucide-react";
+import { Check, Settings, SquareTerminal, TriangleAlert } from "lucide-react";
 import type { Status } from "../protocol/v1.ts";
 import logoDark from "./logo-dark.png";
 import logoLight from "./logo-light.png";
+import { use } from "./used.ts";
+import { FIRST_HERE, settingsAt } from "./way.ts";
 import { t } from "./words.ts";
 
 /** A button that is only its icon: 44px under a finger, less with a mouse. */
 export const TOOL = "relative grid size-8.5 flex-none place-items-center rounded-sm hover:bg-hover touch:size-11";
+
+/** To the settings. Where they lead back here they take this screen's place in the history, so that Back does not open them once more. */
+export const SettingsLink = ({ size }: { size: number }) => <a className={`${TOOL} text-dim`} href={settingsAt()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}
+  onClick={(event) => { if (!FIRST_HERE || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); location.replace(event.currentTarget.href); }}><Settings size={size} /></a>;
 
 /** Where a phone's header ends. */
 export const UNDER = "top-[calc(3.25rem+env(safe-area-inset-top,0px))]";

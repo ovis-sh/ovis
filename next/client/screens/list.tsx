@@ -1,13 +1,14 @@
-import { Bell, BellRing, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Plus, Search, Settings } from "lucide-react";
+import { Bell, BellRing, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Plus, Search } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
 import { alertsOn, canAlert, turnOff, turnOn } from "../alerts.ts";
 import { Edge, useSize } from "../edge.tsx";
 import { go } from "../go.ts";
 import { useKey } from "../keys.ts";
+import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { isTrouble, type Sent } from "../outbox.ts";
-import { Mark, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
+import { Mark, SettingsLink, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { isAway, isOn, linkTo, ownOf, panesOf as panesNow, pcOf, shownOf, tabOf, workspacesOf } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
@@ -15,10 +16,14 @@ import { isRead } from "../read.ts";
 import { recall, remember } from "../remember.ts";
 import { lastOpen, saved } from "../settings.ts";
 import { Usage } from "../usage.tsx";
-import { fetch, HOME, today } from "../way.ts";
-import { use, used } from "../used.ts";
+import { fetch, FIRST_HERE, HOME, today } from "../way.ts";
+import { used } from "../used.ts";
 import { age, clock, t } from "../words.ts";
 import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
+
+const useNewHere = later(() => import("../new-here.tsx"));
+/** Whoever knows the earlier screens is told once that these are new. */
+const NEW_HERE = FIRST_HERE && recall("ovis:settings") !== null && recall("ovis:next-told") === null;
 
 /** A pane where it stands. */
 interface Place { pc: PcView; workspace: Workspace; pane: Pane }
@@ -53,7 +58,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
   const field = useRef<HTMLInputElement>(null);
   // a phone's list has to come first
   useKey("search", () => { if (narrow) go(`${HOME}/`); setWanted(wanted ?? ""); field.current?.select(); });
-  const searching = wanted !== null, away = narrow && !covered;
+  const searching = wanted !== null, away = narrow && !covered, newHere = useNewHere(NEW_HERE);
   useEffect(() => { if (searching && !away) field.current?.focus(); }, [searching, away]);
 
   const word = wanted?.trim().toLowerCase() ?? "";
@@ -157,9 +162,10 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
         {agents && ready.length > 0 && <div className="pt-2"><Fold open={rest} onClick={() => fold("ready")}>{t.ready(ready.length)}</Fold></div>}
         {agents && <ul>{ready.filter(isShown).map(agent)}</ul>}
       </section>}
+      {newHere && !away && <newHere.NewHere />}
       <footer className="flex-none px-safe-3 pb-safe">
         <div className="relative flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
-          <a className={`${TOOL} text-dim`} href={today()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}><Settings size={18} /></a>
+          <SettingsLink size={18} />
           {!own.watch && <a className={`${TOOL} text-dim`} href={`${HOME}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={18} /></a>}
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
           <AlertSwitch />

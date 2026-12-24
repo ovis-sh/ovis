@@ -65,6 +65,7 @@ import { lastViewedPane, rememberViewedPane } from "./lib/lastViewedPane.ts";
 import { movedSidebarPins } from "./lib/sidebarPins.ts";
 import { movedAgentGroup } from "./lib/namedAgentGroups.ts";
 import { ReorderContext } from "./lib/machineContext.tsx";
+import { heardLocked } from "./lib/newScreens.ts";
 import { MOBILE_TERMINAL_QUERY, pcLoadOn, shownSidebarLists, terminalFontSize, terminalLineHeightSetting, useSettings } from "./lib/settings.ts";
 import { usePaneLocked } from "./lib/paneLocks.ts";
 import { useHiddenMachines, useShownMachines } from "./lib/hiddenMachines.ts";
@@ -274,7 +275,7 @@ export function App() {
   useSyncExternalStore(panelLists.subscribe, panelLists.snapshot, panelLists.snapshot);
   // a diff's line notes go to its own pane: none while this window only watches that pane
   const diffPaneObserving = usePaneObserving(diffViewing?.paneId ? paneStorageId(diffViewing.machineId, diffViewing.paneId) : null);
-  const { settingsOpen, setSettingsOpen, settingsLinkPage, setSettingsLinkPage, settingsLinkSection, setSettingsLinkSection, settingsPage, settingsSection, setSettingsSection, closeSettings, closeSettingsForLanding, onSettingsPage } = useSettingsDialog(initialLink);
+  const { settingsOpen, setSettingsOpen, settingsLinkPage, setSettingsLinkPage, settingsLinkSection, setSettingsLinkSection, settingsPage, settingsSection, setSettingsSection, closeSettings, leaveSettings, closeSettingsForLanding, onSettingsPage } = useSettingsDialog(initialLink);
   const { newSessionOpen, setNewSessionOpen, newPrefill, setNewPrefill, newFields, setNewFields, pendingCreate, newSessionPending, newTab, setNewTab, sessionHistory, setSessionHistory, worktreeFor, setWorktreeFor } = useNewSessionState({ initialLink, watching: auth?.role === "watch" });
   const { connected, setConnected, connectedBefore, setConnectedBefore, paneLost, outputStopped, setOutputStopped, reportedBy, setReportedBy } = useConnectionChip();
   const { notifications, setNotifications, pushOn, setPushOn, pushOnRef } = useNotificationState();
@@ -348,6 +349,7 @@ export function App() {
   const drawerHead = !wideScreen && drawerOpen;
 
 
+  useEffect(() => { heardLocked(locked); }, [locked]);
   const unlock = useCallback(() => {
     setLocked(false);
     void loadHealth();
@@ -939,7 +941,7 @@ export function App() {
         closeFile={closeFile} diffViewing={diffViewing} closeDiff={closeDiff}
         webPage={webPage} openFilePopup={openFilePopup} reportFileKind={reportFileKind} showFileBeside={showFileBeside}
         diffPaneObserving={diffPaneObserving} settingsOpen={settingsOpen} settingsLinkPage={settingsLinkPage} settingsLinkSection={settingsLinkSection}
-        settingsSection={settingsSection} closeSettings={closeSettings} onSettingsPage={onSettingsPage} newSessionOpen={newSessionOpen} newPrefill={newPrefill}
+        settingsSection={settingsSection} closeSettings={closeSettings} leaveSettings={leaveSettings} onSettingsPage={onSettingsPage} newSessionOpen={newSessionOpen} newPrefill={newPrefill}
         setNewFields={setNewFields} newSessionPending={newSessionPending} newTab={newTab} sessionHistory={sessionHistory} worktreeFor={worktreeFor}
         setWorktreeFor={setWorktreeFor} settingsSaveError={settingsSaveError} settingsSavePaused={settingsSavePaused} settingsSaveRetrying={settingsSaveRetrying}
         retrySettingsSave={retrySettingsSave} fileEditable={fileEditable} load={load} afterTabCreate={afterTabCreate} enableNotifications={enableNotifications} selectTarget={selectTarget}

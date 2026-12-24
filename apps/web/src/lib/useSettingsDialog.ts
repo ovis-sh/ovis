@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppLink } from "./deepLink.ts";
 import { keyboardTypingField } from "../../../../packages/terminal/keyboard.ts";
 import { takeMoveProgress } from "./moveProgressRequest.ts";
+import { endVisit } from "./newScreens.ts";
 import { requestSettingsPage } from "./paletteSettings.ts";
-import { onSettingsHistory, recordSettings, settingsEntry } from "./settingsHistory.ts";
+import { onSettingsHistory, onSettingsStepOver, recordSettings, settingsEntry, settingsStepPending } from "./settingsHistory.ts";
 
 type TextField = HTMLInputElement | HTMLTextAreaElement;
 
@@ -17,7 +18,9 @@ export function useSettingsDialog(initialLink: AppLink | null) {
   const [settingsLinkSection, setSettingsLinkSection] = useState<string | null>(() => initialLink?.section ?? null);
   const [settingsPage, setSettingsPage] = useState<string | null>(null);
   const [settingsSection, setSettingsSection] = useState<"updates" | null>(null);
+  const visits = useRef(initialLink?.settings != null);
   const closeSettings = useCallback(() => {
+    visits.current = false;
     requestSettingsPage(null);
     // asked for with this Settings, whose page may not have been loaded yet
     takeMoveProgress();
@@ -27,6 +30,9 @@ export function useSettingsDialog(initialLink: AppLink | null) {
     setSettingsLinkSection(null);
     setSettingsPage(null);
   }, []);
+  // whoever came from the new screens for Settings goes back there as they close it, and not where it opens a pane
+  const [left, setLeft] = useState(false);
+  const leaveSettings = useCallback(() => { if (visits.current) setLeft(true); closeSettings(); }, [closeSettings]);
   const settingsLinkPageRef = useRef(settingsLinkPage); settingsLinkPageRef.current = settingsLinkPage;
   const onSettingsPage = useCallback((page: string | null) => {
     setSettingsPage(page);
@@ -34,9 +40,9 @@ export function useSettingsDialog(initialLink: AppLink | null) {
   }, []);
   useEffect(() => onSettingsHistory((entry, own) => {
     if (own) return;
-    if (entry === null) closeSettings();
+    if (entry === null) leaveSettings();
     else setSettingsOpen(true);
-  }), [closeSettings]);
+  }), [leaveSettings]);
   useEffect(() => {
     if (!settingsOpen) {
       requestSettingsPage(null);
@@ -50,6 +56,12 @@ export function useSettingsDialog(initialLink: AppLink | null) {
       recordSettings([{ page: null, keyBar: false }]);
     }
   }, [settingsOpen]);
+  // after its own entries have left the history, which takes the browser a moment
+  useEffect(() => {
+    if (!left) return;
+    if (settingsStepPending()) return onSettingsStepOver(endVisit);
+    endVisit();
+  }, [left]);
   // The fields typed into while Settings is open are its own, or those of a dialog over it: nothing under a
   // modal takes typing. The fields are asked, not React: a secret's text is in its field alone.
   const typedFields = useRef(new Set<TextField>());
@@ -81,6 +93,7 @@ export function useSettingsDialog(initialLink: AppLink | null) {
     settingsSection,
     setSettingsSection,
     closeSettings,
+    leaveSettings,
     closeSettingsForLanding,
     onSettingsPage,
   };
