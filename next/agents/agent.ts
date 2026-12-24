@@ -1,6 +1,9 @@
 import type { Answer, Commands, Entry, Limit, Question, Runs } from "../protocol/v1.ts";
 import type { ModelChoice } from "./models.ts";
 
+/** What one option of a command takes, each with its words. */
+export const option = (name: string, ...values: string[]): Readonly<Record<string, readonly string[]>> => Object.fromEntries(values.map((value) => [value, [name, value]]));
+
 /**
  * All that is known about one agent program lives in its folder here, and nowhere else. The rest of next/ asks through
  * this shape, and does without what an agent leaves out: its terminal's text is the chat, and a question is answered in
@@ -18,6 +21,12 @@ export interface Agent {
 
   /** The command that starts it, or goes on with the conversation `resume` names. */
   start?(how: { model?: string; resume?: string }): string[];
+  /**
+   * What it may do without asking, and how hard it thinks, each by the name its own command has for it (or today's
+   * Settings, which keep the choice), with the words that say so on its command. Read from its `--help`.
+   */
+  permissions?: Readonly<Record<string, readonly string[]>>;
+  efforts?: Readonly<Record<string, readonly string[]>>;
   /** The command that signs in, for a terminal of its own. */
   signIn?: readonly string[];
 
@@ -160,6 +169,9 @@ export type Choice = Pick<Answer, "options" | "text">;
  */
 export type Press = { at: string } & ({ key: string; last?: true } | { text: string });
 
+/** A picture as a record keeps it: `data` in base64. */
+export interface Picture { type: string; data: string }
+
 export interface Records {
   /** Records that may be the pane's, likeliest first. Which one it is, the screen decides: `read` it and compare. */
   of(running: Running): Promise<string[]>;
@@ -172,6 +184,8 @@ export interface Records {
   read(record: string, from?: ({ before?: string; turn?: boolean } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<string | null>;
+  /** The picture `n` of an entry that has `pictures`, which only such records tell. */
+  picture?(record: string, entry: string, n: number): Promise<Picture | null>;
   /** Another one whenever the record has changed: cheap enough to ask of every candidate, every second. */
   mark(record: string): Promise<string>;
   /** What a person knows the conversation by who wants to go on with it; null for one nobody said anything in, or a helper's. */

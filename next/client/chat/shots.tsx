@@ -1,0 +1,53 @@
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { address } from "../way.ts";
+import { more } from "./more-words.ts";
+import { type Point, Viewer } from "./picture.tsx";
+
+const isHere = (url: string): boolean => /^(?:data|blob):/.test(url);
+/** Where the browser finds the picture at `url`; null until that is known. */
+function useSource(url: string): string | null {
+  const [made, setMade] = useState<string | null>(null);
+  useEffect(() => {
+    if (!address || isHere(url)) return;
+    const over = new AbortController();
+    address(url, over.signal).then((found) => { if (!over.signal.aborted) setMade(found); }, () => {});
+    return () => { over.abort(); setMade(null); };
+  }, [url]);
+  return address && !isHere(url) ? made : url;
+}
+
+/** One picture; a press shows it over the whole window. `children` stand there where the browser cannot draw it. */
+export function Shot({ url, label, look, children }: { url: string; label: string; look: string; children?: ReactNode }) {
+  const [at, setAt] = useState<Point | null>(null), [broken, setBroken] = useState(""), src = useSource(url);
+  if (broken === url) return <>{children}</>;
+  return <>
+    <button type="button" aria-label={label || more.picture} className="max-w-full min-w-11 cursor-zoom-in overflow-hidden rounded-md border border-hair-strong bg-raised align-top hover:border-line-strong"
+      onClick={({ clientX, clientY, currentTarget }) => { const { left, top, width, height } = currentTarget.getBoundingClientRect(); setAt(clientX ? { x: (clientX - left) / width, y: (clientY - top) / height } : { x: .5, y: 0 }); }}>
+      {src && <img src={src} alt="" draggable={false} className={look} onError={() => setBroken(url)} />}
+    </button>
+    {at && src && <Viewer src={src} name={label || more.picture} at={at} close={setAt} />}
+  </>;
+}
+
+/** The pictures of a message, or those a tool answered with. */
+export function Shots({ urls, names = [] }: { urls: readonly string[]; names?: readonly string[] }) {
+  return <>{urls.map((url, i) => {
+    const label = names[i] ?? more.pictureOf(i + 1, urls.length);
+    return <Shot key={url} url={url} label={label} look="h-36 w-auto min-w-11 max-w-full object-cover object-top"><span className="self-end rounded-sm bg-raised px-2 py-px text-xs text-dim">{label}</span></Shot>;
+  })}</>;
+}
+
+/** Addresses of files that are still on this device, as long as they are shown. */
+function useUrls(files: readonly Blob[]): readonly string[] {
+  const [urls, setUrls] = useState<readonly string[]>([]);
+  useEffect(() => {
+    const made = files.map((file) => URL.createObjectURL(file));
+    setUrls(made);
+    return () => made.forEach((url) => URL.revokeObjectURL(url));
+  }, [files]);
+  return urls;
+}
+/** The pictures of a message that is on its way. */
+export const Leaving = ({ files }: { files: readonly { name: string; file: Blob }[] }) => <Shots urls={useUrls(useMemo(() => files.map(({ file }) => file), [files]))} names={files.map(({ name }) => name)} />;
+/** One that waits in the box to be sent. */
+export const Thumb = ({ file }: { file: Blob }) => <img src={useUrls(useMemo(() => [file], [file]))[0]} alt="" className="-ml-1 size-8 flex-none rounded-sm object-cover" />;
