@@ -7,7 +7,7 @@ import { t } from "./words.ts";
 export const useBroken = later(() => import("./broken.tsx"));
 export function Broke(given: BrokenProps) {
   const part = useBroken(), failed = useBroken.useFailed();
-  return part ? <part.Broken {...given} /> : failed && <button data-broke type="button" className="m-auto p-3 text-accent" onClick={() => location.reload()}>{t.reload}</button>;
+  return part ? <part.Broken {...given} /> : failed && <button data-broke type="button" className="m-auto p-3 text-accent" onClick={() => location.reload()}>{t.tryAgain}</button>;
 }
 
 interface Props {

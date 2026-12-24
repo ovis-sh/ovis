@@ -18,7 +18,7 @@ export function Broken({ as, again, error }: BrokenProps) {
   const body = <div className="m-auto min-h-0 max-w-full overflow-y-auto p-8 text-center text-sm text-dim">
     <p role="alert" className={page ? "font-semibold text-strong" : ""}>{page ? broken.page : broken.part}</p>
     <p className="mt-1 font-mono text-xs break-words">{String(error)}</p>
-    <button type="button" className="mt-2 min-h-11 px-3 font-medium text-accent" onClick={page ? () => location.reload() : again}>{page ? t.reload : t.tryAgain}</button>
+    <button type="button" className="mt-2 min-h-11 px-3 font-medium text-accent" onClick={page ? () => location.reload() : again}>{page ? broken.reload : t.tryAgain}</button>
   </div>;
   if (as === "list") return <div className="flex h-full bg-chrome">{body}</div>;
   // on a phone the way back went with it
