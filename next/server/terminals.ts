@@ -204,8 +204,10 @@ export class Terminals {
     for (const place of room.places) if (place.alone) this.#alone(place);
   }
 
+  /** Writes down who is there and who has the size, soon after it changed. */
   #keep(): void {
-    if (this.file) this.#keeping ??= setTimeout(() => {
+    if (!this.file || this.#keeping) return;
+    this.#keeping = setTimeout(() => {
       this.#keeping = undefined;
       const all = { ...this.#before };
       for (const { key, wish, place } of this.#viewers.values()) if (place && (place.sizes || place.alone) && this.#rooms.get(place.room.pane) === place.room) {
