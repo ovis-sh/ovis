@@ -1359,12 +1359,12 @@ export const WAYS: Ways = {
     pc.another("pay", talk({ type: "tool", name: "Read", summary: `${folders}${name}` }, { type: "tool", name: "Edit", summary: "src/a.ts" }));
     await open();
     await page.getByRole("button", { name: /1 edit · 1 read/ }).tap();
-    const line = page.getByRole("button", { name: `Read ${folders}${name}` }), file = line.getByText(name, { exact: true });
+    // who hears it is told all of it
+    const line = page.getByRole("button", { name: `Read ${folders}${name}` }), file = line.locator(".file");
     await see(file);
+    deepEqual(await bare(file), [name]);
     const at = (await file.boundingBox())!, room = (await line.boundingBox())!;
-    ok(at.x > room.x + 60 && at.x + at.width < room.x + room.width, `${at.x} and ${at.width} wide in ${room.x} and ${room.width}`);
-    // what is short is all there
-    ok(await page.getByRole("button", { name: "Edited src/a.ts" }).locator("bdi").evaluate((path) => path.getBoundingClientRect().left >= path.parentElement!.getBoundingClientRect().left - 1));
+    ok(at.x > room.x && at.x + at.width < room.x + room.width, `${at.x} and ${at.width} wide in ${room.x} and ${room.width}`);
   } },
 
   "words that are marked stand still while the answer grows, and then the end is followed again": { async walk({ page, pc, open }) {
@@ -1500,6 +1500,53 @@ export const WAYS: Ways = {
     // the short name is only its look: what is copied is the address
     await see(page.locator("p", { hasText: `${github}에서 봅니다.` }));
     ok(!(await page.getByRole("link", { name: "기록" }).getAttribute("href"))!.includes("/web/"));
+  } },
+
+  "a file named in an answer is the sign of its kind and its bare name, and a copy has the whole path": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", talk({ type: "text", text: "Look at `src/api/index.ts:12`, src/web/index.ts and docs/plan.md로, also `next/client/`.\n\n[plan.md](/work/docs/plan.md:3) and [what comes next](docs/plan.md), [`cart.ts`](https://example.com/cart.ts)" }));
+    await open();
+    const files = page.locator(".says .file");
+    await until(async () => await files.count() === 6);
+    deepEqual(await bare(files), ["api/index.ts:12", "web/index.ts", "plan.md", "client/", "plan.md:3", "what comes next"]);
+    deepEqual(await Promise.all((await files.all()).map((one) => one.getAttribute("title"))), ["src/api/index.ts:12", "src/web/index.ts", "docs/plan.md", "next/client/", "/work/docs/plan.md:3", "docs/plan.md"]);
+    // nothing of the folder has any room, and each has its sign
+    for (const whole of await page.locator(".says .file .whole").all()) equal(await whole.evaluate((folder) => folder.getBoundingClientRect().width), 0);
+    await until(async () => await page.locator(".says .file .kind svg").count() === 6);
+    // who hears it hears the whole path, and a link says its own words
+    for (const [name, to] of [["src/api/index.ts:12", "src%2Fapi%2Findex.ts%3A12"], ["what comes next", "docs%2Fplan.md"]] as const) ok((await page.getByRole("link", { name, exact: true }).getAttribute("href"))!.startsWith(`/next/pane/pay/file/${to}`));
+    equal(await page.getByRole("link", { name: "cart.ts", exact: true }).getAttribute("href"), "https://example.com/cart.ts");
+    equal(await page.evaluate(`{ const all = getSelection(); all.selectAllChildren(document.querySelector(".says p")); const said = all.toString(); all.removeAllRanges(); said; }`), "Look at src/api/index.ts:12, src/web/index.ts and docs/plan.md로, also next/client/.");
+    await page.getByRole("link", { name: "src/web/index.ts" }).tap();
+    await until(() => /\/file\/.*src%2Fweb%2Findex\.ts$/.test(page.url()));
+  } },
+
+  "a step, the changed files, a message and the list behind an @ name a file as an answer does": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const at = Date.now(), step = (name: string, summary: string): Entry => ({ type: "tool", id: summary, at, name, summary, ok: true, detail: true });
+    pc.another("pay", [
+      { type: "user", id: "go", at, text: "Look at @src/web/index.ts", files: [] }, step("Read", "/work/src/api/index.ts"), step("Edit", "/work/src/web/index.ts"), step("Read", "/work/docs/a plan.md"), step("Bash", "cat docs/plan.md"),
+      { type: "text", id: "done", at, text: "Done" }, { type: "files", id: "changed", at, changed: ["src/web/index.ts", "docs/a plan.md", "old.py"], added: ["docs/a plan.md"], deleted: ["old.py"] },
+    ]);
+    await open();
+    await see(page.locator(".me .file"));
+    deepEqual(await bare(page.locator(".me .file")), ["index.ts"]);
+    await page.locator(".work").getByRole("button").tap();
+    // the command is told as it was given, and the two that are called the same are told apart
+    const steps = page.locator(".work li");
+    await until(async () => await steps.count() === 4);
+    deepEqual(await bare(steps.locator(".file")), ["api/index.ts", "web/index.ts", "a plan.md"]);
+    await see(steps.getByText("cat docs/plan.md"));
+    await see(page.getByRole("button", { name: "Read /work/src/api/index.ts" }));
+    // what became of a file stands before its sign; one that is gone opens nothing
+    const changed = page.getByText("3 files changed").locator("xpath=..");
+    deepEqual(await bare(changed.locator(".file")), ["index.ts", "a plan.md", "old.py"]);
+    deepEqual(await changed.locator("b[title]").allTextContents(), ["A", "D"]);
+    deepEqual(await changed.getByRole("link").evaluateAll((all) => all.map((link) => link.getAttribute("aria-label"))), ["src/web/index.ts", "docs/a plan.md"]);
+    await box(page).fill("see @pay");
+    const offered = page.getByRole("option").filter({ hasText: "payments.ts" });
+    await see(offered);
+    await until(async () => await offered.locator(".kind svg").count() === 1);
   } },
 
   "a tap on a message shows its time, and a second hides it": { async walk({ page, pc, open }) {
@@ -4400,6 +4447,9 @@ export async function tap(what: Locator): Promise<void> {
   await ready(what);
   await what.tap();
 }
+
+/** What is to be read of each file: its name, without its sign and the folder that is there for a copy. */
+const bare = (files: Locator): Promise<string[]> => files.evaluateAll((all) => all.map((file) => [...file.childNodes].filter((part) => !/^(?:whole|kind)$/.test((part as unknown as Element).className ?? "")).map(({ textContent }) => textContent).join("")));
 
 async function write(page: Page, text: string): Promise<void> {
   await box(page).fill(text);

@@ -1,7 +1,7 @@
 import { Brain, Check, ChevronRight, FileDiff, FilePenLine, FileText, Images, LoaderCircle, Search, SquareTerminal, Wrench, X, type LucideIcon } from "lucide-react";
 import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Detail, Entry } from "../../protocol/v1.ts";
-import { nameOf, SIGNS } from "../box/files.ts";
+import { SIGNS } from "../box/files.ts";
 import { broken } from "../broken-words.ts";
 import { answerOf, saidOf } from "../card.tsx";
 import { Held } from "../held.tsx";
@@ -11,9 +11,11 @@ import { useNow } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { spent } from "../words.ts";
 import { t } from "./words.ts";
+import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
 import { Markdown } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
+import { isPath, sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
 import { isPicture, type Kind, kindOf, type Row } from "./rows.ts";
 import { upTo } from "./scroll.ts";
@@ -105,15 +107,15 @@ function same(a: Row, b: Row): boolean {
 
 /** So many files stand on their line; a press shows the others. */
 const FEW = 3;
-/** Files by their names, or their whole paths; with `open` a press on one shows it. */
+/** Files by their names, or their whole paths; with `open` a press on one shows it. What each is, new or gone, stands before it. */
 function Files({ names, of = {}, open = false }: { names: readonly string[]; of?: { added?: string[] | undefined; deleted?: string[] | undefined }; open?: boolean }) {
   const [all, setAll] = useState(false), more = open && !all ? names.length - FEW : 0;
-  const address = useContext(BoxAddress), look = "max-w-52 truncate rounded-sm bg-raised px-2 py-px font-mono text-xs/4.5 text-text";
-  return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{(more > 0 ? names.slice(0, FEW) : names).map((name, i) => {
-    const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [];
-    const said = <>{letter && <b className={`mr-1 font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}{nameOf(name)}</>;
-    return file !== null ? <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={file} title={name}>{said}</a> : <span key={i} className={look} title={open ? name : undefined}>{said}</span>;
-  })}{more > 0 && <button type="button" className={`${look} hover:bg-hover hover:text-strong touch:py-2`} aria-label={`${t.showMore} +${more}`} aria-expanded={false} onClick={() => setAll(true)}>+{more}</button>}</span>;
+  const address = useContext(BoxAddress), shared = useMemo(() => sharedEnds(names), [names]), look = "max-w-64 truncate text-xs/4.5 touch:py-3";
+  return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 touch:gap-y-0">{(more > 0 ? names.slice(0, FEW) : names).map((name, i) => {
+    const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [], said = <span className="file"><FileName path={name} shared={shared} /></span>;
+    return <span key={i} className="flex min-w-0 items-center gap-1">{letter && <b className={`text-xs font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}
+      {file !== null ? <a className={`text-file hover:underline ${look}`} href={file} title={name} aria-label={name}>{said}</a> : <span className={look} title={open ? name : undefined}>{said}</span>}</span>;
+  })}{more > 0 && <button type="button" className={`rounded-sm px-1 text-dim hover:bg-hover hover:text-strong ${look}`} aria-label={`${t.showMore} +${more}`} aria-expanded={false} onClick={() => setAll(true)}>+{more}</button>}</span>;
 }
 
 /** A tool in the words of a person: what it did or, while the agent is at it, does, where that is plain from its name. One that waits for a yes did nothing yet: it has only its name. */
@@ -125,11 +127,12 @@ function told({ name, ok }: Tool, working: boolean): { icon: LucideIcon; tint: s
   return { icon: Wrench, tint: "", words: name };
 }
 
-/** What a tool did and what it was given, the name of a file brighter than its folders. Where there is no room for all of it, the first folders go. */
-function Given({ words, tool: { name, summary } }: { words: string; tool: Tool }) {
-  const kind = kindOf(name), whole = /^(?:~?[\\/]|[A-Za-z]:[\\/])/.test(summary), cut = (kind === "edit" || kind === "read") && !summary.includes("://") && (whole || !/\s/.test(summary)) ? summary.lastIndexOf("/") + 1 : 0;
-  if (cut === 0) return <span className="min-w-0 flex-1 truncate">{words} <span className="font-mono text-xs">{summary}</span></span>;
-  return <span className="flex min-w-0 flex-1 items-baseline gap-1.5"><span className="max-w-full flex-none truncate">{words}</span> <span className="truncate font-mono text-xs [direction:rtl]"><bdi dir="ltr">{summary.slice(0, cut)}<span className="text-text">{summary.slice(cut)}</span></bdi></span></span>;
+/** What a tool was given, a file or a folder by its name; `shared`: of the files of the steps beside it. */
+function Given({ tool: { name, summary }, shared = "" }: { tool: Tool; shared?: string }) {
+  const kind = kindOf(name), named = kind === "edit" || kind === "read", file = named && isPath(summary);
+  // a whole path may have blanks in it. What is looked for may begin as one, but has signs that no name has
+  const path = file || (named && /^(?:(?:~|[a-z]:)?[\\/][^*?{}()[\]|^$]+|\.{1,2}[\\/][^\s*?{}()[\]|^$]+)$/i.test(summary));
+  return path ? <span className="file text-xs" title={summary}><FileName path={summary} shared={shared} folder={!file && !/read|view|edit|write|patch|create/i.test(name)} /></span> : <span className="font-mono text-xs">{summary}</span>;
 }
 
 /** How long the agent has been at it, by the second. */
@@ -155,7 +158,7 @@ export function Working({ since, tool, counts }: { since: number | undefined; to
   const step = tool && told(tool, true);
   return <>
     <Billowing /><b className="shines flex-none font-medium text-text">{t.workingNow}</b>
-    {step && <span className="flex min-w-0 items-center gap-1.5 text-xs text-text">· {tool.ok === null ? <Turning /> : <step.icon size={13} className={`flex-none ${step.tint}`} />}<Given words={step.words} tool={tool} /></span>}
+    {step && <span className="flex min-w-0 items-center gap-1.5 text-xs text-text">· {tool.ok === null ? <Turning /> : <step.icon size={13} className={`flex-none ${step.tint}`} />}<span className="truncate">{step.words} <Given tool={tool} /></span></span>}
     {since !== undefined && <Elapsed since={since} />}
     {counts && <span className="truncate max-wide:hidden">· {counts}</span>}
   </>;
@@ -165,6 +168,7 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
   const [open, setOpen] = useState(false);
   const tools = work.entries.filter((entry): entry is Tool => entry.type === "tool");
   const count = (kind: Kind): number => tools.filter(({ name }) => kindOf(name) === kind).length;
+  const shared = useMemo(() => open ? sharedEnds(tools.map(({ summary }) => summary)) : "", [open, work.entries]);
   const failed = tools.filter(({ ok }) => ok === false).length, time = work.took === null ? t.worked : t.workedFor(spent(work.took));
   const counts = ([["edit", t.edits], ["read", t.reads], ["command", t.commands], ["other", t.tools]] as const).flatMap(([kind, say]) => count(kind) > 0 ? [say(count(kind))] : []);
   return (
@@ -178,7 +182,7 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
         {/* never cut, as the counts before it may be */}
         {failed > 0 && <span className="flex-none">· {t.failedOnes(failed)}</span>}
       </button>
-      {open && <ul className="mt-1 ml-2.5 border-l border-line pl-3">{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>}
+      {open && <ul className="mt-1 ml-2.5 border-l border-line pl-3">{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} shared={shared} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>}
     </div>
   );
 }
@@ -188,7 +192,7 @@ const Thought = ({ text }: { text: string }) => <details className="group" open=
   <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
 </details>;
 
-function ToolRow({ tool, working, reader }: { tool: Tool; working: boolean; reader: Reader }) {
+function ToolRow({ tool, shared, working, reader }: { tool: Tool; shared: string; working: boolean; reader: Reader }) {
   const [more, setMore] = useState<Detail | string | null>(null), part = useStep(more !== null && typeof more !== "string");
   const [open, setOpen] = useState(false);
   // a call that goes on has more to tell once it has ended
@@ -200,7 +204,7 @@ function ToolRow({ tool, working, reader }: { tool: Tool; working: boolean; read
     return () => { over = true; };
   }, [open, reader, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);
-  const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<Given words={words} tool={tool} />{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
+  const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<span className="min-w-0 flex-1 truncate">{words} <Given tool={tool} shared={shared} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
   return tool.detail
     ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
       {open && (part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>)}
