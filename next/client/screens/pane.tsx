@@ -1,22 +1,23 @@
-import { CircleHelp, Ellipsis, ExternalLink, Link, type LucideIcon, Menu, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
-import { type ComponentType, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { CircleHelp, Ellipsis, ExternalLink, GitBranch, GitPullRequest, Link, type LucideIcon, Menu, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
+import { type ComponentType, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
-import { Card } from "../card.tsx";
-import { ChatBox } from "../chat/chat.tsx";
-import type { Acts } from "../chat/entries.tsx";
-import { ChatReader } from "../chat/reader.ts";
 import { copy } from "../chat/code.tsx";
+import { Chat } from "../chat/face.tsx";
 import { go } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
+import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { More } from "../more.tsx";
-import type { Sent } from "../outbox.ts";
 import icon from "../icon.png";
 import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, paneOf, panesOf, pcOf, questionIn, waitingAfter, workspacesOf } from "../pcs.ts";
+import { linkTo, paneOf, panesOf, pcOf, waitingAfter, workspacesOf } from "../pcs.ts";
+import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
+import { settings } from "../settings.ts";
 import { t } from "../words.ts";
+
+const useLoad = later(() => import("../load.tsx"));
 
 /** What a face of a pane is given. */
 export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane }
@@ -38,7 +39,7 @@ export function PaneScreen(props: ScreenProps) {
   const address = at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown, Face } = FACES.find(({ face }) => face === (at["face"] ?? "")) ?? FACES[0]!;
-  const narrow = useNarrow();
+  const narrow = useNarrow(), load = useLoad();
 
   const done = pane?.status === "done";
   useEffect(() => {
@@ -52,7 +53,7 @@ export function PaneScreen(props: ScreenProps) {
   const waiting = elsewhere.length + (pane?.agent && pane.status === "blocked" ? 1 : 0);
   // the open list and the foot of a wide window say it themselves
   const count = narrow && !covered ? elsewhere.length : 0;
-  const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id));
+  const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), pull = workspace?.pull;
   const strip = pc && pane && workspace && <Strip pc={pc} workspace={workspace} pane={pane} face={shown} read={read} />;
   const other = FACES.find(({ face }) => face !== shown)!, toOther = pc && pane && linkTo(pc, pane.id, other.face);
   useKey("face", toOther && !covered ? () => go(toOther, true) : undefined);
@@ -64,6 +65,7 @@ export function PaneScreen(props: ScreenProps) {
         { icon: other.icon, label: shown ? t.toFace.chat : t.toFace.terminal, keys: written("face"), act: () => press("face") },
         { icon: Search, label: t.search, keys: written("search"), act: () => press("search") },
       ],
+      ...narrow && pull ? [{ icon: GitPullRequest, label: t.openPull(pull.number), hint: t.pullState[pull.state], act: () => { window.open(pull.url, "_blank", "noopener"); } }] : [],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
       { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
     ]} />;
@@ -87,7 +89,9 @@ export function PaneScreen(props: ScreenProps) {
       {pc && pane ? <Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /> : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null ? t.connecting : t.gone}</p>}
       {!narrow && pc && <footer className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pcOf(pc)?.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
-        {/* the branch, how long it has worked and the load of the PC stand here once a PC tells them */}
+        {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span>
+          {pull && <a href={pull.url} target="_blank" rel="noreferrer" className="rounded-sm px-1 hover:bg-hover"><PullMark pull={pull} /></a>}</span>}
+        {settings.pcLoad && load && <load.PcLoad pc={pc} />}
         {waiting > 0 && <a className="ml-auto flex h-6 flex-none items-center gap-1 rounded-full bg-blocked-soft px-2 font-medium text-strong" href={elsewhere[0]} title={elsewhere[0] && t.nextWaiting}><CircleHelp size={12} className="text-blocked" />{t.needYou(waiting)}</a>}
         <span className={`flex flex-none items-center gap-1 text-dim ${waiting ? "before:mr-2 before:h-3 before:w-px before:bg-hair" : "ml-auto"}`}><i className={`size-1.5 rounded-full ${pc.connection === "live" ? "bg-done" : "bg-notice"}`} />{pc.connection === "live" ? t.connected : pc.connection === "connecting" ? t.connecting : t.noConnection}</span>
       </footer>}
@@ -110,28 +114,6 @@ function Strip({ pc, workspace, pane, face, read }: { pc: PcView; workspace: Wor
         </a>
       ))}
     </nav>
-  );
-}
-
-function Chat({ pc, pane, outbox, drafts }: FaceProps) {
-  const { address } = pc, draftKey = `${address}|${pane.id}`;
-  const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
-  const all = useSyncExternalStore(outbox.subscribe, outbox.items);
-  const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
-  const question = questionIn(pc, pane.id);
-  const act = useMemo((): Acts => ({
-    forget: ({ request }) => outbox.forget(request),
-    again: ({ request, what }) => { outbox.forget(request); outbox.send(address, pane.id, what.kind === "message" && reader.view() ? { ...what, ...reader.end() } : what); },
-    edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
-  }), [outbox, drafts, reader, address, pane.id, draftKey]);
-  const send = (what: Sent["what"]): void => outbox.send(address, pane.id, what);
-  const answered = question && sent.findLast(({ what }) => what.kind === "answer" && what.question.id === question.id);
-  const answer = (options: string[], text: string | null): void => { if (question) send({ kind: "answer", question, options, text }); };
-  return (
-    <>
-      <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} />
-      {question && <Card key={question.id} question={question} sent={answered} answer={answer} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
-    </>
   );
 }
 
