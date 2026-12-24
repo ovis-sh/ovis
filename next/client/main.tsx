@@ -74,7 +74,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const note = (here || !narrow) && <Note pcs={pcs} news={news} outbox={outbox} />;
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
   return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative h-full min-w-0">
-    {shown || !narrow ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
+    {shown || !narrow ? screen : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list}</Over>}{note}
   </div></Beside>;
 }
@@ -89,6 +89,23 @@ function Over({ open, onClose, children }: { open: boolean; onClose: () => void;
   if (sheet) return <sheet.Side label={t.workspaces} open={open} onClose={onClose}>{children}</sheet.Side>;
   return open && <div role="dialog" aria-modal aria-label={t.workspaces} tabIndex={-1} ref={focus} className={`fixed inset-0 bg-scrim outline-none ${UNDER}`} onKeyDown={({ key }) => { if (key === "Escape") onClose(); }}
     onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose(); }}><div className="h-full w-75 max-w-[85vw]">{children}</div></div>;
+}
+
+/**
+ * An app of an iPad's home screen that stands in a window has the buttons of that window over its top left corner, since
+ * iPadOS 26, and nothing tells the page. It is one when it is narrower than the screen; that Safari knows anchors tells
+ * the version. The buttons keep their size at any zoom of the page.
+ */
+function leaveWindowButtons(): void {
+  const view = window.visualViewport, alone = matchMedia("(display-mode: standalone)");
+  if (!view || !("ongesturestart" in window) || navigator.maxTouchPoints < 2 || !CSS.supports("anchor-name: --a")) return;
+  const fit = (): void => {
+    const upright = screen.orientation?.type.startsWith("portrait") ?? innerHeight > innerWidth, across = (upright ? Math.min : Math.max)(screen.width, screen.height);
+    const inWindow = alone.matches && view.width * view.scale < across - Math.max(1, view.scale) - 1;
+    if (inWindow) document.documentElement.style.setProperty("--top", `${Math.ceil(36 / view.scale)}px`); else document.documentElement.style.removeProperty("--top");
+  };
+  view.addEventListener("resize", fit);
+  fit();
 }
 
 /** The part of the window a keyboard leaves free, which a phone's browser does not take off the page by itself. */
@@ -112,6 +129,7 @@ async function start(): Promise<void> {
   document.documentElement.lang = language;
   followTheme();
   followKeyboard();
+  leaveWindowButtons();
   // somebody tapped an alert, which may be while this still starts
   navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) go(data.open); });
   // and a phone app that shows this page says it so, as it does to today's. Whoever hands in the way hears it themselves
@@ -123,7 +141,7 @@ async function start(): Promise<void> {
   const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open()]);
   const all = new Pcs(before, settings.usage);
 
-  let live = "";
+  let live = "", onIcon: number | undefined;
   all.subscribe(() => {
     const pcs = all.views();
     read.follow(pcs);
@@ -134,6 +152,11 @@ async function start(): Promise<void> {
     // today's Ovis asks who this is, and leads back here
     if (FIRST_HERE && ownOf(pcs).connection === "signed_out") unlock();
     document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
+    // the icon of the installed app says the same. Other windows write it too: one that has no list yet does not
+    if (waiting !== onIcon && (now || onIcon !== undefined)) {
+      onIcon = waiting;
+      void (waiting > 0 ? navigator.setAppBadge?.(waiting) : navigator.clearAppBadge?.())?.catch(() => {});
+    }
   });
   read.subscribe(() => read.follow(all.views()));
   document.addEventListener("visibilitychange", () => { if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
