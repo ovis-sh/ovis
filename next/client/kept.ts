@@ -16,7 +16,8 @@ const opened = (): Promise<IDBDatabase | null> => new Promise((resolve) => {
 });
 let store = opened();
 
-async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStore) => Pick<IDBRequest<T>, "result">): Promise<T | undefined> {
+/** One thing after the other, also where several windows ask. undefined where the browser keeps nothing. */
+export async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStore) => Pick<IDBRequest<T>, "result">): Promise<T | undefined> {
   const had = store, open = await had;
   let all: IDBTransaction | undefined;
   try { all = open?.transaction("kept", mode); } catch {
@@ -31,6 +32,9 @@ async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStore) => P
     all.onabort = () => { console.warn(all.error); resolve(undefined); };
   });
 }
+
+/** Safari may freeze a page that is left with a write still open, and no page after it could read (Safari 14 has no commit). */
+export const commit = (all: IDBObjectStore): void => (all.transaction as Partial<IDBTransaction>).commit?.();
 
 export const kept = <T>(key: string): Promise<T | undefined> => run("readonly", (all) => all.get(key));
 
@@ -51,8 +55,7 @@ export async function keep(key: string, value: unknown, over?: (now: unknown) =>
   const put = (all: IDBObjectStore): void => {
     // a private window of Safari takes no file, and calls that done after a commit
     if (value === undefined) all.delete(key); else all.put(value, key).onerror = () => { stands = false; };
-    // Safari may freeze a page that is left with this still open, and no page after it could read (Safari 14 has no commit)
-    (all.transaction as Partial<IDBTransaction>).commit?.();
+    commit(all);
   };
   try {
     const done = await run<true>("readwrite", (all) => {

@@ -45,3 +45,9 @@ it("shows the sign of every kind of file on the page, on code and in a message, 
     tints.filter(([, , onLight, onDark]) => [ground, code].some((under) => apart(parts(isLight ? onLight! : onDark!), under) < 3)).map(([, name]) => `${of} ${place}: ${name}`)));
   expect(faint).toEqual([]);
 });
+
+it("has a colour for the names of files that is read wherever an answer or a message names one, in every theme", () => {
+  const hard = themes.flatMap(({ of, isLight, colours }) => [...places(colours, isLight).map(([place, ground]) => [place, ground] as const), ["the head of a table", parts(colours.get("well")!)] as const]
+    .map(([place, ground]) => [`${of} ${place}`, apart(parts(colours.get("file")!), ground)] as const).filter(([, found]) => found < 4.5));
+  expect(hard).toEqual([]);
+});

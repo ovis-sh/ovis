@@ -31,30 +31,53 @@ interface Named { readonly server_id: string; readonly name: string | null }
 /** Which PCs the new client shows, each under the address `/pc/<server id>`. `page` is the one the page belongs to, and leads; null where that one has served the page, and stands at no address. */
 export class Shown<Page extends string | null = string> {
   readonly #changed = new Set<() => void>();
+  readonly #causes = new Map<string, Reached["cause"]>();
+  readonly #again = new Map<string, () => void>();
+  #named: readonly Named[];
   #list: readonly Reached[];
+  /** Tries the PC with this server id at once, for somebody who does not want to wait. */
+  again: (serverId: string) => void = () => {};
 
   constructor(readonly page: Page) {
     const before = kept<unknown>(SHOWN);
-    this.#list = this.#of(Array.isArray(before) ? before.filter((pc): pc is Named => typeof (pc as Named | null)?.server_id === "string") : []);
+    this.#named = Array.isArray(before) ? before.filter((pc): pc is Named => typeof (pc as Named | null)?.server_id === "string") : [];
+    this.#list = this.#of(this.#named);
   }
 
   readonly list = (): readonly Reached[] => this.#list;
   readonly follow = (changed: () => void): void => { this.#changed.add(changed); };
 
   set(pcs: readonly Named[]): void {
-    const list = this.#of(pcs);
-    if (JSON.stringify(list) === JSON.stringify(this.#list)) return;
+    this.#named = pcs;
+    if (this.#tell()) remember(SHOWN, pcs);
+  }
+
+  /** Why one is not reached now; undefined once it is, or where nobody knows. */
+  because(serverId: string, cause: Reached["cause"]): void {
+    this.#causes.set(serverId, cause);
+    this.#tell();
+  }
+
+  #tell(): boolean {
+    const list = this.#of(this.#named);
+    if (JSON.stringify(list) === JSON.stringify(this.#list)) return false;
     this.#list = list;
-    remember(SHOWN, pcs);
     for (const changed of this.#changed) changed();
+    return true;
+  }
+
+  #helps(serverId: string): Pick<Reached, "cause" | "again"> {
+    const again = this.#again.get(serverId) ?? (() => { this.again(serverId); }), cause = this.#causes.get(serverId);
+    this.#again.set(serverId, again);
+    return { ...cause && { cause }, again };
   }
 
   #of(pcs: readonly Named[]): readonly Reached[] {
     const page: string | null = this.page, own = pcs.find(({ server_id }) => server_id === page);
     return [
-      page === null ? { address: "", id: null, name: "" } : { address: `/pc/${page}`, id: null, name: own?.name ?? "", server: page },
+      page === null ? { address: "", id: null, name: "" } : { address: `/pc/${page}`, id: null, name: own?.name ?? "", server: page, ...this.#helps(page) },
       // `shell-pc-…` is what today's Ovis keeps of another PC under (lib/relay/otherPcs.ts otherPcId)
-      ...pcs.filter((pc) => pc !== own).map(({ server_id, name }) => ({ address: `/pc/${server_id}`, id: `shell-pc-${server_id}`, name: name ?? "", server: server_id })),
+      ...pcs.filter((pc) => pc !== own).map(({ server_id, name }) => ({ address: `/pc/${server_id}`, id: `shell-pc-${server_id}`, name: name ?? "", server: server_id, ...this.#helps(server_id) })),
     ];
   }
 }
