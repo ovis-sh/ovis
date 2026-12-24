@@ -44,35 +44,42 @@ it("finds the files somebody means, in a repository without what it ignores, and
 });
 
 it("finds a file by the end of its path, whole names only, also one that Git ignores and one a Mac has named", async () => {
-  write("app/web/src/pay.ts", "app/api/src/pay.ts", "app/api/src/prepay.ts", "app/web/shots/first run.png", "app/web/shots/결과.png".normalize("NFD"), "app/closed/pay.ts");
-  const folder = join(home, "app"), named = new Named([join(folder, "closed")]), files = async (end: string): Promise<string[]> => (await named.ending(folder, end)).files;
-  writeFileSync(join(folder, ".gitignore"), "shots\n.trees\n");
-  expect(Bun.spawnSync(["git", "-C", folder, "init", "-q"]).exitCode).toBe(0);
-  // packages, what hidden folders have, and a second worktree: only where nobody else has the name
-  write("app/node_modules/x/src/pay.ts", "app/node_modules/x/index.js", "app/.trees/one/src/pay.ts", "app/.trees/one/only.ts", "app/second/src/pay.ts", "app/second/other.ts");
-  writeFileSync(join(folder, "second/.git"), "gitdir: elsewhere");
-  expect(await Promise.all(["pay.ts", "src/pay.ts", "api/src/pay.ts", "ay.ts", "PAY.ts", "first run.png", "only.ts", "index.js", "other.ts"].map(files)))
-    .toEqual([["api/src/pay.ts", "web/src/pay.ts"], ["api/src/pay.ts", "web/src/pay.ts"], ["api/src/pay.ts"], [], [], ["web/shots/first run.png"], [".trees/one/only.ts"], ["node_modules/x/index.js"], []]);
+  write("app/web/src/pay.ts", "app/api/src/pay.ts", "app/api/src/prepay.ts", "app/web/shots/first run.png", "app/web/shots/결과.png".normalize("NFD"), "app/closed/pay.ts", "app/build/pay.apk", "app/second/other.ts");
+  const folder = join(home, "app"), named = new Named([join(folder, "closed")]), files = (end: string): Promise<string[]> => named.ending(folder, end);
+  writeFileSync(join(folder, ".gitignore"), "shots\nbuild\nnode_modules\n.trees\n");
+  // packages and a second worktree have the same names once more, another repository has files of its own
+  write("app/node_modules/x/src/pay.ts", "app/.trees/one/src/pay.ts");
+  writeFileSync(join(folder, ".trees/one/.git"), "gitdir: /somewhere/.git/worktrees/one\n");
+  for (const at of [folder, join(folder, "second")]) expect(Bun.spawnSync(["git", "-C", at, "init", "-q"]).exitCode).toBe(0);
+  expect(await Promise.all(["pay.ts", "src/pay.ts", "api/src/pay.ts", "ay.ts", "PAY.ts", "first run.png", "pay.apk", "other.ts"].map(files)))
+    .toEqual([["api/src/pay.ts", "web/src/pay.ts"], ["api/src/pay.ts", "web/src/pay.ts"], ["api/src/pay.ts"], [], [], ["web/shots/first run.png"], ["build/pay.apk"], ["second/other.ts"]]);
   expect(await files("결과.png")).toEqual(["web/shots/결과.png".normalize("NFD")]);
+  // in a folder that holds nothing but worktrees they are what is meant
+  expect(await named.ending(join(folder, ".trees"), "pay.ts")).toEqual(["one/src/pay.ts"]);
   // behind @ only what is somebody's own is offered, as before
   expect(await named.find(folder, "first run")).toEqual([]);
-  // one made a moment ago is found though there is a list from before, once that is no longer quite new
-  write("app/web/shots/second.png");
+  // the names of one chat have one list, and a while later there is a new one for what was made and moved meanwhile
+  write("app/web/shots/second.png", "app/lib/prepay.ts");
+  rmSync(join(folder, "api/src/prepay.ts"));
   expect(await files("second.png")).toEqual([]);
   await Bun.sleep(1_100);
-  expect(await files("second.png")).toEqual(["web/shots/second.png"]);
+  expect([await files("second.png"), await files("prepay.ts")]).toEqual([["web/shots/second.png"], ["lib/prepay.ts"]]);
 });
 
-it("says where it looked through a part only, and waits for no disk that hangs", async () => {
-  const folder = join(home, "deep");
-  write("deep/a/b.md", "deep/1/2/3/4/5/6/7/8/9/b.md");
-  expect(await new Named().ending(folder, "b.md")).toEqual({ files: ["a/b.md"], more: true });
+it("tells one file once whose letters Git writes as one and the disk takes apart, as on a Mac", async () => {
+  const folder = join(home, "mac"), whole = promises.readdir, read = spyOn(promises, "readdir");
+  write("mac/요약.md".normalize("NFC"));
+  expect(Bun.spawnSync(["git", "-C", folder, "init", "-q"]).exitCode).toBe(0);
+  read.mockImplementation((async (path: string, how: object) => (await (whole as unknown as (path: string, how: object) => Promise<{ name: string }[]>)(path, how)).map((entry) => Object.assign(entry, { name: entry.name.normalize("NFD") }))) as unknown as typeof promises.readdir);
+  try { expect(await new Named().ending(folder, "요약.md")).toEqual(["요약.md".normalize("NFC")]); } finally { read.mockRestore(); }
+});
+
+it("waits for no disk that hangs, and holds up one thread there for all who ask", async () => {
   const whole = promises.readdir, read = spyOn(promises, "readdir"), stuck = join(home, "slow", "z-stuck/");
   read.mockImplementation(((path: string, how: object) => path === stuck ? new Promise(() => {}) : (whole as (path: string, how: object) => unknown)(path, how)) as typeof promises.readdir);
   write("slow/a.md", "slow/z-stuck/b.md");
   try {
-    for (let n = 0; n < 2; n++) expect(await new Named().ending(join(home, "slow"), "a.md")).toEqual({ files: ["a.md"], more: true });
-    // nor does each who asks hold up a thread of its own there
+    for (let n = 0; n < 2; n++) expect(await new Named().ending(join(home, "slow"), "a.md")).toEqual(["a.md"]);
     expect(read.mock.calls.filter(([path]) => path === stuck)).toHaveLength(1);
   } finally { read.mockRestore(); }
 }, 20_000);

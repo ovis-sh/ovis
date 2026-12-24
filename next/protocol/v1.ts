@@ -630,7 +630,7 @@ export type ViewerWord = z.infer<typeof ViewerWord>;
  *
  * Where there is none, `error.files` has what may be meant, ten at most: what is written so with its letters taken apart,
  * as a Mac does, or with `&named=`, the path as an agent wrote it, the files below the pane's folder that end in it;
- * `error.more` says that there may be more of them. With `&meant`, as for a picture in a text, one that is alone is
+ * `error.more` says that there are more of them. With `&meant`, as for a picture in a text, one that is alone is
  * answered itself.
  *
  * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its

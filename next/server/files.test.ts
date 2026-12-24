@@ -167,6 +167,8 @@ it("tells which file is meant by a path where none is: the letters as a Mac take
   expect([await ask(join(mac, "only.ts")), await ask(join(mac, "only.ts"), join(mac, "only.ts")), await ask("../only.ts", "../only.ts"), await ask("gone.ts", "gone.ts"), await ask(mac + "/x", ".")]).toEqual(Array(5).fill(missing()));
   expect([await ask("linked.md", "linked.md"), await ask("twin.md", "twin.md"), await ask("fine.md", "fine.md")]).toEqual([missing(), missing(), missing("web/fine.md")]);
   expect(await ask("one.ts", "one.ts")).toEqual({ ...missing(...[0, 1, 10, 11, 2, 3, 4, 5, 6, 7].map((n) => `many/${n}/one.ts`)), more: true });
+  // the pane has gone elsewhere since: its folder has another file of that name, which is not the one
+  expect(await ask(join(shop, "only.ts"), "only.ts")).toEqual(missing());
   // a picture in a text has nobody to choose
   expect([await ask("shot.png", "shot.png", "&meant"), await ask("pay.ts", "pay.ts", "&meant")]).toEqual(["web/shot.png", missing("api/src/pay.ts", "web/src/pay.ts")]);
 });

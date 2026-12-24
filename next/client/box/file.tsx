@@ -54,20 +54,20 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
   const [opened, setOpened] = useState<Opened | null>(null);
   /** Undefined until the device has told what it kept: nothing is written over that unseen. */
   const [edit, setEdit] = useState<Edit | null>();
-  /** Something has been shown here. */
-  const stood = useRef(false);
   const live = pc.connection === "live", [reads, setReads] = useState(0), { said, whole } = useDownload(pc.address, pane.id, path);
   // an agent's work is on the disk when its turn ends, so it is read again then; whether it may be edited goes with the pane's folder
   useEffect(() => {
     const stop = new AbortController();
-    read(pc.address, pane.id, path, stop.signal, named).then((now) => { stood.current ||= now.kind !== "none"; setOpened(now); }, () => { if (!stop.signal.aborted) setOpened((before) => before ?? { kind: "none", why: "connection" }); });
+    read(pc.address, pane.id, path, stop.signal, named).then(setOpened, () => { if (!stop.signal.aborted) setOpened((before) => before ?? { kind: "none", why: "connection" }); });
     return () => stop.abort();
   }, [pc.address, pane.id, pane.folder, path, pane.status, live, reads]);
-  // what else its name may mean, until something was shown or written here: a file that is only away for a moment comes back to its box
-  const none = opened?.kind === "none" ? opened : null, among = none && !stood.current && edit === null ? none.files?.filter((one) => one !== wholePath(pane, path)) ?? [] : [];
-  const meant = among.length === 1 && !none?.more ? among[0] : undefined, goOn = (to: string): void => ends.show(atFile(to, line), true);
-  // each time: one that lies under the list of a phone goes on once it is in sight
-  useEffect(() => { if (meant !== undefined) goOn(meant); });
+  // what else its name may mean, but for a file that somebody has written over here
+  const none = opened?.kind === "none" ? opened : null, among = none && edit === null ? none.files?.filter((one) => one !== wholePath(pane, path)) ?? [] : [];
+  const meant = among.length === 1 ? among[0] : undefined, goOn = (to: string): void => ends.show(atFile(to, line), true);
+  // once something was shown the box is that file's, and no other takes its place while it is away. Each time: one that lies under the list of a phone goes on once it is in sight
+  useEffect(() => { if (meant !== undefined) goOn(meant); else if (named !== undefined && opened && !none) ends.show(atFile(at, null)); });
+  // the same name was pressed again
+  useEffect(() => { if (named !== undefined && none) setReads(reads + 1); }, [named]);
   // Safari closes a database under a page that slept: the file is there to read all the same
   useEffect(() => { void kept<Edit>(key).catch(() => undefined).then((edit) => setEdit(edit ?? null)); }, [key]);
   const write = useCallback((edit: Edit): void => { setEdit(edit); void keep(key, edit); }, [key]);
@@ -95,9 +95,9 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
   return <Frame icon={FileText} name={name} place={placeIn(pane, path)} said={said} {...ends} tools={shown !== null && <Tools pane={pane} path={path} whole={whole} choices={opened?.kind === "other" || !openAlone ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone?.(shown) }]} />}>
     {!opened || opened.kind === "text" || meant !== undefined || (none?.files?.length && edit === undefined) ? <Note>{t.opening}</Note>
       : among.length > 0 ? <div className="min-h-0 flex-1 overflow-y-auto px-safe-2 py-3">
-        <p className="px-2 pb-2 text-sm text-dim wrap-anywhere">{among.length > 1 ? t.severalNamed(name) : t.maybeMeant}</p>
+        <p className="px-2 pb-2 text-sm text-dim wrap-anywhere">{t.severalNamed(name)}</p>
         <ul>{among.map((one) => <li key={one}><button type="button" className={`${ROW} pl-2`} onClick={() => goOn(one)}><FileText size={16} className="flex-none text-dim" /><span className="min-w-0 wrap-anywhere">{shortOf(pane, one)}</span></button></li>)}</ul>
-        {none?.more && <p className="px-2 pt-2 text-sm text-dim">{t.maybeMore}</p>}</div>
+        {none?.more && <p className="px-2 pt-2 text-sm text-dim">{t.moreNamed}</p>}</div>
       : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}{opened.why === "too_large" && <><br />{fetched}</>}</Note>
       : opened.kind === "other" ? <Note>{t.notShown}<br />{fetched}</Note>
       : <Media opened={opened} kind={opened.kind} url={shown!} name={name} />}

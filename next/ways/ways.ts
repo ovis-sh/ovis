@@ -2291,12 +2291,10 @@ export const WAYS: Ways = {
     await tap(named("old.md"));
     await see(box.getByText("There is no such file."));
     await tap(back);
-    // a PC that has looked through a part only says so, and opens none by itself
-    pc.maybeMore = true;
+    // of very many it tells some
+    for (let n = 0; n < 11; n++) pc.files.set(`/home/me/shop/old/${n}/refund.ts`, "");
     await tap(named("refund.ts"));
-    await see(box.getByText("There may be more."));
-    await tap(box.getByRole("button", { name: "src/orders/refund.ts" }));
-    await see(box.getByText("// this is src/orders/refund.ts"));
+    await see(box.getByText("There are more."));
   } },
 
   "a file found by its short name is one box however often it is pressed, and no other takes its place while it is away": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
@@ -2317,16 +2315,29 @@ export const WAYS: Ways = {
     await tap(notes);
     const second = boxes.nth(1), field = second.getByRole("textbox", { name: "notes.md" });
     await see(second.getByText(`this is ${root}`));
+    // the box is that file's, also after the page was loaded anew
+    pc.files.delete(root);
+    pc.change("pay", { status: "working" });
+    await see(second.getByText("There is no such file."));
+    await page.reload();
+    await see(second.getByText("There is no such file."));
+    // pressed again it is looked for
+    await tap(notes);
+    await see(second.getByText(`this is ${other}`));
+    pc.files.set(root, `this is ${root}`);
+    await tap(notes);
+    await see(second.getByText(`this is ${root}`));
     await tap(second.getByRole("button", { name: "Edit" }));
     await field.fill("mine");
     await written(page);
     pc.files.delete(root);
-    pc.change("pay", { status: "working" });
+    pc.change("pay", { status: "idle" });
     await see(second.getByText("There is no such file."));
+    await tap(notes);
     await Bun.sleep(300);
     equal(await second.getByText(other).count(), 0);
     pc.files.set(root, `this is ${root}`);
-    pc.change("pay", { status: "idle" });
+    pc.change("pay", { status: "working" });
     await until(async () => await field.inputValue() === "mine");
   } },
   "boxes beside a pane on a PC: the next file takes the place of the last, never that of a pinned one, and all stand there after a reload": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
