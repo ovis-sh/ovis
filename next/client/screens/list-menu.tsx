@@ -46,7 +46,7 @@ export function ListMenu({ pcs, chosen, isOpen, fold }: { pcs: readonly PcView[]
       { icon: Pencil, label: t.renameTab, act: () => rename(tab) },
       { icon: X, label: panes > 1 ? words.closePanes(panes) : t.closeTab, ends: true as const, act: () => layout.close(tab) },
     ] : []];
-    return { title: pane.title, place: nameOf(workspace), choices: [...mute, { ...next!, apart: mute.length > 0 }, ...rest] };
+    return { title: pane.title, place: nameOf(workspace), choices: [...mute, { ...next!, ...mute.length > 0 && { part: "" } }, ...rest] };
   };
   return <>
     {asked?.open && <AskedMenu asked={asked} subject={subject()} onClose={close} />}

@@ -39,11 +39,11 @@ export function usePcChoices(pcs: readonly PcView[], layout: Layout): [choices: 
         ...own.length > 1 && own.some((workspace) => tabsOf(pc, workspace).some((tab) => !tab.fixed)) ? [{ icon: ArrowDownAZ, label: words.sortWorkspaces, act: () => void layout.change({ do: "order_workspaces", workspaces: inOrder.map(({ id }) => id) }) }] : [],
       ] : [],
       ...kept ? [
-        { apart: begins, icon: Pencil, label: words.rename, act: () => ask({ pc, name: pcOf(ownOf(pcs))?.others?.find(({ id }) => id === pc.id)?.name ?? pc.name }) },
+        { ...begins && { part: "" }, icon: Pencil, label: words.rename, act: () => ask({ pc, name: pcOf(ownOf(pcs))?.others?.find(({ id }) => id === pc.id)?.name ?? pc.name }) },
         { icon: pc.cut ? Plug : Unplug, label: pc.cut ? words.connect : words.disconnect, act: () => void tell(pathOf(pc), "PATCH", { enabled: pc.cut === true }) },
       ] : [],
-      ...pc.id !== null && shown.includes(pc) && shown.length > 1 ? [{ apart: begins && !kept, icon: EyeOff, label: words.hidePc, act: () => { leave(pc.address); hidePc(pc.id!, shown.map(({ id }) => id ?? "local")); } }] : [],
-      ...kept ? [{ apart: true, icon: Trash2, label: `${words.removePc}…`, ends: true as const, act: () => ask({ pc }) }] : [],
+      ...pc.id !== null && shown.includes(pc) && shown.length > 1 ? [{ ...begins && !kept && { part: "" }, icon: EyeOff, label: words.hidePc, act: () => { leave(pc.address); hidePc(pc.id!, shown.map(({ id }) => id ?? "local")); } }] : [],
+      ...kept ? [{ part: "", icon: Trash2, label: `${words.removePc}…`, ends: true as const, act: () => ask({ pc }) }] : [],
     ];
   };
   return [choices, tell, <>
