@@ -58,7 +58,7 @@ export function hasArrived({ what, state, unsure }: Sent, entries: readonly Entr
   // files follow the words as paths, or as whatever the agent makes of them
   const mine = words(what.text), isMine = (said: string): boolean => what.files.length === 0 ? said === mine
     : mine ? said.startsWith(mine) : what.files.some(({ name, path }) => said.includes(words(path ?? name)));
-  return entries.slice(from).some((entry) => entry.type === "user" && isMine(words(entry.text)));
+  return entries.slice(from).some((entry) => entry.type === "user" && (isMine(words(entry.text)) || (!mine && entry.pictures !== undefined)));
 }
 
 /**
@@ -71,6 +71,9 @@ export const shown = (sent: readonly Sent[], entries: readonly Entry[], resting:
     : !hasArrived(item, entries) && !(item.state === "delivered" && resting && now - item.settled! > GONE_MS));
 };
 const GONE_MS = 20_000;
+
+/** A file of this device that the chat shows as a picture. */
+export const isPicture = ({ type }: Blob): boolean => type.startsWith("image/");
 
 export type Kind = "edit" | "command" | "read" | "other";
 

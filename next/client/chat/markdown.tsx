@@ -14,6 +14,7 @@ import { formulas } from "./formula.ts";
 const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas });
 
 // what draws comes with the first thing to draw, and until then its text stands there
+const useShots = later(() => import("./shots.tsx"));
 const useMaths = later(() => import("./maths.tsx")), useDiagram = later(() => import("./diagram.tsx"));
 function Formula({ tex, block, written }: { tex: string; block: boolean; written: ReactNode }) {
   const part = useMaths();
@@ -117,10 +118,17 @@ function words(token: Token): ReactNode {
     case "br": return <br />;
     // the list draws its own
     case "checkbox": return null;
-    // a picture elsewhere is a link: loading it would tell its server who reads
-    case "link": case "image": return <Link href={token["href"]} written={token["text"]}><Within.Provider value>{token["text"] && token.type === "image" ? token["text"] : inline(token.tokens)}</Within.Provider></Link>;
+    case "image": return <Image href={token["href"]} label={token["text"]}><Link href={token["href"]} written={token["text"]}>{token["text"] || token["href"]}</Link></Image>;
+    case "link": return <Link href={token["href"]} written={token["text"]}><Within.Provider value>{inline(token.tokens)}</Within.Provider></Link>;
     default: return token.raw;
   }
+}
+
+/** One of this PC, or one that is written there whole. Of one elsewhere `children` is the link: loading it would tell its server who reads. */
+function Image({ href, label, children }: { href: string; label: string; children: ReactNode }) {
+  const address = useContext(PictureAddress), path = pathIn(href), inside = useContext(Within);
+  const url = inside ? null : /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(href) ? href : path === null || /^[a-z][a-z\d+.-]+:/i.test(href) ? null : address(path), part = useShots(url !== null);
+  return part && url ? <part.Shot url={url} label={plain(label)} look="h-auto max-w-full">{children}</part.Shot> : <>{children}</>;
 }
 
 /** `written`: its words, where they are nothing but words. */
@@ -143,6 +151,8 @@ function placeOf(href: string): [LucideIcon, string, string?] {
 
 /** The address of the box that shows a file or a local page of the PC, as the text names it; null where it has none. `whole`: all of it is the name of a file, also `notes:12`. */
 export const BoxAddress = createContext<(named: string, whole?: boolean) => string | null>(() => null);
+/** Where the browser gets a picture of the PC, as the text names it; null where nobody gives one. */
+export const PictureAddress = createContext<(named: string) => string | null>(() => null);
 /** In the words of a link, which leads where it says and not to a file they name. */
 const Within = createContext(false);
 /** A word that is surely a file: it has a folder before it and an end after its name. */
@@ -151,14 +161,17 @@ const FILE = /^(?:~\/|\.{0,2}\/|\.{1,2}\\|[a-z]:[\\/])?(?:[\p{L}\p{N}\p{M}_@.+-]
 function OfThePc({ path, children }: { path: string; children: ReactNode }) {
   const address = useContext(BoxAddress);
   if (useContext(Within)) return children;
+  const plain = pathIn(path), file = plain === null ? null : address(plain);
+  return file === null ? <span title={path}>{children}</span> : <a className="file" href={file}>{children}</a>;
+}
+/** The file that a link leads to; null where it leads elsewhere. */
+function pathIn(path: string): string | null {
   // what else has a scheme leads to another program or another PC, and `#part` to a place in the same text; `a.ts:12` is a file
-  if (/^(?:(?!file:\/\/(?:localhost)?\/|[^:]+\.[a-z\d]+:\d+(?::\d+)?$)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return <span title={path}>{children}</span>;
+  if (/^(?:(?!file:\/\/(?:localhost)?\/|[^:]+\.[a-z\d]+:\d+(?::\d+)?$)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return null;
   let plain = withoutPart(path).replace(/^file:\/\/(?:localhost)?/i, "");
   try { plain = decodeURIComponent(plain); } catch { /* a percent sign of its own */ }
   // file:///C:/a.ts
-  plain = plain.replace(/^\/(?=[a-z]:[\\/])/i, "");
-  const file = address(plain);
-  return file === null ? <span title={path}>{children}</span> : <a className="file" href={file}>{children}</a>;
+  return plain.replace(/^\/(?=[a-z]:[\\/])/i, "");
 }
 
 /** Text with `&lt;` and the like as the signs they stand for, which the browser knows; the pattern lets no tag through. */
