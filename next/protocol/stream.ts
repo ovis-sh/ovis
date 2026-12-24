@@ -1,10 +1,10 @@
 /** A PC says something on GET /v1/events every 3 seconds; one this quiet is gone, though nobody was told. */
 const SILENT_MS = 8_000;
 /**
- * One that spoke and is this quiet now is asked once more, beside the stream there is: what it says may only wait behind a
- * large file that comes over the same connection. Whichever speaks first is read on.
+ * One this quiet is asked once more, beside the stream there is: what it says may only wait behind a large file that comes
+ * over the same connection. Whichever speaks first is read on. One that is off is asked so once in a while.
  */
-const QUIET_MS = 5_000;
+const QUIET_MS = 5_000, BESIDE_MS = 60_000;
 /** How much longer a bad network may take until the first word. */
 const REACH_MS = 12_000;
 /** So long an event may be: whoever sends more without an end is no PC. */
@@ -25,8 +25,8 @@ export class Stream {
   #cut = (): void => {};
   /** When it last said something; 0 between two. */
   #heard = 0;
-  /** It spoke since it was asked beside its stream: one that is off is not asked so again and again. */
-  #spoke = false;
+  /** From when on it may be asked beside its stream. */
+  #beside = 0;
   #closed = false;
   #goOn = (): void => {};
 
@@ -35,6 +35,7 @@ export class Stream {
   /** Begins it again at once, unless it spoke just now. */
   wake(): void {
     if (Date.now() - this.#heard < SILENT_MS / 2) return;
+    this.#beside = 0;
     this.#goOn();
     this.#cut();
   }
@@ -65,26 +66,30 @@ export class Stream {
     const lines = new Set<AbortController>();
     let over!: (answer: Response | null) => void;
     const ended = new Promise<Response | null>((resolve) => { over = resolve; });
-    /** The one that is read. */
-    let first: AbortController | undefined;
+    /** The one that is read, and whether the PC let one in beside it. */
+    let first: AbortController | undefined, isThere = false;
     const keep = (line?: AbortController): void => { for (const other of lines) if (other !== line) { lines.delete(other); other.abort(); } };
     const end = (answer: Response | null): void => {
       clearInterval(silence);
       keep();
+      if (isThere) this.#beside = 0;
       this.#heard = 0;
       over(answer);
     };
     const spoke = (line: AbortController): void => {
       keep(line);
-      this.#spoke = true;
+      this.#beside = 0;
       this.reader.word?.();
     };
     const listen = async (line: AbortController): Promise<Response | null> => {
       const answer = await this.ask(line.signal, line !== first);
       // a page in its place is no stream either
       if (!answer.ok || !answer.body || answer.headers.get("content-type")?.startsWith("text/html")) return answer;
-      // it is there, and its list may be long
-      if (line !== first && lines.has(line)) this.#heard = Date.now();
+      // its list may be long
+      if (line !== first && lines.has(line)) {
+        isThere = true;
+        this.#heard = Date.now();
+      }
       const reader = answer.body.getReader(), decoder = new TextDecoder();
       for (let text = ""; ;) {
         const { done, value } = await reader.read();
@@ -117,8 +122,8 @@ export class Stream {
     const silence = setInterval(() => {
       const quiet = Date.now() - this.#heard;
       if (quiet > SILENT_MS) end(null);
-      else if (quiet > QUIET_MS && this.#spoke) {
-        this.#spoke = false;
+      else if (quiet > QUIET_MS && Date.now() > this.#beside) {
+        this.#beside = Date.now() + BESIDE_MS;
         void begin();
       }
     }, 1_000);

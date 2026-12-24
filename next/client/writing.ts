@@ -28,8 +28,8 @@ export function look(address: string, pane: string, hear: (words: Words) => void
 /** Tells the PCs which chats somebody sees, once more whenever the page is hidden or seen again. */
 export function say(): void { for (const one of open) one.say(); }
 
-/** A stream that is open or asked for. `told` is what its PC heard last of the chats on the screen, `texts` what it has told of each, which it goes on from. */
-interface Told { name: string; open: boolean; told: string; said: Promise<unknown>; hears: Map<string, (words: Words) => void>; texts: Map<string, string> }
+/** A stream that is open or asked for. `told` is what its PC heard last of the chats on the screen, `texts` what it has told of each, which it goes on from. `forgets`: one before, which the PC may not know yet to be over. */
+interface Told { name: string; open: boolean; forgets: string; told: string; said: Promise<unknown>; hears: Map<string, (words: Words) => void>; texts: Map<string, string> }
 
 /** What the agents of the PC at an address write, and those of the PCs behind it, as its stream of events tells it. */
 export class Writings {
@@ -44,18 +44,14 @@ export class Writings {
 
   /** Another stream is asked for with what this answers: nothing that was said to the last one counts for it. */
   begins(beside: boolean): string {
-    const name = Math.random().toString(36).slice(2), stream: Told = { name, open: false, told: body(name, []), said: Promise.resolve(), hears: new Map(), texts: new Map() };
+    const name = Math.random().toString(36).slice(2), stream: Told = { name, open: false, forgets: beside ? this.#before : "", told: body(name, []), said: Promise.resolve(), hears: new Map(), texts: new Map() };
     if (beside) this.#beside = stream;
     else this.#stream = stream;
     // the PC forgets that one
     return `reader=${name}${beside ? "" : `&before=${this.#before}`}`;
   }
-  /** The one beside it is read from now on. The PC may not know yet that the one before is over. */
-  turned(): void {
-    const forget = body(this.#before, []);
-    void this.#stream?.said.then(() => fetch(`${this.at}/v1/look`, { method: "POST", body: forget, signal: within(10_000) })).catch(() => {});
-    this.#stream = this.#beside;
-  }
+  /** The one beside it is read from now on. */
+  turned(): void { this.#stream = this.#beside; }
   /** It has spoken, so its PC knows the name. */
   opened(): void {
     if (!this.#stream || this.#stream.open) return;
@@ -84,14 +80,22 @@ export class Writings {
       stream.hears = new Map(seen.map(({ key, hear }) => [key, hear]));
       const now = body(stream.name, seen.map(({ chat }) => chat));
       stream.said = stream.said.then(async () => {
-        if (this.#stream !== stream || now === stream.told) return;
-        // without an answer nobody knows whether it was heard
-        stream.told = "";
-        const answer = await fetch(`${this.at}/v1/look`, { method: "POST", body: now, signal: within(10_000) });
-        if (answer.status >= 500) throw new Error(`The look was answered ${answer.status}`);
-        stream.told = now;
+        if (this.#stream !== stream) return;
+        if (now !== stream.told) {
+          // without an answer nobody knows whether it was heard
+          stream.told = "";
+          await this.#tell(now);
+          stream.told = now;
+        }
+        if (stream.forgets) await this.#tell(body(stream.forgets, []));
+        stream.forgets = "";
       }).catch(() => { setTimeout(() => this.say(), 3_000); });
     });
+  }
+
+  async #tell(look: string): Promise<void> {
+    const { status } = await fetch(`${this.at}/v1/look`, { method: "POST", body: look, signal: within(10_000) });
+    if (status >= 500) throw new Error(`The look was answered ${status}`);
   }
 
   /** An event that is none of the list. */
