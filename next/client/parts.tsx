@@ -12,9 +12,9 @@ import { t } from "./words.ts";
 /** A button that is only its icon: 44px under a finger, less with a mouse. */
 export const TOOL = "relative grid size-8.5 flex-none place-items-center rounded-sm hover:bg-hover touch:size-11";
 
-/** To the settings. Where they lead back here they take this screen's place in the history, so that Back does not open them once more. */
-export const SettingsLink = ({ size }: { size: number }) => <a className={`${TOOL} text-dim`} href={settingsAt()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}
-  onClick={(event) => { if (!FIRST_HERE || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); location.replace(event.currentTarget.href); }}><Settings size={size} /></a>;
+/** To the settings. Where they lead back here they take this screen's place in the history, so that Back does not open them once more. Without a PC that is `on` they do not open, and Back is the way here. */
+export const SettingsLink = ({ size, on }: { size: number; on: boolean }) => <a className={`${TOOL} text-dim`} href={settingsAt()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}
+  onClick={(event) => { if (!FIRST_HERE || !on || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); location.replace(event.currentTarget.href); }}><Settings size={size} /></a>;
 
 /** Where a phone's header ends. */
 export const UNDER = "top-[calc(3.25rem+env(safe-area-inset-top,0px))]";

@@ -10,12 +10,13 @@ it("leads from today's address of a pane to the same one on the new screens, whi
   expect(leads(at)).toBe(`/s/${PC}/next/#/`);
   expect(leads(`${at}#machine=local&pane=w1%3Ap2&view=chat`)).toBe(`/s/${PC}/next/#/pc/${PC}/pane/w1%3Ap2`);
   expect(leads(`${at}?machine=shell-pc-${OTHER}&pane=w1%3Ap2&view=terminal`)).toBe(`/s/${PC}/next/#/pc/${OTHER}/pane/w1%3Ap2/terminal`);
+  expect(leads(`${at}#machine=local&pane=p1&view=chat&file=notes%2Fa.md`)).toBe(`/s/${PC}/next/#/pc/${PC}/pane/p1/file/notes%2Fa.md`);
   // one that the page's PC reaches, and no device of its own
   expect(nextPane(PC, "build-box", "p1")).toBe(`/pc/${PC}/pc/build-box/pane/p1`);
 });
 
 it("leaves today's page what only that can do, and the PCs without the new screens", () => {
-  for (const own of ["#offer=x", "#settings=devices", "?file=a.md&pane=p1", "#new=1"]) expect(leads(at + own)).toBeNull();
+  for (const own of ["#offer=x", "#settings=devices", "?file=a.md", "#read=a.md", "#new=1"]) expect(leads(at + own)).toBeNull();
   expect(leads(`https://app.test/s/${OTHER}/`)).toBeNull();
   expect(leads("https://app.test/#my-pcs")).toBeNull();
 });
@@ -61,7 +62,7 @@ it("does not go round for ever with a new page that cannot reach the PC, and goe
   countBack(PC, false);
   todays();
   await goOnToNext(PC, has, "");
-  expect(localStorage.getItem("ovis:next-ready")).toBe("[]");
+  expect(localStorage.getItem("ovis:next-ready")).toBe(JSON.stringify([[PC, null]]));
   countBack(PC, true);
   await goOnToNext(PC, has, "");
   expect(localStorage.getItem("ovis:next-ready")).toBe(JSON.stringify([[PC, ""]]));
@@ -85,9 +86,9 @@ it("opens today's page once after a start at which the new one showed nothing", 
   const went = todays();
   (await load()).openNext();
   localStorage.setItem("ovis:next-opened", String(Date.now() - 60_000));
-  const page = await load();
-  page.openNext();
-  await page.goOnToNext(PC, has, "");
+  (await load()).openNext();
+  // the app, which has a copy of its own
+  await (await load()).goOnToNext(PC, has, "");
   expect(went.length).toBe(1);
   (await load()).openNext();
   nextShows();
@@ -95,26 +96,29 @@ it("opens today's page once after a start at which the new one showed nothing", 
   expect(went.length).toBe(3);
 });
 
-it("leads back from the settings to the new screen they were opened from, and nowhere from today's page that is to stay", async () => {
-  setReady(PC, "");
-  const from = `/pc/${PC}/pane/w1%3Ap2`, went = todays(`#${new URLSearchParams({ settings: "menu", today: from }).toString()}`);
+it("leads back from the settings to the new page they were opened from, also from another PC's, and nowhere from today's page that is to stay", async () => {
+  const from = `/s/${OTHER}/next/#/pc/${OTHER}/pane/w1%3Ap2`, went = todays(`#${new URLSearchParams({ settings: "menu", today: from }).toString()}`);
   (await load()).openNext();
   expect([went, visiting()]).toEqual([[], true]);
   endVisit();
-  expect(went).toEqual([`/s/${PC}/next/#${from}`]);
-  todays("#today=");
-  (await load()).openNext();
-  expect(visiting()).toBe(false);
+  expect(went).toEqual([from]);
+  for (const to of ["", "//elsewhere.test/"]) {
+    todays(`#${new URLSearchParams({ today: to }).toString()}`);
+    (await load()).openNext();
+    expect(visiting()).toBe(false);
+  }
 });
 
-it("opens today's page at each start where somebody chose that on this device, until they want the new one again", async () => {
-  setReady(PC, "");
+it("opens today's page at each start where somebody chose that on this device, until they want the new one again, also of a PC that did not join the account", async () => {
   localStorage.setItem(SCREENS, "today");
   const went = todays("#machine=local&pane=w1%3Ap2"), page = await load();
   page.openNext();
-  await page.goOnToNext(PC, has, "");
+  await page.goOnToNext(PC, { fetch: async () => new Response("", { status: 404 }) }, "");
+  expect(newFirst()).toBe(false);
+  await page.goOnToNext(PC, has, null);
   expect([went, newFirst()]).toEqual([[], true]);
   openNew();
   (await load()).openNext();
+  await (await load()).goOnToNext(PC, has, null);
   expect(went).toEqual(Array(2).fill(`/s/${PC}/next/#/pc/${PC}/pane/w1%3Ap2`));
 });

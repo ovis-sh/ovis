@@ -40,7 +40,7 @@ export interface Way {
   openAlone?: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
   today: (pc?: string, pane?: string, view?: string) => string;
-  /** The address of the settings, which only today's Ovis has. Closing them leads to the screen `back`, as it stands after `home`. Without it these screens do not come before today's in the app. */
+  /** The address of the settings, which only today's Ovis has. Closing them leads to the screen `back`, which is what stands after `home`. Without it these screens do not come before today's in the app. */
   settings?: (back: string) => string;
 }
 

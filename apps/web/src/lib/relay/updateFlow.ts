@@ -101,7 +101,7 @@ export async function loadObservedVersions(store: RelayDeviceStore = indexedDevi
 
 export async function forgetSavedPc(serverId: string, store: RelayDeviceStore = indexedDeviceStore): Promise<void> {
   await store.remove(serverId);
-  setReady(serverId, null);
+  setReady(serverId);
   const versions = new Map(observed);
   versions.delete(serverId);
   observed = versions;

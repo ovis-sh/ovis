@@ -64,7 +64,7 @@ function Strip({ pcs, read, chosen, plus, unfold }: StripProps & { plus: ReactNo
       </ul>
       {line}
       <button type="button" className={`${TOOL} text-dim`} aria-label={t.search} title={[t.search, written("search")].filter(Boolean).join(" ")} onClick={find}><Search size={16} /></button>
-      <SettingsLink size={16} />
+      <SettingsLink size={16} on={pcs.some(isOn)} />
     </nav>
   );
 }

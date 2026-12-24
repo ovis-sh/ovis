@@ -65,6 +65,5 @@ export function nextWay(shown: Shown, load: Promise<PhonePcs>): Way {
       if (tab) addressOf(url, over.signal).then((address) => { tab.location.replace(address); setTimeout(() => { over.abort(); }, HELD_MS); }, (error: unknown) => { failed(error); tab.close(); });
     } },
     today: (address, pane, view) => todays(shown.page, address, pane, view, "today"),
-    settings: (back) => `/s/${shown.page}/#${new URLSearchParams({ settings: "menu", today: back }).toString()}`,
   };
 }
