@@ -85,10 +85,10 @@ const drawnAt = async (page: Page, word: string): Promise<At> => {
   await until(async () => (at = await wordAt(page, word).catch(() => null)) !== null);
   return at!;
 };
-/** A terminal of herdr 1 with 200 lines, of which it keeps the old ones and shows what is asked for. `taken`: the last copy, once there are so many. As in Safari one that is still to come is lost with any that ends meanwhile, and it has to begin within two seconds of a press, which letting go of a button is not. */
+/** A terminal of herdr 1 with 200 lines, of which it keeps the old ones and shows what is asked for. `taken`: the last copy, once there are so many. As in Safari one that is still to come is lost with any that ends or begins meanwhile, and it has to begin within two seconds of a press, which letting go of a button is not. */
 async function oldLines(page: Page, pc: ScriptedPc) {
   await page.addInitScript(`globalThis.taken = []; globalThis.touched = 0; let pressed = -Infinity; addEventListener("copy", () => { touched += 1; }); for (const of of ["mousedown", "keydown"]) addEventListener(of, () => { pressed = performance.now(); }, true); Object.defineProperty(navigator, "clipboard", { value: {
-    writeText: async (text) => { taken.push(text); }, write: async ([item]) => { if (globalThis.old || performance.now() - pressed > 2_000) throw new Error("not here"); const before = touched, text = await (await item.getType("text/plain")).text(); if (touched !== before) throw new Error("changed"); taken.push(text); },
+    writeText: async (text) => { touched += 1; taken.push(text); }, write: async ([item]) => { if (globalThis.old || performance.now() - pressed > 2_000) throw new Error("not here"); const before = touched += 1, text = await (await item.getType("text/plain")).text(); if (touched !== before) throw new Error("changed"); taken.push(text); },
   } }); localStorage["ovis:terminal-display-mode"] = '"original"';`);
   const terminal = pc.terminal("pay"), all = Array.from({ length: 200 }, (_, row) => `row ${row}`), now = { behind: 0, above: 180 };
   let printed = all.length;
@@ -2004,6 +2004,54 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.up();
     ok((await taken(many + 1)).split("\n").length <= 20);
     await see(page.getByText("Only what shows is copied"));
+  } },
+  "a long hold of the mouse copies what it marked and ends no copy before it, and what could not be copied is told with a button": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const { all, now, taken, draw } = await oldLines(page, pc);
+    await open(TERMINAL);
+    await shows(page, "row 199");
+    const screen = (await face(page).locator(".xterm-screen").boundingBox())!, x = screen.x + 4.2 * screen.width / 60, line = (many: number): number => screen.y + (many + 0.5) * screen.height / 20;
+    const long = async (ms: number): Promise<void> => {
+      now.behind = 0;
+      draw();
+      await shows(page, "row 199");
+      const asked = pc.reached.length;
+      await page.mouse.move(x, line(15));
+      await page.mouse.down();
+      await until(() => pc.reached.length > asked);
+      await page.mouse.move(x, screen.y - 30);
+      await until(() => now.behind >= 5);
+      await Bun.sleep(ms);
+    };
+    const whole = (): string => [...all.slice(now.above - now.behind, 195), "row"].join("\n");
+    // what is copied elsewhere while it is held is older than the mark
+    await long(1_700);
+    await page.evaluate("touched += 1");
+    await page.mouse.up();
+    equal(await taken(1), whole());
+    // once its text comes late nobody knows that
+    await long(1_700);
+    await page.evaluate("touched += 1");
+    pc.delayMs = 600;
+    await page.mouse.up();
+    await see(page.getByText("Not copied").first());
+    pc.delayMs = 0;
+    await page.getByRole("button", { name: "Copy all" }).click();
+    equal(await taken(2), whole());
+    // one that waits for its text gets it, whoever presses meanwhile, and a press that marks nothing copies nothing
+    await long(0);
+    pc.delayMs = 1_200;
+    await page.mouse.up();
+    await page.mouse.move(x + 300, line(10));
+    await page.mouse.down();
+    await Bun.sleep(1_700);
+    await page.mouse.up();
+    equal(await taken(3), whole());
+    pc.delayMs = 0;
+    await page.mouse.down();
+    await Bun.sleep(1_700);
+    await page.mouse.up();
+    await Bun.sleep(200);
+    equal(await page.evaluate("taken.length"), 3);
   } },
   "a file's name and an address in the output are links, the address without the Korean right behind it": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");

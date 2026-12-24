@@ -37,8 +37,8 @@ export interface Shown {
   latch: ModifierLatch;
   /** What came of looking for a text. */
   found: Count;
-  /** A program wants to copy this, or it is all of a mark that does not show whole (`all`): this browser allows that only to a tap. */
-  copy: { text: string; all?: true } | null;
+  /** A program wants to copy this, or it is all of a mark that is not copied whole, with what is said of that (`all`): this browser allows that only to a tap. */
+  copy: { text: string; all?: string } | null;
   /** What just became of something, for a moment. */
   note: string | null;
   /** It cannot be drawn: its engine broke down again and again. */
@@ -71,6 +71,8 @@ const LEFT_MS = 1_000, UNUSED_MS = 10_000;
 const RESIZED_MS = 1_000;
 /** A copy waits no longer for what the agent said. */
 const SAID_MS = 1_000;
+/** So soon after a button is let go of nobody has copied anything else. */
+const SOON_MS = 500;
 /** Lines of the history asked for at once. */
 const HISTORY_LINES = 5_000;
 /** What moves the old lines where herdr 1 keeps them: a step of the wheel as a program is told of it, 64 up and 65 down, or a whole screen with a key. */
@@ -84,14 +86,22 @@ const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.colu
  * The browser takes a copy only at once: it holds the place for `late`, what is to be there in place of `text` a moment
  * later. "early": it does no such thing, and `text` is there. null: somebody has copied something else since, and that stays.
  */
-async function copyLate(text: string, late: Promise<string>, isLast: () => boolean, how: Write): Promise<boolean | "early" | null> {
+async function copyLate(text: string, late: Promise<string>, isLast: () => boolean, held: Write | null): Promise<boolean | "early" | null> {
   let came = false;
   void late.then(() => { came = true; });
+  const since = performance.now();
   try {
-    await how(late);
+    await (held ?? write)(late);
     return true;
-  // refused at once it knows no such thing, or allows none; later there is something newer
-  } catch { return came || !isLast() ? null : await copy(text) && "early"; }
+  } catch {
+    // the place that was held is lost with whatever was copied meanwhile, which may be older than this
+    if (held) {
+      const now = await late;
+      return isLast() ? performance.now() - since < SOON_MS && copy(now) : null;
+    }
+    // refused at once it knows no such thing, or allows none; later there is something newer
+    return came || !isLast() ? null : await copy(text) && "early";
+  }
 }
 
 /** The fonts it is measured with are here. `document.fonts.check` says so in Safari while they are still on their way. */
@@ -107,7 +117,7 @@ export class TerminalBox {
   readonly #finder: Finder;
   /** null: they are here, or a finger marks, which moves them itself. */
   readonly #long: LongMark | null;
-  readonly #place: Place;
+  readonly #place: Place | null;
   #shown: Shown = { ready: false, grid: null, foreign: false, theirs: false, asked: false, wraps: settings.wide !== "original", question: null, above: false, marks: null, marked: "", latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
   #changed = new Set<() => void>();
   #off: (() => void)[] = [];
@@ -182,7 +192,7 @@ export class TerminalBox {
       this.#look();
     };
     this.#finder = new Finder(this.view, opened.keeps, opened.finds, { count: (found) => this.#show({ found }), behind });
-    this.#place = new Place(host);
+    this.#place = touch ? null : new Place(host);
     this.#long = opened.keeps || touch ? null : new LongMark(host, this.view, opened.lines, (event) => this.view.holds(event) && this.line.line().types && (event.shiftKey || event.altKey || !this.#marksItself()), behind);
 
     const boxes = new ResizeObserver(this.#fit);
@@ -252,7 +262,7 @@ export class TerminalBox {
     cancelAnimationFrame(this.#frame);
     this.#finder.close();
     this.#long?.close();
-    this.#place.close();
+    this.#place?.close();
     const { sent } = this.view;
     this.view.dispose();
     await sent();
@@ -326,25 +336,25 @@ export class TerminalBox {
     const whole = comes.then(async (said) => said && this.view.taken(said.text, said.col)(await (this.#hearing ?? this.#said)));
     // Safari gives up what is still to come once anything touches the clipboard, as the browser's own copy does at its end
     if (copying) await new Promise((done) => setTimeout(done));
-    const done = this.copy(text, whole.then((all) => all ?? text)), mine = this.#copied, early = await done, all = await whole;
+    const done = this.copy(text, whole.then((all) => all ?? text)), mine = this.#copied, copied = await done, all = await whole;
     if (all !== null) keep(all);
     // something else was marked or copied since
     if (this.#closed || this.#copied !== mine) return;
     this.#offer(all ?? text);
-    if (all === null ? moved() : early) this.note(t.partCopied);
-    if (all !== null && early) this.#show({ copy: { text: all, all: true } });
+    if (copied && (all === null ? moved() : copied === "early")) this.note(t.partCopied);
+    if (all !== null && (copied === false || copied === "early")) this.#show({ copy: { text: all, all: copied ? t.partCopied : t.notCopied } });
   }
-  /** Whether `text` is there by now, and not what comes `late`. */
-  async copy(text: string, late?: Promise<string>): Promise<boolean> {
+  /** Whether it is copied; "early" and null as with `copyLate`. */
+  async copy(text: string, late?: Promise<string>): Promise<boolean | "early" | null> {
     const mine = this.#copied = { all: late ?? text }, isLast = (): boolean => this.#copied === mine;
     this.#show({ copy: null });
-    const typing = document.activeElement === this.view.field, held = this.#place.take();
-    const done = await (late ? copyLate(text, late.then((now) => isLast() ? now : this.#copied.all), isLast, held ?? write) : held ? held(Promise.resolve(text)).then(() => true, () => copy(text)) : copy(text));
-    if (this.#closed || done === null) return false;
+    const typing = document.activeElement === this.view.field, held = this.#place?.take() ?? null;
+    const done = await (late || held ? copyLate(text, Promise.resolve(late ?? text).then((now) => isLast() ? now : this.#copied.all), isLast, held) : copy(text));
+    if (this.#closed || done === null) return done;
     // without HTTPS a copy takes the focus, and the keyboard with it. Who is somewhere else by now stays there
     if (typing && document.activeElement === document.body) this.view.focus();
     this.note(done ? t.copied : t.notCopied);
-    return done === "early";
+    return done;
   }
   /** What a program wanted to copy stays where it is. */
   uncopied(): void { this.#show({ copy: null }); }
