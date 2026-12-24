@@ -36,13 +36,11 @@ export const HOST_USE_ROUTES: Readonly<Record<string, TelemetryCounter>> = {
 
 interface Batch { generation: number | null; day: string; add: Partial<Record<TelemetryCounter, number>>; shown: Set<TelemetryShown>; timer: Timer }
 
-export class HostUse {
+/** What is used on one side of a day, a minute's worth at a time. */
+export class Uses {
   private batch: Batch | null = null;
-  /** the queued messages seen: the counting generation each began in (null: nothing was counted), and whether it was told as stuck.
-   * Of one from before the notice or an off nothing is told after it. */
-  private readonly waiting = new Map<string, { of: number | null; stuck: boolean }>();
 
-  constructor(private readonly options: {
+  constructor(protected readonly options: {
     /** the counting generation now, or null while nothing is counted */
     generation: () => number | null;
     now: () => number;
@@ -50,7 +48,8 @@ export class HostUse {
     arm: (fn: () => void, ms: number) => Timer;
   }) {}
 
-  private open(): Batch {
+  /** What was used or shown since the last minute's telling; to be told also where it stays empty: that side was open. */
+  open(): Batch {
     const day = new Date(this.options.now()).toISOString().slice(0, 10);
     if (this.batch !== null && this.batch.day !== day) this.flush();
     return this.batch ??= { generation: this.options.generation(), day, add: {}, shown: new Set(), timer: this.options.arm(() => this.flush(), FLUSH_MS) };
@@ -68,6 +67,12 @@ export class HostUse {
     batch.timer.clear();
     if (batch.generation !== null) this.options.tell({ add: batch.add, shown: [...batch.shown].sort(), generation: batch.generation, day: batch.day });
   }
+}
+
+export class HostUse extends Uses {
+  /** the queued messages seen: the counting generation each began in (null: nothing was counted), and whether it was told as stuck.
+   * Of one from before the notice or an off nothing is told after it. */
+  private readonly waiting = new Map<string, { of: number | null; stuck: boolean }>();
 
   /** One request this server answered, by its route: refused ones are no use. `lanHttps`: it came over the home network's HTTPS. */
   request(request: Request, route: string | undefined, status: number, lanHttps: boolean): void {

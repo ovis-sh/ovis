@@ -82,6 +82,7 @@ import { mergeAccountState } from "./account/account-merge.ts";
 import { openAccountMove } from "./account/account-move-open.ts";
 import { openPcAccountSocket } from "./account/recovery-server.ts";
 import { JoinNotices } from "./services/access/join-notices.ts";
+import { nextCounts } from "./services/next-counts.ts";
 import { Telemetry } from "./services/telemetry.ts";
 import { UsageService } from "./services/usage/usage.ts";
 import { createSystemSampler } from "./services/system-stats.ts";
@@ -713,6 +714,7 @@ export function createServer(
       },
       access: alertAccess(devices),
       muted: (pane) => paneAlertsMuted(preferences.get().muted_panes, LOCAL_MACHINE, pane),
+      ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
     }),
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({

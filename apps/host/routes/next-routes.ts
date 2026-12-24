@@ -2,6 +2,7 @@ import { jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { connectionData } from "../core/index.ts";
 import { isNextApi } from "../services/access/auth.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
+import { cameBy } from "../services/next-counts.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
@@ -16,7 +17,7 @@ export const alertAccess = (devices: Pick<DeviceStore, "gated" | "failsClosed" |
  * The one door from this host to the new Ovis (next/server). Who may come in is decided before it, as for every route
  * here; next/ itself knows neither devices nor tokens.
  */
-export function nextRoutes({ request, url, pathname, ctx, permissions }: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
+export function nextRoutes({ request, url, pathname, ctx, permissions, loopback, requestIngress }: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { next, devices } = ctx.services;
   if (!isNextApi(pathname)) return NO_ROUTE;
   setRequestRoute("/v1");
@@ -28,5 +29,9 @@ export function nextRoutes({ request, url, pathname, ctx, permissions }: RouteRe
     if (ctx.upgrade(request, { data: connectionData({ relay, ...permissions.terminalGrant() }) })) return undefined;
   }
   ctx.timeout(request, 60);
+  if (pathname === "/v1/counts") {
+    const way = requestIngress();
+    cameBy(request, way === "direct" ? loopback ? "local" : "lan" : way);
+  }
   return next.fetch(request, permissions.streamLifetime(devices), permissions.alertOwner === undefined ? OPEN : permissions.alertOwner, !permissions.readOnly).then((answer) => answer ?? NO_ROUTE);
 }

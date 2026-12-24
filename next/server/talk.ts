@@ -2,6 +2,7 @@ import type { Press } from "../agents/agent.ts";
 import { effortsNow } from "../protocol/models.ts";
 import type { Answer, Message, ModelChange, Receipt, Stop } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
+import type { Begins } from "./counts.ts";
 import { alike, type Look, type Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
@@ -52,21 +53,25 @@ export class Talk {
   constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts, private readonly turns: Turns) {}
 
   /** `access` ends when the one who asks may type no more: from then on no key goes in for them. */
-  answer(pane: string, given: Answer, access?: AbortSignal): Promise<Receipt> {
-    return this.#once(pane, given.request, () => this.#answer(pane, given, access));
+  answer(pane: string, given: Answer, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
+    return this.#once(pane, given.request, () => this.#answer(pane, given, access), begins);
   }
 
   /** Into the terminal at once: what works on something else puts it into its own queue. */
-  message(pane: string, given: Message, access?: AbortSignal): Promise<Receipt> {
-    return this.#once(pane, given.request, () => this.#message(pane, given, access));
+  message(pane: string, given: Message, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
+    return this.#once(pane, given.request, () => this.#message(pane, given, access), begins);
   }
 
-  stop(pane: string, { request }: Stop, access?: AbortSignal): Promise<Receipt> {
-    return this.#once(pane, request, () => this.#stop(pane, access));
+  stop(pane: string, { request }: Stop, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
+    return this.#once(pane, request, () => this.#stop(pane, access), begins);
   }
 
-  #once(pane: string, request: string, act: () => Promise<Result>): Promise<Receipt> {
-    return this.receipts.once(request, () => this.turns.take(pane, act));
+  #once(pane: string, request: string, act: () => Promise<Result>, begins?: Begins): Promise<Receipt> {
+    return this.receipts.once(request, () => this.turns.take(pane, async () => {
+      const ends = begins?.(), result = await act();
+      ends?.(result);
+      return result;
+    }));
   }
 
   async #answer(pane: string, { question: id, options, text }: Answer, access?: AbortSignal): Promise<Result> {
@@ -162,8 +167,8 @@ export class Talk {
   }
 
   /** Takes another model or effort, with the program's own words at its own line, and only while it rests. */
-  model(pane: string, to: ModelChange, access?: AbortSignal): Promise<Receipt> {
-    return this.#once(pane, to.request, () => this.#model(pane, to, access));
+  model(pane: string, to: ModelChange, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
+    return this.#once(pane, to.request, () => this.#model(pane, to, access), begins);
   }
   async #model(pane: string, to: ModelChange, access?: AbortSignal): Promise<Result> {
     let typed = false;

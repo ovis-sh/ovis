@@ -33,9 +33,9 @@ export class Alerts {
   #begun = false;
 
   /**
-   * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now.
+   * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now. `delivered` hears of each call that a device was sent.
    */
-  constructor(private readonly push: Push, private readonly file: string, private readonly list: Pick<List, "listen">, private readonly busy: () => boolean) {}
+  constructor(private readonly push: Push, private readonly file: string, private readonly list: Pick<List, "listen">, private readonly busy: () => boolean, private readonly delivered = (): void => {}) {}
 
   /** The list is listened to while a device wants alerts, and never otherwise. To be called when that may have changed. */
   follow(): Promise<void> {
@@ -106,7 +106,7 @@ export class Alerts {
         if (call.to.includes(device.endpoint) || !wants(device.wishes) || now < call.due - early) continue;
         call.to.push(device.endpoint);
         this.#keep();
-        void this.push.send(device.endpoint, alertOf(call, device), { lasting: call.kind !== "finished", still: () => this.#calls.get(call.pane.id) === call });
+        void this.push.send(device.endpoint, alertOf(call, device), { lasting: call.kind !== "finished", still: () => this.#calls.get(call.pane.id) === call }).then((taken) => { if (taken) this.delivered(); });
       }
     }
   }

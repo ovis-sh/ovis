@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Chats } from "./chats.ts";
+import { type Counts, delivered, inMessage } from "./counts.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Input, Runtime, State } from "./runtime.ts";
@@ -20,7 +21,7 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
   const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns());
   let program = "";
   return {
-    typed, look: async () => { program = (await chats.program("p"))!; }, change: async (to: { model: string } | { effort: string }) => await talk.model("p", { request: crypto.randomUUID(), program, ...to }), stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
+    typed, talk, look: async () => { program = (await chats.program("p"))!; }, change: async (to: { model: string } | { effort: string }) => await talk.model("p", { request: crypto.randomUUID(), program, ...to }), stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null })).result,
     answer: async (text: string) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text })).result,
   };
@@ -113,6 +114,17 @@ it("sends a message of so many lines that nothing but them is on the screen, and
   const { message, typed } = pane("codex", (after) => after === 1 ? `${lines.slice(-39).join("\n")}\n${"─".repeat(80)}` : idle, (after) => ({ mark: after > 1 ? "3" : "1" }));
   expect(await message(lines.join("\n"))).toBe("delivered");
   expect(typed.at(-1)).toEqual({ key: "enter" });
+}, 10_000);
+
+it("counts what was done, once for a request that is made again, and not what was refused", async () => {
+  const used: string[] = [], request = new Request("http://pc/v1/panes/p/stop"), counts = { used: (_, names) => { used.push(...names); } } as Partial<Counts> as Counts;
+  const { talk } = pane("claude", () => "", (after) => ({ status: after ? "idle" : "working" })), again = crypto.randomUUID();
+  const stop = () => talk.stop("p", { request: again }, undefined, delivered(counts, request, ["composer_stop"]));
+  expect([await stop(), await stop()].map(({ result }) => result)).toEqual(["delivered", "delivered"]);
+  // no line for messages is on this screen
+  await talk.message("p", { request: crypto.randomUUID(), text: "hello", files: [], conversation: null }, undefined, delivered(counts, request, ["chat_send"]));
+  expect(used).toEqual(["composer_stop"]);
+  expect([["/clear", []], ["/home/me is full", []], ["look", ["a.png"]]].map(([text, files]) => inMessage({ text, files } as { text: string; files: string[] }))).toEqual([["chat_send", "composer_slash"], ["chat_send"], ["chat_send", "composer_attach"]]);
 }, 10_000);
 
 // its stand-in for Claude Code is a script of a shell
