@@ -13,7 +13,7 @@ import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { ownOf, Pcs, waitingAfter } from "./pcs.ts";
+import { ownOf, Pcs, seenWith, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List } from "./screens/list.tsx";
@@ -60,11 +60,13 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   // a pane opened by its address comes first; the list behind it is made ready once it stands
   const [ready, setReady] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
-  const chosen = at["pane"] === undefined ? undefined : `${at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`}|${at["pane"]}`;
+  const address = at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`, chosen = at["pane"] === undefined ? undefined : `${address}|${at["pane"]}`;
   useEffect(() => { if (here && chosen !== undefined) view(chosen); });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
   useEffect(() => { news.look(looked); });
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
+  // before the list is drawn, whose link to this pane leads to the face one sees
+  if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
   const list = <List {...given} chosen={chosen} />;
   const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
   // under the open list of a phone it waits: the list itself tells who asks

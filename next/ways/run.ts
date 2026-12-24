@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { type Browser, chromium, type Page, webkit } from "playwright-core";
 import { type ScriptedPc, serve } from "./server.ts";
 import { shop } from "./shop.ts";
-import { WAYS } from "./ways.ts";
+import { TERMINAL_WAYS } from "./ways.terminal.ts";
+import { type Ways, WAYS } from "./ways.ts";
 
 /**
  * `bun next/ways/run.ts [word…]`: every way of ways.ts whose name has the words, on Chromium and WebKit at the size of a
@@ -27,12 +28,18 @@ const LIMIT_MS = 20_000;
 /** What WebKit reports though the page did nothing wrong: a request that a reload ended, and heights that settle a frame later. */
 const NOISE = /access control checks|ResizeObserver loop/;
 const words = process.argv.slice(2);
-const ways = Object.entries(WAYS).filter(([name]) => words.every((word) => name.includes(word))).flatMap(([name, way]) => [{ name, way, first: false }, { name: `${name}, these screens first`, way, first: true }]);
+const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS }).flatMap(([name, way]) => [{ name, way, first: false }, { name: `${name}, these screens first`, way, first: true }])
+  .filter(({ name }) => words.every((word) => name.includes(word)));
 const browsers = [["chromium", chromium], ["webkit", webkit]] as const;
 
-async function walk(browser: Browser, way: (typeof WAYS)[string], first: boolean): Promise<void> {
+async function walk(browser: Browser, way: Ways[string], first: boolean): Promise<void> {
   const pcs = shop(), server = serve(() => pcs, DIST, 0, first);
-  const context = await browser.newContext({ viewport: way.size ?? { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: "en-US" });
+  const { device } = way, touch = device?.touch !== 0;
+  const context = await browser.newContext({ viewport: way.size ?? { width: 390, height: 844 }, hasTouch: touch, isMobile: touch, locale: "en-US", ...device?.userAgent ? { userAgent: device.userAgent } : {} });
+  if (device) await context.addInitScript(({ platform, touch }) => {
+    Object.defineProperty(navigator, "platform", { get: () => platform });
+    Object.defineProperty(navigator, "maxTouchPoints", { get: () => touch });
+  }, device);
   const faults: string[] = [];
   try {
     const page = await context.newPage();
@@ -49,15 +56,16 @@ async function walk(browser: Browser, way: (typeof WAYS)[string], first: boolean
 }
 
 if (!["chromium", "webkit", undefined].includes(process.env["OVIS_WAYS_BROWSER"])) throw new Error("OVIS_WAYS_BROWSER is chromium, webkit, or both without it");
-let failed = 0;
+let failed = 0, walked = 0;
 const began = performance.now();
 await Promise.all(browsers.filter(([name]) => (process.env["OVIS_WAYS_BROWSER"] ?? name) === name).map(async ([engine, type]) => {
   const browser = await type.launch(engine === "chromium" && process.env["CHROME_PATH"] ? { executablePath: process.env["CHROME_PATH"] } : {});
-  const queue = [...ways];
+  const queue = ways.filter(({ way: { on } }) => (on ?? engine) === engine);
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const { name, way, first } = next, start = performance.now();
       const fault = await walk(browser, way, first).then(() => null, (error: unknown) => error instanceof Error ? error : new Error(JSON.stringify(error)));
+      walked += 1;
       if (fault) failed += 1;
       console.log(`${fault ? "FAIL" : "ok  "} ${engine.padEnd(8)} ${name} (${((performance.now() - start) / 1000).toFixed(1)} s)${fault ? `\n${fault.stack}` : ""}`);
     }
@@ -65,4 +73,4 @@ await Promise.all(browsers.filter(([name]) => (process.env["OVIS_WAYS_BROWSER"] 
   await browser.close();
 }));
 console.log(`${ways.length} ways, ${failed} failed, ${((performance.now() - began) / 1000).toFixed(1)} s`);
-process.exit(failed > 0 || ways.length === 0 ? 1 : 0);
+process.exit(failed > 0 || walked === 0 ? 1 : 0);

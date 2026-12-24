@@ -3,6 +3,8 @@ import { Check, Settings, SquareTerminal, TriangleAlert } from "lucide-react";
 import type { Status } from "../protocol/v1.ts";
 import logoDark from "./logo-dark.png";
 import logoLight from "./logo-light.png";
+import { later } from "./later.ts";
+import { marksOf } from "./marks-of.ts";
 import { use } from "./used.ts";
 import { FIRST_HERE, settingsAt } from "./way.ts";
 import { t } from "./words.ts";
@@ -20,15 +22,16 @@ export const UNDER = "top-[calc(3.25rem+env(safe-area-inset-top,0px))]";
 /** The name of the app, for dark and for light. */
 export const Logo = ({ height }: { height: number }) => <>{[["for-dark", logoDark], ["for-light", logoLight]].map(([kind, src]) => <img key={kind} className={`${kind} flex-none`} style={{ height }} src={src} alt="Ovis" />)}</>;
 
-/** The marks of the agents: a new one is its file, named by the agent's id. */
-const MARKS = new Map(Object.entries(import.meta.glob<string>("./marks/*.svg", { query: "?raw", import: "default", eager: true }))
-  .map(([path, svg]) => [path.slice("./marks/".length, -".svg".length), svg]));
+/** The marks of the agents most people have. The others come with the first of them. */
+const MARKS = marksOf(import.meta.glob<string>("./marks/{claude,codex,agy,pi,opencode,omp,grok,copilot,cursor,amp}.svg", { query: "?raw", import: "default", eager: true }));
+const useMarks = later(() => import("./marks.ts"));
 
 /** The agent's mark; an unknown one has its first letter in a circle, a plain terminal its icon. */
 export function Mark({ agent, size = 18, tint = "" }: { agent: { id: string; name: string } | null; size?: number; tint?: string }) {
-  const svg = agent && MARKS.get(agent.id);
+  const usual = agent && MARKS.get(agent.id), others = useMarks(agent !== null && !usual), svg = usual || (agent && others?.MARKS.get(agent.id));
   const given = { className: `mark grid flex-none place-items-center overflow-hidden not-italic ${tint}`, style: { width: size, height: size }, "aria-hidden": true };
   if (svg) return <i {...given} dangerouslySetInnerHTML={{ __html: svg }} />;
+  if (agent && !others) return <i {...given} />;
   return <i {...given}>{agent ? <b className="grid size-full place-items-center rounded-full border border-current bg-raised text-2xs" style={{ color: `oklch(0.65 0.13 ${hueOf(agent.id)})` }}>{agent.name.slice(0, 1).toUpperCase()}</b> : <SquareTerminal size={size} />}</i>;
 }
 /** Always the same colour for one name, and mostly another for another. */
