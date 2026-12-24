@@ -213,7 +213,7 @@ export class Talk {
       const still = async (): Promise<boolean> => await this.chats.program(pane) === to.program;
       const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && quiet(now!) && line(now!) === "draft" && squeeze(models.written(now!.screen)) === squeeze(change.words);
       const { seen, look: pasted } = await this.#see(pane, stands, 1);
-      if (!seen || !await still() || !stands(await stillAs(pasted))) return { result: "unclear" };
+      if (!seen || !pasted || !await still() || !stands(await stillAs(await this.#look(pane)))) return { result: "unclear" };
       await this.#press(pane, "enter", access);
 
       let last: { press: Press; at: number } | undefined, lost = 0;

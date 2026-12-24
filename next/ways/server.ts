@@ -1,5 +1,5 @@
 import { join, normalize, resolve } from "node:path";
-import { Again, type Agents, Answer, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace } from "../protocol/v1.ts";
+import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
@@ -10,6 +10,10 @@ export class ScriptedPc {
   readonly details = new Map<string, string>();
   readonly #terminals = new Map<string, ScriptedTerminal>();
   commands: Commands["commands"] = [];
+  /** What was asked beside a conversation, and what is answered to it, once `answering` is over. */
+  readonly asides: AsideQuestion[] = [];
+  aside: AsideAnswer = { failed: "failed" };
+  answering: Promise<void> = Promise.resolve();
   /** By pane, what its program runs and offers. */
   readonly runs = new Map<string, Runs>();
   readonly models = new Map<string, Models>();
@@ -146,12 +150,18 @@ export class ScriptedPc {
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen|changes|model)(?:\/(.+))?$/.exec(path) ?? [];
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|aside|seen|changes|model)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
     if (what === "chat") return entry ? Response.json({ text: this.details.get(decodeURIComponent(entry)) ?? "" }) : this.#chat(pane, query);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
+    if (what === "aside") {
+      const asked = await request.json() as AsideQuestion;
+      this.asides.push(asked);
+      await this.answering;
+      return new Response(`  ${JSON.stringify(this.aside)}`, { headers: { "content-type": "application/x-ndjson" } });
+    }
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
     if (what === "model" && request.method === "GET") return this.models.has(pane) ? Response.json(this.models.get(pane)) : new Response(null, { status: 502 });
     if (what === "seen") {

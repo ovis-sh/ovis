@@ -6,8 +6,8 @@ const only = <T>(found: readonly T[]): T | undefined => found.length === 1 ? fou
 /** The one of `models` that runs. Some programs write its name where they list an id, or leave out from whom it is had; where that may be two, it is none. */
 export function listedAs(models: readonly Listed[], { model }: Runs): Listed | undefined {
   if (!model) return undefined;
-  const named = only(models.filter(({ name }) => name === model.name)), ending = only(models.filter(({ id }) => id.endsWith(`/${model.id}`)));
-  return models.find(({ id }) => id === model.id) ?? (named && ending && named !== ending ? undefined : named ?? ending);
+  const named = only(models.filter(({ name }) => name === model.name)), ending = models.filter(({ id }) => id.endsWith(`/${model.id}`));
+  return models.find(({ id }) => id === model.id) ?? (ending.length === 0 ? named : named && named !== ending[0] ? undefined : only(ending));
 }
 
 /** The efforts that can be picked now: where nobody knows what runs, those that every model has. */

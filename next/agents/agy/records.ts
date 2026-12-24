@@ -6,7 +6,20 @@ import { fileURLToPath } from "node:url";
 import type { Records } from "../agent.ts";
 import { type Json, jsonlRecords, type Named, type Told } from "../jsonl.ts";
 
-const HOME = join(homedir(), ".gemini", "antigravity-cli"), BRAIN = join(HOME, "brain");
+const HOME = join(homedir(), ".gemini", "antigravity-cli");
+export const BRAIN = join(HOME, "brain");
+
+/** How a side question begins: never the conversation of a pane, whatever words of one stand in it. */
+export const BESIDE = "<ovis-side-question/>";
+/** Whether it is one, by its path, once its first line is there. */
+const beside = new Map<string, boolean>();
+async function isBeside(path: string): Promise<boolean> {
+  const known = beside.get(path);
+  if (known !== undefined) return known;
+  const head = await Bun.file(path).slice(0, 1_000).text().catch(() => ""), is = head.includes(`"content":"<USER_REQUEST>\\n${BESIDE}`);
+  if (is || head.length > 500) beside.set(path, is);
+  return is;
+}
 
 /** The one herdr names, then the newest of all: in Antigravity's own list, which knows the folders, one stands only later. */
 const of: Records["of"] = async ({ session, folder, past }) => {
@@ -15,7 +28,8 @@ const of: Records["of"] = async ({ session, folder, past }) => {
     const path = join(BRAIN, name, ".system_generated", "logs", "transcript_full.jsonl");
     return await stat(path).then(({ mtimeMs }) => ({ path, at: name === session ? Infinity : mtimeMs }), () => null);
   }));
-  return found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 40).map(({ path }) => path);
+  const newest = found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 60).map(({ path }) => path), aside = await Promise.all(newest.map(isBeside));
+  return newest.filter((_, i) => !aside[i]).slice(0, 40);
 };
 
 /** `file:` and each folder it works in, in the list's words. */

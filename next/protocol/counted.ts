@@ -9,7 +9,7 @@ export const NOTICE = 7;
 
 /** What the server counts itself, once it has done it. */
 export const DONE = [
-  "chat_send", "close_pane_by_button", "composer_stop", "file_save", "model_change", "new_tab_by_button", "split_by_button", "stopped_restore",
+  "chat_send", "close_pane_by_button", "composer_stop", "file_save", "model_change", "new_tab_by_button", "new_workspace_by_button", "session_resume", "split_by_button", "stopped_restore",
 ] as const;
 /** What only the page knows: it was pressed there, and nothing is asked of the server. `to_next`: somebody came from today's page. */
 export const PRESSED = [
