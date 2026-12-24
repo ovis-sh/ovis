@@ -99,8 +99,8 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     const beside = besideOf(gone.pc, pc!, gone.pane), next = beside === undefined ? "/" : linkTo(pc!, beside).slice(HOME.length);
     // under the list of a phone it is only another one that waits there
     if (!here || beside === undefined) remember(LAST, beside === undefined ? null : next);
-    stood.current = undefined;
-    if (!here) return again((n) => n + 1);
+    if (!here) { stood.current = undefined; return again((n) => n + 1); }
+    // it is drawn as it was until the address is another: a phone takes a moment to go back, and more may come in meanwhile
     const mine = ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS;
     if (mine) led = performance.now();
     go(HOME + next, true, !mine);

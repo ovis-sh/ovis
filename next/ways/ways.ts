@@ -2171,6 +2171,24 @@ export const WAYS: Ways = {
     await stands("/next/pane/export");
   } },
 
+  "what comes in while a phone goes back from a pane that ended does not leave that behind its list": { async walk({ page, pc, open }) {
+    // a phone takes a moment for it
+    await page.addInitScript(() => { const back = history.back.bind(history); history.back = () => { setTimeout(back, 500); }; });
+    pc.gone("question:q1");
+    await open("/next/");
+    await page.getByRole("link", { name: /환불 화면/ }).first().tap();
+    await until(() => new URL(page.url()).pathname === "/next/pane/refund");
+    pc.ends("refund");
+    await Bun.sleep(100);
+    pc.change("count", { title: "another name" });
+    await Bun.sleep(100);
+    equal(await page.getByText("This terminal is not open any more.").count(), 0);
+    await until(() => new URL(page.url()).pathname === "/next/");
+    await see(page.getByRole("dialog"));
+    await Bun.sleep(200);
+    equal(await page.getByText("This terminal is not open any more.").count(), 0);
+  } },
+
   "a wide window opens at what was looked at last, here or before that in today's screens": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
     const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path);
     pc.gone("question:q1");
