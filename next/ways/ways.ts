@@ -139,10 +139,11 @@ export const WAYS: Ways = {
   } },
 
   "several answers and one's own words": { async walk({ page, pc, open }) {
-    const choice: Question = { ...push(), text: "Which checks?", about: null, many: true, write: true, options: ["Lint", "Types", "Unit"].map((label, i) => ({ id: String(i + 1), label, detail: null })) };
+    const choice: Question = { ...push(), text: "Which checks?", about: null, many: true, write: true, options: ["Lint (Recommended)", "Types", "Unit"].map((label, i) => ({ id: String(i + 1), label, detail: null })) };
     pc.put(choice);
     pc.onAnswer = () => { pc.gone("question:q1"); if (pc.typed.length === 1) pc.put({ ...choice, id: "q2", many: false }); };
     await open();
+    await see(card(page).getByText("Recommended", { exact: true }));
     await tap(option(page, 3));
     await option(page, 1).tap();
     await page.getByRole("button", { name: "Send answer" }).tap();
@@ -597,11 +598,21 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Paste as text" }).first().tap();
     await until(async () => await box(page).inputValue() === `run the load test${long}`);
     equal(await page.getByText("pasted-text.txt").count(), 0);
-    await page.getByRole("button", { name: "Remove pasted-text-2.txt" }).tap();
-    await box(page).fill("x".repeat(19_950));
+    // what the keyboard of a phone kept comes as if it was typed; it takes the place of what is selected
+    await box(page).selectText();
+    await page.keyboard.insertText(long);
+    await see(page.getByText("pasted-text-3.txt"));
+    equal(await box(page).inputValue(), "");
+    for (const n of [2, 3]) await page.getByRole("button", { name: `Remove pasted-text-${n}.txt` }).tap();
+    await box(page).focus();
+    for (let i = 0; i < 14; i++) await page.keyboard.insertText("x".repeat(1_425));
     await see(page.getByText("50 characters left"));
     await box(page).fill("/nosuch");
     await see(page.getByText("No command matches."));
+    pc.change("pay", { status: "working" });
+    await box(page).press("Escape");
+    await gone(page.getByText("No command matches."));
+    pc.change("pay", { status: "idle" });
     await box(page).fill("");
     pc.change("pay", { status: "working" });
     await see(page.getByRole("button", { name: "Stop" }));
@@ -974,16 +985,20 @@ export const WAYS: Ways = {
     await see(page.getByText("the whole file"));
 
     // a change by its lines, a command as one types it, a plan by its steps
-    pc.another("pay", talk({ type: "tool", name: "Edit", summary: "src/a.ts" }, { type: "tool", name: "Bash", summary: "Run the tests" }, { type: "tool", name: "TodoWrite", summary: "Plan" }));
+    pc.another("pay", talk({ type: "tool", name: "Edit", summary: "src/a.ts" }, { type: "tool", name: "Bash", summary: "Run the tests" }, { type: "tool", name: "TodoWrite", summary: "Plan" }, { type: "tool", name: "exec", summary: "git status" }));
     pc.details.set("e0", { given: { file_path: "src/a.ts", old_string: "one\ntwo\nthree", new_string: "one\n2\nthree" }, answer: "The file was updated" });
     pc.details.set("e1", { given: { command: "bun test\nbun run lint", description: "Run the tests" }, answer: Array.from({ length: 40 }, (_, i) => `test ${i + 1}`).join("\n") });
     pc.details.set("e2", { given: { todos: [{ content: "Look", status: "completed" }, { content: "Write", status: "in_progress" }] }, answer: null });
-    await page.getByRole("button", { name: /1 edit · 1 command/ }).tap();
-    for (const name of [/src\/a.ts/, /Run the tests/, /Plan/]) await page.getByRole("button", { name }).tap();
+    pc.details.set("e3", { given: { command: "git status", script: "await run('git status');\nawait run('rm -rf build');", cwd: "/home/me/shop" }, answer: null });
+    await page.getByRole("button", { name: /1 edit · 2 commands/ }).tap();
+    for (const name of [/src\/a.ts/, /Run the tests/, /Plan/, /git status/]) await page.getByRole("button", { name }).tap();
     const lines = async (): Promise<string[]> => (await page.locator(".work pre").first().locator("div div").allTextContents()).map((line) => line.trimEnd());
     await until(async () => JSON.stringify(await lines()) === JSON.stringify(["  one", "- two", "+ 2", "  three"]));
     equal(await page.getByText("The file was updated").count(), 0);
     await see(page.getByText("bun run lint"));
+    // a script by all of it, and not by the first command in it alone
+    await see(page.getByText("rm -rf build"));
+    await see(page.getByText("cwd: /home/me/shop"));
     equal(await page.getByText("description").count(), 0);
     equal(await page.getByText("test 40").count(), 0);
     await page.getByRole("button", { name: "Show all 40 lines" }).tap();
@@ -995,7 +1010,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
     const long = Array.from({ length: 30 }, (_, i) => `${i + 1}. order ${i + 1}`).join("\n");
-    pc.another("pay", talk({ type: "user", text: long }, { type: "text", text: "I look first.", update: true }, { type: "tool", name: "Bash", summary: "bun test", ok: false }, { type: "text", text: "**Two** orders\n\n```ts\nconst a = 1;\n```" }, { type: "user", text: "thanks" }));
+    pc.another("pay", talk({ type: "user", text: long }, { type: "text", text: "I look first.", update: true }, { type: "tool", name: "Bash", summary: "bun test", ok: false }, { type: "text", text: "**Two** orders\n\n```sh\n# __init__\n```" }, { type: "user", text: "1. yes\n3. no" }));
     await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { globalThis.taken = text; } } })");
     await open();
     await see(page.getByText(/· 1 failed/));
@@ -1004,9 +1019,10 @@ export const WAYS: Ways = {
     await page.getByText("I look first.").tap();
     await until(async () => await shown(1) === "1" && await shown(2) === "0");
     await page.getByRole("button", { name: "Copy as markdown" }).click();
-    await until(async () => await taken() === "**Two** orders\n\n```ts\nconst a = 1;\n```");
+    await until(async () => await taken() === "**Two** orders\n\n```sh\n# __init__\n```");
     await page.getByRole("button", { name: "Copy as plain text" }).click();
-    await until(async () => await taken() === "Two orders\n\nconst a = 1;\n");
+    await until(async () => await taken() === "Two orders\n\n# __init__");
+    equal(await page.locator(".me li[value='3']").last().textContent(), "no");
     // a long message of one's own is folded, and copied whole
     await show(page.getByRole("button", { name: "Show full message" }));
     await page.getByText("order 1", { exact: true }).tap();
@@ -1021,31 +1037,38 @@ export const WAYS: Ways = {
 
   "tables, long code, boxes and links of a reply are as they were": { size: { width: 1100, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    const code = Array.from({ length: 40 }, (_, i) => `const n${i} = ${i};`).join("\n"), table = '| name | value |\n|---|---|\n| **a** | 1<br>2 |\n| b, c | "3" |';
-    pc.another("pay", talk({ type: "text", text: `> [!WARNING]\n> Not deployed.\n\n> [!OTHER]\n> A quote.\n\n${table}\n\n\`\`\`ts title="src/n.ts"\n${code}\n\`\`\`\n\nhttps://github.com/ovis-sh/ovis/pull/7825 and [the issue](https://github.com/ovis-sh/ovis/issues/1), 5 <br> 6` }));
+    const code = Array.from({ length: 120 }, (_, i) => `const n${i} = ${i};`).join("\n"), table = '| name | value |\n|---|---|\n| **a** | **1<br>2** |\n| b, c | "3" |\n| =1+1 | -5 |';
+    pc.another("pay", talk({ type: "text", text: `> [!WARNING]\n> Not [deployed][1].\n>\n> At all.\n\n[1]: https://example.com/\n\n> [!OTHER]\n> A quote.\n\nIt is in docs/plan.md로 and \`notes.md\`.\n\n${table}\n\n\`\`\`ts title="src/n.ts"\n${code}\n\`\`\`\n\nhttps://github.com/ovis-sh/ovis/pull/7825 and [the issue](https://github.com/ovis-sh/ovis/issues/1), 5 <br> 6` }));
     await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { globalThis.taken = text; } } })");
     await open();
     const taken = (): Promise<unknown> => page.evaluate("globalThis.taken");
     await show(page.getByRole("note"));
-    await see(page.getByText("Not deployed."));
-    equal(await page.getByRole("note").innerText().then((said) => said.replace(/\s+/g, " ").trim()), "Warning Not deployed.");
+    await see(page.getByRole("note").getByRole("link", { name: "deployed" }));
+    equal(await page.getByRole("note").innerText().then((said) => said.replace(/\s+/g, " ").trim()), "Warning Not deployed. At all.");
     await see(page.locator("blockquote", { hasText: "[!OTHER]" }));
+    // what only says where a link leads
+    equal(await page.getByText("[1]:").count(), 0);
     await page.getByRole("button", { name: "Copy table as CSV" }).tap();
-    await until(async () => await taken() === 'name,value\na,"1\n2"\n"b, c","""3"""');
+    await until(async () => await taken() === 'name,value\na,"1\n2"\n"b, c","""3"""\n\'=1+1,-5');
     await page.getByRole("button", { name: "Copy table as Markdown" }).tap();
     await until(async () => await taken() === table);
-    const listing = page.locator("figure"), last = listing.getByText("n39");
+    const listing = page.locator("figure"), last = listing.getByText("n119");
     await see(listing.getByText(/^src\/n\.ts/));
+    await rest(listing);
     equal(await last.count(), 0);
     await listing.getByRole("button", { name: "Copy" }).tap();
     await until(async () => await taken() === code);
-    await listing.getByRole("button", { name: "Show all 40 lines" }).tap();
-    equal(await last.count(), 1);
+    // opened at the end of the chat, its beginning stays in sight
+    await listing.getByRole("button", { name: "Show all 120 lines" }).tap();
+    await last.waitFor({ state: "attached" });
+    await until(() => inView(listing.getByText(/^src\/n\.ts/)));
     await listing.getByRole("button", { name: "Show less" }).tap();
     equal(await last.count(), 0);
     equal(await page.getByRole("link", { name: "ovis-sh/ovis#7825" }).getAttribute("href"), "https://github.com/ovis-sh/ovis/pull/7825");
     await see(page.getByRole("link", { name: "the issue" }));
     await see(page.getByText("5 <br> 6"));
+    equal(await page.getByRole("link", { name: "docs/plan.md", exact: true }).getAttribute("href"), "/next/pane/pay/file/docs%2Fplan.md");
+    await see(page.getByRole("link", { name: "notes.md", exact: true }));
   } },
 
   "an address in a reply ends before the Korean or Japanese right behind it, and one of this PC opens without its http": { async walk({ page, pc, open }) {
@@ -1053,11 +1076,12 @@ export const WAYS: Ways = {
     const its = (address: string): string => `/next/pane/pay/web/${encodeURIComponent(address)}`, github = "https://github.com/ovis-sh/ovis/pull/7907", wiki = "https://ko.wikipedia.org/wiki/한글";
     pc.another("pay", talk({ type: "text", text: `${github}에서 봅니다.\n\nhttp://localhost:3000/에서 봅니다.\n\nhttps://example.com/guide。次に\n\n${wiki}\n\nhttps://namu.wiki/w/C언어\n\n[페이지](localhost:17994), [기록](0/out.log)` }));
     await open();
-    const link = (name: string | RegExp): Locator => page.locator("a.web", { hasText: name });
+    const link = (name: string): Locator => page.getByRole("link", { name });
     await see(link("페이지"));
     for (const [name, to] of [["ovis-sh/ovis#7907", github], ["localhost:3000", its("http://localhost:3000/")], ["guide", "https://example.com/guide"], ["wikipedia", wiki], ["namu", "https://namu.wiki/w/C언어"], ["페이지", its("http://localhost:17994")]] as const)
       equal(await link(name).getAttribute("href"), to);
-    await see(page.getByText("ovis-sh/ovis#7907에서 봅니다."));
+    // the short name is only its look: what is copied is the address
+    await see(page.locator("p", { hasText: `${github}에서 봅니다.` }));
     ok(!(await page.getByRole("link", { name: "기록" }).getAttribute("href"))!.includes("/web/"));
   } },
 
@@ -1097,11 +1121,10 @@ export const WAYS: Ways = {
 
   "what is read stays where it is while the chat grows above and below": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.chats.set("pay", talk(...Array.from({ length: 200 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    pc.chats.set("pay", talk(...Array.from({ length: 200 }, (_, i) => ({ type: i === 180 ? "user" as const : "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
     await open();
     await see(page.getByText("Line 199."));
     const line = page.getByText("Line 170.");
-    await fonted(page);
     await show(line);
     const before = await rest(line);
     for (let i = 0; i < 5; i++) { pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}\n\nand more\n\nand more` }); await Bun.sleep(60); }
@@ -1128,6 +1151,28 @@ export const WAYS: Ways = {
     await see(page.getByText("News 4"));
     pc.say("pay", { type: "text", id: "last", at: Date.now(), text: "The very last" });
     await until(() => inView(page.getByText("The very last")));
+  } },
+
+  "words are found in the whole conversation, and the chat goes there": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 200 }, (_, i) => ({ type: i === 180 ? "user" as const : "text" as const, text: `Line ${i}. ${i === 12 ? "A retry **was the cause** of it." : "More words of it."}` }))));
+    await open();
+    await see(page.getByText("Line 199."));
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    await tap(page.getByText("Search conversation"));
+    const field = page.getByRole("combobox", { name: "Search conversation" });
+    await field.fill("nobody said this");
+    await see(page.getByText("No message or answer holds this."));
+    await field.fill("the cause");
+    await see(page.getByRole("option"));
+    equal(await page.getByRole("option").count(), 1);
+    await field.press("Enter");
+    await gone(field);
+    await until(() => inView(page.getByText("Line 12.")));
+    await see(page.getByRole("button", { name: "To the newest" }));
+    // the key that finds in the terminal
+    await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+    await see(field);
   } },
 
   "an answer is seen while it is written, and the record's takes its place without a jump or a line twice": { async walk({ page, pc, pcs, open }) {
@@ -3096,7 +3141,7 @@ export const WAYS: Ways = {
     await at("/pane/count");
     await page.getByRole("button", { name: "More" }).click();
     await see(page.getByRole("menuitem", { name: "Open the next one that waits" }).getByText(/^(Ctrl\+Shift\+|⇧⌘)1$/));
-    await page.getByRole("menuitem", { name: "Search" }).click();
+    await page.getByRole("menuitem", { name: /^Search (?!c)/ }).click();
     await see(search(page));
   } },
 
@@ -3127,7 +3172,7 @@ export const WAYS: Ways = {
     const chosen = await measure();
     // larger than the largest there is
     equal(chosen.app, 20);
-    equal(chosen.said, usual.said * 2);
+    equal(Math.round(chosen.said * 10), Math.round(usual.said * 240 / 14));
     ok(chosen.font.startsWith("Georgia, "), chosen.font);
     ok(chosen.wide !== usual.wide, chosen.wide);
   } },
@@ -3178,12 +3223,6 @@ async function rest(line: Locator): Promise<number> {
   await until(async () => { const was = at; at = await top(); await Bun.sleep(300); return was === at && at === await top(); });
   return at;
 }
-
-/** The font has come, which is not waited for by the page: lines break elsewhere with it, and what is below a line moves. */
-const fonted = (page: Page): Promise<void> => until(() => page.evaluate(() => {
-  const states = [...document.fonts].filter(({ family }) => family.includes("Pretendard")).map(({ status }) => status);
-  return states.includes("loaded") && !states.includes("loading");
-}));
 
 /** Until the device has kept something by this name that has all these words. */
 const holds = (page: Page, key: string, words: string): Promise<void> => until(() => page.evaluate<boolean>(`new Promise((done) => {

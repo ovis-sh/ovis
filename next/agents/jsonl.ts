@@ -4,7 +4,7 @@ import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { Entry, Runs } from "../protocol/v1.ts";
 import type { About, Picture, Records, Stretch } from "./agent.ts";
-import { beginsTurn, Work } from "./work.ts";
+import { beginsTurn, begunIn, Work } from "./work.ts";
 
 export type Json = Record<string, any>;
 type Without<Kind, Key extends string> = Kind extends unknown ? Omit<Kind, Key> : never;
@@ -17,9 +17,10 @@ export type Told =
   | Without<Exclude<Entry, Tool | { type: "files" }>, "id" | "pictures"> & { during?: true; call?: string; same?: string; pictures?: Picture[] }
   /**
    * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
-   * is told. Only whole paths among them count, as nobody knows the folder of the others.
+   * is told. Only whole paths among them count, as nobody knows the folder of the others. `apart`: nobody
+   * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so.
    */
-  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined }
+  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined }
   /**
    * `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of
    * what was asked for; or only that this was a file that was not there before.
@@ -28,7 +29,8 @@ export type Told =
   | { type: "edited"; edits: unknown[] }
   /** The turn ends here. One that does not say so ends with the next message. */
   | { type: "over" }
-  | { type: "ended"; background: string }
+  /** That, or all of it. */
+  | { type: "ended"; background: string | null }
   /** It goes on by itself at this time. */
   | { type: "wakes"; at: number }
   /** What it runs from here on. */
@@ -238,9 +240,9 @@ interface Followed { work: Work; end: number; size: number }
 /** So many are followed at most: one that is dropped is read anew from where its last turn began. */
 const FOLLOWED = 200;
 /** What a record tells from where its last turn began, if that is not too far back. */
-async function started(file: FileHandle, size: number, tell: (line: Json) => Told[]): Promise<Followed> {
+async function started(file: FileHandle, size: number, tell: (line: Json) => Told[], steers: boolean): Promise<Followed> {
   let told: Told[] = [], end: number | undefined, start = size;
-  for (let window = WINDOW, to = size; start > Math.max(0, size - LONG) && !told.some(beginsTurn); window = Math.min(window * 4, WIDE)) {
+  for (let window = WINDOW, to = size; start > Math.max(0, size - LONG) && !begunIn(told, steers); window = Math.min(window * 4, WIDE)) {
     start = Math.max(0, start - window);
     const lines = await linesIn(file, start, to);
     end ??= lines.at(-1)?.end;
@@ -248,7 +250,7 @@ async function started(file: FileHandle, size: number, tell: (line: Json) => Tol
     // the line in whose midst this began comes whole with the next ones
     to = lines[0]?.at ?? to;
   }
-  const work = new Work(start === 0);
+  const work = new Work(start === 0, steers);
   for (const item of told) work.take(item);
   return { work, end: end ?? start, size };
 }
@@ -264,8 +266,8 @@ async function reading<Result>(record: string, read: (file: FileHandle, size: nu
 export const beside = (path: string): Promise<string> => reading(path, async (file, size) => { if (size > 1_000_000) throw new Error("This is too large"); return await file.readFile("utf8"); });
 
 /** `about`: what the first and the last lines of a file say of it. Without a title it is called by the first words of the person's. */
-export function jsonlRecords({ of, tell: told, place: placed = () => null, about = () => null }: {
-  of: Records["of"]; tell: (line: Json) => Told[]; place?: (line: Json) => Place | null;
+export function jsonlRecords({ of, tell: told, place: placed = () => null, about = () => null, steers = false }: {
+  of: Records["of"]; /** Its lines do not say of a message that it got in on the way of a turn. */ steers?: boolean; tell: (line: Json) => Told[]; place?: (line: Json) => Place | null;
   about?: (record: string, lines: readonly Json[]) => Promise<Named | null> | Named | null;
 }): Records {
   /** A line of a shape that is not known tells nothing, and keeps nobody from reading the others. */
@@ -309,7 +311,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
   const follow = async (file: FileHandle, size: number, last: Followed | undefined): Promise<Followed> => {
     // nothing new, though its end may be no whole line yet
     if (last?.size === size) return last;
-    const now = last && last.end <= size && size - last.end <= LONG ? last : await started(file, size, tell);
+    const now = last && last.end <= size && size - last.end <= LONG ? last : await started(file, size, tell, steers);
     now.size = size;
     for (let window = WINDOW; now.end < size;) {
       const lines = await linesIn(file, now.end, Math.min(size, now.end + window));
