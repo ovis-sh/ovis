@@ -16,7 +16,7 @@ import { BoxAddress, PictureAddress } from "./markdown.tsx";
 import { ChatReader } from "./reader.ts";
 
 /** The chat of a pane, with the question that waits and the box a message is written in. */
-export function Chat({ pc, pane, outbox, drafts, front, behind = false }: FaceProps) {
+export function Chat({ pc, pane, outbox, drafts, front, behind }: FaceProps) {
   const { address } = pc, draftKey = `${address}|${pane.id}`;
   const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);

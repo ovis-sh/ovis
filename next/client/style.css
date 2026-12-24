@@ -11,7 +11,7 @@
   --text-2xs: calc(.6875rem * var(--ui)); --text-xs: calc(.75rem * var(--ui)); --text-sm: calc(.8125rem * var(--ui)); --text-base: calc(.875rem * var(--ui)); --text-chat: var(--chat-size); --text-lg: calc(1rem * var(--ui));
   --leading-tight: 1.25; --leading-normal: 1.5; --tracking-tight: -.01em;
   --font-weight-normal: 400; --font-weight-medium: 500; --font-weight-semibold: 600; --font-weight-bold: 700;
-  --animate-spin: spin 1s linear infinite; --animate-pulse: pulse 2s ease-in-out infinite;
+  --animate-spin: spin 1s linear infinite; --animate-breathe: breathe 2s steps(6) infinite; --animate-billow: billow 1.8s steps(3) infinite;
   --radius-xs: 4px; --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px; --radius-xl: 16px; --radius-2xl: 24px;
   --shadow-card: var(--shadow-card); --shadow-menu: var(--shadow-menu); --shadow-drawer: var(--shadow-drawer); --shadow-edge: var(--shadow-edge);
   --color-bg: var(--bg); --color-chrome: var(--chrome); --color-panel: var(--panel); --color-raised: var(--raised); --color-pop: var(--pop); --color-hover: var(--hover); --color-input: var(--input); --color-box: var(--box); --color-well: var(--well); --color-frame: var(--frame);
@@ -61,7 +61,17 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .mark svg { display: block; width: 100%; height: 100%; }
 
 @keyframes spin { to { transform: rotate(1turn); } }
-@keyframes pulse { 50% { opacity: .5; } }
+/* What says that an agent works moves for hours: only see-through and place, which the browser does without the page, and in
+   steps, so that it draws a few times a second and not sixty. */
+@keyframes breathe { 0%, 40%, 100% { opacity: 1; } 50%, 90% { opacity: .68; } }
+@keyframes billow { 0%, 100% { transform: var(--at-0); } 25% { transform: var(--at-1); } 50% { transform: var(--at-2); } 75% { transform: var(--at-3); } }
+/* a band of the ground goes over the words */
+.shines { position: relative; overflow: hidden; }
+.shines::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 36%, color-mix(in srgb, var(--panel) 72%, transparent) 50%, transparent 64%); transform: translateX(-100%); animation: shine 2.8s steps(24) infinite; }
+@keyframes shine { 60%, 100% { transform: translateX(100%); } }
+@media (forced-colors: active) { .shines::after { display: none; } }
+/* a face of a pane that the other one covers */
+.invisible *, .invisible ::after { animation-play-state: paused; }
 
 /* the note on top is black in every theme, as it was */
 .note { --bg: #000; --text: #f5f5f7; --strong: #fff; --dim: rgb(245 245 247 / .66); --raised: rgb(255 255 255 / .12); --hover: rgb(255 255 255 / .12); --key: rgb(255 255 255 / .12); --blocked: #ff8a80; --done: #9fd47a; --primary: #f5f5f7; --on-primary: #000; box-shadow: 0 0 0 1px rgb(255 255 255 / .1), 0 12px 32px rgb(0 0 0 / .35); animation: note .3s cubic-bezier(.2, .9, .3, 1); }
@@ -127,4 +137,5 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .c-cmnt { color: var(--dim); } .c-kwd, .c-esc { color: var(--s-keyword); } .c-str { color: var(--s-string); } .c-num, .c-bool { color: var(--s-number); } .c-func { color: var(--s-function); } .c-class, .c-type { color: var(--s-type); }
 .c-var { color: var(--s-variable); } .c-section { color: var(--s-meta); } .c-insert { color: var(--done); } .c-deleted, .c-err { color: var(--blocked); }
 
-@media (prefers-reduced-motion: reduce) { * { animation-duration: 1ms !important; transition: none !important; } }
+/* what goes round without an end would flicker instead */
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
