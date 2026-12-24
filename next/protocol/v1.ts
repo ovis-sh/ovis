@@ -549,7 +549,8 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
  *           screen, and bytes are counted from 0. `types`: whether this device may type and size it, or only look
  *   typed   so many are typed by now
  *   screen  here begins a whole new screen of this size: the terminal was opened, or its size has changed. `yours`: it has
- *           it because this viewer wants it, and not because another one does or it had it before
+ *           it because this viewer wants it, and not because another one does or it had it before. `theirs`: another
+ *           program on the PC holds it and gives it its size, which nobody here can change meanwhile
  *   shown   and here it is whole. A viewer shows it in one step, and nothing flickers
  *   end     the program is over; or the pane is not there; or somebody else has the terminal now. A connection that closes
  *           without this was lost, and the viewer comes back
@@ -557,7 +558,7 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
 export const TerminalWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("here"), mark: z.string(), typed: z.nullable(z.number()), goes_on: z.boolean(), types: z.boolean() }),
   z.object({ type: z.literal("typed"), bytes: z.number() }),
-  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean() }),
+  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean(), theirs: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("shown") }),
   z.object({ type: z.literal("end"), why: z.enum(["exited", "gone", "taken"]) }),
 ]);
@@ -667,7 +668,8 @@ export type Load = z.infer<typeof Load>;
 
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
-const language = z.enum(["en", "ko"]);
+/** What a device speaks, as `en`. One that is newer than its PC may speak what that has no words for: it hears English then. */
+const language = z.string();
 /** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. `workers`: also of an agent whose finish another agent has heard of (`Pane.finish`). `off`: the PCs it wants to hear nothing of, each by its `server` or its name; one that leaves this out hears of the PC alone that it asks. */
 export const AlertWishes = z.object({ questions: z.boolean(), permissions: z.optional(z.boolean()), finished: z.enum(["off", "long", "always"]), failed: z.boolean(), workers: z.optional(z.boolean()), off: z.optional(z.array(z.string())) });
 export type AlertWishes = z.infer<typeof AlertWishes>;
