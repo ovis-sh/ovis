@@ -8,9 +8,9 @@ import { homedir } from "./homes.ts";
 const NAMES = 5_000, TOP_BYTES = 8_192, WHOLE_BYTES = 2_000_000;
 
 /** The first bytes of a plain file, or `whole` of it; null for what is none or longer. A pipe of that name would never end. */
-async function text(path: string, whole = false): Promise<string | null> {
+async function text(path: string, whole = false, flags = 0): Promise<string | null> {
   try {
-    await using file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    await using file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | flags);
     const { size, ...is } = await file.stat().then((of) => ({ size: of.size, file: of.isFile() }));
     if (!is.file || (whole && size > WHOLE_BYTES)) return null;
     const { buffer, bytesRead } = await file.read(Buffer.alloc(whole ? size : TOP_BYTES), 0, whole ? size : TOP_BYTES, 0);
@@ -38,18 +38,29 @@ async function inside(folder: string, room: { left: number }): Promise<{ folders
 }
 
 const said = (top: Record<string, unknown>, name: string): string => JSON.stringify(top[name] ?? "").replaceAll('"', "").toLowerCase();
-/** What stands at the top of a skill or a command file; `named`: one that has no name or no word about itself there is none. */
-function read(top: string, name: string, named = false): Command[] {
+/** What stands at the top of a skill or a command file; `named`: by the name in it; `told`: one that has no word about itself is none. */
+function read(top: string, name: string, named = false, told = named): Command[] {
   let of: Record<string, unknown> = {};
   try { of = Object(Bun.YAML.parse(/^---\r?\n([^]*?)\r?\n---/.exec(top)?.[1] ?? "")) as typeof of; } catch { /* it has its name */ }
   if (/^(?:false|no|off|0)$/.test(said(of, "user-invocable")) || said(of, "disable-slash-command") === "true") return [];
   const own = of["name"], about = typeof of["description"] === "string" ? of["description"].replace(/\s+/g, " ").trim().slice(0, 200) : "";
-  if (named && !about) return [];
+  if (told && !about) return [];
   return [{ name: named && typeof own === "string" && /^.{1,100}$/.test(own) ? own : name, about }];
 }
 
-/** The skills in the folders of `root`, and in the folders of those down to `deep`; `named` by what stands at their top, else by their folder. */
-export async function skills(root: string, { deep = 1, named = false, off }: { deep?: number; named?: boolean; /** The real folders of those that are turned off. */ off?: ReadonlySet<string> } = {}): Promise<Command[]> {
+export interface Looks {
+  deep?: number;
+  /** By what stands at their top, else by their folder. */
+  named?: boolean;
+  /** One that says nothing about itself there is none: so it is for most that go by that name. */
+  told?: boolean;
+  /** The real folders of those that are turned off. */
+  off?: ReadonlySet<string> | ((folder: string) => boolean);
+  /** As Codex looks: also in the folders of a skill, and at no `SKILL.md` that is a link. What it gives for a real folder stands before the name. */
+  space?: (folder: string) => Promise<string | null>;
+}
+/** The skills in the folders of `root`, and in the folders of those down to `deep`. */
+export async function skills(root: string, { deep = 1, named = false, told = named, off, space }: Looks = {}): Promise<Command[]> {
   const found: Command[] = [], seen = new Set<string>(), room = { left: NAMES };
   let folders = [root];
   for (let depth = 0; depth <= deep; depth++) {
@@ -59,8 +70,12 @@ export async function skills(root: string, { deep = 1, named = false, off }: { d
       const place = await realpath(folder).catch(() => null);
       if (place === null || seen.has(place)) continue;
       seen.add(place);
-      const top = depth > 0 ? await text(join(folder, "SKILL.md")) : null;
-      if (top !== null) { if (!off?.has(place)) found.push(...read(top, basename(folder), named)); } else if (depth < deep) next.push(...(await inside(folder, room)).folders);
+      const top = depth > 0 ? await text(join(folder, "SKILL.md"), false, space && constants.O_NOFOLLOW) : null;
+      if (top !== null && !(typeof off === "function" ? off(folder) : off?.has(place))) {
+        const before = await space?.(place);
+        found.push(...read(top, basename(folder), named, told).map((skill) => before ? { ...skill, name: `${before}:${skill.name}` } : skill));
+      }
+      if ((top === null || space) && depth < deep) next.push(...(await inside(folder, room)).folders);
     }
     folders = next;
   }
