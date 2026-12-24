@@ -101,7 +101,7 @@ export class Limits {
             const said = waitOf(answer.headers.get("retry-after")), refused = answer.status === 429;
             throw new Fault(answer.status === 401 || answer.status === 403 ? "signed_out" : "failed", Math.max(FRESH_MS, said), said || (refused ? FRESH_MS : 0), refused);
           }, source.account);
-          this.#known.set(id, { ...from, limit: { ...limit, ...left, read: Date.now() }, next: Date.now() + FRESH_MS, soonest: Date.now() + SOON_MS });
+          this.#known.set(id, { ...from, limit: { ...limit, ...left, read: Date.now() }, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet });
           return;
         } catch (error) {
           const fault = error instanceof Fault ? error : new Fault("failed");
