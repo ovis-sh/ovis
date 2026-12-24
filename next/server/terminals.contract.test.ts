@@ -418,6 +418,34 @@ it.skipIf(!core.here)("herdr-core: a phone that is far behind and types does not
   phone.type("stty size\r");
   await pc.shows("40 120");
   expect(await pc.size()).toBe("120x40");
+  // nor one it had in between
+  pc.say({ type: "size", columns: 140, rows: 45 });
+  await until(pc.size, (size) => size === "140x45");
+  phone.type("stty size\r");
+  await pc.shows("45 140");
+  expect(await pc.size()).toBe("140x45");
+  phone.leave();
+  pc.leave();
+}, 30_000);
+
+it.skipIf(!core.here)("herdr-core: a phone that waits for its turn at the size does not get it from the PC", async () => {
+  await using live = await core.start();
+  const pane = await live.open(live.root, ["sh"]), terminals = new Terminals(live.runtime, new Turns());
+  const phone = look(terminals, pane, { columns: "50", rows: "20", fit: "alone" });
+  await phone.size();
+  const other = look(terminals, pane, { columns: "90", rows: "30", fit: "always" });
+  await until(phone.size, (size) => size === "90x30");
+  const pc = look(new Terminals(live.runtime, new Turns()), pane, { columns: "120", rows: "40", fit: "always" });
+  await until(other.size, (size) => size === "120x40");
+  // who types last gets its size, but not from the PC. The other browser wants its own whoever looks
+  const before = phone.words.length;
+  phone.type("stty size\r");
+  await until(() => phone.typed(), Boolean);
+  other.leave();
+  await until(pc.size, (size) => size === "120x40");
+  phone.type("stty size | tr ' ' x\r");
+  await pc.shows("40x120");
+  expect(phone.words.slice(before)).not.toContainEqual(expect.objectContaining({ type: "screen", columns: 50 }));
   phone.leave();
   pc.leave();
 }, 30_000);
