@@ -18,7 +18,8 @@ import { t } from "./words.ts";
 import { look } from "../writing.ts";
 import { ChatBox } from "./chat.tsx";
 import { type Acts, RowView } from "./entries.tsx";
-import { BoxAddress, Live, PictureAddress } from "./markdown.tsx";
+import { BoxAddress } from "./linked.tsx";
+import { Live, PictureAddress } from "./markdown.tsx";
 import { ChatReader } from "./reader.ts";
 
 const useOpened = later(() => import("./opened.tsx"));
