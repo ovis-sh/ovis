@@ -129,10 +129,11 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   } },
 
   "several answers and one's own words": { async walk({ page, pc, open }) {
-    const choice: Question = { ...push(), text: "Which checks?", about: null, many: true, write: true, options: ["Lint", "Types", "Unit"].map((label, i) => ({ id: String(i + 1), label, detail: null })) };
+    const choice: Question = { ...push(), text: "Which checks?", about: null, many: true, write: true, options: ["Lint (Recommended)", "Types", "Unit"].map((label, i) => ({ id: String(i + 1), label, detail: null })) };
     pc.put(choice);
     pc.onAnswer = () => { pc.gone("question:q1"); if (pc.typed.length === 1) pc.put({ ...choice, id: "q2", many: false }); };
     await open();
+    await see(card(page).getByText("Recommended", { exact: true }));
     await tap(option(page, 3));
     await option(page, 1).tap();
     await page.getByRole("button", { name: "Send answer" }).tap();
