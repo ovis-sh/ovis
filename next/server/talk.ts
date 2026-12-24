@@ -71,14 +71,14 @@ function shown(screen: string, words: string, taken = false): number[] {
   return [head(words), tail(words), /\[(?:paste|image)/i].map((part) => all.split(part).length)
     .concat(letters === null ? [] : [mine.slice(0, 40), mine.slice(-40)].map((part) => letters.split(part).length));
 }
-/** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. */
+/** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. Behind "!" the agent runs them as a command. */
 function rows(screen: string, words: string): [hold: number, begin: number] {
   const first = squeezed(words.split("\n").find(squeezed) ?? "").slice(0, 10);
   const before = Bun.stripANSI(screen).split("\n").map(squeezed).flatMap((row) => {
     const at = [row.indexOf(first), row.search(/\[(?:paste|image)/i)].filter((found) => found >= 0);
     return at.length ? [row.slice(0, Math.min(...at))] : [];
   });
-  return [before.length, before.filter((row) => !/[\p{L}\p{N}]/u.test(row)).length];
+  return [before.length, before.filter((row) => !/[\p{L}\p{N}!]/u.test(row)).length];
 }
 const more = (now: readonly number[], before: readonly number[]): boolean => now.some((times, at) => times > before[at]!);
 const rests = ({ status }: Look["state"]): boolean => status === "idle" || status === "done";
@@ -193,7 +193,7 @@ export class Talk {
       access?.throwIfAborted();
       typed = true;
       this.writes(pane);
-      this.#said.set(pane, [...rests(state) ? [] : this.#said.get(pane) ?? [], { request, text: said }]);
+      this.#said.set(pane, [...rests(state) ? [] : this.#said.get(pane) ?? [], { request, text: words }]);
       this.#put.delete(pane);
       await this.runtime.type(pane, { text: words });
       // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer

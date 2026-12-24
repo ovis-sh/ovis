@@ -160,6 +160,11 @@ it("sends what ends in the name of a skill or a file with the agent's list of th
     const { message, typed } = pane("codex", (after) => after === 1 ? draft!.replace("leftover 글", goes) : idle!, (after) => ({ mark: after > 1 ? "3" : "1" }));
     expect([await message(words), ...typed]).toEqual(["delivered", { text: goes }, { key: "enter" }]);
   }
+  // somebody typed too, or made it a command for the shell
+  for (const [words, stands] of [["do anything", "half do anything"], ["ls -la", "!"]] as const) {
+    const screen = stands === "!" ? draft!.replace("›", "!").replace("leftover 글", words) : draft!.replace("leftover 글", stands), { message, typed } = pane("codex", (after) => after === 1 ? screen : idle!, (after) => ({ mark: after > 1 ? "3" : "1" }));
+    expect([stands, await message(words), ...typed]).toEqual([stands, "unclear", { text: words }]);
+  }
 }, 20_000);
 
 it("presses no Enter where a dialog came up in place of the line, also one that looks like a line with words in it", async () => {
