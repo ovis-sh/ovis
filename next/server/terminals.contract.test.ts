@@ -95,10 +95,14 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect(await back.size()).toBe("70x25");
     back.leave();
     // no more than who thinks better of it before it is open
-    const hasty = look(terminals, pane, { columns: "50", rows: "20", fit: "always" });
+    const wish = { viewer: "hasty", columns: "50", rows: "20", fit: "always" } as const, hasty = look(terminals, pane, wish);
     hasty.say({ type: "own" });
     expect(await hasty.size()).not.toBe("50x20");
-    hasty.leave();
+    // and with the same address it comes back to that
+    hasty.lose();
+    const again = look(terminals, pane, wish);
+    expect(await again.size()).not.toBe("50x20");
+    again.leave();
   }, 30_000);
 
   it("goes on where a lost connection was: types what that sent once, tells how much that is, and shows only what is new", async () => {
