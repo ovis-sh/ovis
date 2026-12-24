@@ -4,7 +4,7 @@
  * active message with the harness kinds; 5: that message also counts the day's usage, TelemetryUsage;
  * 6: a finished day's button counts, TelemetryCounts, which this version turns on: COUNTS_ON;
  * 7: which settings were changed and whether they stayed so, TelemetrySettingsUse, and the use of more of the app's
- * features, with those agents and scripts use while no page is open).
+ * features, with those agents and scripts use while no page is open, on the new client's screens (next/) as on today's).
  */
 export const NOTICE_VERSION = 7;
 

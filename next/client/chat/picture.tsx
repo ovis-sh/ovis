@@ -22,18 +22,19 @@ export const addressOf = (svg: Element): string => `data:image/svg+xml,${encodeU
 /** The page's colours by the names an agent knows them by: `fill="var(--c1)"`. */
 const COLOURS = new Map(Object.entries({ fg: "text", muted: "dim", border: "line", surface: "raised", accent: "accent", success: "done", warning: "notice", error: "blocked", c1: "s-function", c2: "s-keyword", c3: "s-string", c4: "s-number", c5: "s-type", c6: "s-variable" }));
 
+/** The picture it is in the colours of `theme`, which it finds on the page; null where it is none. */
+function drawn(code: string, _theme: unknown): { src: string; label: string | null } | null {
+  // a picture sees none of the page's colours
+  const text = colour("text"), all = new DOMParser().parseFromString(code.replace(/var\(\s*--([\w-]{1,64})\s*(?:,((?:[^()]|\([^()]*\)){0,200}))?\)/g, (_, name: string, other?: string) => COLOURS.has(name) ? colour(COLOURS.get(name)!) : other?.trim() || text), "text/html").body.children, svg = all[0];
+  // two of them are no picture
+  if (!svg || all.length > 1) return null;
+  const [, , width, height] = svg.getAttribute("viewBox")?.trim().split(/[\s,]+/) ?? [];
+  for (const [name, value] of Object.entries({ color: text, "font-family": "sans-serif", ...width && height && !svg.hasAttribute("width") && !svg.hasAttribute("height") && { width, height } })) if (!svg.hasAttribute(name)) svg.setAttribute(name, value);
+  return { src: addressOf(svg), label: svg.querySelector("title")?.textContent || null };
+}
 /** An SVG that somebody drew in a reply; `children`, its code, where it is none. */
 export function Figure({ code, children }: { code: string; children: ReactNode }) {
-  const now = useTheme(), figure = useMemo(() => {
-    // a picture sees none of the page's colours
-    const text = colour("text"), all = new DOMParser().parseFromString(code.replace(/var\(\s*--([\w-]{1,64})\s*(?:,((?:[^()]|\([^()]*\)){0,200}))?\)/g, (_, name: string, other?: string) => COLOURS.has(name) ? colour(COLOURS.get(name)!) : other?.trim() || text), "text/html").body.children, svg = all[0];
-    // two of them are no picture
-    if (!svg || all.length > 1) return null;
-    const [, , width, height] = svg.getAttribute("viewBox")?.trim().split(/[\s,]+/) ?? [];
-    for (const [name, value] of Object.entries({ color: text, "font-family": "sans-serif", ...width && height && !svg.hasAttribute("width") && !svg.hasAttribute("height") && { width, height } })) if (!svg.hasAttribute(name)) svg.setAttribute(name, value);
-    return { src: addressOf(svg), label: svg.querySelector("title")?.textContent || null };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code, now]);
+  const theme = useTheme(), figure = useMemo(() => drawn(code, theme), [code, theme]);
   return figure ? <Picture {...figure}>{children}</Picture> : <>{children}</>;
 }
 
