@@ -1,19 +1,26 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import * as z from "zod/mini";
 import type { Runs } from "../../protocol/v1.ts";
-import type { Records } from "../agent.ts";
-import { homedir, readJson } from "../homes.ts";
+import type { Records, Running } from "../agent.ts";
+import { type Home, homedir, homesFor, readJson } from "../homes.ts";
 import { modelOf, runsAfter } from "./models.ts";
+import { pagesIn } from "./pages.ts";
 import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, planOf, stepIs, type Told } from "../jsonl.ts";
 
-const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
+const homesOf = (running: Parameters<typeof homesFor>[0]): Promise<Home[]> =>
+  homesFor(running, ".claude", "CLAUDE_CONFIG_DIR", async (at) => (await Promise.all(running.processes.map(({ pid }) => noteOf([{ at }], pid)))).some(Boolean));
+/** The home of these processes: the one that conversation is in, where several may be it. */
+export async function homeOf(processes: Running["processes"], record = ""): Promise<Home> {
+  const homes = await homesOf({ processes });
+  return homes.find(({ at }) => record.startsWith(join(at, "projects", sep))) ?? homes[0]!;
+}
 
 /** What Claude notes of this process, the conversation it is in among it. */
-const noteOf = async (pid: number): Promise<Json | null> => {
-  const own = await readFile(join(home(), "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null);
-  return typeof own?.sessionId === "string" ? own : null;
+const noteOf = async (homes: readonly Pick<Home, "at">[], pid: number): Promise<Json | null> => {
+  const notes = await Promise.all(homes.map(({ at }) => readFile(join(at, "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null)));
+  return notes.find((note) => typeof note?.sessionId === "string") ?? null;
 };
 /** Whether that note is not of a dead process that had the same number: by the start of it, as Claude writes that. On Windows nobody tells. */
 async function isOf(pid: number, start: string): Promise<boolean> {
@@ -25,36 +32,40 @@ async function isOf(pid: number, start: string): Promise<boolean> {
 
 /** The conversation Claude says this process is in, or herdr, then the newest of its folder: among them the one its command names, which `/clear` leaves. */
 const of: Records["of"] = async ({ folder, processes, session, past }) => {
-  const named: string[] = [], begun: string[] = [];
+  const named: string[] = [], begun: string[] = [], homes = await homesOf({ processes, past });
   for (const { pid, argv } of processes) {
-    const own = await noteOf(pid);
+    const own = await noteOf(homes, pid);
     // one that went on in the background and was opened again here is another by now, and the note stays on the old one
     if (own && !own["parkedJobId"]) named.unshift(own["sessionId"]);
     begun.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
   }
   if (session) named.push(basename(session, ".jsonl"));
   const ids = [...named, ...begun].filter((name) => /^[\da-f-]{36}$/.test(name));
-  const projects = await readdir(join(home(), "projects")).catch(() => []);
-  const files = [...ids.flatMap((id) => projects.map((project) => ({ project, name: `${id}.jsonl` }))), ...await inFolder(folder)];
-  const found = await Promise.all(files.map(async ({ project, name }) => {
-    const path = join(home(), "projects", project, name);
-    return await stat(path).then(({ mtimeMs }) => ({ path, mtimeMs, id: name.slice(0, -6) }), () => null);
-  }));
-  const there = found.flatMap((file) => file ?? []).sort((a, b) => b.mtimeMs - a.mtimeMs);
-  let room = past ? 100 : 20;
-  const newest = there.filter(({ id }) => !named.includes(id) && (begun.includes(id) || room-- > 0));
-  return [...new Set([...named.flatMap((name) => there.filter(({ id }) => id === name)), ...newest].map(({ path }) => path))];
+  const found = (await Promise.all(homes.map(async ({ at }) => {
+    const all = join(at, "projects"), projects = await readdir(all).catch(() => []);
+    const files = new Set([...ids.flatMap((id) => projects.map((project) => join(all, project, `${id}.jsonl`))), ...await inFolder(all, folder)]);
+    const there = (await Promise.all([...files].map((path) => stat(path).then(({ mtimeMs }) => [{ path, at: mtimeMs, id: basename(path, ".jsonl") }], () => [])))).flat().sort((a, b) => b.at - a.at);
+    let room = past ? 100 : 20;
+    return there.filter(({ id }) => ids.includes(id) || room-- > 0);
+  }))).flat();
+  // a copy of a home has the same conversations, and all of them newer: of the same one that of the likelier home stands first
+  const last = new Map<string, number>();
+  for (const { id, at } of found) last.set(id, Math.max(at, last.get(id) ?? 0));
+  const newest = found.filter(({ id }) => !named.includes(id)).sort((a, b) => last.get(b.id)! - last.get(a.id)!);
+  return [...named.flatMap((name) => found.filter(({ id }) => id === name)), ...newest].map(({ path }) => path);
 };
 
-async function inFolder(folder: string): Promise<{ project: string; name: string }[]> {
+async function inFolder(projects: string, at: string): Promise<string[]> {
+  // macOS may name a folder with its letters taken apart, and Claude puts them together first
+  const folder = at.normalize("NFC");
   let project = folder.replace(/[^A-Za-z0-9]/g, "-"), hash = 0;
   // Claude cuts a long name, and tells it apart by a sum of the whole path
   if (project.length > 200) {
     for (let i = 0; i < folder.length; i++) hash = (hash * 31 + folder.charCodeAt(i)) | 0;
     project = `${project.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
   }
-  const names = await readdir(join(home(), "projects", project)).catch(() => []);
-  return names.filter((name) => name.endsWith(".jsonl")).map((name) => ({ project, name }));
+  const names = await readdir(join(projects, project)).catch(() => []);
+  return names.filter((name) => name.endsWith(".jsonl")).map((name) => join(projects, project, name));
 }
 
 /** A report without what frames it; its first line may be set in, as code is. */
@@ -223,6 +234,7 @@ async function contextOf(record: string): Promise<Runs["context"]> {
 }
 export const records: Records = {
   ...kept,
+  pages: pagesIn,
   mark: async (record) => `${await kept.mark(record)} ${(await contextOf(record))?.window ?? ""}`,
   async read(record, from = {}) {
     const stretch = await kept.read(record, from), { context, model } = stretch?.runs ?? {};
@@ -231,8 +243,9 @@ export const records: Records = {
     return newest.has(record) ? { ...stretch, runs: { ...stretch.runs, context: await contextOf(record) } } : stretch;
   },
   async own({ processes }, records) {
+    const homes = await homesOf({ processes });
     for (const { pid } of processes) {
-      const note = await noteOf(pid);
+      const note = await noteOf(homes, pid);
       if (!note) continue;
       const own = records.find((path) => basename(path, ".jsonl") === note["sessionId"]);
       return own && !note["parkedJobId"] && await isOf(pid, String(note["procStart"])) ? own : undefined;

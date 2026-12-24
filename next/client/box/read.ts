@@ -11,23 +11,29 @@ export type Opened =
   /** `files`: those that may be meant by a name where nothing is; `more`: there may be more of them. */
   | { kind: "none"; why: string; files?: readonly string[]; more?: boolean };
 
-/** So much of a long text is shown, and so many lines: a box that is higher has an end that no browser gets to. */
-const MOST_SHOWN = 8 * 1024 * 1024, MOST_LINES = 2 ** 20;
-/** Where that ends in a text that came `whole` or not: with a line. */
+/** So much of a long text is shown, so many lines, and so much of one: the end of a higher box is out of a phone's reach, and a line is laid out as a whole. */
+const MOST_SHOWN = 8 * 1024 * 1024, MOST_LINES = 400_000, MOST_LINE = 2 * 1024 * 1024;
+/** Where that ends in a text that came `whole` or not: with a line, if it can. */
 function endOf(text: string, whole: boolean): number {
-  let end = 0, lines = 0;
-  for (let at = text.indexOf("\n"); at >= 0 && lines < MOST_LINES; at = text.indexOf("\n", at + 1)) { lines++; end = at + 1; }
-  return whole && lines < MOST_LINES ? text.length : end || text.length;
+  let end = 0;
+  for (let lines = 0; lines < MOST_LINES; lines++) {
+    const next = text.indexOf("\n", end), to = next < 0 ? text.length : next + 1;
+    if (to - end > MOST_LINE) return end + MOST_LINE;
+    if (next < 0) return whole ? to : end || to;
+    end = to;
+  }
+  return end;
 }
 
-/** `named`: the path as a text of the pane has it, by which the PC looks for it where nothing is. `before`: what was read of it last, which is the answer while it is still that. */
-export async function read(pc: string, pane: string | null, path: string, { signal, named, before }: { signal?: AbortSignal; named?: string | undefined; before?: Opened | null } = {}): Promise<Opened> {
-  const ask = (headers: Record<string, string>): Promise<Response> => fetch(urlOf(pc, pane, path, named === undefined ? {} : { named }), { headers, ...signal && { signal } });
-  const known = before && "tag" in before && before.tag ? { "if-none-match": before.tag } : {};
+/** `named`: the path as a text of the pane has it, by which the PC looks for it where nothing is. `before`: what was read of it last, which is the answer while it is still that, or the PC has none. `anew`: it is sent all the same. */
+export async function read(pc: string, pane: string | null, path: string, { signal, named, before, anew = false }: { signal?: AbortSignal; named?: string | undefined; before?: Opened | null; anew?: boolean } = {}): Promise<Opened> {
+  const ask = (headers: Record<string, string>): Promise<Response> => fetch(urlOf(pc, pane, path, { letters: "any", ...named !== undefined && { named } }), { headers, ...signal && { signal } });
+  const known = !anew && before && "tag" in before && before.tag ? { "if-none-match": before.tag } : {};
   let answer = await ask(known);
   // a longer one than the PC gives at once
   if (answer.status === 413) answer = await ask({ ...known, range: `bytes=0-${MOST_SHOWN - 1}` });
-  if (answer.status === 304) return before!;
+  // one that the browser fetches by itself, and could not, is fetched again with each answer: that is why it is another object
+  if (answer.status === 304 || (answer.status >= 500 && before && before.kind !== "none")) return before!.kind === "folder" || before!.kind === "text" ? before! : { ...before! };
   if (!answer.ok) { const { code = "failed", files = [], more = false } = await refusalOf(answer); return { kind: "none", why: code, files, more }; }
   const [type = "", letters = "utf-8"] = (answer.headers.get("content-type") ?? "").split(/; *(?:charset=)?/), tag = answer.headers.get("etag") ?? "", puts = (answer.headers.get("allow") ?? "").includes("PUT");
   if (type === "application/json") return { kind: "folder", folder: await answer.json() as Folder, tag, takes: puts };
@@ -39,7 +45,7 @@ export async function read(pc: string, pane: string | null, path: string, { sign
   const bytes = await answer.arrayBuffer(), came = bytes.byteLength, all = Number(/\/(\d+)$/.exec(answer.headers.get("content-range") ?? "")?.[1] ?? came);
   // the mark some programs begin a text with is part of one that may be edited: `text()` would lose it
   const raw = new TextDecoder(letters, { ignoreBOM: puts }).decode(bytes), text = raw.replace(/\r\n?/g, "\n"), ends = raw.includes("\r\n") ? "\r\n" : "\n";
-  const end = endOf(text, came === all);
+  const end = endOf(text, came === all), part = came < all || end < text.length;
   // with ends of both kinds every line would change by one that is edited
-  return { kind: "text", text: text.slice(0, end), tag, ends, editable: puts && raw === text.replace(/\n/g, ends), ...(came < all || end < text.length) && { of: [came * end / text.length, all] as const } };
+  return { kind: "text", text: text.slice(0, end), tag, ends, editable: puts && !part && raw === text.replace(/\n/g, ends), ...part && { of: [came * end / text.length, all] as const } };
 }

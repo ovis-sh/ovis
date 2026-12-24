@@ -65,7 +65,7 @@ it("gives a folder, a file and the part of a film that is asked for", async () =
 
 it("says how the letters of an old text are written, which nobody edits, and gives none of what is no text", async () => {
   const korean = [0xb0, 0xa1, 0xb3, 0xaa, 0xb4, 0xd9], of = async (name: string, bytes: readonly number[] | string) => {
-    const { headers } = await files.read(put(join(shop, "old", name), typeof bytes === "string" ? bytes : new Uint8Array(bytes)), shop);
+    const { headers } = await files.read(put(join(shop, "old", name), typeof bytes === "string" ? bytes : new Uint8Array(bytes)), shop, { anyLetters: true });
     return [headers.get("content-type"), headers.get("allow")];
   };
   // 가나다, with a letter that came later (똠) and one that broke off
@@ -73,6 +73,22 @@ it("says how the letters of an old text are written, which nobody edits, and giv
   expect(await Promise.all([of("b.txt", [0xff, 0xfe, 0x00, 0xac, 0x0a, 0x00]), of("c.txt", [0xfe, 0xff, 0xac, 0x00])])).toEqual([["text/plain; charset=utf-16le", "GET"], ["text/plain; charset=utf-16be", "GET"]]);
   // café in Latin letters, and new Korean ones of which one broke: neither is old Korean
   for (const [i, bytes] of [[0x63, 0x61, 0x66, 0xe9, 0x20], [...Buffer.from("가나다라 마바사").subarray(1)]].entries()) expect(await of(`d${i}.txt`, bytes)).toEqual(["text/plain; charset=utf-8", "GET"]);
+  // ruled lines, a comment in a frame, a table, Chinese signs among them, and the sign that ends a file of DOS
+  const hex = (text: string) => [...Buffer.from(text, "hex")], old = [
+    "a6a1a6a1a6a1a6a1a6a1a6a1a6a1a6a10abbe7bfeb20bcb3b8edbcad0aa6a1a6a1a6a1a6a1a6a1a6a1a6a1a6a10a",
+    "2f2a20a6aca6aca6aca6aca6aca6aca6aca6aca6aca6ac0a202a20c7d5b0e8b8a620b1b8c7d1b4d90a202a20a6aca6aca6aca6aca6aca6aca6aca6aca6aca6ac202a2f0a696e7420613b0a",
+    "a6a3a6a1a6a1a6a8a6a1a6a1a6a40aa6a2b0a1a6a2b3aaa6a20aa6a6a6a1a6a1a6aaa6a1a6a1a6a50a",
+    "d3def9dbdac5cfd020facadbf620c1a631c1b620b4ebc7d1b9ceb1b9c0ba20b9cec1d6b0f8c8adb1b9c0ccb4d92e0a",
+    "b0a1b3aab4d91a",
+  ];
+  for (const [i, text] of old.entries()) expect(await of(`g${i}.txt`, hex(text))).toEqual(["text/plain; charset=euc-kr", "GET"]);
+  // Russian, Japanese and French ones of that time are none of these
+  const others = ["cff0e8e2e5f22c20fdf2ee20eee1fbf7edfbe920f0f3f1f1eae8e920f2e5eaf1f22e20deebff20e820dff8e020f7e8f2e0fef220e6f3f0ede0eb2e0a", "a4b3a4eca4cfb8c5a4a4c6fccbdcb8eca4cecab8becfa4c7a4b9a1a3b4c1bbfaa4e2beafa4b7a4a2a4eaa4dea4b9a1a30a", "44e96ae02076753a20e0206c61206372e86d65206272fb6ce9652c20e96ce876652e0a"];
+  for (const [i, text] of others.entries()) expect(await of(`h${i}.txt`, hex(text))).toEqual(["text/plain; charset=utf-8", "GET"]);
+  // what a program wrote for itself is no text, however little of it there is
+  expect(await of("i.bin", [...korean, 0x02, 0x17, ...korean])).toEqual(["application/octet-stream", "GET"]);
+  // a page from before this takes every text for UTF-8: it is told of none
+  expect((await files.read(join(shop, "old/a.txt"), shop)).headers.get("content-type")).toBe("application/octet-stream");
   expect([await of("e.txt", "가나다\n"), await of("f.txt", [...korean, 0])]).toEqual([["text/plain; charset=utf-8", "GET, PUT"], ["application/octet-stream", "GET"]]);
 });
 
@@ -80,6 +96,8 @@ it("answers with a word while a folder or a file is as it was read, and a folder
   const folder = join(shop, "same"), log = put(join(folder, "a.log"), "one\n"), read = async (path: string, known: string | null) => { const { status, headers } = await files.read(path, shop, { known }); return [status, headers.get("etag")!] as const; };
   const [, list] = await read(folder, null), [, text] = await read(log, null);
   expect([await read(folder, list), await read(log, text)]).toEqual([[304, list], [304, text]]);
+  // a long one is packed on its way, which gives it a weak tag
+  expect(await read(log, `W/${text}`)).toEqual([304, text]);
   put(log, "one\ntwo\n");
   expect([await read(folder, list), (await read(log, text))[0]]).toEqual([[304, list], 200]);
   put(join(folder, "b.log"));

@@ -46,8 +46,9 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   await until(async () => await status("/v1/load") === 200);
 
   expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).others).toMatchObject([{ id, name: "Desk", way: "address" }]);
-  // it passes on what is its own only: there the list goes no further
-  expect(await pcOf(await ask("/v1/events"))).toMatchObject({ kind: "pc", others: [] });
+  // it passes on what is its own only: there the list goes no further. What was chosen there for all devices is told, as far as the new screens know it
+  b.app.context.services.preferences.set({ settings: { codexLaunchMode: "readOnly", usageSort: "name" } });
+  expect(await pcOf(await ask("/v1/events"))).toMatchObject({ kind: "pc", others: [], settings: { codexLaunchMode: "readOnly" } });
   expect((await fetch(`${a.base}/pc/nobody/v1/load`, { headers: signedIn })).status).toBe(404);
   expect([await status("/v1/alerts"), await status("/v1/here", { method: "POST" }), await status("/v1/counts", { method: "POST" }), await status("/v1/alerts/opened", { method: "POST" })]).toEqual([404, 404, 404, 404]);
 
@@ -75,7 +76,8 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   await until(async () => (await firstOf(await ask("/v1/events"))).some((entity) => entity.kind === "pane" && entity.id === pane));
   a.app.context.services.preferences.set({ settings: {}, pins: [`${id}:${pane}`, `local:${pane}`] });
   const { move_result } = await herdrRpc<{ move_result: { pane: { pane_id: string } } }>("pane.move", { pane_id: pane, destination: { type: "new_tab", workspace_id: to.workspace.workspace_id }, focus: false });
-  await until(kept, ({ pins }) => !pins.includes(`${id}:${pane}`));
+  // each of the two hears of it by itself
+  await until(kept, ({ pins }) => !pins.some((key) => key.endsWith(`:${pane}`)));
   expect((await kept()).pins).toEqual([`${id}:${move_result.pane.pane_id}`, `local:${move_result.pane.pane_id}`]);
 
   // what a phone does there stands in the log here, which knows the phone, and in the one there, which knows this PC

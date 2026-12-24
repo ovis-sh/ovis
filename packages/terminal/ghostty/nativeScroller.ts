@@ -28,6 +28,8 @@ interface PooledRow {
   html: string;
   selKey: string;
   visible: boolean;
+  /** what it was painted from last, the guesses over it too */
+  runs: GhosttyRun[] | null;
 }
 
 export interface NativeScrollerHost {
@@ -60,6 +62,8 @@ export interface NativeScroller {
   redrawSelection(selection: RowSelection): void;
   /** paints the mounted rows of these kept lines again from the engine (what was drawn over them goes) */
   redrawLines(lines: Iterable<number>): void;
+  /** fits what the mounted rows show to their cells again: a font came that it is drawn in */
+  refit(): void;
   dispose(): void;
 }
 
@@ -107,7 +111,7 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
     if (!entry) {
       const el = document.createElement("div");
       el.className = "ghostty-row-buffer";
-      entry = { el, line: -1, html: "", selKey: "null", visible: false };
+      entry = { el, line: -1, html: "", selKey: "null", visible: false, runs: null };
     } else if (entry.el.style.display === "none") {
       entry.el.style.display = "";
     }
@@ -144,6 +148,7 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
     const key = selKeyOf(sel);
     const html = runs ? host.buildRowHtml(runs, sel) : "";
     entry.selKey = key;
+    entry.runs = runs;
     if (entry.html !== html) {
       entry.el.innerHTML = html;
       entry.html = html;
@@ -529,6 +534,10 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
         const entry = byLine.get(line);
         if (entry) paintEntry(entry, host.readRow(line), selectionForLine(line, currentTopLine, currentSubRow, lastSelection));
       }
+    },
+    refit() {
+      if (!active || disposed) return;
+      for (const entry of byLine.values()) paintEntry(entry, entry.runs, selectionForLine(entry.line, currentTopLine, currentSubRow, lastSelection));
     },
     redrawSelection(selection) {
       if (!active || disposed) return;

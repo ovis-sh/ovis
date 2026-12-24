@@ -1,49 +1,74 @@
 import "./pdf-old.ts";
-import { getDocument, type PDFDocumentProxy, type PDFPageProxy, PDFWorker, TextLayer } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument, type PDFDocumentLoadingTask, type PDFDocumentProxy, type PDFPageProxy, PDFWorker, TextLayer } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { fetch } from "../way.ts";
 import { Note } from "./frame.tsx";
+import type { Opened } from "./read.ts";
 import { t } from "./words.ts";
 import "./pdf.css";
 
-/** What draws scanned pages, which pdf.js fetches by its own names (scripts/pdfjs-assets.ts). */
-const DECODERS = new URL(`${import.meta.env.BASE_URL}assets/pdfjs-wasm/`, location.href).href;
+/** What pdf.js fetches by its own names (scripts/pdfjs-assets.ts): what draws scanned pages, and the letters of Korean, Chinese and Japanese fonts that a document names and does not bring. */
+const carried = (folder: string): string => new URL(`${import.meta.env.BASE_URL}assets/${folder}/`, location.href).href;
+/** An iPhone draws nothing on a larger canvas, and most browsers nothing on a longer one. */
+const MOST_PIXELS = 2 ** 24, LONGEST = 32_000;
+/** A larger file is not taken into the memory of a phone. */
+const MOST_BYTES = 100 * 2 ** 20;
 
-/** `shapes`: the height of each page by its width. */
-interface Opened { doc: PDFDocumentProxy; shapes: readonly number[] }
+/** Nothing is wrong with the file: it may be there with the next try. */
+class Away extends Error {}
 
-/** A document is read by a worker of its own, which ends with `signal`. */
-async function open(url: string, signal: AbortSignal): Promise<Opened> {
+/** `shapes`: the height of each page by its width. `end`: its fonts leave the page, and its worker ends. */
+interface Document { doc: PDFDocumentProxy; shapes: readonly number[]; end: () => void }
+
+/** A document is read by a worker of its own. */
+async function open(url: string, signal: AbortSignal): Promise<Document> {
   const port = new Worker(new URL("./pdf-worker.ts", import.meta.url), { type: "module" });
-  signal.addEventListener("abort", () => port.terminate());
-  // what it is sent before it listens is lost, and the document would open for ever
-  const ready = new Promise<void>((done, fail) => {
-    port.addEventListener("message", ({ data }) => { if ((data as { action?: string } | null)?.action === "ready") done(); });
-    port.addEventListener("error", () => fail(new Error("pdf.js did not start")));
-  });
-  const answer = await fetch(url, { signal });
-  if (!answer.ok) throw new Error(`${answer.status}`);
-  const [bytes] = await Promise.all([answer.arrayBuffer(), ready]);
-  const doc = await getDocument({ data: new Uint8Array(bytes), worker: new PDFWorker({ port: port as never }), wasmUrl: DECODERS }).promise, shapes: number[] = [];
-  for (let n = 1; n <= doc.numPages; n++) {
-    const { width, height } = (await doc.getPage(n)).getViewport({ scale: 1 });
-    shapes.push(height / width);
-  }
-  return { doc, shapes };
+  let task: PDFDocumentLoadingTask | undefined;
+  const end = (): void => { void Promise.resolve(task?.destroy()).catch(() => {}).finally(() => port.terminate()); };
+  signal.addEventListener("abort", end);
+  const fetched = async (): Promise<ArrayBuffer> => {
+    const answer = await fetch(url, { signal }).catch(() => { throw new Away(); });
+    if (!answer.ok) throw answer.status >= 500 ? new Away() : new Error(String(answer.status));
+    if (Number(answer.headers.get("content-length")) > MOST_BYTES) { void answer.body?.cancel(); throw new Error("too large"); }
+    return await answer.arrayBuffer().catch(() => { throw new Away(); });
+  };
+  const work = async (ready: Promise<void>): Promise<Document> => {
+    // what a worker is sent before it listens is lost, and the document would open for ever
+    const [bytes] = await Promise.all([fetched(), ready]);
+    if (signal.aborted) throw new Away();
+    task = getDocument({ data: new Uint8Array(bytes), worker: new PDFWorker({ port: port as never }), wasmUrl: carried("pdfjs-wasm"), cMapUrl: carried("pdfjs-cmaps") });
+    const doc = await task.promise, shapes: number[] = [];
+    if (doc.numPages === 0) throw new Error("no pages");
+    for (let n = 1; n <= doc.numPages; n++) {
+      // a damaged page is empty, and those around it are shown
+      const page = await doc.getPage(n).catch(() => null), view = page?.getViewport({ scale: 1 });
+      shapes.push(view ? view.height / view.width : shapes.at(-1) ?? Math.SQRT2);
+    }
+    return { doc, shapes, end };
+  };
+  try {
+    return await new Promise<Document>((done, fail) => {
+      port.addEventListener("error", () => fail(new Away()));
+      work(new Promise((ready) => { port.addEventListener("message", ({ data }) => { if ((data as { action?: string } | null)?.action === "ready") ready(); }); })).then(done, fail);
+    });
+  } catch (error) { end(); throw error; } finally { signal.removeEventListener("abort", end); }
 }
 
-/** All pages of the PDF at `url`, one below the other. `otherwise` stands below the word that it cannot be shown. */
-export function Pdf({ url, name, otherwise }: { url: string; name: string; otherwise: ReactNode }) {
-  const [opened, setOpened] = useState<Opened | "failed" | null>(null), pages = useRef<HTMLDivElement>(null);
+/** All pages of the PDF at `url`, one below the other; `read` is another one each time the PC was asked for it. `otherwise` stands below the word that it cannot be shown. */
+export function Pdf({ url, read, name, otherwise }: { url: string; read: Opened; name: string; otherwise: ReactNode }) {
+  const [opened, setOpened] = useState<Document | null>(null), [failed, setFailed] = useState<"away" | "bad" | null>(null), [tries, setTries] = useState(0), pages = useRef<HTMLDivElement>(null);
+  // one that was written anew takes the place of the old one when it is here, and whoever reads stays where they are
   useEffect(() => {
     const over = new AbortController(), { signal } = over;
-    open(url, signal).then((opened) => { if (!signal.aborted) setOpened(opened); }, () => { if (!signal.aborted) { over.abort(); setOpened("failed"); } });
-    return () => { over.abort(); setOpened(null); };
-  }, [url]);
-  if (opened === null || opened === "failed") return <Note>{opened === null ? t.opening : <>{t.notShown}<br />{otherwise}</>}</Note>;
+    open(url, signal).then((now) => { if (signal.aborted) now.end(); else { setOpened(now); setFailed(null); } }, (error: unknown) => { if (!signal.aborted) setFailed(error instanceof Away ? "away" : "bad"); });
+    return () => over.abort();
+  }, [url, tries]);
+  useEffect(() => opened?.end, [opened]);
+  useEffect(() => { if (failed === "away") setTries(tries + 1); }, [read]);
+  if (!opened) return <Note>{!failed ? t.opening : failed === "away" ? t.noFile.connection : <>{t.notShown}<br />{otherwise}</>}</Note>;
   const { doc, shapes } = opened;
   return <div ref={pages} role="document" aria-label={name} tabIndex={0} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain bg-code p-2 pb-safe outline-none">
-    {shapes.map((shape, i) => <Page key={i} doc={doc} n={i + 1} label={t.pageOf(i + 1, shapes.length)} shape={shape} onPage={(n) => pages.current!.children[n]?.scrollIntoView()} />)}
+    {shapes.map((shape, i) => <Page key={i} doc={doc} n={i + 1} label={t.pageOf(i + 1, shapes.length)} shape={shape} onPage={(n) => { const page = pages.current!.children[n] as HTMLElement | undefined; page?.focus({ preventScroll: true }); page?.scrollIntoView(); }} />)}
   </div>;
 }
 
@@ -63,27 +88,28 @@ function Page({ doc, n, label, shape, onPage }: { doc: PDFDocumentProxy; n: numb
     let over = false, stop = (): void => {};
     const drawn = doc.getPage(n).then(async (page) => {
       if (over) return page;
-      const scale = width / page.getViewport({ scale: 1 }).width, viewport = page.getViewport({ scale: scale * devicePixelRatio });
+      const scale = width / page.getViewport({ scale: 1 }).width, dense = Math.min(devicePixelRatio, Math.sqrt(MOST_PIXELS / shape) / width, LONGEST / shape / width), viewport = page.getViewport({ scale: scale * dense });
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);
-      layer.style.setProperty("--total-scale-factor", String(scale));
+      layer.style.setProperty("--total-scale-factor", String(scale * page.userUnit));
       const picture = page.render({ canvas, viewport }), text = new TextLayer({ textContentSource: page.streamTextContent(), container: layer, viewport: page.getViewport({ scale }) });
       stop = () => { picture.cancel(); text.cancel(); };
       // each by itself: a page whose words cannot be read is still seen
       const [found] = await Promise.all([linksOf(doc, page).catch(() => []), picture.promise.catch(() => {}), text.render().catch(() => {})]);
       if (!over) setLinks(found);
       return page;
-    });
+    }).catch(() => null);
     return () => {
       over = true;
       stop();
       layer.replaceChildren();
       canvas.width = canvas.height = 0;
-      drawn.then((page) => page.cleanup(), () => {});
+      void drawn.then((page) => page?.cleanup());
     };
   }, [doc, n, near, width]);
   const over = "absolute rounded-sm outline-accent focus-visible:outline-2";
-  return <div ref={box} role="group" aria-label={label} className="relative w-full flex-none overflow-hidden bg-[#fff]" style={{ aspectRatio: `1 / ${shape}` }}>
+  // its height is known before anything measures it: no `aspect-ratio`, which Safari 14 lacks
+  return <div ref={box} role="group" aria-label={label} tabIndex={-1} className="relative w-full flex-none overflow-hidden bg-[#fff] outline-none" style={{ paddingTop: `${100 * shape}%` }}>
     <canvas ref={paper} width={0} height={0} aria-hidden className="absolute inset-0 size-full" />
     <div ref={words} className="pdf-words" />
     {links.map(({ to, ...style }, i) => typeof to === "string" ? <a key={i} href={to} target="_blank" rel="noreferrer" aria-label={to} className={over} style={style} /> : <button key={i} type="button" aria-label={t.goToPage(to + 1)} className={over} style={style} onClick={() => onPage(to)} />)}

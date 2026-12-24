@@ -2,7 +2,8 @@ import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, RotateC
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Awaited } from "../awaited.tsx";
 import { copy } from "../copy.ts";
-import { asWritten, BoxAddress, Html, Markdown, PictureAddress } from "../chat/markdown.tsx";
+import { BoxAddress } from "../chat/linked.tsx";
+import { asWritten, Html, Markdown, PictureAddress } from "../chat/markdown.tsx";
 import { keep, kept } from "../kept.ts";
 import { later } from "../later.ts";
 import { type Choice, More } from "../more.tsx";
@@ -14,7 +15,7 @@ import { FolderBox } from "./folder.tsx";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, ROW, Switch, TOOL } from "./frame.tsx";
 import { type Opened, read } from "./read.ts";
 import { Source } from "./source.tsx";
-import { MOST_READ, useOpened } from "./use-opened.ts";
+import { useOpened } from "./use-opened.ts";
 
 type Text = Extract<Opened, { kind: "text" }>;
 /** What somebody wrote over the text with `tag` and has not saved. It is kept on the device until they save it or drop it. */
@@ -36,7 +37,7 @@ function useAddress(url: string, read: Opened): string | null | undefined {
 const usePdf = later(() => import("./pdf.tsx"));
 /** In a frame Android's browsers show nothing of a PDF, and an iPhone or iPad its first page alone. */
 const showsPdf = (): boolean => navigator.pdfViewerEnabled !== false && !matchMedia("(pointer: coarse)").matches;
-function Pages(given: { url: string; name: string; otherwise: ReactNode }) {
+function Pages(given: { url: string; read: Opened; name: string; otherwise: ReactNode }) {
   const part = usePdf();
   return part ? <part.Pdf {...given} /> : <div className="m-auto"><Awaited part={usePdf} /></div>;
 }
@@ -63,7 +64,7 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
   const { path, line } = placed(at), key = editOf(pc, pane, path);
   /** Undefined until the device has told what it kept: nothing is written over that unseen. */
   const [edit, setEdit] = useState<Edit | null>(), [reads, setReads] = useState(0), again = (): void => setReads(reads + 1);
-  const [opened, setOpened] = useOpened(pc, pane, path, reads, { named, holds: !!edit }), { said, whole } = useDownload(pc.address, pane.id, path);
+  const [opened, setOpened] = useOpened(pc, pane, path, reads, named), { said, whole } = useDownload(pc.address, pane.id, path);
   // what else its name may mean, but for a file that somebody has written over here
   const none = opened?.kind === "none" ? opened : null, among = none && edit === null ? none.files?.filter((one) => one !== wholePath(pane, path)) ?? [] : [];
   const meant = among.length === 1 ? among[0] : undefined, goOn = (to: string): void => ends.show(atFile(to, line), true);
@@ -103,7 +104,7 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
         {none?.more && <p className="px-2 pt-2 text-sm text-dim">{t.moreNamed}</p>}</div>
       : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}</Note>
       : opened.kind === "other" ? <Note>{t.notShown}<br />{fetched}</Note>
-      : opened.kind === "pdf" && !showsPdf() ? <Pages url={shown!} name={name} otherwise={fetched} />
+      : opened.kind === "pdf" && !showsPdf() ? <Pages url={shown!} read={opened} name={name} otherwise={fetched} />
       : <Media opened={opened} kind={opened.kind} url={shown!} name={name} />}
   </Frame>;
 }
@@ -116,6 +117,8 @@ function Tools({ pane, path, whole, again, choices }: Omit<Given, "ends" | "pc">
   ]} />;
 }
 
+/** A longer one is shown as it is written. */
+const MOST_READ = 300_000;
 const useHtml = later(() => import("./html.tsx"));
 function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; line: number | null; onEdit: () => void }) {
   const { pc, pane, path, ends, again } = given, narrow = useNarrow(), { said, whole } = useDownload(pc.address, pane.id, path);
