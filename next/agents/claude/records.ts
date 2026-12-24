@@ -57,7 +57,7 @@ function tell(line: Json): Told[] {
       // a watch also tells what it sees, without a status, and goes on
       if (!status || (status === "completed" && /^Agent "[^]*" is waiting on its own background work$/.test(summary))) return [];
       // that a command has ended Claude tells itself, where it matters
-      const [, title, why = ""] = /^Agent "([^]*)" [^":]*$/.exec(summary) ?? /^Agent "([^]*?)" [^":]*: ([^]*)$/.exec(summary) ?? [], name = tagged("task-id", head), result = at < 0 ? "" : bare(tagged("result", text.slice(at))) ?? "";
+      const [, title, why = ""] = /^Agent "([^]*?)" failed: ([^]*)$/.exec(summary) ?? /^Agent "([^]*)" [^":]*$/.exec(summary) ?? /^Agent "([^]*?)" [^":]*: ([^]*)$/.exec(summary) ?? [], name = tagged("task-id", head), result = at < 0 ? "" : bare(tagged("result", text.slice(at))) ?? "";
       if (!title || !name) return over(name);
       const outcome = { title, ...endedOf(status) };
       if (!result.startsWith("This agent's report was delivered to you as a message")) return [...reported(name, result || why.trim(), outcome, tagged("tool-use-id", head)), ...over(name)];

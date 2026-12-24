@@ -65,6 +65,7 @@ it("takes a task for ended by its notice, whatever its report quotes", async () 
   expect(await shown(user(notice('Agent "Look" finished', report)))).toEqual({ notes: [{ type: "note", of: "task", title: "Look", text: report }], background: undefined });
   expect((await shown(user(notice('Agent "Check <result> parsing" finished', "Fine.")))).notes).toMatchObject([{ title: "Check <result> parsing", text: "Fine." }]);
   expect(await shown(user(notice('Agent "Look" failed: API error', "", "failed")))).toEqual({ notes: [{ type: "note", of: "task", title: "Look", text: "API error", ended: "failed" }], background: undefined });
+  expect((await shown(user(notice('Agent "Look" failed: Error opening "a" for reading', "", "failed")))).notes).toMatchObject([{ title: "Look", text: 'Error opening "a" for reading' }]);
   expect(await shown(user(notice('Agent "Look" is waiting on its own background work', "", "failed")))).toMatchObject({ notes: [{ title: "Look", ended: "failed" }], background: undefined });
   expect(await shown(user(notice('Agent "Look" is waiting on its own background work', "")))).toEqual({ notes: [], background: true });
 });
