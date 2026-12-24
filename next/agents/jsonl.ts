@@ -132,7 +132,8 @@ export const patched = (what: unknown, path: unknown, moved?: unknown): unknown[
 
 /** The files a turn changes, taken together over what its lines tell one after the other. */
 class Edits {
-  #files = new Map<string, "added" | "changed" | "deleted">();
+  /** By path, whether there was such a file before the turn, and whether there is one now. */
+  #files = new Map<string, { was: boolean; is: boolean }>();
   #calls = new Map<string, unknown[]>();
 
   /** Where a turn ends, what it changed; null before that, and where it changed nothing. */
@@ -143,15 +144,11 @@ class Edits {
     // a program may give the same id to a later call
     if (item.type === "answer") this.#calls.delete(item.call);
     for (const edit of edits as (Json | string | undefined)[]) {
-      const { added, deleted }: Json = Object(edit), path: unknown = added ?? deleted ?? edit, what = added ? "added" : deleted ? "deleted" : "changed";
-      if (typeof path !== "string" || !isAbsolute(path)) continue;
-      const before = this.#files.get(path);
-      // what counts is how the file was before the turn and how it is after it
-      if (before === "added" && what === "deleted") this.#files.delete(path);
-      else this.#files.set(path, before === "added" ? "added" : before === "deleted" && what === "added" ? "changed" : what);
+      const { added, deleted }: Json = Object(edit), path: unknown = added ?? deleted ?? edit;
+      if (typeof path === "string" && isAbsolute(path)) this.#files.set(path, { was: this.#files.get(path)?.was ?? !added, is: !deleted });
     }
     if (!isEnd(item)) return null;
-    const files = [...this.#files], of = (what: string): string[] => files.flatMap(([path, is]) => is === what ? [path] : []), added = of("added"), deleted = of("deleted");
+    const files = [...this.#files].filter(([, { was, is }]) => was || is), added = files.filter(([, { was }]) => !was).map(([path]) => path), deleted = files.filter(([, { is }]) => !is).map(([path]) => path);
     this.#files.clear();
     this.#calls.clear();
     return files.length > 0 ? { changed: files.map(([path]) => path), ...added.length > 0 && { added }, ...deleted.length > 0 && { deleted } } : null;

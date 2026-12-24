@@ -114,9 +114,10 @@ it("tells of a file how it was before the turn and how it is after it", async ()
   expect(await after(added, changed)).toMatchObject({ changed: ["/shop/a.ts"], added: ["/shop/a.ts"] });
   expect(await after(changed, deleted)).toMatchObject({ changed: ["/shop/a.ts"], deleted: ["/shop/a.ts"] });
   expect(await after(added, deleted)).toBeUndefined();
+  expect(await after(added, deleted, changed)).toMatchObject({ changed: ["/shop/a.ts"], added: ["/shop/a.ts"] });
   // a new one that moves was never where it began
   expect(await after(added, ...patched("update", "/shop/a.ts", "/shop/b.ts"))).toMatchObject({ changed: ["/shop/b.ts"], added: ["/shop/b.ts"] });
-  expect(await after(deleted, added)).toEqual({ type: "files", id: expect.any(String), at: null, changed: ["/shop/a.ts"] });
+  expect(await after(deleted, added, added)).toEqual({ type: "files", id: expect.any(String), at: null, changed: ["/shop/a.ts"] });
 });
 
 it("knows what its last turn started in the background and has not ended, and looks further back for its beginning", async () => {

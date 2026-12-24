@@ -49,7 +49,7 @@ it("tells which files a turn changed once it is over, wherever reading began", a
   const { entries, after } = (await records.read(record, { files: true }))!;
   expect(entries.some(({ type }) => type === "files")).toBe(false);
   row("assistant", "Done");
-  expect((await records.read(record, { after, files: true }))!.entries).toMatchObject([{ text: "Done" }, { type: "files", changed: ["/shop/a.ts", "/shop/b.ts", "/shop/gone.ts", "/shop/old.ts", "/shop/c.ts", "/shop/by.ts"], added: ["/shop/c.ts", "/shop/by.ts"], deleted: ["/shop/gone.ts", "/shop/old.ts"] }]);
+  expect((await records.read(record, { after, files: true }))!.entries).toMatchObject([{ text: "Done" }, { type: "files", changed: ["/shop/a.ts", "/shop/b.ts", "/shop/gone.ts", "/shop/old.ts", "/shop/by.ts", "/shop/c.ts"], added: ["/shop/by.ts", "/shop/c.ts"], deleted: ["/shop/gone.ts", "/shop/old.ts"] }]);
 });
 
 it("reads a long conversation page by page, no call apart from its answer", async () => {
