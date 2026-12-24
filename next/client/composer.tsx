@@ -345,7 +345,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
           <button type="button" {...use("composer_attach")} className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
           {/* in a narrow box what is said of the message comes before it */}
-          {going && pane.agent && <span className={stopped === null && left > FEW_LEFT ? "contents" : "hidden @min-[28rem]:contents"}><going.Going at={at} pane={pane} seen={seen} live={live} /></span>}
+          {going && pane.agent && <span className={stopped === null && left > FEW_LEFT ? "contents" : "hidden @min-[28rem]:contents"}><going.Going address={address} pane={pane} seen={seen} live={live} /></span>}
           <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{stopped ?? (left > FEW_LEFT ? null : left > 0 ? t.signsLeft(left) : t.noneLeft(MOST))}</span>
           <span className="flex min-w-0 flex-1 justify-end"><ModelPill control={model} pane={pane} /></span>
           {/* one of the two, as before: with something to send Escape still stops */}
