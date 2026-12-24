@@ -41,13 +41,13 @@ function colours(): Record<string, string | boolean | object> {
 }
 
 /** What it has no colour for: words beside a bar or over a line, arrowheads, a Kanban board, a treemap, a commit's name on a branch; and labels a pixel wider than measured. */
-const rules = (of: Record<string, unknown>): string => `
+const rules = (named: Record<string, unknown>, of = (name: string): string => String(named[name])): string => `
   .node rect { rx: 8px; ry: 8px; } .edgeLabel { font-size: 12px; } .label > * { overflow: visible; }
-  text[class*="taskTextOutside"][class], text[fill="#444444"] { fill: ${of["textColor"]} !important; stroke: ${of["background"]}; stroke-width: 3px; paint-order: stroke; }
-  .grid .tick { opacity: 1; } .grid .tick line { opacity: .8; } [stroke="#444444"] { stroke: ${of["lineColor"]}; } marker[id$="-arrowhead"] path, marker[id$="-arrowend"] path { fill: ${of["lineColor"]}; }
-  ${Array.from({ length: 11 }, (_, i) => `.cluster.section-${i + 1} rect { fill: ${of[`cScale${(i + 2) % 12}`]}; }`).join(" ")}
-  .cluster[class*="section-"] .cluster-label, .cluster[class*="section-"] .cluster-label * { color: ${of["scaleLabelColor"]}; fill: ${of["scaleLabelColor"]}; }
-  rect.treemapSection, rect.treemapLeaf { fill-opacity: .06; } .treemapContainer text { fill: ${of["titleColor"]} !important; }
+  text[class*="taskTextOutside"][class], text[fill="#444444"] { fill: ${of("textColor")} !important; stroke: ${of("background")}; stroke-width: 3px; paint-order: stroke; }
+  .grid .tick { opacity: 1; } .grid .tick line { opacity: .8; } [stroke="#444444"] { stroke: ${of("lineColor")}; } marker[id$="-arrowhead"] path, marker[id$="-arrowend"] path { fill: ${of("lineColor")}; }
+  ${Array.from({ length: 11 }, (_, i) => `.cluster.section-${i + 1} rect { fill: ${of(`cScale${(i + 2) % 12}`)}; }`).join(" ")}
+  .cluster[class*="section-"] .cluster-label, .cluster[class*="section-"] .cluster-label * { color: ${of("scaleLabelColor")}; fill: ${of("scaleLabelColor")}; }
+  rect.treemapSection, rect.treemapLeaf { fill-opacity: .06; } .treemapContainer text { fill: ${of("titleColor")} !important; }
   .eventWrapper { filter: none; } .commit-label-bkg { opacity: 1; }`;
 
 /** It is measured in the page, where a picture would fetch what an agent named, and a field pass for one of ours. */
