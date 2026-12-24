@@ -6,13 +6,24 @@ const LONG_MS = 400, MANY = 50;
 /** So much of the text stands before the words that were found, and after them. */
 const LEAD = 32, REST = 160;
 
-/** What a reader sees of Markdown, on one line. */
-const prose = (text: string): string => text.replace(/^ {0,3}(?:#{1,6}|>|[-*+]|\d{1,9}[.)])[ \t]+/gm, "").replace(/^ {0,3}(?:```|~~~).*$/gm, "")
-  .replace(/!?\[([^[\]\n]*)\]\([^()\n]*\)/g, "$1").replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim();
+/** What a reader sees of Markdown, on one line: of code all of it. */
+function prose(text: string): string {
+  let fence: string | null = null;
+  return text.split("\n").map((line) => {
+    const mark = /^[ \t]*(```+|~~~+)(.*)$/.exec(line);
+    if (fence !== null) {
+      if (!mark || !mark[1]!.startsWith(fence) || mark[2]!.trim()) return line;
+      fence = null;
+      return "";
+    }
+    if (mark && !mark[2]!.includes("`")) { fence = mark[1]!; return ""; }
+    return line.replace(/^ {0,3}(?:#{1,6}|>|[-*+]|\d{1,9}[.)])[ \t]+/, "").replace(/!?\[([^[\]]*)\]\([^()]*\)/g, "$1").replace(/\*\*|`/g, "");
+  }).join(" ").replace(/\s+/g, " ").trim();
+}
 
 /** The newest first of what somebody wrote and of the answers that hold `words`, in this order and whatever blanks are between them. */
 export async function search(records: Records, record: string, words: string, before?: string): Promise<Omit<Finds, "conversation">> {
-  const pattern = new RegExp(words.trim().split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")).join(" "), "iu");
+  const pattern = new RegExp(words.trim().split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join(" "), "iu");
   const finds: Finds["finds"] = [], until = Date.now() + LONG_MS;
   for (let at = before; ;) {
     const page = await records.read(record, at === undefined ? {} : { before: at });

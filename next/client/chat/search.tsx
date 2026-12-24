@@ -13,18 +13,17 @@ type State = "looks" | "all" | "many" | "gone" | "failed";
 const LEAST = 2, MOST = 200, TYPING_MS = 250;
 
 /** Finds words in the whole conversation, also in what is not on the page yet, and brings the chat there. */
-export function Search({ at, conversation, agent, reveal, onClose }: { /** Where the PC tells of the chat. */ at: string; /** null for a terminal that no record belongs to. */ conversation: string | null; agent: Pane["agent"]; reveal: (entry: string, closed: AbortSignal) => Promise<Revealed>; onClose: () => void }) {
+export function Search({ at, conversation, agent, reveal, onClose }: { /** Where the PC tells of the chat. */ at: string; /** null for a terminal that no record belongs to, nothing before the PC has told. */ conversation: string | null | undefined; agent: Pane["agent"]; reveal: (entry: string, over: AbortSignal) => Promise<Revealed>; onClose: () => void }) {
   const [words, setWords] = useState(""), [again, setAgain] = useState(0), [active, setActive] = useState(0);
   const [found, setFound] = useState<{ finds: Finds["finds"]; state: State } | null>(null), [going, setGoing] = useState<Revealed | "goes" | null>(null);
-  const field = useRef<HTMLInputElement>(null), closed = useRef(new AbortController());
-  useEffect(() => { const here = closed.current = new AbortController(); return () => here.abort(); }, []);
+  const field = useRef<HTMLInputElement>(null), goes = useRef<AbortController>(undefined);
 
   const wanted = words.trim();
   useEffect(() => {
     setActive(0);
     setGoing(null);
     setFound(null);
-    if (wanted.length < LEAST || conversation === null) return;
+    if (wanted.length < LEAST || conversation == null) return;
     const over = new AbortController();
     const look = async (): Promise<void> => {
       let finds: Finds["finds"] = [];
@@ -46,14 +45,17 @@ export function Search({ at, conversation, agent, reveal, onClose }: { /** Where
     return () => { clearTimeout(timer); over.abort(); };
   }, [at, conversation, wanted, again]);
 
+  // with other words, or without this window, nobody waits for the chat to go there any more
+  useEffect(() => () => goes.current?.abort(), [wanted]);
+
   const finds = found?.finds ?? [], state = found?.state;
   const pick = async (index: number): Promise<void> => {
     const find = finds[index];
     if (!find || going === "goes") return;
     setActive(index);
     setGoing("goes");
-    const here = closed.current.signal, how = await reveal(find.entry, here);
-    if (here.aborted) return;
+    const { signal } = goes.current = new AbortController(), how = await reveal(find.entry, signal);
+    if (signal.aborted) return;
     if (how === "shown") onClose(); else setGoing(how);
   };
   const onKeyDown = (event: KeyboardEvent): void => {

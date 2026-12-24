@@ -71,12 +71,15 @@ export function linesOf(before: string, after: string): [Sign, string][] {
 /** Each file of a patch as Codex writes one. */
 function Patch({ text }: { text: string }) {
   const files: { path: string; more: string; lines: [Sign, string][] }[] = [];
+  let open = false;
   for (const line of text.split("\n")) {
     const [, what, path] = /^\*\*\* (Update|Add|Delete) File: (.+)$/.exec(line) ?? [];
-    if (path) files.push({ path: path.trim(), more: what === "Update" ? "" : ` (${what!.toLowerCase()})`, lines: [] });
-    else if (/^\*\*\* End Patch/.test(line)) break;
+    if (path) { open = true; files.push({ path: path.trim(), more: what === "Update" ? "" : ` (${what!.toLowerCase()})`, lines: [] }); }
+    // another one may follow
+    else if (/^\*\*\* End Patch/.test(line)) open = false;
+    else if (!open) continue;
     // the first place needs no sign that another one begins
-    else if (files.length > 0 && !/^\*\*\* End/.test(line) && !(line.trim() === "@@" && files[files.length - 1]!.lines.length === 0)) files[files.length - 1]!.lines.push(/^[+-]/.test(line) ? [line[0] as Sign, line.slice(1)] : /^(?:@@|\*\*\*)/.test(line) ? ["@", line] : ["", line.slice(1)]);
+    else if (!/^\*\*\* End/.test(line) && !(line.trim() === "@@" && files[files.length - 1]!.lines.length === 0)) files[files.length - 1]!.lines.push(/^[+-]/.test(line) ? [line[0] as Sign, line.slice(1)] : /^(?:@@|\*\*\*)/.test(line) ? ["@", line] : ["", line.slice(1)]);
   }
   return <>{files.map(({ path, more, lines }, i) => <Fragment key={i}><File path={path} more={more} />{lines.some(([, line]) => line) && <Lines lines={lines} />}</Fragment>)}</>;
 }
@@ -91,11 +94,12 @@ function Plan({ steps }: { steps: readonly Record<string, unknown>[] }) {
 }
 
 /** What a tool was given, the way a person reads it: a command, a change, a plan, a file, or else each thing by its name. null where its line said all of it. */
-function given(input: Given, summary: string): { shown: ReactNode; change?: true } {
+function given(input: Given, summary: string): { shown: ReactNode; change?: boolean } {
   const told = new Set<string>(), named = (names: readonly string[], of: Record<string, unknown> = input): string | undefined => { const name = names.find((name) => typeof of[name] === "string"); if (name !== undefined) told.add(name); return of[name!] as string | undefined; };
   const list = (value: unknown): Record<string, unknown>[] | null => Array.isArray(value) && value.length > 0 && value.every((item) => item !== null && typeof item === "object") ? value as Record<string, unknown>[] : null;
-  const patch = named(["patch", "patchText"]);
-  if (patch?.includes("*** ")) return { shown: <Patch text={patch} />, change: true };
+  const patch = [input["patch"], input["patchText"]].find((text): text is string => typeof text === "string" && text.includes("*** ")), around = input["script"];
+  // what else the script did has an answer of its own
+  if (patch) return { shown: <><Patch text={patch} />{typeof around === "string" && <Long text={around} />}</>, change: typeof around !== "string" };
   const file = named(["file_path", "path", "filePath", "notebook_path", "target_file", "TargetFile", "AbsolutePath", "Path"]), head = file && <File path={file} />;
   const was = ["old_string", "oldText", "old_str", "oldString", "Target"], is = ["new_string", "newText", "new_str", "newString", "Replacement"];
   const edits = (list(input["edits"]) ?? [input]).filter((edit) => [...was, ...is].some((name) => typeof edit[name] === "string"));

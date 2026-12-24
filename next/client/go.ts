@@ -11,7 +11,8 @@ export function go(href: string, replace = false): void {
   const screen = screenAt(href), here = screenAt(location.href);
   if (leaving || screen === here) return;
   if (screen === cameFrom()) { leaving = true; return history.back(); }
-  if (replace) history.replaceState(history.state, "", href); else history.pushState({ from: here }, "", href);
+  // a picture that is open closes with its screen, and has no step back of its own then
+  if (replace) history.replaceState({ ...history.state as object | null, picture: undefined }, "", href); else history.pushState({ from: here }, "", href);
   changed();
 }
 

@@ -14,4 +14,6 @@ it("finds words in the whole of a record, newest first, as they are read and not
   expect(await of(" retry\nloop")).toEqual(["3 false …word word word word word The [Retry loop] is gone.", "1 false It was the [retry loop], see the log."]);
   expect(await of("(again)?")).toEqual(["0 true Why does the *login* fail [(again)?]"]);
   expect(await of("/tmp")).toEqual([]);
+  entries.push({ id: "4", ...said("text", "- Then:\n```sh\n# re-run it\n```") } as typeof entries[number]);
+  expect(await of("# re-run")).toEqual(["4 false Then: [# re-run] it"]);
 });

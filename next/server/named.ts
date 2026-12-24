@@ -33,8 +33,9 @@ export class Named {
     for (const [old, { until }] of this.#lists) if (until !== null && until <= now) this.#lists.delete(old);
     const kept = this.#lists.get(folder);
     if (kept) return kept.files;
-    const closed = this.closed.map((path) => relative(folder, path)).filter((path) => path && !path.startsWith("..")).map((path) => `${path.split(sep).join("/")}/`);
-    const files = listed(folder).then((all) => [...new Set(all.filter((path) => !path.endsWith("/") && !closed.some((name) => path.startsWith(name))).slice(0, MOST_FILES))].sort().map((path) => ({ path, lower: fold(path) })));
+    // `folder` is where its links lead to, and so are these
+    const closed = Promise.all(this.closed.map((path) => promises.realpath(path).catch(() => path))).then((all) => all.map((path) => relative(folder, path)).filter((path) => path && !path.startsWith("..")).map((path) => `${path.split(sep).join("/")}/`));
+    const files = Promise.all([listed(folder), closed]).then(([all, closed]) => [...new Set(all.filter((path) => !path.endsWith("/") && !closed.some((name) => path.startsWith(name))).slice(0, MOST_FILES))].sort().map((path) => ({ path, lower: fold(path) })));
     const list = { until: null as number | null, files };
     this.#lists.set(folder, list);
     files.then(() => { list.until = Date.now() + KEPT_MS; }, () => this.#lists.delete(folder));

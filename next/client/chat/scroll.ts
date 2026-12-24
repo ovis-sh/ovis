@@ -49,7 +49,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const at = row.getBoundingClientRect(), top = box.getBoundingClientRect().top + Math.max(below, NEAR - at.height);
     box.scrollTop += at.top - top;
     const end = box.scrollTop > -NEAR;
-    held.current = end ? null : { row, top, at: box.scrollTop };
+    // at the beginning of the chat it does not get so far down
+    held.current = end ? null : { row, top: row.getBoundingClientRect().top, at: box.scrollTop };
     setAtEnd(end);
     return true;
   }, [scroller, content, setAtEnd]);
@@ -114,9 +115,13 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     toEnd();
     if (place) left.current = { ...place, when: Date.now() };
   }, [key, stand, toEnd]);
-  const toRow = useCallback((row: string): boolean => stand({ row, below: UPPER }), [stand]);
+  const toRow = useCallback((row: string): boolean => {
+    if (!stand({ row, below: UPPER })) return false;
+    if (key !== null && held.current) places.set(key, { row, below: held.current.top - scroller.current!.getBoundingClientRect().top });
+    return true;
+  }, [scroller, key, stand]);
   const onPress = useCallback((target: Element): void => {
-    const box = scroller.current, what = target.closest("figure, li, .work, .me, .row");
+    const box = scroller.current, what = target.closest("[aria-expanded], summary") && target.closest("figure, li, .work, .me, .row");
     if (box && what) pressed.current = { what, below: what.getBoundingClientRect().top - box.getBoundingClientRect().top, when: Date.now() };
   }, [scroller]);
   return { atEnd, onScroll, toEnd, onPress, toRow };

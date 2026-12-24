@@ -1,5 +1,5 @@
 import { ArrowDown } from "lucide-react";
-import { type MouseEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ClipboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import type { Drafts } from "../drafts.ts";
 import type { Sent } from "../outbox.ts";
@@ -30,6 +30,8 @@ const isOutside = (row: Row | undefined): boolean => row?.kind === "entry" && ro
 /** By chat, the newest that was seen of it: what came while somebody was elsewhere is new too. */
 const seen = new Map<string, string>();
 const touch = matchMedia("(pointer: coarse)");
+/** For the moment in which the browser takes it, a copy shows the whole of what is shortened. */
+const copying = ({ currentTarget }: ClipboardEvent): void => { currentTarget.classList.add("copying"); setTimeout(() => currentTarget.classList.remove("copying")); };
 /** What has a press of its own. */
 const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]";
 
@@ -69,17 +71,17 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   /** What somebody found in it: older ones are read until it is here. */
   const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching);
   useKey("find", () => setSearching(true));
-  const reveal = async (entry: string, closed: AbortSignal): Promise<Revealed> => {
+  const reveal = async (entry: string, over: AbortSignal): Promise<Revealed> => {
     for (let at; !reader.view()?.entries.some(({ id }) => id === entry);) {
       const now = reader.view();
       if (now?.before == null || now.conversation !== conversation) return "missing";
       if (now.before === at) return "failed";
       at = now.before;
       await reader.older();
-      if (closed.aborted) return "missing";
+      if (over.aborted) return "missing";
     }
     await new Promise(requestAnimationFrame);
-    if (!toRow(entry)) return "missing";
+    if (over.aborted || !toRow(entry)) return "missing";
     setMarked(entry);
     return "shown";
   };
@@ -108,7 +110,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
           {!view && !failed && <p className={note}>{connected ? t.loading : t.noConnection}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
           {view && rows.length === 0 && <p className={note}>{t.empty}</p>}
-          <div ref={content} onClickCapture={({ target }) => onPress(target as Element)} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setNear(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
+          <div ref={content} onCopy={copying} onClickCapture={({ target }) => onPress(target as Element)} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setNear(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
             {rows.map((row, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
@@ -124,7 +126,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
         </div>
       </div>
       {!atEnd && <button type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={toEnd}>{news && t.newBelow}<ArrowDown size={18} /></button>}
-      {searching && search && <search.Search at={reader.at} conversation={conversation ?? null} agent={pane.agent} reveal={reveal} onClose={() => { setSearching(false); scroller.current?.focus({ preventScroll: true }); }} />}
+      {searching && search && <search.Search at={reader.at} conversation={conversation} agent={pane.agent} reveal={reveal} onClose={() => { setSearching(false); scroller.current?.focus({ preventScroll: true }); }} />}
       {passage && drafts && <passage.Passage chat={draftKey} scroller={scroller} drafts={drafts} />}
     </div>
   );

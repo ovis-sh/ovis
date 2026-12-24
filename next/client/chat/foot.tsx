@@ -20,8 +20,8 @@ export function Foot({ text, at, own }: { text: string; at: number | null; own?:
   </>;
 }
 
-/** A spreadsheet would run such a cell; `-5` is a number. */
-const FORMULA = /^(?:[=@]|[+-](?![\d.,]+%?$))/;
+/** A spreadsheet would run such a cell; `-5` is a number, and `--force` a word. */
+const FORMULA = /^(?:[=@]|[+-](?!(?:[\d.,]+%?|-?[a-z][\w-]*)$))/i;
 /** The copies of a table: as it was written, and for a spreadsheet. */
 export function TableCopies({ table: { raw, header, rows } }: { table: Tokens.Table }) {
   const [failed, setFailed] = useState(false), done = (ok: boolean): void => setFailed(!ok);
@@ -64,6 +64,6 @@ export function plainly(markdown: string): string {
       return [];
     }
     if (mark && !mark[2]!.includes("`")) { fence = mark[1]!; return []; }
-    return [line.replace(/!?\[([^[\]]*)\]\((?:https?:\/\/|mailto:)[^)\s]*\)/gi, "$1").replace(/(\*\*|__|~~|`)(?=\S)(.*?)\1/g, "$2").replace(/^(?:#{1,6}[ \t]+|>[ \t]?)/, "")];
+    return [line.replace(/!?\[([^[\]]*)\]\((?:https?:\/\/|mailto:)[^)\s]{0,2000}\)/gi, "$1").replace(/(\*\*|__|~~|`)(?=\S)(.*?)\1/g, "$2").replace(/^(?:#{1,6}[ \t]+|>[ \t]?)/, "")];
   }).join("\n");
 }

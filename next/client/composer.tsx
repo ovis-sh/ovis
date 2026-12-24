@@ -137,6 +137,8 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
 
   /** When something was sent: a double tap does so once, also where another chip or the way to stop has come under the finger. */
   const tapped = useRef(0);
+  /** When it was said that what stands in the box is an answer to nothing: the same double tap does not send it all the same. */
+  const orphaned = useRef(0);
   const reply = ({ question, answered, answer }: Asked): void => {
     const field = box.current!, picked = numbered(question, field.value);
     if ((answered && !isTrouble(answered)) || !field.value.trim()) return;
@@ -150,7 +152,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
   };
 
   const submit = (): void => {
-    if (Date.now() - since.current < FRESH_MS) return;
+    if (Date.now() - since.current < FRESH_MS || Date.now() - orphaned.current < 1_000) return;
     const field = box.current!;
     // a syllable still being put together goes into the box first; else the keyboard would write it into the emptied one
     if (composing.current) { composing.current = false; field.blur(); field.focus(); setTimeout(submit); return; }
@@ -160,7 +162,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
     // what empties the box puts the way to stop under the finger
     tapped.current = Date.now();
     // an answer whose question is gone: said once, and then it is a message for whoever sends it again
-    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); return setRefused(t.answerGone); }
+    if (to !== undefined) { orphaned.current = Date.now(); drafts.write(draftKey, { text: field.value, files }); return setRefused(t.answerGone); }
     // the choice opens here in place of the program's own; a change that still goes on is no message either
     const part = model.program && files.length === 0 && /^\/(model|effort)$/i.exec(field.value.trim())?.[1]!.toLowerCase();
     if (part) {
@@ -232,7 +234,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
     const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
     if (plain && (event.key === "Tab" || event.key === "ArrowRight") && suggestion && empty && !asked && event.currentTarget instanceof HTMLTextAreaElement && event.currentTarget.value === "") { event.preventDefault(); put(suggestion); return; }
     if (event.key !== "Enter" || event.shiftKey || event.altKey) return;
-    if (settings.enterSends || event.metaKey || event.ctrlKey) { event.preventDefault(); submit(); }
+    if (settings.enterSends || event.metaKey || event.ctrlKey) { event.preventDefault(); if (!event.repeat) submit(); }
   };
   /** Long text that is put in at once is a file, in place of what was selected; `insert` is the event that brings it. */
   const long = (insert: { preventDefault(): void }, text: string): boolean => {

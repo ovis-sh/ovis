@@ -193,8 +193,9 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     pc.gone("question:q2");
     await gone(card(page));
     await Bun.sleep(700);
-    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await page.getByRole("button", { name: "Send", exact: true }).evaluate((send: HTMLElement) => { send.click(); send.click(); });
     await see(page.getByText("Too late: the question was gone."));
+    await Bun.sleep(1_100);
     equal(pc.typed.length, 1);
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);

@@ -76,8 +76,9 @@ function quote({ tokens }: Tokens.Blockquote): ReactNode {
 }
 
 function list({ ordered, start, items }: Tokens.List): ReactNode {
-  // a person who answers `1.` and `3.` means these
-  const rows = items.map((item, i) => <li key={i} value={ordered ? parseInt(item.raw.trimStart(), 10) || undefined : undefined} className={item.task ? "task" : undefined}>
+  // a person who answers `1.` and `3.` means these; `1. 1. 1.` leaves the counting to who shows it
+  const numbers = items.map(({ raw }) => parseInt(raw.trimStart(), 10)), counts = numbers[1] !== numbers[0];
+  const rows = items.map((item, i) => <li key={i} value={ordered && counts ? numbers[i] || undefined : undefined} className={item.task ? "task" : undefined}>
     {item.task && <input type="checkbox" checked={item.checked ?? false} readOnly disabled />}
     {blocks(item.tokens)}
   </li>);
@@ -137,7 +138,7 @@ function Link({ href, written, children }: { href: string; written?: string | un
   if (!/^(?:https?:|mailto:)/i.test(href)) return <OfThePc path={href}>{children}</OfThePc>;
   const box = isLocalPage(href) ? address(href) : null;
   const [Sign, tint, name] = placeOf(href), bare = name && href === written;
-  return <a className={`web ${bare ? "chip" : ""}`} title={bare ? href : undefined} aria-label={bare ? name : undefined} href={box ?? href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Sign aria-hidden className={tint} />{bare ? <><span data-name={name} /><span className="text-[0px]">{href}</span></> : children}</a>;
+  return <a className={`web ${bare ? "chip" : ""}`} title={bare ? href : undefined} aria-label={bare ? name : undefined} href={box ?? href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Sign aria-hidden className={tint} />{bare ? <><span data-name={name} /><span className="whole">{href}</span></> : children}</a>;
 }
 
 /** What an address on GitHub or GitLab is of, and the short name that stands for the whole of it. */
