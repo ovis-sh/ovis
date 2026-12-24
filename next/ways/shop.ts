@@ -22,11 +22,16 @@ export function shop(): Map<string, ScriptedPc> {
   const now = Date.now();
   const desk = new ScriptedPc(), mini = new ScriptedPc(), hatch = new ScriptedPc();
   desk.put(
-    { kind: "pc", name: "쓰래드리퍼", runtime: "herdr", version: "1.0", problem: null, workspaces: ["checkout"], others: [{ id: "mini", name: "맥미니" }, { id: "hatch", name: "호스트해치" }] },
-    { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"] },
+    { kind: "pc", name: "쓰래드리퍼", runtime: "herdr", version: "1.0", problem: null, workspaces: ["checkout", "stock", "refund"], others: [{ id: "mini", name: "맥미니" }, { id: "hatch", name: "호스트해치" }] },
+    { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], repo: { id: "/home/me/shop/.git", linked: false }, branch: "main" },
+    { kind: "workspace", id: "stock", name: "worktree-brave-valley-7fc6", panes: ["count", "log"], front: "count", repo: { id: "/home/me/shop/.git", linked: true }, branch: "worktree/brave-valley-7fc6" },
+    { kind: "workspace", id: "refund", name: "환불 화면", panes: ["refund"], repo: { id: "/home/me/shop/.git", linked: true }, branch: "feat/refund-page" },
     pane("pay", claude, "blocked", "결제 중복 막기", { since: now - 20_000 }),
     pane("export", codex, "done", "내보내기 버튼", { since: now - 8 * MINUTE, said: "끝났어요. 테스트 6개가 통과했습니다." }),
     pane("retry", claude, "working", "재시도 테스트", { since: now - 4 * MINUTE }),
+    pane("count", codex, "idle", "재고 세기", { since: now - 3 * 60 * MINUTE }),
+    pane("log", null, "unknown", "로그"),
+    pane("refund", pi, "working", "환불 단추 만들기", { since: now - 2 * MINUTE }),
     push(),
     { kind: "limit", id: "l1", agent: "claude", account: "me@example.com", plan: null, read: now, extra: null, problem: null, windows: [{ span: "session", of: null, used: .38, resets: null }] },
     { kind: "limit", id: "l2", agent: "codex", account: "me@example.com", plan: null, read: now, extra: null, problem: null, windows: [{ span: "session", of: null, used: .22, resets: null }, { span: "week", of: null, used: .82, resets: null }] },
