@@ -1807,11 +1807,12 @@ export const WAYS: Ways = {
 
   "where a chat was left holds over a reload, also further up than what comes first": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
+    // the last word of a person comes at once: nothing but the place asks for what is older
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => i === 110 ? { type: "user" as const, text: "Go on." } : { type: "text" as const, text: `Line ${i}.` })));
     await open();
     await see(page.getByText("Line 119."));
     // the first of what comes at once, and with that the older ones are read
-    await page.getByText("Line 75.").evaluate((line) => line.scrollIntoView());
+    await page.getByText("Line 70.").evaluate((line) => line.scrollIntoView());
     const left = page.getByText("Line 40.", { exact: true });
     await left.waitFor({ state: "attached" });
     await left.evaluate((line) => line.scrollIntoView());
@@ -1824,7 +1825,44 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "To the newest" }).tap();
     await until(() => inView(page.getByText("Line 119.")));
     await page.reload();
-    await until(() => inView(page.getByText("Line 119.")));
+    await see(page.getByText("Line 119."));
+    await Bun.sleep(1_000);
+    ok(await inView(page.getByText("Line 119.")));
+  } },
+
+  "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => i === 110 ? { type: "user" as const, text: "Go on." } : { type: "text" as const, text: `Line ${i}.` })));
+    await page.addInitScript(() => { sessionStorage.setItem("ovis:next-places", '[["|pay|c0",{"row":"e40","below":8}]]'); });
+    pc.delayMs = 500;
+    await open();
+    await see(page.getByText("Line 119."));
+    const { width, height } = page.viewportSize()!, line = page.getByText("Line 40.", { exact: true });
+    await page.setViewportSize({ width, height: height - 60 });
+    await page.setViewportSize({ width, height });
+    await line.waitFor();
+    await until(() => inView(line));
+  } },
+
+  "an answer that was read while it was written is where it was after a reload": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    const lines = Array.from({ length: 80 }, (_, i) => `Step ${i}.`).join("\n\n");
+    await open();
+    await see(page.getByText("원인은 재시도였습니다."));
+    pc.writes("pay", lines);
+    const line = page.getByText("Step 40.", { exact: true });
+    await line.waitFor({ state: "attached" });
+    await line.evaluate((line) => line.scrollIntoView());
+    const at = await rest(line);
+    // the record has it now
+    pc.say("pay", { type: "text", id: "whole", at: Date.now(), text: lines });
+    pc.writes("pay", "");
+    pc.change("pay", { status: "idle" });
+    await until(async () => await page.locator(".row[data-id=whole]").count() === 1);
+    await Bun.sleep(300);
+    await page.reload();
+    await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
   } },
 
   "what is read in a chat stays where it is when the pane above it goes": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {

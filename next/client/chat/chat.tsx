@@ -46,13 +46,13 @@ const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]"
 export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey, front, offer }: Pick<FaceProps, "front" | "offer"> & { reader: ChatReader; pc: PcView; pane: Pane; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   // what the PC said of the pane still holds for a moment after a cut
   const connected = pc.connection === "live", known = isOn(pc);
-  const failed = useSyncExternalStore(reader.subscribe, reader.failed);
+  const failed = useSyncExternalStore(reader.subscribe, reader.failed), heard = useSyncExternalStore(reader.subscribe, reader.heard);
   const [reading, setReading] = useState<"older" | "between" | null>(null);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
   // what the browser did to the place is only to be told from a finger before other rows come in
   const settled = useRef((): unknown => null), subscribe = useCallback((changed: () => void) => reader.subscribe(() => { settled.current(); changed(); }), [reader]);
   const view = useSyncExternalStore(subscribe, reader.view);
-  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow, isAwaited, under, marking } = useReading(scroller, content, key), passage = usePassage();
+  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow, seeks, under, marking } = useReading(scroller, content, key), passage = usePassage();
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
 
   // what goes on in the background is no turn any more
@@ -100,11 +100,11 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
     if (!connected || failed) return;
     // what the newest turn said is copied whole, and its time counts from its beginning. What was sent further up is there, or still waits
     // so is the place where somebody left it
-    if (lacks || (view?.before != null && isShort && isAwaited())) return read(apart ? "between" : "older", reader.fill());
+    if (lacks || (heard && seeks(view?.before != null && isShort))) return read(apart ? "between" : "older", reader.fill());
     const watch = new IntersectionObserver((seen) => { const near = seen.find(({ isIntersecting }) => isIntersecting); if (near) if (near.target === gap.current) readBetween(); else readOlder(); }, { root: scroller.current, rootMargin: `${EARLY}px 0px` });
     for (const mark of [more.current, gap.current]) if (mark) watch.observe(mark);
     return () => watch.disconnect();
-  }, [before, view?.before, apart?.end, connected, failed, lacks, isShort, isAwaited, reader, read, readOlder, readBetween]);
+  }, [before, view?.before, apart?.end, connected, failed, heard, lacks, isShort, seeks, reader, read, readOlder, readBetween]);
   /** What somebody found in it: only the part around it is read. */
   const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching), left = useRef<Element | null>(null);
   const find = useCallback((): void => { left.current = document.activeElement; setSearching(true); }, []);
