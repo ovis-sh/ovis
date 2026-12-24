@@ -350,7 +350,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.locator(".list"));
     equal(await width(), 256);
     equal(await height(), low + 16);
-    await page.getByRole("button", { name: "Hide the list" }).click();
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
     await until(async () => await page.locator(".list").count() === 0);
     await page.reload();
     await page.getByRole("link", { name: /^내보내기 버튼/ }).click();
@@ -358,7 +358,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     // who waits elsewhere is said once, at the foot
     await see(page.locator("footer").getByRole("link", { name: /1/ }));
     equal(await page.getByRole("button", { name: "More" }).locator("b").count(), 0);
-    await page.getByRole("button", { name: "Show the list" }).click();
+    await page.getByRole("button", { name: "Show workspace list" }).click();
     equal(await width(), 256);
   } },
 
@@ -374,7 +374,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
     await at("/pane/refund");
     // as a Korean keyboard says it, with the list folded
-    await page.getByRole("button", { name: "Hide the list" }).click();
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
     await page.evaluate(`dispatchEvent(new KeyboardEvent("keydown", { key: "ㅏ", code: "KeyK", shiftKey: true, [/Mac/.test(navigator.platform) ? "metaKey" : "ctrlKey"]: true, cancelable: true }))`);
     await see(search(page));
     await page.keyboard.type("재고");
