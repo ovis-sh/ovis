@@ -28,6 +28,9 @@ import { HERDR_MOUSE_SCROLL_LINES } from "./wheelSteps.ts";
  * can take its place behind this interface. The old client uses the files beside this one directly.
  */
 
+/** The row where an agent heeds the wheel that does not do so everywhere: Codex between its head and the line one types in. */
+const WHEEL_ROW: Record<string, typeof codexTranscriptRow | undefined> = { codex: codexTranscriptRow };
+
 export { looksLikeKey } from "../protocol/secret-prompt.ts";
 export { extendTouchRange, edgeScrollDelta } from "./touchSelection.ts";
 export { createTouchFling, createVelocityTracker, FLING_SLOP_PX, TOUCH_GLIDE_STEP_INTERVAL_MS } from "./touchFling.ts";
@@ -359,9 +362,9 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     get swipesIn() { return [swipes(), options.agent(), term.isAlternate, term.modes.mouseTrackingMode].join(" "); },
     /** Turns the wheel by one step at a place on the page, up when `step` is -1. It is for the program: `pan` moves what does not fit. */
     wheel: (step: -1 | 1, { clientX, clientY }: { clientX: number; clientY: number }): void => {
-      if (oneRow() && options.agent() === "codex") {
-        // Codex heeds it only between its head and the line one types in
-        const row = codexTranscriptRow(term.rows, text.active()), { top, height } = grid.getBoundingClientRect();
+      const rowOf = oneRow() && WHEEL_ROW[options.agent() ?? ""];
+      if (rowOf) {
+        const row = rowOf(term.rows, text.active()), { top, height } = grid.getBoundingClientRect();
         if (row === null) return;
         clientY = top + (row + 0.5) * height / term.rows;
       }
