@@ -45,6 +45,7 @@ async function inPieces(at: string, name: string, file: File, id: string, wanted
       continue;
     }
     if (answer.status === 404) {
+      if (!wanted()) return null;
       // an Ovis from before the pieces takes it as a whole
       answer = await post(`${at}/files?name=${encodeURIComponent(name)}`, file, 10 * PATIENCE_MS).catch(() => null);
       return answer && (Uploaded.safeParse(answer.said).data?.path ?? "");
