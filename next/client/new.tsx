@@ -80,7 +80,7 @@ function Form({ pc, workspace, covered, earlier, tree: wants, setTree, children 
   const [naming, setNaming] = useState<Naming>(null), making = useRef<AbortController>(null);
   /** Whoever goes elsewhere meanwhile, or thinks better of it, is not led into it. */
   const unname = (then: (naming: Naming) => Naming): void => { making.current?.abort(); setNaming(then); };
-  const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, draft = `${pc.address}|${workspace?.id ?? ""}`, [planned, setPlanned] = useState(() => drafts.get(draft) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT));
+  const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, draft = `${pc.address}|${workspace?.id ?? ""}`, [planned, setPlanned] = useState(() => drafts.get(draft) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT) ?? recall("ovis:new-session-agent"));
   const [name, setName] = useState(""), [may, setMay] = useState<{ agent: string; permission: string } | null>(null);
   // the one that was started last may not be on this PC; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";

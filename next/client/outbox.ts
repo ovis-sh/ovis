@@ -32,6 +32,9 @@ const PATIENCE_MS = 30_000;
 /** Settled ones are kept this long, for the line in the chat that says what was answered. */
 const REMEMBERED_MS = 7 * 24 * 60 * 60_000;
 
+/** What is pasted and too long for a box becomes such a file. */
+export const PASTED = /^pasted-text(?:-\d+)?\.txt$/;
+
 export const isOpen = ({ state }: Sent): boolean => state === "sending" || state === "waiting";
 /** It did not arrive, or nobody knows: something a person has to be told. */
 export const isTrouble = ({ state }: Sent): boolean => state === "expired" || state === "gone" || state === "refused" || state === "unclear";
