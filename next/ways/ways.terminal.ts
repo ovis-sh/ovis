@@ -20,7 +20,7 @@ const canvas = (page: Page): Locator => face(page).locator(".pane-canvas");
 const listed = (page: Page, title: string): Locator => page.locator(".agents").getByRole("link", { name: title });
 /** Looks for `text`, and answers how to read which one of them it is at. */
 const findIn = async (page: Page, text: string): Promise<() => Promise<string | null>> => {
-  await page.getByRole("button", { name: "More" }).first().click();
+  await page.getByRole("button", { name: "More", exact: true }).first().click();
   await page.getByText("Find in terminal").click();
   const bar = page.getByRole("search");
   await bar.getByRole("searchbox").fill(text);
@@ -823,7 +823,7 @@ export const TERMINAL_WAYS: Ways = {
     await canvas(page).click();
     await page.keyboard.type("a");
     await until(() => terminal.typed.includes("a"));
-    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("button", { name: "More", exact: true }).click();
     await see(page.getByRole("menuitem", { name: "Copy link" }));
     await page.keyboard.type("x");
     await page.keyboard.press("Escape");

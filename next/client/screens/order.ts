@@ -40,7 +40,8 @@ export function orders(row: HTMLElement, put: false | ((tab: string, before: str
     ends = (): void => { begun.abort(); cancelAnimationFrame(frame); clear(); delete tab.dataset["drawn"]; };
     /** Where the tab would go now; the row moves under a mouse that rests at its end. */
     const aim = (): void => {
-      const { left, right, top, bottom } = row.getBoundingClientRect(), over = tab.isConnected && x > left - EDGE && x < right + EDGE && y > top - EDGE && y < bottom + EDGE;
+      // the room beside the last tab is after it
+      const { left, right } = row.getBoundingClientRect(), room = row.parentElement!.getBoundingClientRect(), over = tab.isConnected && x > room.left - EDGE && x < room.right + EDGE && y > room.top - EDGE && y < room.bottom + EDGE;
       if (over) row.scrollLeft += x < left + EDGE ? -STEP : x > right - EDGE ? STEP : 0;
       there = over ? to(tab, (movable) => movable.filter((one) => { const box = one.getBoundingClientRect(); return box.x + box.width / 2 < x; }).length) : undefined;
     };
@@ -56,19 +57,20 @@ export function orders(row: HTMLElement, put: false | ((tab: string, before: str
       tab.dataset["drawn"] = "";
       // also over the page of somebody else, in a box beside the pane
       row.setPointerCapture(press.pointerId);
+      // whatever becomes of it, the tab is not opened as well
+      const none = (click: Event): void => { click.preventDefault(); click.stopPropagation(); }, pressed = (): void => removeEventListener("click", none, true);
+      addEventListener("click", none, true);
+      for (const over of ["pointerup", "pointercancel"]) addEventListener(over, () => setTimeout(pressed), { once: true, capture: true });
       look();
     }, held);
     window.addEventListener("pointerup", () => {
       ends();
       if (!frame) return;
       aim();
-      // the tab is not opened as well
-      const none = (click: Event): void => { click.preventDefault(); click.stopPropagation(); };
-      addEventListener("click", none, true);
-      setTimeout(() => removeEventListener("click", none, true));
       if (there) put(idOf(tab)!, idOf(there.before));
     }, held);
-    for (const over of ["pointercancel", "blur"]) addEventListener(over, () => ends(), held);
+    // of the window, and not of the field that had the focus
+    for (const over of ["pointercancel", "blur"]) addEventListener(over, ({ type, target }) => { if (type !== "blur" || target === window) ends(); }, held);
     window.addEventListener("keydown", (event) => { if (frame && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); ends(); } }, held);
   }, { signal });
   return () => { stop.abort(); ends(); };

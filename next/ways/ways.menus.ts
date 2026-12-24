@@ -1,6 +1,6 @@
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Pane, Workspace } from "../protocol/v1.ts";
+import type { Change, Pane, Workspace } from "../protocol/v1.ts";
 import type { ScriptedPc } from "./server.ts";
 import { gone, see, tap, until, type Ways } from "./ways.ts";
 import { fingers, middle } from "./ways.terminal.ts";
@@ -49,6 +49,20 @@ function withTrees(pc: ScriptedPc): void {
 }
 const make = (page: Page): Locator => page.getByRole("button", { name: "Create worktree" });
 const field = (page: Page, name: string): Locator => page.getByRole("textbox", { name, exact: true });
+
+/** What moves the tabs has come. */
+const movable = async (page: Page): Promise<void> => {
+  await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/order-') && responseEnd > 0)"));
+  await Bun.sleep(200);
+};
+/** A tab goes where it is asked to. */
+function places(pc: ScriptedPc): void {
+  pc.onChange = (change) => {
+    const shop = pc.entities.get("workspace:checkout") as Workspace;
+    if (change.do === "place_tab") pc.put({ ...shop, tabs: shop.tabs!.flatMap((tab) => tab === change.tab ? [] : tab === change.before ? [change.tab, tab] : [tab]).concat(change.before === null ? [change.tab] : []) });
+    return null;
+  };
+}
 
 export const MENU_WAYS: Ways = {
   "a right click on a workspace has what can be done with it, and a group closes with its worktrees first": { ...PC, async walk({ page, pc, open }) {
@@ -293,23 +307,28 @@ export const MENU_WAYS: Ways = {
     await entry(page, "Logs 7").click();
     await page.waitForURL("**/pane/more7/terminal");
     await until(async () => (await whole()).includes("more7-tab"));
-    // a window with room for all has no such button
+    // the open one stays in sight in a smaller window, and one that goes on by the keys does too
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await until(async () => (await whole()).includes("more7-tab") && await counted());
+    places(pc);
+    await movable(page);
+    await row(page, "tab", "export-tab").getByRole("link").focus();
+    await until(async () => (await whole()).includes("export-tab"));
+    for (const n of [1, 2, 3, 4]) {
+      await page.keyboard.press("Alt+Shift+ArrowRight");
+      await until(async () => pc.layouts.length === n && (await whole()).includes("export-tab"));
+    }
+    // with room for all there is no such button
     pc.put(SHOP);
+    await page.setViewportSize({ width: 1500, height: 800 });
     await gone(rest);
   } },
 
   "a tab is drawn to another place with a mouse, or goes there by the keys": { ...PC, async walk({ page, pc, open }) {
-    pc.onChange = (change) => {
-      if (change.do !== "place_tab") return null;
-      const { tabs } = pc.entities.get("workspace:checkout") as Workspace, others = tabs!.filter((tab) => tab !== change.tab);
-      others.splice(change.before === null ? others.length : others.indexOf(change.before), 0, change.tab);
-      pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, tabs: others });
-      return null;
-    };
+    places(pc);
     await open("/next/pane/pay/terminal");
     const tab = (id: string): Locator => page.locator(`[data-tab="${id}-tab"]`), order = (): Promise<string[]> => page.locator("[data-tab]").evaluateAll((tabs) => tabs.map((tab) => (tab as HTMLElement).dataset["tab"]!));
-    await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/order-') && responseEnd > 0)"));
-    await Bun.sleep(200);
+    await movable(page);
     const draw = async (from: string, onto: string, part: number): Promise<void> => {
       const box = (await tab(onto).boundingBox())!;
       await page.mouse.move(...await middle(tab(from)));
@@ -333,7 +352,18 @@ export const MENU_WAYS: Ways = {
     await see(page.locator("[data-tab='retry-tab'][data-line=after]"));
     await page.mouse.up();
     await until(async () => (await order()).join() === "pay-tab,retry-tab,export-tab");
-    // one that is drawn is not opened, and one that is pressed is
+    // the room after the last one is a place too
+    await draw("pay", "export", 1.3);
+    await page.mouse.up();
+    await until(async () => (await order()).join() === "retry-tab,export-tab,pay-tab");
+    await draw("pay", "retry", .2);
+    await page.mouse.up();
+    await until(async () => (await order()).join() === "pay-tab,retry-tab,export-tab");
+    // one that is drawn is not opened, also where it is let go of over itself, and one that is pressed is
+    await draw("export", "export", .9);
+    await see(page.locator("[data-tab='export-tab'][data-drawn]"));
+    await page.mouse.up();
+    await Bun.sleep(100);
     ok(page.url().endsWith("/pane/pay/terminal"));
     await tab("export").getByRole("link").click();
     await page.waitForURL("**/pane/export/terminal");
@@ -347,17 +377,19 @@ export const MENU_WAYS: Ways = {
     ok(await tab("retry").getByRole("link").evaluate((link) => link === document.activeElement));
     await page.keyboard.press("ArrowLeft");
     ok(await tab("pay").getByRole("link").evaluate((link) => link === document.activeElement));
-    deepEqual(pc.layouts, [{ do: "place_tab", tab: "export-tab", before: "pay-tab" }, { do: "place_tab", tab: "export-tab", before: null }, { do: "place_tab", tab: "export-tab", before: "retry-tab" }, { do: "place_tab", tab: "export-tab", before: "pay-tab" }]);
-    // a device that may only watch moves nothing
-    pc.layouts.length = 0;
+    deepEqual((pc.layouts as Extract<Change, { do: "place_tab" }>[]).map(({ tab, before }) => `${tab} ${before}`), ["export-tab pay-tab", "export-tab null", "pay-tab null", "pay-tab retry-tab", "export-tab retry-tab", "export-tab pay-tab"]);
+    // where somebody else gives a tab its place it is not drawn, and a device that may only watch draws none
+    pc.put({ kind: "tab", id: "retry-tab", name: null, shape: { pane: "retry" }, alone: null, fixed: true });
+    await see(page.locator("[data-tab='retry-tab'][data-fixed]"));
+    await draw("retry", "pay", .2);
+    equal(await page.locator("[data-line], [data-drawn]").count(), 0);
+    await page.mouse.up();
     pc.watch = true;
     await page.reload();
-    await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/order-') && responseEnd > 0)"));
-    await Bun.sleep(200);
-    await draw("export", "retry", .8);
+    await movable(page);
+    await draw("export", "pay", .8);
+    equal(await page.locator("[data-line], [data-drawn]").count(), 0);
     await page.mouse.up();
-    equal(await page.locator("[data-line]").count(), 0);
-    deepEqual(pc.layouts, []);
   } },
 
   "a tab goes to another workspace, with who looks at it and what they wrote, and a pane comes in beside another one": { ...PC, async walk({ page, pc, first, open }) {

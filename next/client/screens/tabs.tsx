@@ -1,5 +1,5 @@
 import { ChevronDown, Columns2, Ellipsis, Pencil, Plus, Rows2, SquareTerminal, Terminal, X } from "lucide-react";
-import { type ComponentProps, type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Change, Pane, Tab, Workspace } from "../../protocol/v1.ts";
 import { go } from "../go.ts";
@@ -125,24 +125,9 @@ const PRESSING = ["blocked", "working", "done"] as const;
 /** What puts the tabs in another order, with a mouse and by the keys; main.tsx fetches it after the first picture. */
 export const useOrder = later(() => import("./order.ts"));
 
-/** Which of `tabs` are out of sight in `row`, or stand there only in part. */
-function useOutOfSight(row: RefObject<HTMLElement | null>, tabs: string): readonly string[] {
-  const [out, setOut] = useState<readonly string[]>([]);
-  useEffect(() => {
-    const missing = new Set<string>();
-    const sight = new IntersectionObserver((seen) => {
-      for (const { target, intersectionRatio } of seen) missing[intersectionRatio < .95 ? "add" : "delete"]((target as HTMLElement).dataset["tab"]!);
-      setOut([...missing]);
-    }, { root: row.current, threshold: .95 });
-    for (const tab of row.current!.children) sight.observe(tab);
-    return () => sight.disconnect();
-  }, [tabs]);
-  return out;
-}
-
 /** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
 export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout }) {
-  const seen = useSyncExternalStore(read.subscribe, read.panes), narrow = useNarrow(), row = useRef<HTMLDivElement>(null), were = viewed(), order = useOrder(false);
+  const seen = useSyncExternalStore(read.subscribe, read.panes), narrow = useNarrow(), row = useRef<HTMLDivElement>(null), were = viewed(), part = useOrder(false);
   const tabs = tabsOf(pc, workspace).flatMap((tab, place) => {
     const ids = panesIn(tab.shape), on = ids.includes(pane.id), panes = ids.flatMap((id) => paneOf(pc, id) ?? []), front = on ? pane : paneOf(pc, lastOf(pc.address, ids, were)!);
     if (!front) return [];
@@ -150,20 +135,32 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
     const agent = front.agent ? front : panes.find((one) => one.agent), background = panes.every((one) => one.status !== "working" || one.background);
     return [{ tab, ids, on, panes, front, agent, label: nameOfTab(pc, tab, place, agent), sign: away ? null : <StatusSign status={PRESSING.find((state) => states.includes(state)) ?? "idle"} failed={panes.some((one) => one.failed)} background={background} /> }];
   });
-  const out = useOutOfSight(row, tabs.map(({ tab }) => `${pc.address} ${tab.id}`).join()), rest = narrow ? [] : tabs.filter(({ tab }) => out.includes(tab.id));
-  /** Somebody looks along the row; until then the open tab stays in sight, also when the row gets less room. */
-  const looks = useRef(false);
-  const bring = (): void => { looks.current = false; row.current!.querySelector("[data-on]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); };
-  useEffect(() => { bring(); }, [pane.id]);
+  /** The tabs that are out of sight, or stand there only in part. */
+  const [out, setOut] = useState(""), rest = narrow ? [] : tabs.filter(({ tab }) => out.split("\n").includes(tab.id));
+  const measure = (): void => {
+    const on = row.current!, { left, right } = on.getBoundingClientRect(), button = on.parentElement!.querySelector<HTMLElement>("[data-rest]")?.offsetWidth ?? 0;
+    // with room for all, but for the button that lists them, none is missing
+    setOut(on.scrollWidth <= on.clientWidth + button ? "" : [...on.children].filter((tab) => { const at = tab.getBoundingClientRect(); return at.left < left - 2 || at.right > right + 2; }).map((tab) => (tab as HTMLElement).dataset["tab"]).join("\n"));
+  };
+  useEffect(measure);
+  /** Somebody has moved the row away from the open tab. Until then that stays in sight, also when the row gets less room or another order. */
+  const looks = useRef(false), order = tabs.map(({ tab }) => tab.id).join();
+  const bring = (tab = row.current!.querySelector("[data-on]")): void => { tab?.scrollIntoView({ block: "nearest", inline: "nearest" }); };
+  useEffect(() => { looks.current = false; bring(); }, [pane.id]);
+  useEffect(() => { bring(row.current!.querySelector("[data-tab]:focus-within") ?? (looks.current ? null : undefined)); }, [order]);
   useEffect(() => {
-    const on = row.current!, sizes = new ResizeObserver(() => { if (!looks.current) bring(); }), stop = new AbortController(), { signal } = stop;
+    const on = row.current!, stop = new AbortController(), { signal } = stop;
+    let width = 0;
+    const sizes = new ResizeObserver(() => { width = on.clientWidth; if (!looks.current) bring(); measure(); });
     sizes.observe(on);
-    on.addEventListener("touchmove", () => { looks.current = true; }, { signal, passive: true });
+    on.addEventListener("scroll", () => {
+      const open = on.querySelector("[data-on]")?.getBoundingClientRect(), { left, right } = on.getBoundingClientRect();
+      if (open && on.clientWidth === width) looks.current = open.left < left - 2 || open.right > right + 2;
+      measure();
+    }, { signal, passive: true });
     // a mouse has a wheel that goes up and down. What goes sideways too comes from a trackpad, and the browser follows that by itself
     on.addEventListener("wheel", (event) => {
-      if (event.ctrlKey || on.scrollWidth <= on.clientWidth) return;
-      looks.current = true;
-      if (event.deltaX !== 0) return;
+      if (event.ctrlKey || event.deltaX !== 0 || on.scrollWidth <= on.clientWidth) return;
       event.preventDefault();
       on.scrollLeft += event.deltaY * [1, 20, on.clientWidth][event.deltaMode]!;
     }, { signal, passive: false });
@@ -171,7 +168,7 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
   }, []);
   const put = useRef<(tab: string, before: string | null) => void>(undefined);
   put.current = (tab, before) => void layout.change({ do: "place_tab", tab, before });
-  useEffect(() => order?.orders(row.current!, layout.may && ((tab, before) => put.current!(tab, before))), [order, layout.may]);
+  useEffect(() => part?.orders(row.current!, layout.may && ((tab, before) => put.current!(tab, before))), [part, layout.may]);
   return (
     <nav className="flex bg-chrome max-wide:flex-none max-wide:border-b max-wide:border-line wide:items-center" aria-label={workspace.name}>
       <div ref={row} className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none] max-wide:px-safe-3">
@@ -207,8 +204,8 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
         })}
       </div>
       {layout.may && <button type="button" className={`${TOOL} wide:ml-1 wide:size-7.25`} aria-label={t.newTab} title={t.newTab} onClick={() => void layout.change({ do: "new_tab", workspace: workspace.id })}><Plus size={16} /></button>}
-      {rest.length > 0 && <More label={t.moreTabs(rest.length)} look="flex h-7.25 flex-none items-center gap-0.5 rounded-sm px-1.5 text-xs text-dim tabular-nums hover:bg-hover hover:text-strong aria-expanded:bg-hover touch:h-11" trigger={<><ChevronDown size={14} />{rest.length}</>}
-        choices={rest.map(({ front, agent, label, sign, on }): Choice => ({ icon: agent ? () => <Mark agent={agent.agent} size={16} /> : Terminal, label, sign, ...on ? { on, act: bring } : { href: linkTo(pc, front.id), replace: true } }))} />}
+      {rest.length > 0 && <span data-rest className="flex-none"><More label={t.moreTabs(rest.length)} look="flex h-7.25 flex-none items-center gap-0.5 rounded-sm px-1.5 text-xs text-dim tabular-nums hover:bg-hover hover:text-strong aria-expanded:bg-hover touch:h-11" trigger={<><ChevronDown size={14} />{rest.length}</>}
+        choices={rest.map(({ front, agent, label, sign, on }): Choice => ({ icon: agent ? () => <Mark agent={agent.agent} size={16} /> : Terminal, label, sign, ...on ? { on, act: () => bring() } : { href: linkTo(pc, front.id), replace: true } }))} /></span>}
     </nav>
   );
 }
