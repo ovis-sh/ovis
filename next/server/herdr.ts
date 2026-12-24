@@ -1,6 +1,6 @@
 import * as z from "zod/mini";
 import { AGENTS, agentNamed } from "../agents/index.ts";
-import { Status } from "../protocol/v1.ts";
+import { type Shape, Status } from "../protocol/v1.ts";
 import { ask as askOne } from "./ask.ts";
 import { herdrTerminal } from "./herdr-terminal.ts";
 import { pasted, type Runtime, titleOf } from "./runtime.ts";
@@ -15,9 +15,13 @@ const Snapshot = z.object({
       workspace_id: z.string(), label: z.string(), active_tab_id: text,
       worktree: z.nullish(z.object({ repo_key: z.string(), checkout_path: z.string(), is_linked_worktree: z.boolean() })),
     })),
-    layouts: z._default(z.array(z.object({ tab_id: z.string(), focused_pane_id: text })), []),
+    tabs: z.array(z.object({ tab_id: z.string(), workspace_id: z.string(), label: z.string() })),
+    layouts: z.array(z.object({
+      tab_id: z.string(), zoomed: z.boolean(), focused_pane_id: z.string(), panes: z.array(z.object({ pane_id: z.string() })),
+      splits: z.array(z.object({ id: z.string(), direction: z.enum(["right", "down"]), ratio: z.number() })),
+    })),
     panes: z.array(z.object({
-      pane_id: z.string(), workspace_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"),
+      pane_id: z.string(), workspace_id: z.string(), tab_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"),
       label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text,
     })),
     agents: z._default(z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), state_change_seq: z._default(z.number(), 0) })), []),
@@ -37,8 +41,20 @@ const Processes = z.object({
   process_info: z.object({ shell_pid: z.nullish(z.number()), foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
 });
 const Layout = z.object({ layout: z.object({ area: z.object({ width: z.number(), height: z.number() }), zoomed: z.boolean(), panes: z.array(z.object({ pane_id: z.string(), rect: z.unknown() })) }) });
+const Made = z.object({ pane_id: z.string() });
 const markOf = ({ terminal_id, state_change_seq }: { terminal_id: string; state_change_seq: number }): string => `${terminal_id}.${state_change_seq}`;
 const Read = z.object({ read: z.object({ text: z.string() }) });
+
+/** herdr names each split by the way to it (`split_1_01`: first, then second), and tells the panes in their order. */
+function shapeOf({ panes, splits }: z.infer<typeof Snapshot>["snapshot"]["layouts"][number]): Shape {
+  const left = [...panes], at = new Map(splits.map((split) => [split.id.replace(/^split_\d+_(?:root)?/, ""), split]));
+  const shape = (path: string): Shape => {
+    const split = at.get(path);
+    if (!split) return { pane: left.shift()!.pane_id };
+    return { split: split.direction, share: split.ratio, first: shape(`${path}0`), second: shape(`${path}1`) };
+  };
+  return shape("");
+}
 
 /** What herdr lays its panes out in while no window of its own is open. */
 const NO_WINDOW = { width: 120, height: 40 };
@@ -47,8 +63,8 @@ const NO_WINDOW = { width: 120, height: 40 };
 export function herdr(socket: string, command: readonly string[] = [process.env["OVIS_HERDR_BIN"] || "herdr"]): Runtime {
   let last: Promise<unknown> = Promise.resolve();
   /** One after the other, 1 ms each: of calls that come together herdr lets some wait for its next look, 100 ms later. */
-  const ask = (method: string, params?: object): Promise<unknown> => {
-    const answer = last.then(() => askOne(socket, method, params));
+  const ask = (method: string, params?: object, access?: AbortSignal): Promise<unknown> => {
+    const answer = last.then(() => { access?.throwIfAborted(); return askOne(socket, method, params); });
     last = answer.catch(() => {});
     return answer;
   };
@@ -66,11 +82,22 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     const own = await processes(pane_id).then(({ running }) => running[0], () => undefined);
     return others.find(({ builtOn }) => builtOn!.runs(own?.argv ?? []))?.id ?? told;
   };
+  /** The last pane of a repository's only own workspace takes the workspaces of its worktrees with it, in a herdr that was set to ask nothing. */
+  const keepsWorktrees = async (closes: (pane: { pane_id: string; tab_id: string }) => boolean): Promise<void> => {
+    const { workspaces, panes } = Snapshot.parse(await ask("session.snapshot")).snapshot, workspace = panes.find(closes)?.workspace_id;
+    // herdr itself still knows a pane by the id it had in another workspace
+    if (!workspace) throw new Error("There is no such pane any more");
+    const own = workspaces.find(({ workspace_id }) => workspace_id === workspace)?.worktree;
+    const others = workspaces.filter(({ workspace_id, worktree }) => workspace_id !== workspace && worktree && worktree.repo_key === own?.repo_key);
+    if (own && !own.is_linked_worktree && others.length > 0 && others.every(({ worktree }) => worktree!.is_linked_worktree) && panes.every((pane) => pane.workspace_id !== workspace || closes(pane))) {
+      throw new Error("The workspaces of its worktrees would close with it. Close those first");
+    }
+  };
   const layout = async (pane_id: string) => Layout.parse(await ask("pane.layout", { pane_id })).layout;
   return {
     kind: "herdr",
     async read() {
-      const { version, workspaces, layouts, panes, agents } = Snapshot.parse(await ask("session.snapshot")).snapshot;
+      const { version, workspaces, tabs, layouts, panes, agents } = Snapshot.parse(await ask("session.snapshot")).snapshot;
       return {
         version,
         marks: new Map(agents.map((agent) => [agent.pane_id, markOf(agent)])),
@@ -78,11 +105,17 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           const own = panes.filter((pane) => pane.workspace_id === id);
           return {
             kind: "workspace", id, name: label, panes: own.map((pane) => pane.pane_id),
+            tabs: tabs.filter((tab) => tab.workspace_id === id).map((tab) => tab.tab_id),
             front: layouts.find(({ tab_id }) => tab_id === active_tab_id)?.focused_pane_id ?? undefined,
             // herdr knows the checkouts it opened as such. Of the others the shell's folder counts: a program may have gone into another one
             folder: worktree?.checkout_path ?? (own[0]?.cwd || undefined),
             repo: worktree ? { id: worktree.repo_key, linked: worktree.is_linked_worktree } : undefined,
           };
+        }),
+        tabs: tabs.flatMap(({ tab_id: id, workspace_id, label }) => {
+          const layout = layouts.find((one) => one.tab_id === id), place = tabs.filter((tab) => tab.workspace_id === workspace_id).findIndex((tab) => tab.tab_id === id);
+          // herdr calls a tab without a name by its place
+          return layout ? [{ kind: "tab" as const, id, name: label && label !== String(place + 1) ? label : null, shape: shapeOf(layout), alone: layout.zoomed ? layout.focused_pane_id : null }] : [];
         }),
         panes: await Promise.all(panes.map(async (pane) => {
           const agent = pane.agent ? agentNamed(await named(pane.pane_id, pane.agent)) : null;
@@ -120,6 +153,20 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         return JSON.stringify([zoomed, panes.length, panes.find((pane) => pane.pane_id === pane_id)?.rect]);
       };
       return await herdrTerminal(command, socket, { terminal, pid: shell, place }, wanted, take);
+    },
+    async change(change, access) {
+      const act = (method: string, params: object): Promise<unknown> => ask(method, params, access);
+      switch (change.do) {
+        case "new_tab": return z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null })).root_pane.pane_id;
+        case "split": return z.object({ pane: Made }).parse(await act("pane.split", { target_pane_id: change.pane, direction: change.to })).pane.pane_id;
+        case "close": await keepsWorktrees(({ pane_id }) => pane_id === change.pane); await act("pane.close", { pane_id: change.pane }); break;
+        case "close_tab": await keepsWorktrees(({ tab_id }) => tab_id === change.tab); await act("tab.close", { tab_id: change.tab }); break;
+        case "name": await act("pane.rename", { pane_id: change.pane, label: change.name || null }); break;
+        case "name_tab": await act("tab.rename", { tab_id: change.tab, label: change.name }); break;
+        case "share": await act("layout.set_split_ratio", { tab_id: change.tab, path: change.path, ratio: change.share }); break;
+        case "alone": await act("pane.zoom", { pane_id: change.pane, mode: change.on ? "on" : "off" }); break;
+      }
+      return null;
     },
     async watched(pane) {
       const { width, height } = (await layout(pane)).area;

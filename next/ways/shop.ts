@@ -1,10 +1,16 @@
-import type { Entry, Limit, Pane, Question } from "../protocol/v1.ts";
+import type { Entity, Entry, Limit, Pane, Question, Workspace } from "../protocol/v1.ts";
 import { ScriptedPc } from "./server.ts";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 const claude = { id: "claude", name: "Claude Code" }, codex = { id: "codex", name: "Codex" }, pi = { id: "pi", name: "Pi" }, agy = { id: "agy", name: "Antigravity" };
 
 const pane = (id: string, agent: Pane["agent"], status: Pane["status"], title: string, more: Partial<Pane> = {}): Pane => ({ kind: "pane", id, agent, status, title, folder: "/home/me/shop", ...more });
+
+/** A workspace with a tab for each of its panes. */
+const workspace = (id: string, name: string, panes: string[], more: Partial<Workspace> = {}): Entity[] => [
+  { kind: "workspace", id, name, panes, tabs: panes.map((pane) => `${pane}-tab`), ...more },
+  ...panes.map((pane): Entity => ({ kind: "tab", id: `${pane}-tab`, name: null, shape: { pane }, alone: null })),
+];
 
 type Span = Limit["windows"][number]["span"];
 /** An account, and of each window what is used and in how many hours it comes back. */
@@ -66,9 +72,9 @@ export function shop(): Map<string, ScriptedPc> {
   const desk = new ScriptedPc(), mini = new ScriptedPc(), hatch = new ScriptedPc();
   desk.put(
     { kind: "pc", name: "쓰래드리퍼", runtime: "herdr", version: "1.0", problem: null, workspaces: ["checkout", "stock", "refund"], others: [{ id: "mini", name: "맥미니" }, { id: "hatch", name: "호스트해치" }] },
-    { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], repo: { id: "/home/me/shop/.git", linked: false }, branch: "main" },
-    { kind: "workspace", id: "stock", name: "worktree-brave-valley-7fc6", panes: ["count", "log"], front: "count", repo: { id: "/home/me/shop/.git", linked: true }, branch: "worktree/brave-valley-7fc6" },
-    { kind: "workspace", id: "refund", name: "환불 화면", panes: ["refund"], repo: { id: "/home/me/shop/.git", linked: true }, branch: "feat/refund-page", pull: { number: 482, url: "https://github.com/me/shop/pull/482", state: "failing" } },
+    ...workspace("checkout", "checkout-api", ["pay", "export", "retry"], { repo: { id: "/home/me/shop/.git", linked: false }, branch: "main" }),
+    ...workspace("stock", "worktree-brave-valley-7fc6", ["count", "log"], { front: "count", repo: { id: "/home/me/shop/.git", linked: true }, branch: "worktree/brave-valley-7fc6" }),
+    ...workspace("refund", "환불 화면", ["refund"], { repo: { id: "/home/me/shop/.git", linked: true }, branch: "feat/refund-page", pull: { number: 482, url: "https://github.com/me/shop/pull/482", state: "failing" } }),
     pane("pay", claude, "blocked", "결제 중복 막기", { since: now - 20_000 }),
     pane("export", codex, "done", "내보내기 버튼", { since: now - 8 * MINUTE, said: "끝났어요. 테스트 6개가 통과했습니다." }),
     pane("retry", claude, "working", "재시도 테스트", { since: now - 4 * MINUTE }),
@@ -83,7 +89,7 @@ export function shop(): Map<string, ScriptedPc> {
   );
   mini.put(
     { kind: "pc", name: "맥미니", runtime: "herdr-core", version: "0.9", problem: null, workspaces: ["cli"] },
-    { kind: "workspace", id: "cli", name: "cli-tools", panes: ["flag"] },
+    ...workspace("cli", "cli-tools", ["flag"]),
     pane("flag", pi, "working", "--retry 옵션", { since: now - MINUTE }),
     // the first is an account of the other PC too, which read it later
     limit("codex", "sam@example.com", "plus", [["session", .01, 3.1]], { read: Date.now() - 60 * MINUTE }),
@@ -91,7 +97,7 @@ export function shop(): Map<string, ScriptedPc> {
   );
   hatch.put(
     { kind: "pc", name: "호스트해치", runtime: "herdr", version: "1.0", problem: null, workspaces: ["landing"] },
-    { kind: "workspace", id: "landing", name: "landing", panes: ["copy"] },
+    ...workspace("landing", "landing", ["copy"]),
     pane("copy", agy, "idle", "첫 화면 문구", { since: now - 25 * 60 * MINUTE }),
   );
   desk.commands = [{ name: "clear", about: "대화를 비우고 새로 시작" }, { name: "compact", about: "대화를 줄여 이어 가기" }, { name: "model", about: "모델 고르기" }, { name: "resume", about: "지난 대화 이어 가기" }];

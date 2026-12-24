@@ -9,7 +9,7 @@ const root = mkdtempSync(join(tmpdir(), "pulls-")), real = Date.now;
 const now = spyOn(Date, "now");
 afterEach(() => { now.mockRestore(); rmSync(root, { recursive: true }); });
 
-const workspace = (id: string, repo: string, branch?: string): Workspace => ({ kind: "workspace", id, name: id, panes: [], folder: root, repo: { id: repo, linked: false }, branch });
+const workspace = (id: string, repo: string, branch?: string): Workspace => ({ kind: "workspace", id, name: id, panes: [], tabs: [], folder: root, repo: { id: repo, linked: false }, branch });
 const pull = (number: number, more: object = {}, checks: string | null = "SUCCESS") =>
   ({ number, url: `https://github.com/a/b/pull/${number}`, state: "OPEN", isDraft: false, isCrossRepository: false, reviewDecision: null, commits: { nodes: [{ commit: { statusCheckRollup: checks && { state: checks } } }] }, ...more });
 
