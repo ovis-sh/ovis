@@ -65,7 +65,7 @@ const swipe = async (page: Page, by: number, ms?: number): Promise<void> => {
   await fingers(page, Array.from({ length: 11 }, (_, step) => ({ 1: [x, y + by * step / 10] as At })), ms);
 };
 /** Where a word is on the screen. */
-const wordAt = (page: Page, word: string): Promise<At> => face(page).evaluate((face, word) => {
+export const wordAt = (page: Page, word: string): Promise<At> => face(page).evaluate((face, word) => {
   const page = face.ownerDocument, rows = face.querySelector(".terminal-fold") ?? face.querySelector(".xterm-screen")!, texts = page.createTreeWalker(rows, 4), range = page.createRange();
   // some rows are kept ready above and below those that show
   for (let text = texts.nextNode(); text; text = texts.nextNode()) {
@@ -78,6 +78,12 @@ const wordAt = (page: Page, word: string): Promise<At> => face(page).evaluate((f
   }
   throw new Error(`${word} does not show`);
 }, word);
+/** The same of one that is about to be drawn, or drawn anew. */
+const drawnAt = async (page: Page, word: string): Promise<At> => {
+  let at: At | null = null;
+  await until(async () => (at = await wordAt(page, word).catch(() => null)) !== null);
+  return at!;
+};
 /** A phone's keyboard takes the lower part of what shows. */
 const keyboard = (page: Page, up: boolean): Promise<void> => page.evaluate((up) => {
   Object.defineProperty(visualViewport, "height", { configurable: true, get: () => innerHeight - (up ? 300 : 0) });
@@ -1427,6 +1433,70 @@ export const TERMINAL_WAYS: Ways = {
     await see(newest);
     await newest.click();
     await gone(newest);
+  } },
+
+  "a finger quotes what it marked in a terminal in the message to its agent": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), { title } = pc.entities.get("pane:pay") as Pane, quote = page.getByRole("button", { name: "Quote in message" });
+    terminal.grid = { columns: 40, rows: 20 };
+    terminal.print("see the harbour from here\r\n$ ");
+    await open("/next/pane/pay");
+    await box(page).fill("Why?");
+    await open(TERMINAL);
+    await shows(page, "harbour");
+    await hold(page, "harbour");
+    await tap(quote);
+    await see(page.getByText("Added to the message draft"));
+    await gone(quote);
+    await open("/next/pane/pay");
+    equal(await box(page).inputValue(), `Why?\n\n${title}:\n\`\`\`\nharbour\n\`\`\`\n`);
+    equal(terminal.typed.replace(REPORTS, ""), "");
+  } },
+  "what a terminal shows is quoted behind no command, which would run it, and not where it is too much to send": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), side = (name: string): Locator => page.getByRole("link", { name, exact: true });
+    terminal.grid = { columns: 40, rows: 20 };
+    terminal.print("see the harbour from here\r\n$ ");
+    await open("/next/pane/pay");
+    for (const [draft, why] of [["! ls", "Not quoted: the draft is a command"], ["a".repeat(19_990), "Too long to quote"]] as const) {
+      await box(page).fill(draft);
+      // so much at once comes as a file first
+      if (draft.length > 1_000) await tap(page.getByRole("button", { name: /^Paste as text/ }));
+      await until(async () => await box(page).inputValue() === draft);
+      await tap(side("Terminal"));
+      await shows(page, "harbour");
+      await hold(page, "harbour");
+      await tap(page.getByRole("button", { name: "Quote in message" }));
+      await see(page.getByText(why));
+      await tap(side("Chat"));
+      equal(await box(page).inputValue(), draft);
+    }
+    equal(terminal.typed.replace(REPORTS, ""), "");
+  } },
+  "a mouse quotes what it marked in a terminal in the message to its agent, where somebody may write one": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), { title } = pc.entities.get("pane:pay") as Pane, quote = page.getByRole("button", { name: "Quote in message" });
+    terminal.print("see the harbour from here\r\n$ ");
+    await open(TERMINAL);
+    await shows(page, "harbour");
+    // its button goes along with the mark
+    await page.mouse.dblclick(...await drawnAt(page, "harbour"));
+    await see(quote);
+    await page.mouse.click(...await drawnAt(page, "see"));
+    await gone(quote);
+    await page.mouse.dblclick(...await drawnAt(page, "harbour"));
+    await quote.click();
+    await open("/next/pane/pay");
+    equal(await box(page).inputValue(), `${title}:\n\`\`\`\nharbour\n\`\`\`\n`);
+    pc.watch = true;
+    terminal.types = false;
+    pc.cut();
+    await open(TERMINAL);
+    await shows(page, "harbour");
+    await page.mouse.dblclick(...await drawnAt(page, "harbour"));
+    await until(async () => await face(page).locator(".xterm-selection div").count() > 0);
+    equal(await quote.count(), 0);
+    equal(terminal.typed.replace(REPORTS, ""), "");
   } },
 
   "a finger that stays on a word marks it, and the whole text is there for the phone to mark": { async walk({ page, pc, open }) {
