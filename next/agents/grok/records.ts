@@ -31,7 +31,7 @@ const of: Records["of"] = async ({ folder, processes, session }) => {
 function tell(line: Json): Told[] {
   const { update, _meta: meta } = line["params"] as { update: Json; _meta?: Json };
   const at: number | null = meta?.["agentTimestampMs"] ?? (line["timestamp"] * 1000 || null);
-  const text = (type: "text" | "thinking" | "note", words: unknown): Told[] => typeof words === "string" && words.trim() ? [{ type, at, text: words.trim() }] : [];
+  const text = (type: "text" | "thinking", words: unknown): Told[] => typeof words === "string" && words.trim() ? [{ type, at, text: words.trim() }] : [];
   switch (update["sessionUpdate"]) {
     case "user_message_chunk": {
       const words = textOf([update["content"]]).trim();
@@ -51,8 +51,8 @@ function tell(line: Json): Told[] {
     }
     // what the model's service answered in the place of a reply
     case "retry_state": return update["type"] === "failed" && typeof update["message"] === "string" && update["message"] ? [{ type: "note", at, text: update["message"].trim(), failed: true }] : [];
-    case "turn_completed": return [...update["stop_reason"] === "cancelled" ? text("note", "Turn cancelled") : [], { type: "over" }];
-    case "auto_compact_completed": return text("note", ["Conversation summarized", update["summary_preview"]].filter(Boolean).join("\n\n"));
+    case "turn_completed": return [...update["stop_reason"] === "cancelled" ? [{ type: "note" as const, at, text: "Turn cancelled", of: "stop" as const }] : [], { type: "over" }];
+    case "auto_compact_completed": return [{ type: "note", at, text: String(update["summary_preview"] ?? "").trim(), of: "summary" }];
     default: return [];
   }
 }

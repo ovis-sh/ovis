@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Limit, Question } from "../protocol/v1.ts";
+import type { Limit, Pane, Question } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -362,6 +362,26 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByText("the whole file"));
   } },
 
+  "what nobody typed is one line that opens to all of it, and says whose it is": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const at = Date.now(), report = "## Prices\n\nThe rounding was right.\n\n- one\n- two";
+    pc.say("pay",
+      { type: "note", id: "n1", at, of: "session", title: "ovis-refactor 10-boxes", text: "#7803 is in main.\nPlease merge it before you go on.\nNothing else changed." },
+      { type: "note", id: "n2", at, of: "task", title: "Check the prices", text: report },
+      { type: "note", id: "n3", at, of: "task", title: "Read the old code", text: "It hit its limit.", ended: "failed" },
+      { type: "note", id: "n4", at, of: "stop", text: "Conversation interrupted" });
+    await open();
+    const peer = page.locator(".told", { hasText: "Message from another session: ovis-refactor 10-boxes" }), last = peer.getByText("Nothing else changed.");
+    await see(peer.getByText("#7803 is in main.").first());
+    equal(await last.isVisible(), false);
+    await peer.locator("summary").tap();
+    await see(last);
+    await page.getByText("Check the prices").tap();
+    await see(page.getByRole("heading", { name: "Prices" }));
+    await see(page.locator(".told", { hasText: "Read the old code" }).getByText("failed"));
+    await see(page.getByText(/^Stopped/));
+  } },
+
   "what is read stays where it is while the chat grows above and below": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 200 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
@@ -470,6 +490,12 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     pc.change("export", { status: "done", since: Date.now() });
     await until(() => status() === "idle");
     equal(pc.loseNext, 0);
+    // one that never arrives is not said with every word of the PC
+    pc.loseNext = Infinity;
+    pc.looked = 0;
+    pc.change("export", { status: "done", since: Date.now() });
+    for (let i = 0; i < 20; i++) { await Bun.sleep(100); pc.change("retry", { said: `Step ${i}` }); }
+    equal(pc.looked, 1);
   } },
 
   "a folder has its worktrees under it and no agents, and speaks for those that are folded away": { async walk({ page, pc, open }) {
@@ -583,6 +609,47 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByRole("link", { name: "README.md" }));
     await page.getByRole("link", { name: "Back" }).tap();
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+  } },
+
+  "an edit stays with its file: the pane goes to another folder, and a second box on it saves first": { async walk({ page, pc, open }) {
+    const path = "/home/me/shop/README.md", below = "/home/me/shop/src/README.md", text = pc.files.get(path)!, field = page.getByRole("textbox", { name: "README.md" });
+    const known = pc.entities.get("pane:pay") as Pane;
+    pc.files.set(below, text);
+    pc.put({ ...known, folder: "/home/me/shop/src" });
+    await open("/next/pane/pay/file/README.md");
+    await page.getByRole("button", { name: "Edit" }).tap();
+    await field.fill("mine");
+    pc.put(known);
+    // the box tells the folder of its file once that is another than the pane's
+    await see(page.locator("header").getByText("src", { exact: true }));
+    // what was not finished meanwhile is no reason to close it
+    const sent = Promise.withResolvers<void>();
+    pc.saving = sent.promise;
+    await page.getByRole("button", { name: "Save" }).tap();
+    page.once("dialog", (asked) => void asked.accept());
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await page.getByRole("button", { name: "Edit" }).tap();
+    await field.fill("mine, again");
+    sent.resolve();
+    await Bun.sleep(300);
+    equal(await field.inputValue(), "mine, again");
+    deepEqual([pc.files.get(below), pc.files.get(path)], ["mine", text]);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const boxes = page.locator("[data-box]"), at = (line: string): string => `/next/pane/pay/file/${encodeURIComponent(path + line)}`;
+    await open(at(""));
+    await page.getByRole("button", { name: "Keep it here" }).click();
+    await boxes.getByRole("button", { name: "Edit" }).click();
+    await field.fill("first");
+    await written(page);
+    await open(at("#L1"));
+    await field.nth(1).fill("second");
+    await written(page);
+    await boxes.first().getByRole("button", { name: "Save" }).click();
+    await see(boxes.first().getByRole("button", { name: "Edit" }));
+    equal(pc.files.get(path), "first");
+    await page.reload();
+    await until(async () => await field.last().inputValue() === "second");
   } },
 
   "what changed: each file with what Git says of it, and a link in a text on the PC opens its file": { async walk({ page, open }) {
@@ -991,7 +1058,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.locator(".pane nav a"));
     const at = async (path: string): Promise<void> => { await page.waitForURL(`**${path}`); };
     // in the order of the list, and round again
-    for (const pane of ["refund", "pay", "refund"]) { await page.keyboard.press("ControlOrMeta+Shift+Digit1"); await at(`/pane/${pane}`); }
+    for (const pane of ["refund", "pay", "refund"]) { await page.keyboard.press("ControlOrMeta+Shift+Digit1"); await at(`/pane/${pane}`); await see(page.locator(`.pane nav a[href$="/pane/${pane}"][aria-current]`).first()); }
     await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
     await at("/pane/refund/terminal");
     await page.keyboard.press("ControlOrMeta+Shift+KeyJ");

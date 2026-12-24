@@ -51,7 +51,9 @@
    "id": "4923.0",
    "type": "note",
    "at": 1798046940000,
-   "text": "count: completed\n\nTwelve parcels."
+   "text": "Twelve parcels.",
+   "of": "task",
+   "title": "count"
   }
  ],
  "shown": [

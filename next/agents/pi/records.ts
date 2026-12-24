@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, type NoteKind, type Told } from "../jsonl.ts";
 
 /** A file's folder is named after the one pi ran in, `/` as `-`: whole in pi's own, from the home folder on in omp's. */
 const inFolder = (name: string, folder: string): boolean =>
@@ -21,10 +21,10 @@ const of = (sessions: string): Records["of"] => async ({ folder, session }) => {
   return found.flat().sort((a, b) => b.rank - a.rank || b.at - a.at).slice(0, 40).map(({ path }) => path);
 };
 
-export const note = (line: Json, text: unknown): Told[] =>
-  typeof text === "string" && text.trim() ? [{ type: "note", at: timeOf(line), text: text.trim() }] : [];
+export const note = (line: Json, text: unknown, kind: NoteKind = {}): Told[] =>
+  typeof text === "string" && text.trim() ? [{ type: "note", at: timeOf(line), text: text.trim(), ...kind }] : [];
 export const user = (line: Json, text: string): Told[] => text.trim() ? [{ type: "user", at: timeOf(line), text: text.trim(), files: [] }] : [];
-const timeOf = (line: Json): number | null => Date.parse(line["timestamp"]) || null;
+export const timeOf = (line: Json): number | null => Date.parse(line["timestamp"]) || null;
 
 export const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map((block) => block.type === "text" ? block.text : `[${block.type}]`).join("\n") : "";
@@ -42,7 +42,7 @@ function asked(text: string): string {
 export function tell(line: Json): Told[] {
   const at = timeOf(line), message: Json = line["message"] ?? {};
   switch (line["type"]) {
-    case "compaction": return note(line, `Conversation summarized\n\n${line["summary"] ?? ""}`);
+    case "compaction": return [{ type: "note", at, text: String(line["summary"] ?? "").trim(), of: "summary" }];
     case "branch_summary": return note(line, line["summary"]);
     // what an extension says, or wakes the agent with
     case "custom_message": return line["display"] === false ? []
@@ -72,7 +72,7 @@ export function tell(line: Json): Told[] {
     // a command somebody ran with `!`
     case "bashExecution": return [
       ...user(line, `! ${message["command"]}`),
-      ...note(line, message["output"]),
+      ...note(line, message["output"], { of: "output" }),
     ];
     default: return [];
   }

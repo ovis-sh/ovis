@@ -201,8 +201,15 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean() }),
   // at the end of a turn, the files its tools changed, each by its whole path. What a command changed no record tells
   z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()) }),
-  /** What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. */
-  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)) }),
+  /**
+   * What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. `of` tells what else it is:
+   *   session  another session's message; `title` is the name of that one
+   *   task     what a task in the background came to, `title`; `ended` where it did not end well
+   *   summary  the conversation goes on from this summary of it, which may be empty
+   *   output   what a command printed that the person ran
+   *   stop     the person ended the turn
+   */
+  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(z.enum(["session", "task", "summary", "output", "stop"])), title: z.optional(z.string()), ended: z.optional(z.enum(["failed", "cancelled"])) }),
 ]);
 export type Entry = z.infer<typeof Entry>;
 

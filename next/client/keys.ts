@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 import { settings } from "./settings.ts";
 
 /** Everything a key does, wherever one types, with the old client's name for it. The one for who waits is new; no browser takes it for itself. */
@@ -35,9 +35,9 @@ window.addEventListener("keydown", (event) => {
   if (!event.repeat) act();
 }, true);
 
-/** What `key` does while this is on the page; without `act` it is nobody's, and goes where one types. */
+/** What `key` does while this is on the page, from the moment it is drawn; without `act` it is nobody's, and goes where one types. */
 export function useKey(key: Key, act: (() => void) | undefined): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!act) return;
     acts.set(key, act);
     return () => { if (acts.get(key) === act) acts.delete(key); };

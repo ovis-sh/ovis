@@ -142,6 +142,9 @@ function codexProfile(root: string, cwd: string, stub: string): AgentProfile {
     `env_key = "SEND_CONFORMANCE_KEY"`,
     `[projects.${JSON.stringify(cwd)}]`,
     `trust_level = "trusted"`,
+    // it would outlive the run
+    `[features]`,
+    `daemon_auto_start = false`,
     "",
   ].join("\n"));
   installIntegration("codex", root, { CODEX_HOME: home });

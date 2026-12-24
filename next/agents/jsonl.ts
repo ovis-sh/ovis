@@ -11,7 +11,8 @@ type Tool = Extract<Entry, { type: "tool" }>;
 /** What one line of a record tells: an entry, a call of a tool, or the answer to an earlier call. */
 export type Told =
   // `during`: it begins no turn, as one got it on its way or nothing is done for it. `call`: a call that is told as its words
-  | Without<Exclude<Entry, Tool | { type: "files" }>, "id"> & { during?: true; call?: string }
+  // `same`: the id of a note that several lines tell, each time the whole of it as known by then: it is one entry
+  | Without<Exclude<Entry, Tool | { type: "files" }>, "id"> & { during?: true; call?: string; same?: string }
   /** `edits`: the files it changes if it goes well; only whole paths among them count, as nobody knows the folder of the others. */
   | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined }
   /** `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of what was asked for. */
@@ -28,6 +29,13 @@ export type Told =
  * file; or that the message `without` is out from here on, with all that came after it.
  */
 export type Place = { id: string; parent: string | null; prompt: boolean } | { without: string };
+
+/** What a note is beside its words. */
+export type NoteKind = Pick<Extract<Told, { type: "note" }>, "of" | "title" | "ended" | "failed">;
+
+/** How a task in the background ended, where that was not well. */
+export const endedOf = (status: unknown): Pick<NoteKind, "ended"> =>
+  status === "completed" ? {} : { ended: status === "failed" || status === "error" ? "failed" : "cancelled" };
 
 export interface Line { at: number; end: number; value: Json }
 
@@ -175,8 +183,9 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         open.set(item.call, { entry, line: line.at });
         shown.push(shownOf(item.input) ?? "");
       } else {
-        const { during, call: _call, ...entry } = item;
-        entries.push({ id, ...entry });
+        const { during, call: _call, same, ...entry } = item, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
+        if (told >= 0) { entries[told] = { id: same!, ...entry }; continue; }
+        entries.push({ id: same ?? id, ...entry });
         if (entry.type === "user" || entry.type === "text") shown.push(...entry.text.split("\n"));
         if (entry.type !== "user") continue;
         // a call that a message follows was given up

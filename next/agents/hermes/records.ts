@@ -31,7 +31,7 @@ const tell = (row: Json): Told[] => { try { return saidBy(row); } catch { return
 function saidBy(row: Json): Told[] {
   const at = Math.round(row["timestamp"] * 1000), text = String(row["content"] ?? "").trim();
   if (row["display_kind"] === "hidden") return [];
-  if (row["_compressed_summary"]) return [{ type: "note", at, text: `Conversation summarized\n\n${text}` }];
+  if (row["_compressed_summary"]) return [{ type: "note", at, text, of: "summary" }];
   switch (row["role"]) {
     case "user": return typed(text, at);
     case "assistant": {
