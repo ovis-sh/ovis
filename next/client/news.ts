@@ -2,7 +2,7 @@ import { asksToAllow } from "../protocol/plain.ts";
 import type { Pane, Question } from "../protocol/v1.ts";
 import type { Outbox, Sent } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
-import { isAway, type Pcs, paneOf, pcOf, questionIn } from "./pcs.ts";
+import { isAway, isOn, type Pcs, paneOf, pcOf, questionIn } from "./pcs.ts";
 import { settings } from "./settings.ts";
 
 /** Something somebody is told of a pane they do not look at: its question, or else that it finished or stopped on an error. */
@@ -63,15 +63,21 @@ export class News {
   };
 
   /** Somebody looks at this pane now, `address|pane`, or at none. */
-  look(place: string | undefined): void { this.#looked = place; this.#set(this.#items.filter((item) => placeOf(item) !== place)); }
+  look(place: string | undefined): void { this.#looked = place; this.#set(this.#items.filter((item) => !this.#sees(item))); }
+  /** Whether somebody looks at the pane of `item`, at this address of its PC or at another one. */
+  #sees(item: Item): boolean {
+    if (placeOf(item) === this.#looked) return true;
+    const views = this.pcs.views(), looked = views.find(({ address }) => this.#looked === `${address}|${item.pane.id}`);
+    return looked?.server !== undefined && isOn(looked) && looked.server === views.find(({ address }) => address === item.address)?.server;
+  }
   drop(key: string): void { this.#set(this.#items.filter((item) => item.key !== key)); }
 
   #follow = (): void => {
     const views = this.pcs.views();
     const now = (item: Item): Item | null => { const view = views.find(({ address }) => address === item.address); return this.#now(item, view, view !== undefined && isAway(views, view)); };
     const items = this.#items.flatMap((item) => now(item) ?? []);
-    for (const item of views.flatMap((view) => this.#hear(view))) {
-      if (placeOf(item) === this.#looked || !now(item)) continue;
+    for (const item of views.flatMap((view) => view.twin ? [] : this.#hear(view))) {
+      if (this.#sees(item) || !now(item)) continue;
       // who waits for an answer comes before what is done, but never in the place of what somebody reads
       const done = item.question ? items.findIndex(({ question }, i) => i > 0 && !question) : -1;
       items.splice(done < 0 ? items.length : done, 0, item);

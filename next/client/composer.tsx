@@ -11,7 +11,7 @@ import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
 import { settings } from "./settings.ts";
 import { shows, use, used } from "./used.ts";
-import { fetch } from "./way.ts";
+import { fetch, isOwn } from "./way.ts";
 import { t } from "./words.ts";
 
 const useAside = later(() => import("./chat/aside.tsx")), useShots = later(() => import("./chat/shots.tsx"));
@@ -113,7 +113,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   const attach = (files: Iterable<File>): void => asked ? setRefused(t.why.question) : write(box.current!.value, [...drafts.of(draftKey).files, ...files]);
   const put = (text: string, caret = text.length): void => { box.current!.value = text; write(text); box.current!.focus(); box.current!.setSelectionRange(caret, caret); setCaret(caret); };
   const choose = ({ words }: Offer): void => {
-    if (!address && meant === null) used("composer_slash");
+    if (isOwn(address) && meant === null) used("composer_slash");
     const text = box.current!.value, { from, to } = word!, before = text.slice(0, from) + words, rest = text.slice(to);
     put(`${before}${rest.startsWith(" ") ? "" : " "}${rest}`, before.length + 1);
   };

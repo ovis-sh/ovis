@@ -16,8 +16,8 @@ import { isRead } from "../read.ts";
 import { recall, remember } from "../remember.ts";
 import { lastOpen, saved } from "../settings.ts";
 import { Usage } from "../usage.tsx";
-import { fetch, FIRST_HERE, HOME, today } from "../way.ts";
 import { used } from "../used.ts";
+import { fetch, FIRST_HERE, HOME, isOwn, PAGE, today } from "../way.ts";
 import { age, clock, t } from "../words.ts";
 import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
 
@@ -139,8 +139,8 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
         {(word || !many) && trees.every(({ branches }) => branches.length === 0) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
         {trees.map(({ pc, branches }) => {
           // as it was folded in the old client, until somebody turns it here
-          const shut = many && !word && !isOpen(`pc:${pc.address}`, recall(`ovis:pc-collapsed:${pc.id ?? "local"}`) !== "1");
-          return (branches.length > 0 || (many && !word)) && <section key={pc.address} data-away={pc.address ? "" : undefined} className={`pc pb-2 ${many ? "-mx-3 border-hair px-3 not-first:border-t" : ""}`} aria-label={many ? pc.name : undefined}>
+          const shut = many && !word && !isOpen(`pc:${pc.address}`, recall(`ovis:pc-collapsed:${PAGE === null ? "" : `${PAGE}:`}${pc.id ?? "local"}`) !== "1");
+          return (branches.length > 0 || (many && !word)) && <section key={pc.address} data-away={isOwn(pc.address) ? undefined : ""} className={`pc pb-2 ${many ? "-mx-3 border-hair px-3 not-first:border-t" : ""}`} aria-label={many ? pc.name : undefined}>
             {many && <h2 className="group/pc relative" data-menu={menuOf("pc", pc)}><button type="button" className={`${ROW} pl-2 text-xs group-focus-within/pc:pr-9 group-hover/pc:pr-9 hover:bg-row-hover touch:pr-11 ${chosen?.startsWith(`${pc.address}|`) ? "font-semibold text-strong" : "text-dim"} ${isAway(all, pc) ? "opacity-60" : ""}`} aria-expanded={!shut} onClick={() => fold(`pc:${pc.address}`)}><Monitor size={18} className="flex-none text-dim" /><span className="truncate">{pc.name}</span>
               {(pc.id === null || t.ways[pc.way ?? ""]) && <small className="flex-none text-xs font-normal text-dim">{pc.id === null ? t.host : t.ways[pc.way!]}</small>}
               {pc.connection === "connecting" && isOn(own) && <small className="ml-auto truncate text-xs font-normal">{t.connection.connecting}</small>}</button>
@@ -187,7 +187,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
               if (opens) go(linkTo(found.pc, found.pane.id));
               if (opens || key === "Escape") setWanted(null);
             }} />
-            : <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} /><Usage pcs={all} /></div>}
+            : <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} /><Usage pcs={all.filter(({ twin }) => !twin)} /></div>}
         </div>
       </footer>
     </section>
@@ -209,7 +209,7 @@ function AlertSwitch() {
   };
   return canAlert() && <>
     <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.alerts} title={t.alerts} aria-pressed={on} onClick={() => void turn()}>{on ? <BellRing size={18} /> : <Bell size={18} />}</button>
-    <p role="status" className="absolute right-3 z-1 bg-chrome py-2 text-xs text-dim empty:hidden">{said}</p>
+    <p role="status" className="absolute right-3 z-2 bg-chrome py-2 text-xs text-dim empty:hidden">{said}</p>
   </>;
 }
 
@@ -235,7 +235,7 @@ const openIn = (sent: readonly Sent[], { pc, pane }: Place): boolean => sent.som
 function Connection({ pc }: { pc: PcView }) {
   const { connection, brief, seen } = pc, now = pcOf(pc), last = connection === "lost" && !brief && seen !== null && t.lastSeen(clock(seen));
   const why = isOn(pc) ? now?.problem && t.runtimeSilent(now.runtime) : t.connection[connection];
-  return <p className="connection absolute inset-0 flex items-center bg-chrome px-1 text-xs/tight text-notice empty:hidden" role="status">{why && <span className="line-clamp-2">{[why, last].filter(Boolean).join(" · ")}</span>}</p>;
+  return <p className="connection absolute inset-0 z-1 flex items-center bg-chrome px-1 text-xs/tight text-notice empty:hidden" role="status">{why && <span className="line-clamp-2">{[why, last].filter(Boolean).join(" · ")}</span>}</p>;
 }
 
 /** Why the rows of another PC may not be what it shows now, below its name; and what can be done about it from here. */

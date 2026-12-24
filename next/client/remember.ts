@@ -7,8 +7,8 @@ export function remember(key: string, value: string | null): void {
   try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* until the page is closed */ }
 }
 
-/** What the old client calls the PC at `address`: one of the account by a longer name than its id. */
+/** What the old client calls the PC at `address`, on the page of any other: one of the account by a longer name than its id. */
 export function oldName(address: string): string {
-  const id = decodeURIComponent(/^\/pc\/([^/]+)/.exec(address)?.[1] ?? "local");
+  const id = decodeURIComponent(/^(?:\/pc\/([^/]+))+/.exec(address)?.[1] ?? "local");
   return /^[\da-f]{32}$/.test(id) ? `shell-pc-${id}` : id;
 }
