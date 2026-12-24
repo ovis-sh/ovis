@@ -35,6 +35,7 @@ const time = (text: string | null | undefined): number | null => Date.parse(text
 
 export const limits: Limits = {
   inHub: true,
+  revoked: /OAuth (?:access )?token has been revoked/,
   async accounts() {
     const homes = await homesOf(".claude", process.env["CLAUDE_CONFIG_DIR"]);
     const found = await Promise.all(homes.map(async (home) => {
