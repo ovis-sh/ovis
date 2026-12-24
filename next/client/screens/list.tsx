@@ -91,7 +91,7 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
           <AlertSwitch />
           {wanted !== null ? <input autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={(event) => setWanted(event.target.value)} />
-            : <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connections pcs={pcs} />{limits.length > 0 && <p className="flex gap-3 text-xs text-dim" title={t.left}>{limits.map((limit) => <Left key={limit.id} limit={limit} />)}</p>}</div>}
+            : <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connections pcs={pcs} />{limits.length > 0 && <p className="flex gap-3 overflow-hidden text-xs whitespace-nowrap text-dim" title={t.left}>{limits.map((limit) => <Left key={limit.id} limit={limit} />)}</p>}</div>}
         </div>
       </footer>
     </section>
