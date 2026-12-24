@@ -78,7 +78,7 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
 /** The address of the box that shows a file or a local page of the PC, as the text names it; null where there is none. */
 export const BoxAddress = createContext<((named: string) => string) | null>(null);
 /** A word that is surely a file: it has a folder before it and an end after its name. */
-const FILE = /^(?:~\/|\.{0,2}\/)?(?:[\p{L}\p{N}\p{M}_@.+-]+\/)+[\p{L}\p{N}\p{M}_@+-][\p{L}\p{N}\p{M}_@.+-]*\.[a-z\d]{1,8}(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?$/iu;
+const FILE = /^(?:~\/|\.{0,2}\/|\.{1,2}\\|[a-z]:[\\/])?(?:[\p{L}\p{N}\p{M}_@.+-]+[\\/])+[\p{L}\p{N}\p{M}_@+-][\p{L}\p{N}\p{M}_@.+-]*\.[a-z\d]{1,8}(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?$/iu;
 
 function OfThePc({ path, children }: { path: string; children: ReactNode }) {
   const address = useContext(BoxAddress);
@@ -86,6 +86,8 @@ function OfThePc({ path, children }: { path: string; children: ReactNode }) {
   if (!address || /^(?:(?!file:)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return <span title={path}>{children}</span>;
   let plain = path.replace(/^file:\/\//i, "");
   try { plain = decodeURIComponent(plain); } catch { /* a percent sign of its own */ }
+  // file:///C:/a.ts
+  plain = plain.replace(/^\/(?=[a-z]:[\\/])/i, "");
   return <a className="file" href={address(plain)}>{children}</a>;
 }
 

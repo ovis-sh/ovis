@@ -1,5 +1,5 @@
 import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, WrapText } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { copy } from "../chat/code.tsx";
 import { BoxAddress, Markdown } from "../chat/markdown.tsx";
 import { keep, kept } from "../kept.ts";
@@ -21,7 +21,8 @@ interface Edit { tag: string; text: string }
 export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
   const { path, line } = placed(at), key = `edit:${pc.address}|${wholePath(pane, path)}`;
   const [opened, setOpened] = useState<Opened | null>(null);
-  const [edit, setEdit] = useState<Edit | null>(null);
+  /** Undefined until the device has told what it kept: nothing is written over that unseen. */
+  const [edit, setEdit] = useState<Edit | null>();
   const live = pc.connection === "live";
   // an agent's work is on the disk when its turn ends, so it is read again then
   useEffect(() => {
@@ -29,17 +30,17 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
     read(pc.address, pane.id, path, stop.signal).then(setOpened, () => { if (!stop.signal.aborted) setOpened((before) => before ?? { kind: "none", why: "connection" }); });
     return () => stop.abort();
   }, [pc.address, pane.id, path, pane.status, live]);
-  useEffect(() => { void kept<Edit>(key).then((edit) => { if (edit) setEdit(edit); }); }, [key]);
+  useEffect(() => { void kept<Edit>(key).then((edit) => setEdit(edit ?? null)); }, [key]);
   const write = useCallback((edit: Edit | null): void => { setEdit(edit); void keep(key, edit ?? undefined); }, [key]);
 
   if (opened?.kind === "folder") return <FolderBox pc={pc} pane={pane} ends={ends} folder={opened.folder} />;
   const given = { pc, pane, path, ends };
-  if (opened?.kind === "text") return edit ? <Editor {...given} opened={opened} edit={edit} write={write} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => write({ tag: opened.tag, text: opened.text })} />;
+  if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => write({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
-  const shown = opened && opened.kind !== "none" ? url({ v: opened.tag }) : "", name = nameOf(path);
+  const none = !opened || opened.kind === "text" || opened.kind === "none", shown = !none ? url({ v: opened.tag }) : "", name = nameOf(path);
   const download = <a className="text-accent" href={url({ download: "" })} download>{t.download}</a>;
-  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} {...ends} tools={opened && opened.kind !== "none" && <Tools {...given} choices={opened.kind === "other" ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => { window.open(shown, "_blank", "noopener"); } }]} />}>
-    {!opened ? <Note>{t.opening}</Note>
+  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} {...ends} tools={!none && <Tools {...given} choices={opened.kind === "other" ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => { window.open(shown, "_blank", "noopener"); } }]} />}>
+    {!opened || opened.kind === "text" ? <Note>{t.opening}</Note>
       : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}{opened.why === "too_large" && <><br />{download}</>}</Note>
       : opened.kind === "image" ? <div className="grid min-h-0 flex-1 place-items-center overflow-auto p-4"><img className="max-h-full max-w-full object-contain" src={shown} alt={name} /></div>
       : opened.kind === "video" ? <video className="min-h-0 w-full flex-1" src={shown} controls playsInline />
@@ -79,7 +80,15 @@ function Editor({ opened, edit, write, onSaved, ...given }: Given & { opened: Te
   const changed = edit.text !== opened.text, { editing } = ends;
   useEffect(() => { editing?.(true); return () => editing?.(false); }, [editing]);
 
-  const done = (text: string, tag: string): void => { write(null); onSaved({ ...opened, text, tag }); };
+  const latest = useRef(edit);
+  useEffect(() => { latest.current = edit; }, [edit]);
+  const done = (text: string, tag: string): void => {
+    const { text: now } = latest.current;
+    // what was typed while this was on its way is an edit of its own
+    write(now === text ? null : { tag, text: now });
+    setState(null);
+    onSaved({ ...opened, text, tag });
+  };
   async function store(tag: string): Promise<void> {
     if (state === "saving") return;
     const { text } = edit;

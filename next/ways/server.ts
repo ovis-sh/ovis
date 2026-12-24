@@ -10,6 +10,8 @@ export class ScriptedPc {
   commands: Commands["commands"] = [];
   /** By whole path, the texts on its disk. A path that begins nowhere is from the folder of its pane. */
   readonly files = new Map<string, string>();
+  /** A save is answered only after this. */
+  saving: Promise<void> = Promise.resolve();
   changes: Changes | null = null;
   readonly patches = new Map<string, string>();
   /** So many entries a page of a chat has. */
@@ -110,6 +112,7 @@ export class ScriptedPc {
     if (request.method === "PUT") {
       if (request.headers.get("if-match") !== tag(text)) return none(412, "changed");
       this.files.set(path, await request.text());
+      await this.saving;
       return new Response(null, { status: 204, headers: { etag: tag(this.files.get(path)!) } });
     }
     return new Response(text, { headers: { "content-type": "text/plain; charset=utf-8", etag: tag(text), allow: "GET, PUT" } });

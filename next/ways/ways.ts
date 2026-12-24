@@ -302,6 +302,17 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.getByRole("button", { name: "Save mine over it" }).tap();
     await see(page.getByRole("button", { name: "Edit" }));
     equal(pc.files.get(path), text.replace("24 hours", "48 hours"));
+    // what is typed while a slow connection still saves stays an edit
+    const sent = Promise.withResolvers<void>();
+    pc.saving = sent.promise;
+    await page.getByRole("button", { name: "Edit" }).tap();
+    await box.fill("saved");
+    await page.getByRole("button", { name: "Save" }).tap();
+    await box.fill("saved, and more");
+    sent.resolve();
+    await page.getByRole("button", { name: "Save", exact: true }).tap();
+    await see(page.getByRole("button", { name: "Edit" }));
+    equal(pc.files.get(path), "saved, and more");
     // the arrow goes where it was opened from, and then to the pane
     await page.getByRole("link", { name: "Back" }).tap();
     await see(page.getByRole("link", { name: "README.md" }));
