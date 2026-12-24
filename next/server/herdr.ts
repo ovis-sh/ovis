@@ -20,6 +20,7 @@ const Snapshot = z.object({
       pane_id: z.string(), workspace_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"),
       label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text,
     })),
+    agents: z._default(z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), state_change_seq: z._default(z.number(), 0) })), []),
   }),
 });
 
@@ -36,6 +37,7 @@ const Processes = z.object({
   process_info: z.object({ shell_pid: z.nullish(z.number()), foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
 });
 const Layout = z.object({ layout: z.object({ area: z.object({ width: z.number(), height: z.number() }), zoomed: z.boolean(), panes: z.array(z.object({ pane_id: z.string(), rect: z.unknown() })) }) });
+const markOf = ({ terminal_id, state_change_seq }: { terminal_id: string; state_change_seq: number }): string => `${terminal_id}.${state_change_seq}`;
 const Read = z.object({ read: z.object({ text: z.string() }) });
 
 /** What herdr lays its panes out in while no window of its own is open. */
@@ -68,9 +70,10 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
   return {
     kind: "herdr",
     async read() {
-      const { version, workspaces, layouts, panes } = Snapshot.parse(await ask("session.snapshot")).snapshot;
+      const { version, workspaces, layouts, panes, agents } = Snapshot.parse(await ask("session.snapshot")).snapshot;
       return {
         version,
+        marks: new Map(agents.map((agent) => [agent.pane_id, markOf(agent)])),
         workspaces: workspaces.map(({ workspace_id: id, label, active_tab_id, worktree }) => {
           const own = panes.filter((pane) => pane.workspace_id === id);
           return {
@@ -93,7 +96,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     async state(pane) {
       const found = Agents.parse(await ask("agent.list")).agents.find(({ pane_id }) => pane_id === pane);
-      return found?.agent ? { agent: await named(pane, found.agent), status: found.agent_status, mark: `${found.terminal_id}.${found.state_change_seq}`, since: null } : null;
+      return found?.agent ? { agent: await named(pane, found.agent), status: found.agent_status, mark: markOf(found), since: null } : null;
     },
     async screen(pane) {
       const [{ scroll }, visible] = await Promise.all([info(pane), text(pane, { source: "visible", format: "ansi", strip_ansi: false })]);
