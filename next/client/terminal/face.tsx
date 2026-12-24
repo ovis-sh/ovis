@@ -1,6 +1,7 @@
 import { ArrowDown, Maximize2, Minimize2, MoveHorizontal, Search, WrapText } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { addressIn } from "../address.ts";
 import { looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../../packages/terminal/index.ts";
 import { Uploaded } from "../../protocol/v1.ts";
 import { addressOf } from "../box/files.ts";
@@ -53,7 +54,7 @@ export function TerminalFace({ pc, pane, drafts, front, offer }: FaceProps) {
       open = new TerminalBox(room.current!, host.current!, {
         url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, keeps, pc: machine, pane: id, agent: () => agent.current, whole: () => whole.current,
         link: (target) => {
-          const named = "url" in target ? target.url : target.file;
+          const named = "url" in target ? addressIn(target.url) : target.file;
           if ("url" in target && !isLocalPage(named)) return void window.open(named, "_blank", "noopener");
           // a device that may only watch is given no files
           if (watch.current && !isLocalPage(named)) return;

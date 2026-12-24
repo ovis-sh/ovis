@@ -31,7 +31,7 @@ async function shown(...lines: Json[]): Promise<{ notes: object[]; background: u
   }
   const whole = (await records.read(file))!;
   expect(entries).toEqual(whole.entries);
-  return { notes: whole.entries.filter(({ type }) => type === "note").map((entry) => ({ ...entry, id: undefined, at: undefined })), background: whole.background };
+  return { notes: whole.entries.filter(({ type }) => type === "note").map((entry) => ({ ...entry, id: undefined, at: undefined })), background: (await records.work!(file)).background };
 }
 
 const pointer = notice('Agent "Price the path" finished', "This agent's report was delivered to you as a message from \"a1\" (its SubagentHandback call). Read it there; it is not repeated here.\n");
