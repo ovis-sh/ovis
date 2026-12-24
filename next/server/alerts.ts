@@ -107,7 +107,7 @@ export class Alerts {
         if (call.to.includes(device.endpoint) || !wants(device.wishes) || now < call.due - early) continue;
         call.to.push(device.endpoint);
         this.#keep();
-        void this.push.send(device.endpoint, { ...alertOf(call, device), since: this.counts?.now().since ?? undefined }, { lasting: call.kind !== "finished", still: () => this.#calls.get(call.pane.id) === call }).then((taken) => { if (taken) this.counts?.alert("delivered"); });
+        void this.push.send(device.endpoint, alertOf(call, device, this.counts?.now().since ?? undefined), { lasting: call.kind !== "finished", still: () => this.#calls.get(call.pane.id) === call }).then((taken) => { if (taken) this.counts?.alert("delivered"); });
       }
     }
   }
@@ -148,8 +148,8 @@ const WORDS = {
   ko: { finished: "다 끝났어요.", failed: "오류로 멈췄어요", question: "답을 기다려요", yes: "예", no: "아니요" },
 };
 
-function alertOf({ kind, mark, pane, question }: Call, { language, answers }: { language: "en" | "ko"; answers: boolean }): Alert {
-  const words = WORDS[language], base = { language, tag: pane.id, mark, pane: pane.id, title: short(pane.title || pane.agent?.name || "Ovis", 200) };
+function alertOf({ kind, mark, pane, question }: Call, { language, answers }: { language: "en" | "ko"; answers: boolean }, since: number | undefined): Alert {
+  const words = WORDS[language], base = { language, tag: pane.id, mark, pane: pane.id, title: short(pane.title || pane.agent?.name || "Ovis", 200), since };
   if (!question) return { kind: "call", ...base, text: short(pane.said ?? (words[kind]), MOST_TEXT) };
   const whole = [question.text, question.about ?? ""].map((text) => text.trim()).filter(Boolean).join("\n");
   const fits = whole.length <= MOST_TEXT && whole.split("\n").length <= MOST_LINES && !/[\p{Cc}\p{Cf}]/u.test(whole.replaceAll("\n", ""));
