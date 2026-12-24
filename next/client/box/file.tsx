@@ -1,0 +1,131 @@
+import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, WrapText } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { copy } from "../chat/code.tsx";
+import { FileAddress, Markdown } from "../chat/markdown.tsx";
+import { keep, kept } from "../kept.ts";
+import { type Choice, More } from "../more.tsx";
+import { TOOL, useNarrow } from "../parts.tsx";
+import { t } from "../words.ts";
+import { folderOf, linkToFile, nameOf, type Opened, placed, read, save, urlOf, wholePath } from "./files.ts";
+import { FolderBox } from "./folder.tsx";
+import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
+import { Source } from "./source.tsx";
+
+type Text = Extract<Opened, { kind: "text" }>;
+/** What somebody wrote over the text with `tag` and has not saved. It is kept on the device until they save it or drop it. */
+interface Edit { tag: string; text: string }
+
+/** A file of the PC, or a folder, as `at` names it. */
+export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
+  const { path, line } = placed(at), key = `edit:${pc.address}|${wholePath(pane, path)}`;
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const [edit, setEdit] = useState<Edit | null>(null);
+  const live = pc.connection === "live";
+  // an agent's work is on the disk when its turn ends, so it is read again then
+  useEffect(() => {
+    const stop = new AbortController();
+    read(pc.address, pane.id, path, stop.signal).then(setOpened, () => { if (!stop.signal.aborted) setOpened((before) => before ?? { kind: "none", why: "connection" }); });
+    return () => stop.abort();
+  }, [pc.address, pane.id, path, pane.status, live]);
+  useEffect(() => { void kept<Edit>(key).then((edit) => { if (edit) setEdit(edit); }); }, [key]);
+  const write = useCallback((edit: Edit | null): void => { setEdit(edit); void keep(key, edit ?? undefined); }, [key]);
+
+  if (opened?.kind === "folder") return <FolderBox pc={pc} pane={pane} ends={ends} folder={opened.folder} />;
+  const given = { pc, pane, path, ends };
+  if (opened?.kind === "text") return edit ? <Editor {...given} opened={opened} edit={edit} write={write} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => write({ tag: opened.tag, text: opened.text })} />;
+  const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
+  const shown = opened && opened.kind !== "none" ? url({ v: opened.tag }) : "", name = nameOf(path);
+  const download = <a className="text-accent" href={url({ download: "" })} download>{t.download}</a>;
+  return <Frame icon={FileText} name={name} place={folderOf(path)} {...ends} tools={opened && opened.kind !== "none" && <Tools {...given} choices={opened.kind === "other" ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => { window.open(shown, "_blank", "noopener"); } }]} />}>
+    {!opened ? <Note>{t.opening}</Note>
+      : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}{opened.why === "too_large" && <><br />{download}</>}</Note>
+      : opened.kind === "image" ? <div className="grid min-h-0 flex-1 place-items-center overflow-auto p-4"><img className="max-h-full max-w-full object-contain" src={shown} alt={name} /></div>
+      : opened.kind === "video" ? <video className="min-h-0 w-full flex-1" src={shown} controls playsInline />
+      : opened.kind === "audio" ? <audio className="m-auto w-4/5" src={shown} controls />
+      : opened.kind === "pdf" ? <iframe className="min-h-0 w-full flex-1 bg-white" src={shown} title={name} />
+      : <Note>{t.notShown}<br />{download}</Note>}
+  </Frame>;
+}
+
+interface Given extends BoxProps { path: string }
+
+function Tools({ pc, pane, path, choices }: Omit<Given, "ends"> & { choices: readonly Choice[] }) {
+  return <More label={t.more} head={path} trigger={<Ellipsis size={18} />} choices={[
+    ...choices, { icon: Link, label: t.copyPath, act: () => void copy(wholePath(pane, path)) }, { icon: Download, label: t.download, href: urlOf(pc.address, pane.id, path, { download: "" }) },
+  ]} />;
+}
+
+function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; line: number | null; onEdit: () => void }) {
+  const { pc, pane, path, ends } = given, narrow = useNarrow();
+  const reads = /\.(?:md|markdown)$/i.test(path);
+  const [read, setRead] = useState(reads && line === null), [wrap, setWrap] = useState(narrow && !/\.(?:csv|tsv)$/i.test(path));
+  // a link in it is from where the file stands
+  const from = useCallback((to: string): string => linkToFile(pc, pane.id, /^(?:[\\/~]|[a-z]:)/i.test(to) || !folderOf(path) ? to : `${folderOf(path)}/${to}`), [pc.address, pane.id, path]);
+  return <Frame icon={FileText} name={nameOf(path)} place={folderOf(path)} {...ends} tools={<>
+    {reads && <Switch label={nameOf(path)}>{[true, false].map((as) => <button key={String(as)} type="button" className={PART_OF_SWITCH} aria-pressed={read === as} onClick={() => setRead(as)}>{as ? t.reading : t.source}</button>)}</Switch>}
+    {opened.editable && <button type="button" className={TOOL} aria-label={t.edit} title={t.edit} onClick={onEdit}><Pencil size={16} /></button>}
+    <Tools {...given} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], { icon: Copy, label: t.copyAll, act: () => void copy(opened.text) }]} />
+  </>}>
+    {read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says mx-auto max-w-184 px-safe-4 py-4"><FileAddress.Provider value={from}><Markdown text={opened.text} /></FileAddress.Provider></article></div>
+      : <Source path={path} text={opened.text} wrap={wrap} line={line} />}
+  </Frame>;
+}
+
+function Editor({ opened, edit, write, onSaved, ...given }: Given & { opened: Text; edit: Edit; write: (edit: Edit | null) => void; onSaved: (opened: Text) => void }) {
+  const { pc, pane, path, ends } = given, narrow = useNarrow();
+  const [state, setState] = useState<"saving" | { why: string } | null>(null), [theirs, setTheirs] = useState<Text | null>(null);
+  const changed = edit.text !== opened.text;
+
+  const done = (text: string, tag: string): void => { write(null); onSaved({ ...opened, text, tag }); };
+  async function store(tag: string): Promise<void> {
+    if (state === "saving") return;
+    const { text } = edit;
+    setState("saving");
+    setTheirs(null);
+    try {
+      const result = await save(pc.address, pane.id, path, text.replace(/\n/g, opened.ends), tag);
+      if ("tag" in result) return done(text, result.tag);
+      const now = result.why === "changed" ? await read(pc.address, pane.id, path) : null;
+      // the answer to a save before this one was lost: it is there
+      if (now?.kind === "text" && now.text === text) return done(text, now.tag);
+      if (now?.kind === "text") setTheirs(now);
+      setState(now?.kind === "text" ? null : result);
+    } catch { setState({ why: "connection" }); }
+  }
+  const leave = (): void => { if (!changed || confirm(t.dropEdit)) write(null); };
+
+  return <Frame icon={Pencil} name={nameOf(path)} place={folderOf(path)} {...ends} tools={<>
+    <button type="button" className="h-8.5 flex-none rounded-md px-3 text-sm text-dim hover:bg-hover touch:h-11" onClick={leave}>{t.cancel}</button>
+    <button type="button" className="h-8.5 flex-none rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={state === "saving" || !changed} onClick={() => void store(edit.tag)}>{state === "saving" ? t.saving : t.save}</button>
+  </>}>
+    {state && state !== "saving" && <p role="alert" className="flex-none border-b border-hair bg-blocked-soft px-4 py-2 text-sm">{t.notSaved} {t.noFile[state.why as keyof typeof t.noFile] ?? ""}</p>}
+    {theirs && <Both mine={edit.text} theirs={theirs.text} onMine={() => void store(theirs.tag)} onTheirs={() => { write(null); onSaved(theirs); }} onBack={() => setTheirs(null)} />}
+    <textarea className={`min-h-0 w-full flex-1 resize-none bg-panel px-4 py-2 font-mono text-sm/5 outline-none touch:text-lg/6 ${narrow ? "" : "whitespace-pre"} ${theirs ? "hidden" : ""}`} aria-label={nameOf(path)} autoFocus={!narrow} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
+      value={edit.text} onChange={({ target }) => write({ tag: edit.tag, text: target.value })}
+      onKeyDown={(event) => { if (event.key === "s" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); if (changed) void store(edit.tag); } }} />
+  </Frame>;
+}
+
+/** The lines that differ, with two before and after: what is alike at both ends is left out. */
+function apart(one: string, other: string): { from: number; lines: string[] }[] {
+  const texts = [one.split("\n"), other.split("\n")] as const, [a, b] = texts, most = Math.min(a.length, b.length);
+  let head = 0, tail = 0;
+  while (head < most && a[head] === b[head]) head++;
+  while (tail < most - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  const from = Math.max(0, head - 2);
+  return texts.map((lines) => ({ from, lines: lines.slice(from, lines.length - Math.max(0, tail - 2)) }));
+}
+
+/** Somebody else wrote the file meanwhile: both are shown, and nothing is written before the person says which. */
+function Both({ mine, theirs, onMine, onTheirs, onBack }: { mine: string; theirs: string; onMine: () => void; onTheirs: () => void; onBack: () => void }) {
+  const [own, other] = apart(mine, theirs) as [ReturnType<typeof apart>[number], ReturnType<typeof apart>[number]];
+  const button = "min-h-8.5 rounded-md border border-hair-strong px-3 text-sm hover:bg-hover touch:min-h-11";
+  return <div role="alertdialog" aria-label={t.changedMeanwhile} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+    <p className="font-semibold text-strong">{t.changedMeanwhile}</p>
+    {([[t.yours, own, "bg-done-soft"], [t.onThePc, other, "bg-blocked-soft"]] as const).map(([label, { from, lines }, tint]) => <figure key={label} className="flex-none overflow-hidden rounded-lg border border-hair-strong bg-code">
+      <figcaption className="border-b border-hair bg-code-head px-3 py-1.5 text-xs text-dim">{label} · {t.fromLine(from + 1)}</figcaption>
+      <pre className={`max-h-60 overflow-auto px-3 py-2 text-sm/5 ${tint}`}>{lines.join("\n") || " "}</pre>
+    </figure>)}
+    <div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={onMine}>{t.putMine}</button><button type="button" className={button} onClick={onTheirs}>{t.takeTheirs}</button><button type="button" className={`${button} border-transparent text-dim`} onClick={onBack}>{t.goOnEditing}</button></div>
+  </div>;
+}

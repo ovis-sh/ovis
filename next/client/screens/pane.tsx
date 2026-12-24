@@ -1,6 +1,7 @@
-import { ChevronsRight, CircleHelp, Ellipsis, ExternalLink, Link, type LucideIcon, Menu, MessageCircle, Monitor, SquareTerminal } from "lucide-react";
+import { ChevronsRight, CircleHelp, Ellipsis, ExternalLink, FolderOpen, GitCompare, Link, type LucideIcon, Menu, MessageCircle, Monitor, SquareTerminal } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
+import { linkToFile } from "../box/files.ts";
 import { copy } from "../chat/code.tsx";
 import type { ScreenProps } from "../main.tsx";
 import { More } from "../more.tsx";
@@ -42,9 +43,11 @@ export function PaneScreen(props: ScreenProps) {
   const count = covered ? waiting : elsewhere.length;
   const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id));
   const strip = pc && pane && workspace && <Strip pc={pc} workspace={workspace} pane={pane} face={shown} read={read} />;
+  const boxes = pc && pane ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, ".") }] : [];
   const more = pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
       ...elsewhere[0] ? [{ icon: ChevronsRight, label: t.nextWaiting, hint: String(elsewhere.length), href: elsewhere[0] }] : [],
+      ...narrow ? boxes : [],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
       { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
     ]} />;
@@ -61,6 +64,7 @@ export function PaneScreen(props: ScreenProps) {
             ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace aria-label={label} title={label}><Icon size={18} /></a>)
             : <nav className="flex flex-none gap-0.5 rounded-md bg-key p-0.5 shadow-[inset_0_0_0_1px_var(--hair)]">{FACES.map(({ face, icon: Icon, label }) =>
               <a key={face} href={linkTo(pc, pane.id, face)} data-replace aria-current={face === shown ? "page" : undefined} className="flex h-6 items-center gap-1.5 rounded-sm px-3 text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong"><Icon size={14} />{label}</a>)}</nav>)}
+          {!narrow && boxes.map(({ icon: Icon, label, href }) => <a key={label} className={TOOL} href={href} aria-label={label} title={label}><Icon size={16} /></a>)}
           {more}
         </div>
       </header>

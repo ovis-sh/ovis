@@ -66,6 +66,48 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await page.locator(".workspace li", { has: sign }).count(), 1);
   } },
 
+  "a file: from its folder, edited, and nobody's change is lost when an agent wrote it meanwhile": { async walk({ page, pc, open }) {
+    const path = "/home/me/shop/src/lib/idempotency.ts", text = pc.files.get(path)!;
+    await open("/next/pane/pay");
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByText("Files", { exact: true }).tap();
+    await page.getByRole("button", { name: "src" }).tap();
+    await page.getByRole("button", { name: "lib" }).tap();
+    await page.getByRole("link", { name: "idempotency.ts" }).tap();
+    await see(page.getByText("// Keep the first answer for 24 hours."));
+    await page.getByRole("button", { name: "Edit" }).tap();
+    const box = page.getByRole("textbox", { name: "idempotency.ts" });
+    await box.fill(text.replace("24 hours", "48 hours"));
+    // what was not saved is still there after the page was gone
+    await written(page);
+    await page.reload();
+    equal(await box.inputValue(), text.replace("24 hours", "48 hours"));
+    pc.files.set(path, text.replace("24 hours", "12 hours"));
+    await page.getByRole("button", { name: "Save" }).tap();
+    await see(page.getByRole("alertdialog").getByText(/48 hours/));
+    await see(page.getByRole("alertdialog").getByText(/12 hours/));
+    ok(pc.files.get(path)!.includes("12 hours"));
+    await page.getByRole("button", { name: "Save mine over it" }).tap();
+    await see(page.getByRole("button", { name: "Edit" }));
+    equal(pc.files.get(path), text.replace("24 hours", "48 hours"));
+    // the arrow goes where it was opened from, and then to the pane
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByRole("link", { name: "README.md" }));
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+  } },
+
+  "what changed: each file with what Git says of it, and a link in a text on the PC opens its file": { async walk({ page, open }) {
+    await open("/next/pane/pay/changes");
+    await page.getByRole("button", { name: /payments\.ts/ }).tap();
+    await see(page.getByText("+  if (cached) return cached.response;"));
+    await see(page.getByText(/3 files changed/));
+    await page.getByRole("link", { name: "Files" }).tap();
+    await page.getByRole("link", { name: "README.md" }).tap();
+    await page.getByRole("link", { name: "처음 답" }).tap();
+    await see(page.getByText("const KEEP_MS"));
+  } },
+
   "a PC that is off stays readable, with the time it was seen": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("--retry 옵션"));

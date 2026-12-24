@@ -9,6 +9,7 @@ import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
 import { Pcs } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
+import { BoxScreen } from "./screens/box.tsx";
 import { List } from "./screens/list.tsx";
 import { PaneScreen } from "./screens/pane.tsx";
 import { followTheme, recall, remember } from "./settings.ts";
@@ -20,6 +21,7 @@ export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string
 
 /** Every screen beside the list and the path it stands at, after /next. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
+  ...["/pane/:pane/file/:path", "/pane/:pane/changes"].flatMap((path) => [[path, BoxScreen], [`/pc/:pc${path}`, BoxScreen]] as const),
   ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen], ["/pc/:pc/pane/:pane", PaneScreen], ["/pc/:pc/pane/:pane/:face", PaneScreen],
 ];
 
@@ -30,8 +32,8 @@ function match(pattern: string, path: string): Record<string, string> | null {
   try { return Object.fromEntries(wanted!.flatMap((part, i) => part.startsWith(":") ? [[part.slice(1), decodeURIComponent(given![i]!)]] : [])); } catch { return null; }
 }
 
-/** The screen this one was opened from: to go there is to go back, so that a phone's own back leads out and not through the list again. */
-let before: string | null = null;
+/** The screen this one was opened from, kept with its place in the browser's history: to go there is to go back, so that a phone's own back leads out and not through the list again. */
+const before = (): string | undefined => (history.state as { from?: string } | null)?.from;
 /** On the way back, which takes the browser a moment: a second click in it must not lead out of the app. */
 let leaving = false;
 let changed = (): void => {};
@@ -40,9 +42,8 @@ let changed = (): void => {};
 function go(href: string, replace = false): void {
   const { pathname } = new URL(href, location.href);
   if (leaving || pathname === location.pathname) return;
-  if (pathname === before) { leaving = true; return history.back(); }
-  if (!replace) before = location.pathname;
-  history[replace ? "replaceState" : "pushState"](null, "", href);
+  if (pathname === before()) { leaving = true; return history.back(); }
+  if (replace) history.replaceState(history.state, "", href); else history.pushState({ from: location.pathname }, "", href);
   changed();
 }
 
@@ -55,7 +56,7 @@ function onNavigate(tell: () => void): () => void {
     event.preventDefault();
     go(link.href, link.dataset["replace"] !== undefined);
   };
-  const moved = (): void => { before = null; leaving = false; tell(); };
+  const moved = (): void => { leaving = false; tell(); };
   document.addEventListener("click", follow);
   window.addEventListener("popstate", moved);
   return () => { document.removeEventListener("click", follow); window.removeEventListener("popstate", moved); };
