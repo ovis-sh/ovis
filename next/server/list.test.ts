@@ -47,6 +47,13 @@ it("tells all that is there once a runtime answers that did not when Ovis was st
   end();
 });
 
+it("tells who started a pane, by the runtime's word before the host's", async () => {
+  const pane = reading.panes[0]!, panes = [pane, { ...pane, id: "opened" }, { ...pane, id: "both", parent: "opened" }];
+  const list = new List(fake({ reading: { ...reading, panes } }), "desk", 1_000, undefined, undefined, undefined, null, (id) => ({ parent: id === "p" ? undefined : "p" }));
+  await list.refresh();
+  expect(["p", "opened", "both"].map((id) => list.pane(id)?.parent)).toEqual([undefined, "p", "opened"]);
+});
+
 it("tells a late word that an agent's work was seen from one about its last work", async () => {
   const now = (since: number): Reading => ({ ...reading, panes: [{ ...reading.panes[0]!, status: "done", since }], marks: new Map([["p", `${since}`]]) });
   const held = { reading: now(5) }, runtime: Runtime = { ...fake(held), seen: async () => true, state: async () => null, screen: async () => "", history: async () => "", running: async () => ({ folder: "/", session: null, processes: [] }) };
@@ -193,6 +200,9 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   const names = ({ workspaces }: Omit<Reading, "version">) => workspaces.map(({ id, name, panes }) => `${id} ${name}: ${panes.join(" ")}`);
   const ours = arrange(terminals, null, own);
   expect(names(ours)).toEqual(["b t3: t3 t2", "a Shop: t1 t4", "hc-other Other terminals: t5"]);
+  expect(ours.panes.filter(({ parent }) => parent).map(({ id, parent }) => [id, parent])).toEqual([["t4", "t1"]]);
+  // one that is not here any more, or not of this PC, started nobody
+  expect(arrange([terminal("t1", { parent: "gone" }), terminal("t2", { parent: "vps/t6" }), terminal("t3", { parent: "t3" }), terminal("vps/t6")], null, own).panes.filter(({ parent }) => parent)).toEqual([]);
   // a tab without those that are gone, and one of its own for each terminal that is in none
   expect(ours.tabs[0]).toEqual({ kind: "tab", id: "b:b1", name: "Logs", alone: null, shape: { split: "down", share: 0.3, first: { pane: "t3" }, second: { pane: "t2" } } });
   expect(ours.workspaces.map(({ tabs }) => tabs)).toEqual([["b:b1"], ["a::t1", "a::t4"], ["hc-other::t5"]]);
