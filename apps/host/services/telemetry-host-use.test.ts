@@ -54,6 +54,16 @@ describe("what runs without a page, for the anonymous counts", () => {
     expect(JSON.stringify(telemetry.status())).not.toContain("secret");
   });
 
+  test("over the home network's HTTPS each connection of a page counts, today's or the new one's, and not what it loads", () => {
+    const { telemetry, today } = server(), page = (path: string): Request => new Request(`https://192.168.0.2${path}`);
+    telemetry.host.request(page("/v1/panes/p/chat"), "/v1", 200, true);
+    telemetry.host.request(page("/v1/events"), "/v1", 200, false);
+    expect(today()?.counts).toEqual({});
+    telemetry.host.request(page("/v1/events"), "/v1", 200, true);
+    for (let i = 0; i < 2; i++) telemetry.host.request(page("/ws"), "/ws", 101, true);
+    expect(today()?.counts).toEqual({ lan_https: 2 });
+  });
+
   test("a queued message is told once as waiting, as stuck when it was, and as how it ended", () => {
     const { telemetry, today } = server();
     telemetry.host.queue([message("a", "queued"), message("b", "queued")]);
