@@ -132,9 +132,11 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return known ? Response.json({ commands: known } satisfies Commands) : failure(404, "not_found", `Nobody knows the commands of ${pane}`);
   }
 
-  async function models(pane: string): Promise<Response> {
+  async function models(pane: string, program: string | null): Promise<Response> {
     const known = await runtime.state(pane).then((state) => state && agentOf(state.agent)?.models).catch(() => null), listed = await known?.list();
-    return known && listed ? Response.json({ models: listed, ...known.keeps && { keeps: true } } satisfies Models)
+    // another one that came meanwhile has others
+    if (await chats.program(pane).catch(() => undefined) !== program) return failure(409, "gone", "Another program runs there now");
+    return known && listed?.length ? Response.json({ models: listed, ...known.keeps && { keeps: true } } satisfies Models)
       : failure(known ? 502 : 404, known ? "not_told" : "not_found", known ? "The program did not say which models it has" : `The model of ${pane} is chosen in its terminal`);
   }
 
@@ -185,7 +187,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
-      if (what === "model" && request.method === "GET") return models(pane);
+      if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
       const refused = use("POST");
       if (refused) return refused;
       if (what === "files") {

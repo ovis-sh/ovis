@@ -1,5 +1,5 @@
-import { homedir } from "node:os";
 import type { Press, Screen } from "./agent.ts";
+import { homedir, locate } from "./homes.ts";
 import type { ModelChange, Models, Runs } from "../protocol/v1.ts";
 
 /** The models an agent can change to while it rests, by words its own line takes. */
@@ -29,10 +29,12 @@ const ASK_MS = 20_000, ASK_CHARS = 8_000_000, KEPT_MS = 10 * 60_000, MISSED_MS =
  * Asks a program of an agent that is started for this alone, in the home folder, and ended with the first line of its
  * answer that `read` takes. null where it did not start, or said nothing of the kind in time.
  */
-export async function askProgram<T>(argv: readonly string[], input: string, read: (line: any) => T | undefined): Promise<T | null> {
+export async function askProgram<T>([program, ...rest]: readonly string[], input: string, read: (line: any) => T | undefined): Promise<T | null> {
+  const found = await locate(program!);
+  if (!found) return null;
   let child: Bun.Subprocess<"pipe", "pipe", "ignore">;
   // a group of its own, as some start the real program below themselves
-  try { child = Bun.spawn([...argv], { cwd: homedir(), env: process.env, stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true, windowsHide: true }); } catch { return null; }
+  try { child = Bun.spawn([found.path, ...rest], { cwd: homedir(), env: found.env, stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true, windowsHide: true }); } catch { return null; }
   const end = (): void => {
     try {
       if (process.platform === "win32") Bun.spawn(["taskkill", "/pid", String(child.pid), "/t", "/f"], { stdout: "ignore", stderr: "ignore", windowsHide: true });
