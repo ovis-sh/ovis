@@ -15,24 +15,25 @@ import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { oldName, recall, remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
-import { lastOpen, saved } from "../settings.ts";
+import { saved } from "../settings.ts";
 import sheep from "../sheep.svg?no-inline";
 import { use, used } from "../used.ts";
-import { fetch, FIRST_HERE, HOME, isOwn, PAGE, settingsAt, today } from "../way.ts";
-import { clock, t } from "../words.ts";
+import { FIRST_HERE, HOME, isOwn, PAGE, settingsAt, today } from "../way.ts";
+import { useAway } from "../why.tsx";
+import { t } from "../words.ts";
 import { type Branch, branchNote, nameOf, pinnedFirst, treeOf, viewed } from "../workspaces.ts";
 import { Agents } from "./agents.tsx";
 import { Behind, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, TREE, troubleIn } from "./rows.tsx";
 
-const useNotice = later(() => import("../notice.tsx")), useUsage = later(() => import("../usage.tsx"));
+const useNotice = later(() => import("../notice.tsx"));
 /** Whoever knows the earlier screens is told once that these are new. */
 // who has seen no pane in the earlier screens does not know them; a browser that keeps nothing cannot say, and would be told at every load
 const KNOWS_EARLIER = recall("ovis:last-viewed-pane") !== null;
 if (FIRST_HERE && !KNOWS_EARLIER) remember("ovis:next-told", "1");
 const NEW_HERE = FIRST_HERE && KNOWS_EARLIER && recall("ovis:next-told") === null;
 
-/** What a right click and a resting finger have for a row; main.tsx fetches it after the list. */
-export const useListMenu = later(() => import("./list-menu.tsx"));
+/** What a right click and a resting finger have for a row, and what is left of the accounts; main.tsx fetches both after the list, also while that is folded. */
+export const useListMenu = later(() => import("./list-menu.tsx")), useUsage = later(() => import("../usage.tsx"));
 
 /** A row that opens something, and is lit while that is open. */
 const OPENS = "hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong";
@@ -46,7 +47,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   const seen = useSyncExternalStore(read.subscribe, read.panes);
   /** What is looked for; null while nobody looks for anything. */
   const [wanted, setWanted] = useState<string | null>(null);
-  const [isOpen, fold] = useFolds(), menu = useListMenu(false), usage = useUsage();
+  const [isOpen, fold] = useFolds(), menu = useListMenu(false), usage = useUsage(), why = useAway();
   /** Whether the worktrees of a workspace show: until somebody folds them here, as they did on the old client's list. */
   const isUnfolded = (pc: PcView, { id, repo }: Workspace): boolean => isOpen(`${pc.address}|${id}`, recall(`ovis:worktree-group-collapsed:${oldName(pc.address)}:${repo?.id}`) !== "1");
   /** What the menu of a row is known by. A device that may only watch gets none, but to hide a PC. */
@@ -143,7 +144,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
       </div>
       <div className="flex min-h-0 flex-1 basis-0 flex-col" style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
         <div className="scrolls min-h-0 flex-1 pb-2 pl-2">
-          {(word || !many) && nothing && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
+          {(word || !many) && nothing && pcs.some((pc) => pc.seen !== null && (word || !isOn(pc) || !pcOf(pc)?.problem)) && <p className="p-2 text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
           {!word && !many && nothing && plus && <a className={`${ROW} ${OPENS} min-h-7 touch:min-h-11`} href={`${HOME}/new`}><span className={SIGN}><Plus size={16} className="text-dim" /></span>{t.newWork}</a>}
           {trees.map(({ pc, branches }) => {
             // as it was folded in the old client, until somebody turns it here
@@ -155,8 +156,8 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
                 {pc.connection === "connecting" && isOn(own) && <small className="min-w-0 truncate text-[1em]">{t.connection.connecting}</small>}
                 <span className="ml-auto flex flex-none items-center gap-2 pl-7 text-dim touch:pl-11"><i role="img" aria-label={t.connection[pc.connection]} className={`size-1.75 rounded-full ${isOn(pc) ? "bg-done" : pc.connection === "connecting" ? "bg-notice" : "bg-line-strong"}`} /><Arrow size={14} className="-mx-px" /></span></button>
                 {isOn(pc) && canBegin(all, pc) && <a className={`${BUTTON} absolute inset-y-0 right-8.5 my-auto text-dim opacity-0 group-focus-within/pc:opacity-100 group-hover/pc:opacity-100 touch:opacity-100`} href={`${HOME}${pc.address}/new`} aria-label={`${t.newWork} · ${pc.name}`} title={t.newWork}><Plus size={14} /></a>}</h3>}
-              {pc.id !== null && <Whereabouts pc={pc} away={isAway(all, pc)} watch={own.watch} />}
-              {!shut && branches.length === 0 && pc.connection === "live" && <p className={`pb-1 pl-8 text-faint ${SMALL}`}>{t.nothingOpen}</p>}
+              {pc.id !== null && why && <why.Whereabouts pc={pc} away={isAway(all, pc)} watch={own.watch} />}
+              {!shut && branches.length === 0 && pc.connection === "live" && !pcOf(pc)?.problem && <p className={`pb-1 pl-8 text-faint ${SMALL}`}>{t.nothingOpen}</p>}
               {!shut && <ul className={isOn(pc) ? "" : "opacity-60"}>{branches.map(({ workspace, under }) => {
                 const key = `${pc.address}|${workspace.id}`, open = word !== "" || isUnfolded(pc, workspace), Arrow = open ? ChevronDown : ChevronRight;
                 // the one that is open beside the list stays in sight
@@ -183,7 +184,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">
           <SettingsLink size={16} on={all.some(({ connection }) => connection === "live")} />
           <PcButton {...{ all, pcs, on, own }} backAt={(pc) => lastOf(workspacesOf(pc).flatMap((workspace) => allOf(pc, workspace)))} />
-          <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} />{usage && <usage.Usage pcs={all.filter(({ twin }) => !twin)} />}</div>
+          <div className="relative flex h-full min-w-0 flex-1 items-center justify-end">{why && <why.Connection pc={own} />}{usage && <usage.Usage pcs={all.filter(({ twin }) => !twin)} />}</div>
         </div>
       </footer>
     </section>
@@ -248,29 +249,3 @@ function useOpenInSight(comes: boolean): RefObject<HTMLElement | null> {
 }
 
 const pullsOf = ({ pulls = [] }: Workspace): string[] => pulls.map(({ number, title }) => `#${number} ${title}`);
-
-/** Why the rows may not be what the PC the page came from shows now. It stands over what is left of the allowances, where it comes and goes without moving a row. */
-function Connection({ pc }: { pc: PcView }) {
-  const { connection, brief, seen } = pc, now = pcOf(pc), last = connection === "lost" && !brief && seen !== null && t.lastSeen(clock(seen));
-  const why = isOn(pc) ? now?.problem && t.runtimeSilent(now.runtime) : t.connection[connection];
-  return <p className="connection absolute inset-0 z-1 flex items-center bg-chrome px-2 text-[1em]/tight text-notice empty:hidden" role="status">{why && <span className="line-clamp-2">{[why, last].filter(Boolean).join(" · ")}</span>}</p>;
-}
-
-/** Why the rows of another PC may not be what it shows now, below its name; and what can be done about it from here. */
-function Whereabouts({ pc, away, watch }: { pc: PcView; away: boolean; /** This device may only look. */ watch: boolean }) {
-  const { id, connection, seen, update } = pc;
-  const [asked, setAsked] = useState<"asks" | "refused" | null>(null), now = pcOf(pc);
-  useEffect(() => { setAsked(null); }, [update]);
-  const ask = async (): Promise<void> => {
-    setAsked("asks");
-    const taken = await fetch(`/api/machines/${encodeURIComponent(id!)}/update`, { method: "POST", headers: { "x-herdr-machine": "1", "x-herdr-update": "1" } }).then(({ ok }) => ok, () => false);
-    if (!taken) setAsked("refused");
-  };
-  const why = !away ? now?.problem && t.runtimeSilent(now.runtime) : update === "runs" ? t.updatesOvis : connection === "update" && (update === "failed" || asked === "refused") ? t.notUpdated : pc.cut ? t.cut : t.connection[connection];
-  const old = away && connection === "update";
-  return <div role="status" className={`flex flex-wrap items-center gap-x-2 gap-y-1 pr-2 pb-1 pl-8 text-dim empty:hidden ${SMALL}`}>
-    {why && <p className={old ? "w-full" : "min-w-0 flex-1"}>{why}{away && (connection === "lost" || connection === "off") && seen !== null && ` · ${t.lastSeen(clock(seen))}`}</p>}
-    {old && !watch && update && update !== "runs" && <button type="button" aria-disabled={asked === "asks"} className="min-h-7 flex-none rounded-md border border-line-strong px-2 font-medium text-strong hover:bg-hover aria-disabled:opacity-50 touch:min-h-11" onClick={() => { if (asked !== "asks") void ask(); }}>{t.updateOvis}</button>}
-    {/* it shows that PC still, with what somebody had open there last */ old && <a className="flex-none py-1 text-accent touch:py-3" href={today(pc.address, lastOpen(id!))}>{t.openInOld}</a>}
-  </div>;
-}

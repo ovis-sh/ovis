@@ -1,19 +1,26 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import * as z from "zod/mini";
 import type { Runs } from "../../protocol/v1.ts";
-import type { Records } from "../agent.ts";
-import { homedir, readJson } from "../homes.ts";
+import type { Records, Running } from "../agent.ts";
+import { type Home, homedir, homesFor, readJson } from "../homes.ts";
 import { modelOf, runsAfter } from "./models.ts";
+import { pagesIn } from "./pages.ts";
 import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, planOf, stepIs, type Told } from "../jsonl.ts";
 
-const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
+const homesOf = (running: Parameters<typeof homesFor>[0]): Promise<Home[]> =>
+  homesFor(running, ".claude", "CLAUDE_CONFIG_DIR", async (at) => (await Promise.all(running.processes.map(({ pid }) => noteOf([{ at }], pid)))).some(Boolean));
+/** The home of these processes: the one that conversation is in, where several may be it. */
+export async function homeOf(processes: Running["processes"], record = ""): Promise<Home> {
+  const homes = await homesOf({ processes });
+  return homes.find(({ at }) => record.startsWith(join(at, "projects", sep))) ?? homes[0]!;
+}
 
 /** What Claude notes of this process, the conversation it is in among it. */
-const noteOf = async (pid: number): Promise<Json | null> => {
-  const own = await readFile(join(home(), "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null);
-  return typeof own?.sessionId === "string" ? own : null;
+const noteOf = async (homes: readonly Pick<Home, "at">[], pid: number): Promise<Json | null> => {
+  const notes = await Promise.all(homes.map(({ at }) => readFile(join(at, "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null)));
+  return notes.find((note) => typeof note?.sessionId === "string") ?? null;
 };
 /** Whether that note is not of a dead process that had the same number: by the start of it, as Claude writes that. On Windows nobody tells. */
 async function isOf(pid: number, start: string): Promise<boolean> {
@@ -25,36 +32,40 @@ async function isOf(pid: number, start: string): Promise<boolean> {
 
 /** The conversation Claude says this process is in, or herdr, then the newest of its folder: among them the one its command names, which `/clear` leaves. */
 const of: Records["of"] = async ({ folder, processes, session, past }) => {
-  const named: string[] = [], begun: string[] = [];
+  const named: string[] = [], begun: string[] = [], homes = await homesOf({ processes, past });
   for (const { pid, argv } of processes) {
-    const own = await noteOf(pid);
+    const own = await noteOf(homes, pid);
     // one that went on in the background and was opened again here is another by now, and the note stays on the old one
     if (own && !own["parkedJobId"]) named.unshift(own["sessionId"]);
     begun.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
   }
   if (session) named.push(basename(session, ".jsonl"));
   const ids = [...named, ...begun].filter((name) => /^[\da-f-]{36}$/.test(name));
-  const projects = await readdir(join(home(), "projects")).catch(() => []);
-  const files = [...ids.flatMap((id) => projects.map((project) => ({ project, name: `${id}.jsonl` }))), ...await inFolder(folder)];
-  const found = await Promise.all(files.map(async ({ project, name }) => {
-    const path = join(home(), "projects", project, name);
-    return await stat(path).then(({ mtimeMs }) => ({ path, mtimeMs, id: name.slice(0, -6) }), () => null);
-  }));
-  const there = found.flatMap((file) => file ?? []).sort((a, b) => b.mtimeMs - a.mtimeMs);
-  let room = past ? 100 : 20;
-  const newest = there.filter(({ id }) => !named.includes(id) && (begun.includes(id) || room-- > 0));
-  return [...new Set([...named.flatMap((name) => there.filter(({ id }) => id === name)), ...newest].map(({ path }) => path))];
+  const found = (await Promise.all(homes.map(async ({ at }) => {
+    const all = join(at, "projects"), projects = await readdir(all).catch(() => []);
+    const files = new Set([...ids.flatMap((id) => projects.map((project) => join(all, project, `${id}.jsonl`))), ...await inFolder(all, folder)]);
+    const there = (await Promise.all([...files].map((path) => stat(path).then(({ mtimeMs }) => [{ path, at: mtimeMs, id: basename(path, ".jsonl") }], () => [])))).flat().sort((a, b) => b.at - a.at);
+    let room = past ? 100 : 20;
+    return there.filter(({ id }) => ids.includes(id) || room-- > 0);
+  }))).flat();
+  // a copy of a home has the same conversations, and all of them newer: of the same one that of the likelier home stands first
+  const last = new Map<string, number>();
+  for (const { id, at } of found) last.set(id, Math.max(at, last.get(id) ?? 0));
+  const newest = found.filter(({ id }) => !named.includes(id)).sort((a, b) => last.get(b.id)! - last.get(a.id)!);
+  return [...named.flatMap((name) => found.filter(({ id }) => id === name)), ...newest].map(({ path }) => path);
 };
 
-async function inFolder(folder: string): Promise<{ project: string; name: string }[]> {
+async function inFolder(projects: string, at: string): Promise<string[]> {
+  // macOS may name a folder with its letters taken apart, and Claude puts them together first
+  const folder = at.normalize("NFC");
   let project = folder.replace(/[^A-Za-z0-9]/g, "-"), hash = 0;
   // Claude cuts a long name, and tells it apart by a sum of the whole path
   if (project.length > 200) {
     for (let i = 0; i < folder.length; i++) hash = (hash * 31 + folder.charCodeAt(i)) | 0;
     project = `${project.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
   }
-  const names = await readdir(join(home(), "projects", project)).catch(() => []);
-  return names.filter((name) => name.endsWith(".jsonl")).map((name) => ({ project, name }));
+  const names = await readdir(join(projects, project)).catch(() => []);
+  return names.filter((name) => name.endsWith(".jsonl")).map((name) => join(projects, project, name));
 }
 
 /** A report without what frames it; its first line may be set in, as code is. */
@@ -109,6 +120,13 @@ function tell(line: Json): Told[] {
     // only what begins a turn says how much may be done in it: not `/model`, nor a command of the person's own
     const during = line["type"] !== "user" || typeof line["permissionMode"] !== "string";
     const user = (words: string): Told[] => words.trim() || held.pictures ? [{ type: "user", at, text: words.trim(), files: [], ...held, ...during && { during } }] : [];
+    // in a message of the person's own, pasted, they are the person's words
+    const team = !origin && during && line["type"] === "user" ? fromTeam(text) : null;
+    // who leads the team says what to do, and the others only tell something
+    if (team) return team.flatMap(({ who, words }): Told[] => {
+      const program = toldByProgram(words);
+      return program ? note(program.text, { of: "task", title: who, ...program.ended && { ended: program.ended } }) : who === "team-lead" ? user(words) : note(words, { of: "session", title: who });
+    });
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
     if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return answered(text);
@@ -133,13 +151,15 @@ function tell(line: Json): Told[] {
       });
     // a message that was sent while Claude worked
     case "attachment": {
-      const { type, prompt, origin }: Json = line["attachment"] ?? {};
+      const { type, prompt, origin, wakeup }: Json = line["attachment"] ?? {};
+      // what still waits for its time, told anew where somebody has stopped some of it, and at `/clear` and `/compact`, which take it along
+      if (type === "session_cron_carry") return [{ type: "wakes", at: typeof wakeup?.scheduledFor === "number" ? wakeup.scheduledFor : 0 }];
       return type === "queued_command" ? said(textOf(Array.isArray(prompt) ? prompt.filter(isText) : prompt), origin, picturesOf(prompt)) : [];
     }
     // a notice that waits: it comes once more where Claude reads it, if it does
     case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined) : [];
     case "assistant": return [...blocks.flatMap((block): Told[] => {
-      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {} }];
+      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
       if (!text.trim()) return [];
       // what the API refused, and what Claude Code says in the model's place
@@ -151,6 +171,15 @@ function tell(line: Json): Told[] {
     case "system": return line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"]);
     default: return [];
   }
+}
+
+/** Files that Claude hands to the person, as its words with a link to each, or with the picture itself. */
+function handedOver({ files, caption }: Json, folder: string): string {
+  const links = (Array.isArray(files) ? files : []).filter((file) => typeof file === "string").map((file) => {
+    const path = isAbsolute(file) || file.startsWith("~") ? file : join(folder, file);
+    return `${/\.(?:png|jpe?g|gif|webp|svg)$/i.test(path) ? "!" : ""}[${basename(path).replace(/[\\[\]*_`~<&]/g, "\\$&")}](<${path.replace(/[%<>#\\\n]/g, encodeURIComponent)}>)`;
+  });
+  return [...typeof caption === "string" && caption.trim() ? [caption.trim()] : [], ...links].join("\n\n");
 }
 
 /** What an answer ran at, and how much it had to read; another model counts that anew. Claude Code signs what it says itself as `<synthetic>`. `read` below knows the window. */
@@ -193,6 +222,22 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 const printed = (text: string): string | null =>
   /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
 
+/** A helper's conversation lies in a file of its own beside that of the agent that started it, and each line of it says that it is one. */
+const helpers = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => tell({ ...line, isSidechain: false }).map((told) => told.type === "user" ? { ...told, text: told.text.replace(/^<fork-boilerplate>[^]*?<\/fork-boilerplate>\s*/, "") } : told) });
+const TEAM = /^(?:Another Claude session sent a message[^\n:]*:\s*)?(<teammate-message teammate_id="[^]*)<\/teammate-message>\s*(?:This came from another Claude session\b[^]*)?$/;
+/** What the agents of a team wrote to one of them, by who did: null where it is no such message, or one that cannot be read whole. */
+function fromTeam(text: string): { who: string; words: string }[] | null {
+  const all = TEAM.exec(text)?.[1]?.split(/<\/teammate-message>\s*(?=<teammate-message teammate_id=")/).map((one) => /^<teammate-message teammate_id="([^"]*)"(?: [\w-]+="[^"]*")*\s*>([^]*)$/.exec(one));
+  return all?.every((one) => one !== null) ? all.map(([, who, words]) => ({ who: who!, words: words!.trim() })) : null;
+}
+/** What their programs tell each other: of that a person reads the last answer of one that rests, and why it failed, is to stop or does not. */
+function toldByProgram(words: string): { text: string; ended?: "failed" } | null {
+  if (!words.startsWith("{")) return null;
+  let told: Json;
+  try { told = JSON.parse(words); } catch { return null; }
+  return /^(?:idle_notification|teammate_terminated|shutdown_(?:request|approved|rejected))$/.test(told["type"]) ? { text: [told["result"], told["failureReason"], told["reason"]].filter(Boolean).join("\n\n"), ...told["failureReason"] && { ended: "failed" } } : null;
+}
+const isHelper = (record: string): boolean => basename(dirname(record)) === "subagents";
 const kept = jsonlRecords({
   of, tell: (line) => line["isSidechain"] ? [] : [...tell(line), ...planning(line)],
   about(record, lines) {
@@ -212,16 +257,25 @@ async function contextOf(record: string): Promise<Runs["context"]> {
 }
 export const records: Records = {
   ...kept,
+  pages: pagesIn,
   mark: async (record) => `${await kept.mark(record)} ${(await contextOf(record))?.window ?? ""}`,
+  async helper(record, task) {
+    const path = join(record.slice(0, -".jsonl".length), "subagents", `agent-${task}.jsonl`);
+    return /^[\w-]+$/.test(task) && await stat(path).then((file) => file.isFile(), () => false) ? path : null;
+  },
+  detail: (record, entry) => (isHelper(record) ? helpers : kept).detail(record, entry),
+  picture: (record, entry, n) => (isHelper(record) ? helpers : kept).picture!(record, entry, n),
   async read(record, from = {}) {
+    if (isHelper(record)) return await helpers.read(record, from);
     const stretch = await kept.read(record, from), { context, model } = stretch?.runs ?? {};
     if (!stretch || "before" in from) return stretch;
     if (context !== undefined || !("after" in from)) newest.set(record, context ? { used: context.used, model: model?.id } : null);
     return newest.has(record) ? { ...stretch, runs: { ...stretch.runs, context: await contextOf(record) } } : stretch;
   },
   async own({ processes }, records) {
+    const homes = await homesOf({ processes });
     for (const { pid } of processes) {
-      const note = await noteOf(pid);
+      const note = await noteOf(homes, pid);
       if (!note) continue;
       const own = records.find((path) => basename(path, ".jsonl") === note["sessionId"]);
       return own && !note["parkedJobId"] && await isOf(pid, String(note["procStart"])) ? own : undefined;

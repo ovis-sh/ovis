@@ -1,8 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Entity, Event, Pane } from "../protocol/v1.ts";
-import { ask } from "./ask.ts";
+import { ask, type Refusal } from "./ask.ts";
+import { herdr as connect } from "./herdr.ts";
 import { List } from "./list.ts";
 import { LIVE, type Live, until } from "./live.fixture.ts";
 
@@ -62,9 +63,22 @@ describe("the list of a real runtime", () => {
     await until(() => changes().flatMap(({ put }) => put).at(-1), (last) => last?.kind === "pane" && last.status === "working" && last.title === "Stop double payments");
 
     await live.kill();
-    const lost = await until(() => events.at(-1), (event) => event?.type === "change" && event.put[0]?.kind === "pc");
-    expect(lost).toMatchObject({ put: [{ kind: "pc", problem: expect.any(String), workspaces: [expect.any(String), expect.any(String)] }], gone: [] });
+    // what was asked just then may end without an answer; from then on there is nobody to ask
+    const lost = await until(() => events.at(-1), (event) => event?.type === "change" && event.put[0]?.kind === "pc" && event.put[0].off === true);
+    expect(lost).toMatchObject({ put: [{ kind: "pc", problem: expect.any(String), off: true, workspaces: [expect.any(String), expect.any(String)] }], gone: [] });
     end();
+  }, 60_000);
+
+  it.skipIf(!LIVE[0].here)("herdr: says which terminal it could not bring back, and why", async () => {
+    await using live = await LIVE[0].start();
+    for (const folder of ["shop", "worktree"]) {
+      mkdirSync(join(live.root, folder));
+      await ask(live.socket, "workspace.create", { cwd: join(live.root, folder) });
+    }
+    rmSync(join(live.root, "worktree"), { recursive: true });
+    await live.startAnew!();
+    const { panes } = await live.runtime.read();
+    expect(panes.map(({ folder, unrestored }) => [folder.slice(live.root.length + 1).replace(" (deleted)", ""), unrestored])).toEqual([["shop", undefined], ["worktree", expect.stringMatching(/^Saved directory/)]]);
   }, 60_000);
 
   for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: says which workspaces are of one repository, on which branch, and what stands in front`, async () => {
@@ -95,6 +109,32 @@ describe("the list of a real runtime", () => {
     const agents = async (): Promise<unknown> => Object.fromEntries((await runtime.read()).panes.map(({ id, agent }) => [id, agent?.name]));
     expect(await until(agents, (found) => JSON.stringify(found).includes("OmO"))).toMatchObject({ [omo]: "OmO", [pi]: "Pi" });
     expect([(await runtime.state(omo))?.agent, (await runtime.state(pi))?.agent]).toEqual(["omo", "pi"]);
+  }, 60_000);
+
+  it.skipIf(!herdr!.here)("herdr: tells how one agent is without a word of all others, also of one that has just gone to another workspace", async () => {
+    await using live = await herdr!.start();
+    await furnish(live);
+    const { panes } = await live.runtime.read(), of = (there: boolean): string => panes.find(({ agent }) => Boolean(agent) === there)!.id;
+    const asked: string[] = [], path = join(live.root, "between");
+    let heard = (said: string): string => said;
+    using _between = Bun.listen({ unix: path, socket: { data(socket, line) {
+      const { method, params } = JSON.parse(line.toString()) as { method: string; params: object };
+      asked.push(method);
+      void ask(live.socket, method, params).then((result) => ({ result }), ({ message, kind }: Refusal) => ({ error: { message, code: kind } })).then((said) => socket.end(`${heard(JSON.stringify(said))}\n`));
+    } } });
+    const runtime = connect(path);
+    await runtime.read();
+    asked.length = 0;
+    expect((await runtime.state(of(true)))?.status).toBe("blocked");
+    expect(asked).toEqual(["agent.get"]);
+    expect(await runtime.state(of(false))).toBeNull();
+    await ask(live.socket, "pane.move", { pane_id: of(true), destination: { type: "new_workspace" } });
+    expect((await runtime.state(of(true)))?.status).toBe("blocked");
+    // herdr gives ids again: another pane has the first one by now, and its agent is not the one that was asked for
+    await runtime.read();
+    const { agents: [moved] } = await ask(live.socket, "agent.list") as { agents: { pane_id: string; terminal_id: string }[] };
+    heard = (said) => said.replaceAll(`"${moved!.pane_id}"`, JSON.stringify(of(true))).replaceAll(moved!.terminal_id, "another");
+    expect(await runtime.state(of(true))).toBeNull();
   }, 60_000);
 
   it.skipIf(!herdr!.here)("herdr: says of which agent nothing is above what shows, as of one that takes the whole screen", async () => {

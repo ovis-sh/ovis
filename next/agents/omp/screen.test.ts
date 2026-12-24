@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, press, question } from "./screen.ts";
+import { input, press, question, queued } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/${name}`, import.meta.url), "utf8");
 const option = (...ids: string[]): Choice => ({ options: ids, text: null });
@@ -44,4 +44,9 @@ it("does not take what omp proposes to say for a draft", () => {
 
 it("asks nothing where part of a question is out of sight or a note has the keys", () => {
   for (const name of ["19.1.1-form-cut.txt", "19.1.0-form-note.txt"]) expect(question(recorded(name))).toBeNull();
+});
+
+it("counts the messages that wait, by what they wait for", () => {
+  const waits = recorded("19.4.5-queued.ansi");
+  expect([queued(waits), queued(waits.replace("to edit", "")), queued(recorded("18.14.0-draft.ansi"))]).toEqual([2, 0, 0]);
 });

@@ -19,14 +19,16 @@ export type Told =
   /**
    * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
    * is told. Only whole paths among them count, as nobody knows the folder of the others. `apart`: nobody
-   * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so.
+   * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so. `hands`: what the person
+   * gets to read if it goes well.
    */
-  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined }
+  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined; hands?: string | undefined }
   /**
-   * `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of
+   * `background`: it started this, which goes on until it is told as `ended`. `makes`: that is a new helper with a
+   * conversation of its own, and not only one it wrote to. `edits`: what it says it changed, in place of
    * what was asked for; or only that this was a file that was not there before.
    */
-  | { type: "answer"; call: string; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined }
+  | { type: "answer"; call: string; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; makes?: boolean; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined }
   /** It started these too. */
   | { type: "began"; at: number | null; tasks: { id: string; title: string }[] }
   | { type: "edited"; edits: unknown[] }
@@ -64,6 +66,10 @@ export function picturesOf(content: unknown): { pictures?: Picture[] } {
   });
   return pictures.length > 0 ? { pictures } : {};
 }
+
+/** A picture that is told without its kind, by how its bytes begin; none where that is no picture a browser draws. */
+const BEGINS = { iVBORw0KGgo: "image/png", "/9j/": "image/jpeg", R0lGOD: "image/gif", UklGR: "image/webp" };
+export const pictureOf = (data: unknown): { pictures?: Picture[] } => { const [, type] = typeof data === "string" ? Object.entries(BEGINS).find(([head]) => data.startsWith(head)) ?? [] : []; return type ? { pictures: [{ type, data: data as string }] } : {}; };
 
 /** How a task in the background ended, where that was not well. */
 export const endedOf = (status: unknown): Pick<NoteKind, "ended"> =>
@@ -148,6 +154,25 @@ export function closed(lines: readonly Line[], tell: (line: Json) => Told[]): nu
   }
 }
 
+/**
+ * What herdr-core types into an agent's line by itself: the report or the task of another terminal (`<hc from="t7 review">…</hc>`),
+ * or its own word on terminals that cannot report, a line each. null for everything else, as somebody may quote one.
+ * A report may hold such tags itself, so several of which one names a sender are none.
+ */
+export function typedByCore(text: string): Pick<Extract<Told, { type: "note" }>, "of" | "title" | "text">[] | null {
+  const notes: { from: string | undefined; text: string }[] = [];
+  let depth = 0, begins = 0, after = 0, from: string | undefined;
+  for (const { 0: all, 1: closes, 2: about = "", index } of text.matchAll(/<(\/?)hc(\s[^<>]*)?>/g)) {
+    if (closes ? --depth > 0 : depth++ > 0) continue;
+    if (depth < 0 || (!closes && text.slice(after, index).trim())) return null;
+    if (closes) notes.push({ from, text: text.slice(begins, index).trim() });
+    else from = /\sfrom="([^"]*)"/.exec(about)?.[1]?.trim();
+    begins = after = index + all.length;
+  }
+  if (depth !== 0 || text.slice(after).trim() || notes.length === 0 || notes.some((note) => !note.text) || (notes.length > 1 && notes.some((note) => note.from))) return null;
+  return notes.map((note) => ({ of: "session", title: note.from || "herdr-core", text: note.text }));
+}
+
 /** A file of a patch, as `edits` has it. One that moved is gone from where it was. */
 export const patched = (what: unknown, path: unknown, moved?: unknown): unknown[] =>
   /^(?:add|added|create)$/.test(String(what)) ? [{ added: path }] : /^deleted?$/.test(String(what)) ? [{ deleted: path }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [path];
@@ -202,33 +227,42 @@ export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[],
  */
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] | null): Stretch {
   const entries: Entry[] = [], shown: string[] = [], opened: NonNullable<Stretch["opened"]> = [];
-  const open = new Map<string, { entry: Tool; line: number; opens: boolean }>();
+  const open = new Map<string, { entry: Tool; line: number; opens: boolean; hands: string | undefined }>();
   let ran: { at: number } | null = null, runs: Runs | undefined;
   const edits = new Edits();
   for (const item of earlier ?? []) edits.take(item);
   for (const line of lines) {
+    // only by the line itself: whoever reads on from here has none of the entries before it
+    let words: Extract<Entry, { type: "text" }> | null = null;
     for (const [index, item] of tell(line.value).entries()) {
       const id = `${line.at}.${index}`, changed = edits.take(item);
       if (earlier && changed) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, ...changed });
+      if (item.type === "over" && words) words.ends = true;
       if (item.type === "over" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
       // its place is there before its words are
-      if (item.type === "text" && !item.text.trim()) continue;
+      if (item.type === "text" && !item.text.trim() && !item.pictures) continue;
       if (item.type === "answer") {
         const asked = open.get(item.call);
         if (asked) Object.assign(asked.entry, { ok: item.ok }, item.pictures && { pictures: item.pictures.length });
         if (asked?.opens) opened.push({ at: asked.entry.at, text: item.text });
+        if (asked?.hands && item.ok) entries.push({ type: "text", id: `${id}h`, at: asked.entry.at, text: asked.hands, update: true });
         open.delete(item.call);
       } else if (item.type === "runs") {
         runs = { ...runs, ...item.runs };
       } else if (item.type === "call") {
         const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };
         entries.push(entry);
-        open.set(item.call, { entry, line: line.at, opens: opens(item.input) });
+        words = null;
+        open.set(item.call, { entry, line: line.at, opens: opens(item.input), hands: item.hands });
         shown.push(shownOf(item.input) ?? "");
       } else {
         const { during: _during, call: _call, same, pictures, ...said } = item, entry = { ...said, ...pictures && { pictures: pictures.length } }, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
         if (told >= 0) { entries[told] = { id: same!, ...entry }; continue; }
-        entries.push({ id: same ?? id, ...entry });
+        // it begins a turn as a person's words do, and is drawn as what it is
+        const notes = entry.type === "user" && !entry.pictures ? typedByCore(entry.text) : null;
+        const own: Entry = { id: same ?? id, ...entry };
+        entries.push(...notes?.map((note, n): Entry => ({ type: "note", id: n ? `${id}n${n}` : id, at: entry.at, ...note })) ?? [own]);
+        words = own.type === "text" ? own : null;
         // a person ran it in the agent's own shell, which may answer much later
         if (ran && entry.type === "note" && entry.of === "output") opened.push({ at: entry.at, text: entry.text });
         ran = entry.type === "user" && entry.text.startsWith("!") && isOpening(entry.text) ? line : null;
@@ -263,7 +297,7 @@ async function started(file: FileHandle, size: number, tell: (line: Json) => Tol
   return { work, end: end ?? start, size, far };
 }
 
-async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
+export async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
   // whoever reads a pipe waits for somebody who writes
   await using file = await open(record, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   const own = await file.stat();
@@ -378,7 +412,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       for (let first = WINDOW; ; first *= 4) {
         const head = await linesIn(file, 0, Math.min(size, first)), tail = size > first ? await linesIn(file, Math.max(first, size - WINDOW), size) : [];
         const lines = [...head, ...tail].map(({ value }) => value), known = await about(record, lines);
-        const title = known && (known.title || lines.flatMap(tell).flatMap((item) => item.type === "user" ? item.text : [])[0]);
+        const title = known && (known.title || lines.flatMap(tell).flatMap((item) => item.type === "user" ? typedByCore(item.text)?.[0]!.text ?? item.text : [])[0]);
         if (title) return { ...known, title: titled(title), at: (await file.stat()).mtimeMs };
         if (first >= Math.min(size, WIDE)) return null;
       }
@@ -387,6 +421,9 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
 }
 
 export type Named = Omit<About, "title" | "at"> & { title?: string | null | undefined };
+
+/** What a program put between tags of its own. */
+export const unescaped = (text: string): string => text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
 
 /** A title in one line, as long as one is read. */
 export const titled = (text: string): string => text.trim().replace(/\s+/g, " ").slice(0, 200);

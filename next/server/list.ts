@@ -1,4 +1,5 @@
 import { type Entity, type Event, keyOf, type Pane, type Pc, type Question, type Status } from "../protocol/v1.ts";
+import { Refusal } from "./ask.ts";
 import { Chats } from "./chats.ts";
 import { Names } from "./names.ts";
 import type { Limits } from "./limits.ts";
@@ -38,7 +39,7 @@ export class List {
   /** By pane, until when it is looked at because something was typed into it. */
   #expected = new Map<string, number>();
 
-  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly known: (pane: string) => Pick<Pane, "quiet" | "finish" | "parent"> = () => ({}), private readonly told: () => Pick<Pc, "run" | "server" | "others" | "usage" | "stopped"> = () => ({})) {
+  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly known: (pane: string) => Pick<Pane, "quiet" | "finish" | "parent" | "page"> = () => ({}), private readonly told: () => Pick<Pc, "run" | "server" | "others" | "usage" | "stopped" | "settings"> = () => ({})) {
     this.#pulls = new Pulls(chats);
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [] };
   }
@@ -120,7 +121,7 @@ export class List {
     try {
       const { version, workspaces, tabs, panes: found, marks } = await this.runtime.read();
       const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.#ask(this.#names.of(found, tabs), marks).then((panes) => this.rests.of(panes, marks)), this.chats.marks(found.map(({ id }) => id))]), first = this.#pc.version === null;
-      this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id), ...this.told() };
+      this.#pc = { ...this.#pc, version, problem: null, off: undefined, workspaces: workspaces.map(({ id }) => id), ...this.told() };
       const here = new Set(found.map(({ id }) => id));
       // herdr tells of a closed tab, not of its panes: the host may still name one that ended with it
       const known = ({ id, parent }: Pane): Partial<Pane> => {
@@ -130,11 +131,14 @@ export class List {
       this.#take([this.#pc, ...this.runtime.elsewhere ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...known(pane) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
-      this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), ...this.told() };
-      const now = (pane: Pane): Pane => { const { quiet, finish } = this.known(pane.id); return { ...pane, quiet, finish }; };
+      this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), off: this.#isOff(error) || undefined, ...this.told() };
+      const now = (pane: Pane): Pane => { const { quiet, finish, page } = this.known(pane.id); return { ...pane, quiet, finish, page }; };
       this.#take([this.#pc, ...[...this.#entities.values()].map(({ entity }) => entity.kind === "pane" ? now(entity) : entity).filter(({ kind }) => kind !== "pc" && kind !== "limit"), ...this.limits?.now() ?? []]);
     }
   }
+
+  /** One that is only started anew is there at the next reading. A machine of herdr-core is asked through the core of this PC, which is not its own. */
+  #isOff = (error: unknown): boolean => error instanceof Refusal && error.kind === "not_running" && this.#pc.problem !== null && !this.runtime.elsewhere;
 
   /**
    * Looks for questions where one is told, where one was, and where the runtime cannot tell, as herdr of an agent's first

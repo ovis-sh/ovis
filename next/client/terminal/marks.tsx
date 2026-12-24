@@ -1,8 +1,8 @@
-import { ClipboardCheck, ClipboardPaste, TextSelect, X } from "lucide-react";
+import { ClipboardCheck, ClipboardPaste, Quote, TextSelect, X } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useBack } from "../back.ts";
 import { touch } from "../settings.ts";
 import { t } from "./words.ts";
-import { useBack } from "./back.ts";
 import type { Shown, TerminalBox } from "./box.ts";
 import { terminalSettings as settings } from "./settings.ts";
 
@@ -10,7 +10,7 @@ const Act = ({ icon: Icon, act, children }: { icon: typeof X; act: () => void; c
   <button type="button" className="flex min-h-11 items-center gap-2 px-3 text-sm font-medium" onClick={act}><Icon size={16} />{children}</button>;
 
 /** The two ends of what a finger marked, which is copied already, and what else can be done there. `into`: where a paste goes; null where none may. */
-export function Marks({ box, marks: { text, at }, room, into, paste, read }: { box: TerminalBox; marks: NonNullable<Shown["marks"]>; room: { current: HTMLDivElement | null }; into: string | null; paste: () => void; read: () => void }) {
+export function Marks({ box, marks: { text, at }, room, into, paste, quote, read }: { box: TerminalBox; marks: NonNullable<Shown["marks"]>; room: { current: HTMLDivElement | null }; into: string | null; paste: () => void; quote: ((text: string) => void) | null; read: () => void }) {
   const menu = useRef<HTMLDivElement>(null);
   const { start, end } = at!;
   // above the mark, or under it, or on it: wherever there is room
@@ -28,6 +28,7 @@ export function Marks({ box, marks: { text, at }, room, into, paste, read }: { b
     {text && <div ref={menu} role="group" aria-label={t.selectText} className="absolute z-10 flex w-max max-w-full divide-x divide-hair-strong rounded-lg border border-hair-strong bg-raised shadow-menu" onMouseDown={(event) => event.preventDefault()}>
       <Act icon={ClipboardCheck} act={() => void box.copy(text)}>{t.copy}</Act>
       {into !== null && <Act icon={ClipboardPaste} act={then(paste)}><span className="flex flex-col leading-tight">{t.paste}<span className="text-xs font-normal text-dim">{into}</span></span></Act>}
+      {quote && <Act icon={Quote} act={() => quote(text)}>{t.quote}</Act>}
       <Act icon={TextSelect} act={then(read)}>{t.selectText}</Act>
     </div>}
   </>;
@@ -37,10 +38,10 @@ export function Marks({ box, marks: { text, at }, room, into, paste, read }: { b
 export function PlainText({ text, box, close }: { text: string; box: TerminalBox; close: () => void }) {
   const whole = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null), [some, setSome] = useState(false);
   const chosen = (): string => { const now = getSelection(); return now && !now.isCollapsed && body.current!.contains(now.getRangeAt(0).commonAncestorContainer) ? now.toString() : ""; };
-  const leave = useBack(close);
+  useBack(close);
   useEffect(() => {
     body.current!.scrollTop = body.current!.scrollHeight;
-    const marks = (): void => setSome(chosen() !== ""), keys = (event: KeyboardEvent): void => { if (event.key === "Escape") leave(); };
+    const marks = (): void => setSome(chosen() !== ""), keys = (event: KeyboardEvent): void => { if (event.key === "Escape") close(); };
     addEventListener("keydown", keys);
     document.addEventListener("selectionchange", marks);
     return () => { removeEventListener("keydown", keys); document.removeEventListener("selectionchange", marks); };
@@ -61,7 +62,7 @@ export function PlainText({ text, box, close }: { text: string; box: TerminalBox
       <div className="flex flex-none items-center gap-2 border-b border-hair bg-raised px-3 py-2">
         <span className="min-w-0 flex-1 truncate text-xs text-dim">{t.selectHere}</span>
         <button type="button" className={BUTTON} onClick={() => void box.copy(chosen() || text)}><ClipboardCheck size={16} />{some ? t.copy : t.copyAll}</button>
-        <button type="button" className={BUTTON} onClick={leave}><X size={16} />{t.close}</button>
+        <button type="button" className={BUTTON} onClick={close}><X size={16} />{t.close}</button>
       </div>
       <div ref={body} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
         <pre className="wrap-anywhere whitespace-pre-wrap select-text" style={{ fontFamily: settings.font, fontSize: box.size }}>{text}</pre>

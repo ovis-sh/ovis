@@ -1,8 +1,7 @@
 import { lstat, mkdir, open, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-
-const MOST = 32 * 1024 * 1024;
+import { MOST_BYTES } from "../protocol/v1.ts";
 
 /**
  * Keeps a file that somebody attached and answers its path; null for one that is too large. It lies beside the work of
@@ -22,7 +21,7 @@ export async function keep(folder: string, name: string, body: ReadableStream<Ui
   try {
     for await (const part of body ?? []) {
       size += part.byteLength;
-      if (size > MOST) break;
+      if (size > MOST_BYTES) break;
       await file.writeFile(part);
     }
   } catch (error) {
@@ -30,7 +29,7 @@ export async function keep(folder: string, name: string, body: ReadableStream<Ui
     throw error;
   } finally {
     await file.close();
-    if (size > MOST) await unlink(path);
+    if (size > MOST_BYTES) await unlink(path);
   }
-  return size > MOST ? null : path;
+  return size > MOST_BYTES ? null : path;
 }

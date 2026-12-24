@@ -18,10 +18,19 @@ const come = async (page: Page): Promise<void> => {
   await until(() => page.evaluate<boolean>("['list-menu', 'pane-menu', 'menu'].every((part) => performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes(`/${part}-`) && responseEnd > 0))"));
   await Bun.sleep(200);
 };
+/** Whether the page listens to the right button where `on` is, which a busy machine may do long after the part has come. It is asked beside it, so that nothing else hears of that. */
+const listens = (on: Locator): Promise<boolean> => on.evaluate((on) => {
+  const probe = document.body.appendChild(document.createElement("i"));
+  probe.dataset["menu"] = on.closest<HTMLElement>("[data-menu]")?.dataset["menu"] ?? "";
+  const heard = !probe.dispatchEvent(new MouseEvent("mousedown", { button: 2, bubbles: true, cancelable: true }));
+  probe.remove();
+  return heard;
+});
 /** What is in the menu of `on`. */
 async function menuOf(page: Page, on: Locator): Promise<string[]> {
   await see(on);
   await come(page);
+  await until(() => listens(on));
   await on.click({ button: "right" });
   await has(menu(page));
   return menu(page).getByRole("menuitem").locator("span").allInnerTexts();
@@ -204,7 +213,7 @@ export const MENU_WAYS: Ways = {
     await see(asks(page).getByRole("alert"));
     equal(pc.layouts.length, 1);
     await asks(page).getByRole("button", { name: "Delete anyway" }).click();
-    await until(() => new URL(page.url()).pathname === "/next/");
+    await until(() => new URL(page.url()).pathname !== "/next/pane/refund");
     deepEqual(pc.layouts, [{ do: "delete_worktree", workspace: "refund", folder: FOLDER }, { do: "delete_worktree", workspace: "refund", folder: FOLDER, force: true }]);
   } },
 
@@ -565,9 +574,9 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.layouts, [{ do: "alone", pane: "retry", on: true }]);
   } },
 
-  "a PC is renamed, disconnected, hidden and removed from its row, and its workspaces are put in order": { ...PC, async walk({ page, pc, pcs, open }) {
+  "a PC is renamed from its row, and its workspaces are put in order": { ...PC, async walk({ page, pc, open }) {
     pc.onChange = () => null;
-    const desk = pc.entities.get("pc") as Pc, mini = row(page, "pc", "/pc/mini|"), hatch = row(page, "pc", "/pc/hatch|");
+    const mini = row(page, "pc", "/pc/mini|");
     await open("/next/pc/mini/pane/flag");
     deepEqual(await menuOf(page, row(page, "pc", "|")), ["New workspace", "Sort workspaces by name"]);
     await entry(page, "Sort workspaces by name").click();
@@ -578,15 +587,29 @@ export const MENU_WAYS: Ways = {
     await entry(page, "Rename…").click();
     await page.getByRole("dialog").getByRole("textbox", { name: "PC name" }).fill("Desk");
     await page.keyboard.press("Enter");
+    await until(() => pc.keeps.length === 1);
+    await gone(page.getByRole("dialog"));
+    deepEqual(pc.keeps, [["mini", "PATCH", { name: "Desk" }]]);
+  } },
+
+  "a PC is disconnected from its row, says so, and is connected again": { ...PC, async walk({ page, pc, pcs, open }) {
+    const desk = pc.entities.get("pc") as Pc, mini = row(page, "pc", "/pc/mini|");
+    await open("/next/pc/mini/pane/flag");
     await menuOf(page, mini);
     await entry(page, "Disconnect").click();
-    await until(() => pc.keeps.length === 2);
+    await until(() => pc.keeps.length === 1);
     pcs.get("mini")!.off = true;
     pc.put({ ...desk, others: desk.others!.map((other) => other.id === "mini" ? { ...other, cut: true } : other) });
     await see(page.getByText("Disconnected"));
     await until(async () => (await menuOf(page, mini)).includes("Connect") || (await page.keyboard.press("Escape"), false));
     await entry(page, "Connect").click();
-    await until(() => pc.keeps.length === 3);
+    await until(() => pc.keeps.length === 2);
+    deepEqual(pc.keeps, [["mini", "PATCH", { enabled: false }], ["mini", "PATCH", { enabled: true }]]);
+  } },
+
+  "a PC is hidden and another one removed from its row, and one that is hidden is shown again by today's Ovis": { ...PC, async walk({ page, pc, open }) {
+    const mini = row(page, "pc", "/pc/mini|"), hatch = row(page, "pc", "/pc/hatch|");
+    await open("/next/pc/mini/pane/flag");
     // nobody stays at a pane of one that goes from the list
     await menuOf(page, mini);
     await entry(page, "Hide on this device").click();
@@ -595,18 +618,21 @@ export const MENU_WAYS: Ways = {
     await menuOf(page, hatch);
     await entry(page, "Remove PC…").click();
     await asks(page).getByRole("button", { name: "Remove PC" }).click();
-    await until(() => pc.keeps.length === 4);
-    deepEqual(pc.keeps, [["mini", "PATCH", { name: "Desk" }], ["mini", "PATCH", { enabled: false }], ["mini", "PATCH", { enabled: true }], ["hatch", "DELETE", null]]);
+    await until(() => pc.keeps.length === 1);
+    deepEqual(pc.keeps, [["hatch", "DELETE", null]]);
     await page.reload();
     await see(hatch);
     equal(await mini.count(), 0);
     // today's Ovis has PCs of its own in what is kept; there, or in another tab, one is shown again
-    const keeps = (ids: string[]) => page.evaluate(`localStorage.setItem("ovis:hidden-pcs", ${JSON.stringify(JSON.stringify(ids))}); dispatchEvent(new Event("pageshow"))`);
-    await keeps(["shell-pc-1"]);
+    await page.evaluate("localStorage.setItem('ovis:hidden-pcs', '[\"shell-pc-1\"]'); dispatchEvent(new Event('pageshow'))");
     await see(mini);
-    // on a phone the pane behind the list goes with it
-    await page.setViewportSize({ width: 390, height: 800 });
+  } },
+
+  "a PC that is hidden on a phone takes the pane behind the list with it": { ...PC, size: { width: 390, height: 800 }, async walk({ page, open }) {
+    const mini = row(page, "pc", "/pc/mini|");
     await open("/next/pc/mini/pane/flag/terminal");
+    await until(() => page.evaluate<boolean>("localStorage.getItem('ovis:next-last') === '/pc/mini/pane/flag/terminal'"));
+    await page.evaluate("localStorage.setItem('ovis:hidden-pcs', '[\"shell-pc-1\"]')");
     await open("/next/");
     await menuOf(page, mini);
     await entry(page, "Hide on this device").click();

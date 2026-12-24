@@ -1,4 +1,4 @@
-import type { Changes, Failure, Folder, NamedFiles, Pane } from "../../protocol/v1.ts";
+import type { Changes, Failure, NamedFiles, Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 import { linkTo } from "../pcs.ts";
 import { fetch } from "../way.ts";
@@ -11,21 +11,27 @@ export const SIGNS: Partial<Record<Changes["files"][number]["what"], [letter: st
 
 const WHOLE = /^(?:[\\/]|~(?:[\\/]|$)|[a-z]:(?:[\\/]|$))/i;
 
-const linkToNamed = (pc: PcView, pane: string, named: string): string => linkTo(pc, pane, `file/${encodeURIComponent((/^\.{1,2}$/.test(named) ? `./${named}` : named).replace(/\p{Surrogate}/gu, "\uFFFD"))}`);
-/** The address of the box that shows `path`; one that begins nowhere is from the folder of the pane. A file may be named `notes:12`, which is no line of `notes`. */
-export const linkToFile = (pc: PcView, pane: string, path: string): string => linkToNamed(pc, pane, placed(path).line === null ? path : `${path}#L1`);
+/** A part of an address. A page cannot write half a letter into one. */
+const part = (words: string): string => encodeURIComponent(words.replace(/\p{Surrogate}/gu, "\uFFFD"));
+/** The end of the address of the box that shows `path`, at a line of it. A file may be named `notes:12`, which is no line of `notes`. */
+export const atFile = (path: string, line: number | null = placed(path).line && 1): string => `file/${part(line === null ? /^\.{1,2}$/.test(path) ? `./${path}` : path : `${path}#L${line}`)}`;
+/** The address of the box that shows `path`; one that begins nowhere is from the folder of the pane. */
+export const linkToFile = (pc: PcView, pane: string, path: string): string => linkTo(pc, pane, atFile(path));
 
-/** The address of the box for what a text of the pane names: a page the PC serves, or a file from `folder`. */
-export const addressOf = (pc: PcView, pane: string, named: string, folder = ""): string =>
-  isLocalPage(named) ? linkTo(pc, pane, `web/${encodeURIComponent(named)}`) : linkToNamed(pc, pane, folder && !WHOLE.test(named) ? `${folder.replace(/[\\/]$/, "")}/${named}` : named);
+const from = (folder: string, named: string): string => folder && !WHOLE.test(named) ? `${folder.replace(/[\\/]$/, "")}/${named}` : named;
+/** The address of the box for what a text of the pane names: a page the PC serves, or a file from `folder`. An agent leaves out folders, so behind a `;` stands how it wrote a name that begins nowhere. */
+export function addressOf(pc: PcView, pane: string, named: string, folder = ""): string {
+  const path = from(folder, named);
+  return linkTo(pc, pane, isLocalPage(named) ? `web/${encodeURIComponent(named)}` : `file/${part(/^\.{1,2}$/.test(path) ? `./${path}` : path)}${WHOLE.test(named) ? "" : `;${part(placed(named).path)}`}`);
+}
 
-/** Where the picture is that a text of the pane shows, from `folder`; null where its name is none of a picture. */
+/** Where the picture is that a text of the pane shows, from `folder`, or below the pane's as with a file; null where its name is none of a picture. */
 export const pictureOf = (pc: string, pane: string, named: string, folder = ""): string | null =>
-  /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(named) ? urlOf(pc, pane, folder && !WHOLE.test(named) ? `${folder.replace(/[\\/]$/, "")}/${named}` : named) : null;
+  /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(named) ? urlOf(pc, pane, from(folder, named), { meant: "", ...!WHOLE.test(named) && { named } }) : null;
 
-/** `a.ts:12`, `a.ts:12:5` and `a.ts#L12` are a file and the line in it. */
+/** `a.ts:12`, `a.ts:12:5`, `a.ts:12-20` and `a.ts#L12` are a file and the line in it. */
 export function placed(at: string): { path: string; line: number | null } {
-  const [, path, colon, hash] = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(at) ?? [];
+  const [, path, colon, hash] = /^(.+?)(?::(\d+)(?:[:-]\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(at) ?? [];
   return path === undefined ? { path: at, line: null } : { path, line: Number(colon ?? hash) };
 }
 /** The file a link leads to, without the heading in it. What stays: a line, `a.ts#L12`, and names with the sign in them, `C#/a.md` and `notes#1.md`. */
@@ -51,37 +57,19 @@ export const editOf = (pc: PcView, pane: Pane, path: string): string => `edit:${
 
 /** The folder of a file as its pane sees it: without what is before the pane's own. */
 export const placeIn = (pane: Pane, path: string): string => { const folder = folderOf(path); return folder === pane.folder ? "" : pane.folder && folder.startsWith(`${pane.folder}/`) ? folder.slice(pane.folder.length + 1) : folder; };
+/** The whole of it so. */
+export const shortOf = (pane: Pane, path: string): string => { const folder = placeIn(pane, path); return `${folder}${folder && !/[\\/]$/.test(folder) ? "/" : ""}${nameOf(path)}`; };
 /** The end of a box's address, as it leads to the same file from any pane and after a `cd`. */
-export const fixed = (pane: Pane, at: string): string => at.startsWith("file/") && pane.folder ? `file/${encodeURIComponent(wholePath(pane, decodeURIComponent(at.slice("file/".length))))}` : at;
+export function fixed(pane: Pane, at: string): string {
+  const [, path, named] = /^file\/([^;]*)(.*)$/.exec(at) ?? [];
+  return path !== undefined && pane.folder ? `file/${encodeURIComponent(wholePath(pane, decodeURIComponent(path)))}${named}` : at;
+}
 
 /** Without a `pane` the path has to begin somewhere. */
 export const urlOf = (pc: string, pane: string | null, path: string, more: Record<string, string> = {}): string => `${pc}/v1/files?${new URLSearchParams({ path, ...pane === null ? {} : { pane }, ...more })}`;
 
-export type Opened =
-  /** `takes`: new files and folders may be made in it from this pane. */
-  | { kind: "folder"; folder: Folder; takes: boolean }
-  /** `ends`: how its lines end on the PC; here each ends in "\n", as in the field where it is edited. */
-  | { kind: "text"; text: string; tag: string; ends: "\n" | "\r\n"; editable: boolean }
-  | { kind: "image" | "video" | "audio" | "pdf" | "other"; tag: string }
-  | { kind: "none"; why: string };
-
-const whyOf = async (answer: Response): Promise<string> => ((await answer.json().catch(() => null)) as Failure | null)?.error.code ?? "failed";
-
-export async function read(pc: string, pane: string | null, path: string, signal?: AbortSignal): Promise<Opened> {
-  const answer = await fetch(urlOf(pc, pane, path), signal ? { signal } : {});
-  if (!answer.ok) return { kind: "none", why: await whyOf(answer) };
-  const type = answer.headers.get("content-type")?.split(";")[0] ?? "", tag = answer.headers.get("etag") ?? "", puts = (answer.headers.get("allow") ?? "").includes("PUT");
-  if (type === "application/json") return { kind: "folder", folder: await answer.json() as Folder, takes: puts };
-  if (type !== "text/plain") {
-    void answer.body?.cancel();
-    const [kind] = type.split("/");
-    return { kind: type === "application/pdf" ? "pdf" : kind === "image" || kind === "video" || kind === "audio" ? kind : "other", tag };
-  }
-  // the mark some programs begin a text with is part of it: `text()` would lose it
-  const raw = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await answer.arrayBuffer()), text = raw.replace(/\r\n?/g, "\n"), ends = raw.includes("\r\n") ? "\r\n" : "\n";
-  // with ends of both kinds every line would change by one that is edited
-  return { kind: "text", text, tag, ends, editable: puts && raw === text.replace(/\n/g, ends) };
-}
+export const refusalOf = async (answer: Response): Promise<Partial<Failure["error"]>> => ((await answer.json().catch(() => null)) as Failure | null)?.error ?? {};
+const whyOf = async (answer: Response): Promise<string> => (await refusalOf(answer)).code ?? "failed";
 
 /** Saves `text` over the one with `tag`, and answers the new tag, or why not. */
 export async function save(pc: string, pane: string, path: string, text: string, tag: string): Promise<{ tag: string } | { why: string }> {

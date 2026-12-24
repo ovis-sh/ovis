@@ -9,14 +9,15 @@ export interface Ends {
   before?: ReactNode; after?: ReactNode;
   /** Told while somebody writes in it, so that nothing else takes its place. */
   editing?: (on: boolean) => void;
-  /** Shows another thing in this very box. */
-  show: (at: string) => void;
+  /** Shows another thing in this very box. `meant`: what its name stands for. */
+  show: (at: string, meant?: boolean) => void;
 }
 
 /** On a phone the page is the box, and its tools are those of a header. */
 export const TOOL = `${SMALL} max-wide:size-8.5 max-wide:text-text`;
 
-export interface BoxProps { pc: PcView; pane: Pane; ends: Ends }
+/** `covered`: something lies over it, as the open list on a phone. */
+export interface BoxProps { pc: PcView; pane: Pane; ends: Ends; covered?: boolean }
 
 /** A box that hangs on a pane: what it shows, by name and place, and its tools. */
 export const Frame = ({ icon: Icon, name, place, tools, said, before, after, children }: Pick<Ends, "before" | "after"> & { icon: LucideIcon; name: string; place?: ReactNode; tools?: ReactNode; said?: string | null; children: ReactNode }) => (

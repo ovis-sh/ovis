@@ -7,6 +7,7 @@ import { shop } from "./shop.ts";
 import { MENU_WAYS } from "./ways.menus.ts";
 import { RECORDED_WAYS } from "./ways.recorded.ts";
 import { TERMINAL_WAYS } from "./ways.terminal.ts";
+import { THUMB_WAYS } from "./ways.thumb.ts";
 import { type Ways, WAYS } from "./ways.ts";
 import { TYPING_WAYS } from "./ways.typing.ts";
 
@@ -38,11 +39,13 @@ const NOISE = /access control checks|ResizeObserver loop/;
 const FIRST_LOAD_MOST = 164_000;
 async function firstLoad(): Promise<number> {
   const page = await Bun.file(join(DIST, "next/index.html")).text();
-  const files = [...page.matchAll(/<(?:script|link rel="(?:stylesheet|modulepreload)")[^>]*(?:src|href)="([^"]+)"/g)].map(([, path]) => Bun.file(join(DIST, path!)).bytes());
-  return [new TextEncoder().encode(page), ...await Promise.all(files)].reduce((sum, bytes) => sum + gzipSync(bytes).length, 0);
+  const sizes = (links: RegExp): Promise<number[]> => Promise.all([...page.matchAll(links)].map(async ([, path]) => gzipSync(await Bun.file(join(DIST, path!)).bytes()).length));
+  // a page fetches the words of one language
+  const files = await sizes(/<(?:script|link rel="(?:stylesheet|modulepreload)")[^>]*(?:src|href)="([^"]+)"/g), words = Math.max(...await sizes(/<link rel="words"[^>]*href="([^"]+)"/g));
+  return [...files, words].reduce((sum, size) => sum + size, gzipSync(page).length);
 }
 const words = process.argv.slice(2);
-const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...MENU_WAYS, ...RECORDED_WAYS }).flatMap(([name, way]) => [{ name, way, first: false }, { name: `${name}, these screens first`, way, first: true }])
+const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...MENU_WAYS, ...THUMB_WAYS, ...RECORDED_WAYS }).flatMap(([name, way]) => [{ name, way, first: false }, { name: `${name}, these screens first`, way, first: true }])
   .filter(({ name }) => words.every((word) => name.includes(word)));
 const browsers = [["chromium", chromium], ["webkit", webkit]] as const;
 

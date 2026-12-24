@@ -1,10 +1,11 @@
 import { X } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { type Again, Begun, Failure, type Stopped as Told } from "../protocol/v1.ts";
+import { type Again, Begun, type Stopped as Told } from "../protocol/v1.ts";
 import { within } from "./outbox.ts";
 import { Mark, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { linkToNew, paneOf, pcOf, shownOf, stoppedIn, workspacesOf } from "./pcs.ts";
+import { inWords, refused } from "./refused.ts";
 import { shows } from "./used.ts";
 import { fetch, isOwn } from "./way.ts";
 import { clock, language, t } from "./words.ts";
@@ -39,8 +40,8 @@ async function ask({ address }: PcView, asked: Again): Promise<Result[]> {
     const answer = await fetch(`${address}/v1/stopped`, { method: "POST", body: JSON.stringify(asked), signal: within(PATIENCE_MS) });
     if (answer.status === 503) return all("refused", t.connection.lost);
     const said: unknown = await answer.json();
-    if (answer.ok) return Begun.parse(said).panes;
-    const { code, message } = Failure.parse(said).error;
+    if (answer.ok) return await Promise.all(Begun.parse(said).panes.map(async (one) => ({ ...one, why: one.why && await inWords(one.why) })));
+    const { code, message } = await refused(said);
     return answer.status > 500 && code !== "machine_refused" ? all("unsure") : all("refused", message);
   } catch { return all("unsure"); }
 }

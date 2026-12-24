@@ -7,6 +7,7 @@ import { AGENTS, agentOf } from "../agents/index.ts";
 import { type Agents, type Change, Conversation, type Conversations, type Start } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
 import type { Chats } from "./chats.ts";
+import { besideFiles } from "./names.ts";
 import { writePrivate } from "./private.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Turns } from "./turns.ts";
@@ -191,7 +192,7 @@ export async function conversations(runtime: Runtime, chats: Chats, folder: stri
       // one that cannot be read is not offered
       const about = await (async () => { const said = await records.about(record); return said && (await Promise.all([said.folder, ...said.others ?? []].map(real))).includes(here) ? said : null; })().catch(() => null);
       if (!about) return [];
-      const { data } = Conversation.safeParse({ ...about, agent: { id, name }, pane: null });
+      const { data } = Conversation.safeParse({ ...about, title: besideFiles(about.title, about.folder) || about.title, agent: { id, name }, pane: null });
       return data ? [{ ...data, record }] : [];
     }));
   })()] : []))).flat(2).sort((a, b) => b.at - a.at).slice(0, MOST);
@@ -200,7 +201,8 @@ export async function conversations(runtime: Runtime, chats: Chats, folder: stri
     // a shell names a folder by the link it came through
     if (!agent || (!agentOf(agent.id)?.records?.anywhere && !join(await real(folder), sep).startsWith(join(here, sep)))) return;
     const { chat } = await chats.find(id).catch(() => ({ chat: null }));
-    if (chat) open.set(chat.record, id);
+    if (chat) open.set(await real(chat.record), id);
   }));
-  return { conversations: found.map(({ record, ...conversation }) => ({ ...conversation, pane: open.get(record) ?? null })) };
+  // two homes may share their conversations by a link
+  return { conversations: await Promise.all(found.map(async ({ record, ...conversation }) => ({ ...conversation, pane: open.get(await real(record)) ?? null }))) };
 }

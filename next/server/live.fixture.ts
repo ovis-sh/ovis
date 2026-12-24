@@ -22,6 +22,8 @@ export interface Live extends AsyncDisposable {
   open(folder: string, argv: readonly string[]): Promise<string>;
   /** Ends the runtime without a word to its terminals. */
   kill(): Promise<unknown>;
+  /** herdr: ends it as one ends a program, and starts it with what it kept. */
+  startAnew?(): Promise<void>;
 }
 
 /** A socket's path has to be short, which the temp folder of a Mac is not. */
@@ -42,7 +44,7 @@ function place(): { root: string; env: Record<string, string | undefined> } {
   process.on("exit", () => clear(root));
   for (const folder of ["config", "state", "run"]) mkdirSync(join(root, folder), { mode: 0o700 });
   return { root, env: {
-    PATH: process.env["PATH"], HOME: root, SHELL: "/bin/sh", TERM: "xterm-256color", HC_SESSION: "next",
+    PATH: process.env["PATH"], HOME: root, SHELL: "/bin/sh", TERM: "xterm-256color", HC_SESSION: "next", CLAUDE_CONFIG_DIR: join(root, "claude"),
     XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state"), XDG_RUNTIME_DIR: join(root, "run"),
   } };
 }
@@ -80,13 +82,15 @@ export async function until<T>(read: () => Promise<T> | T, wanted: (value: T) =>
 /** `windows`: as it is opened there, which works here too. */
 async function startHerdr(windows = false): Promise<Live> {
   const { root, env } = place();
-  const server = Bun.spawn([HERDR!, "--session", "next", "server"], { env, stdout: "ignore", stderr: "ignore" });
+  const begin = () => Bun.spawn([HERDR!, "--session", "next", "server"], { env, stdout: "ignore", stderr: "ignore" });
+  let server = begin();
   const socket = join(root, "config/herdr/sessions/next/herdr.sock");
   const kill = (): Promise<unknown> => { server.kill(); return server.exited; };
   const end = async (): Promise<void> => { await kill(); clear(root); };
   await until(() => ask(socket, "ping")).catch(async (error: unknown) => { await end(); throw error; });
   return {
     runtime: herdr(socket, [HERDR!], windows), root, env, socket, kill,
+    async startAnew() { await kill(); server = begin(); await until(() => ask(socket, "ping")); },
     async open(folder, argv) {
       const { root_pane: { pane_id } } = await ask(socket, "workspace.create", { cwd: folder }) as { root_pane: { pane_id: string } };
       const line = argv.map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");

@@ -6,7 +6,7 @@ import { summaryOf } from "./summary.ts";
 export interface GoesOn {
   /** Something that its last turn started in the background goes on; "unknown" where none is seen that does, and the turn began before what was read. */
   background?: true | "unknown";
-  /** When it goes on by itself, as its last turn set. */
+  /** When it goes on by itself, as its last turn set; 0 where that was taken back. */
   wakes?: number;
 }
 
@@ -22,9 +22,11 @@ export class Work {
   readonly #tasks = new Map<string, Task & Kind & { turn: number }>();
   /** By a call that has no answer yet, what it is about, and what it says of what it starts. */
   readonly #calls = new Map<string, { title: string } & Pick<Call, "at"> & Kind>();
+  /** The helpers it made, also those that ended long ago. */
+  readonly made = new Set<string>();
   #plan = new Map<string, Step>();
   #turn = 0;
-  #wakes = 0;
+  #wakes: number | undefined;
   /** It has stopped for a word of others, since then. */
   #waits: Pick<Task, "began"> | null = null;
   /** The turn is over, and the next message begins one. */
@@ -50,17 +52,18 @@ export class Work {
     else if (beginsTurn(item) && (!this.steers || this.#over)) {
       this.#over = false;
       this.#turn += 1;
-      this.#wakes = 0;
+      this.#wakes = undefined;
       this.begins = true;
       // a call that a message follows was given up
       this.#calls.clear();
     }
   }
 
-  #answered({ call, background, waits }: Extract<Told, { type: "answer" }>): void {
+  #answered({ call, background, makes, waits }: Extract<Told, { type: "answer" }>): void {
     const { title, at = null, ...kind } = this.#calls.get(call) ?? {};
     this.#calls.delete(call);
     if (waits) this.#waits = { began: at };
+    if (background && makes) this.made.add(background);
     if (background) this.#began(background, title ?? background, at, kind);
   }
 
@@ -93,7 +96,7 @@ export class Work {
   /** `since`: when the program that runs now began. What the one before it had started ended with that, which no record tells. */
   goesOn(since = 0): GoesOn {
     const background = (this.#waits !== null && !isLost(this.#waits, since)) || [...this.#tasks.values()].some((task) => task.turn === this.#turn && !task.apart && runs(task) && !isLost(task, since)) || (this.begins ? undefined : "unknown");
-    return { ...background && { background }, ...this.#wakes > 0 && { wakes: this.#wakes } };
+    return { ...background && { background }, ...this.#wakes !== undefined && { wakes: this.#wakes } };
   }
 
   /** What runs, the newest first, and then what ended last. */
