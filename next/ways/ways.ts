@@ -4052,7 +4052,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.goto("about:blank");
     for (const [one, panes] of [[pc, ["pay", "export", "retry", "count", "log", "refund"]], [pcs.get("mini")!, ["flag"]], [pcs.get("hatch")!, ["copy"]]] as const) for (const pane of panes) one.ends(pane);
     await open("/next/");
-    await page.getByRole("main").getByRole("link", { name: "New work" }).click();
+    const begins = page.getByRole("main").getByRole("link", { name: "New work" });
+    await see(begins);
+    // a connection that is gone only just now has closed nothing
+    pc.off = true;
+    pc.cut();
+    for (let i = 0; i < 15; i += 1) { await Bun.sleep(100); equal(await begins.count(), 1); }
+    pc.off = false;
+    await begins.click();
     await see(page.getByRole("heading", { name: "New work" }));
   } },
 
