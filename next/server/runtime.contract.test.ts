@@ -93,7 +93,7 @@ describe("the list of a real runtime", () => {
     const omo = await live.open(root, ["bash", "-c", "exec -a omo sleep 60"]), pi = await live.open(root, ["bash", "-c", "(exec -a omo sleep 60); true"]);
     for (const pane_id of [omo, pi]) await ask(socket, "pane.report_agent", { pane_id, source: "test", agent: "pi", state: "idle" });
     const agents = async (): Promise<unknown> => Object.fromEntries((await runtime.read()).panes.map(({ id, agent }) => [id, agent?.name]));
-    expect(await until(agents, (found) => JSON.stringify(found).includes("OmO"))).toMatchObject({ [omo]: "OmO", [pi]: "pi" });
+    expect(await until(agents, (found) => JSON.stringify(found).includes("OmO"))).toMatchObject({ [omo]: "OmO", [pi]: "Pi" });
     expect([(await runtime.state(omo))?.agent, (await runtime.state(pi))?.agent]).toEqual(["omo", "pi"]);
   }, 60_000);
 
