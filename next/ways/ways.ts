@@ -3011,6 +3011,34 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => path() === "/next/");
   } },
 
+  "a pane that ends leads there once, however long the browser takes and whatever is told meanwhile": { async walk({ page, pc, open }) {
+    // it goes back when it is let
+    await page.addInitScript(`window.ways = []; for (const name of ["back", "go"]) { const own = History.prototype[name]; History.prototype[name] = function (...to) { ways.push(() => own.apply(this, to)); }; }`);
+    const over = page.getByText("This terminal is not open any more.");
+    const ends = async (pane: string, other: string, path: string): Promise<void> => {
+      pc.ends(pane);
+      await until(() => page.evaluate<boolean>("ways.length === 1"));
+      const title = await page.title();
+      pc.change(other, { status: "blocked" });
+      await until(async () => await page.title() !== title);
+      equal(await over.count(), 0);
+      await page.evaluate("ways.shift()()");
+      await until(() => new URL(page.url()).pathname === path);
+      await until(async () => await page.getByRole("search").count() === 0);
+      equal(await page.evaluate("ways.length"), 0);
+      equal(await over.count(), 0);
+    };
+    await open("/next/");
+    await page.getByRole("link", { name: /환불 화면/ }).first().tap();
+    await page.waitForURL("**/next/pane/refund");
+    await ends("refund", "retry", "/next/");
+    await open("/next/pane/log/terminal");
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByText("Find in terminal").tap();
+    await see(page.getByRole("search"));
+    await ends("log", "export", "/next/pane/count");
+  } },
+
   "the keyboard goes along with who ended a terminal, and with nobody who types elsewhere": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
     pc.put({ ...pc.entities.get("workspace:stock") as Workspace, panes: ["count"], tabs: ["count-tab"] }, { ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", "export", "retry", "log", "late"], tabs: ["pay-tab", "log-tab", "late-tab"] }, { ...pc.entities.get("pane:log") as Pane, id: "late", title: "late" }, { kind: "tab", id: "late-tab", name: null, shape: { pane: "late" }, alone: null }, { kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: .3, first: { pane: "pay" }, second: { split: "right", share: .5, first: { pane: "export" }, second: { pane: "retry" } } }, alone: null });
@@ -3822,11 +3850,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
 
   "a press on a button counts though its menu comes in the middle of it": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
-    let bring = (): void => {};
+    let bring = (): void => {}, held = false;
     const asked = new Promise<void>((done) => { bring = done; });
-    await page.context().route(({ pathname }) => /\/assets\/menu-(?!words)/.test(pathname), async (route) => { await asked; await route.continue(); });
+    // what the service worker fetches cannot be held back in WebKit, and it may be there before the menu is asked for
+    await page.addInitScript("delete Navigator.prototype.serviceWorker");
+    await page.context().route(({ pathname }) => /\/assets\/menu-(?!words)/.test(pathname), async (route) => { held = true; await asked; await route.continue(); });
     // the page is not all there before its menu is
     const opened = open("/next/pane/export");
+    await until(() => held);
     const pcs = page.getByRole("button", { name: "PCs: 쓰래드리퍼" });
     // one that ended elsewhere just before counts for nothing
     await pcs.hover();

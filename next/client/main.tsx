@@ -73,7 +73,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const here = find(path);
   const shown = here ?? (narrow ? find(recall(LAST) ?? "") : undefined);
 
-  // whoever looks at a pane when it ends goes to the one beside it. Until they are there it is drawn as it was, or all that stands around it would be taken away and made anew
+  // whoever looks at a pane when it ends goes to the one beside it. Until they are there, which may take the browser a moment, it is drawn as it was whatever else is told: or all that stands around it would be taken away and made anew, and what lies over it would lead back once more
   const stood = useRef<{ key: string; views: readonly PcView[]; pc: PcView; pane: string }>(undefined), [, again] = useState(0);
   const pane = shown?.Screen === PaneScreen ? shown.at["pane"]! : undefined, key = pane === undefined ? "" : `${shown!.at["pc"]}|${pane}`, pc = views.find(({ address }) => address === shown?.at["pc"]);
   const gone = stood.current?.key === key && pc?.connection === "live" && !paneOf(pc, pane!) ? stood.current : undefined, pcs = gone && here ? gone.views : views;
@@ -86,8 +86,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     const beside = besideOf(gone.pc, pc!, gone.pane), next = beside === undefined ? "/" : linkTo(pc!, beside).slice(HOME.length);
     // under the list of a phone it is only another one that waits there
     if (!here || beside === undefined) remember(LAST, beside === undefined ? null : next);
-    stood.current = undefined;
-    if (!here) return again((n) => n + 1);
+    if (!here) { stood.current = undefined; return again((n) => n + 1); }
     const mine = ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS;
     if (mine) led = performance.now();
     go(HOME + next, true, !mine);
