@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Answer, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
 import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
-import { Files, MOST_EDITED, Refused } from "./files.ts";
+import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { List } from "./list.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
@@ -52,25 +52,25 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
   async function file(request: Request, asked: URLSearchParams, until: Until | undefined): Promise<Response> {
     // another page, also one of another port of this PC, must not even draw a file it cannot read
     if (!["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"))) return failure(403, "cross_site", "Only Ovis itself reads files here");
-    const path = asked.get("path") ?? "", pane = asked.get("pane");
+    const path = asked.get("path") ?? "", pane = asked.get("pane"), access = new AbortController(), done = until?.(() => access.abort());
     try {
       const folder = pane === null ? "" : (await runtime.running(pane)).folder;
-      if (request.method === "GET") return await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
+      if (request.method === "GET") {
+        const answer = await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
+        if (!access.signal.aborted) return answer;
+        await answer.body?.cancel();
+        throw revoked();
+      }
       const tag = request.headers.get("if-match");
       if (!tag) return failure(428, "no_tag", "Say with If-Match which text this one follows");
       const parts: Uint8Array[] = [];
-      let size = 0, allowed = true;
-      const done = until?.(() => { allowed = false; });
-      try {
-        for await (const part of request.body ?? []) {
-          size += part.length;
-          if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
-          parts.push(part);
-        }
-      } finally { done?.(); }
-      const text = Buffer.concat(parts);
-      if (!allowed) return failure(403, "revoked", "This device may not write any more");
-      return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, text) } });
+      let size = 0;
+      for await (const part of request.body ?? []) {
+        size += part.length;
+        if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
+        parts.push(part);
+      }
+      return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, Buffer.concat(parts), access.signal) } });
     } catch (error) {
       if (error instanceof Refused) {
         const answer = failure(error.status, error.code, error.message);
@@ -81,7 +81,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
       if (code === "ENOENT" || code === "ENOTDIR") return failure(404, "not_found", "There is no such file");
       if (code === "EACCES" || code === "EPERM" || code === "EROFS") return failure(403, "not_allowed", "This PC does not allow it");
       return failure(500, "failed", "The file could not be read or written");
-    }
+    } finally { done?.(); }
   }
 
   async function commands(pane: string): Promise<Response> {
