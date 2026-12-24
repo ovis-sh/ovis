@@ -14,7 +14,7 @@ import { Pcs, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { List } from "./screens/list.tsx";
 import { PaneScreen } from "./screens/pane.tsx";
-import { followTheme, recall, remember } from "./settings.ts";
+import { followTheme, recall, remember, settings } from "./settings.ts";
 import { language, t } from "./words.ts";
 import { view } from "./workspaces.ts";
 import "./style.css";
@@ -93,7 +93,7 @@ async function start(): Promise<void> {
   followTheme();
   followKeyboard();
   const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open()]);
-  const all = new Pcs(before);
+  const all = new Pcs(before, settings.usage);
 
   let live = "";
   all.subscribe(() => {

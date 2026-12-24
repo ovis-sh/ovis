@@ -15,6 +15,8 @@ export interface State {
   /** The runtime's word for it. */
   agent: string;
   status: Status;
+  /** As on the pane: its turn is over, though it calls itself at work. */
+  background?: boolean | undefined;
   /** Another one after each change of the status, also where it is blocked again by the time somebody looks. */
   mark: string;
   /** Since when it has this status, where the runtime says so. */
@@ -36,6 +38,8 @@ export interface Running {
 /** The program that owns the terminals: herdr 1 (herdr.ts) or herdr-core (core.ts). Nothing else in next/ knows which. */
 export interface Runtime {
   readonly kind: Pc["runtime"];
+  /** It hands on what a program says of its work in the background. Where it does not, the screen of one at rest tells that. */
+  readonly tellsBackground?: true;
   read(): Promise<Reading>;
   /** null for a pane without an agent. */
   state(pane: string): Promise<State | null>;

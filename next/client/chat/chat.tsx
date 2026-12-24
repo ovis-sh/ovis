@@ -30,14 +30,15 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act }: {
   useLayoutEffect(toEnd, [conversation, toEnd]);
 
   const entries = view?.entries ?? NONE;
-  const resting = pane.status !== "working" && pane.status !== "blocked";
+  // what goes on in the background is no turn any more
+  const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
   const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded)), [entries, sent, resting, carded]);
   const newest = rows.at(-1)?.id;
   const seen = useRef(newest);
   if (atEnd) seen.current = newest;
 
   const readOlder = (): void => { setOlder(true); void reader.older().finally(() => setOlder(false)); };
-  const live: Live = known && pane.agent && (pane.status === "working" || pane.status === "blocked") ? { status: pane.status, since: pane.since } : null;
+  const live: Live = known && status ? { status, since: pane.since } : null;
   // the line that says so: the work it does now, or what led to its question
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
   const note = "py-2 text-center text-sm text-dim", news = newest !== seen.current;
