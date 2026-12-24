@@ -40,13 +40,15 @@ export interface Way {
   openAlone?: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
   today: (pc?: string, pane?: string, view?: string) => string;
+  /** The address of the settings, which only today's Ovis has. Closing them leads to the screen `back`, which is what stands after `home`. Without it these screens do not come before today's in the app. */
+  settings?: (back: string) => string;
 }
 
-/** A way of its own, or what makes one of the browser's, on a page that a PC has served. */
+/** An app's own way, or what makes one of the browser's, on a page that a PC has served. */
 export type Handed = Way | ((browsers: Way) => Way);
-const handed = (globalThis as { readonly ovisWay?: Handed }).ovisWay;
-/** The PC that has served this page opens these screens before today's. Today's are then somebody's choice, or opened for a moment for what only those have, and an address of them has to say so. */
-export const FIRST_HERE = typeof handed !== "object" && typeof document !== "undefined" && document.querySelector(`meta[name="${FIRST}"]`) !== null;
+const handed = (globalThis as { readonly ovisWay?: Handed }).ovisWay, app = typeof handed === "function" ? undefined : handed;
+/** The PC that has served this page, or the app, opens these screens before today's. Today's are then somebody's choice, or opened for a moment for what only those have, and an address of them has to say so. */
+export const FIRST_HERE = app ? app.settings !== undefined : typeof document !== "undefined" && document.querySelector(`meta[name="${FIRST}"]`) !== null;
 const stay = FIRST_HERE ? { [TODAY]: "1" } : {};
 
 const browsers: Way = {
@@ -60,13 +62,13 @@ const browsers: Way = {
   today: (pc = "", pane, view = "") => pc === "" && pane === undefined ? FIRST_HERE ? `/?${TODAY}=1` : "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", ...pane === undefined ? { sidebar: "shown" } : { ws: pane.split(":")[0]!, pane, view }, ...stay })}`,
 };
 
-const way = typeof handed === "function" ? handed(browsers) : handed ?? browsers;
+const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
 export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
 /** The settings, which only today's Ovis has. Where these screens come first, closing them leads back to the one that is open now. */
-export const settingsAt = (): string => FIRST_HERE ? `/?${new URLSearchParams({ settings: "menu", ...backHere() })}` : today();
-const backHere = () => ({ [TODAY]: screenAt(location.href).slice(HOME.length) || "/" });
+export const settingsAt = (): string => FIRST_HERE ? way.settings?.(backHere()) ?? `/?${new URLSearchParams({ settings: "menu", [TODAY]: backHere() })}` : today();
+const backHere = (): string => screenAt(location.href).slice(HOME.length) || "/";
 /** Where today's Ovis lets this device in, and then leads back. */
-export const unlock = (): void => location.replace(`/?${new URLSearchParams(backHere())}`);
+export const unlock = (): void => location.replace(`/?${new URLSearchParams({ [TODAY]: backHere() })}`);
 /** Somebody wants today's screens on this device from now on, and this one of them first. */
 export const leaveFor = (href: string): void => { remember(SCREENS, "today"); location.assign(href); };
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */

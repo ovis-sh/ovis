@@ -317,10 +317,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         const wanted = searchParams.has("usage");
         const others = (shown: boolean): Far[] => searchParams.has("others") ? host?.others().map(({ id }) => far(id, shown ? "?usage" : "")) ?? [] : [];
         return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted }, others, writes, (look) => {
-          const reader = searchParams.has("reader") && `${owner} ${searchParams.get("reader")}`;
-          // a page that lost its stream begins another one, and the old one may not know yet
-          if (reader) { readers.get(reader)?.([]); readers.set(reader, look); }
-          return () => { if (reader && readers.get(reader) === look) readers.delete(reader); };
+          const named = (as: string): string => `${owner} ${searchParams.get(as)}`, reader = named("reader"), before = named("before");
+          // it lost that one, which may not know it yet
+          readers.get(before)?.([]);
+          readers.delete(before);
+          if (searchParams.has("reader")) readers.set(reader, look);
+          return () => { readers.delete(reader); };
         });
       }
       if (pathname === "/v1/look") return use("POST") ?? look(request, owner);
