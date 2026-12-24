@@ -1,5 +1,5 @@
 import { ArrowDown, TextSearch } from "lucide-react";
-import { type ClipboardEvent, type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import { nameOf as lastOf } from "../box/files.ts";
 import type { Drafts } from "../drafts.ts";
@@ -17,7 +17,7 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { begunAt, found, GONE_MS, isAbove, isAside, isEnd, isPersons, lastTold, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 
@@ -25,8 +25,6 @@ const useSearch = later(() => import("./search.tsx"));
 
 /** So near its beginning, the chat reads on by itself. */
 const EARLY = 400;
-/** So far back it looks by itself for the beginning of a turn, and for what became of a message. */
-const MANY = 400;
 /** An agent whose answer has stood for longer than this and that is at work was woken since. */
 const WOKEN_MS = 10_000;
 const NONE: readonly Entry[] = [];
@@ -39,8 +37,6 @@ const isOutside = (row: Row | typeof GAP | undefined): boolean => row?.kind === 
 /** By chat, the newest that was seen of it: what came while somebody was elsewhere is new too. */
 const seen = new Map<string, string>();
 const touch = matchMedia("(pointer: coarse)");
-/** For the moment in which the browser takes it, a copy shows the whole of what is shortened. */
-const copying = ({ currentTarget }: ClipboardEvent): void => { currentTarget.classList.add("copying"); setTimeout(() => currentTarget.classList.remove("copying")); };
 /** What has a press of its own. */
 const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]";
 
@@ -54,7 +50,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
   // what the browser did to the place is only to be told from a finger before other rows come in
   const settled = useRef((): unknown => null), subscribe = useCallback((changed: () => void) => reader.subscribe(() => { settled.current(); changed(); }), [reader]);
-  const view = useSyncExternalStore(subscribe, reader.view);
+  const view = useSyncExternalStore(subscribe, reader.view), has = useMemo(() => view && found(sent, view), [sent, view]);
   const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow, under, marking } = useReading(scroller, content, key), passage = usePassage();
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
   const toNewest = useCallback((): void => { reader.leave(); toEnd(); }, [reader, toEnd]);
@@ -74,12 +70,29 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   // what was seen in the record once, or is over without it, is never shown as sent again: not when the agent goes on, nor when it stands further up than what is here
   useEffect(() => {
     if (!view) return;
-    const has = found(sent, view), done = spent(sent, view, rested);
+    const done = spent(sent, view, rested);
+    // where the terminal's text stands in for the record for a moment, it says nothing of what was written in that
+    const isKnown = ({ what }: Sent): boolean => (view.from === "record" && !failed) || what.kind !== "message" || what.conversation === null;
     for (const item of sent) {
-      const entry = has.get(item.request);
-      if (entry !== undefined && !isOpen(item)) act.recorded(item, entry); else if (done.has(item.request)) act.forget(item);
+      const entry = has!.get(item.request);
+      if (entry !== undefined && !isOpen(item)) act.recorded(item, entry); else if (done.has(item.request) && isKnown(item)) act.forget(item);
     }
-  }, [sent, view, act, rested]);
+  }, [sent, view, has, act, rested, failed]);
+  // one that the record goes on without is told, once that was read again. One at a time. Where nobody knows whether the agent rests, only if it came to a later one
+  const lost = view && rested && known ? sent.find((item, at) => isMissing(item, view, sent, has!) && (pane.status !== "unknown" || sent.some(({ entry }, i) => i > at && entry !== undefined))) : undefined, all = useRef(sent);
+  all.current = sent;
+  useEffect(() => {
+    if (!lost) return;
+    let over = false, timer: ReturnType<typeof setTimeout>;
+    const look = (ms: number): void => { timer = setTimeout(() => void reader.read().then(() => {
+      const now = reader.view();
+      if (over) return;
+      // while the agent does something else at rest, as Pi when it makes its conversation shorter, a message waits
+      if (reader.failed() || now?.waits) look(GONE_MS); else if (now && isMissing(lost, now, all.current, found(all.current, now))) act.recorded(lost);
+    }), ms); };
+    look(lost.settled! + GONE_MS - Date.now());
+    return () => { over = true; clearTimeout(timer); };
+  }, [reader, lost, act]);
   // cut short on the device, it does not tell what came before
   const begun = view?.before === null && view.after !== null, end = entries.findLast((entry) => !isAside(entry));
   // its last answer stands, and what it works on now began after it
@@ -100,7 +113,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   }, [reader, read, under]);
   // told by the browser: to measure it at each scroll moves what is read in WebKit
   const before = apart ? apart.before : view?.before, gap = useRef<HTMLButtonElement>(null), unbegun = entries.length > 0 && entries.length < MANY && !turn, more = useRef<HTMLButtonElement>(null);
-  const isLost = !resting && entries.length < MANY && view !== null && sent.some((item) => isAbove(item, view));
+  const isLost = view !== null && sent.some((item) => isAbove(item, view));
   const lacks = view?.before != null && (unbegun || isLost);
   useEffect(() => {
     if (!connected || failed) return;
@@ -170,7 +183,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
           {empty && !begins && <p className={note}>{t.empty}</p>}
           {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{pc.name} · {pane.folder}</p></div>}
-          <div ref={content} onCopy={copying} onClickCapture={({ target }) => onPress(target as Element)} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setNear(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
+          <div ref={content} onClickCapture={({ target }) => onPress(target as Element)} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setNear(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
             {rows.map((row, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
               if (row.kind === "gap") return <div key="gap" data-gap className="my-4 flex items-center gap-3 before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line"><button ref={gap} type="button" className="min-h-11 text-sm text-accent" disabled={reading === "between"} onClick={readBetween}>{reading === "between" ? t.loading : t.between}</button></div>;
