@@ -3,8 +3,10 @@ import { join } from "node:path";
 import { type Browser, chromium, type Page, webkit } from "playwright-core";
 import { type ScriptedPc, serve } from "./server.ts";
 import { shop } from "./shop.ts";
+import { RECORDED_WAYS } from "./ways.recorded.ts";
 import { TERMINAL_WAYS } from "./ways.terminal.ts";
 import { type Ways, WAYS } from "./ways.ts";
+import { TYPING_WAYS } from "./ways.typing.ts";
 
 /**
  * `bun next/ways/run.ts [word…]`: every way of ways.ts whose name has the words, on Chromium and WebKit at the size of a
@@ -25,7 +27,7 @@ const LIMIT_MS = 20_000;
 /** What WebKit reports though the page did nothing wrong: a request that a reload ended, and heights that settle a frame later. */
 const NOISE = /access control checks|ResizeObserver loop/;
 const words = process.argv.slice(2);
-const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS }).filter(([name]) => words.every((word) => name.includes(word)));
+const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...RECORDED_WAYS }).filter(([name]) => words.every((word) => name.includes(word)));
 const browsers = [["chromium", chromium], ["webkit", webkit]] as const;
 
 async function walk(browser: Browser, way: Ways[string]): Promise<void> {
