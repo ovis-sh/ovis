@@ -20,8 +20,8 @@ const of = (sessions: string): Records["of"] => async ({ folder, session, past }
     return await stat(path).then(({ mtimeMs }) => [{ path, rank, at: mtimeMs }], () => []);
   }));
   const all = found.flat().sort((a, b) => b.rank - a.rank || b.at - a.at);
-  // in a store without folders only the conversations tell theirs
-  return (past ? all.filter(({ rank, path }) => rank > 0 || dirname(path) === sessions).slice(0, 400) : all.slice(0, 40)).map(({ path }) => path);
+  // in a store without folders, and in omp's for the home folder and what is temporary, only the conversations tell theirs
+  return (past ? all.filter(({ rank, path }) => rank > 0 || dirname(path) === sessions || /^-(?:tmp-.*)?$/.test(basename(dirname(path)))).slice(0, 400) : all.slice(0, 40)).map(({ path }) => path);
 };
 
 export const note = (line: Json, text: unknown, kind: NoteKind = {}): Told[] =>
