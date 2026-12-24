@@ -12,6 +12,7 @@ import { layoutScroll } from "./layoutScroll.ts";
 import { isMacPlatform } from "./platform.ts";
 import { createSecretScreen, throttledReads } from "./secretScreen.ts";
 import { createTerminalFold } from "./terminalFold.ts";
+import { copyMarked } from "./terminalInput/clipboard.ts";
 import { fitLineHeight } from "./terminalLineHeight.ts";
 import { terminalScreen, viewRows } from "./terminalScreen.ts";
 import { bareNameLinks, terminalFileLinkProvider, terminalFileLinks } from "./terminalSelection/fileLinks.ts";
@@ -268,9 +269,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     event.target.dispatchEvent(new MouseEvent("mouseup", click));
   });
   on(host, "copy", (event) => {
-    if (!text.hasSelection()) return;
-    event.clipboardData?.setData("text/plain", marked());
-    event.preventDefault();
+    if (text.hasSelection()) copyMarked(event, marked(), mac);
   });
   term.onSelectionChange(options.drawn);
 
