@@ -17,7 +17,7 @@ interface Dialog {
   take: string;
 }
 
-const TITLE = /^ {2}(?:Would you like to |Do you want to approve |Implement this plan\?|Enable full access\?|Folder access$|Hooks need review$|Advanced Reasoning$|Select Reasoning Level for |Question \d+\/\d+|Update available · |Field 1\/1(?: |$))/;
+const TITLE = /^ {2}(?:Would you like to |Do you want to approve |Implement this plan\?|Enable full access\?|Folder access$|Hooks need review$|Advanced Reasoning$|Select Reasoning Level for(?: |$)|Question \d+\/\d+|Update available · |Field 1\/1(?: |$))/;
 const KEYS = /^(?:press enter to confirm or esc to cancel|enter to submit [|]? ?esc to cancel|enter (?:select|continue|default|confirm|session|apply) · .*|tab to add notes [|]? ?enter to submit .*|tab or esc to clear notes [|]? ?enter to submit (?:answer|all))$/i;
 /** `[… 76 lines] ^a view all` under the part of a long command that is shown. */
 const CUT = /^\s*\[… \d+ lines\]/;
@@ -118,7 +118,22 @@ export function press(screen: Screen, { options, text }: Choice): Press | null {
  * where the terminal has told Codex its colours. Its own words in it are grey; without colours nobody can tell.
  */
 export function input(screen: Screen): "empty" | "draft" | null {
-  const raw = screen.split(/\r?\n/), lines = linesOf(screen);
+  const raw = screen.split(/\r?\n/), lines = linesOf(screen), [at] = composer(lines) ?? [];
+  if (at === undefined) return null;
+  const [mark, ...typed] = cells(raw[at]!).filter(({ char }) => char.trim());
+  if (mark!.char === "!") return "draft";
+  // blanks somebody typed stand in the place of its grey words
+  if (typed.length === 0) return "draft";
+  return typed.every(({ dim }) => dim) ? "empty" : screen.includes("\x1b[") ? "draft" : null;
+}
+
+export function written(screen: Screen): string | null {
+  const lines = linesOf(screen), at = composer(lines);
+  return at && lines.slice(...at).join("\n").slice(1).trim();
+}
+
+/** Where the composer begins and ends. */
+function composer(lines: readonly string[]): [from: number, to: number] | null {
   const isRule = (line: string | undefined): boolean => /^─+$/.test(line ?? "");
   const at = lines.findLastIndex((line) => /^[›»!](?: |$)/.test(line));
   if (at < 0) return null;
@@ -126,9 +141,5 @@ export function input(screen: Screen): "empty" | "draft" | null {
   const under = end < 0 ? [] : lines.slice(end + 1).filter(Boolean);
   // a list of Codex's has its keys there
   if (under.length === 0 || under.length > 5 || under.some((line) => /\b(?:esc|q) (?:to )?(?:back|cancel|close|exit|dismiss|skip)\b|│/.test(line))) return null;
-  const [mark, ...typed] = cells(raw[at]!).filter(({ char }) => char.trim());
-  if (mark!.char === "!") return "draft";
-  // blanks somebody typed stand in the place of its grey words
-  if (typed.length === 0) return "draft";
-  return typed.every(({ dim }) => dim) ? "empty" : screen.includes("\x1b[") ? "draft" : null;
+  return [at, end];
 }

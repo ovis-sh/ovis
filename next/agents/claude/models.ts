@@ -1,7 +1,7 @@
 import type { Runs } from "../../protocol/v1.ts";
 import type { Screen } from "../agent.ts";
 import { askProgram, keptList, type ModelChoice } from "../models.ts";
-import { press, question } from "./screen.ts";
+import { press, question, written } from "./screen.ts";
 
 /** Asks what it offers: no message, no session, and neither hooks nor servers of the person's are started. */
 const ASK = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--settings", '{"disableAllHooks":true}'];
@@ -26,11 +26,11 @@ export function runsAfter(answer: string): Runs | null {
   return level ? { effort: level[1] ?? null } : null;
 }
 
-/** Its record says it with every answer. Before the first one there is only what stands beside its sign. */
-export function runs(screen: Screen, recorded: Runs): Runs {
-  if (recorded.model) return recorded;
+/** Its record says it with every answer. Before the first one there is only what stands beside its sign, from when it began. */
+export function runs(screen: Screen, recorded: Runs | null): Runs {
+  if (!recorded || recorded.model) return recorded ?? {};
   const [, name = "", effort] = [...Bun.stripANSI(screen).matchAll(/^▝▜█+▀\s+(\S.*?)(?: with (\w+) effort)? · /gm)].at(-1) ?? [], model = named(name);
-  return model ? { model, effort: effort ?? null, ...recorded } : recorded;
+  return model ? { model, ...effort && { effort }, ...recorded } : recorded;
 }
 
 export const models: ModelChoice = {
@@ -40,13 +40,18 @@ export const models: ModelChoice = {
     const listed = (line.response.response.models as any[]).filter(({ value, resolvedModel }) => value !== "default" && resolvedModel);
     return [...new Map(listed.map(({ resolvedModel: id, supportedEffortLevels }) => [id as string, { ...modelOf(id), efforts: (supportedEffortLevels ?? []) as string[], usual: null }])).values()];
   })),
-  keeps: true,
+  keeps: true, written,
   change(to) {
+    if ("effort" in to) return { words: `/effort ${to.effort}`, done: new RegExp(`⎿ Set effort level to ${to.effort}\\b`) };
+    const { id, name } = modelOf(to.model.replace(/\[1m\]$/, "")), called = `(?:${[to.model, id, name].map((word) => word.replace(/[[\].+]/g, "\\$&")).join("|")})`;
     return {
-      words: "model" in to ? `/model ${to.model}` : `/effort ${to.effort}`,
-      // with much said already it asks once more
-      press: (screen) => question(screen)?.text.startsWith("Switch model?") ? press(screen, { options: ["1"], text: null }) : null,
-      done: "model" in to ? /⎿ Set model to / : new RegExp(`⎿ Set effort level to ${to.effort}\\b`),
+      words: `/model ${to.model}`,
+      // with much said already it asks once more. Somebody at the terminal may have asked for another one
+      press: (screen) => {
+        const asked = question(screen);
+        return asked?.text.startsWith("Switch model?") && new RegExp(`^Yes, switch to ${called}(?![\\w.-])`).test(asked.options[0]?.label ?? "") ? press(screen, { options: ["1"], text: null }) : null;
+      },
+      done: new RegExp(`⎿ Set model to \`?${called}(?![\\w-]|\\.\\w)`),
     };
   },
 };

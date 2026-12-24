@@ -12,7 +12,8 @@ export interface ChatView {
   after: string | null;
   /** What the program runs, as far as anything said it. */
   runs?: Runs | undefined;
-  changes?: true | undefined;
+  /** Names the program whose model can be changed. */
+  program?: string | undefined;
 }
 
 /** So many entries of so many chats are kept on the device. */
@@ -51,7 +52,7 @@ export class ChatReader {
       const now = this.#view;
       const chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {});
       this.#show(chat.fresh || !now ? this.#anew(chat)
-        : { ...now, entries: joined(now.entries, chat.entries), after: chat.after, runs: { ...now.runs, ...chat.runs }, changes: chat.changes });
+        : { ...now, entries: joined(now.entries, chat.entries), after: chat.after, runs: { ...now.runs, ...chat.runs }, program: chat.program });
       await this.#keep();
     });
   }
@@ -76,10 +77,10 @@ export class ChatReader {
     return Detail.parse(await answer.json()).text;
   };
 
-  #anew({ from, conversation, entries, before, after, runs, changes }: Chat): ChatView {
+  #anew({ from, conversation, entries, before, after, runs, program }: Chat): ChatView {
     // a terminal does not always show what the program runs
-    const same = changes && this.#view?.conversation === conversation ? this.#view.runs : undefined;
-    return { from, conversation, entries, before, after, runs: { ...same, ...runs }, changes };
+    const same = program && this.#view?.program === program && this.#view.conversation === conversation ? this.#view.runs : undefined;
+    return { from, conversation, entries, before, after, runs: { ...same, ...runs }, program };
   }
 
   get #key(): string { return `chat:${this.address}|${this.pane}`; }

@@ -18,8 +18,9 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
     state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { typed.push(input); },
   };
   const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns());
+  let program = "";
   return {
-    typed, change: async (to: { model: string } | { effort: string }) => await talk.model("p", { request: crypto.randomUUID(), ...to }), stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
+    typed, look: async () => { program = await chats.program("p"); }, change: async (to: { model: string } | { effort: string }) => await talk.model("p", { request: crypto.randomUUID(), program, ...to }), stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null })).result,
     answer: async (text: string) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text })).result,
   };
@@ -124,16 +125,27 @@ it("calls a change of the model done only by a line the program adds, and types 
     let since = 0;
     // it says so half a second after Enter; that it did it once before is no answer
     const told = (after: number): string => { if (after < 2) return before; since ||= Date.now(); return Date.now() - since > 500 ? `${before}${before}` : before; };
-    const { change, typed } = pane("claude", (after) => after === 1 ? line("/model claude-sonnet-5-6") : line(""), () => ({}), told);
+    const { look, change, typed } = pane("claude", (after) => after === 1 ? line("/model claude-sonnet-5-6") : line(""), () => ({}), told);
+    // another program runs there since somebody picked it
+    expect(await change({ model: "claude-sonnet-5-6" })).toMatchObject({ result: "refused", why: "conversation" });
+    await look();
     expect(await change({ model: "claude-sonnet-5-6" })).toMatchObject({ result: "delivered" });
     expect(Date.now() - since).toBeGreaterThan(500);
     expect(typed).toEqual([{ text: "/model claude-sonnet-5-6" }, { key: "enter" }]);
     for (const [screen, state, to, why] of [
       [draft, {}, { model: "claude-sonnet-5-6" }, "draft"], [line(""), { status: "working" }, { effort: "low" }, "working"], [line(""), {}, { model: "claude-opus-5-6" }, "failed"], [line(""), {}, { effort: "max" }, "failed"],
     ] as const) {
-      const { change, typed } = pane("claude", () => screen, () => state, () => before);
+      const { look, change, typed } = pane("claude", () => screen, () => state, () => before);
+      await look();
       expect(await change(to)).toMatchObject({ result: "refused", why });
       expect(typed).toEqual([]);
     }
+    // no Enter where somebody typed too, where it began to work, or where another program came
+    await Promise.all(([["half a thou/model claude-sonnet-5-6", {}], ["/model claude-sonnet-5-6", { status: "working" }], ["/model claude-sonnet-5-6", { agent: "codex" }]] as const).map(async ([stands, state]) => {
+      const { look, change, typed } = pane("claude", (after) => line(after ? stands : ""), (after) => after ? state : {}, () => before);
+      await look();
+      expect(await change({ model: "claude-sonnet-5-6" })).toMatchObject({ result: "unclear" });
+      expect(typed).toEqual([{ text: "/model claude-sonnet-5-6" }]);
+    }));
   } finally { process.env["PATH"] = path; rmSync(folder, { recursive: true }); }
 }, 20_000);

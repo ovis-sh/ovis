@@ -2,6 +2,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { Check, ChevronDown, Layers, RotateCw, Search, Star, TriangleAlert, X } from "lucide-react";
 import { type KeyboardEvent, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { effortsNow, listedAs } from "../protocol/models.ts";
 import { Models, type Pane } from "../protocol/v1.ts";
 import { Bars, makerOf, type ModelControl, type Part, type Pick } from "./model.tsx";
 import { within } from "./outbox.ts";
@@ -56,12 +57,14 @@ export function Picker({ control, agent, part, button }: PickerProps) {
   useEffect(() => {
     if (read !== null) return;
     const over = new AbortController();
-    void fetch(at, { signal: within(PATIENCE_MS) }).then(async (answer) => Models.parse(answer.ok ? await answer.json() : null)).then((models) => { lists.set(list, { at: Date.now(), models }); return models; }, () => "failed" as const).then((now) => { if (!over.signal.aborted) setRead(now); });
+    void fetch(at, { signal: within(PATIENCE_MS) }).then(async (answer) => Models.parse(answer.ok ? await answer.json() : null)).catch(() => "failed" as const).then((now) => {
+      if (over.signal.aborted) return;
+      if (now !== "failed") lists.set(list, { at: Date.now(), models: now });
+      setRead(now);
+    });
     return () => over.abort();
   }, [at, list, read]);
-  const models = read && read !== "failed" ? read.models : [], runsNow = models.find(({ id }) => id === runs.model?.id);
-  // of a model it does not list, an effort that any of them has may do
-  const efforts = runsNow?.efforts ?? models.map(({ efforts }) => efforts).sort((a, b) => b.length - a.length)[0] ?? [];
+  const models = read && read !== "failed" ? read.models : [], runsNow = listedAs(models, runs), efforts = effortsNow(models, runs);
 
   const first = (): HTMLElement | null => body.current?.querySelector<HTMLElement>(part === "effort" ? "[data-part=effort] [tabindex='0']" : narrow || matchMedia("(pointer: coarse)").matches ? "[data-part=model] [role=radio][tabindex='0']" : "input") ?? body.current;
   // the list may come before the panel has the focus, or after it
@@ -70,17 +73,17 @@ export function Picker({ control, agent, part, button }: PickerProps) {
   const close = (): void => { look(null); button.current?.focus({ preventScroll: true }); };
   const pick = (to: Pick): void => {
     close();
-    if ("model" in to ? to.model !== runs.model?.id : to.effort !== runs.effort) void change(to);
+    if ("model" in to ? to.model !== runsNow?.id : to.effort !== runs.effort) void change(to);
   };
 
   const inside = (
-    <div ref={body} tabIndex={-1} className="flex min-h-0 flex-col outline-none" onFocus={settle} onKeyDown={(event) => step(event, body.current!, narrow)}>
+    <div ref={body} data-panel tabIndex={-1} className="flex min-h-0 flex-col outline-none" onFocus={settle} onKeyDown={(event) => step(event, body.current!, narrow)}>
       {trouble && <p className="flex gap-2 px-3 py-2.5 text-blocked" role="alert"><TriangleAlert size={16} className="mt-0.5 flex-none" />{trouble}</p>}
       {read === null && <p className="px-3 py-2.5 text-dim" role="status">{t.readingModels}</p>}
       {read === "failed" && <><p className="flex gap-2 px-3 py-2.5 text-blocked" role="alert"><TriangleAlert size={16} className="mt-0.5 flex-none" />{t.modelsUnread}</p>
         <button type="button" className={`${ROW} mx-2 mb-2 w-auto`} onClick={() => setRead(null)}><RotateCw size={16} className="text-dim" />{t.tryAgain}</button></>}
-      {models.length > 0 && <div className={`flex min-h-0 ${narrow ? "flex-col overflow-y-auto overscroll-contain" : models.length > 7 ? "h-86.5" : "max-h-86.5"}`}>
-        <Choices models={models} current={runs.model?.id} agent={agent} machine={/^\/pc\/([^/]+)/.exec(at)?.[1] ?? "local"} pick={(model) => pick({ model })} />
+      {models.length > 0 && <div className={`flex min-h-0 ${narrow ? `flex-col overflow-y-auto overscroll-contain ${models.length > 7 ? "h-[min(80dvh,30rem)]" : ""}` : models.length > 7 ? "h-86.5" : "max-h-86.5"}`}>
+        <Choices models={models} current={runsNow?.id} agent={agent} machine={/^\/pc\/([^/]+)/.exec(at)?.[1] ?? "local"} pick={(model) => pick({ model })} />
         {efforts.length > 0 && <Levels efforts={efforts} usual={runsNow?.usual ?? null} current={runs.effort} name={runs.model?.name ?? agent?.name} pick={(effort) => pick({ effort })} />}
       </div>}
       {read && read !== "failed" && read.keeps && <p className="border-t border-hair px-3 py-2.5 text-xs/normal text-dim">{t.keepsModel(agent?.name ?? "")}</p>}
@@ -110,8 +113,9 @@ function step(event: KeyboardEvent, panel: HTMLElement, narrow: boolean): void {
   const from = event.target as HTMLElement, group = from.closest<HTMLElement>("[data-part]"), of = (part: string): HTMLElement | null => panel.querySelector(`[data-part=${part}] [tabindex='0']`);
   const field = panel.querySelector<HTMLInputElement>("input"), part = group?.dataset["part"], go = (to: HTMLElement | null | undefined): void => { if (to) { event.preventDefault(); to.focus(); } };
   if (event.key === "Tab") {
+    // only the sheet keeps the focus in itself
     const stops = [of("source"), field, of("model"), of("effort")].filter((stop) => stop !== null), here = stops.indexOf(from === field ? field : group?.querySelector<HTMLElement>("[tabindex='0']") ?? from);
-    return go(stops[here + (event.shiftKey ? -1 : 1)] ?? stops.at(event.shiftKey ? -1 : 0));
+    return go(stops[here + (event.shiftKey ? -1 : 1)] ?? (narrow ? stops.at(event.shiftKey ? -1 : 0) : null));
   }
   if (event.shiftKey || (!group && from !== field)) return;
   const { key } = event, left = key === "ArrowLeft", right = key === "ArrowRight", written = from === field && field?.value;
@@ -145,6 +149,9 @@ function Choices({ models, current, agent, machine, pick }: { models: readonly L
     const now = stars.includes(model) ? stars.filter((other) => other !== model) : [...stars, model];
     setStars(now);
     remember(key, JSON.stringify(now));
+    // its row goes away with the focus in it
+    const row = from === "stars" && !searches && !now.includes(model) ? document.activeElement?.closest("[data-part=model]") : null;
+    if (row) row.closest("[data-panel]")?.querySelector<HTMLElement>("[data-part=source] [tabindex='0']")?.focus();
   };
   const showAll = (byKey: boolean): void => { setAll(true); if (byKey) requestAnimationFrame(() => list.current?.querySelectorAll<HTMLElement>("[data-stop]")[SHOWN]?.focus()); };
 

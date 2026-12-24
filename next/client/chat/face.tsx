@@ -19,9 +19,9 @@ export function Chat({ pc, pane, outbox, drafts }: FaceProps) {
   const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
-  const model = useModel(address, pane, reader), asks = questionIn(pc, pane.id);
+  const asks = questionIn(pc, pane.id), model = useModel(address, pane, reader, asks?.id);
   // what its program asks about a change made here its PC answers itself
-  const question = model.changing ? undefined : asks;
+  const question = asks && model.asks(asks.id) ? undefined : asks;
   const box = useCallback((named: string, whole?: boolean): string => (whole ? linkToFile : addressOf)(pc, pane.id, named), [address, pane.id]);
   const act = useMemo((): Acts => ({
     forget: ({ request }) => outbox.forget(request),

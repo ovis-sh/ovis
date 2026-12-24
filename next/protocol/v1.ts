@@ -236,8 +236,8 @@ export const Chat = z.object({
   /** Where to go on; null in a page of older ones, and for the terminal's text. */
   after: z.nullable(z.string()),
   runs: z.optional(Runs),
-  /** Its model can be changed at /v1/panes/:pane/model. */
-  changes: z.optional(z.literal(true)),
+  /** Its model can be changed at /v1/panes/:pane/model, by who names this: another one as soon as another program runs in the pane. */
+  program: z.optional(z.string()),
 });
 export type Chat = Omit<z.infer<typeof Chat>, "entries"> & { entries: Entry[] };
 
@@ -251,9 +251,12 @@ export const Models = z.object({
 });
 export type Models = z.infer<typeof Models>;
 
-/** POST /v1/panes/:pane/model: one of the two, by the id it was listed with. `delivered`: the program said on its screen that it did it. */
+/**
+ * POST /v1/panes/:pane/model: one of the two, by the id it was listed with, in the `program` the chat named. `delivered`:
+ * the program said on its screen that it did it.
+ */
 const Name = z.string().check(z.regex(/^[\w.:/@[\]+-]{1,200}$/));
-export const ModelChange = z.union([z.object({ request, model: Name }), z.object({ request, effort: Name })]);
+export const ModelChange = z.union([z.object({ request, program: z.string(), model: Name }), z.object({ request, program: z.string(), effort: Name })]);
 export type ModelChange = z.infer<typeof ModelChange>;
 
 /** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/` and one of these names. */

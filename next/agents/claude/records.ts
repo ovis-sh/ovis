@@ -49,7 +49,8 @@ function tell(line: Json): Told[] {
   const note = (text: unknown, kind: NoteKind & { same?: string } = {}): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: Bun.stripANSI(text).trim(), ...kind }] : [];
   /** What a command of the person's own answered. */
   const answered = (text: string): Told[] => {
-    const words = printed(text), runs = /^\s*<bash/.test(text) || !words ? null : runsAfter(words);
+    // somebody may have pasted such a line into a message
+    const words = printed(text), runs = words && typeof line["permissionMode"] !== "string" && /^\s*<local-command-stdout>[^]*<\/local-command-stdout>\s*$/.test(text) ? runsAfter(Bun.stripANSI(words)) : null;
     return [...note(words, { of: "output" }), ...runs ? [{ type: "runs" as const, runs }] : []];
   };
   /** The report of a subagent. Up to three lines tell it: one waits, one is read, and a hand-back comes on its own. */

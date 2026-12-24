@@ -57,8 +57,8 @@ export interface Agent {
    */
   stop?(screen: Screen): string | null;
 
-  /** The model and the effort it runs, by what its terminal shows and what its record said last. */
-  runs?(screen: Screen, recorded: Runs): Runs;
+  /** The model and the effort it runs, by what its terminal shows and what its record said last; null where the record says nothing new. */
+  runs?(screen: Screen, recorded: Runs | null): Runs;
   models?: ModelChoice;
 
   /** What it does for a message that starts with `/` and one of these names, in `folder`. */

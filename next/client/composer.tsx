@@ -107,7 +107,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, send }
     const { files, to } = drafts.of(draftKey);
     if (!field.value.trim() && files.length === 0) return;
     // the choice opens here in place of the program's own; a change that still goes on is no message either
-    const part = model.changes && files.length === 0 && /^\/(model|effort)$/i.exec(field.value.trim())?.[1]!.toLowerCase();
+    const part = model.program && files.length === 0 && /^\/(model|effort)$/i.exec(field.value.trim())?.[1]!.toLowerCase();
     if (part) {
       if (model.changing) return;
       model.look(part as Part);
