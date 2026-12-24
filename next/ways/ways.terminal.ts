@@ -504,12 +504,14 @@ export const TERMINAL_WAYS: Ways = {
     // one on its way as the terminal begins to ask is no answer to that
     const sent = pc.uploads.length;
     terminal.typed = "";
-    await page.route("**/files*", async (route) => { await until(async () => await page.getByLabel("Password or PIN").count() > 0); await route.continue(); });
+    pc.delayMs = 1_500;
     await copied({ "image/png": "a picture" });
     await tap(paste);
     await see(page.getByText("Uploading"));
     terminal.print("\r\nPassword: ");
+    await see(page.getByLabel("Password or PIN"));
     await see(page.getByText("Not typed: the terminal asks for a password"));
+    pc.delayMs = 0;
     equal(await page.getByLabel("Password or PIN").inputValue(), "");
     // and with a question there none is sent
     await tap(paste);
