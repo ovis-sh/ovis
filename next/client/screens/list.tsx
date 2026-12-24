@@ -149,7 +149,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
           </section>;
         })}
         {/* beside the list on a PC it stands on top of it, and of several PCs each has its own, where any can take it */}
-        {narrow && !word && canBegin(all, own) && !(many && pcs.some((pc) => canBegin(all, pc))) && <a className={`${ROW} pl-2 text-dim hover:bg-row-hover`} href={`${HOME}/new`}><Plus size={18} className="flex-none" />{t.newWork}</a>}
+        {narrow && !word && isOn(own) && canBegin(all, own) && !(many && pcs.some((pc) => canBegin(all, pc))) && <a className={`${ROW} pl-2 text-dim hover:bg-row-hover`} href={`${HOME}/new`}><Plus size={18} className="flex-none" />{t.newWork}</a>}
       </div>
       {everyone.length > 0 && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen("agents", !narrow)) fold("agents"); }}
         className="relative mx-3 h-6 flex-none cursor-row-resize touch:h-11 outline-none before:absolute before:inset-x-0 before:top-1/2 before:h-px before:bg-line hover:before:bg-line-strong focus-visible:before:bg-accent active:before:bg-accent touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}

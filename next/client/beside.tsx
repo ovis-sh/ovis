@@ -22,8 +22,8 @@ export function Beside({ list, children, ...strip }: StripProps & { list: ReactN
   const [width, resize] = useSize("ovis:next-list-width", "ovis:sidebar-width");
   const fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };
   // on the PC of what is open beside the list
-  const { pcs, chosen } = strip, own = ownOf(pcs), on = pcs.find((pc) => canBegin(pcs, pc) && chosen?.startsWith(`${pc.address}|`));
-  const plus = !own.watch && own.connection !== "signed_out" && <a className={`${TOOL} text-dim`} href={`${HOME}${on?.address ?? ""}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
+  const { pcs, chosen } = strip, on = pcs.find((pc) => chosen?.startsWith(`${pc.address}|`)) ?? ownOf(pcs);
+  const plus = canBegin(pcs, on) && on.connection !== "signed_out" && <a className={`${TOOL} text-dim`} href={`${HOME}${on.address}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
   return (
     <div className="flex h-full">
       {list && (folded ? <Strip {...strip} plus={plus} unfold={fold(false)} /> : <>
