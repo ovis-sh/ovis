@@ -35,8 +35,10 @@ const RECORDS: Record<string, Json[]> = {
     pi({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Done" }] }),
   ],
   omp: [
+    // into an archive
+    pi({ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "1", name: "write", arguments: { path: "/shop/a.ts:not.ts" } }] }),
     pi({ role: "toolResult", toolCallId: "1", toolName: "write", content: [], details: { resolvedPath: "/shop/a.ts" } }),
-    pi({ role: "toolResult", toolCallId: "2", toolName: "edit", content: [], details: { perFileResults: [{ path: "/shop/b.ts" }] } }),
+    pi({ role: "toolResult", toolCallId: "2", toolName: "edit", content: [], details: { perFileResults: [{ path: "/shop/b.ts" }, { path: "/shop/not.ts", isError: true }] } }),
     pi({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Done" }] }),
   ],
   grok: [
@@ -53,5 +55,5 @@ const RECORDS: Record<string, Json[]> = {
 it.each(Object.entries(RECORDS))("tells which files a turn of %s changed", async (id, lines) => {
   const file = join(folder, `${id}.jsonl`);
   writeFileSync(file, lines.map((line) => `${JSON.stringify({ timestamp: "2026-12-24T10:00:00Z", ...line })}\n`).join(""));
-  expect((await agentOf(id)!.records!.read(file))!.entries.at(-1)).toMatchObject({ type: "files", changed: ["/shop/a.ts", "/shop/b.ts"] });
+  expect((await agentOf(id)!.records!.read(file, { files: true }))!.entries.at(-1)).toMatchObject({ type: "files", changed: ["/shop/a.ts", "/shop/b.ts"] });
 });

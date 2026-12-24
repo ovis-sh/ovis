@@ -35,10 +35,10 @@ it("tells a call again under its id once it has ended, beside another that still
 it("tells which files a turn changed once it is over, wherever reading began", async () => {
   const edit = (name: string, input: Json, status = "completed", metadata: Json = {}): Json => ({ type: "tool", id: `${name}${status}`, name, state: { status, input, metadata, content: [] } });
   row(2, "assistant", { time: { completed: 5 }, finish: "tool-calls", content: [edit("write", { path: "/shop/a.ts" }), edit("edit", { path: "/shop/not.ts" }, "error"), edit("patch", {}, "completed", { files: [{ filePath: "/shop/b.ts" }] })] });
-  const { entries, after } = (await records.read(record))!;
+  const { entries, after } = (await records.read(record, { files: true }))!;
   expect(entries.some(({ type }) => type === "files")).toBe(false);
   row(3, "assistant", { time: { completed: 6 }, finish: "stop", content: [{ type: "text", text: "Done" }] });
-  expect((await records.read(record, { after }))!.entries).toMatchObject([{ text: "Done" }, { type: "files", changed: ["/shop/a.ts", "/shop/b.ts"] }]);
+  expect((await records.read(record, { after, files: true }))!.entries).toMatchObject([{ text: "Done" }, { type: "files", changed: ["/shop/a.ts", "/shop/b.ts"] }]);
 });
 
 it("has another mark after each change, also of a row or of what was taken back, and else the same", async () => {

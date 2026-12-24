@@ -95,15 +95,16 @@ it("tells at the end of a turn which files it changed, however long the turn was
   const wide = Array.from({ length: 60 }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, "x".repeat(9_000)))]).flat();
   const file = record(line(said("go")), ...edits("one", "/shop/a.ts", "/shop/b.ts"), ...wide, ...edits("two", "/shop/a.ts", "relative.ts"),
     line({ ...call("three"), edits: ["/shop/not.ts"] }), line({ ...answer("three"), ok: false }), line({ ...said("and the docs"), during: true }));
-  const { after } = (await records.read(file))!;
-  expect(changed(await records.read(file))).toEqual([]);
+  const { after } = (await records.read(file, { files: true }))!;
+  expect(changed(await records.read(file, { files: true }))).toEqual([]);
   appendFileSync(file, line(said("done", "text")) + over());
-  expect(changed(await records.read(file, { after }))).toEqual([["/shop/a.ts", "/shop/b.ts"]]);
-  expect(changed(await records.read(file))).toEqual([["/shop/a.ts", "/shop/b.ts"]]);
+  expect(changed(await records.read(file))).toEqual([]);
+  expect(changed(await records.read(file, { after, files: true }))).toEqual([["/shop/a.ts", "/shop/b.ts"]]);
+  expect(changed(await records.read(file, { files: true }))).toEqual([["/shop/a.ts", "/shop/b.ts"]]);
   // a turn that says nothing of its end has ended by the next message, and its files are told before that
   appendFileSync(file, line(said("next")) + edits("four", "/shop/c.ts").join("") + line(said("last")));
-  expect(words((await records.read(file))!.entries.slice(-4))).toEqual(["next", "four true", "", "last"]);
-  expect(changed(await records.read(file)).at(-1)).toEqual(["/shop/c.ts"]);
+  expect(words((await records.read(file, { files: true }))!.entries.slice(-4))).toEqual(["next", "four true", "", "last"]);
+  expect(changed(await records.read(file, { files: true })).at(-1)).toEqual(["/shop/c.ts"]);
 });
 
 it("knows what its last turn started in the background and has not ended, and looks further back for its beginning", async () => {

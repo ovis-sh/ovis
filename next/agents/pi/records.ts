@@ -80,7 +80,8 @@ export function tell(line: Json): Told[] {
 
 const EDITS = /^(?:edit|write|apply_patch)$/;
 /** omp and OmO name the files of an edit in its result, each in its own way. */
-const editedBy = ({ path, resolvedPath, perFileResults = [], result }: Json): unknown[] => [path, resolvedPath, ...perFileResults.map((one: Json) => one["path"]), ...result?.appliedFiles ?? []];
+const editedBy = ({ path, resolvedPath, perFileResults, result }: Json): unknown[] | undefined =>
+  perFileResults?.filter((one: Json) => !one["isError"]).map((one: Json) => one["path"]) ?? result?.appliedFiles ?? (resolvedPath ?? path ? [resolvedPath ?? path] : undefined);
 
 /** Each line names the one it follows. What works beside the conversation writes lines that nothing follows. */
 const place = (line: Json) => typeof line["id"] !== "string" || line["type"] === "model_usage" ? null : line["type"] === "session" ? { id: "", parent: null, prompt: false } : {

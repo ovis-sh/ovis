@@ -115,9 +115,10 @@ export interface Records {
   /**
    * A stretch of a record: the newest entries, those before `before`, or what came after `after`. null when what stood
    * before `after` is not so any more, as somebody went back to an earlier message: read the newest again. With `turn` the
-   * newest go back to where the last turn began, if that is not too far.
+   * newest go back to where the last turn began, if that is not too far. With `files` a turn that ends tells what it
+   * changed, for which more of the record is read.
    */
-  read(record: string, from?: { before?: string; turn?: boolean } | { after: string }): Promise<Stretch | null>;
+  read(record: string, from?: ({ before?: string; turn?: boolean } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<string | null>;
   /** Another one whenever the record has changed: cheap enough to ask of every candidate, every second. */
