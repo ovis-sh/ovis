@@ -318,7 +318,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     return page && grid instanceof HTMLElement && page.mount(grid) ? page : null;
   };
   const host = kind === "webgl2" ? backdropHost() : null;
-  const domRows = (): DomRows => createDomRows(text, edge, currentStyle, () => cachedPalette, () => nativeScroller.redrawLines());
+  const domRows = (): DomRows => createDomRows(text, edge, currentStyle, () => cachedPalette, () => nativeScroller.refit());
   let dom: DomRows | null = host ? null : domRows();
   // the WebGL2 layer drops this pane to DOM itself when it meets what it cannot draw (a peek over the chat, glyphs
   // that overflow even an empty atlas), after the call that found it returns

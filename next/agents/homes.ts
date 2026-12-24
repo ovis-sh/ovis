@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import * as os from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import * as z from "zod/mini";
-import type { Account } from "./agent.ts";
+import type { Account, Running } from "./agent.ts";
 
 /** The person's own folder as every program finds it, by what its surroundings say first. */
 export const homedir = (): string => process.env[process.platform === "win32" ? "USERPROFILE" : "HOME"] || os.homedir();
@@ -60,12 +60,12 @@ const SECRET = /(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS)(?:_|$)
 /**
  * What a program says; null where it is not there, fails or takes too long. It is given no key of the surroundings: that may be another maker's.
  */
-export async function run([program, ...rest]: string[], ms = 5_000, { cwd, signal }: { cwd?: string; signal?: AbortSignal } = {}): Promise<string | null> {
+export async function run([program, ...rest]: string[], ms = 5_000, { cwd, env, signal }: { cwd?: string; env?: Record<string, string | undefined>; signal?: AbortSignal } = {}): Promise<string | null> {
   const found = await locate(program!, ms);
   if (!found || signal?.aborted) return null;
   let end: Timer | undefined, kill = (): void => {};
   try {
-    const child = Bun.spawn([found.path, ...rest], { ...cwd !== undefined && { cwd }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms, detached: process.platform !== "win32", env: Object.fromEntries(Object.entries(found.env).filter(([name]) => !SECRET.test(name))) }), said = new Response(child.stdout).text();
+    const child = Bun.spawn([found.path, ...rest], { ...cwd !== undefined && { cwd }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms, detached: process.platform !== "win32", env: Object.fromEntries(Object.entries({ ...found.env, ...env }).filter(([name]) => !SECRET.test(name))) }), said = new Response(child.stdout).text();
     // one that does not listen is ended all the same, with what it started: that may hold its output open
     const late = new Promise<null>((resolve) => {
       kill = () => {
@@ -85,6 +85,82 @@ export async function homesOf(name: string, set: string | undefined): Promise<st
   const beside = (await readdir(homedir()).catch(() => [])).filter((folder) => folder.startsWith(`${name}-`)).sort();
   return [...new Set([join(homedir(), name), ...set ? [set] : [], ...beside.map((folder) => join(homedir(), folder))])];
 }
+
+/** A folder a program keeps what it has in. `given` is what it was told under its variable, undefined where it went to its usual one by itself. */
+export interface Home { at: string; given: string | undefined }
+
+/** What `name` says in what `ps -E` tells of a process: its command stands first, and a value ends where the next name begins. "" for nothing, null where only the command is told. */
+export function toldBy(ps: string, argv: readonly string[], name: string): string | null {
+  const command = argv.join(" "), rest = command && ps.startsWith(command) ? ps.slice(command.length) : "";
+  return / (?:HOME|PATH)=/.test(rest) ? new RegExp(` ${name}=(.*?)(?= \\w+=|\\s*$)`, "s").exec(rest)?.[1] ?? "" : null;
+}
+/** What a running process was given under `name`: "" for nothing, null where nobody may see it, as on Windows and as Codex hides it, undefined where it has ended. */
+async function givenTo(pid: number | string, argv: readonly string[], name: string): Promise<string | null | undefined> {
+  if (process.platform === "linux") {
+    return await readFile(`/proc/${pid}/environ`, "utf8").then((all) => all ? all.split("\0").find((one) => one.startsWith(`${name}=`))?.slice(name.length + 1) ?? "" : undefined, ({ code }) => /^(?:EACCES|EPERM)$/.test(code) ? null : undefined);
+  }
+  if (process.platform !== "darwin") return null;
+  const told = await Bun.$`/bin/ps -E -ww -p ${pid} -o command=`.env({ LC_ALL: "en_US.UTF-8" }).quiet().nothrow().text().catch(() => "");
+  return told ? toldBy(told, argv, name) : undefined;
+}
+/** It never changes while the process runs, but its number may be another one's later; a pane is looked at every second. */
+const kept = new Map<string, { at: number; given: ReturnType<typeof givenTo> }>(), KEPT_MS = 30_000;
+
+const SHELL = /(?:^|[\\/])-?(?:ba|z|da|k|fi)?sh$/;
+
+/**
+ * The folders these processes may keep what they have in, the likeliest first: people with two accounts give the second one
+ * a folder of its own by the variable `name`. `usual` is what it is called in the person's folder. Where one hides what it
+ * was given, or nobody is left to ask, all that are known may be it, and rather those in which `noted` finds a trace of them.
+ * What is `past` and starts again is given ours.
+ */
+export async function homesFor({ processes, past }: { processes: Running["processes"]; past?: true | undefined }, usual: string, name: string, noted?: (home: string) => Promise<boolean>): Promise<Home[]> {
+  const own: Home = { at: join(homedir(), usual), given: undefined }, set = process.env[name], ours = set ? { at: set, given: set } : own, isShell = ({ argv }: { argv: readonly string[] }): boolean => SHELL.test(argv[0] ?? "");
+  if (past) return [ours];
+  // a script that starts the program, and gives this to it alone, was given nothing itself
+  const told = await Promise.all([...processes].sort((a, b) => Number(isShell(a)) - Number(isShell(b))).map(async (one) => {
+    const key = [name, one.pid, ...one.argv].join(" ");
+    let before = kept.get(key);
+    if (!before || Date.now() - before.at >= KEPT_MS) {
+      if (kept.size > 1_000) kept.clear();
+      kept.set(key, before = { at: Date.now(), given: givenTo(one.pid, one.argv, name) });
+    }
+    const given = await before.given;
+    // one that starts just now tells no more than one that has ended
+    if (given === undefined) kept.delete(key);
+    return { ...one, given };
+  }));
+  const homes: Home[] = [], look = async (): Promise<{ all: Home[]; traced: Home[] }> => {
+    const all = [ours, ...(await homesOf(usual, set)).map((at) => at === own.at ? own : { at, given: at })];
+    return { all, traced: (await Promise.all(all.map(async (home) => await noted?.(home.at) ? home : []))).flat() };
+  };
+  let known: ReturnType<typeof look> | undefined, open = false;
+  for (const { pid, argv, given } of told) {
+    if (given === "") homes.push(own);
+    else if (given && isAbsolute(given)) homes.push({ at: given, given });
+    else if (given === null) {
+      const parent = process.platform === "linux" ? Number(/^.*\) \S+ (\d+)/s.exec(await readFile(`/proc/${pid}/stat`, "utf8").catch(() => ""))?.[1]) : NaN;
+      // the `codex` of npm starts one of the same name that hides it, and gives it what it has itself
+      if (told.some((one) => one.pid === parent && one.argv[1] !== undefined && basename(one.argv[1]) === basename(argv[0] ?? ""))) continue;
+      const same = parent ? await givenTo(parent, [], name) : null;
+      if (same && isAbsolute(same)) homes.push({ at: same, given: same });
+      homes.push(...(await (known ??= look())).traced);
+      open = true;
+    } else if (given) open = true;
+  }
+  if (open || homes.length === 0) {
+    const { all, traced } = await (known ?? look());
+    homes.push(...traced, ...all);
+  }
+  return homes.filter(({ at }, index) => homes.findIndex((one) => resolve(one.at) === resolve(at)) === index);
+}
+
+/**
+ * What a program is given so that it works in that home. What our own surroundings say of an account goes away where that is
+ * not the home we would use: `ours` are the names, of the keys and also of the address: the other one's key is not sent there.
+ */
+export const inHome = ({ given }: Home, name: string, ours: RegExp): Record<string, string | undefined> =>
+  given === (process.env[name] || undefined) ? {} : { ...Object.fromEntries(Object.keys(process.env).filter((key) => ours.test(key)).map((key) => [key, undefined])), [name]: given };
 
 /** The file as `schema` reads it; null where it is none, or another one. */
 export const readJson = async <Schema extends z.ZodMiniType>(path: string, schema: Schema): Promise<z.infer<Schema> | null> =>

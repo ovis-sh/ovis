@@ -9,6 +9,7 @@ import { Held } from "../held.tsx";
 import { useModel } from "../model.tsx";
 import { answerTo } from "../news.ts";
 import { isOpen, isTrouble, type Sent } from "../outbox.ts";
+import { later } from "../later.ts";
 import { linkTo, questionIn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { use, viewed } from "../used.ts";
@@ -19,6 +20,7 @@ import { type Acts, RowView } from "./entries.tsx";
 import { BoxAddress, Live, PictureAddress } from "./markdown.tsx";
 import { ChatReader } from "./reader.ts";
 
+const useOpened = later(() => import("./opened.tsx"));
 /** The chat of a pane, with the question that waits and the box a message is written in. */
 export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }: FaceProps) {
   const { address } = pc, connected = pc.connection === "live", draftKey = `${address}|${pane.id}`;
@@ -57,6 +59,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
     all.push(drafts.of(draftKey));
     drafts.put(draftKey, { text: all.map(({ text }) => text).filter(Boolean).join("\n"), files: all.flatMap(({ files }) => files) });
   };
+  const opened = useOpened(pane.page !== undefined);
   const answered = question && answerTo(sent, address, question);
   const answer = (options: string[], text: string | null): void => {
     if (!question) return;
@@ -69,6 +72,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
       {/* one can still answer and write, and sees what did not go */}
       <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{sent.filter((one) => isOpen(one) || isTrouble(one)).map((sent) => <RowView key={sent.request} row={{ kind: "sent", id: sent.request, sent }} reader={reader} act={act} />)}</div>}><ChatBox reader={reader} pane={pane} where={pc.name} connected={connected} known={connected || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} offer={offer} /></Held>
       {question && <Card key={question.id} question={question} behind={behind} sent={answered} answer={answer} watch={pc.watch} terminal={terminal} />}
+      {pane.page && pane.agent && opened && <opened.Opened key={pane.page.at} pc={pc} pane={pane.id} page={pane.page} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
       {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} front={front} seen={seen} live={connected} unsaid={unsaid} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}

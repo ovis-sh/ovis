@@ -73,9 +73,9 @@ const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.colu
 
 /** The fonts it is measured with are here. `document.fonts.check` says so in Safari while they are still on their way. */
 let here = false;
-const fonts = (): Promise<void> => Promise.all(["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))).then(() => { here = true; }, () => {});
+const fonts = (): Promise<void> => Promise.all([addKorean(), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
 /** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
-export const fontsReady = (): Promise<unknown> => Promise.race([Promise.all([fonts(), addKorean()]), new Promise((done) => setTimeout(done, 1_500))]);
+export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
 
 /** One terminal on the page: the engine that draws it, its connection, the fingers on it, and how it fits the room there is. */
 export class TerminalBox {
