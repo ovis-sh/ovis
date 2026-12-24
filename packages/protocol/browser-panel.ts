@@ -34,6 +34,8 @@ import { LOCAL_MACHINE } from "./machines.ts";
  * of the Ovis that keeps it alone: a window keeps such a panel apart from its own server's (`pcPanels`).
  */
 export const BROWSER_PANELS_PATH = "/api/browser-panels";
+/** The pane an SDK caller opens a page for, wherever it puts that. A header, as an Ovis of before refuses a body with a field it does not know. */
+export const FOR_PANE_HEADER = "x-ovis-for-pane";
 /** The panels one PC keeps. A panel past it is refused (`browser_panels_full`). */
 export const MAX_PANELS_PER_PC = 8;
 const MAX_URL_LENGTH = 2048;

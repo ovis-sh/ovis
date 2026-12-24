@@ -19,9 +19,10 @@ export type Told =
   /**
    * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
    * is told. Only whole paths among them count, as nobody knows the folder of the others. `apart`: nobody
-   * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so.
+   * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so. `hands`: what the person
+   * gets to read if it goes well.
    */
-  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined }
+  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined; hands?: string | undefined }
   /**
    * `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of
    * what was asked for; or only that this was a file that was not there before.
@@ -66,6 +67,10 @@ export function picturesOf(content: unknown): { pictures?: Picture[] } {
   });
   return pictures.length > 0 ? { pictures } : {};
 }
+
+/** A picture that is told without its kind, by how its bytes begin; none where that is no picture a browser draws. */
+const BEGINS = { iVBORw0KGgo: "image/png", "/9j/": "image/jpeg", R0lGOD: "image/gif", UklGR: "image/webp" };
+export const pictureOf = (data: unknown): { pictures?: Picture[] } => { const [, type] = typeof data === "string" ? Object.entries(BEGINS).find(([head]) => data.startsWith(head)) ?? [] : []; return type ? { pictures: [{ type, data: data as string }] } : {}; };
 
 /** How a task in the background ended, where that was not well. */
 export const endedOf = (status: unknown): Pick<NoteKind, "ended"> =>
@@ -220,7 +225,7 @@ const standOf = (lines: readonly Line[], tell: (line: Json) => Told[]): Stand =>
  */
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] | null, stand: Stand = "works"): Stretch {
   const entries: Entry[] = [], shown: string[] = [], opened: NonNullable<Stretch["opened"]> = [];
-  const open = new Map<string, { entry: Tool; line: number; opens: boolean }>();
+  const open = new Map<string, { entry: Tool; line: number; opens: boolean; hands: string | undefined }>();
   let ran: { at: number } | null = null, runs: Runs | undefined;
   const edits = new Edits();
   for (const item of earlier ?? []) edits.take(item);
@@ -229,21 +234,22 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       const id = `${line.at}.${index}`, changed = edits.take(item);
       if (earlier && changed) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, ...changed });
       // its place is there before its words are
-      if (item.type === "text" && !item.text.trim()) continue;
-      const began = typeof stand === "object" && isDoing(item) ? { began: stand.since } : {};
+      if (item.type === "text" && !item.text.trim() && !item.pictures) continue;
+      const began = stand !== "works" && item.type === "user" ? { began: item.at } : typeof stand === "object" && isDoing(item) ? { began: stand.since } : {};
       stand = standAfter(stand, item);
       if (item.type === "over" || item.type === "woken" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
       if (item.type === "answer") {
         const asked = open.get(item.call);
         if (asked) Object.assign(asked.entry, { ok: item.ok }, item.pictures && { pictures: item.pictures.length });
         if (asked?.opens) opened.push({ at: asked.entry.at, text: item.text });
+        if (asked?.hands && item.ok) entries.push({ type: "text", id: `${id}h`, at: asked.entry.at, text: asked.hands, update: true });
         open.delete(item.call);
       } else if (item.type === "runs") {
         runs = { ...runs, ...item.runs };
       } else if (item.type === "call") {
         const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true, ...began };
         entries.push(entry);
-        open.set(item.call, { entry, line: line.at, opens: opens(item.input) });
+        open.set(item.call, { entry, line: line.at, opens: opens(item.input), hands: item.hands });
         shown.push(shownOf(item.input) ?? "");
       } else {
         const { during: _during, call: _call, same, pictures, ...said } = item, entry = { ...said, ...pictures && { pictures: pictures.length }, ...began }, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);

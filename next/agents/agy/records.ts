@@ -63,6 +63,8 @@ function tell(line: Json): Told[] {
   const words: string = line["content"] ?? "";
   const note = (text: unknown): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: text.trim() }] : [];
   const failed = (error: unknown): Told[] => note(error).map((told) => ({ ...told, failed: true }));
+  // with a step that somebody stops the turn is over, but for a few after which it goes on
+  const stopped: Told[] = line["status"] === "CANCELED" ? [{ type: "over" }] : [];
   switch (line["type"]) {
     case "USER_INPUT": {
       const text = (/^<USER_REQUEST>([^]*)<\/USER_REQUEST>/.exec(words)?.[1] ?? words).trim();
@@ -73,11 +75,11 @@ function tell(line: Json): Told[] {
       ...words.trim() ? [{ type: "text" as const, at, text: words.trim() }] : [],
       ...((line["tool_calls"] ?? []) as Json[]).map((call, index): Told => ({ type: "call", at, call: String(step + 1 + index), name: call["name"], input: inputOf(call["args"] ?? {}), ...startsBy(call["name"], call["args"] ?? {}, at), ...EDITS.test(call["name"]) && { edits: [call["args"]?.Path] } })),
       ...failed(line["error"]),
-      ...line["tool_calls"]?.length ? [] : [{ type: "over" as const }],
+      ...line["tool_calls"]?.length ? stopped : [{ type: "over" as const }],
       ...((line["tool_calls"] ?? []) as Json[]).flatMap((call) => changedBy(call, at)),
     ];
     // a command that goes on in the background is RUNNING, and has answered all the same
-    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? ""), background: startedBy(line["status"], words), ...WAITS.test(timeless(words)) && { waits: true }, ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }, ...over(stoppedBy(words, at))];
+    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? ""), background: startedBy(line["status"], words), ...WAITS.test(timeless(words)) && { waits: true }, ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }, ...over(stoppedBy(words, at)), ...stopped];
     case "SYSTEM_MESSAGE": return over(endedBy(words, at));
     case "ERROR_MESSAGE": return failed(line["error"]);
     default: return [];
