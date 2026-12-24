@@ -15,10 +15,10 @@ import { linkTo, paneOf, tabsOf } from "../pcs.ts";
 import { isRead } from "../read.ts";
 import { HOME, screenAt } from "../way.ts";
 import { t } from "../words.ts";
-import { leadTo, letGo, typeAhead } from "../typed-ahead.ts";
 import { lastOf, viewed } from "../workspaces.ts";
 
 const useSure = later(() => import("../sure.tsx"));
+const useAhead = later(() => import("../typed-ahead.ts"));
 export function Ask(asked: ComponentProps<NonNullable<ReturnType<typeof useSure>>["Sure"]>) {
   const part = useSure();
   return part && <part.Sure {...asked} />;
@@ -47,21 +47,21 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   const [made, setMade] = useState<{ pane: string; from: string } | null>(null), [naming, name] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null), [asked, setAsked] = useState<{ tab: Tab; pane: string | undefined; ending: string } | null>(null);
   /** What is being closed, tabs and panes, until the PC says that it is gone: it does not count for what is left. */
-  const [going, setGoing] = useState<readonly string[]>([]);
+  const [going, setGoing] = useState<readonly string[]>([]), ahead = useAhead();
   // the pane it made is opened as soon as the PC tells of it, for somebody who still is where it was asked for
   useEffect(() => {
     if (!made || !pc || (made.from === screenAt(location.href) && !paneOf(pc, made.pane))) return;
     setMade(null);
-    if (made.from !== screenAt(location.href)) return letGo();
-    go(linkTo(pc, made.pane, "terminal"), true, !leadTo(`${pc.address}/v1/panes/${encodeURIComponent(made.pane)}`));
+    if (made.from !== screenAt(location.href)) return ahead?.letGo();
+    go(linkTo(pc, made.pane, "terminal"), true, ahead?.leadTo(`${pc.address}/v1/panes/${encodeURIComponent(made.pane)}`) === false);
   });
   useEffect(() => () => setAsked(null), [pc?.address, shown?.id]);
 
   const change = async (what: Change): Promise<boolean | null> => {
     setFailed(null);
-    if (what.do === "new_tab" || what.do === "split") typeAhead();
+    if (what.do === "new_tab" || what.do === "split") ahead?.typeAhead();
     const from = screenAt(location.href), outcome = await ask(pc!.address, what);
-    if (!("pane" in outcome)) letGo();
+    if (!("pane" in outcome)) ahead?.letGo();
     if ("unsure" in outcome) setFailed(t.maybeDone);
     else if ("failed" in outcome) setFailed(`${t.notDone} ${outcome.failed}`);
     else if (outcome.pane !== null) setMade({ pane: outcome.pane, from });
