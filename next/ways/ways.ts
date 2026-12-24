@@ -33,8 +33,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   "a double tap does not answer the next question": { async walk({ page, pc, open }) {
     pc.onAnswer = () => { pc.gone("question:q1"); if (pc.typed.length === 1) pc.put({ ...push("q2"), text: "Delete everything?" }); };
     await open();
-    await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     const { x, y } = (await option(page, 1).boundingBox())!;
     for (let i = 0; i < 4; i++) { await page.touchscreen.tap(x + 20, y + 20); await Bun.sleep(50); }
     await see(page.getByText("Delete everything?"));
@@ -201,6 +200,49 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual(pc.typed[1], "pay gets the second one");
   } },
 
+  "a device that may only watch is told so once, and has nothing to press that would fail": { async walk({ page, pc, open }) {
+    pc.watch = true;
+    await open();
+    await see(card(page).getByText("git push origin feat/idempotency"));
+    await see(page.getByText("This device can only watch."));
+    equal(await page.getByText("This device can only watch.").count(), 1);
+    equal(await option(page, 1).isEnabled(), false);
+    equal(await box(page).count(), 0);
+    // a note on top has no yes and no either, and what ended is read here alone
+    pc.put({ kind: "question", id: "q9", pane: "retry", asked: Date.now(), text: "Do you want to proceed?", about: "rm -rf build", options: [{ id: "1", label: "Yes", detail: null }, { id: "2", label: "No", detail: null }], many: false, write: false });
+    pc.change("retry", { status: "blocked" });
+    await see(page.locator(".note").getByRole("link", { name: "View", exact: true }));
+    equal(await page.locator(".note").getByRole("button", { name: "Yes", exact: true }).count(), 0);
+    await open("/next/pane/export");
+    await see(page.getByText("This device can only watch."));
+    await Bun.sleep(500);
+    equal(pc.forbidden, 0);
+    // and it may again
+    pc.watch = false;
+    pc.cut();
+    await see(box(page));
+    // what waited for a connection is not tried for ever where it may no more
+    pc.off = true;
+    pc.cut();
+    await write(page, "Ship it");
+    await see(page.getByText("No connection. Goes out as soon as there is one."));
+    Object.assign(pc, { off: false, watch: true });
+    await see(page.getByText("Not sent."));
+    await see(page.getByText("This device can only watch."));
+    equal(await page.getByRole("button", { name: "Try again" }).count(), 0);
+    equal(pc.forbidden, 1);
+    // what was open beside is not asked for either, nor does a name lead to a file
+    pc.watch = false;
+    pc.cut();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await see(page.locator("[data-box]"));
+    pc.watch = true;
+    pc.cut();
+    await gone(page.locator("[data-box]"));
+    equal(await page.locator("a.file").count(), 0);
+  } },
+
   "a dialog Ovis cannot read leads to the terminal": { async walk({ page, pc, open }) {
     pc.put({ ...push(), options: [] });
     await open();
@@ -351,6 +393,85 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await gone(page.getByRole("button", { name: "Stop" }));
   } },
 
+  "the model and how hard it thinks are changed at the box, and what was not confirmed is not said to be done": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    await open();
+    const pill = page.locator(".composer").getByRole("button", { name: /Opus|Sonnet/ }), choice = page.getByRole("dialog", { name: "Model and reasoning" });
+    await pill.getByText("Opus 5.6").click();
+    equal(await choice.getByRole("radio", { name: "Opus 5.6" }).getAttribute("aria-checked"), "true");
+    await see(choice.getByText("Claude Code may also keep what you pick as its default for new sessions."));
+    // the program asks whether to switch, which its PC answers: nobody here has to
+    const done = Promise.withResolvers<void>();
+    pc.changing = done.promise;
+    await choice.getByRole("radio", { name: "Sonnet 5.6" }).click();
+    await see(pill.getByText("Changing the model…"));
+    pc.put({ kind: "question", id: "q9", pane: "pay", asked: Date.now(), text: "Switch model?", about: null, options: [{ id: "1", label: "Yes, switch to Sonnet 5.6", detail: null }, { id: "2", label: "No, go back", detail: null }], many: false, write: false });
+    await Bun.sleep(300);
+    equal(await card(page).count(), 0);
+    // unless it stays: then it is another one
+    await see(card(page));
+    pc.gone("question:q9");
+    done.resolve();
+    await see(pill.getByText("Sonnet 5.6"));
+    await until(async () => await pill.getAttribute("aria-disabled") === "false");
+    // a box that has just changed from an answer to a message takes no press meant for the other
+    await Bun.sleep(700);
+    // with the keys, from the command that opens the program's own choice
+    await box(page).fill("/effort");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await see(choice);
+    await until(async () => await choice.locator(":focus").textContent() === "high");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await see(pill.getByText("xhigh"));
+    equal(await box(page).inputValue(), "");
+    deepEqual(pc.typed, ["pay takes claude-sonnet-5-6", "pay takes xhigh"]);
+
+    pc.next = (request) => ({ request, result: "refused", why: "draft" });
+    await pill.click();
+    await choice.getByRole("radio", { name: "low" }).click();
+    await see(page.locator(".composer").getByText("Not changed: somebody's words stand in the terminal's input line."));
+    pc.next = (request) => ({ request, result: "unclear" });
+    await pill.click();
+    await choice.getByRole("radio", { name: "low" }).click();
+    await see(page.locator(".composer").getByText("The agent has not confirmed the change. Check its terminal."));
+    await see(pill.getByText("xhigh"));
+    equal(pc.typed.length, 2);
+  } },
+
+  "many models are found by a word, and those with a star are the old client's": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const names = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-5.6-luna", "gpt-5.6", "gpt-5.5", "gpt-5.4", "gpt-5.3", "anthropic/claude-opus-5-6"], models = names.map((id) => ({ id, name: id, efforts: ["low", "high"], usual: null }));
+    pc.gone("question:q1");
+    pc.runs.set("pay", { model: { id: names[0]!, name: names[0]! } });
+    pc.models.delete("pay");
+    pc.models.set("count", { models });
+    pc.runs.set("count", { model: { id: names[0]!, name: names[0]! } });
+    await page.addInitScript(`localStorage.getItem("ovis:model-favorites:v1:[null,\\"local\\",\\"codex\\"]") ?? localStorage.setItem("ovis:model-favorites:v1:[null,\\"local\\",\\"codex\\"]", '["gpt-5.4"]')`);
+    await open("/next/pane/count");
+    const pill = page.locator(".composer").getByRole("button", { name: /gpt-/ }), choice = page.getByRole("dialog", { name: "Model and reasoning" });
+    await pill.click();
+    await see(choice.getByRole("searchbox"));
+    equal(await choice.getByRole("radio", { name: /gpt|claude/ }).count(), 6);
+    await see(choice.getByRole("button", { name: "Show more +2" }));
+    await choice.getByRole("button", { name: "Favorites", exact: true }).click();
+    equal(await choice.getByRole("radio", { name: /gpt|claude/ }).count(), 1);
+    await choice.getByRole("button", { name: "OpenAI", exact: true }).click();
+    equal(await choice.getByRole("radio", { name: /gpt|claude/ }).count(), 7);
+    await choice.getByRole("button", { name: "Add gpt-5.3 to favorites" }).click();
+    deepEqual(await page.evaluate(`JSON.parse(localStorage.getItem('ovis:model-favorites:v1:[null,"local","codex"]'))`), ["gpt-5.4", "gpt-5.3"]);
+    // the search reaches all of them, and Enter takes the first
+    await choice.getByRole("searchbox").fill("opus anthropic");
+    await page.keyboard.press("Enter");
+    await gone(choice);
+    await until(() => pc.typed.at(-1) === "count takes anthropic/claude-opus-5-6");
+    await page.keyboard.press("Escape");
+    // where nothing can be changed from here it only says what runs
+    await open("/next/pane/pay");
+    await see(page.locator(".composer").getByText("gpt-6.3-astra"));
+    equal(await pill.count(), 0);
+  } },
+
   "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
     pc.details.set("e1", "the whole file");
     await open();
@@ -437,7 +558,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual(await names(), all);
     // by its name, its branch, and the agents in it; a worktree is found below its folder
     await page.getByRole("button", { name: "Search" }).tap();
-    for (const [word, found] of [["landing", ["landing"]], ["refund-page", ["checkout-api", "환불 화면"]], ["재고", ["checkout-api", "brave-valley"]], ["재시도", ["checkout-api"]]] as const) {
+    for (const [word, found] of [["landing", ["landing"]], ["refund-page", ["checkout-api", "환불 화면"]], ["재고", ["checkout-api", "brave-valley"]], ["재시도", ["checkout-api"]], ["backoff", ["checkout-api"]], ["영수증", ["checkout-api", "환불 화면"]]] as const) {
       await page.getByRole("searchbox").fill(word);
       deepEqual(await names(), found);
     }
@@ -465,6 +586,8 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     // what was looked at is at rest
     const agents = page.locator(".agents");
     await agents.getByRole("button", { name: "Agents" }).tap();
+    // what a person called it comes first, then what the agent calls it
+    await see(agents.getByRole("link", { name: /^재시도 테스트\s*Backoff in the payment client · checkout-api/ }));
     await see(agents.getByRole("link", { name: "내보내기 버튼" }).getByRole("img", { name: "Done" }));
     await agents.getByText("내보내기 버튼").tap();
     await see(page.getByRole("heading", { name: "내보내기 버튼" }));
@@ -1163,10 +1286,17 @@ async function written(page: Page): Promise<void> {
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
 const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
 
+/** A card takes no press until it has been there long enough to be read, which a slow machine counts from later on. */
+async function ready(what: Locator): Promise<void> {
+  await see(what);
+  await until(async () => await what.getAttribute("aria-disabled") !== "true");
+}
+
 /** Taps once the card has been there long enough to be read. */
 async function tap(what: Locator): Promise<void> {
   await see(what);
   await Bun.sleep(700);
+  await ready(what);
   await what.tap();
 }
 

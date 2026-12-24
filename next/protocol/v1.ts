@@ -82,7 +82,10 @@ export const Pane = z.object({
   status: Status,
   /** Told with `working`: its turn has ended, and what it started in the background goes on, which wakes it when it ends. It has not finished before that. */
   background: z.optional(z.boolean()),
+  /** What somebody called it or its tab, else what its agent calls the conversation, else its folder's name. */
   title: z.string(),
+  /** What its agent calls the conversation, where that is not the title. */
+  topic: z.optional(z.string()),
   folder: z.string(),
   /** Another one whenever its chat has something new: read on from there. Told for the panes whose chat was read last. */
   chat: z.optional(z.string()),
@@ -161,13 +164,13 @@ export const keyOf = (entity: Entity): string => entity.kind === "pc" ? "pc" : `
 /**
  * One event. `all` comes first on every connection, and again to a reader too slow for the changes; it replaces
  * everything known, so there is nothing to catch up on. A `change` carries whole entities, never parts, and the keys
- * of those that are gone.
+ * of those that are gone. `watch`: the device that reads may only look, and whatever would type or change something is refused.
  */
 export const Event = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("all"), entities: z.array(z.unknown()) }),
+  z.object({ type: z.literal("all"), entities: z.array(z.unknown()), watch: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("change"), put: z.array(z.unknown()), gone: z.array(z.string()) }),
 ]);
-export type Event = { type: "all"; entities: Entity[] } | { type: "change"; put: Entity[]; gone: string[] };
+export type Event = { type: "all"; entities: Entity[]; watch?: true } | { type: "change"; put: Entity[]; gone: string[] };
 
 /** The items of a list this version knows; the others belong to a newer one. */
 export const known = <Schema extends z.ZodMiniType>(schema: Schema, items: readonly unknown[]): z.infer<Schema>[] =>
@@ -206,18 +209,18 @@ export const Seen = z.object({ since: z.nullable(time) });
 export type Seen = z.infer<typeof Seen>;
 
 /**
- * What became of an answer or a message, only as far as the PC could see it on the screen:
+ * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
  *   delivered  the program took it
  *   gone       the question is not on the screen any more; `now` is the one that is, if any. Nothing was typed
  *   refused    nothing was typed, and why: a question waits; somebody's own words stand in the line for messages; that
  *              line is not on the screen, as another view is open in the terminal; no agent runs there; the pane has gone
- *              on with another conversation
+ *              on with another conversation; the agent works, and takes a change only at rest
  *   unclear    it was typed and nothing shows that it was taken: look at the terminal
  */
 export const Receipt = z.discriminatedUnion("result", [
   z.object({ request, result: z.literal("delivered") }),
   z.object({ request, result: z.literal("gone"), now: z.nullable(Question) }),
-  z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "conversation", "failed"]) }),
+  z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"]) }),
   z.object({ request, result: z.literal("unclear") }),
 ]);
 export type Receipt = z.infer<typeof Receipt>;
@@ -230,8 +233,8 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean() }),
-  // at the end of a turn, the files its tools changed, each by its whole path. What a command changed no record tells
-  z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()) }),
+  // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells
+  z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())) }),
   /**
    * What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. `of` tells what else it is:
    *   session  another session's message; `title` is the name of that one
@@ -243,6 +246,13 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(z.enum(["session", "task", "summary", "output", "stop"])), title: z.optional(z.string()), ended: z.optional(z.enum(["failed", "cancelled"])) }),
 ]);
 export type Entry = z.infer<typeof Entry>;
+
+/**
+ * What a program runs: the model by the name it takes itself and as a person reads it, and how hard it thinks, null where
+ * nothing says so. What is left out is not known or, after `after`, as it was.
+ */
+export const Runs = z.object({ model: z.optional(z.object({ id: z.string(), name: z.string() })), effort: z.optional(z.nullable(z.string())) });
+export type Runs = z.infer<typeof Runs>;
 
 /**
  * GET /v1/panes/:pane/chat, the newest entries. With `?conversation=` of the last answer and its `&after=`, what came
@@ -260,8 +270,29 @@ export const Chat = z.object({
   before: z.nullable(z.string()),
   /** Where to go on; null in a page of older ones, and for the terminal's text. */
   after: z.nullable(z.string()),
+  runs: z.optional(Runs),
+  /** Its model can be changed at /v1/panes/:pane/model, by who names this: another one as soon as another program runs in the pane. */
+  program: z.optional(z.string()),
 });
 export type Chat = Omit<z.infer<typeof Chat>, "entries"> & { entries: Entry[] };
+
+/**
+ * GET /v1/panes/:pane/model?program=: what the program the chat named offers. `usual`: the effort a model has when nobody chose one. `keeps`: the
+ * program also takes what is picked as its default for new sessions.
+ */
+export const Models = z.object({
+  models: z.array(z.object({ id: z.string(), name: z.string(), efforts: z.array(z.string()), usual: z.nullable(z.string()) })),
+  keeps: z.optional(z.literal(true)),
+});
+export type Models = z.infer<typeof Models>;
+
+/**
+ * POST /v1/panes/:pane/model: one of the two, by the id it was listed with, in the `program` the chat named. `delivered`:
+ * the program said on its screen that it did it.
+ */
+const Name = z.string().check(z.regex(/^[\w.:/@[\]+-]{1,200}$/));
+export const ModelChange = z.union([z.object({ request, program: z.string(), model: Name }), z.object({ request, program: z.string(), effort: Name })]);
+export type ModelChange = z.infer<typeof ModelChange>;
 
 /** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/` and one of these names. */
 export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string() })) });
@@ -316,11 +347,12 @@ export type Changed = z.infer<typeof Changed>;
  *   history        so many lines of what is above the screen, where whoever looks keeps them (herdr-core). herdr 1 keeps them
  *                  itself for all who look, and the wheel moves them there
  *   take           from whoever has the terminal open, where the runtime gives it to one only (`end`, "taken")
+ *   watches        whoever looks may do no more than that, though the PC may that passes it on
  */
 export const TerminalQuery = z.object({
   viewer: id, seen: z.optional(z.coerce.number().check(z.int(), z.gte(0))),
   mark: z.optional(z.string().check(z.maxLength(100))),
-  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")),
+  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")),
   wish: z._default(z.coerce.number().check(z.int(), z.gte(0)), 0),
   history: z._default(z.coerce.number().check(z.int(), z.gte(0), z.lte(100_000)), 0),
 });

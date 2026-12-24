@@ -27,6 +27,12 @@ ran, so a row where it is `NULL` is from an older app and says nothing of any of
 nobody opened the app: leave it out when you count days of use of the app itself. Which counter belongs to which feature
 is in `scripts/telemetry-features-report.ts`.
 
+`next_narrow` and `next_wide` are the same as `narrow` and `wide`, of the new client (`next/`, at `/next`): `narrow` and `wide`
+stay today's client, so they compare with every earlier release. Each is `NULL` on a day that client was not opened at that
+width. In `active.usage`, `next_surfaces` beside `surfaces` says which kinds of screen the new client was opened on; an app
+that sends no `next_surfaces` did not count the new client. `to_next` and `to_today` count how often somebody went from one
+client's page to the other's, on the side of the page they came to. Neither says why.
+
 `setting_states` holds one row per install: which settings were changed on a phone and on a computer,
 and whether each stayed so. Every setting has a name in
 `packages/protocol/telemetry-settings.ts` or a reason in `apps/web/src/lib/settingsCounting.ts`, and a
@@ -75,9 +81,18 @@ bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "ALTER TABLE 
 bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "CREATE TABLE IF NOT EXISTS counts (day TEXT NOT NULL, install_id TEXT NOT NULL, version TEXT NOT NULL, narrow TEXT CHECK (narrow IS NULL OR json_valid(narrow)), wide TEXT CHECK (wide IS NULL OR json_valid(wide)), PRIMARY KEY (day, install_id)); CREATE INDEX IF NOT EXISTS counts_day ON counts (day);"
 bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "CREATE TABLE IF NOT EXISTS setting_states (install_id TEXT NOT NULL PRIMARY KEY, day TEXT NOT NULL, version TEXT NOT NULL, phone TEXT CHECK (phone IS NULL OR json_valid(phone)), computer TEXT CHECK (computer IS NULL OR json_valid(computer))); CREATE INDEX IF NOT EXISTS setting_states_day ON setting_states (day);"
 bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "ALTER TABLE counts ADD COLUMN host TEXT CHECK (host IS NULL OR json_valid(host))"
+bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "ALTER TABLE counts ADD COLUMN next_narrow TEXT CHECK (next_narrow IS NULL OR json_valid(next_narrow))"
+bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "ALTER TABLE counts ADD COLUMN next_wide TEXT CHECK (next_wide IS NULL OR json_valid(next_wide))"
 ```
 
 The ALTERs keep existing rows; a new column reads `NULL` on them.
+
+For 0.6 the order is: the last four statements above (`setting_states`, `host`, `next_narrow`, `next_wide`) on the staging
+database, the Worker on staging, one message of each kind there and read back, the same four on production, the Worker on
+production, then the release. The database first, because the new Worker writes the new columns; the Worker before the app,
+because the one deployed today refuses a message with a field it does not know. The new Worker takes everything the one
+before it took: `worker.test.ts` sends it what 0.5.17 to 0.5.19 send. An app released too early loses its counts only after
+14 days, but its daily active message after two.
 
 A Worker change goes to staging first: the `staging` environment in `wrangler.toml` is the same
 Worker with a database of its own, `herdr-web-ui-telemetry-staging`, at

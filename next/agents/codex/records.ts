@@ -3,7 +3,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Running } from "../agent.ts";
-import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
+import { modelOf } from "./models.ts";
+import { type Json, jsonlRecords, patched, type Told } from "../jsonl.ts";
 
 const HOME = process.env["CODEX_HOME"] ?? join(homedir(), ".codex");
 
@@ -24,7 +25,7 @@ function newest({ folder, processes, session }: Running): string[] {
 const CONTEXT = /^\s*(?:# AGENTS\.md instructions[^]*<\/INSTRUCTIONS>\s*$|<(?:environment_context|permissions instructions|turn_aborted|subagent_notification|skill|image|\/image|user_instructions)\b)/;
 
 const ASIDE = "request_user_input_async";
-const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", edits: Object.entries(changes).map(([path, change]) => change["move_path"] ?? path) }];
+const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", edits: Object.entries(changes).flatMap(([path, { type, move_path }]) => patched(type, path, move_path)) }];
 
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null, payload: Json = line["payload"] ?? {};
@@ -33,6 +34,7 @@ function tell(line: Json): Told[] {
   if (line["type"] === "compacted") return [{ type: "note", at, text: "", of: "summary" }];
   // going back to an earlier message goes on in a new file, which begins there
   if (line["type"] === "session_meta") return payload["history_base"] ? note("Conversation reverted to this point") : [];
+  if (line["type"] === "turn_context") return [{ type: "runs", runs: { model: modelOf(payload["model"]), effort: payload["effort"] ?? null } }];
   switch (payload["type"]) {
     case "turn_aborted": return [...note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null).map((told) => ({ ...told, of: "stop" as const })), { type: "over" }];
     case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }];

@@ -1,15 +1,15 @@
 import { expect, it, setSystemTime } from "bun:test";
 import { join } from "node:path";
-import { Event, type Pane } from "../protocol/v1.ts";
+import { Event } from "../protocol/v1.ts";
 import { arrange } from "./core.ts";
 import { appLayout as layoutOf, ownLayout } from "./core-layout.ts";
 import { createNext } from "./index.ts";
 import { List } from "./list.ts";
-import { type Reading, type Runtime, titleOf } from "./runtime.ts";
+import type { Found, Reading, Runtime } from "./runtime.ts";
 
 const reading: Reading = {
   version: "1", workspaces: [{ kind: "workspace", id: "w", name: "shop", panes: ["p"], tabs: ["t"] }], tabs: [{ kind: "tab", id: "t", name: null, shape: { pane: "p" }, alone: null }],
-  panes: [{ kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status: "working", title: "Fix", folder: "/shop" }],
+  panes: [{ kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status: "working", given: null, titled: "Fix", terminal: "1", folder: "/shop" }],
   marks: new Map([["p", "1"]]),
 };
 const appLayout = (document: unknown) => layoutOf(document, (terminal) => !terminal.includes("/"));
@@ -120,6 +120,16 @@ it("ends the stream with the right to read it", async () => {
   expect(released).toBe(true);
 });
 
+it("tells a device that may only look that it is one", async () => {
+  const told = async (types: boolean): Promise<unknown> => {
+    const reader = (await createNext(fake({ reading })).fetch(new Request("http://pc/v1/events"), undefined, null, types))!.body!.getReader();
+    const { watch } = Event.parse(JSON.parse(new TextDecoder().decode((await reader.read()).value).replace("data: ", ""))) as { watch?: true };
+    await reader.cancel();
+    return watch;
+  };
+  expect([await told(false), await told(true)]).toEqual([true, undefined]);
+});
+
 it("listens to nothing once the right to read ended, even before the first event", async () => {
   let released = false;
   const list = new List(fake({ reading }), "desk");
@@ -137,7 +147,7 @@ it("keeps nothing for a reader that fell behind, and tells it everything afresh"
   const list = new List(fake(now), "desk");
   const reader = (await createNext(fake(now), null, null, undefined, undefined, list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
   const next = async (): Promise<unknown> => Event.parse(JSON.parse(new TextDecoder().decode((await reader.read()).value).replace("data: ", "")));
-  const title = (words: string): Promise<void> => { now.reading = { ...reading, panes: [{ ...reading.panes[0]!, title: words }] }; return list.refresh(); };
+  const title = (words: string): Promise<void> => { now.reading = { ...reading, panes: [{ ...reading.panes[0]!, titled: words }] }; return list.refresh(); };
   expect(await next()).toMatchObject({ type: "all" });
   for (const words of ["One", "Two", "Three"]) await title(words);
   expect(await next()).toMatchObject({ type: "all", entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { title: "Three" }] });
@@ -221,14 +231,9 @@ it("shows a herdr-core turn as finished until somebody looked, on whichever clie
 
 it("takes an agent that says its commands still run as one at work in the background, and the same words of another as nothing", () => {
   const read = (app: string, msg?: string): unknown => {
-    const [{ status, background, since }] = arrange([{ address: "t1", state: "live", cwd: "/", labels: {}, status: { app, state: "working", msg }, status_ms: 5, records: {} }], null, []).panes as [Pane];
+    const [{ status, background, since }] = arrange([{ address: "t1", state: "live", cwd: "/", labels: {}, status: { app, state: "working", msg }, status_ms: 5, records: {} }], null, []).panes as [Found];
     return { status, background, since };
   };
   expect(read("claude-code", "2 shells still running")).toEqual({ status: "working", background: true });
   for (const said of [read("claude-code"), read("claude-code", "Fixing the login"), read("codex", "2 shells still running")]) expect(said).toEqual({ status: "working", since: 5 });
-});
-
-it("calls an agent by what it works on, and by its folder while only its shell has named the terminal", () => {
-  const titled = (said: string) => titleOf(null, { id: "claude", name: "Claude Code" }, said, "/home/sam/shop");
-  expect(["✳ Fix the login", "/review the login", "sam@desk: ~/shop", "~/shop", "/home/sam/shop", "/srv/old", ""].map(titled)).toEqual(["Fix the login", "/review the login", "shop", "shop", "shop", "shop", "shop"]);
 });

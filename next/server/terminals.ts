@@ -1,5 +1,6 @@
 import type * as z from "zod/mini";
 import { TerminalQuery, type TerminalWord, ViewerWord } from "../protocol/v1.ts";
+import type { Until } from "./index.ts";
 import type { Runtime } from "./runtime.ts";
 import { focusOf, type Grid, type Look, type Looks, same, type Terminal } from "./terminal.ts";
 import type { Turns } from "./turns.ts";
@@ -62,20 +63,31 @@ export class Terminals {
 
   constructor(private readonly runtime: Runtime, private readonly turns: Turns) {}
 
-  /** `types`: whether it may type, and size the terminal, or only look. null: the address is not as it has to be. */
-  connect(pane: string, query: URLSearchParams, types: boolean): Wired | null {
+  /** `may`: whether it may type, and size the terminal, or only look, and `until` when it may do neither any more. null: the address is not as it has to be. */
+  connect(pane: string, query: URLSearchParams, may: boolean, until?: Until): Wired | null {
     const asked = TerminalQuery.safeParse(Object.fromEntries(query));
     if (!asked.success) return null;
-    let viewer: Viewer | undefined, mine: Wire | undefined;
+    const types = may && !asked.data.watches;
+    let viewer: Viewer | undefined, mine: Wire | undefined, over: (() => void) | undefined;
     return {
-      bind: (wire) => { viewer = this.#enter(mine = wire, pane, asked.data, types); },
+      bind: (wire) => {
+        const one = viewer = this.#enter(mine = wire, pane, asked.data, types);
+        // nor is what it sent before typed then
+        over = until?.(() => {
+          this.#viewers.delete(one.key);
+          if (one.wire === wire) this.#leave(one, false);
+        });
+      },
       message: (message) => {
         // what still comes on a connection that another one has followed is sent again there
         if (!viewer?.place || viewer.wire !== mine) return;
         if (typeof message === "string") this.#hear(viewer, viewer.place, message, types);
         else if (types && message.length) this.#type(viewer, viewer.place, message);
       },
-      close: (code) => { if (viewer && viewer.wire === mine) this.#leave(viewer, code === undefined); },
+      close: (code) => {
+        over?.();
+        if (viewer && viewer.wire === mine) this.#leave(viewer, code === undefined);
+      },
     };
   }
 
@@ -278,7 +290,10 @@ export class Terminals {
     void viewer.last.then(() => {
       const { room } = place;
       room.places.delete(place);
-      if (room.typist === place) delete room.typist;
+      if (room.typist === place) {
+        delete room.typist;
+        void room.terminal.then((terminal) => paint(room, terminal), () => {});
+      }
       this.#size(place, false);
       if (room.places.size) return;
       if (this.#rooms.get(room.pane) === room) this.#rooms.delete(room.pane);

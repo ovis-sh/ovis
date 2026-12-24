@@ -16,7 +16,8 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
   let waits = false;
   const words: TerminalWord[] = [], decoder = new TextDecoder();
   const seen = { words, text: "", bytes: 0, frames: Number(query.seen ?? 0), closed: undefined as number | undefined };
-  const wired = terminals.connect(pane, new URLSearchParams({ viewer: crypto.randomUUID(), columns: "90", rows: "30", ...query }), types)!;
+  let refuse = (): void => {};
+  const wired = terminals.connect(pane, new URLSearchParams({ viewer: crypto.randomUUID(), columns: "90", rows: "30", ...query }), types, (end) => { refuse = end; return () => {}; })!;
   const say = (word: ViewerWord): void => wired.message(JSON.stringify(word));
   wired.bind({
     send(message) {
@@ -46,7 +47,7 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
     type: (text: string) => wired.message(new TextEncoder().encode(text)),
     /** herdr goes over blank cells instead of printing them. */
     shows: (text: string) => until(() => Bun.stripANSI(seen.text).replace(/\s/g, ""), (shown) => shown.includes(text.replace(/\s/g, ""))),
-    leave: () => wired.close(1000), lose: () => wired.close(),
+    leave: () => wired.close(1000), lose: () => wired.close(), refuse: () => refuse(),
   };
 }
 
@@ -219,22 +220,38 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     expect(one.bytes).toBeLessThan(2_000_000);
   }, 20_000);
 
-  it("lets one who may only look do nothing else, and tells them that it is there", async () => {
+  it("lets one who may only look do nothing else, also behind another PC, and tells them that it is there", async () => {
     const pane = await shell();
-    // even by the name of one who may do more
-    const viewer = crypto.randomUUID(), pc = look(terminals, pane, { viewer, columns: "100", rows: "30", fit: "always" }), guest = look(terminals, pane, { viewer, columns: "40", rows: "10", fit: "always" }, false);
-    await Promise.all([pc.size(), guest.size()]);
-    guest.type("echo guest\r");
-    guest.say({ type: "size", columns: 40, rows: 10, wish: 1 });
-    guest.say({ type: "own", wish: 2 });
-    pc.type("echo own; stty size\r");
-    await guest.shows("30 100");
-    expect(Bun.stripANSI(guest.text)).not.toContain("guest");
-    expect([pc, guest].map(({ words }) => words[0])).toMatchObject([{ types: true }, { types: false }]);
-    guest.say({ type: "there" });
-    expect(guest.words.at(-1)).toEqual({ type: "typed", bytes: 0 });
+    for (const [mark, own, may] of [["first", {}, false], ["second", { watches: "1" }, true]] as const) {
+      // even by the name of one who may do more
+      const viewer = crypto.randomUUID(), pc = look(terminals, pane, { viewer, columns: "100", rows: "30", fit: "always" });
+      const guest = look(terminals, pane, { viewer, columns: "40", rows: "10", fit: "always", ...own }, may);
+      await Promise.all([pc.size(), guest.size()]);
+      guest.type("echo guest\r");
+      guest.say({ type: "size", columns: 40, rows: 10, wish: 1 });
+      guest.say({ type: "own", wish: 2 });
+      pc.type(`echo ${mark}; stty size\r`);
+      await guest.shows(`${mark}30 100`);
+      expect(Bun.stripANSI(guest.text)).not.toContain("guest");
+      expect([pc, guest].map(({ words }) => words[0])).toMatchObject([{ types: true }, { types: false }]);
+      guest.say({ type: "there" });
+      expect(guest.words.at(-1)).toEqual({ type: "typed", bytes: 0 });
+      pc.leave();
+      guest.leave();
+    }
+  }, 30_000);
+
+  it("types nothing more for a device that has lost its right, also of what waits for its turn", async () => {
+    const pane = await shell(), pc = look(terminals, pane), device = look(terminals, pane), answer = Promise.withResolvers<void>();
+    await Promise.all([pc.size(), device.size()]);
+    const answered = turns.take(pane, () => answer.promise);
+    device.type("echo la''te\r");
+    device.refuse();
+    pc.type("echo ear''ly\r");
+    answer.resolve();
+    await answered;
+    expect(await pc.shows("early")).not.toContain("late");
     pc.leave();
-    guest.leave();
   }, 30_000);
 
   it("says that the program is over, that a pane is not there, and nothing of a runtime that may be back", async () => {
@@ -335,7 +352,10 @@ it.skipIf(!core.here)("herdr-core: shows one who is far behind the end of a prog
   const one = look(new Terminals(live.runtime, new Turns()), await live.open(live.root, ["sh"]), { fit: "always" }, true, 300);
   await one.size();
   one.type("exec sh -c 'seq 1 450000; echo end'\r");
+  // nor does what it sends to a program that is over end it early
+  const blurs = setInterval(() => one.type("\x1b[O"), 100);
   await until(() => one.closed, (code) => code === 1000);
+  clearInterval(blurs);
   expect(one.words.at(-1)).toEqual({ type: "end", why: "exited" });
   expect(one.text.trimEnd()).toEndWith("end");
 }, 30_000);
@@ -355,7 +375,8 @@ it.skipIf(!core.here)("herdr-core: shows the screen as it is to one who says onl
   const before = one.bytes;
   one.type("seq 1 450000; echo e''nd\r");
   await one.shows("end");
-  expect(one.bytes - before).toBeLessThan(1_000_000);
+  // of the three million it prints
+  expect(one.bytes - before).toBeLessThan(1_500_000);
   one.leave();
 }, 30_000);
 

@@ -18,13 +18,15 @@ export const Logo = ({ height }: { height: number }) => <>{[["for-dark", logoDar
 const MARKS = new Map(Object.entries(import.meta.glob<string>("./marks/*.svg", { query: "?raw", import: "default", eager: true }))
   .map(([path, svg]) => [path.slice("./marks/".length, -".svg".length), svg]));
 
-/** The agent's mark; an unknown one has its first letter, a plain terminal its icon. */
+/** The agent's mark; an unknown one has its first letter in a circle, a plain terminal its icon. */
 export function Mark({ agent, size = 18, tint = "" }: { agent: { id: string; name: string } | null; size?: number; tint?: string }) {
   const svg = agent && MARKS.get(agent.id);
   const given = { className: `mark grid flex-none place-items-center overflow-hidden not-italic ${tint}`, style: { width: size, height: size }, "aria-hidden": true };
   if (svg) return <i {...given} dangerouslySetInnerHTML={{ __html: svg }} />;
-  return <i {...given}>{agent ? <b className="grid size-full place-items-center rounded-xs bg-key text-2xs">{agent.name.slice(0, 1).toUpperCase()}</b> : <SquareTerminal size={size} />}</i>;
+  return <i {...given}>{agent ? <b className="grid size-full place-items-center rounded-full border border-current bg-raised text-2xs" style={{ color: `oklch(0.65 0.13 ${hueOf(agent.id)})` }}>{agent.name.slice(0, 1).toUpperCase()}</b> : <SquareTerminal size={size} />}</i>;
 }
+/** Always the same colour for one name, and mostly another for another. */
+const hueOf = (name: string): number => Array.from(name).reduce((hash, char) => (hash * 31 + char.codePointAt(0)!) % 360, 0);
 
 /** How a pane stands, as the one small sign the tabs and the list have for it. At rest it has none. */
 export function StatusSign({ status, failed = false, background = false }: { status: Status; failed?: boolean | undefined; background?: boolean | undefined }): ReactNode {

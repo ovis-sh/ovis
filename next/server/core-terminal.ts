@@ -11,7 +11,7 @@ const EXITED = /"reason":"(?:exited|killed)"/;
  */
 const BEHIND = AHEAD / 2, BEHIND_MS = 1_000, FEWER_LINES = 1_000;
 /** What waited in herdr-core comes so soon after there is room for it again. */
-const AT_ONCE_MS = 200;
+const AT_ONCE_MS = 500;
 
 function sizeOf({ columns, rows }: Grid): Buffer {
   const size = Buffer.alloc(4);
@@ -24,28 +24,36 @@ function sizeOf({ columns, rows }: Grid): Buffer {
  * A terminal of herdr-core. Whoever typed last there sets its size, with all that types through an attachment of its own.
  * So those who look are observers, which herdr-core tells the size but never asks for one, and one more attachment types
  * for them all: in the size somebody here wants, else in the one the terminal has, which then stays as it is.
+ * `program`: the process it runs. Where that was lost herdr-core may start a shell in its place.
  */
-export function coreTerminal(socket: string, terminal: string, now: Grid, wanted: Grid | null): Terminal {
+export function coreTerminal(socket: string, terminal: string, now: Grid, wanted: Grid | null, program: number | null | undefined): Terminal {
   const frames = new Frames(socket);
   let hand: Promise<Channel> | undefined, display: object | undefined;
   /** What was asked for here last, and who is to know when somebody at the PC has given it another size since: then that stays. */
   let given: Grid | null = null, taken: (() => void) | undefined;
   /** Typing and sizes go one after another: each goes by what herdr-core made of the one before. */
   let last: Promise<unknown> = Promise.resolve();
-  const inTurn = (act: () => Promise<void>): Promise<void> => {
-    const done = last.then(act);
+  const inTurn = (act: () => Promise<unknown>): Promise<void> => {
+    const done = last.then(act).then(() => {});
     last = done.catch(() => {});
     return done;
   };
-  /** The size it has: on one connection herdr-core has done all that was said before it answers. */
-  const see = async (): Promise<void> => {
-    const { cols, rows, state } = await frames.call("terminal.get", { terminal }) as { cols: number; rows: number; state: string };
-    if (state !== "live") throw new Error(`${terminal} is over`);
+  /** The size it has: on one connection herdr-core has done all that was said before it answers. false: its program is over, which those who look are told after its last words. */
+  const see = async (): Promise<boolean> => {
+    const { cols, rows, state, pid } = await frames.call("terminal.get", { terminal }) as { cols: number; rows: number; state: string; pid?: number | null };
+    if (state !== "live") return false;
+    // who is still behind in reading has not seen that: nothing meant for the one before goes to it, and all open it anew
+    if (pid && (program ??= pid) !== pid) {
+      frames.end();
+      throw new Error(`${terminal} has another program`);
+    }
     now = { columns: cols, rows };
-    if (!taken || !given || same(now, given)) return;
-    const tell = taken;
-    [wanted, taken] = [null, undefined];
-    tell();
+    if (taken && given && !same(now, given)) {
+      const tell = taken;
+      [wanted, taken] = [null, undefined];
+      tell();
+    }
+    return true;
   };
 
   /** What is printed goes to the observers; here it is only let go by. `resumed`: it takes the size from nobody. */
@@ -68,7 +76,7 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
   };
   const type = async (bytes: Uint8Array): Promise<void> => {
     const focus = focusOf(bytes);
-    await see();
+    if (!await see()) return;
     // where nobody here wants a size no attachment stays, which herdr-core would take the size of. Whose screen loses the focus types nothing
     const passing = !wanted, channel = await (!wanted ? attachment(now, focus === false) : focus === false && hand ? hand : sized(wanted));
     try {
@@ -83,8 +91,7 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
   const size = async (grid: Grid | null, whenTaken?: () => void): Promise<void> => {
     taken = whenTaken;
     if (taken && given) {
-      await see();
-      if (!taken) return;
+      if (!await see() || !taken) return;
     }
     wanted = grid;
     if (wanted) return void await sized(wanted);

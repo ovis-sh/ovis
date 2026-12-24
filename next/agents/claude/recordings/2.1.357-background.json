@@ -36,5 +36,11 @@
   "ok"
  ],
  "before": null,
- "after": "6963"
+ "after": "6963",
+ "runs": {
+  "model": {
+   "id": "claude-haiku-4-5",
+   "name": "Haiku 4.5"
+  }
+ }
 }
