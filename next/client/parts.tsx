@@ -60,10 +60,14 @@ export function StatusSign({ status, failed = false, background = false }: { sta
 /** All that works breathes as one, whenever it was shown or moved: each of its animations counts from the beginning of the page. */
 const inStep = ({ currentTarget }: AnimationEvent): void => { for (const breath of currentTarget.getAnimations()) breath.startTime = 0; };
 
+const matching = (query: string): (() => boolean) => {
+  const media = matchMedia(query), listen = (changed: () => void): (() => void) => { media.addEventListener("change", changed); return () => media.removeEventListener("change", changed); };
+  return () => useSyncExternalStore(listen, () => media.matches);
+};
 /** Whether the window has the one narrow layout, a phone's: one box at a time. */
-const narrow = matchMedia("(max-width: 768px)");
-const onNarrow = (changed: () => void): (() => void) => { narrow.addEventListener("change", changed); return () => narrow.removeEventListener("change", changed); };
-export const useNarrow = (): boolean => useSyncExternalStore(onNarrow, () => narrow.matches);
+export const useNarrow = matching("(max-width: 768px)");
+/** Whether the bar of a pane has room for all its buttons beside the list, and for its tabs. */
+export const useRoomy = matching("(min-width: 1000px)");
 
 /** The time, anew every `every` milliseconds, for "8m" and the like. */
 export const useNow = (every = 10_000): number => useSyncExternalStore((changed) => {

@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { type Cell, cells, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, upTo } from "../screen.ts";
+import { type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, upTo } from "../screen.ts";
 
 /**
  * Claude Code draws all its dialogs alike since 2.1.340, and this reads that one form: a rule across the pane, what it is
@@ -188,6 +188,8 @@ function box(screen: Screen): Cell[] | null {
 const SIGN = /^❯\s?(?:\[⧉ [^\]]+\])?/;
 export const written = (screen: Screen): string | null => box(screen)?.map(({ char }) => char).join("").replace(SIGN, "").trim() ?? null;
 
+/** Its tip for a new conversation, and how to get at the messages that wait. */
+const HINT = /^(?:Try "[^"]*"$|Press\s+up\s+to\s+edit\b)/;
 /** Claude's own words in the empty box, null when somebody typed there; undefined where that cannot be told. */
 function greyIn(screen: Screen): string | null | undefined {
   const found = box(screen);
@@ -198,9 +200,15 @@ function greyIn(screen: Screen): string | null | undefined {
   const words = text.slice(from).trim();
   if (!words) return "";
   let length = 0;
-  const typed = found.filter(({ char }) => (length += char.length) > from && char.trim());
-  // the cursor is drawn over the first grey letter
-  if (typed.slice(1).every(({ dim }) => dim) && typed.length > 1 && (typed[0]!.dim || typed[0]!.inverse)) return words;
+  const all = found.filter(({ char }) => (length += char.length) > from), typed = all.filter(({ char }) => char.trim());
+  const [first, ...rest] = typed, cursor = all.find(({ inverse }) => inverse), under = colorsUnder(screen);
+  // The cursor is drawn over the first letter of its own words, or nowhere, and somebody may have moved theirs there. In a
+  // dark theme they are dim. In a light one, or somebody's own, they have the colour of what stands under the box, and a
+  // command that was typed may have the same. Without colours only its hints are known
+  const isOwn = rest.length === 0 ? false : rest.every(({ dim }) => dim) ? first!.dim || cursor === first
+    : rest.every(({ dim, color }) => dim || under.has(color)) ? first!.char !== "/" && (cursor ? cursor === first : under.has(first!.color))
+    : under.size === 0 && (!cursor || cursor === first) && HINT.test(words);
+  if (isOwn) return words;
   return screen.includes("\x1b[") ? null : undefined;
 }
 
@@ -222,8 +230,7 @@ export const background = {
   },
 };
 
-/** Not its tip for a new conversation, nor how to get at the messages that wait. */
 export function suggestion(screen: Screen): string | null {
   const grey = greyIn(screen);
-  return grey && !/^(?:Try "|Press up to )/.test(grey) ? grey : null;
+  return grey && !HINT.test(grey) ? grey : null;
 }

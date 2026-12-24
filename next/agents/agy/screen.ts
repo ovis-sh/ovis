@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { dedented, joined, linesOf, numbered, paragraphs, showsText } from "../screen.ts";
+import { cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, showsText } from "../screen.ts";
 
 /**
  * Antigravity draws a dialog under a title over a rule: what it is about, what it asks, the answers with `>` at one of
@@ -120,19 +120,29 @@ export function press(screen: Screen, { options: ids, text }: Choice): Press | n
   return asked.many ? to(Math.min(cursor, write - 1), "enter", true) : to(chosen[0]!, "enter", true);
 }
 
-/** The line stands between two rules over the status line, with no words of Antigravity's own in it. */
+/** What its empty line says of the mode it is in, in the colour of the status line under it. */
+const MODE = /^(?:Auto|Accept-edits|Plan|Best-of-N) mode: /;
+
+/** Where the line stands, between two rules over the status line: its first row, and the one behind its last. What it runs in the background has a rule of its own under them. */
+function place(lines: readonly string[]): [from: number, end: number] | null {
+  const rules = lines.flatMap((line, at) => /^─{8,}$/.test(line) ? [at] : []), last = rules.at(-1) ?? 0;
+  const runs = lines.slice(rules.at(-2)! + 1, last), [top, end] = /^ +● \[/.test(runs[0] ?? "") && runs.every((line) => /^ /.test(line)) ? rules.slice(-3) : rules.slice(-2);
+  const under = lines.slice(last + 1).filter(Boolean);
+  return end === undefined || !/^[>!](?: |$)/.test(lines[top! + 1]!) || under.length === 0 || under.length > 3 || areKeys(under[0]!, Bun.stringWidth(lines[last]!)) ? null : [top! + 1, end];
+}
+
 export function input(screen: Screen): "empty" | "draft" | null {
   const typed = written(screen);
   return typed === null ? null : typed === "" ? "empty" : "draft";
 }
 
-/** All that stands in its line; null where that is not on the screen. */
+/** All that somebody typed into its line; null where that is not on the screen. */
 export function written(screen: Screen): string | null {
-  const lines = linesOf(screen);
-  const end = lines.findLastIndex((line) => /^─{8,}$/.test(line));
-  const top = lines.findLastIndex((line, at) => at < end && /^─{8,}$/.test(line));
-  const under = lines.slice(end + 1).filter(Boolean);
-  if (top < 0 || !/^[>!](?: |$)/.test(lines[top + 1]!) || under.length === 0 || under.length > 3 || areKeys(under[0]!, Bun.stringWidth(lines[end]!))) return null;
-  const typed = lines.slice(top + 1, end).join("\n");
-  return typed.startsWith("!") ? typed : typed.slice(1).trim();
+  const lines = linesOf(screen), at = place(lines);
+  if (!at) return null;
+  const typed = lines.slice(...at).join("\n");
+  if (typed.startsWith("!")) return typed;
+  const words = typed.slice(1).trim(), under = colorsUnder(screen);
+  const isMode = MODE.test(words) && screen.split(/\r?\n/).slice(...at).flatMap(cells).filter(({ char }) => char.trim()).slice(1).every(({ color }) => under.has(color));
+  return isMode ? "" : words;
 }
