@@ -6,7 +6,7 @@ import type { Chats } from "./chats.ts";
 import { createNext, type Host } from "./index.ts";
 import { until } from "./live.fixture.ts";
 import type { Runtime } from "./runtime.ts";
-import { same } from "./writing.ts";
+import { same, settled } from "./writing.ts";
 
 const LOOKS = readFileSync(new URL("../agents/claude/recordings/2.1.357-writes-tools.screens", import.meta.url), "utf8").split("\n\f\n");
 const [FIRST, SECOND] = ["먼저 테스트를 돌려 보겠습니다.", "세 개가 통과했습니다. 이제 앞쪽을 봅니다.\n\n`src`를 읽는 중입니다."] as const;
@@ -141,4 +141,11 @@ it("knows the words of a screen in the text they come from", () => {
   expect(same("1. One\n   1. First\n   2. Second\n2. Two and [three](https://example.com/3) and four", "1. One\n   1. First\n   1. Second\n2. Two and three (https://example.com/3) and four")).toBe(true);
   expect(same("I look at the state of the parser.", "I look at the state of the server.")).toBe(false);
   expect(same("Now I look at the tests, and then I run them all.", "Now I look")).toBe(false);
+});
+
+it("leaves out the signs of a text that nothing closes or follows yet", () => {
+  const all = "Two **bold** words, `a * b` and [a link](https://example.com).\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```ts\nconst a = 2 ** 3;\n```\n\n1. One\n- Two";
+  const shown = ["Two **bo", "Two **bold*", "words, `a *", "and [a li", "(https://ex", "\n\n| a | b |\n|--", "2 ** 3", "\n\n1.", "One\n-"].map((end) => settled(all.slice(0, all.indexOf(end) + end.length)));
+  expect(shown.map((text) => text.split("\n").at(-1))).toEqual(["Two bo", "Two bold", "Two **bold** words, a *", "Two **bold** words, `a * b` and a li", "Two **bold** words, `a * b` and a link", "", "const a = 2 ** 3", "", ""]);
+  expect(settled(all)).toBe(all);
 });
