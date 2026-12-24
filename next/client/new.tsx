@@ -34,8 +34,8 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
   if (address === null && first) setAddress(first.address);
   // one that is off, or whose Ovis is too old for this, is not offered, but whoever had chosen it keeps what they wrote
   const offered = may.filter((one) => one === pc || (shown.includes(one) && !isSaid(one)));
-  // the only one there is needs no name, but one that stands in for a PC that is off does
-  const choice = at["workspace"] === undefined && offered.length > 0 && (!pc || shown.length > 1) && <Field label={t.pc}><div className="flex flex-wrap gap-2" role="group" aria-label={t.pc}>
+  // the only one there is needs no name, but one that stands in for a PC that is off or hidden does
+  const choice = at["workspace"] === undefined && offered.length > 0 && (!pc || may.length > 1) && <Field label={t.pc}><div className="flex flex-wrap gap-2" role="group" aria-label={t.pc}>
     {offered.map((one) => <button key={one.address} type="button" aria-pressed={one === pc} className={CHOICE} onClick={() => setAddress(one.address)}>{one.name || one.address}</button>)}
   </div></Field>;
   return (
