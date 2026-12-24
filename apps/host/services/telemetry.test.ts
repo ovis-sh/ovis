@@ -2075,7 +2075,7 @@ describe("telemetry counts", () => {
       event: "counts", day: "2026-10-08", install_id: telemetry.status().active.install_id, version: "0.5.5",
       narrow: { counts: { chat_send: 3, view_terminal_by_header: 2, view_terminal_claude: 2 }, shown: ["composer", "view_switch_header"] },
       wide: { counts: { composer_voice: 4, inbox_enter: 2 }, shown: ["composer_voice"] },
-      host: { counts: {}, shown: [] },
+      host: { counts: {}, shown: [] }, next_narrow: null, next_wide: null,
     }]);
     expect(savedFile(stateDir).counts).toEqual([]);
     clock.now += DAY_MS;

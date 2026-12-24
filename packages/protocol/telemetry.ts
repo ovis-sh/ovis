@@ -290,7 +290,8 @@ export interface TelemetryAgentDay {
 }
 
 /**
- * One day's use of the app on this install: which kinds of screen opened it and how they reached
+ * One day's use of the app on this install: which kinds of screen opened today's client (`surfaces`) and the new one
+ * (`next_surfaces`, absent from an app older than its count) and how they reached
  * the server (sorted, no repeats), how many prompt answers went from it to an agent, how many pane
  * alerts reached a device, and how many of those were tapped. Counts only: never which pane, agent,
  * device or time. A newer app adds `agents` (each kind of agent seen that day, TelemetryAgentDay) and
@@ -305,12 +306,14 @@ export interface TelemetryUsage {
   alerts_opened: number;
   agents?: Partial<Record<TelemetryHarness, TelemetryAgentDay>>;
   answers?: Partial<Record<TelemetryAnswerWay, TelemetryBucket>>;
+  /** the kinds of screen the new client (next/) was opened on; a receiver deployed before it refuses it, so the Worker goes out first */
+  next_surfaces?: TelemetrySurface[];
 }
 
 export type TelemetryUsageCount = "prompt_answers" | "alerts_delivered" | "alerts_opened";
 
 export function emptyUsage(): TelemetryUsage {
-  return { surfaces: [], ingress: [], prompt_answers: 0, alerts_delivered: 0, alerts_opened: 0, agents: {}, answers: {} };
+  return { surfaces: [], ingress: [], prompt_answers: 0, alerts_delivered: 0, alerts_opened: 0, agents: {}, answers: {}, next_surfaces: [] };
 }
 
 /** A sorted, duplicate-free array of `choices` values, or null. Empty is valid. */
@@ -330,7 +333,7 @@ export function telemetrySurface(value: unknown): TelemetrySurface | null {
 }
 
 const USAGE_KEYS = ["surfaces", "ingress", "prompt_answers", "alerts_delivered", "alerts_opened"];
-const USAGE_KEY_SETS = [USAGE_KEYS, [...USAGE_KEYS, "agents", "answers"]];
+const USAGE_KEY_SETS = [USAGE_KEYS, [...USAGE_KEYS, "agents", "answers"], [...USAGE_KEYS, "agents", "answers", "next_surfaces"]];
 
 /** A plain object whose own keys are all strings from `choices` (none may be left out), or null. */
 function choiceRecord(choices: readonly string[], value: unknown): Record<string, unknown> | null {
@@ -391,7 +394,9 @@ export function telemetryUsage(value: unknown): TelemetryUsage | null {
   const usage: TelemetryUsage = { surfaces, ingress, prompt_answers: record["prompt_answers"] as number, alerts_delivered: record["alerts_delivered"] as number, alerts_opened: record["alerts_opened"] as number };
   if (expected.length === USAGE_KEYS.length) return usage;
   const agents = usageAgents(record["agents"], record["answers"]);
-  return agents && { ...usage, ...agents };
+  if (!agents || !expected.includes("next_surfaces")) return agents && { ...usage, ...agents };
+  const next_surfaces = sortedChoices(TELEMETRY_SURFACES, record["next_surfaces"]);
+  return next_surfaces && { ...usage, ...agents, next_surfaces };
 }
 
 /** the agents and answers as text in one order, missing ones as none */
@@ -402,7 +407,7 @@ const agentsText = (usage: TelemetryUsage): string => JSON.stringify([
 
 export function sameUsage(a: TelemetryUsage, b: TelemetryUsage): boolean {
   return a.prompt_answers === b.prompt_answers && a.alerts_delivered === b.alerts_delivered && a.alerts_opened === b.alerts_opened
-    && a.surfaces.join() === b.surfaces.join() && a.ingress.join() === b.ingress.join() && agentsText(a) === agentsText(b);
+    && a.surfaces.join() === b.surfaces.join() && a.ingress.join() === b.ingress.join() && (a.next_surfaces ?? []).join() === (b.next_surfaces ?? []).join() && agentsText(a) === agentsText(b);
 }
 
 /** One install's activity for one UTC day, exactly as sent to /v1/active. `day` is the UTC date (YYYY-MM-DD) of the browser visit, not of delivery. */
@@ -473,6 +478,8 @@ const TELEMETRY_PLAIN_COUNTERS = [
   "composer_artifacts", "composer_btw", "composer_long_paste", "delegated_tasks", "file_save", "ghostty_import", "herdr_prefix",
   "key_bar_own_key", "pull_requests_open", "sidebar_filter", "sidebar_list_switch", "sidebar_peek", "tab_pin",
   "terminal_attach", "terminal_double_tap_paste", "terminal_password_field", "theme_file", "usage_open",
+  // from one client's page to the other's: the new one's (next/), or today's. Neither why nor where in it
+  "to_next", "to_today",
   "chat_send",
   "composer_attach", "composer_hold", "composer_paste_send", "composer_quick_reply", "composer_slash", "composer_stop", "composer_suggestion", "composer_voice",
   "inbox_enter", "inbox_filter", "inbox_leave", "inbox_open", "inbox_rail_alerts", "inbox_rail_inbox", "inbox_rail_pcs", "inbox_rail_settings", "inbox_rail_waiting", "inbox_search",
@@ -522,8 +529,8 @@ export type TelemetryShown = typeof TELEMETRY_SHOWN[number];
  * are bottom sheets) is narrow, any other wide. One definition for every count.
  */
 export type TelemetryWidth = "narrow" | "wide";
-/** The side of a day a count belongs to: the width of the page it was made in, or `host` for what needs no page. */
-export type TelemetryCountSide = TelemetryWidth | "host";
+/** The side of a day a count belongs to: the width of the page it was made in, today's client or the new one (`next_`), or `host` for what needs no page. */
+export type TelemetryCountSide = TelemetryWidth | `next_${TelemetryWidth}` | "host";
 
 /**
  * A day's count as it leaves the PC: 1 for 1-2, 2 for 3-9, 3 for 10-29, 4 for 30 or more. A name
@@ -547,7 +554,9 @@ export interface TelemetryWidthCounts {
  * `version` is the app's version that day. A width the app was not used at that day is null. The
  * kinds of agent, screen and way in of the day are in that day's active row, never in here. `host` is what ran without a
  * page (TELEMETRY_HOST_COUNTERS), empty when nothing did: a day without it was kept by an app older than the feature counts, so
- * what that day did not count is not known. A receiver deployed before it existed refuses it and the PC keeps the day, so the Worker goes out first.
+ * what that day did not count is not known. `narrow` and `wide` are of today's client; `next_narrow` and `next_wide`, both or neither, of
+ * the new one (next/), null where it was not opened and absent from an app older than its count.
+ * A receiver deployed before one of them existed refuses it and the PC keeps the day, so the Worker goes out first.
  */
 export interface TelemetryCounts {
   event: "counts";
@@ -557,6 +566,8 @@ export interface TelemetryCounts {
   narrow: TelemetryWidthCounts | null;
   wide: TelemetryWidthCounts | null;
   host?: TelemetryWidthCounts;
+  next_narrow?: TelemetryWidthCounts | null;
+  next_wide?: TelemetryWidthCounts | null;
 }
 
 /** How many days back a counts message may name: it goes once its day has ended, so a PC off for a while still sends it. */
