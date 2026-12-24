@@ -1,8 +1,9 @@
 /** Records an agent keeps as a file of JSON values, one per line, only ever added to: the entries, read from its end. */
+import { constants } from "node:fs";
 import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { Entry, Runs } from "../protocol/v1.ts";
-import type { Records, Stretch } from "./agent.ts";
+import type { About, Records, Stretch } from "./agent.ts";
 
 export type Json = Record<string, any>;
 type Without<Kind, Key extends string> = Kind extends unknown ? Omit<Kind, Key> : never;
@@ -230,8 +231,20 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
   return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes }, ...runs && { runs }, ...opened.length > 0 && { opened } };
 }
 
-export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
+async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
+  // whoever reads a pipe waits for somebody who writes
+  await using file = await open(record, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  const own = await file.stat();
+  if (!own.isFile()) throw new Error("This is no ordinary file");
+  return await read(file, own.size);
+}
+/** All of a small file beside a record. */
+export const beside = (path: string): Promise<string> => reading(path, async (file, size) => { if (size > 1_000_000) throw new Error("This is too large"); return await file.readFile("utf8"); });
+
+/** `about`: what the first and the last lines of a file say of it. Without a title it is called by the first words of the person's. */
+export function jsonlRecords({ of, tell: told, place: placed = () => null, about = () => null }: {
   of: Records["of"]; tell: (line: Json) => Told[]; place?: (line: Json) => Place | null;
+  about?: (record: string, lines: readonly Json[]) => Promise<Named | null> | Named | null;
 }): Records {
   /** A line of a shape that is not known tells nothing, and keeps nobody from reading the others. */
   const tell = (line: Json): Told[] => { try { return told(line); } catch { return []; } };
@@ -250,10 +263,6 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
       to = more[0]?.at ?? to;
     }
     return told;
-  };
-  const reading = async <Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> => {
-    await using file = await open(record);
-    return await read(file, (await file.stat()).size);
   };
   return {
     of,
@@ -307,5 +316,20 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
     }),
     // it only grows
     mark: async (record) => String((await stat(record)).size),
+    about: (record) => reading(record, async (file, size) => {
+      // a picture in the first message makes one long line of it
+      for (let first = WINDOW; ; first *= 4) {
+        const head = await linesIn(file, 0, Math.min(size, first)), tail = size > first ? await linesIn(file, Math.max(first, size - WINDOW), size) : [];
+        const lines = [...head, ...tail].map(({ value }) => value), known = await about(record, lines);
+        const title = known && (known.title || lines.flatMap(tell).flatMap((item) => item.type === "user" ? item.text : [])[0]);
+        if (title) return { ...known, title: titled(title), at: (await file.stat()).mtimeMs };
+        if (first >= Math.min(size, TURN)) return null;
+      }
+    }),
   };
 }
+
+export type Named = Omit<About, "title" | "at"> & { title?: string | null | undefined };
+
+/** A title in one line, as long as one is read. */
+export const titled = (text: string): string => text.trim().replace(/\s+/g, " ").slice(0, 200);
