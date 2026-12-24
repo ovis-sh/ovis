@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { agentOf } from "../agents/index.ts";
@@ -260,12 +260,16 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: makes a wor
     expect((await runtime.worktrees!(workspace)).map(({ path, branch, open }) => [path, branch, open])).toEqual([[shop, "main", workspace], [folder, "fix/pay", ids[0]], [join(root, ".herdr/worktrees/shop/there"), "there", ids[1]]]);
 
     // of a name with no plain letter in it herdr makes none for a folder, and has the same one for all of them
-    const names = ["로그인", "결제", ...runtime.kind === "herdr-core" ? [] : ["fix-pay"]], panes = [];
+    const names = ["로그인", "결제", ...runtime.kind === "herdr-core" ? [] : ["fix-pay", "주문"]], panes = [], gone = join(root, ".herdr/worktrees/shop/주문");
+    // git keeps a checkout in mind whose folder somebody deleted by hand
+    git("worktree", "add", "-q", "-b", "gone", gone);
+    rmSync(gone, { recursive: true });
     for (const branch of names) panes.push((await act({ do: "new_worktree", workspace, branch }))!);
     const others = await Promise.all(panes.map(of));
     expect(others.map((one) => one?.branch)).toEqual(names);
-    expect(others.slice(1).map((one) => basename(one!.folder!))).toEqual(["결제", "fix-pay-2"].slice(0, names.length - 1));
+    expect(others.slice(1).map((one) => basename(one!.folder!))).toEqual(["결제", "fix-pay-2", "주문-2"].slice(0, names.length - 1));
     for (const one of others) await act({ do: "delete_worktree", workspace: one!.id, folder: one!.folder! });
+    git("worktree", "prune");
 
     expect(await act({ do: "open_worktree", workspace, path: folder })).toBe(pane);
     await act({ do: "close_workspace", workspace: ids[0]! });

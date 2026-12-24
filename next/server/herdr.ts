@@ -73,13 +73,14 @@ const Listed = z.object({ path: z.string(), branch: text, is_detached: z.boolean
 /** A checkout of a large repository takes its time. */
 const GIT_MS = 55_000;
 
-/** A folder that is free, beside the one that git says is taken, and called as the branch is. */
-function freeBeside(refused: string, branch: string): string | null {
-  const taken = /'((?:[A-Za-z]:)?[\\/][^'\n]+)'/.exec(refused)?.[1], name = branch.replaceAll("/", "-");
-  if (!taken || !existsSync(taken)) return null;
+/** In git's own words, which herdr asks for in English: there is such a folder, or there was one until somebody deleted it by hand. */
+const TAKEN = /fatal: '([^'\n]+)' (?:already exists|is a missing but already registered worktree)/;
+/** A free folder beside the one that is taken, called as the branch is. */
+function freeBeside(taken: string, branch: string): string {
+  const name = branch.replaceAll("/", "-");
   for (let n = 1; ; n++) {
     const folder = join(dirname(taken), n === 1 ? name : `${name}-${n}`);
-    if (!existsSync(folder)) return folder;
+    if (folder !== taken && !existsSync(folder)) return folder;
   }
 }
 
@@ -255,9 +256,13 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         case "close_workspace": await keepsWorktrees(({ workspace_id }) => workspace_id === change.workspace); await act("workspace.close", { workspace_id: change.workspace }); break;
         case "new_tab": return made(z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null, label: change.name })).root_pane);
         case "new_worktree": {
-          const create = (path?: string): Promise<unknown> => byGit("worktree.create", { branch: change.branch, base: change.base, label: change.name, focus: false, ...path && { path } });
           // herdr calls the folder by the plain letters and digits of the branch: 로그인 and 결제 both go to `worktree`
-          return made(z.object({ root_pane: Made }).parse(await create().catch((error: Error) => { const path = freeBeside(error.message, change.branch); if (!path) throw error; return create(path); })).root_pane);
+          const create = (path?: string, left = 5): Promise<unknown> => byGit("worktree.create", { branch: change.branch, base: change.base, label: change.name, focus: false, ...path && { path } }).catch((error: Error) => {
+            const taken = TAKEN.exec(error.message)?.[1];
+            if (!taken || left === 0) throw error;
+            return create(freeBeside(taken, change.branch), left - 1);
+          });
+          return made(z.object({ root_pane: Made }).parse(await create()).root_pane);
         }
         case "open_worktree": return made(z.object({ root_pane: Made }).parse(await byGit("worktree.open", { path: change.path, focus: false })).root_pane);
         case "delete_worktree": {
