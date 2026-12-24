@@ -1,0 +1,281 @@
+import { SignedOutError } from "../../../../packages/account/service-wire.ts";
+import { ACCOUNT_SESSION_EVENT, indexedAccountStore, watchAccountWrites } from "../../../../packages/account/store.ts";
+import { browserCandidates, browserPcOpen } from "../lib/account/browserPcs.ts";
+import { type AccountListing, signedInAccount } from "../lib/account/useAccountPcs.ts";
+import { indexedDeviceStore, SAVED_PCS_CHANGED_EVENT, watchSavedDeviceWrites } from "../lib/relay/device.ts";
+import { LISTED, stillReady } from "../lib/nextShell.ts";
+import { nativeDirectSocket, nativeDirectTailnet } from "../lib/relay/directSocket.ts";
+import type { OtherPcCandidate, OtherPcsDeps, OtherPcTransport } from "../lib/relay/otherPcs.ts";
+import { PC_RECHECK_MS } from "../lib/relay/pcHub.ts";
+import { pcRefusal } from "../lib/relay/pcRefusals.ts";
+import { asEventStream } from "../lib/relay/relayStreams.ts";
+import { readRemovals, subscribeRemovals } from "../lib/relay/removedPcs.ts";
+import { revokeResourceUrl } from "../lib/relay/resources.ts";
+import { failureOf } from "../lib/relay/shellState.ts";
+import { compareVersions, parseVersion } from "../lib/relay/skew.ts";
+import { openRelayTransport, type RelayTransport } from "../lib/relay/transport.ts";
+import { CarrierDownError } from "../lib/transport.ts";
+import { kept, ready, remember, says, type Shown, sleep, until } from "./shown.ts";
+import { holdBack } from "./socket.ts";
+
+/** After an open that failed, and longer after each one more: until then who asks hears at once that the PC is away. Whoever looks at the page again asks anew. */
+const AGAIN_MS = 1_500, LONGEST_MS = 60_000;
+/** Between two tries to listen where a connection that seems to be there takes no request, and so many of them. */
+const SOON_MS = 100, TRIES = 5;
+/** So long a PC that this device does not know is looked for in the account, whose service may be slow; and so soon this device's records are read again after they could not be. */
+const ACCOUNT_MS = 10_000, RECORDS_MS = 5_000;
+/** The last release without the new screens. What is built from main says it is this one too, so it is asked. */
+const WITHOUT = parseVersion("0.5.19")!;
+
+type Why = ReturnType<typeof failureOf>;
+/** One of the two is too old for the other, and this device is not let in, or not before somebody has said so. All else is a PC that is not there. */
+const OLD: ReadonlySet<Why> = new Set<Why>(["pc-older", "app-older", "needs-update"]), SHUT: ReadonlySet<Why> = new Set<Why>(["revoked", "identity-changed", "offer-changed", "account-refused", "not-in-account", "not-added-yet"]);
+/** In what way a PC that is not there is not there, as the new client reads it (next/client/pc.ts). */
+function answerFor(error: unknown): Response {
+  if (error instanceof SignedOutError) return says(401, "signed_out");
+  const why = failureOf(error, { code: false, paired: true });
+  if (OLD.has(why)) return says(409, "pc_update_required");
+  return SHUT.has(why) ? says(401, "signed_out") : says(503, "machine_offline");
+}
+
+/** With what a PC is opened. The relay of a pairing is no part of that while it is open: the one it came by may be written into it. */
+const openedWith = ({ relay, browser, saved }: OtherPcCandidate, open: boolean): string => JSON.stringify([
+  browser && [browser.account, browser.signInId, browser.serverPublicKey, relay], saved && [saved.deviceId, saved.publicSpki, saved.serverPublicKey, open || saved.relay],
+]);
+
+type Opens = (away: (yes: boolean) => void) => OtherPcsDeps["open"];
+/** As today's shell opens the PCs beside the page's own: by the account where it lists the PC, else by the pairing, and in an app also without the relay. `away` hears what the relay says of the PC long before the wait for it is over. */
+const opens: Opens = (away) => browserPcOpen(undefined, (offer, options) => {
+  const direct = nativeDirectSocket();
+  return openRelayTransport(offer, { ...options, onAssigned: (online) => { away(online === false); }, ...direct ? { directSocket: direct, directTailnet: nativeDirectTailnet() } : {} });
+});
+
+/** One PC this device reaches by itself. Its connection is opened by the first request, and then held by the transport. */
+export class PhonePc {
+  #transport: OtherPcTransport | undefined;
+  #opening: Promise<OtherPcTransport> | undefined;
+  #failed: { readonly error: unknown; readonly until: number; readonly pause: number } | undefined;
+  /** While it is opened: the relay has nobody for this PC, which may still come. */
+  #away = Promise.withResolvers<void>();
+  readonly #closed = new AbortController();
+  /** Who waits for its connection, told once there is none to wait for any more. */
+  readonly #waits = new Set<() => void>();
+  readonly #open: OtherPcsDeps["open"];
+
+  /** `told` hears of a PC that only today's screens can open: its Ovis is from before the new ones, or it does not let this device in. */
+  constructor(readonly candidate: OtherPcCandidate, private readonly told: () => void, open = opens) {
+    this.#open = open((yes) => { if (yes) this.#away.resolve(); });
+  }
+
+  /** Its transport, once it was reached; null where it cannot be. */
+  async connected(): Promise<OtherPcTransport | null> { const transport = await this.#up(); return transport instanceof Response ? null : transport; }
+
+  /** Whether what it is opened with is still so. Under another sign-in or a new pairing it is another one: nothing of this one is used for that. */
+  isStill(now: OtherPcCandidate): boolean {
+    const open = this.#transport !== undefined || this.#opening !== undefined;
+    // a pairing made while the account holds it open is for the next time
+    const { saved, ...account } = now, same = !this.candidate.saved && this.#transport && saved ? account : now;
+    return openedWith(this.candidate, open) === openedWith(same, open);
+  }
+
+  close(): void {
+    this.#closed.abort();
+    const transport = this.#transport;
+    this.#gone();
+    transport?.close();
+  }
+  #gone(): void {
+    this.#transport = undefined;
+    for (const look of [...this.#waits]) look();
+  }
+
+  /** Somebody looks at the page again. */
+  wake(): void {
+    if (this.#failed) this.#failed = { ...this.#failed, until: 0, pause: AGAIN_MS };
+    // too many windows had this PC open, and one of them is wanted now
+    if (this.#transport?.unreached === "places") this.#transport.reconnectNow?.();
+  }
+
+  /** Its transport, whose connection may be down just now; or why it has none. */
+  async #up(signal?: AbortSignal | null): Promise<OtherPcTransport | Response> {
+    if (this.#closed.signal.aborted) return says(503, "machine_offline");
+    if (this.#transport) return this.#transport;
+    // only somebody's press opens it again, and that is on today's page
+    const refused = pcRefusal(this.candidate.server_id);
+    if (refused) { this.told(); return answerFor(refused); }
+    if (!this.#opening && this.#failed && Date.now() < this.#failed.until) return answerFor(this.#failed.error);
+    const lost = (error: unknown): void => {
+      if (this.#closed.signal.aborted) return;
+      const pause = Math.min(this.#failed ? this.#failed.pause * 2 : AGAIN_MS, LONGEST_MS);
+      this.#failed = { error, until: Date.now() + pause, pause };
+      this.#gone();
+      if (answerFor(error).status !== 503) this.told();
+    };
+    if (!this.#opening) {
+      this.#away = Promise.withResolvers();
+      this.#opening = this.#open(this.candidate.server_id, this.#closed.signal, lost, this.candidate)
+        .then((opened) => {
+          if (this.#closed.signal.aborted) { opened.close(); throw new CarrierDownError(); }
+          this.#failed = undefined;
+          return this.#transport = opened;
+        }, (error: unknown) => { lost(error); throw error; })
+        .finally(() => { this.#opening = undefined; });
+      // whoever asked for it may be gone when it fails
+      this.#opening.catch(() => {});
+    }
+    const offline = this.#away.promise.then(() => says(503, "machine_offline"));
+    try { return await until(Promise.race([this.#opening, offline]), signal); } catch (error) { signal?.throwIfAborted(); return answerFor(error); }
+  }
+
+  /**
+   * `target` begins at the root of this PC. What only listens waits until the connection is back. All else is told at once
+   * where it is gone, and soon where the first is still being made (ready), that the PC has not heard of it: nothing is
+   * typed later than somebody meant it.
+   */
+  async fetch(target: string, init: RequestInit = {}): Promise<Response> {
+    const { signal } = init, listens = /^(?:\/pc\/[^/]+)?\/v1\/events(?:\?|$)/.test(target);
+    // so it keeps nobody waiting who wants to go over to a better connection
+    if (listens) asEventStream(init);
+    for (let tries = TRIES; ;) {
+      const transport = this.#transport ?? await ready(this.#up(signal), init);
+      if (transport instanceof Response) return transport;
+      try {
+        if (listens && !await this.#carrier(transport, signal)) return says(503, "machine_offline");
+        const version = parseVersion((transport as Partial<RelayTransport>).server?.version ?? "");
+        // the oldest of them would end the connection over a header it does not know
+        if (version && compareVersions(version, WITHOUT) < 0) return this.#tooOld();
+        const answer = await transport.fetch(target, init);
+        if (!listens || !answer.ok || answer.headers.get("content-type")?.startsWith("text/event-stream")) return answer;
+        // an Ovis from before the new screens answers with its own page
+        void answer.body?.cancel();
+        return this.#tooOld();
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (!(error instanceof CarrierDownError) && !listens) throw error;
+        if (!listens || --tries === 0) return says(503, "machine_offline");
+        // the connection went while it was asked: it is asked again on the next one
+        await until(sleep(SOON_MS), signal);
+      }
+    }
+  }
+
+  #tooOld(): Response {
+    this.told();
+    return says(409, "pc_update_required");
+  }
+
+  /** Waits for the connection: false once `transport` is over and there will be none. */
+  async #carrier(transport: OtherPcTransport, signal?: AbortSignal | null): Promise<boolean> {
+    let stop: (() => void) | undefined, look = (): void => {};
+    const come = new Promise<void>((resolve) => { look = () => { if (transport.route !== undefined || this.#transport !== transport) resolve(); }; });
+    this.#waits.add(look);
+    try {
+      stop = transport.onRouteChange?.(look);
+      look();
+      await until(come, signal);
+      return this.#transport === transport;
+    } finally { stop?.(); this.#waits.delete(look); }
+  }
+
+  /** Once there is a connection to open it on, until `signal`. */
+  async openSocket(target: string, signal?: AbortSignal): Promise<WebSocket> {
+    const transport = await this.#up(signal);
+    if (transport instanceof Response || !await this.#carrier(transport, signal)) throw new CarrierDownError();
+    const socket = transport.openSocket(target) as unknown as WebSocket;
+    holdBack(transport, socket);
+    return socket;
+  }
+
+  async address(target: string, signal: AbortSignal): Promise<string> {
+    const transport = await this.#up(signal);
+    if (transport instanceof Response) throw new CarrierDownError();
+    const address = await transport.resourceUrl(target, signal);
+    if (address.startsWith("blob:")) signal.addEventListener("abort", () => { revokeResourceUrl(address); }, { once: true });
+    return address;
+  }
+}
+
+/** Where this device keeps its pairings and its sign-in, and whom it asks for the account's PCs. */
+const RECORDS = { devices: indexedDeviceStore, accounts: indexedAccountStore, account: signedInAccount };
+
+/** The PCs this device reaches by itself: those it was paired with, and those of the account somebody is signed in to. `shown` is told of them, and `told` of one that only today's screens can open, or that this device was told to forget. */
+export class PhonePcs {
+  readonly #pcs = new Map<string, PhonePc>();
+  readonly #account: Pick<ReturnType<typeof signedInAccount>, "list">;
+  readonly #known: Promise<void>;
+  /** The account asked for a PC that this device does not know: after a sign-in the first list may still be on its way. */
+  #sought: Promise<void> | undefined;
+  /** Who is signed in: null for nobody, undefined until it was read. */
+  #signIn: string | null | undefined;
+  #read = -Infinity;
+  #again: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private readonly shown: Shown, private readonly told: (serverId: string) => void, private readonly from: { devices: Pick<typeof indexedDeviceStore, "list">; accounts: Pick<typeof indexedAccountStore, "get">; account: () => Pick<ReturnType<typeof signedInAccount>, "list"> } = RECORDS) {
+    this.#account = from.account();
+    this.#known = this.#look();
+    watchSavedDeviceWrites();
+    window.addEventListener(SAVED_PCS_CHANGED_EVENT, () => void this.#look());
+    subscribeRemovals(() => void this.#look());
+    // somebody signed in or out, in this window or another: the PCs of the account come or go at once
+    watchAccountWrites();
+    window.addEventListener(ACCOUNT_SESSION_EVENT, () => void this.#look());
+    const wake = (): void => {
+      if (document.hidden) return;
+      for (const pc of this.#pcs.values()) pc.wake();
+      // what this page was not told of while it lay aside, too
+      void this.#look();
+      if (Date.now() - this.#read > PC_RECHECK_MS) void this.#ask();
+    };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
+    window.addEventListener("focus", wake);
+    // the PCs come first: the account may be slow, and names none that this device does not know but a new one
+    setTimeout(wake, 1_000);
+  }
+
+  /** One that this page may have shown before the device's records were read is waited for, and one of the account until that was asked once. */
+  readonly find = async (serverId: string): Promise<PhonePc | undefined> => {
+    await this.#known;
+    if (!this.#pcs.has(serverId)) await (this.#sought ?? this.#seek());
+    return this.#pcs.get(serverId);
+  };
+  #seek(): Promise<void> { return this.#sought = Promise.race([this.#ask(), sleep(ACCOUNT_MS)]); }
+
+  async #ask(): Promise<void> {
+    this.#read = Date.now();
+    try {
+      const listing = await this.#account.list("directory", "remote");
+      remember(LISTED, listing);
+      // just after a sign-in the account does not know this device yet: it is asked again as soon as somebody looks
+      if (listing && !listing.browserSignInId) this.#read = -Infinity;
+    } catch (error) {
+      if (!(error instanceof SignedOutError)) console.warn("Ovis: the account's PCs could not be read", error instanceof Error ? error.name : error);
+    }
+    // also where the account says that this sign-in is over
+    await this.#look();
+  }
+
+  /** Finds out which they are. What was found before holds where this device's records cannot be read, until they can be. */
+  readonly #look = async (): Promise<void> => {
+    try { await this.#compare(); } catch (error) {
+      console.warn("Ovis: the PCs of this device could not be read", error instanceof Error ? error.name : error);
+      if (!this.#again) this.#again = setTimeout(() => { this.#again = undefined; void this.#look(); }, RECORDS_MS);
+    }
+  };
+  async #compare(): Promise<void> {
+    const [devices, session] = await Promise.all([this.from.devices.list(), this.from.accounts.get("session")]);
+    const before = this.#signIn;
+    this.#signIn = session?.sign_in_id ?? null;
+    stillReady(this.shown.page, session?.sign_in_id ?? "");
+    // what the account said last, so that its PCs open before it is asked again: each PC still decides whom it lets in.
+    // It is read after both, so that of two looks the later one has the later list
+    const listing = kept<AccountListing>(LISTED), account = listing && session?.account === listing.account && session.sign_in_id === listing.browserSignInId ? listing : null;
+    const candidates = browserCandidates(account?.pcs ?? [], [], "", account?.account ?? "", account?.browserSignInId ?? "", readRemovals(), devices);
+    const were = [...this.#pcs.keys()];
+    for (const [id, pc] of this.#pcs) if (!candidates.some((now) => now.server_id === id && pc.isStill(now))) { this.#pcs.delete(id); pc.close(); }
+    for (const candidate of candidates) if (!this.#pcs.has(candidate.server_id)) this.#pcs.set(candidate.server_id, new PhonePc(candidate, () => { this.told(candidate.server_id); }));
+    this.shown.set(candidates.map(({ server_id, name }) => ({ server_id, name })));
+    for (const id of were) if (!this.#pcs.has(id)) this.told(id);
+    if (before !== undefined && before !== this.#signIn) void this.#seek();
+  }
+}

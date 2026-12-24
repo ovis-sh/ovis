@@ -32,8 +32,8 @@ export interface Way {
   download?: (url: string) => Promise<"saved" | "again" | "too_large" | "update" | "failed" | null>;
   /** Is told what the PCs show, whenever that is something else: alerts of them that stand on this device may be over. */
   shows?: (pcs: readonly { readonly address: string; readonly connection: string; readonly entities: ReadonlyMap<string, Entity> }[]) => void;
-  /** Shows a file in a tab of its own. */
-  openAlone: (url: string) => void;
+  /** Shows a file in a tab of its own. Without it that is not offered. */
+  openAlone?: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's Ovis itself, which shows the PC where it can. */
   today: (pc?: string, pane?: string, view?: string) => string;
 }
