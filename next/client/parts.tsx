@@ -13,9 +13,8 @@ export const TOOL = "relative grid size-8.5 flex-none place-items-center rounded
 /** A tool in a row that is not as high as a button. */
 export const SMALL = "relative grid size-6.5 flex-none place-items-center rounded-sm text-dim hover:bg-hover hover:text-strong touch:size-11";
 
-/** On a PC each pane, and each box beside them, is a card, and its head tells what it is. */
+/** On a PC each pane, and each box beside them, is a card. */
 export const CARD = "flex min-h-0 flex-1 flex-col border-hair bg-panel wide:overflow-hidden wide:rounded-md wide:border data-on:border-accent/60";
-export const HEAD = "@container flex h-8 flex-none items-center gap-1.5 border-b border-hair pr-0.75 pl-2.5 text-xs touch:h-11";
 
 /** Where a phone's header ends. */
 export const UNDER = "top-[calc(3.25rem+env(safe-area-inset-top,0px))]";

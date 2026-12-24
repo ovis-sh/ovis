@@ -24,6 +24,7 @@ import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
 import { HOME, screenAt, today } from "../way.ts";
 import { t } from "../words.ts";
+import { Head } from "./head.tsx";
 import { Panes } from "./split.tsx";
 import { Ask, Strip, useLayout } from "./tabs.tsx";
 
@@ -161,8 +162,9 @@ export function PaneScreen(props: ScreenProps) {
       {narrow && strip}
       {layout.said}
       {pc && pane ? <div className="flex min-h-0 flex-1">
-        <div className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} workspace={workspace} tab={tab} shown={pane} layout={layout} faces={(one) => switchOf(one, false)}
-          status={(one) => !one.agent || away ? null : isRead(seen, `${address}|${one.id}`, one) ? "idle" : one.status}
+        <div className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
+          head={several ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} faces={switchOf(one, false)}
+            status={!one.agent || away ? null : isRead(seen, `${address}|${one.id}`, one) ? "idle" : one.status} /> : undefined}
           face={(one) => <Faces {...props} pc={pc} pane={one} shown={faceShown(one)} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} />}
       </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}</p>}

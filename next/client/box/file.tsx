@@ -78,7 +78,7 @@ interface Given extends BoxProps { path: string }
 
 function Tools({ pc, pane, path, choices }: Omit<Given, "ends"> & { choices: readonly Choice[] }) {
   const whole = urlOf(pc.address, pane.id, path, { download: "" });
-  return <More label={t.more} head={path} trigger={<Ellipsis size={18} />} choices={[
+  return <More label={t.more} head={path} look={TOOL} trigger={<Ellipsis size={18} />} choices={[
     ...choices, { icon: Link, label: t.copyPath, act: () => void copy(wholePath(pane, path)) }, { icon: Download, label: t.download, ...download ? { act: () => download?.(whole) } : { href: whole } },
   ]} />;
 }

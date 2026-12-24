@@ -1,12 +1,11 @@
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { fair, panesIn, shareAt } from "../../protocol/shape.ts";
-import type { Pane, Shape, Tab, Workspace } from "../../protocol/v1.ts";
+import type { Pane, Shape, Tab } from "../../protocol/v1.ts";
 import { go } from "../go.ts";
-import { CARD, useNarrow } from "../parts.tsx";
+import { CARD } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, paneOf } from "../pcs.ts";
 import { t } from "../words.ts";
-import { Head } from "./head.tsx";
 import type { Layout } from "./tabs.tsx";
 
 /** A part of a tab, each number a share of the whole. */
@@ -34,15 +33,14 @@ export function place(shape: Shape, area = WHOLE, path: boolean[] = []): { panes
 const css = ({ left, top, width, height }: Area) => ({ left: `${left * 100}%`, top: `${top * 100}%`, width: `${width * 100}%`, height: `${height * 100}%` });
 
 /**
- * The panes of a tab as they stand in it, each with its head; one that has the tab for itself, and any on a phone,
- * has none. `face` draws what is in a pane, `faces` what goes from one face of it to the other, and `shown` is the one
- * the address names.
+ * The panes of a tab as they stand in it, each under its `head`. Without heads the one the address names, `shown`, has
+ * all the room, as in a tab of its own and on a phone. `face` draws what is in a pane.
  */
-export function Panes({ pc, workspace, tab, shown, status, layout, face, faces }: { pc: PcView; workspace: Workspace | undefined; tab: Tab | undefined; shown: Pane; status: (pane: Pane) => Pane["status"] | null; layout: Layout; face: (pane: Pane) => ReactNode; faces: (pane: Pane) => ReactNode }) {
-  const narrow = useNarrow(), canvas = useRef<HTMLDivElement>(null);
+export function Panes({ pc, tab, shown, layout, head, face }: { pc: PcView; tab: Tab | undefined; shown: Pane; layout: Layout; head: ((pane: Pane) => ReactNode) | undefined; face: (pane: Pane) => ReactNode }) {
+  const canvas = useRef<HTMLDivElement>(null);
   // a line that was drawn aside stays there until the PC says where it is now
   const [drawn, setDrawn] = useState<{ of: Shape; path: boolean[]; share: number } | null>(null);
-  const several = !narrow && tab !== undefined && panesIn(tab.shape).length > 1, alone = !several || tab.alone !== null;
+  const alone = !head || !tab || tab.alone !== null;
   const shape: Shape = alone ? { pane: shown.id } : drawn?.of === tab.shape ? shareAt(tab.shape, drawn.path, drawn.share) : tab.shape;
   const { panes, dividers } = place(shape);
   // in one order whatever the shape: an element that is moved loses the place of what scrolls in it
@@ -56,7 +54,7 @@ export function Panes({ pc, workspace, tab, shown, status, layout, face, faces }
     <div ref={canvas} className="relative min-h-0 flex-1">
       {panes.flatMap(({ id, area }) => {
         const pane = paneOf(pc, id);
-        return pane ? [<Frame key={id} pc={pc} pane={pane} on={pane === shown} area={area} head={several && workspace && <Head pc={pc} workspace={workspace} tab={tab} pane={pane} on={pane === shown} status={status(pane)} faces={faces(pane)} layout={layout} />}>{face(pane)}</Frame>] : [];
+        return pane ? [<Frame key={id} pc={pc} pane={pane} on={pane === shown} area={area} head={head?.(pane)}>{face(pane)}</Frame>] : [];
       })}
       {layout.may && !tab?.fixed && dividers.map((divider) => <Handle key={`${divider.path.map(Number).join("")} ${divider.between}`} {...divider} canvas={canvas} onDraw={(to) => setDrawn(to === null ? null : { of: tab!.shape, path: divider.path, share: to })} onDone={(to) => void share(divider.path, to)} />)}
     </div>
@@ -67,7 +65,7 @@ export function Panes({ pc, workspace, tab, shown, status, layout, face, faces }
 function Frame({ pc, pane, on, area, head, children }: { pc: PcView; pane: Pane; on: boolean; area: Area; head: ReactNode; children: ReactNode }) {
   const choose = (): void => { if (!on) go(linkTo(pc, pane.id), true); };
   return (
-    <section style={css(area)} aria-label={pane.title} onPointerDownCapture={choose} onFocusCapture={choose} className="absolute flex flex-col wide:p-0.75">
+    <section style={css(area)} aria-label={pane.title} onPointerDownCapture={choose} onFocus={choose} className="absolute flex flex-col wide:p-0.75">
       <div data-on={(head && on) || undefined} className={CARD}>{head}{children}</div>
     </section>
   );

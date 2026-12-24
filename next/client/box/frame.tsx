@@ -14,7 +14,7 @@ export interface Ends {
 }
 
 /** On a phone the page is the box, and its tools are those of a header. */
-export const TOOL = `${SMALL} max-wide:size-8.5 max-wide:touch:size-11`;
+export const TOOL = `${SMALL} max-wide:size-8.5 max-wide:text-text`;
 
 export interface BoxProps { pc: PcView; pane: Pane; ends: Ends }
 
