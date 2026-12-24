@@ -69,7 +69,7 @@ export class Terminals {
         // what still comes on a connection that another one has followed is sent again there
         if (!viewer?.place || viewer.wire !== mine) return;
         if (typeof message === "string") this.#hear(viewer, viewer.place, message, types);
-        else if (types) this.#type(viewer, viewer.place, message);
+        else if (types && message.length) this.#type(viewer, viewer.place, message);
       },
       close: (code) => { if (viewer && viewer.wire === mine) this.#leave(viewer, code === undefined); },
     };

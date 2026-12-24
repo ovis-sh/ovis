@@ -57,7 +57,8 @@ export async function changeCore(
   };
   /** What a terminal of the same workspace is labeled with too, so that neither its name nor its worktree goes with the first one that is closed. */
   const shared = ({ name, panes }: Workspace): Record<string, string> => {
-    const tree = seen.terminals.find((terminal) => panes.includes(terminal.address) && checkoutOf(terminal))?.labels["ovis.worktree"];
+    // the same one that says where the workspace works
+    const tree = panes.map((pane) => seen.terminals.find(({ address }) => address === pane)!).find(checkoutOf)?.labels["ovis.worktree"];
     return { "ovis.workspace": name, ...tree ? { "ovis.worktree": tree } : {} };
   };
   const mayChange = (now: Seen): void => {

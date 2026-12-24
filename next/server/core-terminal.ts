@@ -44,9 +44,11 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
   /** Settles once herdr-core has all that was typed. */
   let typed: Promise<unknown> = Promise.resolve();
   const type = async (bytes: Uint8Array): Promise<void> => {
-    const channel = await typing();
-    channel.send(RESIZE, sizeOf(wanted ?? now));
     const focus = focusOf(bytes);
+    // whoever's screen loses the focus leaves the size to who types elsewhere
+    if (focus === false && !hand) return;
+    const channel = await typing();
+    if (focus !== false) channel.send(RESIZE, sizeOf(wanted ?? now));
     if (focus === null) channel.send(DATA, bytes);
     else channel.send(FOCUS, new Uint8Array([Number(focus)]));
     // it takes what was typed before it answers this
@@ -82,8 +84,7 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
           painting = !PAINTED.test(seen);
           tail = seen.slice(-8);
           if (!painting) reader.shown();
-        } else if (next || old || unread < BEHIND) behind = 0;
-        else if (Date.now() - (behind ||= Date.now()) > BEHIND_MS) {
+        } else if (!next && !old && unread >= BEHIND && Date.now() - (behind ||= Date.now()) > BEHIND_MS) {
           behind = 0;
           next = attach(Math.min(history, FEWER_LINES));
         }
@@ -106,8 +107,10 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
       return {
         read(bytes) {
           const before = Math.min(old, bytes);
+          // one that says only now and then what it has read is still behind when as much more comes after that
+          const late = unread >= BEHIND && behind > 0 && Date.now() - behind > BEHIND_MS;
           unread -= bytes;
-          if (unread < BEHIND) behind = 0;
+          if (unread < BEHIND && !late) behind = 0;
           old -= before;
           if (bytes > before) void attached.then((channel) => channel.credit(bytes - before), () => {});
         },
