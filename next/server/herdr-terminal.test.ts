@@ -14,7 +14,7 @@ it("cuts a long paste in no letter and at no line's end in two", () => {
 it("types a text as a paste where it is longer than what herdr keeps, unless that would lose it", async () => {
   const got: string[] = [];
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 80, rows: 24 }), place: async () => "",
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "", arrow: async () => {},
     hold: (_, __, took) => {
       queueMicrotask(() => took("\x1b[?2026h\x1b[?2026l"));
       return { over: new Promise(() => {}), type(bytes) { got.push(Buffer.from(bytes).toString("latin1")); }, size() {}, paint() {}, leave() {}, kill() {} };
@@ -26,14 +26,49 @@ it("types a text as a paste where it is longer than what herdr keeps, unless tha
   };
   const as = (text: Buffer): string => text.toString("latin1"), long = Buffer.from("가".repeat(400));
   expect(await typed(long)).toBe(`\x1b[200~${as(long)}\x1b[201~`);
-  for (const text of [long.subarray(3 * 200), long.subarray(1), long.subarray(0, -1), Buffer.concat([long, Buffer.from("\x1b[A")]), Buffer.concat([Buffer.from("\x7f".repeat(400)), long])]) expect(await typed(text)).toBe(as(text));
+  for (const text of [long.subarray(3 * 200), long.subarray(1), long.subarray(0, -1), Buffer.concat([long, Buffer.from("\x1b[Z")]), Buffer.concat([Buffer.from("\x7f".repeat(400)), long])]) expect(await typed(text)).toBe(as(text));
+});
+
+it("presses an arrow by its name once what was typed before it is through, and leaves one in a paste alone", async () => {
+  const got: string[] = [];
+  let typed = 0, soonest = Infinity;
+  const terminal = await herdrTerminal({
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "",
+    arrow: async (name) => { soonest = Math.min(soonest, Date.now() - typed); await Bun.sleep(5); got.push(name); },
+    hold: (_, __, took) => {
+      queueMicrotask(() => took("\x1b[?2026h\x1b[?2026l"));
+      return { over: new Promise(() => {}), type(bytes) { typed = Date.now(); got.push(Buffer.from(bytes).toString("latin1")); }, size() {}, paint() {}, leave() {}, kill() {} };
+    },
+  }, null, false);
+  const paste = "\x1b[200~a\x1b[Ab\x1b[201~";
+  await terminal.type(Buffer.from(`ls\x1b[A\x1b[B${paste}\x1b[C!\x1b[D\x1b[1;5D`));
+  expect(got).toEqual(["ls", "up", "down", paste, "right", "!", "left", "\x1b[1;5D"]);
+  expect(soonest).toBeGreaterThan(30);
+  // also one that comes in two parts, and no word is taken for one
+  got.length = 0;
+  for (const part of ["\x1b[200~a", "\x1b[Ab\x1b[201~", "constructor", "\x1b[A"]) await terminal.type(Buffer.from(part));
+  expect(got).toEqual(["\x1b[200~a", "\x1b[Ab\x1b[201~", "constructor", "up"]);
+  // herdr holds an Esc back, and a mouse that only passes by holds nothing up
+  soonest = Infinity;
+  await terminal.type(Buffer.from("\x1b\x1b[A"));
+  expect(soonest).toBeGreaterThan(160);
+  soonest = Infinity;
+  await terminal.type(Buffer.from("\x1b[<35;4;4M\x1b[A"));
+  expect(soonest).toBeLessThan(30);
+  // but a press of it does, and a long paste, also when a letter was typed after it
+  await Bun.sleep(50);
+  for (const [before, least] of [["\x1b[<0;4;4M\x1b[<0;4;4m", 30], ["\x1b[<64;4;4M", 30], [`\x1b[200~${"x".repeat(200_000)}\x1b[201~y`, 120]] as const) {
+    soonest = Infinity;
+    await terminal.type(Buffer.from(`${before}\x1b[A`));
+    expect(soonest).toBeGreaterThan(least);
+  }
 });
 
 it("is over for who looks where herdr cannot hold it again, so that they come again", async () => {
   let holds = 0;
   const over = Promise.withResolvers<void>(), ended = Promise.withResolvers<string | undefined>();
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 80, rows: 24 }), place: async () => "another",
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "another", arrow: async () => {},
     hold: () => {
       if (holds++) throw new Error("no such program");
       return { over: over.promise, type() {}, size() {}, paint() {}, leave: over.resolve, kill() {} };
@@ -49,7 +84,7 @@ it("does not take a change of some cells for the whole screen", async () => {
   const told: string[] = [];
   let print!: (screen: string) => void;
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 4, rows: 2 }), place: async () => "",
+    size: async () => ({ columns: 4, rows: 2 }), place: async () => "", arrow: async () => {},
     hold: (_, __, took) => {
       print = (screen) => took(Buffer.from(`\x1b[?2026h${screen}\x1b[?2026l`).toString("latin1"));
       return { over: new Promise(() => {}), type() {}, size() {}, paint() {}, leave() {}, kill() {} };
@@ -65,12 +100,14 @@ it("does not take a change of some cells for the whole screen", async () => {
 
 it("does not say that herdr has what was typed where herdr then lets nobody in", async () => {
   const over = Promise.withResolvers<void>();
-  let got = 0;
+  let got = 0, pressed = 0;
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 80, rows: 24 }), place: async () => "",
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "", arrow: async () => { pressed++; },
     // a program that is slow to answer reads its input all the same
     hold: () => ({ over: over.promise, type() { got++; setTimeout(over.resolve, 100); }, size() {}, paint() {}, leave() {}, kill() {} }),
   }, null, false);
-  expect(await terminal.type(Buffer.from("rm x\r")).catch(() => "nobody knows")).toBe("nobody knows");
-  expect(got).toBe(1);
+  const typed = ["\x1b[A", "rm x\r"].map((text) => terminal.type(Buffer.from(text)).catch(() => "nobody knows"));
+  expect(await Promise.all(typed)).toEqual(["nobody knows", "nobody knows"]);
+  // herdr would press it, whoever has the terminal
+  expect([got, pressed]).toEqual([1, 0]);
 });
