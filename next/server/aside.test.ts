@@ -14,9 +14,11 @@ function asked(script: string, folder = tmpdir(), sure = true) {
   const asides = new Asides(chats), ask = (more: Partial<AsideQuestion> = {}, over = new AbortController()): Response => asides.ask("p", { conversation: "c", question: "why?", before: [], ...more }, over);
   return { asides, cleared, ask, said: async (more?: Partial<AsideQuestion>) => await ask(more).json() as AsideAnswer };
 }
+// its stand-in for an agent is a script of a shell
+const run = it.skipIf(process.platform === "win32");
 const says = (more: object): string => `echo '${JSON.stringify({ type: "result", is_error: false, ...more })}'`;
 
-it("answers beside the conversation, with what was asked there before, and leaves nothing behind", async () => {
+run("answers beside the conversation, with what was asked there before, and leaves nothing behind", async () => {
   const folder = mkdtempSync(join(tmpdir(), "aside-")), { said, cleared } = asked(`cat > words; ${says({ result: " so " })}`, folder);
   try {
     expect(await said({ before: [{ question: "what?", answer: "that" }] })).toEqual({ answer: "so" });
@@ -25,7 +27,7 @@ it("answers beside the conversation, with what was asked there before, and leave
   } finally { rmSync(folder, { recursive: true }); }
 });
 
-it("says why there is no answer", async () => {
+run("says why there is no answer", async () => {
   expect(await asked(says({ is_error: true, result: "401" })).said()).toEqual({ failed: "failed" });
   expect(await asked("true").said()).toEqual({ failed: "failed" });
   // the pane is in another conversation by now
@@ -35,7 +37,7 @@ it("says why there is no answer", async () => {
   expect(await asked(`${says({ result: "so" })}; exit 1`).said()).toEqual({ failed: "failed" });
 });
 
-it("asks four at once at most, and stops one that nobody waits for", async () => {
+run("asks four at once at most, and stops one that nobody waits for", async () => {
   const { asides, ask, said, cleared } = asked("sleep 20"), open = Array.from({ length: 4 }, () => ask());
   await Bun.sleep(300);
   expect(await said()).toEqual({ failed: "busy" });

@@ -36,6 +36,6 @@ export async function commands(folder: string): Promise<Command[]> {
   const off = all("skillOverrides");
   const found = (await Promise.all([
     ...roots.map((root) => skills(join(root, "skills"))), ...roots.map((root) => files(join(root, "commands"))), skills(join(home(), "skills", "synced")),
-  ])).flat(), inside = [...found, ...await ofPlugins(all("enabledPlugins"))].map((command) => ({ ...command, inside: true as const }));
-  return listed(inside.slice(0, found.length), own(OWN), inside.slice(found.length)).filter(({ name }) => off[name] !== "off");
+  ])).flat(), inside = (commands: readonly Command[]): Command[] => commands.map((command) => ({ ...command, inside: true }));
+  return listed(inside(found), own(OWN), inside(await ofPlugins(all("enabledPlugins")))).filter(({ name }) => off[name] !== "off");
 }

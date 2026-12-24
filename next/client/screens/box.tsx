@@ -7,6 +7,7 @@ import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { TOOL, useNarrow } from "../parts.tsx";
 import { linkTo, paneOf, workspacesOf } from "../pcs.ts";
+import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
 
 const useBoxes = later(() => import("../box/boxes.tsx"));
@@ -14,7 +15,7 @@ const useBoxes = later(() => import("../box/boxes.tsx"));
 /** The box that its address names: alone on a phone, and on a PC beside its pane, whose address it then takes. */
 export function BoxScreen({ pcs, at }: ScreenProps) {
   const pc = pcs.find(({ address }) => address === (at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`)), pane = pc && paneOf(pc, at["pane"]!);
-  const place = placeOf(location.pathname), boxes = useBoxes(), narrow = useNarrow();
+  const place = placeOf(screenAt(location.href)), boxes = useBoxes(), narrow = useNarrow();
   // the file it was opened for, wherever the pane goes: a save must not reach one of the same name in its next folder.
   // Where the pane is now is known only of a PC that is connected
   const there = place && pane && fixed(pane, place.at), whole = there === place?.at || pc?.connection === "live" ? there : undefined;

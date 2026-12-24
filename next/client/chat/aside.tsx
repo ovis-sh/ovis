@@ -5,6 +5,7 @@ import type { Drafts } from "../drafts.ts";
 import { More } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
 import { t } from "../words.ts";
+import { fetch } from "../way.ts";
 import { copy } from "./code.tsx";
 import { behind, isCommand, MOST, quoted } from "./comments.ts";
 import { Markdown } from "./markdown.tsx";
@@ -42,7 +43,7 @@ export function ask(chat: string, at: string, conversation: string | null, { tex
   });
   void go(chat, { ...side, exchanges: [] }, question).then((answered) => {
     // the words are there again to be sent once more; where something else is written by now they stay on the card
-    if (answered !== false || drafts.of(chat).text) return;
+    if (answered !== false || drafts.of(chat).text || drafts.of(chat).files.length > 0) return;
     drafts.put(chat, { ...drafts.of(chat), text });
     set(chat, side.id, () => ({ back: true }));
   });
@@ -87,7 +88,14 @@ function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts
   const { id, exchanges, next } = side, now = exchanges.at(-1)!, answers = exchanges.filter(({ said }) => said && "answer" in said) as { question: string; said: { answer: string; retold?: true } }[];
   const [whole, setWhole] = useState(0), [long, setLong] = useState(false), [copied, setCopied] = useState(0), [refused, setRefused] = useState<string | null>(null);
   const card = useRef<HTMLElement>(null), answer = useRef<HTMLDivElement>(null), narrow = useNarrow(), n = exchanges.length, text = now.said && "answer" in now.said ? now.said.answer : null;
-  useLayoutEffect(() => { if (answer.current && whole !== n) setLong(answer.current.scrollHeight > answer.current.clientHeight + 1); }, [text, whole, n]);
+  useLayoutEffect(() => {
+    const shown = answer.current;
+    if (!shown || whole === n) return;
+    const measure = (): void => setLong(shown.scrollHeight > shown.clientHeight + 1), watch = new ResizeObserver(measure);
+    measure();
+    watch.observe(shown);
+    return () => watch.disconnect();
+  }, [text, whole, n]);
   const add = (): void => {
     const words = drafts.of(chat).text, said = answers.map(({ question, said }) => quoted(`/btw ${question}\n${said.answer}`)).join("\n"), text = behind(words, said);
     // never cut, nor put behind a command, which would run it: then the box stays as it was

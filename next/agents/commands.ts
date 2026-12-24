@@ -1,54 +1,90 @@
-import { open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, opendir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { Command } from "./agent.ts";
 import { homedir } from "./homes.ts";
 
-/** Of a folder with more than these, and of a file longer than this, the rest is not read: anybody may have written them. */
-const FILES = 500, TOP_BYTES = 8_192;
+/** So many names are looked at below one folder, and so much is read of a file: anybody may have written them, and a link may lead to a whole disk. */
+const NAMES = 5_000, TOP_BYTES = 8_192, WHOLE_BYTES = 2_000_000;
 
-/** The first bytes of a plain file, which a pipe of that name is not: it would never end. */
-async function topOf(path: string): Promise<string | null> {
+/** The first bytes of a plain file, or `whole` of it; null for what is none or longer. A pipe of that name would never end. */
+async function text(path: string, whole = false): Promise<string | null> {
   try {
-    if (!(await stat(path)).isFile()) return null;
-    await using file = await open(path);
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(TOP_BYTES), 0, TOP_BYTES, 0);
+    await using file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const { size, ...is } = await file.stat().then((of) => ({ size: of.size, file: of.isFile() }));
+    if (!is.file || (whole && size > WHOLE_BYTES)) return null;
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(whole ? size : TOP_BYTES), 0, whole ? size : TOP_BYTES, 0);
     return buffer.toString("utf8", 0, bytesRead);
   } catch { return null; }
 }
+/** What a file of settings says; nothing where there is none, or none that can be read. */
+const parsed = (parse: (text: string) => unknown) => async (file: string): Promise<Record<string, unknown>> => {
+  try { return Object(parse(await text(file, true) ?? "")) as Record<string, unknown>; } catch { return {}; }
+};
+export const json = parsed(Bun.JSONC.parse), toml = parsed(Bun.TOML.parse), yaml = parsed(Bun.YAML.parse);
 
-/** What stands at the top of a skill or a command file. */
-async function read(file: string, name: string, named = false): Promise<Command[]> {
-  const text = await topOf(file);
-  if (text === null) return [];
-  let top: Record<string, unknown> = {};
-  try { top = Object(Bun.YAML.parse(/^---\r?\n([^]*?)\r?\n---/.exec(text)?.[1] ?? "")) as typeof top; } catch { /* it has its name */ }
-  if (/^(?:false|no|off|0)$/i.test(JSON.stringify(top["user-invocable"] ?? "").replaceAll('"', ""))) return [];
-  const own = top["name"], about = top["description"];
-  return [{ name: named && typeof own === "string" && /^\S{1,100}$/.test(own) ? own : name, about: typeof about === "string" ? about.replace(/\s+/g, " ").trim().slice(0, 200) : "" }];
+/** What is in a folder, as long as there is room for more names. */
+async function inside(folder: string, room: { left: number }): Promise<{ folders: string[]; files: string[] }> {
+  const found = { folders: [] as string[], files: [] as string[] };
+  try {
+    for await (const entry of await opendir(folder)) {
+      if (room.left-- <= 0) break;
+      if (entry.name.startsWith(".")) continue;
+      if (!entry.isFile()) found.folders.push(join(folder, entry.name));
+      if (!entry.isDirectory()) found.files.push(join(folder, entry.name));
+    }
+  } catch { /* it has none */ }
+  return found;
+}
+
+const said = (top: Record<string, unknown>, name: string): string => JSON.stringify(top[name] ?? "").replaceAll('"', "").toLowerCase();
+/** What stands at the top of a skill or a command file; `named`: one that has no name or no word about itself there is none. */
+function read(top: string, name: string, named = false): Command[] {
+  let of: Record<string, unknown> = {};
+  try { of = Object(Bun.YAML.parse(/^---\r?\n([^]*?)\r?\n---/.exec(top)?.[1] ?? "")) as typeof of; } catch { /* it has its name */ }
+  if (/^(?:false|no|off|0)$/.test(said(of, "user-invocable")) || said(of, "disable-slash-command") === "true") return [];
+  const own = of["name"], about = typeof of["description"] === "string" ? of["description"].replace(/\s+/g, " ").trim().slice(0, 200) : "";
+  if (named && !about) return [];
+  return [{ name: named && typeof own === "string" && /^.{1,100}$/.test(own) ? own : name, about }];
 }
 
 /** The skills in the folders of `root`, and in the folders of those down to `deep`; `named` by what stands at their top, else by their folder. */
-export async function skills(root: string, { deep = 1, named = false, off }: { deep?: number; named?: boolean; /** Folders of those that are turned off. */ off?: ReadonlySet<string> } = {}): Promise<Command[]> {
-  const all: string[] = [], seen = new Set<string>();
+export async function skills(root: string, { deep = 1, named = false, off }: { deep?: number; named?: boolean; /** The real folders of those that are turned off. */ off?: ReadonlySet<string> } = {}): Promise<Command[]> {
+  const found: Command[] = [], seen = new Set<string>(), room = { left: NAMES };
   let folders = [root];
-  for (let depth = 0; depth < deep && folders.length > 0; depth++) {
-    folders = (await Promise.all(folders.slice(0, FILES).map(async (folder) => {
+  for (let depth = 0; depth <= deep; depth++) {
+    const next: string[] = [];
+    for (const folder of folders) {
       // links may lead round in a circle
       const place = await realpath(folder).catch(() => null);
-      if (place === null || seen.has(place)) return [];
+      if (place === null || seen.has(place)) continue;
       seen.add(place);
-      return (await readdir(folder).catch(() => [])).filter((name) => !name.startsWith(".")).map((name) => join(folder, name));
-    }))).flat();
-    all.push(...folders);
+      const top = depth > 0 ? await text(join(folder, "SKILL.md")) : null;
+      if (top !== null) { if (!off?.has(place)) found.push(...read(top, basename(folder), named)); } else if (depth < deep) next.push(...(await inside(folder, room)).folders);
+    }
+    folders = next;
   }
-  return (await Promise.all(all.filter((folder) => !off?.has(folder)).slice(0, 4 * FILES).map((folder) => read(join(folder, "SKILL.md"), basename(folder), named)))).flat();
+  return found;
 }
 
-/** The command files below `root`: `git/commit.md` is `git:commit`. */
-export const files = async (root: string, between = ":"): Promise<Command[]> =>
-  (await Promise.all((await readdir(root, { recursive: true }).catch(() => [])).filter((file) => file.endsWith(".md")).slice(0, FILES).map((file) => read(join(root, file), file.slice(0, -3).split(/[\\/]/).join(between))))).flat();
-
-export const json = async (file: string): Promise<Record<string, unknown>> => Object(await readFile(file, "utf8").then(JSON.parse).catch(() => null)) as Record<string, unknown>;
+/** The command files in `root`, and in its folders down to `deep`: `git/commit.md` is `git:commit`. */
+export async function files(root: string, { between = ":", deep = 4 }: { between?: string; deep?: number } = {}): Promise<Command[]> {
+  const found: Command[] = [], seen = new Set<string>(), room = { left: NAMES };
+  let folders = [{ at: root, before: "" }];
+  for (let depth = 0; depth < deep; depth++) {
+    const next: typeof folders = [];
+    for (const { at, before } of folders) {
+      const place = await realpath(at).catch(() => null);
+      if (place === null || seen.has(place)) continue;
+      seen.add(place);
+      const { folders: inner, files } = await inside(at, room);
+      for (const file of files) if (file.endsWith(".md")) { const top = await text(file); if (top !== null) found.push(...read(top, before + basename(file, ".md"))); }
+      next.push(...inner.map((folder) => ({ at: folder, before: `${before}${basename(folder)}${between}` })));
+    }
+    folders = next;
+  }
+  return found;
+}
 
 /** The folder and those above it, up to its repository or the home folder. */
 export async function upwards(folder: string): Promise<string[]> {
@@ -60,12 +96,12 @@ export async function upwards(folder: string): Promise<string[]> {
   return all;
 }
 
-/** The folders in one, by name. */
-export const folders = async (root: string): Promise<string[]> => (await readdir(root).catch(() => [])).filter((name) => !name.startsWith(".")).sort().map((name) => join(root, name));
+/** The folders in one, by name, `1.9` before `1.10`. */
+export const folders = async (root: string): Promise<string[]> => (await inside(root, { left: NAMES })).folders.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
 
 /** What a program does itself, by name. */
 export const own = (commands: Readonly<Record<string, string>>): Command[] => Object.entries(commands).map(([name, about]) => ({ name, about }));
 
-/** By name; the first of a name counts. */
+/** By name; the first of a name counts. One with a blank in it nobody can type. */
 export const listed = (...commands: readonly (readonly Command[])[]): Command[] =>
-  [...new Map(commands.flat().reverse().map((command) => [`${command.sign ?? "/"}${command.name}`, command])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  [...new Map(commands.flat().filter(({ name }) => !/\s/.test(name)).reverse().map((command) => [`${command.sign ?? "/"}${command.name}`, command])).values()].sort((a, b) => a.name.localeCompare(b.name));

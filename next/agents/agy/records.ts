@@ -13,7 +13,7 @@ const beside = new Map<string, boolean>();
 async function isBeside(path: string): Promise<boolean> {
   const known = beside.get(path);
   if (known !== undefined) return known;
-  const head = await Bun.file(path).slice(0, 1_000).text().catch(() => ""), is = head.includes(BESIDE);
+  const head = await Bun.file(path).slice(0, 1_000).text().catch(() => ""), is = head.includes(`"content":"<USER_REQUEST>\\n${BESIDE}`);
   if (is || head.length > 500) beside.set(path, is);
   return is;
 }
@@ -24,8 +24,8 @@ const of: Records["of"] = async ({ session }) => {
     const path = join(BRAIN, name, ".system_generated", "logs", "transcript_full.jsonl");
     return await stat(path).then(({ mtimeMs }) => ({ path, at: name === session ? Infinity : mtimeMs }), () => null);
   }));
-  const newest = found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 40).map(({ path }) => path), aside = await Promise.all(newest.map(isBeside));
-  return newest.filter((_, i) => !aside[i]);
+  const newest = found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 60).map(({ path }) => path), aside = await Promise.all(newest.map(isBeside));
+  return newest.filter((_, i) => !aside[i]).slice(0, 40);
 };
 
 /** Each line is a step. The answers to a step's calls are the steps right after it, in the order of the calls. */
