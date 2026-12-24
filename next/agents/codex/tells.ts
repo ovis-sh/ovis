@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Agent, Written } from "../agent.ts";
@@ -34,9 +34,9 @@ export const tells: NonNullable<Agent["tells"]> = (record, hear) => {
   return () => end.abort();
 };
 
-async function listen(path: string, thread: string, hear: (written: Written | null) => void, signal: AbortSignal): Promise<void> {
-  const own = await stat(path);
-  // it is a link into a folder that everybody on this PC may write in
+async function listen(link: string, thread: string, hear: (written: Written | null) => void, signal: AbortSignal): Promise<void> {
+  // it may be a link into a folder that everybody on this PC may write in, where its own path is too long for a socket
+  const path = await realpath(link), own = await stat(path);
   if (!own.isSocket() || own.uid !== process.getuid?.() || signal.aborted) return;
   const socket = new WebSocket(`ws+unix://${path}:/`), answers: ((answer: z.infer<typeof Answer>) => void)[] = [];
   const ended = new Promise<never>((_, reject) => { socket.onclose = () => reject(new Error("Codex ended")); });

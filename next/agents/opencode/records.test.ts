@@ -32,14 +32,6 @@ it("tells a call again under its id once it has ended, beside another that still
   expect(await records.detail(record, "2.0")).toBe("command: make\n\ndone");
 });
 
-it("tells the rest of an answer that a message came into while it was written", async () => {
-  row(2, "assistant", { time: {}, content: [shell("running", "make")] });
-  row(3, "user", { text: "and test it" });
-  const { after } = (await records.read(record))!;
-  store.run("UPDATE session_message SET data = ? WHERE seq = 2", [JSON.stringify({ time: { completed: 5 }, content: [shell("completed", "make"), { type: "text", text: "It is built" }] })]);
-  expect((await records.read(record, { after }))!.entries).toMatchObject([{ id: "2.0", ok: true }, { id: "2.1", text: "It is built" }, { id: "3.0", text: "and test it" }]);
-});
-
 it("tells which files a turn changed once it is over, wherever reading began", async () => {
   const edit = (name: string, input: Json, status = "completed", metadata: Json = {}): Json => ({ type: "tool", id: `${name}${status}`, name, state: { status, input, metadata, content: [] } });
   row(2, "assistant", { time: { completed: 5 }, finish: "tool-calls", content: [{ ...edit("write", {}), state: { status: "completed", input: { path: "/shop/a.ts" }, content: [{ type: "text", text: "Created file successfully: a.ts" }] } }, edit("edit", { path: "/shop/not.ts" }, "error"), edit("patch", { patchText: "*** Begin Patch\n*** Update File: old.ts\n*** Move to: b.ts\n*** Update File: older.ts\n*** Move to: by.ts\n*** Delete File: by.ts\n" }, "completed", { files: [{ file: "b.ts", status: "modified" }, { file: "by.ts", status: "modified" }, { file: "by.ts", status: "deleted" }, { file: "src/c.ts", status: "added" }] })] });

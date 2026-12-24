@@ -131,7 +131,7 @@ export class Writing implements Source {
       }
       Object.assign(turn, { screen, asks, ...turn.read && { words: turn.read(screen) } });
     }
-    if (now >= turn.next && (!turn.words || turn.words.over)) await this.#hear(pane, turn, watched);
+    if (now >= turn.next) await this.#hear(pane, turn, watched);
     const { words } = turn;
     if (!words) turn.sought = undefined;
     if (!words && turn.telling) turn.telling.part = null;
@@ -162,7 +162,7 @@ export class Writing implements Source {
     return { conversation: telling.conversation, after: telling.last, text: over ? "" : (own && agent.tells && !own.over ? settled(own.text) : own?.text) ?? before.text };
   }
 
-  /** Listens to an agent that tells its words itself in the conversation that its pane is in, which it may leave while it writes nothing. */
+  /** Listens to an agent that tells its words itself in the conversation that its pane is in, which it may leave at any time. */
   async #hear(pane: string, turn: Turn, watched: Watched): Promise<void> {
     const { agent } = turn;
     if (!agent.tells) return;
@@ -174,8 +174,10 @@ export class Writing implements Source {
     const { writes } = this.chats, stop = agent.tells(chat.record, (said) => {
       const first = !turn.words;
       turn.words = said?.text.trim() ? said : null;
-      if (turn.words) writes.set(chat.record, turn.words.text); else writes.delete(chat.record);
-      if (first && turn.words) watched.wake();
+      if (!turn.words) return void writes.delete(chat.record);
+      writes.set(chat.record, turn.words.text);
+      this.expect(pane);
+      if (first) watched.wake();
     });
     turn.stop = () => { stop(); writes.delete(chat.record); };
   }
