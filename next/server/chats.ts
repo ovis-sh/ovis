@@ -56,8 +56,8 @@ export class Chats {
     const { terminal, chat } = await this.find(pane);
     if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null };
     const from = chat.conversation !== conversation ? null : after !== undefined ? { after } : before !== undefined ? { before } : null;
-    const more = from && await chat.records.read(chat.record, from);
-    const { entries, ...ends } = more ?? (await chat.records.read(chat.record))!;
+    const more = from && await chat.records.read(chat.record, { ...from, files: true });
+    const { entries, ...ends } = more ?? (await chat.records.read(chat.record, { files: true }))!;
     return { from: "record", conversation: chat.conversation, fresh: !more, entries, before: ends.before, after: more && from && "before" in from ? null : ends.after };
   }
 
