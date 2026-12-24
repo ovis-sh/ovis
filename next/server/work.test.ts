@@ -56,12 +56,13 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens a wor
     const beside = (await change(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, stays))!;
     await until(() => runtime.history(beside, 50), (text) => /^40$/m.test(text));
 
-    const said = (wanted: Parameters<typeof change>[1], access = stays) => change(runtime, wanted, access).then(() => null, (error: Error) => error.message);
+    const said = (wanted: Parameters<typeof change>[1]) => change(runtime, wanted, stays).then(() => null, (error: Error) => error.message);
     expect(await said({ do: "new_workspace", folder: join(root, "nowhere") })).toContain("There is no folder");
     expect(await said({ do: "new_tab", workspace: made.id, start: { agent: "nobody" } })).toBe("Nobody knows how to start nobody");
     expect((await runtime.read()).workspaces.find(({ id }) => id === made.id)!.panes).toEqual([pane, beside]);
     // one that lost its access meanwhile starts nothing any more
-    expect(await said({ do: "new_tab", workspace: made.id, start: { agent: "claude" } }, AbortSignal.abort())).toContain("no access");
+    const over = new AbortController(), lost = change(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, over.signal, async (one) => { const pane = await runtime.change(one); over.abort(); return pane; });
+    expect(await lost.catch((error: Error) => error.message)).toContain("no access");
 
     await change(runtime, { do: "close_workspace", workspace: made.id }, stays);
     await until(async () => (await runtime.read()).workspaces.every(({ id }) => id !== made.id));

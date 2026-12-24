@@ -39,10 +39,16 @@ function tell(line: Json): Told[] {
   /** Words in the person's place: theirs, or what Claude Code writes there for itself. */
   const said = (text: string, origin: Json | undefined): Told[] => {
     const tagged = (tag: string): string | undefined => new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`).exec(text)?.[1];
-    if (origin?.["kind"] === "task-notification" || (!origin && text.startsWith("<task-notification>"))) return note(tagged("summary"));
+    if (origin?.["kind"] === "task-notification" || (!origin && text.startsWith("<task-notification>"))) {
+      // a watch also tells what it sees, without a status, and goes on
+      const summary = tagged("summary"), waits = summary?.endsWith(" is waiting on its own background work");
+      return [...note(summary), ...tagged("status") && !waits ? over(tagged("task-id")) : []];
+    }
     if (origin?.["kind"] === "peer") return note(origin["body"] ?? text);
     if (line["isMeta"]) return [];
-    const user = (words: string): Told[] => words.trim() ? [{ type: "user", at, text: words.trim(), files: [] }] : [];
+    // only what begins a turn says how much may be done in it: not `/model`, nor a command of the person's own
+    const during = line["type"] !== "user" || typeof line["permissionMode"] !== "string";
+    const user = (words: string): Told[] => words.trim() ? [{ type: "user", at, text: words.trim(), files: [], ...during && { during } }] : [];
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
     if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return note(printed(text));
@@ -57,11 +63,15 @@ function tell(line: Json): Told[] {
     case "user":
       // a picture without a word is a message too
       if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) return said(textOf(blocks), line["origin"]);
-      return blocks.flatMap((block): Told[] => block["type"] === "tool_result"
-        ? [{ type: "answer", call: block["tool_use_id"], ok: block["is_error"] !== true, text: textOf(block["content"]) }]
-        : block["type"] === "text" ? said(block["text"], line["origin"]) : []);
+      return blocks.flatMap((block): Told[] => {
+        if (block["type"] !== "tool_result") return block["type"] === "text" ? said(block["text"], line["origin"]) : [];
+        const ok = block["is_error"] !== true, result = ok ? line["toolUseResult"] : undefined;
+        return [{ type: "answer", call: block["tool_use_id"], ok, text: textOf(block["content"]), background: startedBy(result) }, ...changedBy(result)];
+      });
     // a message that was sent while Claude worked
     case "attachment": return line["attachment"]?.type === "queued_command" ? said(textOf(line["attachment"].prompt), line["attachment"].origin) : [];
+    // a notice that waits: its words come once more where Claude reads them, if it does
+    case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined).filter(({ type }) => type === "ended") : [];
     case "assistant": return blocks.flatMap((block): Told[] => {
       if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {} }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
@@ -74,6 +84,14 @@ function tell(line: Json): Told[] {
     default: return [];
   }
 }
+
+/** What a tool started that goes on: a command, a watch, a subagent or a workflow. */
+const startedBy = (result: Json | undefined): string | undefined =>
+  result?.["backgroundTaskId"] ?? (result?.["persistent"] !== undefined || result?.["status"] === "async_launched" ? result["taskId"] ?? result["agentId"] : undefined);
+const over = (background: unknown): Told[] => typeof background === "string" ? [{ type: "ended", background }] : [];
+/** What a tool stopped, or when it lets Claude go on by itself: 0 where no more. */
+const changedBy = (result: Json | undefined): Told[] =>
+  [...over(result?.["task_id"] ?? result?.["shell_id"]), ...typeof result?.["scheduledFor"] === "number" ? [{ type: "wakes" as const, at: result["scheduledFor"] }] : []];
 
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map((block) => block.type === "text" ? block.text : `[${block.type}]`).join("\n") : "";

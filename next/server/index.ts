@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { type Agents, AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { type Agents, AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Detail, type Event, type Failure, type Load, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts } from "./alerts.ts";
@@ -8,6 +8,7 @@ import { Chats } from "./chats.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
+import { load } from "./load.ts";
 import { type Access, Push } from "./push.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
@@ -130,7 +131,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
       return Response.json({ pane: await begin(runtime, wanted.data, access.signal, (one) => {
-        const done = changing.then(() => { if (access.signal.aborted) throw revoked(); return runtime.change(one); });
+        const done = changing.then(() => { if (access.signal.aborted) throw revoked(); return runtime.change(one, access.signal); });
         changing = done.catch(() => {});
         return done;
       }) } satisfies Changed);
@@ -176,6 +177,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
+      if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
+      if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
       if (pathname === "/v1/agents") return use("GET") ?? Response.json(await installed() satisfies Agents);
       if (pathname === "/v1/conversations") {
         const of = searchParams.get("folder");

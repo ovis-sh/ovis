@@ -35,6 +35,8 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
 
   expect(await change({ do: "split", pane: first, to: "right" })).toBe("(a|b)");
   expect((await runtime.read()).tabs.map(({ fixed }) => fixed)).toEqual([undefined]);
+  // who else made the tab may have kept no layout of it
+  if (runtime.kind === "herdr-core") await ask(socket, "doc.set", { name: "ovis-layout", value: { schema: 1, workspaces: [] }, version: (await ask(socket, "doc.get", { name: "ovis-layout" }) as { version: number }).version });
   expect(await change({ do: "split", pane: made[1]!, to: "down" })).toBe("(a|(b/c))");
   const { workspace, tabs: [tab] } = await shown();
   expect(await change({ do: "share", tab: tab!.id, path: [true], share: 0.3 })).toBe("(a|(b/30c))");
@@ -64,8 +66,25 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
   expect(await change({ do: "new_tab", workspace })).toBe("Logsd e f");
   expect(await change({ do: "close", pane: made[4]! })).toBe("Logsd f");
   expect(await runtime.change({ do: "split", pane: first, to: "down" }).catch((error: Error) => error.message)).toMatch(/pane not found|There is no pane/);
+  // whoever may not change it any more, by the time its turn comes
+  const access = new AbortController(), late = runtime.change({ do: "split", pane: made[3]!, to: "down" }, access.signal).then(() => "done", () => "refused");
+  access.abort();
+  expect([await late, (await shown()).drawn]).toEqual(["refused", "Logsd f"]);
   // a terminal of another machine this core reaches
   if (runtime.kind === "herdr-core") expect(await runtime.change({ do: "close", pane: "vps/t14" }).catch((error: Error) => error.message)).toBe("There is no pane vps/t14");
+}, 60_000);
+
+it.skipIf(!LIVE[1].here)("herdr-core: a pane does not take the terminals it started with it, and one that leaves nothing behind closes too", async () => {
+  await using live = await LIVE[1].start();
+  const { runtime, root, socket } = live, parent = await live.open(root, ["sh"]);
+  const start = async (how: object) => (await ask(socket, "terminal.run", { cwd: root, argv: ["sh"], parent, ...how }) as { address: string }).address;
+  const child = await start({ rm: true });
+  await start({ outlive_parent: true });
+  expect(await runtime.change({ do: "close", pane: parent }).catch((error: Error) => error.message)).toMatch(/Close those first/);
+  expect((await runtime.read()).panes.length).toBe(3);
+  await runtime.change({ do: "close", pane: child });
+  await runtime.change({ do: "close", pane: parent });
+  expect((await runtime.read()).panes.length).toBe(1);
 }, 60_000);
 
 it.skipIf(!LIVE[0].here)("herdr 1: the last pane of a repository does not take the workspaces of its worktrees with it", async () => {

@@ -19,14 +19,10 @@ async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStore) => P
   const open = await store;
   if (!open) return undefined;
   return new Promise((resolve) => {
-    const failed = (error: unknown): void => { console.warn(error); resolve(undefined); };
-    // Safari closes a database under a page that slept, and then refuses at once
-    try {
-      const all = open.transaction("kept", mode);
-      const asked = ask(all.objectStore("kept"));
-      all.oncomplete = () => resolve(asked.result);
-      all.onabort = () => failed(all.error);
-    } catch (error) { failed(error); }
+    const all = open.transaction("kept", mode);
+    const asked = ask(all.objectStore("kept"));
+    all.oncomplete = () => resolve(asked.result);
+    all.onabort = () => { console.warn(all.error); resolve(undefined); };
   });
 }
 
@@ -42,10 +38,11 @@ export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
   return new Map(found);
 }
 
-/** Keeps `value`, or forgets the key where there is none, and tells the other tabs. */
+/** Keeps `value`, or forgets the key where there is none, and tells the other tabs. What cannot be kept holds nothing up. */
 export async function keep(key: string, value: unknown): Promise<void> {
   if (!await store) return;
-  await run<unknown>("readwrite", (all) => value === undefined ? all.delete(key) : all.put(value, key));
+  // Safari closes a database under a page that slept, and then refuses at once
+  try { await run<unknown>("readwrite", (all) => value === undefined ? all.delete(key) : all.put(value, key)); } catch (error) { return console.warn(error); }
   tabs?.postMessage(key);
 }
 

@@ -4,6 +4,11 @@ import type { Shape } from "../protocol/v1.ts";
 /** A workspace as a document of herdr-core says it: the Herdr app's `herdr-app`, or Ovis's own `ovis-layout` (docs/herdr-core-layout.md). */
 export interface Kept { id: string; name: string | null; folder: string | null; tabs: { id: string; name: string | null; shape: Shape | null; alone: string | null }[] }
 
+/** A tab's id says its workspace too: two of them may have a tab 1 each. `alone`: the terminal it is for, where that is in no tab. */
+export const tabId = (workspace: string, tab: string, alone = ""): string => [workspace, tab, ...alone ? [alone] : []].map(encodeURIComponent).join(":");
+/** What the labels and the document call it. */
+export const ownId = (id: string): string => decodeURIComponent(id.split(":")[1]!);
+
 /** The workspace of the terminals no workspace names. The old Ovis has this id for it too. */
 export const OTHER = "hc-other";
 
@@ -52,7 +57,7 @@ export const appLayout = (document: unknown): Kept[] | null => document === null
 
 /** Whether that document is one to read and to write, not a newer Ovis's. */
 export const isOwn = (document: unknown): boolean => document === null || document === undefined || (document as Node)["schema"] === 1;
-export const ownLayout = (document: unknown): Kept[] => !isOwn(document) ? [] : listOf((document as Node | null | undefined)?.["workspaces"]).map((workspace) => ({
+export const ownLayout = (document: unknown): Kept[] | null => !isOwn(document) ? null : listOf((document as Node | null | undefined)?.["workspaces"]).map((workspace) => ({
   id: String(workspace["id"]), name: null, folder: null,
   tabs: listOf(workspace["tabs"]).map((tab) => ({ id: String(tab["id"]), name: null, shape: ownShape(tab["root"] as Node | undefined), alone: textOf(tab["zoomed"]) })),
 }));

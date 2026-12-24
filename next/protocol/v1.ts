@@ -49,6 +49,8 @@ export const Workspace = z.object({
   repo: z.optional(z.object({ id, linked: z.boolean() })),
   /** The branch checked out there; none is told while no branch is. */
   branch: z.optional(z.string()),
+  /** The branch's pull request. Of an open one the state tells what it waits for: `failing` checks, `changes` that were asked for, `pending` checks, or nothing. */
+  pull: z.optional(z.object({ number: z.number(), url: z.string(), state: z.enum(["failing", "changes", "pending", "open", "draft", "merged", "closed"]) })),
 });
 export type Workspace = z.infer<typeof Workspace>;
 
@@ -78,6 +80,8 @@ export const Pane = z.object({
   /** The agent that runs in it; null for a plain terminal. */
   agent: z.nullable(z.object({ id, name: z.string() })),
   status: Status,
+  /** Told with `working`: its turn has ended, and what it started in the background goes on, which wakes it when it ends. It has not finished before that. */
+  background: z.optional(z.boolean()),
   title: z.string(),
   folder: z.string(),
   /** Another one whenever its chat has something new: read on from there. Told for the panes whose chat was read last. */
@@ -118,7 +122,7 @@ export type Question = z.infer<typeof Question>;
 
 /**
  * What is used of one account's allowance, as its program says it. An account that a hub or another PC has too is known
- * by the same id everywhere.
+ * by the same id everywhere. GET /v1/limits has them read again now, and answers when that is done.
  */
 export const Limit = z.object({
   kind: z.literal("limit"),
@@ -183,7 +187,7 @@ export type Message = z.infer<typeof Message>;
 export const Uploaded = z.object({ path: z.string() });
 export type Uploaded = z.infer<typeof Uploaded>;
 
-/** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: it is at rest. */
+/** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: its turn is over; what it started in the background goes on. */
 export const Stop = z.object({ request });
 export type Stop = z.infer<typeof Stop>;
 
@@ -254,8 +258,9 @@ export type Detail = z.infer<typeof Detail>;
  * tells what it made. It is not to be sent again when no answer came: the list says whether it was done.
  *
  *   new_tab    a shell in a tab of its own, in that folder or in the one the workspace works in
- *   split      a shell right of or under a pane, in the folder of that one. Each gets half
- *   close      ends the program in a pane, close_tab all those in a tab
+ *   split      a shell right of or under a pane, in the folder of that one. Each gets half. Where herdr 1 was set to
+ *              start its shells somewhere else (`terminal.new_cwd`), both of these start there
+ *   close      ends the program in a pane, close_tab all those in a tab. Not done where others would end with them
  *   name       what a pane is called; "" gives it back the name it had by itself
  *   share      another share for one split of a tab. `path` leads to it: false for `first`, true for `second`
  *   alone      a pane gets all of its tab, or the others are shown again
@@ -387,6 +392,18 @@ export const Changes = z.object({
   cut: z.boolean(),
 });
 export type Changes = z.infer<typeof Changes>;
+
+/** GET /v1/load: what the PC has to do now, null for what it cannot tell. Sizes are in bytes, `cpu` is from 0 to 1. */
+export const Load = z.object({
+  cpu: z.nullable(z.number()), cores: z.number(),
+  memory: z.nullable(z.object({ used: z.number(), size: z.number() })),
+  /** How many programs waited for a core, on average over 1, 5 and 15 minutes. */
+  waiting: z.nullable(z.array(z.number())),
+  /** When it was started. */
+  since: time,
+  disks: z.array(z.object({ path: z.string(), used: z.number(), size: z.number() })),
+});
+export type Load = z.infer<typeof Load>;
 
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 

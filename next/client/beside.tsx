@@ -46,18 +46,18 @@ function Strip({ pcs, read, chosen, unfold }: StripProps & { unfold: () => void 
   return (
     <nav className="flex w-11 flex-none flex-col items-center gap-1 border-r border-hair bg-chrome py-2 touch:w-13" aria-label={t.workspaces}>
       <button type="button" className={`${TOOL} text-dim`} aria-label={t.showList} title={t.showList} onClick={unfold}><PanelLeftOpen size={16} /></button>
-      <button type="button" className={`${TOOL} text-dim`} aria-label={t.search} title={[t.search, written("search")].filter(Boolean).join(" ")} onClick={find}><Search size={16} /></button>
       {line}
       <ul className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]">
         {pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace).map((pane) => {
           const key = `${pc.address}|${pane.id}`, name = [...new Set([pane.title, workspace.name, pcOf(pc)?.name])].join(" · ");
           return <li key={key}><a href={linkTo(pc, pane.id)} title={name} aria-current={chosen === key ? "page" : undefined} className={`${TOOL} text-dim aria-[current]:bg-row ${pc.connection === "live" || pc.brief ? "" : "opacity-60"}`}>
             {pane.agent ? <Mark agent={pane.agent} size={16} /> : <Terminal size={16} />}<span className="sr-only">{name}</span>
-            {pane.agent && <span className="absolute right-0.5 bottom-0.5 grid h-3 min-w-3 place-items-center rounded-full bg-chrome empty:hidden"><StatusSign status={isRead(seen, key, pane) ? "idle" : pane.status} failed={pane.failed} /></span>}
+            {pane.agent && <span className="absolute right-0.5 bottom-0.5 grid h-3 min-w-3 place-items-center rounded-full bg-chrome empty:hidden"><StatusSign status={isRead(seen, key, pane) ? "idle" : pane.status} failed={pane.failed} background={pane.background} /></span>}
           </a></li>;
         })))}
       </ul>
       {line}
+      <button type="button" className={`${TOOL} text-dim`} aria-label={t.search} title={[t.search, written("search")].filter(Boolean).join(" ")} onClick={find}><Search size={16} /></button>
       <a className={`${TOOL} text-dim`} href="/" aria-label={t.settings} title={t.settings}><Settings size={16} /></a>
     </nav>
   );

@@ -1,5 +1,5 @@
 import { join, normalize } from "node:path";
-import { Answer, type Commands, type Entity, type Entry, type Event, keyOf, Message, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
+import { Answer, type Commands, type Entity, type Entry, type Event, keyOf, type Load, Message, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
 export class ScriptedPc {
@@ -8,6 +8,7 @@ export class ScriptedPc {
   readonly chats = new Map<string, Entry[]>();
   readonly details = new Map<string, string>();
   commands: Commands["commands"] = [];
+  load: Load = { cpu: .124, cores: 64, memory: { used: 71 * 1024 ** 3, size: 184 * 1024 ** 3 }, waiting: [3.2, 4, 4.4], since: Date.now() - 5 * 24 * 60 * 60_000, disks: [{ path: "/", used: 1.62 * 1024 ** 4, size: 1.8 * 1024 ** 4 }] };
   /** So many entries a page of a chat has. */
   page = 50;
   /** Everything that was typed into a terminal, in order: one line for each time, so that twice shows. */
@@ -28,6 +29,9 @@ export class ScriptedPc {
   /** What happens in the terminal when an answer or a message was typed. */
   onAnswer: (question: Question, answer: Answer) => void = (question) => { this.gone(keyOf(question)); };
   onMessage: (pane: string, message: Message) => void = () => {};
+
+  /** What a person is told who wants the limits read again. */
+  onRead: () => void = () => {};
 
   #receipts = new Map<string, Receipt>();
   #readers = new Set<{ tell(event: Event): void; end(): void }>();
@@ -70,6 +74,8 @@ export class ScriptedPc {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
     if (path === "/v1/events") return this.#events();
+    if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
+    if (path === "/v1/load") return Response.json(this.load);
     const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);

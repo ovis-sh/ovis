@@ -1,6 +1,7 @@
 import { type Entity, type Event, keyOf, type Pane, type Pc, type Question } from "../protocol/v1.ts";
 import { Chats } from "./chats.ts";
 import type { Limits } from "./limits.ts";
+import { Pulls } from "./pulls.ts";
 import { Questions } from "./questions.ts";
 import { Rests } from "./rests.ts";
 import { Repos } from "./repos.ts";
@@ -23,6 +24,7 @@ export class List {
   /** By pane, the questions of the last reading. */
   #asking = new Map<string, Question>();
   #repos = new Repos();
+  #pulls = new Pulls();
   /** By pane, until when it is looked at because something was typed into it. */
   #expected = new Map<string, number>();
 
@@ -62,6 +64,12 @@ export class List {
     return this.#reading ??= this.#read().finally(() => { this.#reading = undefined; });
   }
 
+  /** Reads the accounts' limits again for somebody who wants to know now. */
+  async readLimits(): Promise<void> {
+    await this.limits?.again();
+    await this.refresh();
+  }
+
   async #watch(): Promise<void> {
     if (this.#watching) return;
     this.#watching = true;
@@ -79,7 +87,7 @@ export class List {
       const { version, workspaces, tabs, panes, marks } = await this.runtime.read();
       const [placed, rested, chats] = await Promise.all([this.#repos.place(workspaces), this.rests.of(panes, marks), this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]);
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id) };
-      this.#take([this.#pc, ...placed, ...tabs, ...rested.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...this.quiet(pane.id) ? { quiet: true } : {} })), ...this.#asking.values(), ...this.limits?.now() ?? []]);
+      this.#take([this.#pc, ...this.#pulls.place(placed), ...tabs, ...rested.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...this.quiet(pane.id) ? { quiet: true } : {} })), ...this.#asking.values(), ...this.limits?.now() ?? []]);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error) };

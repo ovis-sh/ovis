@@ -10,7 +10,7 @@ import type { Runtime } from "./runtime.ts";
 const SHELL_MS = 10_000;
 
 /** Makes a change, and starts the agent it names in the new terminal: typed there as a person would, so that the shell finds it as it does for them. */
-export async function change(runtime: Runtime, wanted: Change, access: AbortSignal, make: Runtime["change"] = (one) => runtime.change(one)): Promise<string | null> {
+export async function change(runtime: Runtime, wanted: Change, access: AbortSignal, make: Runtime["change"] = (one) => runtime.change(one, access)): Promise<string | null> {
   const start = "start" in wanted ? wanted.start : undefined, command = start && commandOf(start);
   if (wanted.do === "new_workspace") {
     const folder = wanted.folder.replace(/^~(?=[\\/]|$)/, homedir());

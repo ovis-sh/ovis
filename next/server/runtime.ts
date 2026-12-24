@@ -16,6 +16,8 @@ export interface State {
   /** The runtime's word for it. */
   agent: string;
   status: Status;
+  /** As on the pane: its turn is over, though it calls itself at work. */
+  background?: boolean | undefined;
   /** Another one after each change of the status, also where it is blocked again by the time somebody looks. */
   mark: string;
   /** Since when it has this status, where the runtime says so. */
@@ -37,6 +39,8 @@ export interface Running {
 /** The program that owns the terminals: herdr 1 (herdr.ts) or herdr-core (core.ts). Nothing else in next/ knows which. */
 export interface Runtime {
   readonly kind: Pc["runtime"];
+  /** It hands on what a program says of its work in the background. Where it does not, the screen of one at rest tells that. */
+  readonly tellsBackground?: true;
   read(): Promise<Reading>;
   /** null for a pane without an agent. */
   state(pane: string): Promise<State | null>;
@@ -49,8 +53,8 @@ export interface Runtime {
   running(pane: string): Promise<Running>;
   /** Opens its terminal, in the size wanted or the one it has. `take`: from whoever has it open, where the runtime gives it to one only. */
   open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
-  /** Changes the tabs, and answers the pane it made. When it fails, the error says why, for a person. */
-  change(change: Change): Promise<string | null>;
+  /** Changes the tabs, and answers the pane it made. When it fails, the error says why, for a person. `access` ends when whoever wants it may not any more. */
+  change(change: Change, access?: AbortSignal): Promise<string | null>;
   /** Whether somebody looks at it who is not here, as far as the runtime tells. */
   watched(pane: string): Promise<boolean>;
   /** Tells everybody on the runtime that the work which ended at `since` was read; false where it keeps no word of that. */

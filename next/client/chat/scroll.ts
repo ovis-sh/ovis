@@ -25,18 +25,21 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   /** Whatever the held row moved beyond what was scrolled, something below it grew or shrank. */
   const settle = useCallback((): void => {
     const box = scroller.current, { row, top, at } = held.current ?? {};
-    if (!box || !row?.isConnected) return;
+    if (!box || !row) return;
+    // it became another one, as a stretch of work that goes on further up
+    if (!row.isConnected) return hold();
     const wanted = top! - (box.scrollTop - at!), moved = row.getBoundingClientRect().top - wanted;
     if (Math.abs(moved) < 2) return;
     box.scrollTop += moved;
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up
     held.current = { row, top: wanted, at: box.scrollTop };
-  }, [scroller]);
+  }, [scroller, hold]);
 
   // a scroll can be told before the growth of the same moment is: to hold the row where it is now would lose its place
   const onScroll = useCallback((): void => {
     // told of what `settle` did, and nobody moved anything since
-    if (held.current && scroller.current?.scrollTop === held.current.at) return;
+    const at = scroller.current?.scrollTop ?? 0;
+    if (at === held.current?.at && at <= -NEAR) return;
     settle();
     hold();
   }, [scroller, settle, hold]);

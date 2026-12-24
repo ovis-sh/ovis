@@ -9,9 +9,14 @@ type Tool = Extract<Entry, { type: "tool" }>;
 
 /** What one line of a record tells: an entry, a call of a tool, or the answer to an earlier call. */
 export type Told =
-  | Without<Exclude<Entry, Tool>, "id">
+  // `during`: it begins no turn, as one got it on its way or nothing is done for it
+  | Without<Exclude<Entry, Tool>, "id"> & { during?: true }
   | { type: "call"; call: string; at: number | null; name: string; input: Json }
-  | { type: "answer"; call: string; ok: boolean | null; text: string };
+  /** `background`: it started this, which goes on until it is told as `ended`. */
+  | { type: "answer"; call: string; ok: boolean | null; text: string; background?: string | undefined }
+  | { type: "ended"; background: string }
+  /** It goes on by itself at this time. */
+  | { type: "wakes"; at: number };
 
 /**
  * Where a line stands in its conversation, for programs that go back to an earlier message and on from there in the same
@@ -23,6 +28,8 @@ export interface Line { at: number; end: number; value: Json }
 
 /** A page is made of whole windows of the file, the first of this size, until it has so many entries. */
 const WINDOW = 256 * 1024;
+/** So far back at most the beginning of the last turn is looked for. */
+const TURN = 16 * WINDOW;
 export const PAGE = 40;
 
 /** The whole lines that begin between two bytes. The last line may still be being written: it is no line yet. */
@@ -101,7 +108,8 @@ export const givenOf = (input: Json): string => Object.entries(input).map(([key,
 /** The entries these lines tell. */
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number): Stretch {
   const entries: Entry[] = [], shown: string[] = [];
-  const open = new Map<string, { entry: Tool; line: number }>();
+  const open = new Map<string, { entry: Tool; line: number }>(), background = new Set<string>();
+  let begins = before === null, wakes = 0;
   for (const line of lines) {
     for (const [index, item] of tell(line.value).entries()) {
       const id = `${line.at}.${index}`;
@@ -109,21 +117,32 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         const asked = open.get(item.call);
         if (asked) asked.entry.ok = item.ok;
         open.delete(item.call);
+        if (item.background) background.add(item.background);
+      } else if (item.type === "ended") {
+        background.delete(item.background);
+      } else if (item.type === "wakes") {
+        wakes = item.at;
       } else if (item.type === "call") {
         const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };
         entries.push(entry);
         open.set(item.call, { entry, line: line.at });
         shown.push(shownOf(item.input) ?? "");
       } else {
-        entries.push({ id, ...item });
-        if (item.type === "user" || item.type === "text") shown.push(...item.text.split("\n"));
+        const { during, ...entry } = item;
+        entries.push({ id, ...entry });
+        if (entry.type === "user" || entry.type === "text") shown.push(...entry.text.split("\n"));
+        if (entry.type !== "user") continue;
         // a call that a message follows was given up
-        if (item.type === "user") open.clear();
+        open.clear();
+        if (during) continue;
+        background.clear();
+        wakes = 0;
+        begins = true;
       }
     }
   }
   const waiting = Math.min(end, ...[...open.values()].map(({ line }) => line));
-  return { entries, shown: shown.filter(Boolean), before, after: String(waiting) };
+  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes } };
 }
 
 /** `about`: what the first and the last lines of a file say of it. Without a title it is called by the first words of the person's. */
@@ -151,15 +170,20 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
         return lines && stretch(lines.filter(({ at }) => at >= after), tell, null, near.at(-1)?.end ?? after);
       }
       const end = from.before === undefined ? size : Number(from.before);
+      let page: Stretch | undefined;
       for (let window = WINDOW; ; window *= 4) {
         const start = Math.max(0, end - window);
         const all = await linesIn(file, start, end), lines = standing(all, place, start === 0 ? Infinity : 0);
         // somebody went back to a line before these
+        if (!lines && page) return page;
         if (!lines) continue;
         const first = start === 0 ? 0 : closed(lines, tell);
         const before = start === 0 ? null : String(first > 0 ? lines[first - 1]!.end : lines[0]?.at ?? start);
         const read = stretch(lines.slice(first), tell, before, all.at(-1)?.end ?? start);
-        if (start === 0 || read.entries.length >= PAGE) return read;
+        if (start === 0) return read;
+        if (read.entries.length < PAGE) continue;
+        page = read;
+        if (!from.turn || window >= TURN || lines.slice(first).some(({ value }) => tell(value).some((told) => told.type === "user" && !told.during))) return page;
       }
     }),
     detail: (record, entry) => reading(record, async (file, size) => {

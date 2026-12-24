@@ -1,6 +1,6 @@
 import { expect, it, setSystemTime } from "bun:test";
 import { join } from "node:path";
-import { Event } from "../protocol/v1.ts";
+import { Event, type Pane } from "../protocol/v1.ts";
 import { arrange } from "./core.ts";
 import { appLayout, ownLayout } from "./core-layout.ts";
 import { createNext } from "./index.ts";
@@ -149,7 +149,7 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   expect(names(ours)).toEqual(["b t3: t3 t2", "a Shop: t1 t4", "hc-other Other terminals: t5"]);
   // a tab without those that are gone, and one of its own for each terminal that is in none
   expect(ours.tabs[0]).toEqual({ kind: "tab", id: "b:b1", name: "Logs", alone: null, shape: { split: "down", share: 0.3, first: { pane: "t3" }, second: { pane: "t2" } } });
-  expect(ours.workspaces.map(({ tabs }) => tabs)).toEqual([["b:b1"], ["a:t1", "a:t4"], ["hc-other:t5"]]);
+  expect(ours.workspaces.map(({ tabs }) => tabs)).toEqual([["b:b1"], ["a::t1", "a::t4"], ["hc-other::t5"]]);
   // where the Herdr app arranges the core, its document says what is where
   const app = appLayout({ spaces: [{ id: "x", name: "Mine", tabs: [{ id: "x1", name: "Notes", root: { content: { terminal: "t5" } } }] }] });
   expect(names(arrange(terminals, app, own))).toEqual(["x Mine: t5", "a Shop: t1 t4", "b t2: t2 t3"]);
@@ -158,7 +158,7 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
     terminal("t1", { labels: { "herdr.space": "a" } }), terminal("t2", { labels: { "herdr.space": "a", "herdr.tab": "a2", "ovis.tab": "Claude Code" }, status: { app: "claude", state: "idle" } }),
     terminal("t3", { parent: "t1" }), terminal("t4", { parent: "t3" }),
   ], null, []);
-  expect(started.tabs.map(({ id, name }) => [id, name])).toEqual([["a:t1", null], ["a:t3", null], ["a:t4", null], ["a:a2", "Claude Code"]]);
+  expect(started.tabs.map(({ id, name }) => [id, name])).toEqual([["a::t1", null], ["a::t3", null], ["a::t4", null], ["a:a2", "Claude Code"]]);
   // a height in pixels is one of about a window's, and the rest is shared by weight
   const beside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "column", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { size: { weight: 1 }, content: { terminal: "t2" } }] } }] }] });
   expect(beside![0]!.tabs[0]!.shape).toEqual({ split: "down", share: 0.3, first: { pane: "t1" }, second: { pane: "t2" } });
@@ -169,7 +169,26 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   const twice = arrange(["t1", "t2", "t3"].map((address) => terminal(address, { labels: { "herdr.space": address === "t1" ? "b" : "c", "herdr.tab": "b1" } })), null, own);
   expect(twice.workspaces.map(({ tabs, panes }) => [tabs, panes])).toEqual([[["b:b1"], ["t1"]], [["c:b1"], ["t2", "t3"]]]);
   // a newer Ovis's document says nothing to this one
-  expect(ownLayout({ schema: 2, workspaces: [{ id: "b", tabs: [] }] })).toEqual([]);
+  expect(ownLayout({ schema: 2, workspaces: [{ id: "b", tabs: [] }] })).toBeNull();
+});
+
+it("calls a herdr-core tab by the name somebody gave it, not by the agent's, which the Herdr app gives every tab", () => {
+  const app = (name: string) => appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", name, root: { content: { terminal: "t1" } } }] }] });
+  const name = (byApp: string | null, agent: string, labels: Record<string, string>) => {
+    const { tabs, workspaces } = arrange([{ address: "t1", state: "live", cwd: "/shop", labels: { "herdr.space": "x", "herdr.tab": "x1", ...labels }, records: {}, status: { app: agent, state: "idle" } }], byApp === null ? null : app(byApp), []);
+    return [workspaces[0]!.name, tabs[0]!.name];
+  };
+  expect(name("Claude Code", "claude-code", { where: "Work / Claude Code" })).toEqual(["Work", null]);
+  expect(name("Oh-My-Pi", "omp", {})).toEqual(["shop", null]);
+  expect(name("Codex", "claude-code", {})).toEqual(["shop", "Codex"]);
+  // of two agents it takes the one that stands first
+  const two = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", name: "Codex", root: { type: "row", children: ["t2", "t1"].map((terminal) => ({ content: { terminal } })) } }] }] });
+  expect(arrange(["claude-code", "codex"].map((agent, i) => ({ address: `t${i + 1}`, state: "live", cwd: "/shop", labels: {}, records: {}, status: { app: agent, state: "idle" } })), two, []).tabs[0]!.name).toBeNull();
+  // the app writes it on the terminals too, and a tab without one by its number
+  expect(name("", "claude-code", { where: "Work / Logs", "ovis.workspace": "Web", "ovis.tab": "Tail" })).toEqual(["Work", "Logs"]);
+  expect(name("", "claude-code", { where: "Work / 3", "ovis.tab": "Tail" })).toEqual(["Work", "Tail"]);
+  // where the app is gone its words are the older ones
+  expect(name(null, "claude-code", { where: "Work / Logs", "ovis.workspace": "Web", "ovis.tab": "Tail" })).toEqual(["Web", "Tail"]);
 });
 
 it("tells which checkout a herdr-core workspace is on, from its terminals' labels, else the folder it was opened in", () => {
@@ -183,6 +202,15 @@ it("shows a herdr-core turn as finished until somebody looked, on whichever clie
   const status = (turn: number, labels: Record<string, string>) =>
     arrange([{ address: "t1", state: "live", cwd: "/", turn, labels, status: { app: "claude", state: "idle" }, records: {} }], null, [], new Map([["t1", 1]])).panes[0]!.status;
   expect([status(1, {}), status(2, {}), status(2, { "herdr.seen": "2" }), status(3, { "herdr.seen": "2" }), status(2, { "herdr.seen": "2x" })]).toEqual(["idle", "done", "idle", "done", "done"]);
+});
+
+it("takes an agent that says its commands still run as one at work in the background, and the same words of another as nothing", () => {
+  const read = (app: string, msg?: string): unknown => {
+    const [{ status, background, since }] = arrange([{ address: "t1", state: "live", cwd: "/", labels: {}, status: { app, state: "working", msg }, status_ms: 5, records: {} }], null, []).panes as [Pane];
+    return { status, background, since };
+  };
+  expect(read("claude-code", "2 shells still running")).toEqual({ status: "working", background: true });
+  for (const said of [read("claude-code"), read("claude-code", "Fixing the login"), read("codex", "2 shells still running")]) expect(said).toEqual({ status: "working", since: 5 });
 });
 
 it("calls an agent by what it works on, and by its folder while only its shell has named the terminal", () => {

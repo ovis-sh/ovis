@@ -1,31 +1,17 @@
 import { panesIn, shareAt } from "../protocol/shape.ts";
 import type { Change, Tab, Workspace } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
-import { isOwn, type Kept, OTHER, ownDocument, splitAt, withPanes } from "./core-layout.ts";
+import { isOwn, type Kept, OTHER, ownDocument, ownId, splitAt, withPanes } from "./core-layout.ts";
 import { folderName, type Reading } from "./runtime.ts";
 
 /** herdr-core as it was read last, with what a change of its tabs has to know. */
 export interface Seen extends Omit<Reading, "version"> {
-  terminals: readonly { address: string; labels: Record<string, string> }[];
+  terminals: readonly { address: string; state: string; labels: Record<string, string>; parent?: string | null | undefined; die_with_parent?: boolean | undefined }[];
   /** The Herdr app arranges this core: its document says what stands where, and only the app writes that. */
   byApp: boolean;
   /** Ovis's own document. */
   document: { value?: unknown; version: number };
 }
-
-/** Whether Ovis may change how the panes of this tab stand: labels make it one, so that it can take another pane, and nobody else arranges it. */
-export const isOurs = ({ terminals, byApp, document }: Omit<Seen, keyof Reading>, { id, shape }: Tab): boolean => {
-  const [first] = panesIn(shape), labels = terminals.find(({ address }) => address === first)?.labels;
-  return !byApp && isOwn(document.value) && !!labels?.["herdr.tab"] && id === `${labels["herdr.space"]}:${labels["herdr.tab"]}`;
-};
-
-/** What a terminal of the same workspace is labeled with too, so that neither its name nor its worktree goes with the first one that is closed. */
-const SHARED = ["ovis.workspace", "ovis.worktree"];
-/** Each of these labels, from the first of `panes` that has it. */
-const labelsOf = ({ terminals }: Seen, panes: readonly string[], names: readonly string[]): Record<string, string> => Object.fromEntries(names.flatMap((name) => {
-  const value = panes.map((pane) => terminals.find(({ address }) => address === pane)?.labels[name]).find(Boolean);
-  return value ? [[name, value]] : [];
-}));
 
 /**
  * A change of the tabs on herdr-core, which has none: which one a terminal is in are labels on it, and how a tab is
@@ -35,11 +21,23 @@ export async function changeCore(
   ask: (method: string, params: object) => Promise<unknown>, look: () => Promise<Seen>, env: () => Promise<Record<string, string>>, change: Change,
 ): Promise<string | null> {
   const seen = await look();
-  const label = (panes: readonly string[], labels: Record<string, string>) => Promise.all(panes.map((terminal) => ask("terminal.label", { terminal, labels })));
+  /** Each of them, also where one refuses, which is said once all are done. */
+  const each = async (panes: readonly string[], act: (terminal: string) => Promise<unknown>): Promise<void> => {
+    for (const one of await Promise.allSettled(panes.map(act))) if (one.status === "rejected") throw one.reason;
+  };
+  const label = (panes: readonly string[], labels: Record<string, string>) => each(panes, (terminal) => ask("terminal.label", { terminal, labels }));
   const end = async (panes: readonly string[]): Promise<void> => {
-    // the others too where one cannot be ended, and `rm` only takes away what is said of one that has
-    const ended = await Promise.allSettled(panes.map((terminal) => ask("terminal.kill", { terminal }).then(() => ask("terminal.rm", { terminal }).catch(() => {}))));
-    for (const one of ended) if (one.status === "rejected") throw one.reason;
+    // herdr-core ends with a terminal what that started, which stands in other tabs here
+    if (seen.terminals.some(({ address, state, parent, die_with_parent }) => state === "live" && die_with_parent && parent && panes.includes(parent) && !panes.includes(address))) {
+      throw new Error("The terminals it started would close with it. Close those first");
+    }
+    await each(panes, async (terminal) => {
+      // one that was started to leave nothing behind (`--rm`) is gone by the time herdr-core would answer
+      const left = await ask("terminal.kill", { terminal }).catch((error: unknown) => { if (error instanceof Refusal && error.kind === "not_found") return null; throw error; });
+      if ((left as { state?: string } | null)?.state === "live") throw new Error(`The program in ${terminal} did not end`);
+      // takes away what is still said of it
+      if (left) await ask("terminal.rm", { terminal }).catch(() => {});
+    });
   };
   /** One the list shows: herdr-core would pass `vps/t14` on to another machine. */
   const listed = (pane: string): string => {
@@ -57,6 +55,11 @@ export async function changeCore(
     // `keep`: where its program is lost with the core, a shell comes back in its place. `seen`: nothing has finished in it yet
     return (await ask("terminal.run", { keep: true, cwd, env: { ...await env(), ...colours }, labels: { "herdr.seen": "0", ...labels } }) as { address: string }).address;
   };
+  /** What a terminal of the same workspace is labeled with too, so that neither its name nor its worktree goes with the first one that is closed. */
+  const shared = ({ name, panes }: Workspace): Record<string, string> => {
+    const tree = panes.map((pane) => seen.terminals.find(({ address }) => address === pane)?.labels["ovis.worktree"]).find(Boolean);
+    return { "ovis.workspace": name, ...tree ? { "ovis.worktree": tree } : {} };
+  };
   const mayChange = (now: Seen): void => {
     if (now.byApp) throw new Error("The Herdr app arranges the tabs on this PC");
     if (!isOwn(now.document.value)) throw new Error("A newer Ovis arranges the tabs on this PC");
@@ -66,11 +69,11 @@ export async function changeCore(
     if (tabOf(now, { tab: id }).fixed) throw new Error("This terminal is in no tab that can be divided");
   };
   /** Writes the document with one tab changed; from the start again where somebody else has written it in between. */
-  const arrange = async (id: string, edit: (tab: Tab) => Partial<Tab>, now: Seen, tries = 2): Promise<void> => {
+  const arrange = async (id: string, edit: (tab: Tab, now: Seen) => Partial<Tab>, now: Seen, tries = 2): Promise<void> => {
     mayArrange(now, id);
     const workspaces = now.workspaces.filter((workspace) => workspace.id !== OTHER).map((workspace): Kept => ({
       id: workspace.id, name: null, folder: null,
-      tabs: now.tabs.filter((tab) => workspace.tabs.includes(tab.id) && !tab.fixed).map((tab) => ({ ...tab, ...tab.id === id ? edit(tab) : {}, id: tab.id.slice(workspace.id.length + 1) })),
+      tabs: now.tabs.filter((tab) => workspace.tabs.includes(tab.id) && !tab.fixed).map((tab) => ({ ...tab, ...tab.id === id ? edit(tab, now) : {}, id: ownId(tab.id) })),
     }));
     try { await ask("doc.set", { name: "ovis-layout", value: ownDocument(workspaces), version: now.document.version }); } catch (error) {
       if (tries === 1 || !(error instanceof Refusal && error.kind === "conflict")) throw error;
@@ -93,19 +96,21 @@ export async function changeCore(
       mayChange(seen);
       const workspace = spaceOf(change.workspace), [beside] = workspace.panes, folder = change.folder ?? workspace.folder ?? seen.panes.find(({ id }) => id === beside)!.folder;
       return await run(folder, workspace.id === OTHER ? {} : {
-        ...labelsOf(seen, workspace.panes, SHARED), "ovis.workspace": workspace.name, "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}`,
+        ...shared(workspace), "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}`,
       });
     }
     case "split": {
-      const tab = tabOf(seen, change), beside = seen.workspaces.find(({ tabs }) => tabs.includes(tab.id))!.panes;
+      const tab = tabOf(seen, change), workspace = seen.workspaces.find(({ tabs }) => tabs.includes(tab.id))!;
       mayArrange(seen, tab.id);
       const made = await run(seen.panes.find(({ id }) => id === change.pane)!.folder, {
-        ...labelsOf(seen, beside, SHARED), ...labelsOf(seen, [change.pane], ["ovis.tab", "herdr.space", "herdr.tab"]),
+        ...shared(workspace), ...tab.name ? { "ovis.tab": tab.name } : {}, "herdr.space": workspace.id, "herdr.tab": ownId(tab.id),
       });
-      const edit = ({ shape }: Tab): Partial<Tab> => {
+      const edit = ({ shape }: Tab, now: Seen): Partial<Tab> => {
         const panes = panesIn(shape);
         if (!panes.includes(change.pane) || !panes.includes(made)) throw new Error("somebody moved one of the two");
-        return { shape: splitAt(withPanes(shape, panes.filter((pane) => pane !== made)), change.pane, made, change.to), alone: null };
+        // as it stood before the new one came, which took of all of them
+        const before = now.document.version === seen.document.version ? tab.shape : shape;
+        return { shape: splitAt(withPanes(before, panes.filter((pane) => pane !== made)), change.pane, made, change.to), alone: null };
       };
       try { await arrange(tab.id, edit, await look()); } catch (error) {
         throw new Error(`The new terminal runs, but not where it was wanted: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
