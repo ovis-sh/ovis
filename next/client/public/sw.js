@@ -39,6 +39,9 @@ async function file(request) {
   return answer;
 }
 
+/** What draws diagrams, formulas and pictures is larger than all else together: it is kept once there was one to draw. */
+const LARGE = /\/(?:diagram|maths|katex|picture)-/;
+
 /** One page after the other: each lets go of the files that are not its own. */
 let keeping = Promise.resolve();
 const keep = (answer) => keeping = keeping.then(() => keepPage(answer)).catch(() => {});
@@ -55,7 +58,7 @@ async function keepPage(answer) {
   const code = await Promise.all(files.map(async (path) => (await all.match(path)).text()));
   const named = new Set([...code.join().matchAll(/(?:assets|[`"']\.)\/([\w.-]+\.(?:png|js|css))/g)].map(([, name]) => `/next/assets/${name}`));
   // one that is not to be had takes no other with it: it is asked for again when it is needed
-  await Promise.all([...named].map((path) => all.add(path).catch(() => {})));
+  await Promise.all([...named].filter((path) => !LARGE.test(path)).map((path) => all.add(path).catch(() => {})));
   await all.put(PAGE, answer);
   // letters stay: they are many files, and the same in the next page
   for (const { url } of await all.keys()) if (!url.endsWith(".woff2") && ![PAGE, DEVICE, ...files, ...named].includes(new URL(url).pathname)) await all.delete(url);

@@ -14,7 +14,9 @@ function chordOf(key: Key): string | null {
   const [usual, name] = KEYS[key], own = name === null ? undefined : settings.keys[name], wanted = own === undefined ? usual : own;
   return wanted === null || wanted.includes("+") ? wanted : MAC ? `shift+meta+${wanted}` : `ctrl+shift+${wanted}`;
 }
-const chords = new Map((Object.keys(KEYS) as Key[]).map((key) => [chordOf(key), key]));
+const isOwn = (key: Key): boolean => { const [, name] = KEYS[key]; return name !== null && settings.keys[name] !== undefined; };
+// what somebody chose comes before the usual one of another
+const chords = new Map((Object.keys(KEYS) as Key[]).sort((a, b) => Number(isOwn(a)) - Number(isOwn(b))).map((key) => [chordOf(key), key]));
 
 const SIGNS: Readonly<Record<string, string>> = { Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", IntlBackslash: "§", Minus: "-", Equal: "=", Backquote: "`" };
 /** A Latin letter is the one that was typed. Any other key is known by its place: so are Hangul, a shifted 1 or comma, and the signs a Mac types with ⌥. */
@@ -39,8 +41,7 @@ window.addEventListener("keydown", (event) => {
   if (event.repeat) return;
   act();
   // one somebody chose for themselves
-  const [, name] = KEYS[key];
-  if (name !== null && settings.keys[name] !== undefined) used("own_shortcut");
+  if (isOwn(key)) used("own_shortcut");
 }, true);
 
 /** What `key` does while this is on the page, from the moment it is drawn; without `act` it is nobody's, and goes where one types. */
