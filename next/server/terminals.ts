@@ -11,6 +11,8 @@ export interface Wire {
   send(message: string | Uint8Array): unknown;
   close(code?: number, reason?: string): void;
 }
+/** The one a viewer has. `pack`: a frame as it goes out there, each once and in turn. */
+interface Line extends Wire { pack(frame: string | Uint8Array): string | Uint8Array }
 /** Who is handed a connection, each message on it, and its end. */
 export interface Wired {
   bind(wire: Wire): void;
@@ -27,7 +29,8 @@ const COUNTED_MS = 24 * 60 * 60_000;
 const DONE = 1000, AGAIN = 1012;
 /**
  * A runtime sends 256 KiB ahead of what was read, for which a phone's line would wait in every round. Whoever has seen a
- * frame so soon after it was told is sent four times as much: it takes no time that somebody would wait for.
+ * frame so soon after it was told is sent four times as much, where that packs to no more than it was: the host closes a
+ * connection that 1 MiB waits on, and whoever comes back gets all of it at once.
  */
 const QUICK_MS = 150, QUICK_PART = 1 / 4;
 /** How often it is seen whether somebody opened a window of herdr since. */
@@ -53,7 +56,7 @@ interface Viewer {
   key: string;
   id: string;
   /** Its connection, and whether it was greeted on it: it is told nothing before. */
-  wire: Wire | null;
+  wire: Line | null;
   greeted: boolean;
   /** Kept for a while when the connection was lost, and what it typed is counted for longer. */
   place: Place | null;
@@ -85,11 +88,11 @@ export class Terminals {
     const asked = TerminalQuery.safeParse(Object.fromEntries(query));
     if (!asked.success) return null;
     const types = may && !asked.data.watches;
-    let viewer: Viewer | undefined, mine: Wire | undefined, over: (() => void) | undefined, packer: Packer | undefined;
+    let viewer: Viewer | undefined, mine: Line | undefined, over: (() => void) | undefined, packer: Packer | undefined;
     return {
       bind: (wire) => {
         const packs = packer = asked.data.packed ? new Packer() : undefined;
-        const own: Wire = mine = packs ? { send: (message) => wire.send(typeof message === "string" ? message : packs.pack(message)), close: (code, why) => wire.close(code, why) } : wire;
+        const own: Line = mine = { send: (message) => wire.send(message), close: (code, why) => wire.close(code, why), pack: (frame) => packs && typeof frame !== "string" ? packs.pack(frame) : frame };
         const one = viewer = this.#enter(own, pane, asked.data, types);
         // nor is what it sent before typed then
         over = until?.(() => {
@@ -111,7 +114,7 @@ export class Terminals {
     };
   }
 
-  #enter(wire: Wire, pane: string, query: z.output<typeof TerminalQuery>, types: boolean): Viewer {
+  #enter(wire: Line, pane: string, query: z.output<typeof TerminalQuery>, types: boolean): Viewer {
     const key = `${types} ${pane} ${query.viewer}`, known = this.#viewers.get(key), before = known?.wire;
     const viewer = known ?? { key, id: crypto.randomUUID(), wire, greeted: false, place: null, typed: 0, last: Promise.resolve(), wish: query.wish };
     this.#viewers.set(key, viewer);
@@ -144,7 +147,11 @@ export class Terminals {
       const met = who === viewer.id;
       if (!met) Object.assign(viewer, { id: crypto.randomUUID(), typed: 0 });
       say(viewer, { type: "here", mark: `${viewer.id}/${viewer.place?.showing.id ?? ""}`, typed: met ? viewer.typed : null, goes_on: goesOn, types, ...query.packed && { packed: true } });
-      for (const { frame } of viewer.place?.showing.told ?? []) wire.send(frame);
+      for (const { frame } of viewer.place?.showing.told ?? []) {
+        // the host may close it in the middle of this
+        if (viewer.wire !== wire) return;
+        wire.send(wire.pack(frame));
+      }
     });
     return viewer;
   }
@@ -183,9 +190,10 @@ export class Terminals {
   async #look(viewer: Viewer, place: Place, history: number): Promise<void> {
     const { room, showing } = place, isHere = (): boolean => viewer.place === place && place.showing === showing;
     const tell = (frame: string | Uint8Array): void => {
-      const bytes = typeof frame === "string" ? 0 : frame.length, owed = showing.quick ? Math.ceil(bytes * QUICK_PART) : bytes;
+      const line = isHere() && viewer.greeted ? viewer.wire : null, sent = line?.pack(frame) ?? frame;
+      const bytes = typeof frame === "string" ? 0 : frame.length, owed = showing.quick ? Math.min(bytes, Math.max(Math.ceil(bytes * QUICK_PART), sent.length)) : bytes;
       showing.told.push({ frame, at: Date.now(), owed });
-      if (isHere() && viewer.greeted) viewer.wire?.send(frame);
+      line?.send(sent);
       if (owed < bytes) showing.look?.read(bytes - owed);
     };
     /** Many small parts come at once, and go out as one. */

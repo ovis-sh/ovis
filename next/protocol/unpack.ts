@@ -15,7 +15,8 @@ export function unpacker(): (part: Uint8Array) => Uint8Array {
   const stream = new Decompress((block) => { blocks.push(block); });
   return (part) => {
     blocks = [];
-    stream.push(part);
+    // fzstd holds on to all it was given until something is left over from the part before
+    for (const bytes of [part.subarray(0, 1), part.subarray(1)]) stream.push(bytes);
     return joined(blocks);
   };
 }
