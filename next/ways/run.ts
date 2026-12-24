@@ -27,9 +27,9 @@ const LIMIT_MS = 20_000;
 const NOISE = /access control checks|ResizeObserver loop/;
 /**
  * So many bytes (gzip) may come before the page shows anything: the page, what it starts with, and its style. What only
- * some screens need is fetched later (next/client/later.ts); 161,800 on 24 December 2026.
+ * some screens need is fetched later (next/client/later.ts); 153,800 on 24 December 2026.
  */
-const FIRST_LOAD_MOST = 172_000;
+const FIRST_LOAD_MOST = 164_000;
 async function firstLoad(): Promise<number> {
   const page = await Bun.file(join(DIST, "next/index.html")).text();
   const files = [...page.matchAll(/<(?:script|link rel="(?:stylesheet|modulepreload)")[^>]*(?:src|href)="([^"]+)"/g)].map(([, path]) => Bun.file(join(DIST, path!)).bytes());
