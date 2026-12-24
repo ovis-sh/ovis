@@ -29,8 +29,8 @@ const Spoken = z.object({ data: z.record(z.string(), z.nullable(z.object({ pullR
 type Chat = { records: Records; record: string } | null;
 /** As it stood at that time: two questions may have an answer to the same one. */
 type Known = Pull & { asked: number };
-/** The address of a pull request, and when it was spoken of. */
-interface Mention { address: string; at: number }
+/** The address of a pull request, when it was spoken of, and in which entry. */
+interface Mention { address: string; at: number; entry?: string }
 
 /**
  * The pull requests of each workspace: those of its branch, and those its agents spoke of, as work on `main` has no
@@ -120,8 +120,8 @@ export class Pulls {
     }
     const { records, record } = chat, said = await records.mark(record), found: Mention[] = [];
     const look = (stretch: Stretch | null): void => {
-      const texts = [...stretch?.entries.flatMap((entry) => entry.type === "text" || entry.type === "user" ? [entry] : []) ?? [], ...stretch?.opened ?? []];
-      found.push(...texts.flatMap(({ at, text }) => [...text.matchAll(ADDRESS)].map(([address]) => ({ address: address.toLowerCase(), at: at ?? 0 }))).reverse());
+      const texts: { at: number | null; text: string; entry?: string }[] = [...stretch?.entries.flatMap((entry) => entry.type === "text" || entry.type === "user" ? [{ at: entry.at, text: entry.text, entry: entry.id }] : []) ?? [], ...stretch?.opened ?? []];
+      found.push(...texts.flatMap(({ at, text, entry }) => [...text.matchAll(ADDRESS)].map(([address]) => ({ address: address.toLowerCase(), at: at ?? 0, ...entry && { entry } }))).reverse());
     };
     const since = before?.chat.record === record && before.after !== null && now - before.at < LONG_MS ? await records.read(record, { after: before.after }) : null;
     let after = since?.after ?? null;
@@ -134,7 +134,9 @@ export class Pulls {
       // whoever waits for something else goes first
       await Bun.sleep(5);
     }
-    const all = newest([...found, ...before?.chat.record === record ? before.all : []]);
+    // what was still being written then is told again, and an address in it may have been cut
+    const again = new Set(since?.entries.map(({ id }) => id));
+    const all = newest([...found, ...before?.chat.record === record ? before.all.filter(({ entry }) => !entry || !again.has(entry)) : []]);
     this.#found.set(pane, { mark, chat, said, after, at: now, all });
     return all;
   }

@@ -134,7 +134,9 @@ export const patched = (what: unknown, path: unknown, moved?: unknown): unknown[
 
 /** A command that opens a pull request, and not one that only looks for such words. */
 const OPENS = /(?:^!?|[\n;&|(])[ \t]*(?:\w+=\S*[ \t]+)*gh(?:[ \t]+(?:-R|--repo)[ \t=]\S+)?[ \t]+pr[ \t]+create\b/;
-const opens = ({ command }: Json): boolean => { const line: unknown = Array.isArray(command) ? command.at(-1) : command; return typeof line === "string" && OPENS.test(line); };
+/** What stands in quotes is no command: `rg 'a|gh pr create'`. */
+const isOpening = (line: string): boolean => OPENS.test(line.replace(/'[^'\n]*'|"(?:\\.|[^"\\\n])*"/g, "''"));
+const opens = ({ command }: Json): boolean => { const line: unknown = Array.isArray(command) ? command.at(-1) : command; return typeof line === "string" && isOpening(line); };
 
 /** The files a turn changes, taken together over what its lines tell one after the other. */
 class Edits {
@@ -212,7 +214,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         entries.push({ id: same ?? id, ...entry });
         // a person ran it in the agent's own shell, which may answer much later
         if (ran && entry.type === "note" && entry.of === "output") opened.push({ at: entry.at, text: entry.text });
-        ran = entry.type === "user" && entry.text.startsWith("!") && OPENS.test(entry.text) ? line : null;
+        ran = entry.type === "user" && entry.text.startsWith("!") && isOpening(entry.text) ? line : null;
         if (entry.type === "user" || entry.type === "text") shown.push(...entry.text.split("\n"));
         if (entry.type !== "user") continue;
         // a call that a message follows was given up

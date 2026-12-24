@@ -53,6 +53,7 @@ it.skipIf(process.platform === "win32")("tells those that were spoken of in a wo
   says(1, [{ type: "text", text: "https://github.com/no/where/pull/1, https://github.com/a/b/pull/9x" }]);
   runs(2, "cat notes.md", "gh pr create\nhttps://github.com/c/d/pull/4");
   runs(2, "rg -n 'gh pr create' docs", "docs/a.md: gh pr create prints https://github.com/c/d/pull/4");
+  runs(2, "rg 'other|gh pr create' docs", "https://github.com/c/d/pull/4");
   runs(3, "git push && gh pr create --fill", "https://github.com/A/b/pull/8");
   says(4, [{ type: "text", text: "It follows https://github.com/a/b/pull/7/files." }]);
   const pulls = new Pulls({ find: async () => other ? { agent: other, chat: null } : { agent: { records }, chat: { records, record } } }, [gh]), all = [{ ...workspace("a", "r"), panes: ["p"] }], marks = new Map([["p", "working"]]);
