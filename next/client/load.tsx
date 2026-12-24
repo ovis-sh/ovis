@@ -47,7 +47,7 @@ export function PcLoad({ pc }: { pc: PcView }) {
       {parts.map(({ name, part }) => <span key={name} className={isHigh(part) ? "text-blocked" : ""}>{name} {percent(part)}</span>)}
     </Popover.Trigger>
     <Popover.Portal><Popover.Positioner side="top" align="start" sideOffset={6}>
-      <Popover.Popup className="flex w-80 max-w-[calc(100vw-1rem)] flex-col gap-3 rounded-lg border border-hair-strong bg-raised p-3 text-xs shadow-menu outline-none">
+      <Popover.Popup className="flex w-80 max-w-[calc(100vw-1rem)] flex-col gap-3 rounded-lg border border-hair-strong bg-pop p-3 text-xs shadow-menu outline-none">
         <Popover.Title className="truncate text-sm font-semibold text-strong">{pcOf(pc)?.name}</Popover.Title>
         {load.cpu !== null && <Bar name="CPU" part={load.cpu} note={t.cores(load.cores)} />}
         {load.memory && memory !== null && <Bar name={t.memory} part={memory} note={`${bytes(load.memory.used)} / ${bytes(load.memory.size)}`} />}
