@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Open, placeOf, withBack, withOpen } from "./open.ts";
+import { type Open, placeOf, withBack, withMeant, withOpen } from "./open.ts";
 
 const at = (name: string) => ({ pane: "p", at: `file/${name}` });
 const shown = (all: readonly Open[]) => all.map((box) => box.at);
@@ -21,6 +21,22 @@ test("a box shows the next file in its place and leads back, and one that is pin
   expect(shown(two)).toEqual(["file/b", "web/x", "file/c"]);
   expect(shown(withOpen(two, at("d"), { from: 1 }))).toEqual(["file/d", "web/x", "file/c"]);
   expect(withOpen(all, { pane: "p", at: "changes" }, { instead: true })[0]!.was).toEqual(all[0]!.was);
+});
+
+test("a box that was opened by a short name goes on to the file, and one that was there already stays the only one", () => {
+  const short = at("x%2Fb;b"), real = "file/x%2Fsrc%2Fb", first = withMeant(withOpen([], short), 1, real);
+  expect(shown(first)).toEqual([real]);
+  // it hears that a short name was pressed again, and what it goes back to stays
+  const again = withOpen(first, at("x%2Fsrc%2Fb;src%2Fb"));
+  expect([again, withOpen(again, at("x%2Fsrc%2Fb;src%2Fb")) === again]).toEqual([[{ ...first[0]!, at: `${real};src%2Fb` }], true]);
+  expect(withOpen(first, at("x%2Fsrc%2Fb"))).toBe(first);
+  // pressed once more: no step back to the same file
+  expect(withMeant(withOpen(first, short), 1, real)).toEqual(first);
+  // in another box, which keeps what it shows
+  const pinned = first.map((box) => ({ ...box, pinned: true }));
+  expect(withMeant(withOpen(pinned, short), 2, real)).toEqual(pinned);
+  const two = withOpen(pinned, at("c"));
+  expect(withMeant(withOpen(two, short), 2, real)).toEqual(two);
 });
 
 test("only the address of a box is one", () => {

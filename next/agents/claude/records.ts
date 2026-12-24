@@ -6,6 +6,7 @@ import type { Runs } from "../../protocol/v1.ts";
 import type { Records, Running } from "../agent.ts";
 import { type Home, homedir, homesFor, readJson } from "../homes.ts";
 import { modelOf, runsAfter } from "./models.ts";
+import { pagesIn } from "./pages.ts";
 import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, planOf, stepIs, type Told } from "../jsonl.ts";
 
 const homesOf = (running: Parameters<typeof homesFor>[0]): Promise<Home[]> =>
@@ -233,6 +234,7 @@ async function contextOf(record: string): Promise<Runs["context"]> {
 }
 export const records: Records = {
   ...kept,
+  pages: pagesIn,
   mark: async (record) => `${await kept.mark(record)} ${(await contextOf(record))?.window ?? ""}`,
   async read(record, from = {}) {
     const stretch = await kept.read(record, from), { context, model } = stretch?.runs ?? {};

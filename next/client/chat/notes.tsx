@@ -2,7 +2,8 @@ import { Bell, ChevronRight, CircleAlert, GitBranch, type LucideIcon } from "luc
 import type { Entry } from "../../protocol/v1.ts";
 import { clock } from "../words.ts";
 import { t } from "./words.ts";
-import { Drawing, isDrawing } from "./drawing.tsx";
+import { isDrawing } from "./drawing.tsx";
+import { Linked } from "./linked.tsx";
 import { Markdown } from "./markdown.tsx";
 
 type Note = Extract<Entry, { type: "note" }>;
@@ -21,7 +22,7 @@ export function NoteRow({ note }: { note: Note }) {
       <pre className={`${WORDS} ${wraps(text)} px-3 pb-2 pl-9`}>{text}</pre>
     </details>
   );
-  if (of === "output") return <pre className={`${WORDS} ${wraps(text)} ml-auto max-h-[60vh] w-fit max-w-full rounded-md border border-hair bg-code px-3 py-2 wide:max-w-[80%]`} tabIndex={0}><Drawing text={text} /></pre>;
+  if (of === "output") return <pre className={`${WORDS} ${wraps(text)} ml-auto max-h-[60vh] w-fit max-w-full rounded-md border border-hair bg-code px-3 py-2 wide:max-w-[80%]`} tabIndex={0}><Linked text={text} /></pre>;
   if (of === "summary" && text) return (
     <details className="group my-2">
       <summary className={`${RULED} cursor-pointer list-none touch:min-h-11`}><span>{t.compacted}{time && <> · {time}</>}</span><span className="flex-none text-text group-open:hidden">{t.showSummary}</span><span className="flex-none text-text not-group-open:hidden">{t.hideSummary}</span></summary>
@@ -46,7 +47,7 @@ export function NoteRow({ note }: { note: Note }) {
         <span className="flex flex-none items-center gap-2 text-xs/5 text-dim">{ended && <b className={`font-medium ${ended === "failed" ? "text-blocked" : ""}`}>{t.endedAs[ended]}</b>}{time}<ChevronRight size={13} className="opacity-50 group-open:rotate-90" /></span>
       </summary>
       <div className="mt-1 mb-2 ml-3 border-l border-line pl-3">
-        {!text ? <p className="text-xs text-dim">{t.noReport}</p> : of === "task" ? <div className="says [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div> : <pre className={`${WORDS} ${wraps(text)}`}><Drawing text={text} /></pre>}
+        {!text ? <p className="text-xs text-dim">{t.noReport}</p> : of === "task" ? <div className="says [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div> : <pre className={`${WORDS} ${wraps(text)}`}><Linked text={text} /></pre>}
       </div>
     </details>
   );
