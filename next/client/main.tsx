@@ -5,7 +5,7 @@ import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
-import { cameAlone, go, onNavigate } from "./go.ts";
+import { cameAlone, go, onNavigate, led } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
@@ -55,12 +55,12 @@ const useNote = later(() => import("./note.tsx"));
  * did it with that, a moment ago. They may press it once more, or hold it, until they see that it has led on: that was
  * meant for the pane that ended, and would end the next one too.
  */
-let ended: { at: number; box: Element } | undefined, pressed = 0, led = -Infinity;
+let ended: { at: number; box: Element } | undefined, pressed = 0;
 const ENDS_MS = 3_000, SEEN_MS = 500;
 window.addEventListener("keydown", (event) => {
   const { target, timeStamp, keyCode } = event;
   if (!event.repeat) pressed = timeStamp;
-  if (pressed < led + SEEN_MS) { event.preventDefault(); return event.stopImmediatePropagation(); }
+  if (pressed < led.at + SEEN_MS) { event.preventDefault(); return event.stopImmediatePropagation(); }
   // by its number, as the terminal takes it: with Hangul or Cyrillic that key has another letter
   ended = (keyCode === 13 || (event.ctrlKey && keyCode === 68)) && target instanceof Element && target.matches(".terminal textarea, .composer [role=combobox]") ? { at: timeStamp, box: target } : undefined;
 }, true);
@@ -99,7 +99,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     if (!here) { stood.current = undefined; return again((n) => n + 1); }
     // it is drawn as it was until the address is another: a phone takes a moment to go back, and more may come in meanwhile
     const mine = ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS;
-    if (mine) led = performance.now();
+    if (mine) led.at = performance.now();
     go(HOME + next, true, !mine);
   });
   useEffect(() => { if (here && !gone) remember(LAST, path); });
