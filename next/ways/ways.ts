@@ -503,9 +503,20 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await until(() => pc.typed.length === 1);
     await see(chip.filter({ hasText: "2 comments on the reply" }));
     await chip.first().tap();
-    await page.getByRole("button", { name: "Remove comment", exact: true }).first().tap();
+    await page.getByRole("button", { name: /^Remove comment: / }).first().tap();
     await see(chip.filter({ hasText: "1 comment on the reply" }));
     await page.keyboard.press("Escape");
+    // what an agent wrote is not put behind a command, which would run it
+    await box(page).fill("!ls");
+    await select("고쳤습니다.");
+    equal(await page.getByRole("button", { name: "Quote", exact: true }).getAttribute("aria-disabled"), "true");
+    await box(page).fill("하나 더");
+    // the old client is sending it: it goes out once
+    const sending = "localStorage['ovis:composer-sending:ovis:composer-draft:pay']";
+    await page.evaluate(`${sending} = JSON.stringify({ sent: "", at: Date.now() })`);
+    await box(page).fill("하나");
+    await see(page.getByText("1 comment waiting"));
+    await page.evaluate(`delete ${sending}`);
     await box(page).fill("하나 더");
     await select("고쳤습니다.");
     await page.getByRole("button", { name: "Quote", exact: true }).tap();

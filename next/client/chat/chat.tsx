@@ -2,7 +2,6 @@ import { ArrowDown } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import type { Drafts } from "../drafts.ts";
-import { later } from "../later.ts";
 import type { Sent } from "../outbox.ts";
 import { Mark } from "../parts.tsx";
 import { t } from "../words.ts";
@@ -10,9 +9,9 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import { type Row, rowsOf, shown } from "./rows.ts";
+import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 
-const usePassage = later(() => import("./passage.tsx"));
 
 const NONE: readonly Entry[] = [];
 /** Whether a person said it, or ran it. */

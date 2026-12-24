@@ -46,7 +46,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
   if (form === null) return null;
   const answers = question && whole && !pc?.watch && sent?.state !== "gone" ? plain(question) : null;
   const out = sent && !trouble && sent.what.kind === "answer" ? sent.what.options[0] : undefined;
-  const give = (id: string): void => { if (question && out === undefined) outbox.send(address, pane.id, { kind: "answer", question, options: [id], text: null }); };
+  const give = (id: string): void => { if (question && out === undefined) void outbox.send(address, pane.id, { kind: "answer", question, options: [id], text: null }); };
   const href = `/next${address}/pane/${encodeURIComponent(pane.id)}`;
   const where = pc && [workspacesOf(pc).find(({ panes }) => panes.includes(pane.id))?.name, many && pcOf(pc)?.name].filter(Boolean).join(" · ");
   const [Sign, tone, what] = question ? [CircleHelp, "text-blocked", t.needsYou] as const : pane.failed ? [TriangleAlert, "text-blocked", t.stopped] as const : [Check, "text-done", t.done] as const;
