@@ -85,10 +85,10 @@ const drawnAt = async (page: Page, word: string): Promise<At> => {
   await until(async () => (at = await wordAt(page, word).catch(() => null)) !== null);
   return at!;
 };
-/** A terminal of herdr 1 with 200 lines, of which it keeps the old ones and shows what is asked for. `taken`: the last copy, once there are so many. As in Safari one that is still to come is lost with any that ends meanwhile. */
+/** A terminal of herdr 1 with 200 lines, of which it keeps the old ones and shows what is asked for. `taken`: the last copy, once there are so many. As in Safari one that is still to come is lost with any that ends meanwhile, and it has to begin within two seconds of a press, which letting go of a button is not. */
 async function oldLines(page: Page, pc: ScriptedPc) {
-  await page.addInitScript(`globalThis.taken = []; globalThis.touched = 0; addEventListener("copy", () => { touched += 1; }); Object.defineProperty(navigator, "clipboard", { value: {
-    writeText: async (text) => { taken.push(text); }, write: async ([item]) => { if (globalThis.old) throw new Error("not here"); const before = touched, text = await (await item.getType("text/plain")).text(); if (touched !== before) throw new Error("changed"); taken.push(text); },
+  await page.addInitScript(`globalThis.taken = []; globalThis.touched = 0; let pressed = -Infinity; addEventListener("copy", () => { touched += 1; }); for (const of of ["mousedown", "keydown"]) addEventListener(of, () => { pressed = performance.now(); }, true); Object.defineProperty(navigator, "clipboard", { value: {
+    writeText: async (text) => { taken.push(text); }, write: async ([item]) => { if (globalThis.old || performance.now() - pressed > 2_000) throw new Error("not here"); const before = touched, text = await (await item.getType("text/plain")).text(); if (touched !== before) throw new Error("changed"); taken.push(text); },
   } }); localStorage["ovis:terminal-display-mode"] = '"original"';`);
   const terminal = pc.terminal("pay"), all = Array.from({ length: 200 }, (_, row) => `row ${row}`), now = { behind: 0, above: 180 };
   let printed = all.length;
@@ -1969,6 +1969,7 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.wheel(0, -400);
     await until(() => now.behind > 0);
     await rests();
+    await Bun.sleep(2_100);
     await page.mouse.up();
     const word = await taken(2);
     ok(word.endsWith("\nrow 194\nrow 195"), word);

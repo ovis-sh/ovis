@@ -8,6 +8,7 @@ import { type Count, Finder } from "./finder.ts";
 import { keyboardIsUp, keyboardTakes } from "./keyboard.ts";
 import { addKorean } from "./korean.ts";
 import { type Ended, LongMark } from "./long.ts";
+import { Place, type Write, write } from "./place.ts";
 import { colorsNow, keepSize, keepWrap, SIZES, smallScreen, terminalSettings as settings } from "./settings.ts";
 import { attachTouch } from "./touch.ts";
 
@@ -83,11 +84,11 @@ const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.colu
  * The browser takes a copy only at once: it holds the place for `late`, what is to be there in place of `text` a moment
  * later. "early": it does no such thing, and `text` is there. null: somebody has copied something else since, and that stays.
  */
-async function copyLate(text: string, late: Promise<string>, isLast: () => boolean): Promise<boolean | "early" | null> {
+async function copyLate(text: string, late: Promise<string>, isLast: () => boolean, how: Write): Promise<boolean | "early" | null> {
   let came = false;
   void late.then(() => { came = true; });
   try {
-    await navigator.clipboard.write([new ClipboardItem({ "text/plain": late.then((text) => new Blob([text], { type: "text/plain" })) })]);
+    await how(late);
     return true;
   // refused at once it knows no such thing, or allows none; later there is something newer
   } catch { return came || !isLast() ? null : await copy(text) && "early"; }
@@ -106,6 +107,7 @@ export class TerminalBox {
   readonly #finder: Finder;
   /** null: they are here, or a finger marks, which moves them itself. */
   readonly #long: LongMark | null;
+  readonly #place: Place;
   #shown: Shown = { ready: false, grid: null, foreign: false, theirs: false, asked: false, wraps: settings.wide !== "original", question: null, above: false, marks: null, marked: "", latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
   #changed = new Set<() => void>();
   #off: (() => void)[] = [];
@@ -180,6 +182,7 @@ export class TerminalBox {
       this.#look();
     };
     this.#finder = new Finder(this.view, opened.keeps, opened.finds, { count: (found) => this.#show({ found }), behind });
+    this.#place = new Place(host);
     this.#long = opened.keeps || touch ? null : new LongMark(host, this.view, opened.lines, (event) => this.view.holds(event) && this.line.line().types && (event.shiftKey || event.altKey || !this.#marksItself()), behind);
 
     const boxes = new ResizeObserver(this.#fit);
@@ -249,6 +252,7 @@ export class TerminalBox {
     cancelAnimationFrame(this.#frame);
     this.#finder.close();
     this.#long?.close();
+    this.#place.close();
     const { sent } = this.view;
     this.view.dispose();
     await sent();
@@ -334,7 +338,8 @@ export class TerminalBox {
   async copy(text: string, late?: Promise<string>): Promise<boolean> {
     const mine = this.#copied = { all: late ?? text }, isLast = (): boolean => this.#copied === mine;
     this.#show({ copy: null });
-    const typing = document.activeElement === this.view.field, done = await (late ? copyLate(text, late.then((now) => isLast() ? now : this.#copied.all), isLast) : copy(text));
+    const typing = document.activeElement === this.view.field, held = this.#place.take();
+    const done = await (late ? copyLate(text, late.then((now) => isLast() ? now : this.#copied.all), isLast, held ?? write) : held ? held(Promise.resolve(text)).then(() => true, () => copy(text)) : copy(text));
     if (this.#closed || done === null) return false;
     // without HTTPS a copy takes the focus, and the keyboard with it. Who is somewhere else by now stays there
     if (typing && document.activeElement === document.body) this.view.focus();
