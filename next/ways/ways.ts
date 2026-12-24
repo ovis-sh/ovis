@@ -2,6 +2,7 @@ import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Limit, Question } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
+import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
 
 /** The ways people use the client. Each stands for a promise somebody relies on; the faults they once met are in the names. */
@@ -10,7 +11,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await open();
     await tap(option(page, 1));
     await gone(card(page));
-    await see(page.getByText("예 · git push origin feat/idempotency"));
+    await see(page.getByText("Yes · git push origin feat/idempotency"));
     deepEqual(pc.typed, ["pay answers q1: 1"]);
   } },
 
@@ -674,6 +675,192 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await width(), 256);
   } },
 
+  "a question of another pane is answered on top while somebody writes here": { async walk({ page, pc, open }) {
+    await elsewhere(page, open);
+    await box(page).click();
+    await page.keyboard.type("half a sen");
+    asks(pc, "refund");
+    await see(note(page).getByText("환불 단추 만들기"));
+    await see(note(page).getByText("git push origin feat/idempotency"));
+    await tap(note(page).getByRole("button", { name: "Yes" }));
+    await gone(note(page));
+    deepEqual(pc.typed, ["refund answers refund?: 1"]);
+    await page.keyboard.type("tence");
+    equal(await box(page).inputValue(), "half a sentence");
+  } },
+
+  "a word that is being composed stays whole when a question comes on top": { async walk({ page, pc, open }) {
+    await elsewhere(page, open);
+    await box(page).click();
+    // only Chromium lets a test compose; the focus is what both must leave alone
+    const keys = page.context().browser()!.browserType().name() === "chromium" ? await page.context().newCDPSession(page) : null;
+    await keys?.send("Input.imeSetComposition", { text: "하", selectionStart: 1, selectionEnd: 1 });
+    asks(pc, "refund");
+    await see(note(page).getByRole("button", { name: "No" }));
+    await keys?.send("Input.imeSetComposition", { text: "한", selectionStart: 1, selectionEnd: 1 });
+    await tap(note(page).getByRole("button", { name: "No" }));
+    await gone(note(page));
+    await see(page.locator(".composer textarea:focus"));
+    if (keys) { await keys.send("Input.insertText", { text: "한" }); equal(await box(page).inputValue(), "한"); }
+    deepEqual(pc.typed, ["refund answers refund?: 3"]);
+  } },
+
+  "a tap on a note nobody can have read yet does nothing": { async walk({ page, pc, open }) {
+    await elsewhere(page, open);
+    // pressed in the frame it comes in: a busy runner is too slow for a tap from outside
+    const pressed = page.evaluate(`new Promise((done) => { const look = () => { const all = document.querySelectorAll(".note a, .note button"); if (!all.length) return requestAnimationFrame(look); for (const one of all) one.click(); done(all.length); }; look(); })`);
+    asks(pc, "refund");
+    equal(await pressed, 5);
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    await see(note(page));
+    equal(new URL(page.url()).pathname, "/next/pane/count");
+  } },
+
+  "a press on a note counts for what stood there when it began": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    await elsewhere(page, open);
+    asks(pc, "refund");
+    pc.next = (request) => ({ request, result: "refused", why: "failed" });
+    pc.delayMs = 800;
+    await tap(note(page).getByRole("button", { name: "Yes" }));
+    // held while the first answer is on its way, and let go long after that was refused
+    await note(page).getByRole("button", { name: "No" }).hover();
+    await page.mouse.down();
+    await see(note(page).getByText("Not answered"));
+    await Bun.sleep(900);
+    await page.mouse.up();
+    await Bun.sleep(700);
+    deepEqual(pc.typed, []);
+    await tap(note(page).getByRole("button", { name: "No" }));
+    await gone(note(page));
+    deepEqual(pc.typed, ["refund answers refund?: 3"]);
+  } },
+
+  "a note has a yes and a no only where all that is asked can be seen": { async walk({ page, pc, open }) {
+    await elsewhere(page, open);
+    const only = async (more: Partial<Question>): Promise<void> => {
+      asks(pc, "refund", { id: JSON.stringify(more), ...more });
+      await see(note(page).getByText(more.text!));
+      await see(note(page).getByRole("link", { name: "View", exact: true }));
+      equal(await note(page).getByRole("button").count(), 1);
+    };
+    await only({ text: "A long one", about: "echo one line of it\n".repeat(40) });
+    await only({ text: "No command", about: null });
+    await only({ text: "Which ones", many: true });
+    await only({ text: "Own words", write: true });
+    await only({ text: "Not a yes", options: ["Red", "Blue"].map((label, i) => ({ id: String(i), label, detail: null })) });
+    asks(pc, "refund", { id: "cut", text: "", about: null, options: [] });
+    await see(note(page).getByText("Ovis cannot read this dialog"));
+    await tap(note(page).getByRole("link", { name: "View", exact: true }));
+    await see(page.getByRole("heading", { name: "환불 단추 만들기" }));
+    await gone(note(page));
+  } },
+
+  "a note goes away when its question is answered elsewhere or its pane is muted, and the next one comes": { async walk({ page, pc, pcs, open }) {
+    await elsewhere(page, open);
+    asks(pc, "refund");
+    await see(note(page).getByText("환불 단추 만들기"));
+    asks(pcs.get("mini")!, "flag");
+    await see(note(page).getByText("1 more"));
+    await see(note(page).getByText("환불 단추 만들기"));
+    pc.gone("question:refund?");
+    await see(note(page).getByText("--retry 옵션"));
+    pcs.get("mini")!.gone("question:flag?");
+    await gone(note(page));
+    asks(pc, "refund", { id: "q3" });
+    await see(note(page));
+    pc.change("refund", { quiet: true });
+    await gone(note(page));
+  } },
+
+  "an answer from a note that came too late says so": { async walk({ page, pc, open }) {
+    await elsewhere(page, open);
+    asks(pc, "refund");
+    pc.next = (request) => { pc.gone("question:refund?"); return { request, result: "gone", now: null }; };
+    await tap(note(page).getByRole("button", { name: "Yes" }));
+    await see(note(page).getByText("Too late"));
+    await tap(note(page).getByRole("button", { name: "Dismiss" }));
+    await gone(note(page));
+    deepEqual(pc.typed, []);
+  } },
+
+  "a question that came while the list of a phone was open waits for that, and the next one is told beside an answer too late": { async walk({ page, pc, open }) {
+    await elsewhere(page, open);
+    await page.getByRole("link", { name: /^Back/ }).tap();
+    await page.waitForURL("**/next/");
+    asks(pc, "refund");
+    await see(page.locator(".agents h2 b", { hasText: "2" }));
+    equal(await note(page).count(), 0);
+    await page.locator(".workspace").getByRole("link", { name: "brave-valley" }).tap();
+    await see(note(page).getByText("환불 단추 만들기"));
+    pc.next = (request) => { asks(pc, "refund", { id: "q2" }); return { request, result: "gone", now: null }; };
+    await tap(note(page).getByRole("button", { name: "Yes" }));
+    await see(note(page).getByText("Too late"));
+    equal(await note(page).getByRole("button", { name: "Yes" }).count(), 0);
+    await tap(note(page).getByRole("button", { name: "Dismiss" }));
+    await see(note(page).getByRole("button", { name: "Yes" }));
+    deepEqual(pc.typed, []);
+  } },
+
+  "long work that ends elsewhere is one line that leaves by itself": { async walk({ page, pc, open }) {
+    await elsewhere(page, open);
+    pc.change("export", { status: "working", since: Date.now() });
+    pc.change("export", { status: "done", since: Date.now() + 5_000 });
+    await Bun.sleep(300);
+    await gone(note(page));
+    pc.change("retry", { status: "done", since: Date.now() });
+    await see(note(page).getByText("재시도 테스트"));
+    await gone(note(page));
+    pc.change("refund", { status: "done", since: Date.now() });
+    await tap(note(page).getByRole("link"));
+    await see(page.getByRole("heading", { name: "환불 단추 만들기" }));
+  } },
+
+  "what ended while a question was on top is told after it, and an error learned of late is told too": { async walk({ page, pc, open }) {
+    await elsewhere(page, open);
+    asks(pc, "refund");
+    await see(note(page).getByText("환불 단추 만들기"));
+    pc.change("retry", { status: "done", since: Date.now() });
+    await see(note(page).getByText("1 more"));
+    // the PC learns when it really ended
+    pc.change("retry", { since: Date.now() - 2_000 });
+    await Bun.sleep(300);
+    await tap(note(page).getByRole("button", { name: "Dismiss" }));
+    await see(note(page).getByText("재시도 테스트"));
+    pc.change("retry", { failed: true });
+    await see(note(page).getByText("Stopped on an error"));
+    await gone(note(page));
+    // of what had ended before somebody came nothing is news, however late it is learned
+    pc.change("export", { failed: true });
+    pc.change("count", { title: "재고 세기 2" });
+    await see(page.getByRole("heading", { name: "재고 세기 2" }));
+    equal(await note(page).count(), 0);
+  } },
+
+  "a note leaves the question that is open and the message box alone": { size: { width: 390, height: 480 }, async walk({ page, pc, open }) {
+    await open();
+    await see(card(page));
+    asks(pc, "refund");
+    await see(page.getByRole("button", { name: "More" }).getByText("1"));
+    const over = async (what: Locator): Promise<boolean> => {
+      const on = await note(page).count() ? await note(page).boundingBox() : null;
+      return on !== null && on.y + on.height > (await what.boundingBox())!.y;
+    };
+    equal(await over(card(page)), false);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await see(note(page));
+    equal(await over(card(page)), false);
+  } },
+
+  "what somebody turned off is not told": { async walk({ page, pc, open }) {
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ alertInput: false, alertDone: "off" }))`);
+    await elsewhere(page, open);
+    asks(pc, "refund");
+    pc.change("retry", { status: "done", since: Date.now() });
+    await see(page.getByRole("button", { name: "More" }).getByText("2"));
+    equal(await note(page).count(), 0);
+  } },
+
   "keys go to who waits one after the other, to the search, and between chat and terminal": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     pc.change("refund", { status: "blocked" });
     await open("/next/pane/count");
@@ -719,6 +906,19 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
 
 /** The field of the search, while one types into it. */
 const search = (page: Page): Locator => page.locator("input[type=search]:focus");
+/** Opens a pane at rest, and waits until what is there already is no news. */
+async function elsewhere(page: Page, open: Way["open"]): Promise<void> {
+  await open("/next/pane/count");
+  await see(page.getByRole("heading", { name: "재고 세기" }));
+}
+const note = (page: Page): Locator => page.getByRole("region", { name: "News from other panes" });
+/** The agent of `pane` asks something, with the id of the pane and a `?`. */
+function asks(pc: ScriptedPc, pane: string, more: Partial<Question> = {}): void {
+  pc.change(pane, { status: "blocked", since: Date.now() });
+  const { id } = { id: `${pane}?`, ...more };
+  pc.gone(...[...pc.entities].flatMap(([key, entity]) => entity.kind === "question" && entity.pane === pane ? [key] : []));
+  pc.put({ ...push(id), pane, ...more });
+}
 const card = (page: Page): Locator => page.getByRole("region", { name: "Question" });
 const option = (page: Page, nth: number): Locator => card(page).locator(".option").nth(nth - 1);
 const box = (page: Page): Locator => page.locator(".composer textarea");
