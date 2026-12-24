@@ -21,16 +21,22 @@ function fake(now: { reading: Reading | null }): Runtime {
 }
 
 it("keeps the list while the runtime does not answer, and says so", async () => {
-  const now: { reading: Reading | null } = { reading };
-  const list = new List(fake(now), "desk");
+  const now: { reading: Reading | null } = { reading }, muted = new Set<string>();
+  const list = new List(fake(now), "desk", 1_000, undefined, undefined, undefined, null, (pane) => muted.has(pane) ? { quiet: true } : {});
   const events: Event[] = [];
   const end = await list.listen((event) => events.push(event));
   now.reading = null;
   await list.refresh();
   expect(events[1]).toEqual({ type: "change", put: [expect.objectContaining({ kind: "pc", problem: "gone", workspaces: ["w"] })], gone: [] });
+  // its alerts are kept here, and are told meanwhile
+  muted.add("p");
+  await list.refresh();
+  muted.clear();
+  await list.refresh();
+  expect(events.slice(2).map((event) => event.type === "change" && event.put.map((entity) => entity.kind === "pane" && entity.quiet === true))).toEqual([[true], [false]]);
   now.reading = { ...reading, workspaces: [{ ...reading.workspaces[0]!, panes: [] }], panes: [] };
   await list.refresh();
-  expect(events[2]).toMatchObject({ put: [{ kind: "pc", problem: null }, { kind: "workspace", panes: [] }], gone: ["pane:p"] });
+  expect(events[4]).toMatchObject({ put: [{ kind: "pc", problem: null }, { kind: "workspace", panes: [] }], gone: ["pane:p"] });
   end();
 });
 

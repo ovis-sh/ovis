@@ -56,7 +56,7 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 contrast-more:bg-raised contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, front, drafts, draftKey, model, asked, conversation, send }: { address: string; pane: Pane; front: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void> }) {
+export function Composer({ address, pane, front, unsaid, drafts, draftKey, model, asked, conversation, send }: { address: string; pane: Pane; front: boolean; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void> }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
@@ -258,7 +258,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     attach(event.dataTransfer.files);
   };
 
-  const replies = settings.quickReplies ?? t.quickReplies, left = MOST - draft.text.length;
+  const replies = unsaid ? [] : settings.quickReplies ?? t.quickReplies, left = MOST - draft.text.length;
   const offers = empty && !asked && (suggestion || replies.length > 0);
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
   const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
