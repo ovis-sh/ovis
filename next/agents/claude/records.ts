@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { endedOf, type Json, jsonlRecords, type NoteKind, type Told } from "../jsonl.ts";
+import { type Again, endedOf, type Json, jsonlRecords, type NoteKind, type Told } from "../jsonl.ts";
 
 const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
 
@@ -35,22 +35,28 @@ async function inFolder(folder: string): Promise<{ project: string; name: string
 /** What a line says to a person. Claude keeps much more in it: its reminders to itself, its subagents' talk, its counts. */
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null;
-  const note = (text: unknown, kind: NoteKind = {}): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: Bun.stripANSI(text).trim(), ...kind }] : [];
+  const note = (text: unknown, kind: NoteKind & { again?: Again } = {}): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: Bun.stripANSI(text).trim(), ...kind }] : [];
   /** Words in the person's place: theirs, or what Claude Code writes there for itself. */
   const said = (text: string, origin: Json | undefined): Told[] => {
-    const tagged = (tag: string): string | undefined => new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`).exec(text)?.[1];
+    const tagged = (tag: string, from = text): string | undefined => new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`).exec(from)?.[1];
     if (origin?.["kind"] === "task-notification" || (!origin && text.startsWith("<task-notification>"))) {
+      // what a subagent wrote, below, may hold such tags itself
+      const [head = ""] = text.split("<result>", 1), summary = tagged("summary", head) ?? "", status = tagged("status", head);
       // a watch also tells what it sees, without a status, and goes on
-      const summary = tagged("summary") ?? "", status = tagged("status");
-      if (!status || summary.endsWith(" is waiting on its own background work")) return [];
-      // that a command has ended Claude tells itself, where it matters. What a subagent handed back stands above
-      const [, title] = /^Agent "([^]*)"/.exec(summary) ?? [], result = tagged("result")?.trim() ?? "";
-      return [...title && !result.startsWith("This agent's report was delivered to you as a message") ? [{ type: "note" as const, at, text: result, of: "task" as const, title, ...endedOf(status.trim()) }] : [], ...over(tagged("task-id"))];
+      if (!status || (status === "completed" && /^Agent "[^]*" is waiting on its own background work$/.test(summary))) return [];
+      // that a command has ended Claude tells itself, where it matters. What a subagent handed back is told beside this
+      const [, title, why = ""] = /^Agent "([^]*)" [^":]*$/.exec(summary) ?? /^Agent "([^]*?)" [^":]*: ([^]*)$/.exec(summary) ?? [], name = tagged("task-id", head), result = tagged("result")?.trim() ?? "";
+      const told = title && name ? [{
+        type: "note" as const, at, text: result.startsWith("This agent's report was delivered to you as a message") ? "" : result || why.trim(), of: "task" as const, title, ...endedOf(status),
+        again: { name, ...line["type"] !== "queue-operation" && { last: true as const } },
+      }] : [];
+      return [...told, ...over(name)];
     }
     if (origin?.["kind"] === "peer") {
       const body = String(origin["body"] ?? text), title = String(origin["name"] ?? "");
       const report = /^\[Subagent hand-back\][^\n]*\n([^]*)$/.exec(body)?.[1];
-      return note(report?.replace(/^ {2}/gm, "") ?? body, { of: report === undefined ? "session" : "task", ...title && { title } });
+      if (report !== undefined) return note(report.replace(/^ {2}/gm, ""), { of: "task", again: { name: String(origin["senderTaskId"] ?? origin["from"]) } });
+      return note(body, { of: "session", ...title && { title }, ...origin["msg_id"] && { again: { name: String(origin["msg_id"]), last: true } } });
     }
     if (line["isMeta"]) return [];
     // only what begins a turn says how much may be done in it: not `/model`, nor a command of the person's own
@@ -59,7 +65,7 @@ function tell(line: Json): Told[] {
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
     if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return note(printed(text), { of: "output" });
-    if (!origin && /^\[Request interrupted by user[^\]]*\]$/.test(text)) return note(text.slice(1, -1), { of: "stop" });
+    if (!origin && blocks.length === 1 && /^\[Request interrupted by user[^\]]*\]$/.test(text)) return note(text.slice(1, -1), { of: "stop" });
     // a long paste stands in tags for the model, and without them on the screen
     return user(text.replace(/<pasted_content id="([^"]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="\1">/g, "$2"));
   };
@@ -78,8 +84,8 @@ function tell(line: Json): Told[] {
       });
     // a message that was sent while Claude worked
     case "attachment": return line["attachment"]?.type === "queued_command" ? said(textOf(line["attachment"].prompt), line["attachment"].origin) : [];
-    // a notice that waits: what it reports comes once more where Claude reads it, if it does
-    case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined).filter(({ type }) => type === "ended") : [];
+    // a notice that waits: it comes once more where Claude reads it, if it does
+    case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined) : [];
     case "assistant": return blocks.flatMap((block): Told[] => {
       if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {} }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";

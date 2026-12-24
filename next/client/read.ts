@@ -46,7 +46,7 @@ export class ReadMarks {
     }
     if (over.length === 0) return;
     this.#set(new Map([...this.all].filter(([key]) => !over.includes(key))));
-    for (const key of over) { this.#told.delete(key); void keep(`read:${key}`, undefined); }
+    for (const key of over) void keep(`read:${key}`, undefined);
   }
 
   async #tell(key: string, since: number | null): Promise<void> {
@@ -68,6 +68,8 @@ export class ReadMarks {
 
   #set(all: ReadonlyMap<string, number | null>): void {
     this.all = all;
+    // also those that another tab has forgotten
+    for (const key of this.#told.keys()) if (!all.has(key)) this.#told.delete(key);
     for (const changed of this.#changed) changed();
   }
 }
