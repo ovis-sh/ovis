@@ -3,13 +3,18 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { ONE_SIDED } from "./one-sided.ts";
 
-/** Light from the first picture on, where followTheme in settings.ts and own-theme.ts will say so: the page is dark until the entry is here. The browser waits for this as it does for the style. */
-const LIGHT = `{
+/**
+ * Light from the first picture on, where followTheme in settings.ts and own-theme.ts will say so: the page is dark until the entry is here. The browser waits for this as it does for the style.
+ * And the words of the language that words.ts will want come beside the entry: the page names those of all.
+ */
+const KEPT = `{
   const kept = (name) => { try { return JSON.parse(localStorage["ovis:" + name]) || {}; } catch { return {}; } };
   const all = kept("settings"), old = all.palette && !all.theme && !all.darkTheme && !all.lightTheme;
   const side = old || all.theme === "dark" || (all.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
   const own = kept("custom-themes")[side], row = kept("custom-theme-rows")[side], name = kept("themes")[side + "Theme"] || all[side + "Theme"] || all.palette;
   if ((own && row && row.id === "custom:" + own ? row.mode : ${JSON.stringify(ONE_SIDED)}[name] || side) === "light") document.documentElement.dataset.theme = "light";
+  const words = [...document.querySelectorAll("link[rel=words]")], language = (/^(?:en|ko|ja|zh)$/.test(all.language) ? all.language : navigator.language).slice(0, 2);
+  (words.find((link) => link.hreflang === language) || words.find((link) => link.hreflang === "en")).rel = "modulepreload";
 }\n`;
 /**
  * What draws a chat is no part of the entry. A page that opens at one asks for it by itself, beside the entry: a question
@@ -22,12 +27,13 @@ const chatEarly: Plugin = {
   name: "next-chat-early", apply: "build",
   // the hosted shell and the phone apps have it elsewhere (scripts/next-shell-build.ts)
   configResolved(config) { base = config.base; },
-  buildStart() { this.emitFile({ type: "asset", name: "early.js", source: LIGHT + EARLY }); },
+  buildStart() { this.emitFile({ type: "asset", name: "early.js", source: KEPT + EARLY }); },
   transformIndexHtml: { order: "post", handler(html, { bundle }) {
-    const files = Object.values(bundle!), chat = files.filter((file) => file.type === "chunk").find(({ facadeModuleId }) => facadeModuleId?.endsWith("/next/client/chat/face.tsx")), early = files.find((file) => file.type === "asset" && file.names.includes("early.js"));
+    const files = Object.values(bundle!), parts = files.filter((file) => file.type === "chunk"), chat = parts.find(({ facadeModuleId }) => facadeModuleId?.endsWith("/next/client/chat/face.tsx")), early = files.find((file) => file.type === "asset" && file.names.includes("early.js"));
     if (!chat || !early) throw new Error("next/client/chat/face.tsx is no part of its own any more");
     const names = [chat.fileName, ...chat.imports].filter((file) => !html.includes(file));
-    return [...names.map((file) => ({ tag: "link", attrs: { rel: "chat", href: `${base}${file}` } })), { tag: "script", attrs: { src: `${base}${early.fileName}` } }].map((tag) => ({ ...tag, injectTo: "head-prepend" as const }));
+    const words = parts.flatMap(({ fileName, facadeModuleId }) => { const hreflang = /\/next\/client\/words\/(\w+)\.ts$/.exec(facadeModuleId ?? "")?.[1]; return hreflang ? [{ tag: "link", attrs: { rel: "words", hreflang, href: `${base}${fileName}` } }] : []; });
+    return [...words, ...names.map((file) => ({ tag: "link", attrs: { rel: "chat", href: `${base}${file}` } })), { tag: "script", attrs: { src: `${base}${early.fileName}` } }].map((tag) => ({ ...tag, injectTo: "head-prepend" as const }));
   } },
 };
 
