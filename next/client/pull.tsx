@@ -1,12 +1,19 @@
-import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
+import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, type LucideIcon } from "lucide-react";
 import type { Workspace } from "../protocol/v1.ts";
+import type { Choice } from "./more.tsx";
 import { t } from "./words.ts";
 
-const ICONS = { merged: GitMerge, closed: GitPullRequestClosed, draft: GitPullRequestDraft, failing: GitPullRequest, changes: GitPullRequest, pending: GitPullRequest, open: GitPullRequest };
-const TINTS = { merged: "text-accent", closed: "text-dim", draft: "text-dim", failing: "text-blocked", changes: "text-blocked", pending: "text-notice", open: "text-done" };
+type Pulls = NonNullable<Workspace["pulls"]>;
+type State = Pulls[number]["state"];
 
-/** The pull request of a branch, by its number and in the colour of what it waits for. */
-export function PullMark({ pull: { number, state } }: { pull: NonNullable<Workspace["pull"]> }) {
-  const Icon = ICONS[state];
-  return <small className={`flex flex-none items-center gap-0.5 text-xs font-medium tabular-nums ${TINTS[state]}`} title={t.pullState[state]}><Icon size={12} aria-hidden />#{number}<span className="sr-only">{t.pullState[state]}</span></small>;
+const ICONS: Record<State, LucideIcon> = { merged: GitMerge, closed: GitPullRequestClosed, draft: GitPullRequestDraft, failing: GitPullRequest, changes: GitPullRequest, pending: GitPullRequest, open: GitPullRequest };
+const TINTS: Record<State, string> = { merged: "bg-meta-soft text-meta", closed: "bg-raised text-dim", draft: "bg-raised text-dim", failing: "bg-blocked-soft text-blocked", changes: "bg-blocked-soft text-blocked", pending: "bg-notice-soft text-notice", open: "bg-done-soft text-done" };
+
+/** The pull requests of a workspace, in the colour of the one that most needs somebody: by its number, or how many there are. */
+export function PullMark({ pulls: [first, ...others] }: { pulls: Pulls }) {
+  const { number, state } = first!, Icon = ICONS[state], says = others.length > 0 ? t.pulls(others.length + 1, t.pullState[state]) : t.pullState[state];
+  return <small className={`flex h-5 flex-none items-center gap-1 rounded-sm px-1.5 font-mono text-xs font-semibold tabular-nums ${TINTS[state]}`} title={says}><Icon size={12} aria-hidden />{others.length > 0 ? `+${others.length + 1}` : `#${number}`}<span className="sr-only">{says}</span></small>;
 }
+
+/** Each of them in a menu, which opens it on GitHub. */
+export const pullChoices = (pulls: Pulls): Choice[] => pulls.map(({ number, title, state, url }) => ({ icon: ICONS[state], label: `#${number} ${title}`, hint: t.pullState[state], act: () => { window.open(url, "_blank", "noopener"); } }));

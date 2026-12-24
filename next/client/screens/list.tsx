@@ -53,8 +53,8 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   const word = wanted?.trim().toLowerCase() ?? "";
   const branchesOf = (pc: PcView): Branch[] => treeOf(workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0));
   /** A folder that is found by its own name or branch brings its worktrees along, and their agents. */
-  const along = new Set(word ? pcs.flatMap(branchesOf).filter(({ workspace }) => [workspace.name, workspace.branch, pullOf(workspace)].some((text) => text?.toLowerCase().includes(word))).flatMap(({ under }) => under) : []);
-  const fits = ({ pc, workspace, pane }: Place): boolean => !word || along.has(workspace) || [pane.title, pane.topic, tabOf(pc, pane)?.name, pane.agent?.name, workspace.name, workspace.branch, pullOf(workspace), pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
+  const along = new Set(word ? pcs.flatMap(branchesOf).filter(({ workspace }) => [workspace.name, workspace.branch, ...pullsOf(workspace)].some((text) => text?.toLowerCase().includes(word))).flatMap(({ under }) => under) : []);
+  const fits = ({ pc, workspace, pane }: Place): boolean => !word || along.has(workspace) || [pane.title, pane.topic, tabOf(pc, pane)?.name, pane.agent?.name, workspace.name, workspace.branch, ...pullsOf(workspace), pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
   const placesOf = (pc: PcView, workspace: Workspace): Place[] => panesOf(pc, workspace).map((pane) => ({ pc, workspace, pane })).filter(fits);
   const places = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => placesOf(pc, workspace)));
   /** Finished and looked at on this device is as good as at rest. */
@@ -101,7 +101,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
       <span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="title truncate">{nameOf(workspace)}</span>
         {note && <small className="invisible min-w-0 shrink-[9999] truncate text-xs font-normal text-dim group-hover:visible group-focus-visible:visible touch:visible">{note}</small>}
         {folded.length > 0 && <small className="flex-none text-xs font-normal tabular-nums">+{folded.length}</small>}</span>
-      {workspace.pull && <PullMark pull={workspace.pull} />}
+      {workspace.pulls && <PullMark pulls={workspace.pulls} />}
       {first && <State place={first} status={statusOf(first)} sent={sent} />}
     </a>;
   };
@@ -196,7 +196,7 @@ function useFolds(): [isOpen: (key: string, usual?: boolean) => boolean, fold: (
   return [(key, usual = true) => turned.includes(key) !== usual, (key) => setTurned((now) => now.includes(key) ? now.filter((other) => other !== key) : [...now, key])];
 }
 
-const pullOf = ({ pull }: Workspace): string | undefined => pull && `#${pull.number}`;
+const pullsOf = ({ pulls = [] }: Workspace): string[] => pulls.map(({ number, title }) => `#${number} ${title}`);
 const keyOf = ({ pc, pane }: Place): string => `${pc.address}|${pane.id}`;
 const troubleIn = (sent: readonly Sent[], { pc, pane }: Place): boolean => sent.some((item) => item.address === pc.address && item.pane === pane.id && isTrouble(item));
 const openIn = (sent: readonly Sent[], { pc, pane }: Place): boolean => sent.some((item) => item.address === pc.address && item.pane === pane.id && item.state === "waiting");

@@ -1,30 +1,45 @@
 import * as z from "zod/mini";
 import type { Workspace } from "../protocol/v1.ts";
+import type { Chats } from "./chats.ts";
 
-type Pull = NonNullable<Workspace["pull"]>;
+type Pull = NonNullable<Workspace["pulls"]>[number];
 
 const FRESH_MS = 60_000;
 /** Where `gh` is not there, not signed in, or knows no such repository, that seldom changes. */
 const WITHOUT_MS = 10 * 60_000;
 /** So many branches in one question, which GitHub answers in time. */
 const MOST = 50;
+/** So many that were spoken of in a workspace, looked for in so many pages of a chat. */
+const SPOKEN = 8, PAGES = 5;
+const ORDER: readonly Pull["state"][] = ["failing", "changes", "pending", "open", "draft", "merged", "closed"];
+const ADDRESS = /https:\/\/github\.com\/([A-Za-z0-9][\w.-]{0,99})\/([A-Za-z0-9][\w.-]{0,99})\/pull\/([1-9]\d{0,8})(?![\w-])/g;
 
-const Found = z.object({ data: z.object({ repository: z.record(z.string(), z.object({ nodes: z.array(z.object({
-  number: z.number(), url: z.string(), state: z.string(), isDraft: z.boolean(), isCrossRepository: z.boolean(), reviewDecision: z.nullish(z.string()),
+const FIELDS = "number url title state isDraft isCrossRepository reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}";
+const Asked = z.object({
+  number: z.number(), url: z.string(), title: z.string(), state: z.string(), isDraft: z.boolean(), isCrossRepository: z.boolean(), reviewDecision: z.nullish(z.string()),
   commits: z.object({ nodes: z.array(z.object({ commit: z.object({ statusCheckRollup: z.nullish(z.object({ state: z.string() })) }) })) }),
-})) })) }) });
+});
+const OfBranches = z.object({ data: z.object({ repository: z.record(z.string(), z.object({ nodes: z.array(Asked) })) }) });
+/** Of what is gone or not to be seen there is a null, and an error beside it. */
+const Spoken = z.object({ data: z.record(z.string(), z.nullable(z.record(z.string(), z.nullable(Asked)))) });
 
 /**
- * The pull request of each workspace's branch, asked with the `gh` that this PC is signed in with: once a minute, once for
- * all branches of a repository. Nobody waits for it: `place` tells what is known by now.
+ * The pull requests of each workspace: those of its branch, and those its agents spoke of, as work on `main` has no
+ * branch that leads to one. Asked with the `gh` that this PC is signed in with: once a minute, once for all branches of a
+ * repository. Nobody waits for it: `place` tells what is known by now.
  */
 export class Pulls {
   /** By repository, the pull requests by branch, and when to ask again. */
-  #repos = new Map<string, { branches: readonly string[]; pulls: Map<string, Pull>; next: number }>();
+  #repos = new Map<string, { branches: readonly string[]; pulls: Map<string, Pull[]>; next: number }>();
+  /** By workspace, those that were spoken of there. */
+  #spoken = { next: 0, of: new Map<string, Pull[]>() };
+  /** By pane, the addresses that were found in its chat, newest first, and how its terminal stood then. */
+  #found = new Map<string, { mark: string | undefined; addresses: readonly string[] }>();
 
-  constructor(private readonly gh: readonly string[] = ["gh"]) {}
+  constructor(private readonly chats: Pick<Chats, "find">, private readonly gh: readonly string[] = ["gh"]) {}
 
-  place(workspaces: readonly Workspace[]): Workspace[] {
+  /** `marks`: by pane, what changes with its terminal. */
+  place(workspaces: readonly Workspace[], marks: ReadonlyMap<string, string>): Workspace[] {
     const repos = new Map<string, { folder: string; branches: Set<string> }>();
     for (const { repo, folder, branch } of workspaces) if (repo && folder && branch) {
       const { branches } = repos.get(repo.id) ?? repos.set(repo.id, { folder, branches: new Set() }).get(repo.id)!;
@@ -34,32 +49,84 @@ export class Pulls {
     for (const [id, { folder, branches }] of repos) {
       const before = this.#repos.get(id), names = [...branches];
       if (before && before.next > Date.now() && names.every((name) => before.branches.includes(name))) continue;
-      const now = { branches: names, pulls: before?.pulls ?? new Map<string, Pull>(), next: Date.now() + FRESH_MS };
+      const now = { branches: names, pulls: before?.pulls ?? new Map<string, Pull[]>(), next: Date.now() + FRESH_MS };
       this.#repos.set(id, now);
-      void this.#ask(folder, names).then((pulls) => { now.pulls = pulls; }, () => { now.next = Date.now() + WITHOUT_MS; });
+      void this.#ofBranches(folder, names).then((pulls) => { now.pulls = pulls; }, () => { now.next = Date.now() + WITHOUT_MS; });
     }
-    return workspaces.map((workspace) => ({ ...workspace, pull: workspace.repo && workspace.branch ? this.#repos.get(workspace.repo.id)?.pulls.get(workspace.branch) : undefined }));
+    if (this.#spoken.next <= Date.now()) {
+      this.#spoken.next = Date.now() + FRESH_MS;
+      void this.#ofChats(workspaces, marks).then((of) => { this.#spoken.of = of; }, () => { this.#spoken.next = Date.now() + WITHOUT_MS; });
+    }
+    return workspaces.map((workspace) => {
+      const { id, repo, branch } = workspace, all = [...repo && branch ? this.#repos.get(repo.id)?.pulls.get(branch) ?? [] : [], ...this.#spoken.of.get(id) ?? []];
+      const pulls = [...new Map(all.map((pull) => [pull.url, pull])).values()].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.number - a.number);
+      return pulls.length > 0 ? { ...workspace, pulls } : workspace;
+    });
   }
 
-  async #ask(folder: string, all: readonly string[]): Promise<Map<string, Pull>> {
+  async #ofBranches(folder: string, all: readonly string[]): Promise<Map<string, Pull[]>> {
     const branches = all.slice(0, MOST), rest = all.slice(MOST);
     // a name stands in the question as a JSON text, which is one of GraphQL too
-    const parts = branches.map((name, i) => `b${i}:pullRequests(headRefName:${JSON.stringify(name)},last:5){nodes{number url state isDraft isCrossRepository reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}`);
-    const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${parts.join(" ")}}}`;
-    const run = Bun.spawn([...this.gh, "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", `query=${query}`], {
-      cwd: folder, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 20_000, killSignal: "SIGKILL",
+    const parts = branches.map((name, i) => `b${i}:pullRequests(headRefName:${JSON.stringify(name)},last:5){nodes{${FIELDS}}}`);
+    const { repository } = OfBranches.parse(await this.#ask(`query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${parts.join(" ")}}}`, folder, "-F", "owner={owner}", "-F", "name={repo}")).data;
+    return new Map([...rest.length ? await this.#ofBranches(folder, rest) : [], ...branches.map((name, i) =>
+      // somebody else's fork may have a branch of the same name
+      [name, (repository[`b${i}`]?.nodes ?? []).filter(({ isCrossRepository }) => !isCrossRepository).flatMap(told)] as const)]);
+  }
+
+  async #ofChats(workspaces: readonly Workspace[], marks: ReadonlyMap<string, string>): Promise<Map<string, Pull[]>> {
+    const spoken = new Map<string, string[]>(), panes = new Set(workspaces.flatMap(({ panes }) => panes));
+    for (const pane of this.#found.keys()) if (!panes.has(pane)) this.#found.delete(pane);
+    for (const { id, panes } of workspaces) {
+      const all: string[] = [];
+      // one after the other: nobody waits for it, and it must not hold up what somebody waits for
+      for (const pane of panes) all.push(...await this.#addressesIn(pane, marks.get(pane)).catch(() => []));
+      if (all.length > 0) spoken.set(id, [...new Set(all)].slice(0, SPOKEN));
+    }
+    const repos = new Map<string, Set<string>>();
+    for (const address of new Set([...spoken.values()].flat())) {
+      const [, , , owner, name, , number] = address.split("/"), repo = `owner:"${owner}",name:"${name}"`;
+      (repos.get(repo) ?? repos.set(repo, new Set()).get(repo)!).add(number!);
+    }
+    if (repos.size === 0) return new Map();
+    const parts = [...repos].map(([repo, numbers], i) => `r${i}:repository(${repo}){${[...numbers].map((number) => `p${number}:pullRequest(number:${number}){${FIELDS}}`).join(" ")}}`);
+    const { data } = Spoken.parse(await this.#ask(`{${parts.join(" ")}}`));
+    const names = [...repos.keys()], known = (address: string): Pull[] => {
+      const [, , , owner, name, , number] = address.split("/"), pull = data[`r${names.indexOf(`owner:"${owner}",name:"${name}"`)}`]?.[`p${number}`];
+      return pull ? told(pull) : [];
+    };
+    return new Map([...spoken].map(([id, addresses]) => [id, addresses.flatMap(known)]));
+  }
+
+  /** What the pane's agent and its person wrote last is looked through. */
+  async #addressesIn(pane: string, mark: string | undefined): Promise<readonly string[]> {
+    if (mark === undefined) return [];
+    const before = this.#found.get(pane);
+    if (before?.mark === mark) return before.addresses;
+    const { chat } = await this.chats.find(pane), found = new Set<string>();
+    let at: string | null = null;
+    for (let page = 0; chat && page < PAGES && found.size < SPOKEN; page++) {
+      const stretch = await chat.records.read(chat.record, at === null ? {} : { before: at });
+      for (const entry of stretch?.entries.toReversed() ?? []) if (entry.type === "text" || entry.type === "user") for (const [address] of [...entry.text.matchAll(ADDRESS)].reverse()) found.add(address);
+      at = stretch?.before ?? null;
+      if (at === null) break;
+    }
+    const addresses = [...found].slice(0, SPOKEN);
+    this.#found.set(pane, { mark, addresses });
+    return addresses;
+  }
+
+  async #ask(query: string, folder?: string, ...more: string[]): Promise<unknown> {
+    const run = Bun.spawn([...this.gh, "api", "graphql", ...more, "-f", `query=${query}`], {
+      ...folder === undefined ? {} : { cwd: folder }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 20_000, killSignal: "SIGKILL",
       env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1", GIT_TERMINAL_PROMPT: "0" },
     });
-    const { repository } = Found.parse(await new Response(run.stdout).json()).data;
-    return new Map([...rest.length ? await this.#ask(folder, rest) : [], ...branches.flatMap((name, i) => {
-      // somebody else's fork may have a branch of the same name
-      const own = repository[`b${i}`]?.nodes.filter(({ isCrossRepository, url }) => !isCrossRepository && url.startsWith("https://")) ?? [], pull = own.findLast(({ state }) => state === "OPEN") ?? own.at(-1);
-      return pull ? [[name, { number: pull.number, url: pull.url, state: stateOf(pull) }] as const] : [];
-    })]);
+    return new Response(run.stdout).json();
   }
 }
 
-function stateOf({ state, isDraft, reviewDecision, commits }: z.infer<typeof Found>["data"]["repository"][string]["nodes"][number]): Pull["state"] {
+const told = (asked: z.infer<typeof Asked>): Pull[] => asked.url.startsWith("https://") ? [{ number: asked.number, url: asked.url, title: asked.title, state: stateOf(asked) }] : [];
+function stateOf({ state, isDraft, reviewDecision, commits }: z.infer<typeof Asked>): Pull["state"] {
   if (state !== "OPEN") return state === "MERGED" ? "merged" : "closed";
   if (isDraft) return "draft";
   const checks = commits.nodes.at(-1)?.commit.statusCheckRollup?.state;
