@@ -144,3 +144,6 @@ export function suggestion(screen: Screen): string | null {
   const box = boxOn(screen);
   return box?.text && box.foot.includes(":accept suggestion") && !box.text.endsWith("…") ? box.text : null;
 }
+
+/** Its first page has its name and what is new in a frame, which goes with the first message. */
+export const unsaid = (terminal: string): boolean => /^ *│.* Grok Build +\d.*│$/m.test(terminal);

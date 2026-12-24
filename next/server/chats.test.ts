@@ -6,6 +6,30 @@ import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
 import type { Runtime } from "./runtime.ts";
 
+it("knows a conversation that nobody has begun, also under what is left of another one", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-"));
+  try {
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    writeFileSync(join(home, "projects/-shop/a.jsonl"), ["Fix the login", "The login works again."].map((text, at) => `${JSON.stringify({ type: at ? "assistant" : "user", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+    const head = " ▐▛███▛█   Claude Code v2.1.357\n▝▜██████▀  Opus 5.6", line = "──────────\n❯ \n──────────", said = "❯ Fix the login\n\n● The login works again.\n";
+    let terminal = "", status: "idle" | "working" = "idle";
+    const none = (): never => { throw new Error("Only looks"); };
+    const chats = new Chats({
+      kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
+      state: async () => ({ agent: "claude", status, background: false, mark: status, since: 1 }),
+      history: async () => terminal,
+      running: async () => ({ folder: "/shop", processes: [], session: null }),
+    });
+    const found: unknown[] = [];
+    for (const [shows, does] of [[[head, line], "idle"], [[head, said, line], "idle"], [[head, said, "$ claude", head, line], "idle"], [[head, line], "working"], [["$ claude"], "idle"]] as const) {
+      [terminal, status] = [shows.join("\n"), does];
+      const { from, conversation, entries } = await chats.read("p");
+      found.push([from, conversation !== null, entries.length]);
+    }
+    expect(found).toEqual([["record", false, 0], ["record", true, 2], ["record", false, 0], ["screen", false, 1], ["screen", false, 1]]);
+  } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
+});
+
 it("keeps the conversation of an agent at work whose screen shows nothing of it only where the agent is known to stay in it, and its turn is not over", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), claude = agentOf("claude")!, stays = claude.staysAtWork;
   try {

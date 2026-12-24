@@ -1,6 +1,7 @@
 import { ArrowDown } from "lucide-react";
 import { type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Entry, Pane } from "../../protocol/v1.ts";
+import { nameOf as lastOf } from "../box/files.ts";
 import type { Drafts } from "../drafts.ts";
 import type { Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
@@ -28,7 +29,7 @@ const touch = matchMedia("(pointer: coarse)");
 const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]";
 
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
-export function ChatBox({ reader, pane, connected, known, sent, carded, act, drafts, draftKey }: { reader: ChatReader; pane: Pane; connected: boolean; /** What the PC said of the pane still holds. */ known: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
+export function ChatBox({ reader, pane, where, connected, known, sent, carded, act, drafts, draftKey }: { reader: ChatReader; pane: Pane; /** The name of its PC. */ where: string; connected: boolean; /** What the PC said of the pane still holds. */ known: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   const failed = useSyncExternalStore(reader.subscribe, reader.failed);
   const [older, setOlder] = useState(false);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
@@ -74,16 +75,18 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   const live: Live = known && status ? { status, since: pane.since } : null;
   // the line that says so: the work it does now, or what led to its question
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
+  // it waits for the first word
+  const begins = view && rows.length === 0 && resting && drafts ? pane.agent : null;
   const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = newest !== undefined && newest.id !== last && nameOf(newest) !== last;
   return (
     <div className="chat relative min-h-0 flex-1">
       <div className="scroller flex h-full flex-col-reverse overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2" ref={scroller} onScroll={onScroll} tabIndex={0} role="log" aria-label={t.chat}>
-        <div className="mx-auto mb-auto w-full max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text">
+        <div className={`mx-auto w-full ${begins ? "my-auto" : "mb-auto"} max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text`}>
           {before != null && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={older} onClick={readOlder}>{older ? t.loading : t.older}</button>}
           {view?.from === "screen" && <p className={note}>{t.fromScreen}</p>}
           {!view && !failed && <p className={note}>{connected ? t.loading : t.connection.lost}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
-          {view && rows.length === 0 && <p className={note}>{t.empty}</p>}
+          {begins && <div className="py-6 text-center text-balance"><p className="text-2xl/tight font-semibold tracking-tight text-strong">{t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{where} · {pane.folder}</p></div>}
           <div ref={content} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setOver(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
             {rows.map((row, i) => {
               // whether the oldest one here begins its part is not known while there are older ones

@@ -81,3 +81,6 @@ export function input(screen: Screen): "empty" | "draft" | null {
   const inner = slot(screen);
   return !/^❯(?: |$)/.test(inner[0] ?? "") || question(screen) ? null : inner.join("").trim() === "❯" ? "empty" : "draft";
 }
+
+/** The line at its foot counts how much of the model's memory is full: nothing yet. */
+export const unsaid = (terminal: string): boolean => /(?:^|[ …]• )0\/\S+ \(0\.0%\)/.test(linesOf(terminal).findLast((line) => /\d\/\S+ \(\d/.test(line)) ?? "");

@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, upTo } from "../screen.ts";
+import { type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, unsaidUnder, upTo } from "../screen.ts";
 
 /**
  * Claude Code draws all its dialogs alike since 2.1.340, and this reads that one form: a rule across the pane, what it is
@@ -234,3 +234,6 @@ export function suggestion(screen: Screen): string | null {
   const grey = greyIn(screen);
   return grey && !HINT.test(grey) ? grey : null;
 }
+
+/** Its name stands beside its picture, or in the frame around both. It puts that up anew for `/clear`. */
+export const unsaid = (terminal: string): boolean => unsaidUnder(terminal, /^(?: *[▐▛█▜▌▝▘]+ +|╭─+ )Claude Code v\d/, /^ ?(?:[❯●⏺✻]| *⎿)/);

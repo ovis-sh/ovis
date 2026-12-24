@@ -117,3 +117,6 @@ export function input(screen: Screen): "empty" | "draft" | null {
 
 /** "2 queued · Fix the login": of several it shows the first one only. The lowest, as a message further up may say the same. */
 export const queued = (screen: Screen): number => Number([...Bun.stripANSI(screen).matchAll(/^\s*┃\s+(\d+) queued · /gm)].at(-1)?.[1] ?? 0);
+
+/** Its first page has its name in large letters, and an example in the line that no other page has. */
+export const unsaid = (terminal: string): boolean => /^ *(?:▀▀▀▀ █▀▀▀ ▀▀▀▀|┃ +Ask anything…)/m.test(terminal);

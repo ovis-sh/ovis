@@ -106,3 +106,6 @@ export function input(screen: Screen): "empty" | "draft" | null {
   if (!found || on(screen) || lines.some((line, at) => at > found.end && /^ ?Enter to |\besc to /i.test(line)) || (!found.inner[0] && found.inner.some(Boolean)) || /\bcancel\b|^\s*\(\d+\/\d+\)/i.test(found.inner.findLast(Boolean) ?? "")) return null;
   return typedIn(lines) === "" ? "empty" : "draft";
 }
+
+/** The line at its foot counts what it has read and written, and how much of the model's memory is full: nothing yet. */
+export const unsaid = (terminal: string): boolean => /^ *(?:\$0\.000 \(sub\) )?0\.0%\//.test(linesOf(terminal).findLast((line) => /\d%\/\d/.test(line)) ?? "");

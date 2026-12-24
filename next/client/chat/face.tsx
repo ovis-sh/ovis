@@ -30,6 +30,8 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceP
   // a device that may only watch is given no files
   const box = useCallback((named: string, whole?: boolean): string | null => pc.watch && (whole || !isLocalPage(named)) ? null : (whole ? linkToFile : addressOf)(pc, pane.id, named), [address, pane.id, pc.watch]);
   const picture = useCallback((named: string): string | null => pc.watch ? null : pictureOf(address, pane.id, named), [address, pane.id, pc.watch]);
+  // to go on, or to try again, is nothing to say to who has not begun
+  const unsaid = useSyncExternalStore(reader.subscribe, () => reader.view()?.entries.length === 0);
   const act = useMemo((): Acts => ({
     forget: ({ request }) => outbox.forget(request),
     again: pc.watch ? null : ({ request, what }) => { outbox.forget(request); void outbox.send(address, pane.id, what.kind === "message" && reader.view() ? { ...what, ...reader.end() } : what); },
@@ -40,11 +42,11 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceP
   const answer = (options: string[], text: string | null): void => { if (question) void send({ kind: "answer", question, options, text }); };
   return (
     <BoxAddress.Provider value={box}><PictureAddress.Provider value={picture}>
-      <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} />
+      <ChatBox reader={reader} pane={pane} where={pc.name} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} />
       {question && <Card key={question.id} question={question} behind={behind} sent={answered} answer={answer} watch={pc.watch} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace {...use(...viewed("terminal", "pane", pane.agent))}>{t.seeTerminal}</a>} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
-      {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} front={front} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
+      {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} front={front} unsaid={unsaid} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
         send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
     </PictureAddress.Provider></BoxAddress.Provider>
   );

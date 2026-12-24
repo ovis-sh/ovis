@@ -4,6 +4,15 @@ import type { Screen } from "./agent.ts";
 /** The screen's lines without colours and without the spaces at their ends. */
 export const linesOf = (screen: Screen): string[] => Bun.stripANSI(screen).split(/\r?\n/).map((line) => line.trimEnd());
 
+/**
+ * Whether nothing stands under the last `head` a program has put up but its own line: `words` is how a line begins that
+ * somebody said, or that came of it, and that line begins so too.
+ */
+export function unsaidUnder(terminal: string, head: RegExp, words: RegExp): boolean {
+  const lines = linesOf(terminal), at = lines.findLastIndex((line) => head.test(line));
+  return at >= 0 && lines.slice(at).filter((line) => words.test(line)).length <= 1;
+}
+
 const characters = (text: string): string[] => Array.from(new Intl.Segmenter().segment(text), ({ segment }) => segment);
 
 /** `line` as far as column `columns`: a Hangul syllable takes two. */

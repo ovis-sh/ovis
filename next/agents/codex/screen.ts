@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { cells, joined, linesOf, numbered, paragraphs, parted, type Row, showsText } from "../screen.ts";
+import { cells, joined, linesOf, numbered, paragraphs, parted, type Row, showsText, unsaidUnder } from "../screen.ts";
 
 /**
  * Codex puts a dialog in the place of its input line: a title out of a few, what it is about, numbered answers with `›`
@@ -146,3 +146,6 @@ function composer(lines: readonly string[]): [from: number, to: number] | null {
   if (under.length === 0 || under.length > 5 || under.some((line) => /\b(?:esc|q) (?:to )?(?:back|cancel|close|exit|dismiss|skip)\b|│/.test(line))) return null;
   return [at, end];
 }
+
+/** What `/status` prints begins with its name too, in a frame. */
+export const unsaid = (terminal: string): boolean => unsaidUnder(terminal, /^ *>_ OpenAI Codex \(v\d/, /^ *[›»!•■▸](?: |$)/);

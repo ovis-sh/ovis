@@ -1758,6 +1758,28 @@ export const WAYS: Ways = {
     await see(strip.getByText("90%"));
   } },
 
+  "an agent nobody has said anything to asks what to do, until somebody says it": { async walk({ page, pc, open }) {
+    const asks = page.getByRole("log").getByText("What should Claude do in stock?"), replies = page.getByRole("button", { name: "commit and push" });
+    pc.change("count", { agent: { id: "claude", name: "Claude Code" }, folder: "/home/me/stock" });
+    pc.another("count", talk({ type: "user", text: "count them" }, { type: "text", text: "There are 12." }));
+    await open("/next/pane/count");
+    await see(replies);
+    equal(await asks.count(), 0);
+    pc.another("count", []);
+    await see(asks);
+    await see(page.getByText("/home/me/stock"));
+    equal(await replies.count(), 0);
+    // while it asks something itself, that comes first
+    pc.change("count", { status: "blocked" });
+    await gone(asks);
+    pc.change("count", { status: "idle" });
+    await see(asks);
+    await page.getByRole("combobox").fill("count the bolts");
+    await page.getByRole("button", { name: "Send" }).tap();
+    await see(page.getByRole("log").getByText("count the bolts"));
+    equal(await asks.count(), 0);
+  } },
+
   "new work: an agent in a folder, an earlier conversation in a new tab, and all of it closed again": { async walk({ page, pc, open }) {
     await open("/next/");
     await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();

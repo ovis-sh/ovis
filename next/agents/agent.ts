@@ -50,6 +50,11 @@ export interface Agent {
    */
   input?(screen: Screen): "empty" | "draft" | null;
   /**
+   * Whether nobody has said anything yet in the conversation its terminal shows, by the last lines of that without
+   * colours: it has just started, or begun a new one. false where that is not certain.
+   */
+  unsaid?(terminal: string): boolean;
+  /**
    * What tells that its turn has ended while something it started in it goes on, and wakes it when it ends: `told`, its
    * words to the runtime beside its status; or, where the runtime does not hand those on, `shown`, its screen at rest,
    * null while something covers that. The screen counts what an earlier turn started too, which nobody waits for: a
