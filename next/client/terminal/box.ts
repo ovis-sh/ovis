@@ -69,7 +69,7 @@ const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.colu
 
 /** The fonts it is measured with; a slow line must not hold the terminal back for long. */
 export const fontsReady = (): Promise<unknown> =>
-  Promise.race([Promise.all(["400", "700"].map((weight) => document.fonts.load(`${weight} ${settings.size}px "Ovis Mono"`))).catch(() => {}), new Promise((done) => setTimeout(done, 1_500))]);
+  Promise.race([Promise.all([addKorean(), ...["400", "700"].map((weight) => document.fonts.load(`${weight} ${settings.size}px "Ovis Mono"`))]).catch(() => {}), new Promise((done) => setTimeout(done, 1_500))]);
 
 /** One terminal on the page: the engine that draws it, its connection, the fingers on it, and how it fits the room there is. */
 export class TerminalBox {
@@ -103,7 +103,6 @@ export class TerminalBox {
   #noting: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly box: HTMLElement, private readonly host: HTMLElement, private readonly opened: Opened) {
-    void addKorean();
     this.view = openTerminal(host, {
       font: settings.font, size: this.#size, lineHeight: settings.lineHeight, colors: colorsNow(), wheelSpeed: settings.wheelSpeed, pictures: settings.pictures ?? opened.keeps, touch,
       pc: opened.pc, pane: opened.pane, agent: opened.agent, whole: opened.whole, marksItself: () => MARK_THEMSELVES.has(opened.agent() ?? ""),
