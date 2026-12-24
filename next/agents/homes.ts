@@ -125,7 +125,10 @@ export async function homesFor({ processes, past }: { processes: Running["proces
       if (kept.size > 1_000) kept.clear();
       kept.set(key, before = { at: Date.now(), given: givenTo(one.pid, one.argv, name) });
     }
-    return { ...one, given: await before.given };
+    const given = await before.given;
+    // one that starts just now tells no more than one that has ended
+    if (given === undefined) kept.delete(key);
+    return { ...one, given };
   }));
   const homes: Home[] = [], look = async (): Promise<{ all: Home[]; traced: Home[] }> => {
     const all = [ours, ...(await homesOf(usual, set)).map((at) => at === own.at ? own : { at, given: at })];

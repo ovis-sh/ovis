@@ -6,6 +6,13 @@ import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
 import type { Runtime } from "./runtime.ts";
 
+/** A program that was given this folder, once it stands there. */
+async function given(home: string): Promise<Bun.Subprocess> {
+  const one = Bun.spawn(["sleep", "60"], { env: { ...process.env, CLAUDE_CONFIG_DIR: home } });
+  while (process.platform === "linux" && !readFileSync(`/proc/${one.pid}/environ`, "utf8")) await Bun.sleep(5);
+  return one;
+}
+
 it("knows a conversation that nobody has begun, also under what is left of another one", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-"));
   try {
@@ -77,8 +84,7 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     expect((await chats.read("p")).from).toBe("record");
     // after a start of ours in the middle of a long answer only the program itself tells, and at rest in a terminal that is too small
     if (process.platform !== "linux") return;
-    const { pid } = agent = Bun.spawn(["sleep", "60"], { env: { ...process.env, CLAUDE_CONFIG_DIR: home } });
-    while (!readFileSync(`/proc/${pid}/environ`, "utf8")) await Bun.sleep(5);
+    const { pid } = agent = await given(home);
     const id = "11111111-2222-4333-8444-555555555555", start = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
     const note = (more: object): void => writeFileSync(join(home, `sessions/${pid}.json`), JSON.stringify({ sessionId: id, procStart: start, ...more }));
     mkdirSync(join(home, "sessions"));
@@ -185,7 +191,7 @@ it("tells the end of a pane's record and what goes on after it, both anew once i
     const tasks = async (): Promise<unknown[]> => (await chats.work("p")).tasks.map(({ title, state }) => `${title} ${state}`);
     expect(await tasks()).toEqual(["bun test runs"]);
     // a program that began before it may have started it, and one that began later has not
-    const later = process.platform === "win32" ? undefined : Bun.spawn(["sleep", "60"], { env: { ...process.env } }), began = later ? [{ pid: later.pid, argv: [] }] : [];
+    const later = process.platform === "win32" ? undefined : await given(home), began = later ? [{ pid: later.pid, argv: [] }] : [];
     processes = [{ pid: 1, argv: [] }, ...began];
     expect([await told(), await tasks()]).toEqual([["The tests are running now.", true], ["bun test runs"]]);
     if (later) {
