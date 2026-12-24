@@ -52,6 +52,8 @@ describe("the list of a real runtime", () => {
     const [first] = events;
     if (first?.type !== "all") throw new Error("The first event tells everything");
     expect(shown(first.entities)).toEqual(expected(live.root, "blocked"));
+    const { panes, marks } = await live.runtime.read(), { id } = panes.find(({ agent }) => agent)!;
+    expect(marks.get(id)).toBe((await live.runtime.state(id))!.mark);
 
     await goOn("working");
     const change = await until(() => events[1], (event) => event !== undefined);

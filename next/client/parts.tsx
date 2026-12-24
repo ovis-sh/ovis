@@ -11,8 +11,8 @@ export const TOOL = "relative grid size-8.5 flex-none place-items-center rounded
 /** Where a phone's header ends. */
 export const UNDER = "top-[calc(3.25rem+env(safe-area-inset-top,0px))]";
 
-/** The name of the app, for dark and for light; `head` is only the sheep before it. */
-export const Logo = ({ height, head = false }: { height: number; head?: boolean }) => <>{[["for-dark", logoDark], ["for-light", logoLight]].map(([kind, src]) => <img key={kind} className={`${kind} flex-none ${head ? "object-cover object-left" : ""}`} style={{ height, width: head ? height * 1.12 : undefined }} src={src} alt="Ovis" />)}</>;
+/** The name of the app, for dark and for light. */
+export const Logo = ({ height }: { height: number }) => <>{[["for-dark", logoDark], ["for-light", logoLight]].map(([kind, src]) => <img key={kind} className={`${kind} flex-none`} style={{ height }} src={src} alt="Ovis" />)}</>;
 
 /** The marks of the agents: a new one is its file, named by the agent's id. */
 const MARKS = new Map(Object.entries(import.meta.glob<string>("./marks/*.svg", { query: "?raw", import: "default", eager: true }))

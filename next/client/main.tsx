@@ -1,61 +1,37 @@
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import type { Pane } from "../protocol/v1.ts";
+import { Beside } from "./beside.tsx";
 import { Drafts } from "./drafts.ts";
+import { go, onNavigate } from "./go.ts";
 import { keptUnder } from "./kept.ts";
+import { useKey } from "./keys.ts";
 import { later } from "./later.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { Pcs } from "./pcs.ts";
+import { Pcs, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { List } from "./screens/list.tsx";
+import { PaneScreen } from "./screens/pane.tsx";
 import { followTheme, recall, remember } from "./settings.ts";
 import { language, t } from "./words.ts";
+import { view } from "./workspaces.ts";
 import "./style.css";
 
 /** What every screen is given: the PCs as they are known now, what its path names (`/pane/:pane` gives `pane`), and what this device keeps. */
 export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; outbox: Outbox; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean }
 
 /** Every screen beside the list and the path it stands at, after /next. A new one is its file and its line; any other path is the list alone. */
-const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [];
+const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
+  ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen], ["/pc/:pc/pane/:pane", PaneScreen], ["/pc/:pc/pane/:pane/:face", PaneScreen],
+];
 
 /** What `path` names in `pattern`, or null when it is another path. */
 function match(pattern: string, path: string): Record<string, string> | null {
   const [wanted, given] = [pattern, path].map((text) => text.split("/").filter(Boolean));
   if (wanted!.length !== given!.length || !wanted!.every((part, i) => part.startsWith(":") || part === given![i])) return null;
   try { return Object.fromEntries(wanted!.flatMap((part, i) => part.startsWith(":") ? [[part.slice(1), decodeURIComponent(given![i]!)]] : [])); } catch { return null; }
-}
-
-/** The screen this one was opened from: to go there is to go back, so that a phone's own back leads out and not through the list again. */
-let before: string | null = null;
-/** On the way back, which takes the browser a moment: a second click in it must not lead out of the app. */
-let leaving = false;
-let changed = (): void => {};
-
-/** Goes to a screen; with `replace` it is another face of the same place. */
-function go(href: string, replace = false): void {
-  const { pathname } = new URL(href, location.href);
-  if (leaving || pathname === location.pathname) return;
-  if (pathname === before) { leaving = true; return history.back(); }
-  if (!replace) before = location.pathname;
-  history[replace ? "replaceState" : "pushState"](null, "", href);
-  changed();
-}
-
-/** A link to a screen is a plain `<a href="/next/…">`: it changes the address and not the page. `data-replace` replaces it. */
-function onNavigate(tell: () => void): () => void {
-  changed = tell;
-  const follow = (event: MouseEvent): void => {
-    const link = (event.target as Element).closest?.<HTMLAnchorElement>("a[href^='/next/']");
-    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    go(link.href, link.dataset["replace"] !== undefined);
-  };
-  const moved = (): void => { before = null; leaving = false; tell(); };
-  document.addEventListener("click", follow);
-  window.addEventListener("popstate", moved);
-  return () => { document.removeEventListener("click", follow); window.removeEventListener("popstate", moved); };
 }
 
 const useSheet = later(() => import("./sheet.tsx"));
@@ -75,11 +51,15 @@ function App({ all, outbox, drafts, read }: { all: Pcs } & Pick<ScreenProps, "ou
   // a pane opened by its address comes first; the list behind it is made ready once it stands
   const [ready, setReady] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
-  const list = <List {...given} chosen={at["pane"] === undefined ? undefined : `${at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`}|${at["pane"]}`} />;
+  const chosen = at["pane"] === undefined ? undefined : `${at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`}|${at["pane"]}`;
+  useEffect(() => { if (here && chosen !== undefined) view(chosen); });
+  const waiting = waitingAfter(pcs, here && chosen)[0];
+  useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
+  const list = <List {...given} chosen={chosen} />;
   const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
   if (narrow) return <>{shown ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {(ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`/next${shown.path}`); }}>{list}</Over>}</>;
-  return <div className="grid h-full grid-cols-[20rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">{list}{screen}</div>;
+  return <Beside {...{ pcs, read, chosen, list }}>{screen}</Beside>;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();
@@ -124,6 +104,7 @@ async function start(): Promise<void> {
     const waiting = pcs.flatMap(({ entities }) => [...entities.values()]).filter((entity): entity is Pane => entity.kind === "pane" && entity.agent !== null && entity.status === "blocked").length;
     document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
   });
+  read.subscribe(() => read.follow(all.views()));
   document.addEventListener("visibilitychange", () => { if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
   window.addEventListener("pagehide", all.keepNow);
   window.addEventListener("online", () => { all.wake(); outbox.wake(); });

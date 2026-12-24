@@ -28,7 +28,7 @@ it("offers the conversations of a folder by what they were about, and says which
     const pane: Pane = { kind: "pane", id: "p1", agent: { id: "claude", name: "Claude Code" }, status: "idle", folder: shop, title: "" };
     const runtime: Runtime = {
       kind: "herdr", type: none, open: none, change: none, watched: none, seen: none, screen: none,
-      read: async () => ({ version: "1", workspaces: [], tabs: [], panes: [pane] }),
+      read: async () => ({ version: "1", workspaces: [], tabs: [], marks: new Map(), panes: [pane] }),
       state: async () => ({ agent: "claude", status: "idle", mark: "1", since: 1 }),
       history: async () => "Fix the\nlogin",
       running: async () => ({ folder: shop, processes: [], session: null }),

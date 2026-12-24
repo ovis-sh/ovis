@@ -31,6 +31,9 @@ function checkoutOf({ labels }: Terminal): z.infer<typeof Checkout> | undefined 
   try { return Checkout.parse(JSON.parse(labels["ovis.worktree"] ?? "")); } catch { return undefined; }
 }
 
+const markOf = ({ address, turn, status_ms }: Terminal): string => `${address}.${turn ?? 0}.${status_ms ?? 0}`;
+const sinceOf = ({ status, status_ms }: Terminal): number | null => status ? status_ms ?? null : null;
+
 /** By address, the turn each terminal had when it was first read. */
 type FirstTurns = Map<string, number>;
 
@@ -53,8 +56,8 @@ function paneOf(terminal: Terminal, first: FirstTurns): Pane {
   // a program that waits before its first report, for a trust dialog say, says so in a record of its own
   const report = status ?? Object.values(records).find((record) => record.state === "blocked");
   const program = report?.app ?? (foreground?.name && isAgent(foreground.name) ? foreground.name : null);
-  const agent = program ? agentNamed(program) : null;
-  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder) };
+  const agent = program ? agentNamed(program) : null, since = agent && sinceOf(terminal);
+  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder), ...since ? { since } : {} };
 }
 
 /**
@@ -72,12 +75,12 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
   };
   const kept = app ?? own;
   type Home = { workspace: string; tab: Kept["tabs"][number]; members: Terminal[]; starter?: string | null | undefined };
-  const homes = new Map(kept.flatMap(({ id: workspace, tabs }) => tabs.map((tab): [string, Home] => [tab.id, { workspace, tab, members: [] }]))), homeOf = new Map<string, Home>();
+  // a tab's id has its workspace in it: two of them may have a tab 1 each
+  const homes = new Map(kept.flatMap(({ id: workspace, tabs }) => tabs.map((tab) => ({ ...tab, id: `${workspace}:${tab.id}` })).map((tab): [string, Home] => [tab.id, { workspace, tab, members: [] }]))), homeOf = new Map<string, Home>();
   for (const terminal of live.values()) {
     const { address, labels, parent } = terminal, workspace = workspaceOf(terminal);
     const named = placed.get(address)?.tab ?? (labels["herdr.space"] === workspace ? labels["herdr.tab"] : undefined);
-    // an id another workspace has already is one more tab here, of all that name it
-    const id = named && (homes.get(named)?.workspace ?? workspace) === workspace ? named : `${workspace}:${named ?? address}`;
+    const id = `${workspace}:${named ?? address}`;
     const home = homes.get(id) ?? { workspace, tab: { id, name: null, shape: null, alone: null }, members: [], starter: labels["herdr.space"] ? null : parent };
     homes.set(id, home);
     homeOf.set(address, home);
@@ -121,6 +124,7 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
     }),
     tabs: tabs.map(({ tab }) => tab),
     panes: [...live.values()].map((terminal) => paneOf(terminal, first)),
+    marks: new Map([...live].map(([address, terminal]) => [address, markOf(terminal)])),
   };
 }
 
@@ -148,14 +152,14 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
   return {
     kind: "herdr-core",
     async read() {
-      const [{ workspaces, tabs, panes }, status] = await Promise.all([look(), ask(socket, "server.status")]);
-      return { version: (status as { version: string }).version, workspaces, tabs, panes };
+      const [{ workspaces, tabs, panes, marks }, status] = await Promise.all([look(), ask(socket, "server.status")]);
+      return { version: (status as { version: string }).version, workspaces, tabs, panes, marks };
     },
     change: (change) => changeCore((method, params) => ask(socket, method, params), look, env, change),
     async state(pane) {
       const terminal = await single(pane);
       const { agent, status } = paneOf(terminal, first);
-      return agent && terminal.state === "live" ? { agent: agent.id, status, mark: `${pane}.${terminal.turn ?? 0}.${terminal.status_ms ?? 0}`, since: terminal.status ? terminal.status_ms ?? null : null } : null;
+      return agent && terminal.state === "live" ? { agent: agent.id, status, mark: markOf(terminal), since: sinceOf(terminal) } : null;
     },
     screen: async (pane) => (await attach(socket, await single(pane))).screen,
     async history(terminal, lines) {

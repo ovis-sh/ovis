@@ -1,4 +1,5 @@
 import { expect, it } from "bun:test";
+import { join } from "node:path";
 import { panesIn } from "../protocol/shape.ts";
 import type { Change, Shape } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
@@ -58,5 +59,29 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
   expect(await change({ do: "close", pane: made[1]! })).toBe("(a|60c) Logsd");
   await change({ do: "close_tab", tab: tab!.id });
   expect(await until(async () => (await shown()).drawn, (drawn) => !drawn.includes("a"))).toBe("Logsd");
+  // herdr numbers the tabs without a name anew, which gives them none
+  await change({ do: "new_tab", workspace });
+  expect(await change({ do: "new_tab", workspace })).toBe("Logsd e f");
+  expect(await change({ do: "close", pane: made[4]! })).toBe("Logsd f");
   expect(await runtime.change({ do: "split", pane: first, to: "down" }).catch((error: Error) => error.message)).toMatch(/pane not found|There is no pane/);
+  // a terminal of another machine this core reaches
+  if (runtime.kind === "herdr-core") expect(await runtime.change({ do: "close", pane: "vps/t14" }).catch((error: Error) => error.message)).toBe("There is no pane vps/t14");
+}, 60_000);
+
+it.skipIf(!LIVE[0].here)("herdr 1: the last pane of a repository does not take the workspaces of its worktrees with it", async () => {
+  await using live = await LIVE[0].start();
+  const { runtime, root, socket } = live, shop = join(root, "shop");
+  // set to ask nothing, herdr would close them all
+  await Bun.write(join(root, "config/herdr/config.toml"), "[ui]\nconfirm_close = false\n");
+  await ask(socket, "server.reload_config");
+  for (const args of [["init", "-q", shop], ["-C", shop, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]]) Bun.spawnSync(["git", ...args]);
+  const pane = await live.open(shop, ["sh"]), id = (await runtime.read()).workspaces[0]!.id;
+  await ask(socket, "worktree.create", { workspace_id: id, branch: "retry", path: join(root, "retry"), trust_repository: true });
+  const { workspaces } = await until(() => runtime.read(), ({ workspaces }) => workspaces.length === 2);
+  for (const closes of [{ do: "close", pane }, { do: "close_tab", tab: workspaces[0]!.tabs[0]! }, { do: "close_workspace", workspace: id }] as const) expect(await runtime.change(closes).catch((error: Error) => error.message)).toMatch(/worktrees/);
+  expect((await runtime.read()).workspaces.length).toBe(2);
+  // one of them alone may close, and then the repository's own
+  await runtime.change({ do: "close", pane: workspaces[1]!.panes[0]! });
+  await runtime.change({ do: "close", pane });
+  expect((await runtime.read()).workspaces).toEqual([]);
 }, 60_000);

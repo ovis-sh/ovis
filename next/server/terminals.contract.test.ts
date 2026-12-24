@@ -4,8 +4,8 @@ import { HERDR, type Live, LIVE, until } from "./live.fixture.ts";
 import { Terminals } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 
-/** ctrl+b, which is herdr's own key, in kitty's way: pressed, as the Korean letter on it, let go of, with Caps Lock on. And in xterm's. */
-const KEYS = ["\x1b[98;5u", "\x1b[12640::98;5u", "\x1b[98;5:3u", "\x1b[98;69u", "\x1b[27;5;98~"];
+/** ctrl+b, which is herdr's own key, in kitty's way: pressed, as the Korean letter on it, let go of, with Caps Lock on, with its letter as text. And in xterm's. */
+const KEYS = ["\x1b[98;5u", "\x1b[12640::98;5u", "\x1b[98;5:3u", "\x1b[98;69u", "\x1b[12640::98;5;12640u", "\x1b[27;5;98~"];
 
 type Say = Extract<TerminalWord, { type: "screen" }>;
 
@@ -61,13 +61,14 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     // ctrl+b is herdr's own key, and `q` after it would leave
     for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "\x1b[200~c\x02", "d\x1b[20", "1~\x02", ...KEYS, "!"]) one.type(part);
     // herdr is told it by its Latin name
-    await one.shows(`^Bq^[[AM-jM-0M-^@^C^[[200~a^Mb^[[201~^[[200~c^Bd^[[201~^B${KEYS.map((key) => (name === "herdr" ? key.replace("12640::", "") : key).replace("\x1b", "^[")).join("")}!`);
+    await one.shows(`^Bq^[[AM-jM-0M-^@^C^[[200~a^Mb^[[201~^[[200~c^Bd^[[201~^B${KEYS.map((key) => (name === "herdr" ? key.replace("12640::", "").replace(";12640u", "u") : key).replace("\x1b", "^[")).join("")}!`);
     expect(one.typed()).toBe(new TextEncoder().encode(`${start}\x02q\x1b[A가\x03\x1b[200~a\rb\x1b[201~\x1b[200~c\x02d\x1b[201~\x02${KEYS.join("")}!`).length);
   }, 30_000);
 
   it("keeps the size of who is there when somebody else looks or types, and gives it back when who wanted another leaves", async () => {
     const pane = await shell();
-    const pc = look(terminals, pane, { columns: "120", rows: "40", fit: "alone" });
+    const own = { viewer: "pc", columns: "120", rows: "40", fit: "alone" } as const, before = look(terminals, pane, own);
+    let pc = before;
     expect(await pc.size()).toBe("120x40");
     const phone = look(terminals, pane, { columns: "50", rows: "20", fit: "alone" });
     expect(await phone.size()).toBe("120x40");
@@ -80,6 +81,12 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await until(pc.size, (size) => size === "50x20");
     phone.type("clear; stty size\r");
     await pc.shows("20 50");
+    // who comes back to a whole new screen has the turn it had
+    before.lose();
+    pc = look(terminals, pane, own);
+    expect(await pc.size()).toBe("50x20");
+    phone.type("clear; stty size\r");
+    await pc.shows("20 50");
     phone.leave();
     await until(pc.size, (size) => size === "120x40");
     pc.leave();
@@ -88,10 +95,14 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect(await back.size()).toBe("70x25");
     back.leave();
     // no more than who thinks better of it before it is open
-    const hasty = look(terminals, pane, { columns: "50", rows: "20", fit: "always" });
+    const wish = { viewer: "hasty", columns: "50", rows: "20", fit: "always" } as const, hasty = look(terminals, pane, wish);
     hasty.say({ type: "own" });
     expect(await hasty.size()).not.toBe("50x20");
-    hasty.leave();
+    // and with the same address it comes back to that
+    hasty.lose();
+    const again = look(terminals, pane, wish);
+    expect(await again.size()).not.toBe("50x20");
+    again.leave();
   }, 30_000);
 
   it("goes on where a lost connection was: types what that sent once, tells how much that is, and shows only what is new", async () => {
@@ -176,8 +187,12 @@ it.skipIf(!here)("herdr: gives a pane back its size when a window of herdr is op
   await using live = await start();
   const terminals = new Terminals(live.runtime, new Turns()), query = { columns: "50", rows: "20", fit: "alone" } as const;
   const [first, second] = [await live.open(live.root, ["sh"]), await live.open(live.root, ["sh"])];
-  const [phone, wants] = [look(terminals, first, query), look(terminals, second, query)];
-  expect(await Promise.all([phone.size(), wants.size()])).toEqual(["50x20", "50x20"]);
+  const [before, wants] = [look(terminals, first, { ...query, viewer: "phone" }), look(terminals, second, query)];
+  expect(await Promise.all([before.size(), wants.size()])).toEqual(["50x20", "50x20"]);
+  // also after it came back to a whole new screen
+  before.lose();
+  const phone = look(terminals, first, { ...query, viewer: "phone" });
+  expect(await phone.size()).toBe("50x20");
   wants.say({ type: "size", columns: 50, rows: 20 });
   const window = Bun.spawn([HERDR!, "--session", "next"], { env: live.env, terminal: { cols: 160, rows: 50 } });
   await until(phone.size, (size) => Number(size?.split("x")[0]) > 100);

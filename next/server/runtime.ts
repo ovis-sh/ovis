@@ -7,6 +7,8 @@ export interface Reading {
   workspaces: Workspace[];
   tabs: Tab[];
   panes: Pane[];
+  /** By pane with an agent, the mark of its `State`. */
+  marks: Map<string, string>;
 }
 
 /** What a runtime says now of the agent in one pane. */
