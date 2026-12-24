@@ -41,7 +41,11 @@ export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
 /** Keeps `value`, or forgets the key where there is none, and tells the other tabs. What cannot be kept holds nothing up, and gives false. `over`: only where it holds for what is there now. */
 export async function keep(key: string, value: unknown, over?: (now: unknown) => boolean): Promise<boolean> {
   if (!await store) return false;
-  const put = (all: IDBObjectStore): void => { if (value === undefined) all.delete(key); else all.put(value, key); };
+  const put = (all: IDBObjectStore): void => {
+    if (value === undefined) all.delete(key); else all.put(value, key);
+    // Safari may freeze a page that is left with this still open, and no page after it could read (Safari 14 has no commit)
+    (all.transaction as Partial<IDBTransaction>).commit?.();
+  };
   // Safari closes a database under a page that slept, and then refuses at once
   try {
     const done = await run<true>("readwrite", (all) => {

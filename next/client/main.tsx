@@ -121,37 +121,22 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
-    {narrow && (ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list()}</Over>}{note}
+    {narrow && (ready || !here) && <Over open={!here} alone={!shown} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list()}</Over>}{note}
   </div></Beside>;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();
 
 /** The list of a phone, over the pane: a drawer, or before that has come only a box, which stays one until it is closed. */
-function Over({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
-  const come = useSheet(), [sheet, setSheet] = useState(come);
+function Over({ open, alone, onClose, children }: { open: boolean; /** Nothing is open below it: it takes all the width. */ alone: boolean; onClose: () => void; children: ReactNode }) {
+  const come = useSheet(), [sheet, setSheet] = useState(come), [whole, setWhole] = useState(alone), width = whole ? "w-full" : "w-75 max-w-[85vw]";
+  // on its way out it stays as wide as it was
+  if (open && whole !== alone) setWhole(alone);
   // never while somebody looks at the list: what is under the finger would be made anew
   if (!open && sheet !== come) setSheet(come);
-  if (sheet) return <sheet.Side label={t.workspaces} open={open} onClose={onClose}>{children}</sheet.Side>;
+  if (sheet) return <sheet.Side label={t.workspaces} {...{ open, onClose, width }}>{children}</sheet.Side>;
   return open && <div role="dialog" aria-modal aria-label={t.workspaces} tabIndex={-1} ref={focus} className={`fixed inset-0 bg-scrim outline-none ${UNDER}`} onKeyDown={({ key }) => { if (key === "Escape") onClose(); }}
-    onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose(); }}><div className="h-full w-75 max-w-[85vw]">{children}</div></div>;
-}
-
-/**
- * An app of an iPad's home screen that stands in a window has the buttons of that window over its top left corner, since
- * iPadOS 26, and nothing tells the page. It is one when it is narrower than the screen; that Safari knows anchors tells
- * the version. The buttons keep their size at any zoom of the page.
- */
-function leaveWindowButtons(): void {
-  const view = window.visualViewport, alone = matchMedia("(display-mode: standalone)");
-  if (!view || !("ongesturestart" in window) || navigator.maxTouchPoints < 2 || !CSS.supports("anchor-name: --a")) return;
-  const fit = (): void => {
-    const upright = screen.orientation?.type.startsWith("portrait") ?? innerHeight > innerWidth, across = (upright ? Math.min : Math.max)(screen.width, screen.height);
-    const inWindow = alone.matches && view.width * view.scale < across - Math.max(1, view.scale) - 1;
-    if (inWindow) document.documentElement.style.setProperty("--top", `${Math.ceil(36 / view.scale)}px`); else document.documentElement.style.removeProperty("--top");
-  };
-  view.addEventListener("resize", fit);
-  fit();
+    onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose(); }}><div className={`h-full ${width}`}>{children}</div></div>;
 }
 
 /** The part of the window a keyboard leaves free, which a phone's browser does not take off the page by itself. */
@@ -176,7 +161,8 @@ async function start(): Promise<void> {
   document.documentElement.lang = language;
   followTheme();
   followKeyboard();
-  leaveWindowButtons();
+  // an iPad, which may have an app in a window
+  if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});
   // somebody tapped an alert, which may be while this still starts
   navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) go(data.open); });
   // and a phone app that shows this page says it so, as it does to today's. Whoever hands in the way hears it themselves
@@ -187,11 +173,13 @@ async function start(): Promise<void> {
   });
   const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open()]);
   const all = new Pcs(before, settings.usage);
+  drafts.follow(all.views());
 
   let live = "", onIcon: number | undefined;
   all.subscribe(() => {
     const pcs = all.views();
     read.follow(pcs);
+    drafts.follow(pcs);
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); fetchChat(); }
