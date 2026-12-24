@@ -4,7 +4,7 @@ import { offBy } from "../moves.ts";
 /** So near the end, a reader has seen what stands there. */
 const NEAR = 32;
 /** What comes in is followed only from the very end: whoever has gone up a little reads there. The browser rounds. */
-const AT_END = 2;
+const AT_END = 4;
 /** So far below the upper edge stands what somebody looked for. */
 const UPPER = 80;
 /** What a press opens has come after so long, or it was fetched and opens later. */
@@ -21,7 +21,7 @@ const places = new Map<string, { row: string; below: number }>();
  * to be made up for: the first row on the screen is remembered, and put back where it was. `settle` does so at once, for
  * whoever is about to change the rows.
  */
-export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null): { atEnd: boolean; onScroll: () => void; toEnd: () => void; settle: () => boolean; /** What was pressed may open, and stays in sight then. */ onPress: (target: Element) => void; /** Brings a row to the reader; false where it is not here. */ toRow: (id: string) => boolean; under: RefObject<boolean>; /** What comes now is not read yet, also at the end. */ marking: RefObject<boolean> } {
+export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null): { atEnd: boolean; onScroll: () => void; toEnd: () => void; settle: () => boolean; /** What was pressed may open, and stays in sight then. */ onPress: (target: Element) => void; /** Brings a row to the reader; false where it is not here. */ toRow: (id: string) => boolean; under: RefObject<boolean>; /** What is held: with something, what comes now is not read yet, also near the end. */ held: RefObject<object | null> } {
   const [now, setNow] = useState({ key, end: true });
   /** Where it was left holds from the first moment on. */
   const atEnd = now.key === key ? now.end : key === null || !places.has(key);
@@ -49,7 +49,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     left.current = null;
     setAtEnd(near);
     // more comes in between it and the rows after it, where those are read
-    const row = end ? undefined : at && at.bottom > edge && under.current ? gap!.nextElementSibling ?? undefined : firstBelow(rows.children, edge), top = row ? topOf(row) : 0;
+    const row = end ? undefined : at && at.bottom > edge && under.current ? gap!.nextElementSibling ?? undefined : drawn(firstBelow(rows.children, edge)), top = row ? topOf(row) : 0;
     held.current = row ? { row, top, at: box.scrollTop, last: lastOf(box) } : null;
     const id = row instanceof HTMLElement ? row.dataset["id"] : undefined;
     // whoever follows the end is there again when they come back
@@ -179,7 +179,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const box = scroller.current, what = target.closest("[aria-expanded], summary") && target.closest("figure, li, .work, .me, .row");
     if (box && what) pressed.current = { what, below: what.getBoundingClientRect().top - box.getBoundingClientRect().top, when: Date.now() };
   }, [scroller]);
-  return { atEnd, onScroll, toEnd, settle, onPress, toRow, under, marking };
+  return { atEnd, onScroll, toEnd, settle, onPress, toRow, under, held };
 }
 
 /** Where a row stands in the window, also while its pane is on its way there. */
@@ -190,6 +190,12 @@ const lastOf = (box: HTMLElement): number => box.clientHeight - box.scrollHeight
 
 /** Where something is left out. */
 const gapIn = (rows: Element): Element | null => rows.querySelector(":scope > [data-gap]");
+
+/** This row, or the first after it that is drawn: the height of the others is only guessed, and one that came into sight just now is about to get its own. */
+function drawn(row: Element | undefined): Element | undefined {
+  for (let one = row; one; one = one.nextElementSibling ?? undefined) if (one.checkVisibility({ contentVisibilityAuto: true })) return one;
+  return row;
+}
 
 /** The first of `rows` that reaches below `top`: they stand in order, so half of them is ruled out at each look. */
 function firstBelow(rows: HTMLCollection, top: number): Element | undefined {
