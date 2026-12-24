@@ -69,10 +69,12 @@ export class List {
     this.#expected.set(pane, Date.now() + EXPECTED_MS);
   }
 
-  /** Somebody looked at the work of `pane` that ended at `since`. */
-  async seen(pane: string, since: number | null): Promise<void> {
+  /** Somebody looked at the work of `pane` that ended at `since`; false where that is not its last work, which nobody may have seen. */
+  async seen(pane: string, since: number | null): Promise<boolean> {
     await this.rests.seen(pane, since);
     void this.refresh();
+    const last = this.#entities.get(`pane:${pane}`)?.entity as Pane | undefined;
+    return (last?.since ?? null) === since;
   }
 
   /** Asks the runtime now and tells what changed; who asks while it is being asked shares that answer. */

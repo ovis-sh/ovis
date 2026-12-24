@@ -47,6 +47,19 @@ it("tells all that is there once a runtime answers that did not when Ovis was st
   end();
 });
 
+it("tells a late word that an agent's work was seen from one about its last work", async () => {
+  const now = (since: number): Reading => ({ ...reading, panes: [{ ...reading.panes[0]!, status: "done", since }], marks: new Map([["p", `${since}`]]) });
+  const held = { reading: now(5) }, runtime: Runtime = { ...fake(held), seen: async () => true, state: async () => null, screen: async () => "", history: async () => "", running: async () => ({ folder: "/", session: null, processes: [] }) };
+  const list = new List(runtime, "desk");
+  await list.refresh();
+  expect(await list.seen("p", 5)).toBe(true);
+  // the reading that this word began is shared by whoever asks meanwhile
+  await list.refresh();
+  held.reading = now(9);
+  await list.refresh();
+  expect([await list.seen("p", 5), await list.seen("p", 9)]).toEqual([false, true]);
+});
+
 it("shows the question of an agent that has just started, while the runtime does not know yet that it waits", async () => {
   const screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings/2.1.356-trust.txt")).text();
   const panes = [{ ...reading.panes[0]!, status: "unknown" as const }];

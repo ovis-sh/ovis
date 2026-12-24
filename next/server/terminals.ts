@@ -209,6 +209,9 @@ export class Terminals {
         room.typist = place;
         paint(room, terminal);
       }
+      const begins = new TextDecoder().decode(own.subarray(0, 3));
+      // before it is known whether it arrived, as nobody may ever know that
+      if (!REPORTS.includes(begins)) this.typed(room.pane);
       try { await terminal.type(own); } catch {
         this.#viewers.delete(viewer.key);
         // it is about to hear why
@@ -217,8 +220,6 @@ export class Terminals {
         this.#leave(viewer, false);
         return wire?.close(AGAIN);
       }
-      const begins = new TextDecoder().decode(own.subarray(0, 3));
-      if (!REPORTS.includes(begins)) this.typed(room.pane);
       viewer.typed += own.length;
       say(viewer, { type: "typed", bytes: viewer.typed });
     });

@@ -271,8 +271,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (what === "seen") {
         const given = Seen.safeParse(await request.json().catch(() => null));
         if (!given.success) return failure(400, "invalid", "This is no seen");
-        try { await list.seen(pane, given.data.since); } catch { return failure(500, "failed", "Nobody could be told that it was seen"); }
-        host?.seen(pane);
+        try { if (await list.seen(pane, given.data.since)) host?.seen(pane); } catch { return failure(500, "failed", "Nobody could be told that it was seen"); }
         return new Response(null, { status: 204 });
       }
       const access = new AbortController(), done = until?.(() => access.abort());
