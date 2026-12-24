@@ -79,9 +79,9 @@ export function openNew(): void {
 
 /** The new screen that somebody came from for something, and goes back to when that is done. In the shell its page may be that of another PC. */
 function cameFrom(): string | null {
-  const to = visit();
-  if (served()) return to?.startsWith("/") ? HOME + to : null;
-  return to !== null && inBuild() && NEW_PAGE.test(to) ? to : null;
+  if (served()) { const to = visit(); return to?.startsWith("/") ? HOME + to : null; }
+  const to = inBuild() ? visit() : null;
+  return to !== null && NEW_PAGE.test(to) ? to : null;
 }
 export const visiting = (): boolean => cameFrom() !== null;
 /** Somebody who came for something goes on here with something else. */
