@@ -12,7 +12,7 @@ it("finds the files a text names, up to the word that is written onto them, and 
 });
 
 it("knows a file in code by its look", () => {
-  for (const code of ["README.md", "a/b.ts#L3", "/tmp/a.log", "main.c", "tool.ts", "~/My Docs/notes v2.md:3", "docs/화면 캡처.png", "C:\\repo\\a.ts", "..\\a\\b.ts"]) expect([code, isPath(code)]).toEqual([code, true]);
+  for (const code of ["README.md", "a/b.ts#L3", "/tmp/a.log", "main.c", "tool.ts", "~/My Docs/notes v2.md:3", "docs/화면 캡처.png", "C:\\repo\\a.ts", "C:/repo/a.ts", "C:\\repo/src/a.ts", "..\\a\\b.ts"]) expect([code, isPath(code)]).toEqual([code, true]);
   for (const code of ["bun test", "1.2.3", "a/b", "foo()", "process.env", "Math.random", "bun scripts/check.ts", "a.ts b.ts", "my notes.md"]) expect([code, isPath(code)]).toEqual([code, false]);
 });
 
@@ -20,4 +20,8 @@ it("takes no time over what is none", () => {
   const start = performance.now();
   for (const line of ["+".repeat(48_000), "+/".repeat(24_000), "a/".repeat(24_000), "a.".repeat(24_000), "a b ".repeat(12_000), "/a ".repeat(16_000)]) { pathsIn(`${line}/.`); isPath(line); isPath(`/${line}`); }
   expect(performance.now() - start).toBeLessThan(500);
+});
+
+it("begins a path of Windows at its drive", () => {
+  expect(pathsIn("See C:/repo/a.ts and https://a.example/b.ts")).toEqual(["See ", { path: "C:/repo/a.ts" }, " and https://a.example/b.ts"]);
 });

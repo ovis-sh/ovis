@@ -109,7 +109,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   }, [scroller, content, hold, settle]);
 
   const toEnd = useCallback((): void => {
-    held.current = left.current = null;
+    held.current = left.current = pressed.current = null;
     if (key !== null) places.delete(key);
     setAtEnd(true);
     scroller.current?.scrollTo({ top: 0 });
@@ -123,6 +123,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   }, [key, stand, toEnd]);
   const toRow = useCallback((row: string): boolean => {
     if (!stand({ row, below: UPPER })) return false;
+    left.current = pressed.current = null;
     if (key !== null && held.current) places.set(key, { row, below: held.current.top - topOf(scroller.current!) });
     return true;
   }, [scroller, key, stand]);

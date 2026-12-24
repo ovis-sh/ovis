@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
-import { rowsOf } from "./rows.ts";
+import type { Sent } from "../outbox.ts";
+import { rowsOf, shown } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 
@@ -17,4 +18,15 @@ it("does not sum up a turn whose beginning is not here", () => {
   const sums = (begun: boolean): (string | number | null)[] => rowsOf([entry("t1", 1_000, { type: "tool" }), entry("half", 5_000, { type: "text" }), entry("next", 9_000, { type: "user" }), entry("whole", 11_000, { type: "text" })], [], { resting: true, thinking: false, begun }).flatMap((row): (string | number | null)[] => row.kind === "foot" ? [row.text] : row.kind === "work" ? [row.took] : []);
   expect(sums(false)).toEqual([null, "whole"]);
   expect(sums(true)).toEqual([4_000, "half", "whole"]);
+});
+
+it("shows what was sent until the record has it, and not where another conversation has it", () => {
+  const sent = (request: string, conversation: string, after: string, state = "delivered"): Sent => ({ request, state, settled: Date.now(), what: { kind: "message", text: "Go on", files: [], conversation, after } }) as unknown as Sent;
+  const all = [sent("old", "a", "a9"), sent("new", "b", "b1")], here = [entry("b1", 1, { type: "text" })];
+  const left = (sent: Sent[], entries: Entry[]): string[] => shown(sent, entries, false, "b").map(({ request }) => request);
+  expect(left(all, here)).toEqual(["new"]);
+  expect(left(all, [...here, entry("b2", 2, { type: "user", text: "Go on" })])).toEqual([]);
+  // twice the same words are two messages, and one that was refused is told wherever it is
+  expect(left([...all, sent("again", "b", "b1")], [...here, entry("b2", 2, { type: "user", text: "Go on" })])).toEqual(["again"]);
+  expect(left([sent("no", "a", "a9", "refused")], here)).toEqual(["no"]);
 });

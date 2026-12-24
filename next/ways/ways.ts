@@ -988,6 +988,8 @@ export const WAYS: Ways = {
     await see(page.getByRole("note").getByRole("link", { name: "deployed" }));
     equal(await page.getByRole("note").innerText().then((said) => said.replace(/\s+/g, " ").trim()), "Warning Not deployed. At all.");
     await see(page.locator("blockquote", { hasText: "[!OTHER]" }));
+    // what only says where a link leads
+    equal(await page.getByText("[1]:").count(), 0);
     await page.getByRole("button", { name: "Copy table as CSV" }).tap();
     await until(async () => await taken() === 'name,value\na,"1\n2"\n"b, c","""3"""\n\'=1+1,-5');
     await page.getByRole("button", { name: "Copy table as Markdown" }).tap();

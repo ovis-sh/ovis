@@ -26,8 +26,7 @@ export function go(href: string, replace = false, byItself = false): void {
   }
   alone = byItself;
   if (screen === cameFrom()) { leaving = true; return history.back(); }
-  // a picture that is open closes with its screen, and has no step back of its own then
-  if (replace) history.replaceState({ ...history.state as object | null, picture: undefined }, "", href); else history.pushState({ from: here }, "", href);
+  if (replace) history.replaceState(history.state, "", href); else history.pushState({ from: here }, "", href);
   changed();
 }
 

@@ -74,10 +74,12 @@ function arrived({ what, state, unsure }: Sent, entries: readonly Entry[], taken
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
  * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered and never shows up there, as `/model`, goes once the agent is `resting`.
  */
-export function shown(sent: readonly Sent[], entries: readonly Entry[], resting: boolean, now = Date.now()): Sent[] {
+export function shown(sent: readonly Sent[], entries: readonly Entry[], resting: boolean, conversation: string | null = null, now = Date.now()): Sent[] {
   const since = entries.find(({ at }) => at !== null)?.at ?? Infinity, taken = new Set<Entry>();
   return sent.filter((item) => {
     if (item.what.kind === "answer") return item.state !== "delivered" || askedAt(item) >= since;
+    // what arrived in another conversation stands there, and is not the same words said again in this one
+    if (item.state === "delivered" && conversation !== null && item.what.conversation !== null && item.what.conversation !== conversation) return false;
     const entry = arrived(item, entries, taken);
     if (entry) taken.add(entry);
     return !entry && !(item.state === "delivered" && resting && now - item.settled! > GONE_MS);

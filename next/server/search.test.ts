@@ -16,4 +16,6 @@ it("finds words in the whole of a record, newest first, as they are read and not
   expect(await of("/tmp")).toEqual([]);
   entries.push({ id: "4", ...said("text", "- Then:\n```sh\n# re-run it\n```") } as typeof entries[number]);
   expect(await of("# re-run")).toEqual(["4 false Then: [# re-run] it"]);
+  entries.push({ id: "5", ...said("text", "The *first* try of `a_*b*` and _the_ snake_case_name, 2 * 3 * 4") } as typeof entries[number]);
+  expect(await of("first try of a_*b* and the snake_case_name, 2 * 3 * 4")).toHaveLength(1);
 });

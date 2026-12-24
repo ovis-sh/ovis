@@ -30,7 +30,9 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
   // thousands of quotes in quotes are too deep for the stack; one such answer must not take the chat with it
   try {
     const tokens = reader.lexer(text), links = JSON.stringify(tokens.links);
-    return tokens.map((token, i) => <Block key={i} token={token} links={links} />);
+    // what only says where a link leads is not shown, but for one that no link takes: some write their sources so
+    const all = text.toLowerCase(), taken = (token: Token): boolean => token.type === "def" && all.split(`[${token["tag"]}]`).length > 2;
+    return tokens.map((token, i) => !taken(token) && <Block key={i} token={token} links={links} />);
   } catch { return <p className="whitespace-pre-wrap">{text}</p>; }
 });
 

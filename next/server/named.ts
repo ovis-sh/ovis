@@ -1,5 +1,5 @@
 import { type Dirent, promises } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { git } from "./changes.ts";
 
 const KEPT_MS = 10_000, FOLDERS = 8, MOST_LIST = 16 * 1024 * 1024, MOST_FILES = 100_000, GIT_MS = 3_000;
@@ -38,7 +38,7 @@ export class Named {
     const kept = this.#lists.get(folder);
     if (kept) return kept.files;
     // `folder` is where its links lead to, and so are these
-    const closed = Promise.all(this.closed.map((path) => promises.realpath(path).catch(() => path))).then((all) => all.map((path) => relative(folder, path)).filter((path) => path && !path.startsWith("..")).map((path) => `${path.split(sep).join("/")}/`));
+    const closed = Promise.all(this.closed.map((path) => promises.realpath(path).catch(() => path))).then((all) => all.map((path) => relative(folder, path)).filter((path) => path && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path)).map((path) => `${path.split(sep).join("/")}/`));
     const files = Promise.all([listed(folder), closed]).then(([all, closed]) => [...new Set(all.filter((path) => !path.endsWith("/") && !closed.some((name) => path.startsWith(name))).slice(0, MOST_FILES))].sort().map((path) => ({ path, lower: fold(path) })));
     const list = { until: null as number | null, files };
     this.#lists.set(folder, list);

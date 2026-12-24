@@ -60,7 +60,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   // its last answer stands, and what it works on now began after it
   const over = resting || ((end?.type === "text" || end?.type === "files") && end.at !== null && pane.since !== undefined && pane.since > end.at);
   // what is written now is no answer yet that somebody copies
-  const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: over && !writing && view?.from === "record", thinking: settings.thinking, begun }), [entries, sent, resting, over, writing, begun, carded, view?.from]);
+  const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting, conversation).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: over && !writing && view?.from === "record", thinking: settings.thinking, begun }), [entries, sent, resting, conversation, over, writing, begun, carded, view?.from]);
   const nameOf = ({ id }: Row): string => reader.names.get(id) ?? id, newest = rows.findLast(({ kind }) => kind !== "foot");
   if (key !== null && newest && (atEnd || !seen.has(key))) seen.set(key, newest.id);
 
@@ -84,6 +84,8 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
     return () => offer([]);
   }, [offer, front, pane.agent]);
   const reveal = async (entry: string, over: AbortSignal): Promise<Revealed> => {
+    // found a second time, it is lit again
+    setMarked(null);
     for (let at; !reader.view()?.entries.some(({ id }) => id === entry);) {
       const now = reader.view();
       if (now?.before == null || now.conversation !== conversation) return "missing";
@@ -93,8 +95,8 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
       if (over.aborted) return "missing";
     }
     await new Promise(requestAnimationFrame);
-    if (over.aborted || !toRow(entry)) return "missing";
-    setMarked(entry);
+    if (over.aborted || reader.view()?.conversation !== conversation || !toRow(entry)) return "missing";
+    setMarked(`${conversation}|${entry}`);
     return "shown";
   };
   /** The part of the chat whose time and copies are in sight: the one under the mouse, or the one that was tapped. */
@@ -127,7 +129,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
               // whether the oldest one here begins its part is not known while there are older ones
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
               if (mine || first || i === 0 || (isOutside(rows[i - 1]) && !isOutside(row))) part = nameOf(row);
-              return <div key={`${conversation}|${nameOf(row)}`} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={row.id === marked || undefined} className={`row ${row.kind === "foot" ? "ends" : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+              return <div key={`${conversation}|${nameOf(row)}`} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`row ${row.kind === "foot" ? "ends" : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <Unfinished.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} /></Unfinished.Provider>}

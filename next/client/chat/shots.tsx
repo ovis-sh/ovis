@@ -7,12 +7,18 @@ import { type Point, Viewer } from "./picture.tsx";
 const isHere = (url: string): boolean => /^(?:data|blob):/.test(url);
 /** Where the browser finds the picture at `url`; null until that is known. One that did not come is asked for again with the next connection. */
 function useSource(url: string, live: boolean): string | null {
-  const [made, setMade] = useState<{ url: string; src: string | null } | null>(null), failed = useRef(false);
+  const [made, setMade] = useState<{ url: string; src: string | null } | null>(null), failed = useRef(false), connected = useRef(live);
   const [again, setAgain] = useState(0);
-  useEffect(() => { if (live && failed.current) setAgain((n) => n + 1); }, [live]);
+  useEffect(() => { connected.current = live; if (live && failed.current) setAgain((n) => n + 1); }, [live]);
   useEffect(() => {
     if (!address || isHere(url)) return;
-    const over = new AbortController(), show = (src: string | null): void => { if (over.signal.aborted) return; failed.current = src === null; setMade({ url, src }); };
+    const over = new AbortController(), began = connected.current, show = (src: string | null): void => {
+      if (over.signal.aborted) return;
+      failed.current = src === null;
+      setMade({ url, src });
+      // the connection came while it was still being asked for without one
+      if (src === null && !began && connected.current) setAgain((n) => n + 1);
+    };
     address(url, over.signal).then(show, () => show(null));
     return () => { over.abort(); failed.current = false; setMade(null); };
   }, [url, again]);

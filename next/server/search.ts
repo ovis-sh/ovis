@@ -17,7 +17,9 @@ function prose(text: string): string {
       return "";
     }
     if (mark && !mark[2]!.includes("`")) { fence = mark[1]!; return ""; }
-    return line.replace(/^ {0,3}(?:#{1,6}|>|[-*+]|\d{1,9}[.)])[ \t]+/, "").replace(/!?\[([^[\]]*)\]\([^()]*\)/g, "$1").replace(/\*\*|`/g, "");
+    return line.replace(/^ {0,3}(?:#{1,6}|>|[-*+]|\d{1,9}[.)])[ \t]+/, "").replace(/!?\[([^[\]]*)\]\([^()]*\)/g, "$1")
+      // of code between the words only its signs go
+      .split(/(`+)(.+?)\1(?!`)/).map((part, i) => i % 3 === 1 ? "" : i % 3 === 2 ? part : part.replace(/\*\*|`/g, "").replace(/(?<![\p{L}\p{N}*_])([*_])(?=[^\s*_])([^*_]*[^\s*_])\1(?![\p{L}\p{N}*_])/gu, "$2")).join("");
   }).join(" ").replace(/\s+/g, " ").trim();
 }
 
@@ -29,7 +31,8 @@ export async function search(records: Records, record: string, words: string, be
     const page = await records.read(record, at === undefined ? {} : { before: at });
     for (const entry of (page?.entries ?? []).toReversed()) {
       if ((entry.type !== "user" && entry.type !== "text") || (entry.type === "text" && entry.update)) continue;
-      const text = prose(entry.text), found = pattern.exec(text);
+      // what a person wrote stands there as they wrote it
+      const text = entry.type === "user" ? entry.text.replace(/\s+/g, " ").trim() : prose(entry.text), found = pattern.exec(text);
       if (!found) continue;
       const { index, 0: { length } } = found, end = index + length;
       const lead = index <= LEAD ? text.slice(0, index) : `…${text.slice(index - LEAD, index).replace(/^\S*\s/, "")}`;

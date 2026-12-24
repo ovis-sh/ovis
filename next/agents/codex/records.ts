@@ -100,7 +100,8 @@ function patchesIn(script: string): { patches: string[]; around: string } {
     let end = from;
     while (end < script.length && script[end] !== quote) end += script[end] === "\\" ? 2 : 1;
     if (end >= script.length) return { patches: [], around: script };
-    patches.push(unquoted(script.slice(from, end)));
+    const inside = script.slice(from, end);
+    patches.push(/String\.raw`$/.test(script.slice(0, from)) ? inside : unquoted(inside));
     around += `${script.slice(at, from)}…`;
     at = end;
   }
@@ -119,7 +120,7 @@ function inputOf(given: unknown): Json {
     // a script is known by the first command it runs
     const [, , cmd] = /\bcmd["']?\s*:\s*(["'`])((?:\\[^]|(?!\1)[^\\])*)\1/.exec(given) ?? [];
     const command = cmd?.replace(/\\([^])/g, (_, char: string) => ({ n: "\n", t: "\t" })[char] ?? char);
-    return files.length > 0 ? { path: files.join(", "), patch, ...patches.length > 0 && /\btools\.(?!apply_patch\b)/.test(around) && { script: around } } : { ...command ? { command } : {}, script: given };
+    return files.length > 0 ? { path: files.join(", "), patch, ...patches.length > 0 && /\btools(?:\.|\[["'`])(?!apply_patch\b)/.test(around) && { script: around } } : { ...command ? { command } : {}, script: given };
   }
 }
 
