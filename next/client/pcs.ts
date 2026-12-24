@@ -1,4 +1,5 @@
-import type { Pane, Pc, Question, Workspace } from "../protocol/v1.ts";
+import { panesIn } from "../protocol/shape.ts";
+import type { Pane, Pc, Question, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { PcConnection, type PcKept, type PcView } from "./pc.ts";
 
@@ -28,10 +29,10 @@ export class Pcs {
   keepNow = (): void => {
     clearTimeout(this.#keeping);
     this.#keeping = undefined;
-    for (const { address, entities, seen } of this.#views) {
+    for (const { address, entities, seen, watch } of this.#views) {
       if (seen === null || seen === (this.#written.get(address) ?? this.before.get(address)?.seen)) continue;
       this.#written.set(address, seen);
-      void keep(`pc:${address}`, { entities: [...entities.values()], seen } satisfies PcKept);
+      void keep(`pc:${address}`, { entities: [...entities.values()], seen, watch } satisfies PcKept);
     }
   };
 
@@ -63,6 +64,7 @@ export const paneOf = ({ entities }: PcView, id: string): Pane | undefined => en
 export const panesOf = (pc: PcView, workspace: Workspace): Pane[] => workspace.panes.flatMap((id) => paneOf(pc, id) ?? []);
 export const workspacesOf = (pc: PcView): Workspace[] =>
   (pcOf(pc)?.workspaces ?? []).flatMap((id) => pc.entities.get(`workspace:${id}`) as Workspace | undefined ?? []);
+export const tabOf = ({ entities }: PcView, { id }: Pane): Tab | undefined => [...entities.values()].find((entity): entity is Tab => entity.kind === "tab" && panesIn(entity.shape).includes(id));
 export const questionIn = ({ entities }: PcView, pane: string): Question | undefined =>
   [...entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane);
 export const linkTo = (pc: PcView, pane: string, face = ""): string => `/next${pc.address}/pane/${encodeURIComponent(pane)}${face && `/${face}`}`;

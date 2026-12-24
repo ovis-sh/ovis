@@ -201,6 +201,49 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual(pc.typed[1], "pay gets the second one");
   } },
 
+  "a device that may only watch is told so once, and has nothing to press that would fail": { async walk({ page, pc, open }) {
+    pc.watch = true;
+    await open();
+    await see(card(page).getByText("git push origin feat/idempotency"));
+    await see(page.getByText("This device can only watch."));
+    equal(await page.getByText("This device can only watch.").count(), 1);
+    equal(await option(page, 1).isEnabled(), false);
+    equal(await box(page).count(), 0);
+    // a note on top has no yes and no either, and what ended is read here alone
+    pc.put({ kind: "question", id: "q9", pane: "retry", asked: Date.now(), text: "Do you want to proceed?", about: "rm -rf build", options: [{ id: "1", label: "Yes", detail: null }, { id: "2", label: "No", detail: null }], many: false, write: false });
+    pc.change("retry", { status: "blocked" });
+    await see(page.locator(".note").getByRole("link", { name: "View", exact: true }));
+    equal(await page.locator(".note").getByRole("button", { name: "Yes", exact: true }).count(), 0);
+    await open("/next/pane/export");
+    await see(page.getByText("This device can only watch."));
+    await Bun.sleep(500);
+    equal(pc.forbidden, 0);
+    // and it may again
+    pc.watch = false;
+    pc.cut();
+    await see(box(page));
+    // what waited for a connection is not tried for ever where it may no more
+    pc.off = true;
+    pc.cut();
+    await write(page, "Ship it");
+    await see(page.getByText("No connection. Goes out as soon as there is one."));
+    Object.assign(pc, { off: false, watch: true });
+    await see(page.getByText("Not sent."));
+    await see(page.getByText("This device can only watch."));
+    equal(await page.getByRole("button", { name: "Try again" }).count(), 0);
+    equal(pc.forbidden, 1);
+    // what was open beside is not asked for either, nor does a name lead to a file
+    pc.watch = false;
+    pc.cut();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await see(page.locator("[data-box]"));
+    pc.watch = true;
+    pc.cut();
+    await gone(page.locator("[data-box]"));
+    equal(await page.locator("a.file").count(), 0);
+  } },
+
   "a dialog Ovis cannot read leads to the terminal": { async walk({ page, pc, open }) {
     pc.put({ ...push(), options: [] });
     await open();
@@ -437,7 +480,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual(await names(), all);
     // by its name, its branch, and the agents in it; a worktree is found below its folder
     await page.getByRole("button", { name: "Search" }).tap();
-    for (const [word, found] of [["landing", ["landing"]], ["refund-page", ["checkout-api", "환불 화면"]], ["재고", ["checkout-api", "brave-valley"]], ["재시도", ["checkout-api"]]] as const) {
+    for (const [word, found] of [["landing", ["landing"]], ["refund-page", ["checkout-api", "환불 화면"]], ["재고", ["checkout-api", "brave-valley"]], ["재시도", ["checkout-api"]], ["backoff", ["checkout-api"]], ["영수증", ["checkout-api", "환불 화면"]]] as const) {
       await page.getByRole("searchbox").fill(word);
       deepEqual(await names(), found);
     }
@@ -465,6 +508,8 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     // what was looked at is at rest
     const agents = page.locator(".agents");
     await agents.getByRole("button", { name: "Agents" }).tap();
+    // what a person called it comes first, then what the agent calls it
+    await see(agents.getByRole("link", { name: /^재시도 테스트\s*Backoff in the payment client · checkout-api/ }));
     await see(agents.getByRole("link", { name: "내보내기 버튼" }).getByRole("img", { name: "Done" }));
     await agents.getByText("내보내기 버튼").tap();
     await see(page.getByRole("heading", { name: "내보내기 버튼" }));

@@ -53,11 +53,11 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
   expect(await change({ do: "name_tab", tab: (await shown()).tabs[1]!.id, name: "Logs" })).toBe("(a|60(b/30c)) Logsd");
   expect((await runtime.read()).panes.map(({ folder }) => folder)).toEqual([root, root, root, root]);
 
-  const title = async () => (await runtime.read()).panes.find(({ id }) => id === first)!.title;
+  const given = async () => (await runtime.read()).panes.find(({ id }) => id === first)!.given;
   await change({ do: "name", pane: first, name: "Main" });
-  expect(await title()).toBe("Main");
+  expect(await given()).toBe("Main");
   await change({ do: "name", pane: first, name: "" });
-  expect(await title()).not.toBe("Main");
+  expect(await given()).not.toBe("Main");
 
   expect(await change({ do: "close", pane: made[1]! })).toBe("(a|60c) Logsd");
   await change({ do: "close_tab", tab: tab!.id });

@@ -36,7 +36,7 @@ export function nextRoutes({ request, url, pathname, ctx, permissions }: RouteRe
     if (path === "/v1/alerts" || path === "/v1/here" || !machines) return failure(404, "not_found", "Only this PC itself has that");
     return passOn(machines, pc, path + url.search, request, permissions.readOnly, until);
   }
-  return next.fetch(request, until, permissions.alertOwner === undefined ? OPEN : permissions.alertOwner).then((answer) => answer ?? NO_ROUTE);
+  return next.fetch(request, until, permissions.alertOwner === undefined ? OPEN : permissions.alertOwner, !permissions.readOnly).then((answer) => answer ?? NO_ROUTE);
 }
 
 const failure = (status: number, code: string, message: string): Response => jsonResponse({ error: { code, message } }, status);
