@@ -1337,27 +1337,6 @@ export const WAYS: Ways = {
     deepEqual([holes(await all()), await line(312).count()], [0, 0]);
   } },
 
-  "what was found stays in sight where the newest part is short, and not all in between is read": { async walk({ page, pc, open }) {
-    pc.gone("question:q1");
-    // the last page is one question and one line of work
-    pc.chats.set("pay", talk(...Array.from({ length: 650 }, (_, i) => i === 600 ? { type: "user" as const, text: "And now?" } : i > 600 ? { type: "tool" as const, name: "Bash", summary: `echo ${i}` } : { type: "text" as const, text: i === 198 ? "The cause of it." : `Line ${i}.` })));
-    let pages = 0;
-    const fetch = pc.fetch.bind(pc);
-    pc.fetch = (request, path, query, behind) => { if (path.endsWith("/chat") && query.has("before")) pages += 1; return fetch(request, path, query, behind); };
-    await open();
-    await see(page.getByText("And now?"));
-    await page.keyboard.press("ControlOrMeta+Shift+KeyF");
-    await page.getByRole("combobox", { name: "Search conversation" }).fill("the cause");
-    await see(page.getByRole("option"));
-    await page.keyboard.press("Enter");
-    const found = page.locator(".row", { hasText: "The cause of it." });
-    await until(() => inView(found));
-    for (let had = NaN; had !== (had = pages);) await Bun.sleep(700);
-    ok(await inView(found));
-    ok(pages <= 4, `${pages} pages`);
-    equal(await page.locator("[data-gap]").count(), 1);
-  } },
-
   "an answer is seen while it is written, and the record's takes its place without a jump or a line twice": { async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
