@@ -66,6 +66,10 @@ export const Workspace = z.object({
   loose: z.optional(z.literal(true)),
   /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. */
   repo: z.optional(z.object({ id, linked: z.boolean() })),
+  /** What can be done here with the worktrees of that repository: from its main checkout others are made and opened (`starts`), and one that is a worktree itself can be deleted (`deletes`). */
+  worktrees: z.optional(z.enum(["starts", "deletes"])),
+  /** The folder that is deleted then: the workspace may work further down in it. */
+  checkout: z.optional(z.string()),
   /** The branch checked out there; none is told while no branch is. */
   branch: z.optional(z.string()),
   /** Its branch's pull requests and those its agents spoke of last, the one that most needs somebody first. Of an open one the state tells what it waits for: `failing` checks, `changes` that were asked for, `pending` checks, or nothing. */
@@ -421,6 +425,12 @@ export const Change = z.discriminatedUnion("do", [
   z.object({ do: z.literal("new_workspace"), folder: z.string().check(z.minLength(1)), name: GivenName, start: z.optional(Start) }),
   z.object({ do: z.literal("close_workspace"), workspace: id }),
   z.object({ do: z.literal("new_tab"), workspace: id, folder: z.optional(z.string()), name: GivenName, start: z.optional(Start) }),
+  /** A checkout of `branch` as a workspace of its own: a new branch from `base`, or from where the main checkout is, or one that is there already. */
+  z.object({ do: z.literal("new_worktree"), workspace: id, branch: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)), base: z.optional(z.string().check(z.trim(), z.minLength(1), z.maxLength(200))), name: GivenName, start: z.optional(Start) }),
+  /** Opens a checkout that is there, or answers where it is open. */
+  z.object({ do: z.literal("open_worktree"), workspace: id, path: z.string().check(z.minLength(1)) }),
+  /** Deletes the checkout at `folder`, which somebody was shown, and closes its workspace; the branch stays. With changes in it that is refused as `dirty`, but for `force`. */
+  z.object({ do: z.literal("delete_worktree"), workspace: id, folder: z.string().check(z.minLength(1)), force: z.optional(z.boolean()) }),
   z.object({ do: z.literal("split"), pane: id, to: z.enum(["right", "down"]) }),
   z.object({ do: z.literal("close"), pane: id }),
   z.object({ do: z.literal("close_tab"), tab: id }),
@@ -435,6 +445,12 @@ export const Change = z.discriminatedUnion("do", [
   z.object({ do: z.literal("alone"), pane: id, on: z.boolean() }),
 ]);
 export type Change = z.infer<typeof Change>;
+/** A checkout of a repository, the main one first. `gone`: its folder is not there any more. `open`: the workspace that is on it. */
+export const Worktree = z.object({ path: z.string(), branch: z.nullable(z.string()), detached: z.optional(z.literal(true)), gone: z.optional(z.literal(true)), open: z.optional(id) });
+export type Worktree = z.infer<typeof Worktree>;
+/** GET /v1/worktrees?workspace= */
+export const Worktrees = z.object({ worktrees: z.array(Worktree) });
+export type Worktrees = z.infer<typeof Worktrees>;
 /** What it answers: the pane it made. When it was not done, a `Failure` says why; with a status from 500 on, that nobody knows whether it was. */
 export const Changed = z.object({ pane: z.nullable(id) });
 export type Changed = z.infer<typeof Changed>;

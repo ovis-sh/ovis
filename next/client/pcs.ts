@@ -7,6 +7,7 @@ import { fits, runOf } from "./run.ts";
 import { settings, touch } from "./settings.ts";
 import { HOME, isElsewhere, isReached, type Reached, reached } from "./way.ts";
 import { t } from "./words.ts";
+import { lastOf } from "./workspaces.ts";
 
 const KEEP_EVERY_MS = 1_000;
 
@@ -120,6 +121,13 @@ export const tabOf = ({ entities }: PcView, { id }: Pane): Tab | undefined => [.
 export const questionIn = ({ entities }: PcView, pane: string): Question | undefined =>
   [...entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane);
 export const tabsOf = (pc: PcView, workspace: Workspace): Tab[] => workspace.tabs.flatMap((id) => pc.entities.get(`tab:${id}`) as Tab | undefined ?? []);
+/** What is left beside `pane`, which ended: in its tab, or else in the next one or the one before, as they stood while it `was` there, or in a newer one. undefined: nothing in its workspace. */
+export function besideOf(was: PcView, now: PcView, pane: string): string | undefined {
+  const workspace = workspacesOf(was).find(({ panes }) => panes.includes(pane)), tabs = workspace ? tabsOf(was, workspace).map(({ shape }) => panesIn(shape)) : [];
+  const at = Math.max(0, tabs.findIndex((panes) => panes.includes(pane))), newer = workspacesOf(now).find(({ id }) => id === workspace?.id)?.panes ?? [];
+  const left = [...tabs.slice(at), ...tabs.slice(0, at).reverse(), newer].map((panes) => panes.filter((id) => paneOf(now, id)));
+  return lastOf(now.address, left.find((panes) => panes.length > 0) ?? []);
+}
 /** What a restart ended there, and this device may start again: a terminal that is gone, or in which an agent runs again, offers none. */
 export const stoppedIn = (pc: PcView): Stopped["panes"] => pc.watch || !isOn(pc) ? [] : (pcOf(pc)?.stopped?.panes ?? []).filter(({ pane }) => paneOf(pc, pane)?.agent === null);
 
