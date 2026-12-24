@@ -82,6 +82,8 @@ const ALERT_WORDS = {
   en: { elsewhere: "Answered elsewhere.", gone: "The question changed or was answered already. Tap to see it.", unsure: "The answer may not have arrived. Tap to see the question." },
   ko: { elsewhere: "다른 곳에서 답했어요.", gone: "질문이 바뀌었거나 이미 답했어요. 눌러서 확인하세요.", unsure: "답이 전달되지 않았을 수 있어요. 눌러서 질문을 확인하세요." },
 };
+/** In the words of the page, which may be newer than this worker and speak more. */
+const wordsOf = ({ language }) => ALERT_WORDS[language] ?? ALERT_WORDS.en;
 /** So long the words that stand in for a call that is over stay. */
 const OVER_MS = 8_000;
 const LOOKS = { icon: "/icons/icon-192.png?v=sheep2", badge: "/icons/badge-96.png?v=sheep2" };
@@ -154,7 +156,7 @@ async function takeBack(alert) {
   const shown = await self.registration.getNotifications(), mine = shown.filter(({ data }) => data?.tag === alert.tag && data.mark === alert.mark);
   // a browser shows words of its own when a push leaves nothing to see
   if (await watched() || shown.length > mine.length) return mine.forEach((old) => old.close());
-  await quiet({ ...alert, ...mine[0]?.data }, ALERT_WORDS[alert.language].elsewhere);
+  await quiet({ ...alert, ...mine[0]?.data }, wordsOf(alert).elsewhere);
   // the push is over before: the browser looks then whether something is there, and holds the next push until then
   setTimeout(() => { void self.registration.getNotifications({ tag: alert.tag }).then((all) => { for (const old of all) if (old.data?.mark === alert.mark) old.close(); }); }, OVER_MS);
 }
@@ -166,7 +168,7 @@ const behind = ({ pc }) => pc === undefined ? "" : `/pc/${encodeURIComponent(pc)
 async function answer(alert, option) {
   // the PC knows a request that it had before
   const answered = await reach(`${behind(alert)}/v1/panes/${encodeURIComponent(alert.pane)}/answer`, "POST", { request: newId(), question: alert.question, options: [option], text: null });
-  const result = answered?.said?.result, words = ALERT_WORDS[alert.language];
+  const result = answered?.said?.result, words = wordsOf(alert);
   if (result !== "delivered") await unanswered(alert, result === "gone" ? words.gone : words.unsure);
 }
 async function unanswered(alert, body) {

@@ -1440,6 +1440,56 @@ export const WAYS: Ways = {
     equal(pc.looked, 1);
   } },
 
+  "on a PC where nothing was begun yet, the guide for the first run comes once, from today's screens": { async walk({ page, pc, first, open }) {
+    pc.gone(...[...pc.entities.keys()].filter((key) => !key.startsWith("pc")));
+    const asked: string[] = [];
+    // right after somebody was let in there
+    await page.addInitScript("sessionStorage['ovis:next-unlock'] ??= Date.now()");
+    await page.route("**/?today=*", (route) => { asked.push(new URL(route.request().url()).search); return route.fulfill({ contentType: "text/html", body: "The guide" }); });
+    await open("/next/");
+    if (first) { await see(page.getByText("The guide")); await open("/next/"); }
+    await see(page.getByText("Nothing is open on this PC."));
+    deepEqual(asked, first ? ["?today=%2F"] : []);
+  } },
+
+  "a PC that went back to an Ovis from before these screens opens its own, with what still waits here in the message box": { async walk({ page, pc, open }) {
+    await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
+    await open("/next/pane/export");
+    await see(box(page));
+    await until(() => page.evaluate<boolean>("localStorage['ovis:pane-lifetime:local'] === 'first'"));
+    const other = await page.context().newPage(), words = "sent while it was away\n[shot.png]";
+    await other.goto(page.url());
+    await see(box(other));
+    pc.off = true;
+    pc.cut();
+    await page.locator("input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") });
+    await write(page, "sent while it was away");
+    await see(page.getByText("sent while it was away"));
+    pc.old = true;
+    // once, though both windows hear of it
+    for (const tab of [page, other]) await see(tab.getByText("The earlier screens"));
+    equal(new URL(page.url()).searchParams.get("pane"), "export");
+    equal(await page.evaluate("localStorage['ovis:composer-draft:export']"), words);
+    // brought up to date again, it does not send that by itself
+    pc.old = false;
+    pc.off = false;
+    await open("/next/pane/export");
+    await until(async () => await box(page).inputValue() === words);
+    // these windows of WebKit are private ones, whose disk takes no files
+    if (page.context().browser()!.browserType().name() === "chromium") await see(page.getByRole("button", { name: /shot\.png/ }));
+    await Bun.sleep(500);
+    deepEqual(pc.typed, []);
+  } },
+
+  "a link of the old client to a PC with an Ovis from before these screens opens it there": { async walk({ page, pcs, open }) {
+    pcs.get("hatch")!.old = true;
+    await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
+    await open("/next/pc/hatch/pane/flag/terminal?ws=landing");
+    await see(page.getByText("The earlier screens"));
+    const { searchParams } = new URL(page.url());
+    deepEqual(["machine", "pane", "view"].map((name) => searchParams.get(name)), ["hatch", "flag", "terminal"]);
+  } },
+
   "what somebody left in the old client goes on here, and what they leave here goes on there": { async walk({ page, open }) {
     await page.addInitScript(`if (!localStorage.seeded) Object.assign(localStorage, { seeded: "1", "ovis:pane-lifetime:local": "first", "ovis:pane-lifetime:hatch": "first", "ovis:composer-draft:pay": "half a", "ovis:composer-thread:ovis:composer-draft:pay": "x:y", "ovis:composer-draft:remote:hatch:copy": "of the other PC", "ovis:pending:pay": JSON.stringify({ version: 1, messages: [{ id: "a", text: "did it arrive?" }] }), "ovis:view:pay": "terminal", "ovis:worktree-group-collapsed:local:/home/me/shop/.git": "1", "ovis:new-session-agent": "pi" })`);
     await open("/next/");

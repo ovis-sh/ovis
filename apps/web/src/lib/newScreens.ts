@@ -7,7 +7,9 @@
  * Which of the two a device opens is kept on that device and not on the PC: it is a matter of the screen and of the hands
  * in front of it, and whoever goes back to today's on a desk has not asked for that on their phone.
  */
+import { LANGUAGE_SETTINGS, resolveLanguage } from "./i18n/language.ts";
 import { goTo, inBuild, NEW_PAGE, newHere, nextAddress, nextHome } from "./nextShell.ts";
+import { SETTINGS_STORAGE_KEY } from "./themeBoot.ts";
 
 /** As the new screens name them (next/protocol/first.ts). */
 export const NAMES = { FIRST: "ovis-new-first", SCREENS: "ovis:screens", VISIT: "ovis:next-stay", TODAY: "today" } as const;
@@ -29,7 +31,13 @@ const keep = (storage: () => Storage, key: string, value: string | null): void =
   try { if (value === null) storage().removeItem(key); else storage().setItem(key, value); } catch { /* until the page is closed */ }
 };
 const device = (): Storage => localStorage, tab = (): Storage => sessionStorage;
-const chosen = (): boolean => kept(device, SCREENS) === "today";
+/** Whether the new screens speak the language of this page: they have English and Korean yet, and this goes once they have all four. */
+export function spoken(settings: string | null, languages?: readonly string[]): boolean {
+  let set: unknown = null;
+  try { set = (JSON.parse(settings ?? "null") as { language?: unknown } | null)?.language; } catch { /* as the browser has it */ }
+  return ["en", "ko"].includes(resolveLanguage(LANGUAGE_SETTINGS.find((one) => one === set) ?? "system", languages));
+}
+const chosen = (): boolean => kept(device, SCREENS) === "today" || !spoken(kept(device, SETTINGS_STORAGE_KEY));
 /** What this page was opened for from the new screens: the one of them to go back to, or that it is to stay here. A browser that keeps nothing has it on the page, which each load is told anew. */
 const visit = (): string | null => kept(tab, VISIT) ?? document.documentElement.dataset["visit"] ?? null;
 function setVisit(to: string | null): void {
@@ -37,7 +45,7 @@ function setVisit(to: string | null): void {
   if (to === null) delete document.documentElement.dataset["visit"]; else document.documentElement.dataset["visit"] = to;
 }
 
-/** Where the new screens show what today's address does; null where only these can. */
+/** Where the new screens show what today's address does; null where only these can. With the workspace that it names beside the pane, by which those see whether it is still the same one (next/client/with-old.ts). */
 export function newAddress({ pathname, search, hash }: Pick<URL, "pathname" | "search" | "hash">): string | null {
   const want = new URLSearchParams(search);
   // what follows a # is a token to unlock with, a PC to pair with or a sign-in
@@ -46,8 +54,8 @@ export function newAddress({ pathname, search, hash }: Pick<URL, "pathname" | "s
   // a PC of the browser's own account, which a page that a PC serves cannot show there yet
   if (machine.startsWith("shell-pc-")) return null;
   if (!pane) return file ? null : `${HOME}/`;
-  const pc = machine === "local" ? "" : `/pc/${encodeURIComponent(machine)}`;
-  return `${HOME}${pc}/pane/${encodeURIComponent(pane)}${file ? `/file/${encodeURIComponent(file)}` : want.get("view") === "terminal" ? "/terminal" : ""}`;
+  const pc = machine === "local" ? "" : `/pc/${encodeURIComponent(machine)}`, named = want.get("ws");
+  return `${HOME}${pc}/pane/${encodeURIComponent(pane)}${file ? `/file/${encodeURIComponent(file)}` : want.get("view") === "terminal" ? "/terminal" : ""}${named ? `?ws=${encodeURIComponent(named)}` : ""}`;
 }
 
 /** Goes on to the new screens, unless these are wanted on this device, in this window or for this address. True once it is on its way. */
@@ -88,14 +96,25 @@ export const visiting = (): boolean => cameFrom() !== null;
 export function stayHere(): void { if (visiting()) setVisit("1"); }
 
 /** What this page was opened for is done: back to the new screens, to the one it was opened from. Where somebody chose today's, only whoever came from a new one. */
-export function endVisit(): void {
+export function endVisit(leave = (to: string): void => { goTo(to, true); }): void {
   const from = cameFrom();
   if (from === null && (!newFirst() || chosen())) return;
   const to = from ?? there();
   setVisit(null);
   // as in `goOn`
   keep(tab, "ovis:client", null);
-  goTo(to, true);
+  leave(to);
+}
+
+/**
+ * Somebody was sent here for the guide of the first run (`guide` in next/client/way.ts), which is over, or saw no need to
+ * open: back to the new screens, to where it began, or to the `pane` it made; null for the one that is shown here now.
+ * Not where a link was opened in this window since.
+ */
+export function guided(pane?: string | null, leave?: (to: string) => void): void {
+  if (!visiting() || holds || opened!.searchParams.has("pane")) return;
+  if (pane !== undefined) setVisit(pane && `/pane/${encodeURIComponent(pane)}`);
+  endVisit(leave);
 }
 
 const opened = "location" in globalThis ? new URL(location.href) : null;

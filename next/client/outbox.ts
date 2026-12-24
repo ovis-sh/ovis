@@ -35,7 +35,7 @@ const REMEMBERED_MS = 7 * 24 * 60 * 60_000;
 /** What is pasted and too long for a box becomes such a file. */
 export const PASTED = /^pasted-text(?:-\d+)?\.txt$/;
 
-export const isOpen = ({ state }: Sent): boolean => state === "sending" || state === "waiting";
+export const isOpen = ({ state }: Pick<Sent, "state">): boolean => state === "sending" || state === "waiting";
 /** It did not arrive, or nobody knows: something a person has to be told. */
 export const isTrouble = ({ state }: Sent): boolean => state === "expired" || state === "gone" || state === "refused" || state === "unclear";
 
@@ -51,6 +51,8 @@ export class Outbox {
   #wake = new Set<() => void>();
   /** Those not written down yet, which reading what is written would lose. */
   #writing = new Set<string>();
+  /** Those that could not be written down: only this page has them. */
+  #loose = new Set<string>();
 
   static async open(): Promise<Outbox> {
     const outbox = new Outbox();
@@ -72,7 +74,7 @@ export class Outbox {
     this.#tell();
     // on its way only once it is written down, or a page that dies now would forget it
     this.#writing.add(sent.request);
-    return (isKept(sent) ? keep(`sent:${sent.request}`, sent) : Promise.resolve(true)).then((kept) => { this.#writing.delete(sent.request); this.#work(); if (!kept) return this.#settled(sent.request); });
+    return (isKept(sent) ? keep(`sent:${sent.request}`, sent) : Promise.resolve(true)).then((kept) => { this.#writing.delete(sent.request); if (!kept) this.#loose.add(sent.request); this.#work(); if (!kept) return this.#settled(sent.request); });
   }
 
   #settled(request: string): Promise<void> {
@@ -87,6 +89,15 @@ export class Outbox {
     this.#items = this.#items.filter((sent) => sent.request !== request);
     void keep(`sent:${request}`, undefined);
     this.#tell();
+  }
+  /** Takes one back for good, and says whether it is this tab's to go on with: not where another was first, or where it stays kept and is handed over later all the same. */
+  async take(request: string): Promise<boolean> {
+    let mine = false;
+    if (this.#loose.has(request)) mine = true;
+    else if (!await keep(`sent:${request}`, undefined, (now) => { mine = now !== undefined; return mine; })) mine = false;
+    this.#items = this.#items.filter((sent) => sent.request !== request);
+    this.#tell();
+    return mine;
   }
 
   /** For when a connection is there again: whatever waits tries at once. */
