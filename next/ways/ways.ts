@@ -1366,8 +1366,8 @@ export const WAYS: Ways = {
     await see(page.getByRole("link", { name: "Open in the old Ovis" }));
     await page.getByRole("button", { name: "Load again" }).tap();
     await see(page.getByRole("log", { name: "Chat" }));
-    // or before anything of it is drawn
-    await page.addInitScript("const media = matchMedia; globalThis.matchMedia = (of) => { if (of.includes('scheme')) throw new Error('no theme'); return media(of); }");
+    // or before anything of it is drawn. The small script before it, which is a `currentScript`, may ask
+    await page.addInitScript("const media = matchMedia; globalThis.matchMedia = (of) => { if (of.includes('scheme') && !document.currentScript) throw new Error('no theme'); return media(of); }");
     await page.reload();
     await see(page.getByText("Ovis stopped on a mistake of its own."));
     await see(page.getByText("no theme"));
