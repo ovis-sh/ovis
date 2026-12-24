@@ -159,7 +159,7 @@ it("looks at a screen only while somebody looks at its chat and its agent works"
 
 it("tells it of another PC too, which is asked once for all pages", async () => {
   const there = pc(), asked: string[] = [], off = new AbortController();
-  const host = { others: () => [{ id: "far", name: "far", way: "http" }], server: () => undefined, usage: () => false, hidden: () => null, order: () => [], kept: [], access: () => "all", muted: () => false,
+  const host = { others: () => [{ id: "far", name: "far", way: "http" }], server: () => undefined, usage: () => false, hidden: () => null, order: () => [], kept: [], access: () => "all", mute: () => {}, muted: () => false,
     ask: async (_: string, path: string, signal: AbortSignal) => {
       off.signal.throwIfAborted();
       asked.push(path);

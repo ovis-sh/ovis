@@ -1,8 +1,8 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { t } from "./words.ts";
 
-/** Asks for the new name of something that has no place of its own to write it in. `empty`: without one it goes by the name it has by itself. */
-export function Rename({ title, label, save, name, empty = false, onName, onClose }: { title: string; label: string; save: string; name: string; empty?: boolean; onName: (name: string) => void; onClose: () => void }) {
+/** Asks for the new name of something that has no place of its own to write it in. `empty`: without one it goes by the name it has by itself. `most`: so many letters it takes. */
+export function Rename({ title, label, save, name, empty = false, most = 200, onName, onClose }: { title: string; label: string; save: string; name: string; empty?: boolean; most?: number; onName: (name: string) => void; onClose: () => void }) {
   const button = "min-h-9 rounded-md px-4 text-sm font-medium touch:min-h-11";
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -18,7 +18,7 @@ export function Rename({ title, label, save, name, empty = false, onName, onClos
           }}>
             <Dialog.Title className="font-semibold text-strong">{title}</Dialog.Title>
             <label className="mt-3 block text-xs text-dim">{label}
-              <input autoFocus defaultValue={name} maxLength={200} onFocus={({ target }) => target.select()} className="mt-1 h-10 w-full rounded-md border border-line-strong bg-input px-3 text-base text-text outline-none focus:border-accent touch:h-11 touch:text-lg" />
+              <input autoFocus defaultValue={name} maxLength={most} onFocus={({ target }) => target.select()} className="mt-1 h-10 w-full rounded-md border border-line-strong bg-input px-3 text-base text-text outline-none focus:border-accent touch:h-11 touch:text-lg" />
             </label>
             <div className="mt-5 flex justify-end gap-2">
               <Dialog.Close className={`${button} hover:bg-hover`}>{t.cancel}</Dialog.Close>
