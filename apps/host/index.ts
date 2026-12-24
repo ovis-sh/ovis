@@ -699,8 +699,12 @@ export function createServer(
   stoppedSessions.start();
   const services: RequestServices = {
     next: nextOvis(stateDir, {
+      usage() {
+        const { showUsage } = preferences.get().settings;
+        return typeof showUsage === "boolean" ? showUsage : null;
+      },
       hidden() {
-        const skipped = preferences.get().settings.showUsage ? skippedAccounts() : null;
+        const skipped = skippedAccounts();
         return removedReadable ? skipped : null;
       },
       access: alertAccess(devices),
