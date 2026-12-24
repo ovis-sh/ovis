@@ -684,6 +684,18 @@ describe("daily active message", () => {
     expect(savedFile(stateDir).active).toEqual([expect.objectContaining({ day: "2026-10-08", harnesses: ["claude"], usage: sentUsage })]);
   });
 
+  test("a day an app from before the newer usage fields put on the wire goes again as it went, with no field added", async () => {
+    const stateDir = newDir();
+    const wire = { surfaces: ["browser"], ingress: ["local"], prompt_answers: 0, alerts_delivered: 0, alerts_opened: 0 };
+    writeFileSync(join(stateDir, "telemetry.json"), JSON.stringify({
+      ...reported, usage_after_notice: true, visits_after_notice: true, counts: [],
+      active: [{ day: "2026-10-07", harnesses: ["claude"], sent: null, visited: true, usage: { ...wire, prompt_answers: 2 }, sent_usage: null, wire_usage: wire, sent_at: Date.parse("2026-10-08T11:59:00Z") }],
+    }));
+    const { telemetry, actives } = setup({ stateDir, now: "2026-10-08T12:00:00Z" });
+    await telemetry.active(panes("claude"));
+    expect(actives.find((active) => active.day === "2026-10-07")?.usage).toEqual(wire as unknown as TelemetryUsage);
+  });
+
   test("a start with sending forbidden whose deletion cannot be written removes the state file instead", async () => {
     const { telemetry, stateDir } = setupAfterNotice({ grace: 600_000 });
     await telemetry.active(panes("claude"));
@@ -2226,6 +2238,17 @@ describe("agents and answers", () => {
     const ended = telemetry.answering("w1:p2");
     telemetry.change({ enabled: true });
     telemetry.paneStatus("w1:p1", "idle");
+    ended("screen");
+    expect(telemetry.status().active.usage.answers).toEqual({});
+  });
+
+  test("an answer begun before another server turned the counts off and on again is not counted", () => {
+    const stateDir = newDir();
+    const { telemetry } = setupAfterNotice({ stateDir });
+    const ended = telemetry.answering("w1:p1");
+    const other = setup({ stateDir }).telemetry;
+    other.change({ enabled: false });
+    other.change({ enabled: true });
     ended("screen");
     expect(telemetry.status().active.usage.answers).toEqual({});
   });

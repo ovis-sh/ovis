@@ -256,7 +256,7 @@ export class Telemetry {
       arch: this.options.arch ?? process.arch,
       install_method: installMethod(this.options.env),
       harnesses: [...(entry?.harnesses ?? [])],
-      usage: entry ? { ...entry.usage, surfaces: [...entry.usage.surfaces], ingress: [...entry.usage.ingress], next_surfaces: [...entry.usage.next_surfaces ?? []] } : emptyUsage(),
+      usage: entry ? { ...entry.usage, surfaces: [...entry.usage.surfaces], ingress: [...entry.usage.ingress], ...entry.usage.next_surfaces && { next_surfaces: [...entry.usage.next_surfaces] } } : emptyUsage(),
       runtime: this.options.runtime ?? "herdr",
     };
   }
@@ -448,8 +448,10 @@ export class Telemetry {
 
   /** One answer that went the given way: counted under its way, and as a prompt answer when it went from Ovis. */
   private tallyAnswer(way: TelemetryAnswerWay, generation: number | null): void {
-    if (generation === null || generation !== this.saved.forgotten) return;
+    if (generation === null) return;
     this.countToday(`the ${way} answer count`, (entry) => {
+      // read anew under the lock: another server may have turned the counts off and on since
+      if (generation !== this.saved.forgotten) return false;
       const count = Math.min((entry.answer_counts[way] ?? 0) + 1, TELEMETRY_COUNT_MAX);
       entry.answer_counts = { ...entry.answer_counts, [way]: count };
       const bucket = countBucket(count) as TelemetryBucket;
