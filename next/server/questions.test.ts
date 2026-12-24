@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Chats } from "./chats.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
-import type { Runtime } from "./runtime.ts";
+import type { Runtime, State } from "./runtime.ts";
 import { Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 
@@ -50,4 +50,31 @@ it("shows the whole command of a dialog higher than its pane from the record, of
     meanwhile = () => { screen = recorded("fetch"); };
     expect((await question()).text).toBe("Do you want to allow Claude to fetch this content?");
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+it("keeps a question the same one while a runtime that does not know the dialog changes its mind about the agent, and takes one after work for another", async () => {
+  const hooks = readFileSync(join(import.meta.dir, "../agents/codex/recordings/0.179.0-hooks.ansi"), "utf8");
+  const none = (): never => { throw new Error("Only looks"); };
+  let status: State["status"] = "unknown", mark = 1, screen = hooks;
+  const runtime: Runtime = {
+    kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, history: none, running: none,
+    state: async () => ({ agent: "codex", status, mark: `${mark}`, since: null }),
+    screen: async () => screen,
+  };
+  const questions = new Questions(runtime, new Chats(runtime));
+  const id = async (now: State["status"]) => { status = now; mark++; return (await questions.look("a"))!.question?.id; };
+  const first = await id("unknown");
+  expect(first).toBeString();
+  expect(await id("idle")).toBe(first);
+  expect(await id("unknown")).toBe(first);
+
+  // answered at the terminal: the agent works or shows its line, and then asks the like of it
+  const second = await id("working");
+  expect(second).not.toBe(first);
+  const third = await id("idle");
+  expect(third).not.toBe(second);
+  screen = "› ";
+  expect(await id("idle")).toBeUndefined();
+  screen = hooks;
+  expect(await id("idle")).not.toBe(third);
 });

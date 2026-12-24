@@ -1,6 +1,6 @@
 import type { Agent, Asked, Screen } from "../agents/agent.ts";
 import { agentOf, sameQuestion } from "../agents/index.ts";
-import type { Question } from "../protocol/v1.ts";
+import type { Question, Status } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import type { Runtime, State } from "./runtime.ts";
 
@@ -15,6 +15,9 @@ export interface Look {
 
 /** For a dialog that only the terminal can show: the person is told that there is one. */
 const UNREADABLE: Asked = { text: "", about: null, options: [], many: false, write: false };
+
+/** What a runtime says of an agent when it sees neither work nor a question. */
+const OVERLOOKED: ReadonlySet<Status> = new Set(["idle", "done", "unknown"]);
 
 /** Whether two questions read the same: one asked again, or still the same one. */
 export const alike = (one: Question, other: Question): boolean =>
@@ -37,8 +40,8 @@ export class Questions {
   #answered = new Map<string, number>();
   /** When each was seen here first. */
   #seen = new Map<string, number>();
-  /** By pane, the dialog of the last look. */
-  #last = new Map<string, { mark: string; asked: Asked }>();
+  /** By pane, the dialog of the last look, and the mark it was first seen with. */
+  #last = new Map<string, { mark: string; first: string; asked: Asked; overlooked: boolean }>();
 
   constructor(private readonly runtime: Runtime, private readonly chats: Chats) {}
 
@@ -48,9 +51,11 @@ export class Questions {
       const state = await this.runtime.state(pane);
       if (!state) return null;
       let screen = await this.runtime.screen(pane);
-      const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane);
+      const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane), overlooked = OVERLOOKED.has(state.status);
+      // herdr does not know every dialog, and then calls the agent now this and now that while the same question stands there
+      const stands = last && (last.mark === state.mark || (last.overlooked && overlooked));
       // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
-      const same = shown && last?.mark === state.mark && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? last.asked : shown;
+      const same = shown && stands && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? last.asked : shown;
       let whole: string | null = null;
       if (told && told.cut) {
         whole = await this.chats.whole(pane, told.about ?? "").catch(() => null);
@@ -60,12 +65,15 @@ export class Questions {
       }
       // the status changed meanwhile: this screen may show the question before or after
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
-      if (told) keep(this.#last, pane, { mark: state.mark, asked: told });
+      const first = same ? last.first : state.mark;
+      if (told) keep(this.#last, pane, { mark: state.mark, first, asked: told, overlooked });
+      // what comes after a moment without one may be asked anew
+      else if (last) last.overlooked = false;
       const read = told ?? (state.status === "blocked" ? UNREADABLE : null);
       // herdr calls it blocked for a question that it goes on without
       if (!read) return { state: told === false && state.status === "blocked" ? { ...state, status: "working" } : state, agent, screen, question: null };
       // nobody may answer the whole who saw only a part of it, or another whole
-      const { cut, ...asked } = read, question = this.#question(pane, state, cut && whole !== null ? { ...asked, about: whole } : asked);
+      const { cut, ...asked } = read, question = this.#question(pane, { ...state, mark: first }, cut && whole !== null ? { ...asked, about: whole } : asked);
       return { state, agent, screen, question: cut && whole === null ? { ...question, ...UNREADABLE } : question };
     }
     throw new Error(`The status of ${pane} does not rest`);
