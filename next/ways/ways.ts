@@ -11,7 +11,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await open();
     await tap(option(page, 1));
     await gone(card(page));
-    await see(page.getByText("예 · git push origin feat/idempotency"));
+    await see(page.getByText("Yes · git push origin feat/idempotency"));
     deepEqual(pc.typed, ["pay answers q1: 1"]);
   } },
 
