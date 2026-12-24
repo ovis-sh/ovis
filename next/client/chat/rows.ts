@@ -62,6 +62,9 @@ export function hasArrived({ what, state, unsure }: Sent, entries: readonly Entr
   return entries.slice(from).some((entry) => entry.type === "user" && (isMine(words(entry.text)) || (!mine && entry.pictures !== undefined)));
 }
 
+/** What stands in a chat for an agent of which no record is found: it is no conversation yet. */
+const SCREEN = "terminal";
+
 /**
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
  * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered and never shows up there, as `/model`, goes once the agent is `resting`,
@@ -69,7 +72,7 @@ export function hasArrived({ what, state, unsure }: Sent, entries: readonly Entr
  */
 export const shown = (sent: readonly Sent[], entries: readonly Entry[], resting: boolean, now = Date.now()): Sent[] => {
   const since = entries.find(({ at }) => at !== null)?.at ?? Infinity;
-  const cleared = entries.length > 0 ? -1 : sent.findLastIndex(({ state, what }) => state === "delivered" && what.kind === "message" && what.after !== null);
+  const cleared = entries.length > 0 ? -1 : sent.findLastIndex(({ state, what }) => state === "delivered" && what.kind === "message" && what.after !== null && what.after !== SCREEN);
   return sent.filter((item, i) => item.what.kind === "answer" ? item.state !== "delivered" || askedAt(item) >= since
     : !hasArrived(item, entries) && !(item.state === "delivered" && resting && (now - item.settled! > GONE_MS || i <= cleared)));
 };

@@ -100,11 +100,13 @@ export function press(screen: Screen, { options: ids, text }: Choice): Press | n
   return own.length === 0 ? { at, text } : showsText(own, text) ? to(asked.many ? "tab" : "enter", true) : null;
 }
 
+/** A list that is laid over it closes with Escape, and says so in its corner. */
+const isLaidOver = (lines: readonly string[]): boolean => lines.some((line) => /\S {3,}esc(?: {3}|$)/.test(line));
+
 /** The line to write on: a box closed by `╹▀▀▀`, its last line saying who works with which model. */
 export function input(screen: Screen): "empty" | "draft" | null {
   const lines = linesOf(screen), end = lines.findLastIndex((line) => /^ *╹▀{8,}/.test(line));
-  // a list that is laid over it closes with Escape, and says so in its corner
-  if (end < 0 || lines.some((line) => /\S {3,}esc(?: {3}|$)/.test(line))) return null;
+  if (end < 0 || isLaidOver(lines)) return null;
   const box = boxOn(screen.split(/\r?\n/).slice(0, end).join("\n")), who = box.pop() ?? [], dot = who.find(({ char }) => char === "·");
   // behind `!` a message would be a command for the shell
   if (box.length === 0 || /^ *(?:Shell)?$/.test(words(who))) return null;
@@ -119,4 +121,4 @@ export function input(screen: Screen): "empty" | "draft" | null {
 export const queued = (screen: Screen): number => Number([...Bun.stripANSI(screen).matchAll(/^\s*┃\s+(\d+) queued · /gm)].at(-1)?.[1] ?? 0);
 
 /** Its first page has its name in large letters, and an example in the line that no other page has. */
-export const unsaid = (terminal: string): string | null => /^ *(?:▀▀▀▀ █▀▀▀ ▀▀▀▀|┃ +Ask anything…)/m.test(terminal) ? terminal : null;
+export const unsaid = (terminal: string): string | null => /^ *(?:▀▀▀▀ █▀▀▀ ▀▀▀▀|┃ +Ask anything…)/m.test(terminal) && !isLaidOver(linesOf(terminal)) ? terminal : null;
