@@ -1,4 +1,4 @@
-import { type Hold, LEFT, PIECES, type Took } from "./herdr-terminal.ts";
+import { type Hold, inPieces, LEFT, type Took } from "./herdr-terminal.ts";
 import type { Grid } from "./terminal.ts";
 
 /** Holds one terminal of herdr open: `take` is for one that somebody else holds. */
@@ -139,7 +139,7 @@ export function controlling(command: readonly string[], socket: string, terminal
     };
     return {
       over: Promise.allSettled([child.exited, read()]),
-      type: (bytes) => say(...Buffer.from(bytes).toString("latin1").split(REPORTS).flatMap((part) => part.startsWith("\x1b[200~") ? part : part.match(PIECES) ?? []).flatMap((part) => said(part, grid.rows) ?? [])),
+      type: (bytes) => say(...Buffer.from(bytes).toString("latin1").split(REPORTS).flatMap((part) => part.startsWith("\x1b[200~") ? part : inPieces(part)).flatMap((part) => said(part, grid.rows) ?? [])),
       size,
       paint: () => size(grid),
       leave: () => tell({ type: "terminal.release" }),

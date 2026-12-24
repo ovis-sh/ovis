@@ -60,6 +60,7 @@ function shapeOf({ panes, splits }: z.infer<typeof Snapshot>["snapshot"]["layout
 
 /** What herdr lays its panes out in while no window of its own is open. */
 const NO_WINDOW = { width: 120, height: 40 };
+const hasWindow = ({ width, height }: { width: number; height: number }): boolean => width !== NO_WINDOW.width || height !== NO_WINDOW.height;
 
 /** herdr 1, over its socket. `command`: how its program is started, which alone opens a terminal, on Windows in a way of its own. */
 export function herdr(socket: string, command: readonly string[] = [process.env["OVIS_HERDR_BIN"] || "herdr"], windows = process.platform === "win32"): Runtime {
@@ -155,20 +156,22 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           // it has another name in another workspace, and answers to the first one still
           const { pane_id: own, scroll } = await info(pane_id), { zoomed, focused_pane_id, area, panes } = await layout(own);
           const rect = zoomed && focused_pane_id === own ? area : panes.find((pane) => pane.pane_id === own)?.rect;
-          if (rect) return { scroll, rect: { zoomed, panes: panes.length, ...rect } };
+          if (rect) return { scroll, area, rect: { zoomed, panes: panes.length, ...rect } };
           // it went there between the two
           if (tries === 3) throw new Error(`${pane_id} has no place`);
         }
       };
       /**
-       * herdr tells the rows, and the place it has for the pane, which a scrollbar and maybe borders take from. Other rows
-       * than that place has are what somebody left who looked while herdr had no window: the place is the size to go by.
+       * herdr tells the rows, and the place it has for the pane, which a scrollbar and maybe borders take from. While no
+       * window of its own is open, other rows than that place has are what somebody left who looked: the place is the size
+       * to go by. With one the rows count: of two windows it tells the places in the one in front.
        */
       const size = async (): Promise<Grid> => {
-        const { scroll, rect: { width, height } } = await stands(), rows = scroll?.viewport_rows ?? 0;
+        const { scroll, area, rect: { width, height } } = await stands(), rows = scroll?.viewport_rows ?? 0;
         // a pane that shares a border with the one under it has only its upper one
         const framed = rows === height - 2 || rows === height - 1;
-        return { columns: Math.max(1, width - (framed ? 3 : 1)), rows: framed ? rows : height };
+        // herdr makes none smaller, whatever place it has for it
+        return { columns: Math.max(4, width - (framed ? 3 : 1)), rows: Math.max(2, rows && (framed || hasWindow(area)) ? rows : height) };
       };
       return await herdrTerminal({
         hold: (windows ? controlling : attaching)(command, socket, terminal), size: () => windows ? size() : sizeOf(shell),
@@ -189,10 +192,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       }
       return null;
     },
-    async watched(pane) {
-      const { width, height } = (await layout(pane)).area;
-      return width !== NO_WINDOW.width || height !== NO_WINDOW.height;
-    },
+    watched: async (pane) => hasWindow((await layout(pane)).area),
     // only a look in its own window counts for herdr
     seen: async () => false,
   };

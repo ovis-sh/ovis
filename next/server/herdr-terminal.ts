@@ -44,24 +44,37 @@ export interface Asked {
 }
 
 const PLACE = new RegExp(`${"\x1b"}\\[(\\d+);(\\d+)H`);
-/** Whether an update paints every cell of a screen of this size. A letter that is not ASCII may have two, and herdr says the place of what stands after it. */
+/**
+ * Whether an update paints every cell of a screen of this size, and none beside it: it may have been painted before the
+ * size it has now. A letter that is not ASCII may have two cells, and herdr says the place of what stands after it.
+ */
 function isWhole(update: string, { columns, rows }: Grid): boolean {
   /** For each row the first cell after those that are painted. */
   const next = new Map<number, number>(), parts = Buffer.from(update, "latin1").toString().split(PLACE);
   for (let at = 1; at < parts.length; at += 3) {
-    const row = Number(parts[at]), column = Number(parts[at + 1]), { length } = Bun.stripANSI(parts[at + 2]!).replace(/[^ -~]/gu, "  ");
-    if (length > 0 && column <= (next.get(row) ?? 1)) next.set(row, column + length);
+    const row = Number(parts[at]), column = Number(parts[at + 1]), text = Bun.stripANSI(parts[at + 2]!), { length } = text.replace(/[^ -~]/gu, "  ");
+    if (length === 0) continue;
+    if (row > rows || column + text.replace(/[^ -~]/gu, "").length > columns + 1) return false;
+    if (column <= (next.get(row) ?? 1)) next.set(row, column + length);
   }
   return Array.from({ length: rows }, (_, row) => next.get(row + 1) ?? 0).every((end) => end > columns);
 }
 
-/** herdr takes 1 MiB at once at most. None of these ends in the middle of a letter or of a line's end. */
-export const PIECES = /[^]{1,1000000}(?![\x80-\xbf]|(?<=\r)\n)/g;
+/** herdr takes 1 MiB at once at most. What is longer goes in several, none of which ends in the middle of a letter or of a line's end. */
+export function inPieces(text: string): string[] {
+  const all: string[] = [];
+  for (let from = 0, to: number; from < text.length; from = to) {
+    to = from + 1_000_000;
+    if (to < text.length) to -= (/(?:[\xc0-\xff][\x80-\xbf]{1,3}|\r\n)$/.exec(text.slice(to - 3, to + 1))?.[0].length ?? 1) - 1;
+    all.push(text.slice(from, to));
+  }
+  return all;
+}
 const PASTE = new RegExp(`(${"\x1b"}\\[200~)([^]*?)(${"\x1b"}\\[201~)`, "g");
-/** A longer paste goes in several: herdr throws it away as a whole. */
-function pieces(bytes: Uint8Array): Uint8Array {
+/** A longer paste would be thrown away as a whole: each piece is one of its own. */
+function pastes(bytes: Uint8Array): Uint8Array {
   if (bytes.length < 1_000_000) return bytes;
-  return Buffer.from(Buffer.from(bytes).toString("latin1").replace(PASTE, (_, begin: string, text: string, end: string) => text.replace(PIECES, (piece) => begin + piece + end)), "latin1");
+  return Buffer.from(Buffer.from(bytes).toString("latin1").replace(PASTE, (_, begin: string, text: string, end: string) => inPieces(text).map((piece) => begin + piece + end).join("")), "latin1");
 }
 
 /**
@@ -202,7 +215,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       await ready.promise;
     } while (moving);
     if (over) throw new Error("herdr's terminal is over");
-    await hold.type(pieces(bytes));
+    await hold.type(pastes(bytes));
   };
   const looking = setInterval(() => void seePlace(), LOOK_MS);
   const stop = (): void => {
