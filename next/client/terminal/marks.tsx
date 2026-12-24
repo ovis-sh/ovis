@@ -1,7 +1,7 @@
 import { ClipboardCheck, ClipboardPaste, TextSelect, X } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { touch } from "../settings.ts";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { useBack } from "./back.ts";
 import type { Shown, TerminalBox } from "./box.ts";
 import { terminalSettings as settings } from "./settings.ts";

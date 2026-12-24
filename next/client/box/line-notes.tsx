@@ -5,7 +5,7 @@ import type { Changes } from "../../protocol/v1.ts";
 import { addComment } from "../chat/comments.ts";
 import { keep, kept, onKept } from "../kept.ts";
 import { pcOf } from "../pcs.ts";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import type { BoxProps } from "./frame.tsx";
 
 /** A line as somebody picked it, and what the agent is told of it. */

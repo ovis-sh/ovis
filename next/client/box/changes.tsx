@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Changes } from "../../protocol/v1.ts";
 import type { Token } from "../chat/code.tsx";
 import { TOOL } from "../parts.tsx";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { folderOf, linkToFile, nameOf, patchOf, read, SIGNS } from "./files.ts";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
 import { LineNotes } from "./line-notes.tsx";

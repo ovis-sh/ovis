@@ -3,7 +3,7 @@ import { type Ref, type RefObject, useEffect, useImperativeHandle, useLayoutEffe
 import { looksLikeKey } from "../../../packages/terminal/index.ts";
 import type { Drafts } from "../drafts.ts";
 import { shows } from "../used.ts";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { keepKeyboard, useKeyboardHeld, useKeyboardUp } from "./keyboard.ts";
 
 const FIELD = "min-h-11 min-w-0 flex-1 rounded-2xl border border-line-strong bg-raised px-3 py-2 text-[max(16px,var(--chat-size))]/6 text-strong outline-none focus:border-accent";
