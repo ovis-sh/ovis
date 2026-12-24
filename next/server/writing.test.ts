@@ -2,7 +2,7 @@ import { expect, it, setSystemTime } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Agent, Records } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
-import type { Entry, Writing as Told } from "../protocol/v1.ts";
+import type { Entity, Entry, Writing as Told } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import { createNext, type Host } from "./index.ts";
 import { until } from "./live.fixture.ts";
@@ -15,11 +15,11 @@ const text = (id: string, words: string): Entry => ({ type: "text", id, at: null
 
 /** An agent in one pane, whose screen and record the test sets; without a screen it has ended. */
 function pc(host: Host | null = null, agent = "claude") {
-  const now = { conversation: "c", screen: LOOKS[0] as string | undefined, entries: [{ type: "user", id: "1", at: null, text: "답해 주세요 [tools]", files: [] }] as Entry[], looks: 0, status: "working" as "working" | "idle" };
+  const now = { conversation: "c", screen: LOOKS[0] as string | undefined, entries: [{ type: "user", id: "1", at: null, text: "답해 주세요 [tools]", files: [] }] as Entry[], looks: 0, reads: 0, status: "working" as "working" | "idle" };
   const none = (): never => { throw new Error("Nothing else is asked for"); };
   const runtime: Runtime = {
-    kind: "herdr", state: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none,
-    read: async () => ({ version: "1", workspaces: [], tabs: [], marks: new Map([["p", "1"]]), panes: [{ kind: "pane", id: "p", agent: now.screen === undefined ? null : { id: agent, name: agent }, status: now.status, given: null, titled: null, terminal: "1", folder: "/shop" }] }),
+    kind: "herdr", state: async () => ({ agent, status: now.status, mark: "1.1", since: null }), history: none, type: none, running: none, open: none, change: none, watched: none, seen: none,
+    read: async () => (now.reads++, { version: "1", workspaces: [], tabs: [], marks: new Map([["p", "1"]]), panes: [{ kind: "pane", id: "p", agent: now.screen === undefined ? null : { id: agent, name: agent }, status: now.status, given: null, titled: null, terminal: "1", folder: "/shop" }] }),
     screen: async () => { now.looks++; return now.screen ?? ""; },
   };
   const records = { mark: async () => String(now.entries.length), read: async () => ({ entries: now.entries, shown: [], before: null, after: "end" }) } as unknown as Records;
@@ -30,7 +30,7 @@ type Next = ReturnType<typeof createNext>;
 
 /** A page: the events of its stream, and the words it shows of each pane. */
 async function page(next: Next, name: string) {
-  const events: Told[] = [], words = new Map<string, string>();
+  const events: Told[] = [], words = new Map<string, string>(), asks: string[] = [];
   const reader = (await next.fetch(new Request(`http://pc/v1/events?others&reader=${name}`)))!.body!.pipeThrough(new TextDecoderStream()).getReader();
   void (async () => {
     for (let had = ""; ;) {
@@ -41,6 +41,7 @@ async function page(next: Next, name: string) {
       for (const part of parts) {
         if (!part.startsWith("data: ")) continue;
         const event = JSON.parse(part.slice(6)) as Told, key = `${event.pc ?? ""} ${event.pane}`;
+        for (const entity of (event as unknown as { put?: Entity[] }).put ?? []) if (entity.kind === "question") asks.push(entity.text);
         if (event.type !== "writing") continue;
         events.push(event);
         words.set(key, (words.get(key) ?? "").slice(0, event.keep) + event.text);
@@ -48,7 +49,7 @@ async function page(next: Next, name: string) {
     }
   })();
   const look = async (...panes: { pc?: string; pane: string }[]): Promise<number> => (await next.fetch(new Request("http://pc/v1/look", { method: "POST", body: JSON.stringify({ reader: name, panes }) })))!.status;
-  return { events, words, look, [Symbol.asyncDispose]: async () => { await reader.cancel(); } };
+  return { events, words, asks, look, [Symbol.asyncDispose]: async () => { await reader.cancel(); } };
 }
 
 it("tells what an agent writes until its record has it, and what it writes then", async () => {
@@ -97,6 +98,19 @@ it("tells the words of an agent that says them itself, each in the conversation 
     now.screen = undefined;
     await until(() => hears.size === 0 && one.words.get(" p") === "");
   } finally { Object.assign(codex, before); }
+});
+
+it("shows a question at once though the runtime does not tell of it yet, and does not read all panes for each change around it", async () => {
+  const dialog = readFileSync(new URL("../agents/claude/recordings/2.1.356-approve-fetch.txt", import.meta.url), "utf8"), { now, next } = pc();
+  await using one = await page(next, "one");
+  await one.look({ pane: "p" });
+  await until(() => now.looks > 1);
+  now.screen = dialog;
+  await until(() => one.asks.length === 1);
+  const { reads } = now;
+  for (let second = 0; second < 10; second++) { now.screen = `(${second}s)\n${dialog}`; await Bun.sleep(150); }
+  expect(now.reads - reads).toBeLessThan(4);
+  expect(one.asks).toEqual(["Do you want to allow Claude to fetch this content?"]);
 });
 
 it("does not tell again what the record had before somebody looked", async () => {

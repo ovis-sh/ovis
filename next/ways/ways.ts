@@ -221,7 +221,7 @@ export const WAYS: Ways = {
     // nor does new work begin on any PC
     await page.getByRole("button", { name: "More" }).tap();
     await see(page.getByText("Copy link"));
-    deepEqual([await page.getByText("New tab here").count(), await page.getByText("Close the workspace").count()], [0, 0]);
+    deepEqual([await page.getByText("New tab here").count(), await page.getByText("Close workspace").count()], [0, 0]);
     await open("/next/new");
     await see(page.getByText("This device can only watch."));
     equal(await page.getByRole("button", { name: "Start" }).count(), 0);
@@ -1430,7 +1430,7 @@ export const WAYS: Ways = {
     equal(pc.typed.at(-1), JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4" } }));
 
     await page.getByRole("button", { name: "More" }).tap();
-    await page.getByRole("button", { name: "Close the workspace" }).tap();
+    await page.getByRole("button", { name: "Close workspace" }).tap();
     await see(page.getByText(/All 4 terminals in it end/));
     await page.getByRole("button", { name: "Close", exact: true }).tap();
     await see(page.getByRole("link", { name: /cli-tools/ }));
@@ -1510,7 +1510,7 @@ export const WAYS: Ways = {
   "the question before a workspace is closed goes away with the workspace it asks about": { async walk({ page, pc, open }) {
     await open("/next/pane/pay");
     await page.getByRole("button", { name: "More" }).tap();
-    await page.getByRole("button", { name: "Close the workspace" }).tap();
+    await page.getByRole("button", { name: "Close workspace" }).tap();
     await see(page.getByText(/terminals in it end/));
     // as a tapped alert does
     await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
