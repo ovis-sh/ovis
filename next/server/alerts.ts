@@ -91,7 +91,12 @@ class Caller {
     if (status === "blocked" && !question && before?.kind === "question") return;
     const ended = status === "done" ? pane.failed ? "failed" : "finished" : null;
     const kind = question ? "question" : ended, mark = question ? markOf(question) : ended;
-    if (before && before.mark === mark && (question || (pane.since ?? 0) - (before.pane.since ?? 0) < MENDED_MS)) { Object.assign(before, { pane, question, told: before.told || pane.finish === "told" }); return; }
+    if (before && before.mark === mark && (question || (pane.since ?? 0) - (before.pane.since ?? 0) < MENDED_MS)) {
+      // who wants to hear of it again hears of what comes from now on
+      if (before.pane.quiet && !pane.quiet) before.due = Infinity;
+      Object.assign(before, { pane, question, told: before.told || pane.finish === "told" });
+      return;
+    }
     if (before) this.#end(before);
     if (!kind || !mark) return;
     // a finish that stood there already when Ovis was started is old news; a question is not

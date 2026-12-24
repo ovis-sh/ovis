@@ -23,6 +23,10 @@ export function Ask(asked: ComponentProps<NonNullable<ReturnType<typeof useSure>
   return part && <part.Sure {...asked} />;
 }
 
+/** What went wrong, until somebody has read it. */
+export const Failed = ({ why, onClose }: { why: string; onClose: () => void }): ReactNode => <p className="flex flex-none items-center gap-2 border-b border-hair px-safe-3 py-1 text-xs text-blocked" role="alert"><span className="min-w-0 flex-1">{why}</span>
+  <button type="button" className="grid size-7 flex-none place-items-center text-dim touch:size-11" aria-label={t.dismiss} onClick={onClose}><X size={14} /></button></p>;
+
 /** What a person does to the tabs of a workspace and to the panes in them, for everybody who looks at that PC. */
 export interface Layout {
   /** A device that may only watch changes nothing. */
@@ -94,8 +98,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   const stale = asked !== null && (sureOf?.text ?? null) === null || asked !== null && sureOf?.ending.join() !== asked.ending;
   useEffect(() => { if (stale) setAsked(null); }, [stale]);
   return { may: pc?.watch === false, change, close, naming, name, said: <>
-    {failed !== null && <p className="flex flex-none items-center gap-2 border-b border-hair px-safe-3 py-1 text-xs text-blocked" role="alert"><span className="min-w-0 flex-1">{failed}</span>
-      <button type="button" className="grid size-7 flex-none place-items-center text-dim touch:size-11" aria-label={t.dismiss} onClick={() => setFailed(null)}><X size={14} /></button></p>}
+    {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}
     {asked && sureOf?.text && !stale && <Ask title={sureOf.title} text={sureOf.text} yes={t.close} act={() => void end(asked.tab.id, asked.pane)} onClose={() => setAsked(null)} />}
   </> };
 }
