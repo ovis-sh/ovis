@@ -7,7 +7,7 @@ import { withoutPart } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { Code } from "./code.tsx";
 import { Drawing, isDrawing } from "./drawing.tsx";
-import { t } from "../words.ts";
+import { inChat } from "./words.ts";
 import { formulas } from "./formula.ts";
 import { isPath, pathsIn } from "./paths.ts";
 
@@ -81,7 +81,7 @@ function quote({ tokens }: Tokens.Blockquote): ReactNode {
   if (marker === undefined || !Icon) return <blockquote>{blocks(tokens)}</blockquote>;
   // the line ends behind it, or its words go on
   const after = head!.raw.slice(marker.length), words = after ? [{ ...head!, raw: after, text: after }, ...said] : said[0]?.type === "br" ? said.slice(1) : said;
-  return <div role="note" className={`rounded-r-md border-l-3 px-3 py-2 ${box}`}><p className={`mb-1 flex items-center gap-1.5 text-xs font-semibold ${tint}`}><Icon size={14} className="flex-none" />{t.told[kind.toLowerCase() as "note"]}</p>{words.length > 0 && <p>{inline(words)}</p>}{blocks(rest)}</div>;
+  return <div role="note" className={`rounded-r-md border-l-3 px-3 py-2 ${box}`}><p className={`mb-1 flex items-center gap-1.5 text-xs font-semibold ${tint}`}><Icon size={14} className="flex-none" />{inChat.told[kind.toLowerCase() as "note"]}</p>{words.length > 0 && <p>{inline(words)}</p>}{blocks(rest)}</div>;
 }
 
 function list({ ordered, start, items }: Tokens.List): ReactNode {

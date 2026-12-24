@@ -9,6 +9,7 @@ import { later } from "../later.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { settings } from "../settings.ts";
 import { t } from "../words.ts";
+import { inChat } from "./words.ts";
 import { Unfinished } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
@@ -80,7 +81,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   useKey("find", offer && front ? () => setSearching(true) : undefined);
   useEffect(() => {
     if (!offer || !pane.agent) return;
-    offer([{ icon: TextSearch, label: t.findInChat, keys: front ? written("find") : undefined, act: () => setSearching(true) }]);
+    offer([{ icon: TextSearch, label: inChat.findInChat, keys: front ? written("find") : undefined, act: () => setSearching(true) }]);
     return () => offer([]);
   }, [offer, front, pane.agent]);
   const reveal = async (entry: string, over: AbortSignal): Promise<Revealed> => {
@@ -117,11 +118,11 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
     <div className="chat relative min-h-0 flex-1">
       <div className="scroller flex h-full flex-col-reverse overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2" ref={scroller} onScroll={onScroll} tabIndex={0} role="log" aria-label={t.chat}>
         <div className="mx-auto mb-auto w-full max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text">
-          {before != null && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={older} onClick={readOlder}>{older ? t.loading : t.older}</button>}
-          {view?.from === "screen" && <p className={note}>{t.fromScreen}</p>}
+          {before != null && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={older} onClick={readOlder}>{older ? t.loading : inChat.older}</button>}
+          {view?.from === "screen" && <p className={note}>{inChat.fromScreen}</p>}
           {!view && !failed && <p className={note}>{connected ? t.loading : t.connection.lost}</p>}
-          {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
-          {view && rows.length === 0 && <p className={note}>{t.empty}</p>}
+          {failed && <p className={`${note} text-blocked`} role="alert">{inChat.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
+          {view && rows.length === 0 && <p className={note}>{inChat.empty}</p>}
           <div ref={content} onCopy={copying} onClickCapture={({ target }) => onPress(target as Element)} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setNear(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
             {rows.map((row, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
@@ -137,7 +138,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
           </div>
         </div>
       </div>
-      {!atEnd && <button type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={toEnd}>{news && t.newBelow}<ArrowDown size={18} /></button>}
+      {!atEnd && <button type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? inChat.newBelow : t.toEnd} onClick={toEnd}>{news && inChat.newBelow}<ArrowDown size={18} /></button>}
       {searching && search && <search.Search at={reader.at} conversation={conversation} agent={pane.agent} reveal={reveal} onClose={() => { setSearching(false); scroller.current?.focus({ preventScroll: true }); }} />}
       {passage && drafts && <passage.Passage chat={draftKey} scroller={scroller} drafts={drafts} />}
     </div>

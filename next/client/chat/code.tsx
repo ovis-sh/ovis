@@ -3,6 +3,7 @@ import { createContext, memo, useContext, useEffect, useRef, useState } from "re
 import { copy } from "../copy.ts";
 import { TOOL } from "../parts.tsx";
 import { t } from "../words.ts";
+import { inChat } from "./words.ts";
 import { later } from "../later.ts";
 import { Drawing, isDrawing } from "./drawing.tsx";
 import { upTo } from "./scroll.ts";
@@ -75,10 +76,10 @@ function Listing({ code: whole, language, title }: Written) {
   }, [code, language, drawn]);
   return (
     <figure ref={box} className="overflow-hidden rounded-xl border border-hair-strong bg-code">
-      <figcaption className="flex select-none items-center border-b border-hair bg-code-head py-1 pr-2 pl-3 font-mono text-xs text-dim"><span className="min-w-0 flex-1 truncate">{title ?? language}{title && language && <span className="ml-2 opacity-75">{language}</span>}{lines.length > 5 && <span className="ml-2 opacity-75">· {t.lines(lines.length)}</span>}</span>
+      <figcaption className="flex select-none items-center border-b border-hair bg-code-head py-1 pr-2 pl-3 font-mono text-xs text-dim"><span className="min-w-0 flex-1 truncate">{title ?? language}{title && language && <span className="ml-2 opacity-75">{language}</span>}{lines.length > 5 && <span className="ml-2 opacity-75">· {inChat.lines(lines.length)}</span>}</span>
         <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={t.wrap} title={t.wrap} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={13} /></button><CopyButton text={whole} /></figcaption>
       <pre className={`overflow-x-auto overscroll-x-contain px-4 py-3 text-sm/[1.6] ${wrap ? "break-words whitespace-pre-wrap" : ""}`}><code>{tokens ? tokens.map(({ text, type }, i) => type ? <span key={i} className={`c-${type}`}>{text}</span> : text) : <Drawing text={code} />}</code></pre>
-      {long && <button type="button" className="block min-h-8.5 w-full border-t border-line px-3 text-left font-mono text-xs text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : t.allLines(lines.length)}</button>}
+      {long && <button type="button" className="block min-h-8.5 w-full border-t border-line px-3 text-left font-mono text-xs text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? inChat.showLess : inChat.allLines(lines.length)}</button>}
     </figure>
   );
 }
