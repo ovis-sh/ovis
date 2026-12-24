@@ -2,6 +2,7 @@ import type { AlertDevice, AlertKey } from "../protocol/v1.ts";
 import { within } from "./outbox.ts";
 import { recall, remember } from "./remember.ts";
 import { settings } from "./settings.ts";
+import { fetch } from "./way.ts";
 import { language } from "./words.ts";
 
 /** Whether somebody turned the alerts on, on this device. */

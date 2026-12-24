@@ -1,4 +1,5 @@
 import { Chat, Detail, Entry, known } from "../../protocol/v1.ts";
+import { fetch } from "../way.ts";
 import { keep, kept, keptUnder } from "../kept.ts";
 
 /** What is known of a pane's conversation. */
