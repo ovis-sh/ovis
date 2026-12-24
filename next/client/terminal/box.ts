@@ -177,7 +177,10 @@ export class TerminalBox {
     // turned, or in a window made narrow, it has other letters where nobody chose them
     const turned = (): void => { this.#wanted = settings.size; this.view.look({ lineHeight: settings.lineHeight }); this.#fit(); };
     smallScreen.addEventListener("change", turned);
-    this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned));
+    // another mark may stand in the place of this one before anything is drawn
+    const pressed = (): void => { this.#hasMark = false; };
+    host.addEventListener("mousedown", pressed, true);
+    this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => host.removeEventListener("mousedown", pressed, true));
     if (touch) this.#touch = attachTouch(box, this.view, {
       size: () => this.#wanted,
       resize: (size, done) => { this.#wanted = size; this.#fit(); if (done) keepSize(size); },
