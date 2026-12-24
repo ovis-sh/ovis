@@ -343,7 +343,7 @@ export const MENU_WAYS: Ways = {
     await page.mouse.up();
     await until(async () => (await strip.locator("[data-tab]").last().getAttribute("data-tab")) === "more7-tab");
     await Bun.sleep(100);
-    ok((await whole()).includes("more7-tab"));
+    ok(!(await whole()).includes("export-tab"));
     // with room for all there is no such button
     pc.put(SHOP);
     await page.setViewportSize({ width: 1500, height: 800 });
