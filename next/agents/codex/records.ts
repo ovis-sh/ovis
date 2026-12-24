@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records, Running } from "../agent.ts";
+import { modelOf } from "./models.ts";
 import { type Json, jsonlRecords, patched, titled, type Told } from "../jsonl.ts";
 
 const HOME = process.env["CODEX_HOME"] ?? join(homedir(), ".codex");
@@ -46,6 +47,7 @@ function tell(line: Json): Told[] {
   if (line["type"] === "compacted") return [{ type: "note", at, text: "", of: "summary" }];
   // going back to an earlier message goes on in a new file, which begins there
   if (line["type"] === "session_meta") return payload["history_base"] ? note("Conversation reverted to this point") : [];
+  if (line["type"] === "turn_context") return [{ type: "runs", runs: { model: modelOf(payload["model"]), effort: payload["effort"] ?? null } }];
   switch (payload["type"]) {
     case "turn_aborted": return [...note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null).map((told) => ({ ...told, of: "stop" as const })), { type: "over" }];
     case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }];

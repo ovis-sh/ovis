@@ -2,7 +2,7 @@
 import { constants } from "node:fs";
 import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import type { Entry } from "../protocol/v1.ts";
+import type { Entry, Runs } from "../protocol/v1.ts";
 import type { About, Records, Stretch } from "./agent.ts";
 
 export type Json = Record<string, any>;
@@ -29,7 +29,9 @@ export type Told =
   | { type: "over" }
   | { type: "ended"; background: string }
   /** It goes on by itself at this time. */
-  | { type: "wakes"; at: number };
+  | { type: "wakes"; at: number }
+  /** What it runs from here on. */
+  | { type: "runs"; runs: Runs };
 
 /**
  * Where a line stands in its conversation, for programs that go back to an earlier message and on from there in the same
@@ -176,7 +178,7 @@ export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[],
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] | null): Stretch {
   const entries: Entry[] = [], shown: string[] = [];
   const open = new Map<string, { entry: Tool; line: number }>(), background = new Set<string>();
-  let begins = before === null, wakes = 0;
+  let begins = before === null, wakes = 0, runs: Runs | undefined;
   const edits = new Edits();
   for (const item of earlier ?? []) edits.take(item);
   for (const line of lines) {
@@ -191,6 +193,8 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         if (item.background) background.add(item.background);
       } else if (item.type === "ended") {
         background.delete(item.background);
+      } else if (item.type === "runs") {
+        runs = { ...runs, ...item.runs };
       } else if (item.type === "wakes") {
         wakes = item.at;
       } else if (item.type === "call") {
@@ -214,7 +218,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
     }
   }
   const waiting = Math.min(end, ...[...open.values()].map(({ line }) => line));
-  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes } };
+  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes }, ...runs && { runs } };
 }
 
 /** `about`: what the first and the last lines of a file say of it. Without a title it is called by the first words of the person's. */

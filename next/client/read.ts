@@ -40,8 +40,8 @@ export class ReadMarks {
       return (pc ?? pcs[0])?.connection === "live" && !(pc && isRead(this.all, key, paneOf(pc, key.slice(at + 1))));
     });
     for (const [key, since] of this.all) {
-      // once it is back it is told afresh, and at once
-      if (!pcs.some(({ address, connection }) => connection === "live" && key.startsWith(`${address}|`))) this.#told.delete(key);
+      // once it is back it is told afresh, and at once. From a device that only watches it takes nothing
+      if (!pcs.some(({ address, connection, watch }) => connection === "live" && !watch && key.startsWith(`${address}|`))) this.#told.delete(key);
       else if (!over.includes(key)) void this.#tell(key, since);
     }
     if (over.length === 0) return;

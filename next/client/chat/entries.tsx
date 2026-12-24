@@ -48,9 +48,9 @@ function same(a: Row, b: Row): boolean {
 function Files({ names, of = {}, open = false }: { names: readonly string[]; of?: { added?: string[] | undefined; deleted?: string[] | undefined }; open?: boolean }) {
   const address = useContext(BoxAddress), look = "max-w-52 truncate rounded-sm bg-raised px-2 py-px font-mono text-xs/4.5 text-text";
   return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{names.map((name, i) => {
-    const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, [letter, tint] = what && SIGNS[what] || [];
+    const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [];
     const said = <>{letter && <b className={`mr-1 font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}{nameOf(name)}</>;
-    return open && address && what !== "deleted" ? <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={address(name, true)} title={name}>{said}</a> : <span key={i} className={look} title={open ? name : undefined}>{said}</span>;
+    return file !== null ? <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={file} title={name}>{said}</a> : <span key={i} className={look} title={open ? name : undefined}>{said}</span>;
   })}</span>;
 }
 
@@ -123,7 +123,8 @@ function ToolRow({ tool, working, detail }: { tool: Tool; working: boolean; deta
 }
 
 /** What can be done with something sent from here. */
-export interface Acts { forget(sent: Sent): void; again(sent: Sent): void; edit(sent: Sent): void }
+/** `again`: null where this device may only watch. */
+export interface Acts { forget(sent: Sent): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void }
 
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;
@@ -146,9 +147,9 @@ function MessageRow({ sent, act }: { sent: Sent; act: Acts }) {
     <div className="mine">
       <div className={`${BUBBLE} ${isOpen(sent) ? "opacity-65" : ""}`}><Said text={sent.what.text} /><Files names={sent.what.files.map(({ name }) => name)} /></div>
       <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}
-        {sent.state === "refused" && <><button type="button" className={DO} onClick={() => act.again(sent)}>{t.tryAgain}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
+        {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{t.tryAgain}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
         {sent.state === "waiting" && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
-        {sent.state === "unclear" && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
+        {(sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
       </p>
     </div>
   );

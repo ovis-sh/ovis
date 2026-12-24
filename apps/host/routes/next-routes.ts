@@ -28,5 +28,5 @@ export function nextRoutes({ request, url, pathname, ctx, permissions }: RouteRe
     if (ctx.upgrade(request, { data: connectionData({ relay, ...permissions.terminalGrant() }) })) return undefined;
   }
   ctx.timeout(request, 60);
-  return next.fetch(request, permissions.streamLifetime(devices), permissions.alertOwner === undefined ? OPEN : permissions.alertOwner).then((answer) => answer ?? NO_ROUTE);
+  return next.fetch(request, permissions.streamLifetime(devices), permissions.alertOwner === undefined ? OPEN : permissions.alertOwner, !permissions.readOnly).then((answer) => answer ?? NO_ROUTE);
 }
