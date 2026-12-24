@@ -1,11 +1,12 @@
 import { expect, it, setSystemTime } from "bun:test";
 import { join } from "node:path";
-import { Event } from "../protocol/v1.ts";
-import { arrange } from "./core.ts";
+import { Event, type Pane } from "../protocol/v1.ts";
+import { arrange, stateOf } from "./core.ts";
 import { appLayout as layoutOf, ownLayout } from "./core-layout.ts";
 import { createNext } from "./index.ts";
 import { List } from "./list.ts";
-import type { Found, Reading, Runtime } from "./runtime.ts";
+import type { Rests } from "./rests.ts";
+import { type Found, Homes, type Reading, type Runtime, type State } from "./runtime.ts";
 
 const reading: Reading = {
   version: "1", workspaces: [{ kind: "workspace", id: "w", name: "shop", panes: ["p"], tabs: ["t"] }], tabs: [{ kind: "tab", id: "t", name: null, shape: { pane: "p" }, alone: null }],
@@ -47,6 +48,17 @@ it("tells all that is there once a runtime answers that did not when Ovis was st
   end();
 });
 
+it("tells who started a pane, by the runtime's word before the host's", async () => {
+  const pane = reading.panes[0]!, panes = [pane, { ...pane, id: "opened" }, { ...pane, id: "both", parent: "opened" }];
+  const list = new List(fake({ reading: { ...reading, panes } }), "desk", 1_000, undefined, undefined, undefined, null, (id) => ({ parent: id === "p" ? undefined : "p" }));
+  await list.refresh();
+  expect(["p", "opened", "both"].map((id) => list.pane(id)?.parent)).toEqual([undefined, "p", "opened"]);
+  // the tab of the first is closed, of which the host hears nothing
+  panes.shift();
+  await list.refresh();
+  expect(["opened", "both"].map((id) => list.pane(id)?.parent)).toEqual([undefined, "opened"]);
+});
+
 it("tells a late word that an agent's work was seen from one about its last work", async () => {
   const now = (since: number): Reading => ({ ...reading, panes: [{ ...reading.panes[0]!, status: "done", since }], marks: new Map([["p", `${since}`]]) });
   const held = { reading: now(5) }, runtime: Runtime = { ...fake(held), seen: async () => true, state: async () => null, screen: async () => "", history: async () => "", running: async () => ({ folder: "/", session: null, processes: [] }) };
@@ -75,6 +87,23 @@ it("tells an agent as working that the runtime calls blocked for a question it g
   const list = new List({ ...fake({ reading: { ...reading, panes } }), state: async () => ({ agent: "codex", status: "blocked", mark: "1", since: null }), screen: async () => screen }, "desk");
   await list.refresh();
   expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane", status: "working" }] });
+});
+
+it("asks nobody anything for an agent that the runtime calls blocked and whose line for messages is there, but not for long where nothing says why", async () => {
+  const screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings/2.1.354-input-draft.ansi")).text();
+  const told = async (now: Partial<State>, later = 0): Promise<unknown> => {
+    const runtime: Runtime = { ...fake({ reading: { ...reading, panes: [{ ...reading.panes[0]!, status: "blocked", since: 5 }] } }), running: async () => ({ folder: "/", session: null, processes: [] }), history: async () => "", state: async () => ({ agent: "claude", status: "blocked", mark: "1", since: 5, ...now }), screen: async () => screen };
+    const list = new List(runtime, "desk", 1_000, undefined, undefined, { of: async (panes: Pane[]) => panes } as unknown as Rests);
+    await list.refresh();
+    if (later) try { setSystemTime(Date.now() + later); await list.refresh(); } finally { setSystemTime(); }
+    const [, , , pane, ...more] = (list.all() as Extract<Event, { type: "all" }>).entities;
+    return [(pane as Pane).status, more.length];
+  };
+  expect(await told({})).toEqual(["working", 0]);
+  expect(await told({}, 4_000)).toEqual(["blocked", 1]);
+  expect(await told({ otherwise: "done" }, 4_000)).toEqual(["done", 0]);
+  // it is read a moment later: what it is by then the next reading tells
+  expect(await told({ status: "done" })).toEqual(["blocked", 0]);
 });
 
 it("shows a dialog that a message opened, however long the agent worked before, also when nobody listened meanwhile", async () => {
@@ -201,6 +230,9 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   const names = ({ workspaces }: Omit<Reading, "version">) => workspaces.map(({ id, name, panes }) => `${id} ${name}: ${panes.join(" ")}`);
   const ours = arrange(terminals, null, own);
   expect(names(ours)).toEqual(["b t3: t3 t2", "a Shop: t1 t4", "hc-other Other terminals: t5"]);
+  expect(ours.panes.filter(({ parent }) => parent).map(({ id, parent }) => [id, parent])).toEqual([["t4", "t1"]]);
+  // one that is not here any more, or not of this PC, started nobody
+  expect(arrange([terminal("t1", { parent: "gone" }), terminal("t2", { parent: "vps/t6" }), terminal("t3", { parent: "t3" }), terminal("vps/t6")], null, own).panes.filter(({ parent }) => parent)).toEqual([]);
   // a tab without those that are gone, and one of its own for each terminal that is in none
   expect(ours.tabs[0]).toEqual({ kind: "tab", id: "b:b1", name: "Logs", alone: null, shape: { split: "down", share: 0.3, first: { pane: "t3" }, second: { pane: "t2" } } });
   expect(ours.workspaces.map(({ tabs }) => tabs)).toEqual([["b:b1"], ["a::t1", "a::t4"], ["hc-other::t5"]]);
@@ -258,10 +290,24 @@ it("tells which checkout a herdr-core workspace is on, from its terminals' label
   expect(workspaces.map(({ id, folder, repo }) => [id, folder, repo])).toEqual([["a", "/trees/retry", { id: "/shop/.git", linked: true }], ["b", "/t3", undefined], ["hc-other", undefined, undefined]]);
 });
 
+it("leaves a herdr-core workspace in its folder when a tab is put before the others, until no terminal of that folder is left", () => {
+  const places = new Homes(), folder = (...order: string[]) => arrange(["t1", "t2"].map((address) => ({ address, state: "live", cwd: `/${address}`, labels: { "herdr.space": "a", "herdr.tab": address }, records: {} })).filter(({ address }) => order.includes(address)),
+    null, ownLayout({ schema: 1, workspaces: [{ id: "a", tabs: order.map((id) => ({ id, root: { leaf: id } })) }] }), undefined, places).workspaces[0]!.folder;
+  expect([folder("t1", "t2"), folder("t2", "t1"), folder("t2")]).toEqual(["/t1", "/t1", "/t2"]);
+});
+
 it("shows a herdr-core turn as finished until somebody looked, on whichever client", () => {
-  const status = (turn: number, labels: Record<string, string>) =>
-    arrange([{ address: "t1", state: "live", cwd: "/", turn, labels, status: { app: "claude", state: "idle" }, records: {} }], null, [], new Map([["t1", 1]])).panes[0]!.status;
+  const status = (turn: number, labels: Record<string, string>, state = "idle") =>
+    arrange([{ address: "t1", state: "live", cwd: "/", turn, labels, status: { app: "claude", state }, records: {} }], null, [], new Map([["t1", 1]])).panes[0]!.status;
   expect([status(1, {}), status(2, {}), status(2, { "herdr.seen": "2" }), status(3, { "herdr.seen": "2" }), status(2, { "herdr.seen": "2x" })]).toEqual(["idle", "done", "idle", "done", "done"]);
+  // an error ended it, or was there before it did anything
+  expect([status(2, {}, "error"), status(2, { "herdr.seen": "2" }, "error"), status(1, {}, "error")]).toEqual(["done", "idle", "idle"]);
+});
+
+it("knows a herdr-core agent called blocked that still takes a message: one that is to be signed in, and Antigravity whose turn ended on a plan", () => {
+  const otherwise = (app: string, kind: string, msg: string, seen: Record<string, string> = {}) => stateOf({ address: "t1", state: "live", cwd: "/", turn: 2, labels: seen, status: { app, state: "blocked", kind, msg }, records: {} }, new Map([["t1", 1]]))?.otherwise;
+  expect([otherwise("claude-code", "auth", "Not logged in"), otherwise("claude-code", "auth", "Not logged in", { "herdr.seen": "2" }), otherwise("antigravity", "permission", "Approve plan")]).toEqual(["done", "idle", "done"]);
+  expect([otherwise("claude-code", "permission", "Bash"), otherwise("antigravity", "permission", "Run: make"), otherwise("antigravity", "question", "Approve plan")]).toEqual([undefined, undefined, undefined]);
 });
 
 it("takes an agent that says its commands still run as one at work in the background, and the same words of another as nothing", () => {

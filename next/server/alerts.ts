@@ -23,6 +23,9 @@ interface Call { mark: string; kind: "question" | "finished" | "failed"; pane: P
 /** A PC whose panes may call: this one, whose `id` is null, or another one of its list. */
 export interface Source extends Omit<OtherPc, "id"> { id: string | null; listen(listener: (event: Event) => void): (() => void) | Promise<() => void> }
 
+/** The id today's Ovis has for it, which is another one once it went to another workspace. */
+const todays = ({ id, own }: Pane): string => own ?? id;
+
 /** What the panes of one PC call for now. */
 class Caller {
   readonly #panes = new Map<string, Pane>();
@@ -41,8 +44,8 @@ class Caller {
   /** `over`: this waits no more. */
   constructor(private readonly over: (call: Call) => void) {}
 
-  /** Whether an agent runs in the pane, as far as was heard. */
-  knows(pane: string): boolean { return !this.away && this.#panes.has(pane); }
+  /** The pane that today's Ovis calls `pane`, while an agent runs in it, as far as was heard. */
+  named(pane: string): Pane | undefined { return this.away ? undefined : [...this.#panes.values()].find((one) => todays(one) === pane); }
 
   /** Nothing waits there any more, as far as anybody here can know. */
   end(): void { for (const call of [...this.calls.values()]) this.#end(call); }
@@ -119,10 +122,10 @@ export class Alerts {
    */
   constructor(private readonly push: Push, private readonly file: string, private readonly sources: () => Source[], private readonly busy: () => boolean, private readonly counts?: Pick<Counts, "alert" | "now">, private readonly before?: { told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void }) {}
 
-  /** Whether the device is told here of the pane: it subscribed here, and that PC is heard. Of a question (`asks`) only where it is seen here too. */
+  /** Whether the device is told here of the pane, which today's Ovis asks: it subscribed here, and that PC is heard. Of a question (`asks`) only where it is seen here too. */
   tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean {
-    const caller = this.#callers.get(pc ?? "")?.caller;
-    return caller?.knows(pane) === true && (!asks || caller.calls.get(pane)?.kind === "question") && this.push.has(endpoint);
+    const caller = this.#callers.get(pc ?? "")?.caller, known = caller?.named(pane);
+    return known !== undefined && (!asks || caller!.calls.get(known.id)?.kind === "question") && this.push.has(endpoint);
   }
 
   /** The lists are listened to while a device wants alerts, and never otherwise. To be called when that may have changed. */
@@ -196,11 +199,11 @@ export class Alerts {
         // what was over before it subscribed is no news to it
         const { endpoint, since: joined } = device, asks = call.kind === "question";
         if (call.to.includes(endpoint) || call.passed.includes(endpoint) || !wants(device.wishes) || now < due || (!asks && due < joined)) continue;
-        if (asks && (call.first || call.due - SHORT_MS < joined) && this.before?.told(endpoint, call.pane.id, of.id)) { call.passed.push(endpoint); continue; }
+        if (asks && (call.first || call.due - SHORT_MS < joined) && this.before?.told(endpoint, todays(call.pane), of.id)) { call.passed.push(endpoint); continue; }
         call.to.push(endpoint);
         this.#keep();
         void this.push.send(endpoint, alertFor, call.kind !== "finished").then((taken) => {
-          if (taken && asks) this.before?.tell(endpoint, call.pane.id, of.id);
+          if (taken && asks) this.before?.tell(endpoint, todays(call.pane), of.id);
           if (taken && since !== undefined) this.counts!.alert("delivered", since);
         });
       }

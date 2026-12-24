@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentOf } from "../agents/index.ts";
@@ -7,9 +7,17 @@ import { panesIn } from "../protocol/shape.ts";
 import type { Change, Shape } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { LIVE, until } from "./live.fixture.ts";
+import { Repos } from "./repos.ts";
 import type { Runtime } from "./runtime.ts";
 import { Turns } from "./turns.ts";
 import { change as begin } from "./work.ts";
+
+/** The panes of a tab by the order they were made in: `a|(b/c)`, with the one that has all of the tab in capitals. */
+function draw(shape: Shape, alone: string | null, made: readonly string[]): string {
+  if ("pane" in shape) return "abcdefg"[made.indexOf(shape.pane)]![shape.pane === alone ? "toUpperCase" : "toLowerCase"]();
+  const share = Math.round(shape.share * 100);
+  return `(${draw(shape.first, alone, made)}${shape.split === "right" ? "|" : "/"}${share === 50 ? "" : share}${draw(shape.second, alone, made)})`;
+}
 
 // herdr-core is there with OVIS_TEST_HC_BIN
 for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs, splits, names, shares out and closes them, and the list shows each`, async () => {
@@ -19,19 +27,13 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
   // hc has no workspaces of its own: a client makes one by labels, and a terminal without them is in no tab that takes another
   expect((await runtime.read()).tabs.map(({ fixed }) => fixed)).toEqual([runtime.kind === "herdr-core" ? true : undefined]);
   if (runtime.kind === "herdr-core") await ask(socket, "terminal.label", { terminal: first, labels: { "herdr.space": "1", "herdr.tab": "1", "ovis.workspace": "Shop" } });
-  /** Its panes by the order they were made in: `a|(b/c)`, with the one that has all of the tab in capitals. */
   const made = [first];
-  const draw = (shape: Shape, alone: string | null): string => {
-    if ("pane" in shape) return "abcdefg"[made.indexOf(shape.pane)]![shape.pane === alone ? "toUpperCase" : "toLowerCase"]();
-    const share = Math.round(shape.share * 100);
-    return `(${draw(shape.first, alone)}${shape.split === "right" ? "|" : "/"}${share === 50 ? "" : share}${draw(shape.second, alone)})`;
-  };
   const shown = async () => {
     const { workspaces: [workspace], tabs, panes } = await runtime.read();
     const own = workspace!.tabs.map((id) => tabs.find((tab) => tab.id === id)!);
     expect(own.flatMap(({ shape }) => panesIn(shape)).sort()).toEqual([...workspace!.panes].sort());
     expect(workspace!.panes.every((id) => panes.some((pane) => pane.id === id))).toBe(true);
-    return { workspace: workspace!.id, tabs: own, drawn: own.map((tab) => `${tab.name ?? ""}${draw(tab.shape, tab.alone)}`).join(" ") };
+    return { workspace: workspace!.id, tabs: own, drawn: own.map((tab) => `${tab.name ?? ""}${draw(tab.shape, tab.alone, made)}`).join(" ") };
   };
   const change = async (wanted: Change): Promise<string> => {
     const pane = await runtime.change(wanted);
@@ -95,12 +97,70 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
   if (runtime.kind === "herdr-core") expect(await runtime.change({ do: "close", pane: "vps/t14" }).catch((error: Error) => error.message)).toBe("There is no pane vps/t14");
 }, 60_000);
 
+for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: panes change places, and one goes on beside another one, and in another workspace`, async () => {
+  await using live = await start();
+  const { runtime, root, socket } = live, made: string[] = [];
+  const change = async (wanted: Change): Promise<void> => { const pane = await runtime.change(wanted); if (pane) made.push(pane); };
+  const shown = async () => {
+    const { workspaces, tabs } = await runtime.read();
+    return workspaces.map((workspace) => `${workspace.name}: ${workspace.tabs.map((id) => tabs.find((tab) => tab.id === id)!).map((tab) => `${tab.name ?? ""}${draw(tab.shape, tab.alone, made)}`).join(" ")}`);
+  };
+  for (const folder of ["shop", "till"]) { mkdirSync(join(root, folder)); await change({ do: "new_workspace", folder: join(root, folder) }); }
+  await change({ do: "split", pane: made[0]!, to: "right" });
+  await change({ do: "split", pane: made[2]!, to: "down" });
+  const inFront = async () => runtime.kind === "herdr" ? (await ask(socket, "session.snapshot") as { snapshot: { focused_pane_id: string } }).snapshot.focused_pane_id : null;
+  if (runtime.kind === "herdr") await ask(socket, "pane.focus", { pane_id: made[1] });
+  const front = await inFront();
+  await change({ do: "swap", pane: made[3]!, with: made[0]! });
+  expect(await shown()).toEqual(["shop: (d|(c/a))", "till: b"]);
+  // who looks at herdr's own window stays where they are
+  expect(await inFront()).toBe(front);
+  expect(await runtime.change({ do: "swap", pane: made[3]!, with: made[1]! }).then(() => null, (error: Error) => error.message)).not.toBeNull();
+
+  // what runs in it goes on
+  await runtime.type(made[1]!, { command: "X=41" });
+  await change({ do: "name_tab", tab: (await runtime.read()).workspaces[1]!.tabs[0]!, name: "Logs" });
+  await change({ do: "new_tab", workspace: (await runtime.read()).workspaces[1]!.id });
+  await change({ do: "to_workspace", pane: made[1]!, workspace: (await runtime.read()).workspaces[0]!.id });
+  expect(await shown()).toEqual(["shop: (d|(c/a)) Logsb", "till: e"]);
+  await runtime.type(made[1]!, { command: "echo $((X+1))" });
+  await until(() => runtime.history(made[1]!, 50), (text) => /^42$/m.test(text));
+  // beside one that has all of its tab, and from such a tab, the others show again
+  await change({ do: "alone", pane: made[3]!, on: true });
+  if (runtime.kind === "herdr") await ask(socket, "pane.focus", { pane_id: made[4] });
+  await change({ do: "bring", pane: made[1]!, beside: made[3]! });
+  expect(await shown()).toEqual(["shop: ((d|b)|(c/a))", "till: e"]);
+  if (runtime.kind === "herdr") expect(await inFront()).toBe(made[4]!);
+  await change({ do: "alone", pane: made[0]!, on: true });
+  if (runtime.kind === "herdr") await ask(socket, "pane.focus", { pane_id: runtime.own!(made[1]!) });
+  await change({ do: "bring", pane: made[0]!, beside: made[4]! });
+  if (runtime.kind === "herdr") expect(await inFront()).toBe(runtime.own!(made[1]!));
+  expect(await shown()).toEqual(["shop: ((d|b)|c)", "till: (e|a)"]);
+  await change({ do: "alone", pane: made[4]!, on: true });
+  await change({ do: "to_workspace", pane: made[0]!, workspace: (await runtime.read()).workspaces[1]!.id });
+  expect(await shown()).toEqual(["shop: ((d|b)|c)", "till: e a"]);
+  // the last one of a workspace takes that along
+  await change({ do: "bring", pane: made[0]!, beside: made[2]! });
+  await change({ do: "bring", pane: made[4]!, beside: made[2]! });
+  expect(await shown()).toEqual(["shop: ((d|b)|((c|e)|a))"]);
+  if (runtime.kind !== "herdr") return;
+  // somebody takes one elsewhere in herdr's own window, which knows it by another id from then on
+  await change({ do: "new_workspace", folder: root });
+  await ask(socket, "pane.move", { pane_id: runtime.own!(made[2]!), destination: { type: "new_tab", workspace_id: (await runtime.read()).workspaces[1]!.id }, focus: false });
+  expect(await shown()).toEqual(["shop: ((d|b)|(e|a))", expect.stringMatching(/: f c$/)]);
+  expect((await runtime.read()).panes.find(({ id }) => id === made[2])!.own).toBe(runtime.own!(made[2]!));
+  await runtime.type(made[2]!, { command: "echo $((40+2))" });
+  await until(() => runtime.history(made[2]!, 50), (text) => /^42$/m.test(text));
+}, 60_000);
+
 it.skipIf(!LIVE[1].here)("herdr-core: a pane does not take the terminals it started with it, and one that leaves nothing behind closes too", async () => {
   await using live = await LIVE[1].start();
   const { runtime, root, socket } = live, parent = await live.open(root, ["sh"]);
   const start = async (how: object) => (await ask(socket, "terminal.run", { cwd: root, argv: ["sh"], parent, ...how }) as { address: string }).address;
   const child = await start({ rm: true });
-  await start({ outlive_parent: true });
+  const other = await start({ outlive_parent: true });
+  // whoever reads the list hears who started the two
+  expect(new Map((await runtime.read()).panes.map((pane) => [pane.id, pane.parent]))).toEqual(new Map([[parent, undefined], [child, parent], [other, parent]]));
   expect(await runtime.change({ do: "close", pane: parent }).catch((error: Error) => error.message)).toMatch(/Close those first/);
   expect((await runtime.read()).panes.length).toBe(3);
   await runtime.change({ do: "close", pane: child });
@@ -166,4 +226,72 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens a wor
     await begin(runtime, { do: "close_workspace", workspace: made.id }, new Turns(), stays);
     await until(async () => (await runtime.read()).workspaces.every(({ id }) => id !== made.id));
   } finally { Object.assign(claude, own); }
+}, 60_000);
+
+for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: makes a worktree with an agent in it, finds it again, and deletes it only as it was asked to`, async () => {
+  await using live = await start();
+  const { runtime, root } = live, claude = agentOf("claude")!, own = { ...claude }, stays = new AbortController().signal, home = process.env["HOME"], shop = join(root, "shop"), repos = new Repos();
+  const git = (...args: string[]): string => Bun.spawnSync(["git", "-C", shop, "-c", "user.name=t", "-c", "user.email=t@t", ...args]).stdout.toString();
+  const act = (wanted: Change) => begin(runtime, wanted, new Turns(), stays), said = (wanted: Change) => act(wanted).then(() => "done", (error: Error) => error.message);
+  const spaces = async () => repos.place((await runtime.read()).workspaces), of = async (pane: string) => (await spaces()).find(({ panes }) => panes.includes(pane));
+  mkdirSync(shop);
+  git("init", "-q", "-b", "main");
+  // the folder new checkouts go to is the person's, whose this one is for now
+  process.env["HOME"] = root;
+  Object.assign(claude, { start: () => ["expr", "40", "+", "2"] });
+  try {
+    const main = (await act({ do: "new_workspace", folder: shop }))!, workspace = (await of(main))!.id, fix = { do: "new_worktree", workspace, branch: "fix/pay" } as const;
+    expect((await of(main))!.worktrees).toBe("starts");
+    expect(await said(fix)).toMatch(/invalid reference: HEAD/);
+    git("commit", "-q", "--allow-empty", "-m", "one");
+    git("branch", "there");
+    expect(await said({ ...fix, branch: "a b" })).toMatch(/not a valid branch name/);
+    expect(await said({ ...fix, base: "nowhere" })).toMatch(/invalid reference: nowhere/);
+
+    const folder = join(root, ".herdr/worktrees/shop/fix-pay"), pane = (await act({ ...fix, name: "Pay", start: { agent: "claude" } }))!;
+    await until(() => runtime.history(pane, 50), (text) => /^42$/m.test(text));
+    expect(await of(pane)).toMatchObject({ name: "Pay", folder, branch: "fix/pay", repo: { id: join(shop, ".git"), linked: true }, worktrees: "deletes" });
+    // one that is there is checked out as it is
+    const there = (await act({ do: "new_worktree", workspace, branch: "there", base: "nowhere" }))!, ids = await Promise.all([pane, there].map(async (one) => (await of(one))!.id));
+    expect((await runtime.worktrees!(workspace)).map(({ path, branch, open }) => [path, branch, open])).toEqual([[shop, "main", workspace], [folder, "fix/pay", ids[0]], [join(root, ".herdr/worktrees/shop/there"), "there", ids[1]]]);
+
+    expect(await act({ do: "open_worktree", workspace, path: folder })).toBe(pane);
+    await act({ do: "close_workspace", workspace: ids[0]! });
+    expect(existsSync(folder)).toBe(true);
+    const again = (await act({ do: "open_worktree", workspace, path: folder }))!, opened = (await of(again))!;
+    expect(opened).toMatchObject({ folder, worktrees: "deletes", checkout: folder });
+    expect(await said({ do: "open_worktree", workspace, path: root })).not.toBe("done");
+
+    const remove = { do: "delete_worktree", workspace: opened.id, folder } as const;
+    writeFileSync(join(folder, "notes.md"), "kept nowhere else");
+    expect(await said(remove)).toMatch(/contains modified or untracked files/);
+    // somebody was shown another one, or the main checkout
+    for (const other of [{ folder: join(root, ".herdr/worktrees/shop/there") }, { workspace, folder: shop }]) expect(await said({ ...remove, ...other, force: true })).toMatch(/not on a worktree|not a linked worktree/);
+    if (runtime.kind === "herdr-core") {
+      const beside = (await act({ do: "new_workspace", folder, name: "Beside" }))!;
+      expect(await said({ ...remove, force: true })).toMatch(/also open in Beside/);
+      await act({ do: "close_workspace", workspace: (await of(beside))!.id });
+      git("worktree", "add", "-q", join(folder, "inner"));
+      expect(await said({ ...remove, force: true })).toMatch(/Another worktree is inside it/);
+      git("worktree", "remove", join(folder, "inner"));
+      git("worktree", "lock", folder);
+      expect(await said({ ...remove, force: true })).toMatch(/locked/);
+      git("worktree", "unlock", folder);
+      // what is committed in a repository inside is only there, and git tells of no change
+      const inner = await act({ do: "open_worktree", workspace, path: join(root, ".herdr/worktrees/shop/there") }), deeper = join(root, ".herdr/worktrees/shop/there");
+      for (const [at, ...args] of [["module", "init", "-q"], ["module", "commit", "-q", "--allow-empty", "-m", "only here"], ["", "add", "module"], ["", "commit", "-q", "-m", "with a module"]] as const) {
+        mkdirSync(join(deeper, "module"), { recursive: true });
+        Bun.spawnSync(["git", "-C", join(deeper, at), "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+      }
+      expect(await said({ ...remove, workspace: (await of(inner!))!.id, folder: deeper })).toMatch(/submodules/);
+      expect(existsSync(join(deeper, "module/.git"))).toBe(true);
+    }
+    expect([existsSync(join(folder, "notes.md")), (await of(again))?.id]).toEqual([true, opened.id]);
+    expect(await said({ ...remove, force: true })).toBe("done");
+    await until(async () => await of(again) === undefined);
+    expect([existsSync(folder), git("branch", "--list", "fix/pay").trim(), (await spaces()).map(({ id }) => id).sort()]).toEqual([false, "fix/pay", [workspace, ids[1]!].sort()]);
+  } finally {
+    Object.assign(claude, own);
+    if (home === undefined) delete process.env["HOME"]; else process.env["HOME"] = home;
+  }
 }, 60_000);

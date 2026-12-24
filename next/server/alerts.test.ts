@@ -309,6 +309,16 @@ it("tells a device that changed over once of each question, whichever screens it
   expect([heard, tells("first")]).toEqual([2, [false, false]]);
 });
 
+it("tells a device once of a pane that went to another workspace, which the earlier screens know by another id", async () => {
+  toldBefore = ["https://push.example/first null w2:p5"];
+  const ovis = await start(pane("blocked", { id: "w1:p1", own: "w2:p5" }), question({ pane: "w1:p1" })), first = await subscribe(ovis, "first");
+  await pass(11);
+  expect([first, ...["w2:p5", "w1:p1"].map((pane) => ovis.alerts.tells("https://push.example/first", null, pane, true))]).toEqual([[], true, false]);
+  put(question({ pane: "w1:p1", about: "pwd" }));
+  await pass(11);
+  expect([first.length, toldBefore[1]]).toEqual([1, "https://push.example/first null w2:p5"]);
+});
+
 it("asks for a permission or for a word, as each device wishes", async () => {
   const wishes = { finished: "off" as const, failed: false, off: [] }, ovis = await start(pane("working"));
   const both = await subscribe(ovis, "both", { wishes: { ...wishes, questions: true } }), words = await subscribe(ovis, "words", { wishes: { ...wishes, questions: true, permissions: false } });

@@ -5,7 +5,7 @@ import type { Drafts } from "../drafts.ts";
 import type { Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
 import { settings } from "../settings.ts";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { Unfinished } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
@@ -37,9 +37,6 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   const view = useSyncExternalStore(subscribe, reader.view);
   const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle } = useReading(scroller, content, key), passage = usePassage();
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
-
-  // at first, with each connection, and whenever the PC says that there is more
-  useEffect(() => { if (connected) void reader.read(); }, [reader, connected, pane.chat, pane.status]);
 
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;

@@ -5,6 +5,7 @@ import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
 import { settings, touch } from "./settings.ts";
 import { HOME, isElsewhere, isReached, type Reached, reached } from "./way.ts";
 import { t } from "./words.ts";
+import { lastOf } from "./workspaces.ts";
 
 const KEEP_EVERY_MS = 1_000;
 
@@ -109,6 +110,8 @@ export const whyNone = (pcs: readonly PcView[], pc = ownOf(pcs)): string => isOn
 
 export const pcOf = ({ entities }: PcView): Pc | undefined => entities.get("pc") as Pc | undefined;
 export const paneOf = ({ entities }: PcView, id: string): Pane | undefined => entities.get(`pane:${id}`) as Pane | undefined;
+/** The id by which the pane is told that herdr itself has as `own`, where that is another one: it went to another workspace. */
+export const toldBy = ({ entities }: PcView, own: string): string | undefined => [...entities.values()].find((entity): entity is Pane => entity.kind === "pane" && entity.own === own)?.id;
 export const panesOf = (pc: PcView, workspace: Workspace): Pane[] => workspace.panes.flatMap((id) => paneOf(pc, id) ?? []);
 export const workspacesOf = (pc: PcView): Workspace[] =>
   (pcOf(pc)?.workspaces ?? []).flatMap((id) => pc.entities.get(`workspace:${id}`) as Workspace | undefined ?? []);
@@ -116,6 +119,13 @@ export const tabOf = ({ entities }: PcView, { id }: Pane): Tab | undefined => [.
 export const questionIn = ({ entities }: PcView, pane: string): Question | undefined =>
   [...entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane);
 export const tabsOf = (pc: PcView, workspace: Workspace): Tab[] => workspace.tabs.flatMap((id) => pc.entities.get(`tab:${id}`) as Tab | undefined ?? []);
+/** What is left beside `pane`, which ended: in its tab, or else in the next one or the one before, as they stood while it `was` there, or in a newer one. undefined: nothing in its workspace. */
+export function besideOf(was: PcView, now: PcView, pane: string): string | undefined {
+  const workspace = workspacesOf(was).find(({ panes }) => panes.includes(pane)), tabs = workspace ? tabsOf(was, workspace).map(({ shape }) => panesIn(shape)) : [];
+  const at = Math.max(0, tabs.findIndex((panes) => panes.includes(pane))), newer = workspacesOf(now).find(({ id }) => id === workspace?.id)?.panes ?? [];
+  const left = [...tabs.slice(at), ...tabs.slice(0, at).reverse(), newer].map((panes) => panes.filter((id) => paneOf(now, id)));
+  return lastOf(now.address, left.find((panes) => panes.length > 0) ?? []);
+}
 /** What a restart ended there, and this device may start again: a terminal that is gone, or in which an agent runs again, offers none. */
 export const stoppedIn = (pc: PcView): Stopped["panes"] => pc.watch || !isOn(pc) ? [] : (pcOf(pc)?.stopped?.panes ?? []).filter(({ pane }) => paneOf(pc, pane)?.agent === null);
 

@@ -7,11 +7,12 @@ import { changeCore, type Seen } from "./core-change.ts";
 import { appLayout, checkoutOf, type Kept, OTHER, ownLayout, tabId, withPanes } from "./core-layout.ts";
 import { type Line, lineTo, type Machine, ownLine } from "./core-line.ts";
 import { coreTerminal } from "./core-terminal.ts";
-import { type Found, folderName, Homes, pasted, type Reading, type Runtime } from "./runtime.ts";
+import { type Found, folderName, Homes, pasted, type Reading, type Runtime, type State } from "./runtime.ts";
+import { worktreesOf } from "./worktrees.ts";
 
 const text = z.nullish(z.string());
 /** What a program says of itself (OSC 7501). */
-const Report = z.object({ app: text, state: text, msg: text, title: text });
+const Report = z.object({ app: text, state: text, kind: text, msg: text, title: text });
 
 /** What is read of a terminal in hc's `terminal.list`; it says a lot more. */
 const Terminal = z.object({
@@ -28,15 +29,24 @@ const Document = z.object({ value: z.optional(z.unknown()), version: z.number() 
 const markOf = ({ address, turn, status_ms }: Terminal): string => `${address}.${turn ?? 0}.${status_ms ?? 0}`;
 const sinceOf = ({ status, status_ms }: Terminal): number | null => status ? status_ms ?? null : null;
 
+/**
+ * Called blocked, and still at rest: one that is to be signed in, and Antigravity whose turn ended on a plan, for its line
+ * takes the reply. Of a dialog that stands there all the same its screen tells.
+ */
+const takesWords = ({ app, state, kind, msg }: z.infer<typeof Report>): boolean =>
+  state === "blocked" && (kind === "auth" || (app === "antigravity" && kind === "permission" && msg === "Approve plan"));
+
 /** By address, the turn each terminal had when it was first read. */
 type FirstTurns = Map<string, number>;
 
 /**
  * hc's word, but that `herdr.seen` decides between finished and at rest: the last turn somebody looked at, which every
- * Herdr client writes. Where nobody has yet, a turn that ended since the terminal was first read is finished.
+ * Herdr client writes. Where nobody has yet, a turn that ended since the terminal was first read is finished. One that
+ * an error ended is no other.
  */
-function statusOf({ address, turn, labels }: Terminal, state: string | null | undefined, first: FirstTurns): Status {
-  if (state === "working" || state === "blocked") return state;
+function statusOf({ address, turn, labels }: Terminal, said: string | null | undefined, first: FirstTurns): Status {
+  if (said === "working" || said === "blocked") return said;
+  const state = said === "error" ? "idle" : said;
   if (state !== "done" && state !== "idle") return "unknown";
   const seen = labels["herdr.seen"] ?? "";
   const now = turn ?? 0;
@@ -54,7 +64,14 @@ function paneOf(terminal: Terminal, first: FirstTurns): Found {
   const background = agent && report?.state === "working" && agentOf(agent.id)?.background?.told(report.msg ?? "");
   // Antigravity leaves its terminal the shell's title and names its conversation in its reports. Where it is known what an agent's title says, that counts
   const titled = agent && !agentOf(agent.id)?.topic && report?.title || title;
-  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, given: labels["ovis.pane"] || name || null, ...labels["ovis.pane"] ? { named: true as const } : {}, titled: titled || null, terminal: `${id}.${foreground?.pid}`, ...background ? { background } : since ? { since } : {} };
+  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, given: labels["ovis.pane"] || name || null, ...labels["ovis.pane"] ? { named: true as const } : {}, titled: titled || null, terminal: `${id}.${foreground?.pid}`, ...background ? { background } : since ? { since } : {}, ...agent && report?.state === "error" ? { failed: true as const } : {} };
+}
+
+/** null for a terminal without an agent. */
+export function stateOf(terminal: Terminal, first: FirstTurns): State | null {
+  const { agent, status, background } = paneOf(terminal, first);
+  if (!agent || terminal.state !== "live") return null;
+  return { agent: agent.id, status, background, mark: markOf(terminal), since: sinceOf(terminal), ...terminal.status && takesWords(terminal.status) ? { otherwise: statusOf(terminal, "idle", first) } : {} };
 }
 
 /** What the Herdr app writes on a terminal: `<workspace> / <tab>`, a tab without a name by its number among the app's own. */
@@ -74,7 +91,7 @@ const isShown = ({ state, address }: Terminal): boolean => state === "live" && !
  */
 export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own: Kept[] | null, first: FirstTurns = new Map(), places = new Homes()): Omit<Reading, "version"> {
   const live = new Map(terminals.filter(isShown).map((terminal) => [terminal.address, terminal]));
-  const panes = new Map([...live].map(([address, terminal]) => [address, paneOf(terminal, first)]));
+  const panes = new Map([...live].map(([address, terminal]) => [address, { ...paneOf(terminal, first), ...terminal.parent && terminal.parent !== address && live.has(terminal.parent) ? { parent: terminal.parent } : {} }]));
   const placed = new Map((app ?? []).flatMap(({ id, tabs }) => tabs.flatMap((tab) => tab.shape ? panesIn(tab.shape).map((pane) => [pane, { workspace: id, tab: tab.id }] as const) : [])));
   const workspaceOf = (terminal: Terminal, from: readonly string[] = []): string => {
     const parent = terminal.parent && !from.includes(terminal.parent) ? live.get(terminal.parent) : undefined;
@@ -119,11 +136,11 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
     return called(byApp, given) ?? folderName(space?.folder || panes.get(worksAt(id, members).address)!.folder);
   };
   /** Where a workspace works. The other terminals have nothing in common. */
-  const placeOf = (id: string, members: readonly Terminal[]): Pick<Workspace, "folder" | "repo" | "loose"> => {
+  const placeOf = (id: string, members: readonly Terminal[]): Pick<Workspace, "folder" | "repo" | "loose" | "worktrees"> => {
     if (id === OTHER) return { loose: true };
-    const checkout = members.map(checkoutOf).find(Boolean);
-    if (checkout) return { folder: checkout.checkout_path, repo: { id: checkout.repo_key, linked: checkout.is_linked_worktree } };
-    return { folder: app?.find((candidate) => candidate.id === id)?.folder || worksAt(id, members).cwd };
+    const checkout = members.map(checkoutOf).find(Boolean), worktrees = app || !own ? {} : { worktrees: "deletes" as const };
+    if (checkout) return { ...worktrees, folder: checkout.checkout_path, repo: { id: checkout.repo_key, linked: checkout.is_linked_worktree } };
+    return { ...worktrees, folder: app?.find((candidate) => candidate.id === id)?.folder || worksAt(id, members).cwd };
   };
   const ids = new Set([...kept.map(({ id }) => id), ...tabs.map(({ workspace }) => workspace)]);
   const others = ids.delete(OTHER) ? [OTHER] : [];
@@ -167,12 +184,13 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
       const [{ workspaces, tabs, panes, marks }, status] = await Promise.all([look(), ask("server.status")]);
       return { version: (status as { version: string }).version, workspaces, tabs, panes, marks };
     },
-    change: (change, access) => changeCore((method, params) => ask(method, params, access), look, env, change),
-    async state(pane) {
-      const terminal = await single(pane);
-      const { agent, status, background } = paneOf(terminal, first);
-      return agent && terminal.state === "live" ? { agent: agent.id, status, background, mark: markOf(terminal), since: sinceOf(terminal) } : null;
+    async worktrees(id) {
+      const { workspaces } = await look(), workspace = workspaces.find((one) => one.id === id);
+      if (!workspace) throw new Error(`There is no workspace ${id}`);
+      return await worktreesOf(workspace, workspaces);
     },
+    change: (change, access) => changeCore((method, params) => ask(method, params, access), async () => { const now = await look(); access?.throwIfAborted(); return now; }, env, change),
+    state: async (pane) => stateOf(await single(pane), first),
     screen: async (pane) => (await attached(pane)).screen,
     async history(terminal, lines) {
       // a program on the alternate screen keeps its own: herdr-core would turn its wheel to read it, in front of whoever looks

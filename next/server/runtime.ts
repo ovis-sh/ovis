@@ -1,4 +1,4 @@
-import type { Change, Find, Found as Place, Pane, Pc, Status, Tab, Workspace } from "../protocol/v1.ts";
+import type { Change, Find, Found as Place, Pane, Pc, Status, Tab, Workspace, Worktree } from "../protocol/v1.ts";
 import type { Grid, Terminal } from "./terminal.ts";
 
 /**
@@ -29,6 +29,8 @@ export interface State {
   mark: string;
   /** Since when it has this status, where the runtime says so. */
   since: number | null;
+  /** What a blocked one is while its line for messages is there, where the runtime knows it better than that it works: one that is to be signed in has finished. */
+  otherwise?: Status;
 }
 
 /** What is typed: text as one paste, or one key by its name (`enter`, `down`, `esc`, `s`), or a command for a shell, with Enter. */
@@ -64,6 +66,10 @@ export interface Runtime {
   open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
   /** Changes the tabs, and answers the pane it made. When it fails, the error says why, for a person. `access` ends when whoever wants it may not any more. */
   change(change: Change, access?: AbortSignal): Promise<string | null>;
+  /** The checkouts of the repository a workspace is in. */
+  worktrees?(workspace: string): Promise<Worktree[]>;
+  /** The id it has for a pane itself, where that is not the one it tells. */
+  own?(pane: string): string;
   /** Whether somebody looks at it who is not here, as far as the runtime tells. */
   watched(pane: string): Promise<boolean>;
   /** Finds a text in all lines of a pane and brings it into view, where a viewer does not have them itself. */

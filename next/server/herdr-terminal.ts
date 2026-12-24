@@ -15,6 +15,13 @@ const AGAIN_MS = 300, LAID_OUT_MS = 250;
  * says so at once when it has answered, and its command waits 5 s for that answer.
  */
 const READY_MS = 2_000, LET_IN_MS = 8_000;
+/**
+ * How long what is typed into a hold needs to the pane: an arrow goes another way, and would overtake it. An Esc herdr
+ * holds back for 150 ms, as more may belong to it, and a long paste it reads in small parts.
+ */
+const throughMs = (part: string): number => (part.endsWith("\x1b") || part.endsWith("\x1b[") ? 200 : 40) + part.length / 2_000;
+/** What nobody typed or pressed: where a mouse without a button down is, and whether the screen has the focus. It holds no arrow up. */
+const REPORTS = new RegExp(`^(?:${"\x1b"}\\[(?:[IO]|<(?:3[59]|4[37]|5[159]|63);\\d+;\\d+M))+$`);
 /** How often it is seen whether herdr's window has given the pane another place. */
 const LOOK_MS = 2_000;
 
@@ -45,7 +52,15 @@ export interface Asked {
   size(): Promise<Grid>;
   /** Changes when herdr's window gives the pane another place. */
   place(): Promise<string>;
+  /** Presses an arrow, and shows the end of the pane as anything typed does. */
+  arrow(name: string): Promise<unknown>;
 }
+
+/** Some programs read an arrow in a way of their own (less, vim, some shells). herdr tells nobody that they do, and sends it so only where it is asked to press it. */
+const ARROWS: ReadonlyMap<string, string> = new Map([["\x1b[A", "up"], ["\x1b[B", "down"], ["\x1b[C", "right"], ["\x1b[D", "left"]]);
+const PASTES = "\x1b[200~", PASTED = "\x1b[201~";
+/** What is typed is cut at these. */
+const MARKS = new RegExp(`(${"\x1b"}\\[(?:20[01]~|[A-D]))`);
 
 /** herdr makes no terminal smaller. */
 const least = ({ columns, rows }: Grid): Grid => ({ columns: Math.max(4, columns), rows: Math.max(2, rows) });
@@ -246,15 +261,45 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   };
   /** Settles once herdr has all that was typed; and all that was given to the hold there is, which goes no sooner. */
   let typed: Promise<unknown> = Promise.resolve(), writing: Promise<unknown> = typed;
+  let pasting = false;
+  /** What is typed, each arrow in it with the text before that. In a paste it is text, also where that comes in several parts. */
+  const apart = (typed: string): { text: string; arrow?: string }[] => {
+    const all = [];
+    let text = "";
+    for (const part of typed.split(MARKS)) {
+      if (part === PASTES || part === PASTED) pasting = part === PASTES;
+      const arrow = pasting ? undefined : ARROWS.get(part);
+      if (!arrow) { text += part; continue; }
+      all.push({ text, arrow });
+      text = "";
+    }
+    return [...all, { text }];
+  };
+  /** When the last of it that went into the hold is through. */
+  let through = 0;
   const type = async (bytes: Uint8Array): Promise<void> => {
     do {
       await moving;
       await ready.promise;
     } while (moving);
     if (over) throw new Error("herdr's terminal is over");
-    const { promise } = letIn, done = Promise.resolve(hold.type(pastes(bytes))).then(async () => {
-      if (!await promise) throw new Error("herdr did not let anybody in to type");
-    });
+    const { promise } = letIn, isIn = async (): Promise<void> => { if (!await promise) throw new Error("herdr did not let anybody in to type"); };
+    const parts = apart(Buffer.from(bytes).toString("latin1"));
+    const done = (async () => {
+      for (const { text, arrow } of parts) {
+        if (gone) throw new Error("herdr's terminal is over");
+        if (text) {
+          await hold.type(pastes(Buffer.from(text, "latin1")));
+          if (!REPORTS.test(text)) through = Math.max(through, performance.now() + throughMs(text));
+        }
+        if (!arrow) continue;
+        await isIn();
+        await Bun.sleep(Math.max(0, through - performance.now()));
+        if (gone) throw new Error("herdr's terminal is over");
+        await asked.arrow(arrow);
+      }
+      await isIn();
+    })();
     writing = done.catch(() => {});
     await done;
   };
