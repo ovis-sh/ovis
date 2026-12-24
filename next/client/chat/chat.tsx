@@ -114,7 +114,7 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
     setMarked(null);
     const isHere = (): boolean => { const now = reader.view(); return now?.conversation === conversation && [now?.apart?.entries, now?.entries].some((all) => all?.some(({ id }) => id === entry)); };
     // on the newest page it was said just now, or a little further up than what is here
-    for (const step of end === null ? [() => reader.read(), reader.fill] : [() => reader.go(end, newer)]) {
+    for (const step of end === null ? [() => reader.read(), reader.fill] : [() => reader.go(end, newer, over)]) {
       if (isHere()) break;
       await step();
       if (over.aborted) return "missing";

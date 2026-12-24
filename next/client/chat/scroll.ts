@@ -38,11 +38,11 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const hold = useCallback((): void => {
     const box = scroller.current, rows = content.current;
     if (!box || !rows) return;
-    const end = box.scrollTop > -NEAR;
+    const edge = box.getBoundingClientRect().top, gap = gapIn(rows), at = gap?.getBoundingClientRect();
+    if (at && at.top <= edge) under.current = true; else if (at && at.top >= edge + box.clientHeight) under.current = false;
+    const end = isAtEnd(box, rows, under.current);
     left.current = null;
     setAtEnd(end);
-    const edge = box.getBoundingClientRect().top, gap = gapIn(rows), at = gap?.getBoundingClientRect();
-    if (at && at.bottom <= edge) under.current = true; else if (at && at.top >= edge + box.clientHeight) under.current = false;
     // more comes in between it and the rows after it, where those are read
     const row = end ? undefined : at && at.bottom > edge && under.current ? gap!.nextElementSibling ?? undefined : firstBelow(rows.children, edge), top = row ? topOf(row) : 0;
     held.current = row ? { row, top, at: box.scrollTop, last: lastOf(box) } : null;
@@ -58,7 +58,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // what was open in it when it was left may not be any more
     const top = topOf(box) + Math.max(below, NEAR - row.getBoundingClientRect().height);
     box.scrollTop += topOf(row) - top;
-    const end = box.scrollTop > -NEAR;
+    const end = isAtEnd(box, content.current!, under.current);
     // at the beginning of the chat it does not get so far down
     held.current = end ? null : { row, top: topOf(row), at: box.scrollTop, last: lastOf(box) };
     setAtEnd(end);
@@ -148,6 +148,8 @@ const topOf = (row: Element): number => row.getBoundingClientRect().top - offBy(
 /** How far back the box can be scrolled now. */
 const lastOf = (box: HTMLElement): number => box.clientHeight - box.scrollHeight;
 
+/** Whether what is read is the end. Not where that is so short that it is on the screen with a part further up, which somebody went to. */
+const isAtEnd = (box: HTMLElement, rows: Element, under: boolean): boolean => box.scrollTop > -NEAR && (under || !gapIn(rows));
 /** Where something is left out. */
 const gapIn = (rows: Element): Element | null => rows.querySelector(":scope > [data-gap]");
 

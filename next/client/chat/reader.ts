@@ -122,8 +122,10 @@ export class ChatReader {
       let chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {});
       // another program goes on with the same conversation: what the last one ran says nothing of it
       if (!chat.fresh && chat.program !== now?.program) chat = { ...await this.#ask({}), fresh: true };
-      this.#show(chat.fresh || !now ? this.#anew(chat)
-        : { ...now, entries: joined(now.entries, chat.entries), after: chat.after, runs: { ...now.runs, ...chat.runs }, program: chat.program });
+      // what stood apart may have been left meanwhile
+      const here = this.#view;
+      this.#show(chat.fresh || !here ? this.#anew(chat)
+        : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program });
       await this.#keep();
     });
   }
@@ -137,9 +139,9 @@ export class ChatReader {
   /** Reads the page before the rest, though a part further up stands apart. */
   readonly fill = (): Promise<void> => this.#page(({ before }) => before, (now, page) => ({ ...now, entries: without(page.entries, now.entries), before: page.before }));
 
-  /** Goes to the page that ends at `end`, and leaves out what is between; `newer` as `Apart` has it. */
-  go(end: string, newer: readonly string[]): Promise<void> {
-    return this.#page(() => end, (now, { entries, before }) => ({ ...now, apart: { entries, before, end, newer } }));
+  /** Goes to the page that ends at `end`, and leaves out what is between; `newer` as `Apart` has it. Nobody waits for it any more once it is `over`. */
+  go(end: string, newer: readonly string[], over: AbortSignal): Promise<void> {
+    return this.#page(() => over.aborted ? null : end, (now, { entries, before }) => over.aborted ? now : { ...now, apart: { entries, before, end, newer } });
   }
 
   /** Reads the page after what stands apart; where nobody knows how far that would go, the one before the rest. */
@@ -160,7 +162,8 @@ export class ChatReader {
       const from = { conversation: now.conversation, before }, page = await this.#ask(from).catch(() => this.#ask(from));
       // the pane went on to another conversation meanwhile
       if (page.fresh) { this.#show(this.#anew(page)); return this.#keep(); }
-      this.#show(met(into(this.#view!, page)));
+      // it was read for a part that somebody has left since
+      if (this.#view!.apart === now.apart) this.#show(met(into(this.#view!, page)));
     });
   }
 
@@ -229,11 +232,16 @@ const has = ({ conversation, entries }: ChatView, words: Words): boolean => word
 /** `page` before `now`, without what that has. */
 const without = (page: readonly Entry[], now: readonly Entry[]): Entry[] => { const have = new Set(now.map(({ id }) => id)); return [...page.filter(({ id }) => !have.has(id)), ...now]; };
 
-/** Once nothing is left out between them, the part that stood apart and the rest are one. */
-function met({ apart, ...view }: ChatView): ChatView {
+/**
+ * Once nothing is left out between them, the part that stood apart and the rest are one: the first entry of one is in the
+ * other too. A note may have the id of an earlier one that said the same.
+ */
+export function met({ apart, ...view }: ChatView): ChatView {
   if (!apart) return view;
-  const have = new Set(view.entries.map(({ id }) => id));
-  return apart.end === view.before || view.before === null || apart.entries.some(({ id }) => have.has(id)) ? { ...view, entries: without(apart.entries, view.entries), before: apart.before } : { ...view, apart };
+  const begins = (part: readonly Entry[], other: readonly Entry[]): boolean => { const first = part.find(({ type }) => type !== "note"); return first !== undefined && other.some(({ id }) => id === first.id); };
+  // cut short on the device, the rest does not tell what came before
+  const whole = view.before === null && view.after !== null;
+  return whole || apart.end === view.before || begins(view.entries, apart.entries) || begins(apart.entries, view.entries) ? { ...view, entries: without(apart.entries, view.entries), before: apart.before } : { ...view, apart };
 }
 
 /** `now` and what came since: an entry with a known id takes the place of that one. */
