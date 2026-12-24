@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { type ComponentType, type ReactNode, useState } from "react";
+import { type ComponentType, type ReactNode, useRef, useState } from "react";
 import { later } from "./later.ts";
 import { TOOL, useNarrow } from "./parts.tsx";
 import { t } from "./words.ts";
@@ -25,18 +25,25 @@ interface MoreProps { label: string; head?: string | undefined; choices: readonl
 export const row = "flex w-full items-center rounded-md px-2 text-left text-text outline-none";
 export const inside = ({ icon: Icon, label, hint, sign, on, keys, ends }: Choice): ReactNode => <><Icon size={18} className={`flex-none wide:size-4 ${ends ? "text-blocked wide:text-dim" : "text-dim"}`} /><span className={`min-w-0 flex-1 truncate ${ends ? "text-blocked" : ""}`}>{label}</span>{sign}{hint && <small className="ml-3 max-w-1/2 flex-none truncate text-xs text-dim">{hint}</small>}{keys && <kbd className="ml-4 font-sans text-xs text-dim max-wide:hidden">{keys}</kbd>}{on !== undefined && <span className="ml-1 grid w-4 flex-none place-items-center">{on && <Check size={14} className="text-accent" role="img" aria-label={t.chosen} />}</span>}</>;
 
-/** The button until its menu is here, which then opens for a tap that came before. */
+/** The button until its menu is here, which then opens for a tap that came before. While somebody presses the button it stays: a press that ends on another one is none. */
 function useEarly({ label, trigger, look = TOOL }: MoreProps) {
-  const [tapped, setTapped] = useState(false);
-  return { tapped, button: <button type="button" className={look} aria-label={label} title={label}>{trigger}</button>, early: <button type="button" className={look} aria-label={label} title={label} aria-busy={tapped} onClick={() => setTapped(true)}>{trigger}</button> };
+  const [tapped, setTapped] = useState(false), [pressed, setPressed] = useState(false), over = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const press = (): void => {
+    clearTimeout(over.current);
+    setPressed(true);
+    // the click of a finger comes a moment after it has left
+    const listens = new AbortController(), end = (): void => { listens.abort(); over.current = setTimeout(() => setPressed(false), 500); };
+    for (const kind of ["pointerup", "pointercancel"]) addEventListener(kind, end, { signal: listens.signal });
+  };
+  return { tapped, held: pressed && !tapped, button: <button type="button" className={look} aria-label={label} title={label}>{trigger}</button>, early: <button type="button" className={look} aria-label={label} title={label} aria-busy={tapped} onPointerDown={press} onClick={() => setTapped(true)}>{trigger}</button> };
 }
 
 function OnPhone(props: MoreProps) {
-  const sheet = useSheet(), { label, head, choices } = props, { tapped, button, early } = useEarly(props);
-  return sheet ? <sheet.PhoneMenu {...{ label, head, button, choices, row, inside, tapped }} /> : early;
+  const sheet = useSheet(), { label, head, choices } = props, { tapped, held, button, early } = useEarly(props);
+  return sheet && !held ? <sheet.PhoneMenu {...{ label, head, button, choices, row, inside, tapped }} /> : early;
 }
 
 function OnPc(props: MoreProps) {
-  const menu = useMenu(), { choices, align } = props, { tapped, button, early } = useEarly(props);
-  return menu ? <menu.PcMenu {...{ button, choices, row, inside, tapped, align }} /> : early;
+  const menu = useMenu(), { choices, align } = props, { tapped, held, button, early } = useEarly(props);
+  return menu && !held ? <menu.PcMenu {...{ button, choices, row, inside, tapped, align }} /> : early;
 }
