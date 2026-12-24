@@ -554,7 +554,19 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await write(page, "/btw 또?");
     await see(card.getByText("There's no saved conversation to ask about yet."));
     equal(await box(page).inputValue(), "/btw 또?");
+    // unless something else is written by then: they stay on the card, also behind the next one
+    const refused = Promise.withResolvers<void>();
+    pc.answering = refused.promise;
+    await write(page, "/btw 셋째");
+    await box(page).fill("다른 말");
+    refused.resolve();
+    await see(card.getByText("There's no saved conversation to ask about yet."));
+    equal(await box(page).inputValue(), "다른 말");
     await box(page).fill("");
+    await write(page, "/btw 넷째");
+    await until(async () => await box(page).inputValue() === "/btw 넷째");
+    await box(page).fill("");
+    await see(page.getByRole("button", { name: "Open side question: 셋째" }));
     await card.getByRole("button", { name: "Close" }).tap();
     await page.getByRole("button", { name: "Open side question: 재시도는 몇 번?" }).tap();
     equal(await card.getByRole("textbox", { name: "Ask a follow-up…" }).inputValue(), "그리고");

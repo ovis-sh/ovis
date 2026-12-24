@@ -6,13 +6,26 @@ import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
 
 export const BRAIN = join(homedir(), ".gemini", "antigravity-cli", "brain");
 
+/** How a side question begins: never the conversation of a pane, whatever words of one stand in it. */
+export const BESIDE = "<ovis-side-question/>";
+/** Whether it is one, by its path, once its first line is there. */
+const beside = new Map<string, boolean>();
+async function isBeside(path: string): Promise<boolean> {
+  const known = beside.get(path);
+  if (known !== undefined) return known;
+  const head = await Bun.file(path).slice(0, 1_000).text().catch(() => ""), is = head.includes(BESIDE);
+  if (is || head.length > 500) beside.set(path, is);
+  return is;
+}
+
 /** The one herdr names, then the newest of all: Antigravity does not say in which folder a conversation was. */
 const of: Records["of"] = async ({ session }) => {
   const found = await Promise.all((await readdir(BRAIN).catch(() => [])).map(async (name) => {
     const path = join(BRAIN, name, ".system_generated", "logs", "transcript_full.jsonl");
     return await stat(path).then(({ mtimeMs }) => ({ path, at: name === session ? Infinity : mtimeMs }), () => null);
   }));
-  return found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 40).map(({ path }) => path);
+  const newest = found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 40).map(({ path }) => path), aside = await Promise.all(newest.map(isBeside));
+  return newest.filter((_, i) => !aside[i]);
 };
 
 /** Each line is a step. The answers to a step's calls are the steps right after it, in the order of the calls. */

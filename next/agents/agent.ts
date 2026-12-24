@@ -89,11 +89,11 @@ export interface Aside {
   /** The run has the whole conversation. Without this it is told the end of it in words. */
   copies?: true;
   /** `record` is the conversation, `folder` where its pane works. What `words` says goes to the standard input as `input`: everybody on this PC can read the arguments of a command. */
-  run(record: string, folder: string, words: string): Run | Promise<Run>;
+  run(record: string, folder: string, words: string, signal: AbortSignal): Run | Promise<Run>;
   /** What one line of its output says: the last `text` is the answer, unless it `failed` or the run did not end well. `left` names what the run keeps all the same. */
   read(line: string): { text?: string; failed?: true; left?: string } | undefined;
-  /** Takes that away. */
-  clear?(left: string): Promise<unknown>;
+  /** Takes that away; `signal` when there is no more time for it. */
+  clear?(left: string, signal: AbortSignal): Promise<unknown>;
 }
 
 export interface Limits {
