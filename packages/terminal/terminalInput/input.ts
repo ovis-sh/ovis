@@ -1,7 +1,7 @@
 // Copyright (c) The xterm.js authors. MIT License.
 // Adapted for Ovis.
 
-import { handlePasteEvent, moveTextAreaUnderMouseCursor, paste, rightClickHandler } from "./clipboard.ts";
+import { copyMarked, handlePasteEvent, moveTextAreaUnderMouseCursor, paste, rightClickHandler } from "./clipboard.ts";
 import { trimCopiedText } from "../trimCopiedText.ts";
 import { CompositionHelper } from "./composition.ts";
 import { C0 } from "./controls.ts";
@@ -387,8 +387,7 @@ export class TerminalInput {
 
     element.addEventListener("copy", (ev) => {
       if (!this.host.hasSelection?.() || !this.host.selectionText) return;
-      ev.clipboardData?.setData("text/plain", trimCopiedText(this.host.selectionText()));
-      ev.preventDefault();
+      copyMarked(ev, trimCopiedText(this.host.selectionText()), this.platform.isMac);
     }, { signal });
     const onPaste = (ev: ClipboardEvent) => {
       this._composition.finishReplacement();

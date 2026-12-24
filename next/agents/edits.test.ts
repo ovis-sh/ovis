@@ -64,3 +64,20 @@ it.each(Object.entries(RECORDS))("tells which files a turn of %s changed", async
   expect({ changed: changed.sort(), added, deleted: deleted?.sort() }).toEqual(moves ? { changed: ["/shop/a.ts", "/shop/b.ts", "/shop/c.ts", "/shop/gone.ts", "/shop/old.ts"], added: ["/shop/a.ts", "/shop/c.ts"], deleted: ["/shop/gone.ts", "/shop/old.ts"] }
     : { changed: ["/shop/a.ts", "/shop/b.ts"], added: ["/shop/a.ts"], deleted: undefined });
 });
+
+it("reads a patch of Codex out of the script it stands in", async () => {
+  const file = join(folder, "scripts.jsonl"), patch = '*** Begin Patch\n*** Update File: a.ts\n@@\n-say("a")\n+say(`b`)\n*** End Patch';
+  const scripts = [patch, `const r = await tools.apply_patch(${JSON.stringify(patch)});\ntext(r);`, `const p = \`${patch.replace(/`/g, "\\`")}\`;\nawait tools.apply_patch(p);`];
+  writeFileSync(file, scripts.map((input, i) => `${JSON.stringify({ type: "response_item", timestamp: "2026-12-24T03:00:00.000Z", payload: { type: "custom_tool_call", call_id: `${i}`, name: "exec", input } })}\n`).join(""));
+  const { records } = agentOf("codex")!, { entries } = (await records!.read(file))!;
+  expect(await Promise.all(entries.map(async ({ id }) => (await records!.detail(file, id))?.given))).toEqual(scripts.map(() => ({ path: "a.ts", patch })));
+});
+
+it("leaves the signs of a raw patch as they are, and tells a script that does more than its patch", async () => {
+  const file = join(folder, "raw.jsonl"), patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n-/\\d/\n+/\\w/\n*** End Patch";
+  const scripts = [`await tools.apply_patch(String.raw\`${patch}\`);`, `await tools["apply_patch"](${JSON.stringify(patch)});\nawait tools["exec_command"]({ cmd: "npm test" });`];
+  writeFileSync(file, scripts.map((input, i) => `${JSON.stringify({ type: "response_item", timestamp: "2026-12-24T03:00:00.000Z", payload: { type: "custom_tool_call", call_id: `${i}`, name: "exec", input } })}\n`).join(""));
+  const { records } = agentOf("codex")!, { entries } = (await records!.read(file))!, [raw, more] = await Promise.all(entries.map(async ({ id }) => (await records!.detail(file, id))?.given));
+  expect(raw).toEqual({ path: "a.ts", patch });
+  expect(more).toEqual({ path: "a.ts", patch, script: expect.stringContaining("npm test") });
+});
