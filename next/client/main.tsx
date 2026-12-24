@@ -36,7 +36,7 @@ export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string
 /** Every screen beside the list and the path it stands at, after the address of its PC. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
   ["/pane/:pane/file/:path", BoxScreen], ["/pane/:pane/web/:page", BoxScreen], ["/pane/:pane/changes", BoxScreen], ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen],
-  ["/new", NewScreen], ["/new/:workspace", NewScreen], ["/new/:workspace/:earlier", NewScreen],
+  ["/new", NewScreen], ["/new/:workspace", NewScreen], ["/new/:workspace/:for", NewScreen],
 ];
 
 /** What `path` names in `pattern`, and as `pc` the address of the PC it begins with, or null when it is another path. */

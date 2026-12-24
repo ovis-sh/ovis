@@ -154,6 +154,23 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay answers q1: 3 1", "pay answers q2: none of them"]);
   } },
 
+  "with a keyboard Enter sends one's own words from the card too, and Shift with it makes a line": { device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.put({ ...push(), write: true });
+    await open();
+    const own = card(page).getByRole("textbox");
+    await see(own);
+    await Bun.sleep(700);
+    // an empty one hands nothing in
+    await own.press("Enter");
+    await own.pressSequentially("Put it");
+    await own.press("Shift+Enter");
+    await own.pressSequentially("in a file");
+    await ready(card(page).getByRole("button", { name: "Send answer" }));
+    await own.press("Enter");
+    await gone(card(page));
+    deepEqual(pc.typed, ["pay answers q1: Put it\nin a file"]);
+  } },
+
   "an answer can also be typed, by its number": { async walk({ page, pc, open }) {
     await open();
     await see(card(page));
@@ -271,6 +288,48 @@ export const WAYS: Ways = {
     equal(await box(page).count(), 0);
     await page.getByRole("link", { name: "See the terminal" }).tap();
     await page.waitForURL("**/pane/pay/terminal");
+  } },
+
+  "a dialog Ovis cannot read is answered from the chat with the keys of a terminal, one at a time": { async walk({ page, pc, open }) {
+    const key = (name: string): Locator => card(page).getByRole("button", { name: `Press ${name}`, exact: true });
+    const shows = (id: string, text: string): void => pc.put({ ...push(), text: "", about: null, options: [], screen: { id, text } });
+    const rows = (at: number): string => ["Which database should the shop use?", "", ...["Postgres", "SQLite", "None"].map((name, i) => `${i === at ? "❯" : " "} ${i + 1}. ${name}`), "", "↑/↓: Navigate | Enter: Select | Esc: Cancel"].join("\n");
+    shows("s0", rows(0));
+    let at = 0;
+    pc.onAnswer = (_, { options: [pressed] }) => { if (pressed === "down") shows(`s${++at}`, rows(at)); };
+    await open();
+    await see(card(page).getByText("❯ 1. Postgres"));
+    equal(await box(page).count(), 0);
+    deepEqual(await card(page).getByRole("group", { name: "Terminal keys" }).getByRole("button").allInnerTexts(), ["1", "2", "3", "↑", "↓", "Esc", "Enter"]);
+    // moving goes on without a wait
+    await tap(key("↓"));
+    await see(card(page).getByText("❯ 2. SQLite"));
+    await key("↓").tap();
+    await see(card(page).getByText("❯ 3. None"));
+    // what chooses something waits until somebody can have read the screen
+    await key("Enter").tap({ force: true });
+    await Bun.sleep(300);
+    deepEqual(pc.typed, ["pay answers q1: down", "pay answers q1: down"]);
+    // the terminal shows something else by the time a key arrives
+    pc.next = (request) => ({ request, result: "gone", now: null });
+    await tap(key("Enter"));
+    await see(card(page).getByText("Too late: the question was gone. Nothing was typed."));
+    // words go in without Enter, and stay where they did not go in
+    const words = card(page).getByRole("textbox", { name: "Type into it, without Enter" });
+    await words.fill("MariaDB");
+    pc.next = (request) => ({ request, result: "gone", now: null });
+    await tap(card(page).getByRole("button", { name: "Type", exact: true }));
+    await until(async () => pc.next === null && await words.inputValue() === "MariaDB");
+    pc.onAnswer = (_, { text }) => shows("own", `Which database?\n> ${text}\nEnter: Select`);
+    await tap(card(page).getByRole("button", { name: "Type", exact: true }));
+    await see(card(page).getByText("> MariaDB"));
+    equal(await words.inputValue(), "");
+    pc.onAnswer = () => { pc.gone("question:q1"); pc.change("pay", { status: "working" }); };
+    await tap(key("Enter"));
+    await gone(card(page));
+    deepEqual(pc.typed.slice(2), ["pay answers q1: MariaDB", "pay answers q1: enter"]);
+    // no key of it is told in the chat as an answer
+    equal(await page.locator(".answered").count(), 0);
   } },
 
   "the list lies over the chat, and a tap beside it goes back there": { async walk({ page, pc, open }) {
@@ -990,6 +1049,19 @@ export const WAYS: Ways = {
     equal(await page.getByRole("link", { name: "ovis-sh/ovis#7825" }).getAttribute("href"), "https://github.com/ovis-sh/ovis/pull/7825");
     await see(page.getByRole("link", { name: "the issue" }));
     await see(page.getByText("5 <br> 6"));
+  } },
+
+  "an address in a reply ends before the Korean or Japanese right behind it, and one of this PC opens without its http": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const its = (address: string): string => `/next/pane/pay/web/${encodeURIComponent(address)}`, github = "https://github.com/ovis-sh/ovis/pull/7907", wiki = "https://ko.wikipedia.org/wiki/한글";
+    pc.another("pay", talk({ type: "text", text: `${github}에서 봅니다.\n\nhttp://localhost:3000/에서 봅니다.\n\nhttps://example.com/guide。次に\n\n${wiki}\n\nhttps://namu.wiki/w/C언어\n\n[페이지](localhost:17994), [기록](0/out.log)` }));
+    await open();
+    const link = (name: string | RegExp): Locator => page.locator("a.web", { hasText: name });
+    await see(link("페이지"));
+    for (const [name, to] of [["ovis-sh/ovis#7907", github], ["localhost:3000", its("http://localhost:3000/")], ["guide", "https://example.com/guide"], ["wikipedia", wiki], ["namu", "https://namu.wiki/w/C언어"], ["페이지", its("http://localhost:17994")]] as const)
+      equal(await link(name).getAttribute("href"), to);
+    await see(page.getByText("ovis-sh/ovis#7907에서 봅니다."));
+    ok(!(await page.getByRole("link", { name: "기록" }).getAttribute("href"))!.includes("/web/"));
   } },
 
   "a tap on a message shows its time, and a second hides it": { async walk({ page, pc, open }) {
