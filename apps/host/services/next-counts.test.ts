@@ -4,8 +4,9 @@ import { TELEMETRY_COUNTERS, TELEMETRY_HARNESSES } from "../../../packages/proto
 import { NOTICE_VERSION } from "../../../packages/protocol/telemetry-notice.ts";
 import { createNext } from "../../../next/server/index.ts";
 import type { Runtime } from "../../../next/server/runtime.ts";
+import { stoppedAs } from "../herdr-core/next.ts";
 import { cameBy, NEXT_AGENTS, NEXT_COUNTED, nextCounts } from "./next-counts.ts";
-import { nextStopped, stoppedAs } from "./next-stopped.ts";
+import { nextStopped } from "./next-stopped.ts";
 import { Telemetry } from "./telemetry.ts";
 import type { TelemetryVisit } from "./telemetry-records.ts";
 
