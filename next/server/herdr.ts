@@ -205,8 +205,8 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       const done = ({ changed, reason }: z.infer<typeof Done>): void => { if (!changed) throw new Error(`herdr left it where it was: ${reason}`); };
       const made = async (pane: z.infer<typeof Made>): Promise<string> => {
         await snapshot().catch(() => {});
-        const id = ids.told(pane) ?? pane.pane_id;
-        if (ids.own(id) !== pane.pane_id) throw new Error("It was made, but is not among the panes");
+        const id = ids.told(pane);
+        if (id === undefined) throw new Error("It was made, but is not among the panes");
         return id;
       };
       /** Does what takes herdr's own focus to the tabs of `panes`, and gives that back, unless it went with the first of them or somebody took it elsewhere. */

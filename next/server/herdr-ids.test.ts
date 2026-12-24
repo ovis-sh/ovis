@@ -19,6 +19,8 @@ it("tells a pane by the id it had before it went to another workspace, and asks 
   const again = new PaneIds(file);
   expect(again.asked({ pane_id: "w1:p1", text: "w1:p1", destination: { target_pane_id: "w1:p1", split: "right" } })).toEqual({ pane_id: "w3:p1", text: "w1:p1", destination: { target_pane_id: "w3:p1", split: "right" } });
   expect([again.own("w1:p2"), again.told({ pane_id: "w3:p1", terminal_id: "a" })]).toEqual(["w1:p2", "w1:p1"]);
+  // one that herdr made since is known by its own, unless that is the id of the first
+  expect([again.told({ pane_id: "w1:p3", terminal_id: "c" }), again.told({ pane_id: "w1:p1", terminal_id: "d" })]).toEqual(["w1:p3", undefined]);
   // it is closed
   again.of(herdr("w1:p2 b"));
   expect(new PaneIds(file).own("w1:p1")).toBe("w1:p1");

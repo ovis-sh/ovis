@@ -21,9 +21,10 @@ export class PaneIds {
 
   /** The id herdr has for it. */
   own(pane: string): string { return this.#panes.find(({ id }) => id === pane)?.own ?? pane; }
-  /** The id it is told by, once it was among those that herdr told. */
+  /** The id it is told by. One that was not read yet among all panes has its own, and none where another one is told by that. */
   told({ pane_id, terminal_id }: Named): string | undefined {
-    return (this.#panes.find(({ terminal }) => terminal === terminal_id) ?? this.#panes.find(({ own }) => own === pane_id))?.id;
+    const known = this.#panes.find(({ terminal }) => terminal === terminal_id) ?? this.#panes.find(({ own }) => own === pane_id);
+    return known ? known.id : this.own(pane_id) === pane_id ? pane_id : undefined;
   }
 
   /** What herdr says of all its panes, with the ids they are told by: never two by one. */
