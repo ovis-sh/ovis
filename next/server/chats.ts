@@ -1,7 +1,7 @@
 import type { Agent, Picture, Records } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
 import type { GoesOn } from "../agents/work.ts";
-import type { Chat, Detail, Entry, Finds, Runs, Work } from "../protocol/v1.ts";
+import type { Chat, Detail, Entry, Finds, Runs, Task, Work } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
 import type { Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
@@ -12,7 +12,8 @@ import { search } from "./search.ts";
  */
 interface Found { terminal: string; folder: string; processes: Running["processes"]; agent: Agent | undefined; /** Names the program that runs, where that can be told. */ program: string | undefined; /** Nobody has said anything in it yet, so no record is its own. */ unsaid?: true; chat: { conversation: string; records: Records; record: string; sure: boolean; /** The terminal shows something of it now. */ agrees: boolean } | null }
 
-export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined }
+interface Shown { records: Records; record: string }
+export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined; /** Nobody looks on. */ once?: boolean }
 
 /** So many lines of a terminal a record is looked for in, and are the chat where there is none. */
 const LINES = 300;
@@ -34,6 +35,8 @@ export class Chats {
   #lines = new Map<string, { mark: string; lines: string[] }>();
   /** By pane, the end of its record as it was read last. */
   #ends = new Map<string, { mark: string; entries: Entry[] }>();
+  /** By the record of a helper. */
+  #steps = new Map<string, { mark: string; step: string | undefined }>();
   #starts = new Map<string, { pids: string; at: number }>();
   #watched: string[] = [];
   /** By its record, the text that an agent is writing and that is not there yet, where the agent tells it. */
@@ -58,7 +61,7 @@ export class Chats {
     const lines = await Promise.all(paths.map(async (path) => [...await this.#linesOf(records, path), ...this.writes.get(path)?.split("\n") ?? []]));
     // where nobody has said anything since it started, what stands further up is of another conversation
     const since = agent.unsaid?.(terminal) ?? null;
-    const { at: shown, ahead, thin } = belongs(since ?? terminal, lines, paths.indexOf(known!), just, said);
+    const { at: shown, ahead, thin } = belongs(since ?? terminal, lines, paths.indexOf(known!), just, said, Boolean(running.session && paths[0]?.includes(running.session)));
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same.
     // One that another pane is in is not believed at once: that agent has written the same, unless it wants ours, as we did its own before: then each was taken for the other
     const stays = busy && agent?.staysAtWork === true, sameStatus = stays && status !== "unknown" && last?.mark === mark, moves = known !== undefined && shown >= 0 && paths[shown] !== known;
@@ -70,18 +73,27 @@ export class Chats {
     const record = own ?? held ?? (stays && last?.busy && just ? known : undefined);
     // one that looked later may be done before this one: what it saw stays, as does what was known at rest before one that is not believed yet
     if ((own || !isTaken || sameStatus) && (this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, wants: isTaken ? paths[shown] : undefined, pid, mark: agrees || own || !last ? mark : last.mark, busy, at });
-    return { terminal, folder: running.folder, processes: running.processes, agent, program, ...!record && since !== null && { unsaid: true as const }, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, agrees: shows, sure: shows || sameStatus || own !== undefined } : null };
+    return { terminal, folder: running.folder, processes: running.processes, agent, program, ...!record && since !== null && { unsaid: true as const }, chat: record ? { conversation: nameOf(record), records, record, agrees: shows, sure: shows || sameStatus || own !== undefined } : null };
   }
 
-  async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {
-    this.#watched = [pane, ...this.#watched.filter((other) => other !== pane)].slice(0, WATCHED);
+  async read(pane: string, { conversation, before, after, once }: From = {}): Promise<Chat> {
+    if (!once) this.#watch(pane);
     const { terminal, agent, unsaid, chat, ...found } = await this.find(pane), program = agent?.models && found.program && { program: found.program };
     if (unsaid) return { from: "record", conversation: null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...program };
     if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...program };
-    const from = chat.conversation !== conversation ? null : after !== undefined ? { after } : before !== undefined ? { before } : null;
-    const more = from && await chat.records.read(chat.record, { ...from, files: true });
-    const { entries, runs, ...ends } = more ?? (await chat.records.read(chat.record, { files: true }))!;
-    return { from: "record", conversation: chat.conversation, fresh: !more, entries, before: ends.before, after: more && from && "before" in from ? null : ends.after, ...before === undefined || !more ? ran(agent, terminal, runs, !more) : {}, ...program };
+    const { runs, ...told } = await page(chat.records, chat.record, { conversation, before, after });
+    return { ...told, ...before === undefined || told.fresh ? ran(agent, terminal, runs, told.fresh) : {}, ...program };
+  }
+
+  #watch(pane: string): void { this.#watched = [pane, ...this.#watched.filter((other) => other !== pane)].slice(0, WATCHED); }
+
+  /** What a helper of the pane's agent says, that it started as this task; null where the agent has none of it. */
+  async helper(pane: string, id: string, from: From): Promise<Chat | null> {
+    this.#watch(pane);
+    const { processes, chat } = await this.find(pane), record = await chat?.records.helper?.(chat.record, id);
+    if (!chat || !record) return null;
+    const { runs: _runs, ...told } = await page(chat.records, record, from), task = (await this.#tasksOf(pane, processes, chat)).find((task) => task.id === id);
+    return { ...told, helper: id, ...task && { task } };
   }
 
   /** Names the program that runs in the pane now, where that can be told. */
@@ -107,13 +119,33 @@ export class Chats {
     return { entries, ...told?.goesOn(told.goesOn().background === true ? await this.#startOf(pane, processes) : 0) };
   }
 
-  /** What its agent has beside its answer, by its record; with `pages` also those it put on the web. What ended a day ago nobody asks for. */
-  async work(pane: string, { pages: wanted = false } = {}): Promise<Work> {
+  /** What its agent has beside its answer, by its record; with `pages` also those it put on the web, and with `steps` what its helpers do now. What ended a day ago nobody asks for. */
+  async work(pane: string, { pages: wanted = false, steps = false } = {}): Promise<Work> {
     const { processes, chat } = await this.find(pane), told = await chat?.records.work?.(chat.record, true), now = Date.now();
-    if (!told) return { tasks: [], plan: [] };
-    const tasks = told.tasks(told.tasks().some(({ state }) => state === "runs") ? await this.#startOf(pane, processes) : 0);
-    const pages = wanted ? await chat?.records.pages?.(chat.record) ?? [] : [];
-    return { ...pages.length > 0 && { pages }, plan: told.plan, tasks: tasks.filter(({ state, ended }) => state === "runs" || (ended ?? now) > now - RECENT_MS) };
+    if (!chat || !told) return { tasks: [], plan: [] };
+    const tasks = (await this.#tasksOf(pane, processes, chat)).filter(({ state, ended }) => state === "runs" || (ended ?? now) > now - RECENT_MS);
+    const pages = wanted ? await chat.records.pages?.(chat.record) ?? [] : [];
+    return { ...pages.length > 0 && { pages }, plan: told.plan, tasks: await Promise.all(tasks.map(async (task): Promise<Task> => {
+      const { records } = chat, record = await records.helper?.(chat.record, task.id);
+      if (!record) return task;
+      const step = steps && task.state === "runs" ? await this.#stepOf(records, record).catch(() => undefined) : undefined;
+      return { ...task, talks: true, ...step !== undefined && { step } };
+    })) };
+  }
+
+  async #tasksOf(pane: string, processes: Running["processes"], { records, record }: Shown): Promise<Task[]> {
+    const told = await records.work?.(record, true);
+    return told?.tasks(told.tasks().some(({ state }) => state === "runs") ? await this.#startOf(pane, processes) : 0) ?? [];
+  }
+
+  /** The tool that was called last in a record, read again only once that has changed. */
+  async #stepOf(records: Records, record: string): Promise<string | undefined> {
+    const mark = await records.mark(record), kept = this.#steps.get(record);
+    if (kept?.mark === mark) return kept.step;
+    const tool = (await records.read(record))?.entries.findLast((entry) => entry.type === "tool"), step = tool && (tool.summary || tool.name);
+    if (this.#steps.size > 200) this.#steps.clear();
+    this.#steps.set(record, { mark, step });
+    return step;
   }
 
   /** When the first of the pane's programs began, asked once for each: what goes on in the background ends with it. 0 where nobody tells. */
@@ -123,16 +155,22 @@ export class Chats {
     return at;
   }
 
+  /** The conversation of the pane, or of a helper of its agent, as long as it is the one that is shown; null once it is another. */
+  async #shown(pane: string, conversation: string, helper: string | undefined): Promise<Shown | null> {
+    const { chat } = await this.find(pane), record = helper === undefined ? chat?.record : await chat?.records.helper?.(chat.record, helper);
+    return chat && record && nameOf(record) === conversation ? { records: chat.records, record } : null;
+  }
+
   /** All of one entry; null where the pane is in another conversation by now. */
-  async detail(pane: string, conversation: string, entry: string): Promise<Detail | null> {
-    const { chat } = await this.find(pane);
-    return chat?.conversation === conversation ? await chat.records.detail(chat.record, entry) : null;
+  async detail(pane: string, conversation: string, entry: string, helper?: string): Promise<Detail | null> {
+    const shown = await this.#shown(pane, conversation, helper);
+    return shown && await shown.records.detail(shown.record, entry);
   }
 
   /** One picture of an entry; null where there is none, or the pane is in another conversation by now. */
-  async picture(pane: string, conversation: string, entry: string, n: number): Promise<Picture | null> {
-    const { chat } = await this.find(pane);
-    return chat?.conversation === conversation ? await chat.records.picture?.(chat.record, entry, n) ?? null : null;
+  async picture(pane: string, conversation: string, entry: string, n: number, helper?: string): Promise<Picture | null> {
+    const shown = await this.#shown(pane, conversation, helper);
+    return await shown?.records.picture?.(shown.record, entry, n) ?? null;
   }
 
   /** What of its conversation holds these words; null where the pane is in another one by now, or in none that is written down. */
@@ -175,6 +213,16 @@ export class Chats {
       return lines;
     } catch { return []; /* one that cannot be read is nobody's */ }
   }
+}
+
+const nameOf = (record: string): string => Bun.hash(record).toString(36);
+
+/** A page of a record, as somebody who has `conversation` asks for it. */
+async function page(records: Records, record: string, { conversation, before, after }: From): Promise<Omit<Chat, "runs"> & { runs: Runs | undefined }> {
+  const name = nameOf(record), from = name !== conversation ? null : after !== undefined ? { after } : before !== undefined ? { before } : null;
+  const more = from && await records.read(record, { ...from, files: true });
+  const { entries, runs, ...ends } = more ?? (await records.read(record, { files: true }))!;
+  return { from: "record", conversation: name, fresh: !more, entries, before: ends.before, after: more && from && "before" in from ? null : ends.after, runs };
 }
 
 /** When the first of these processes began, to a second; 0 where nobody tells. */

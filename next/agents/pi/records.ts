@@ -57,7 +57,7 @@ function behind(details: Json | undefined, at: number | null): Told[] {
 const ENDS = /^(?:completed|failed|error|cancelled|aborted|lost)$/;
 export const ended = (id: unknown, status: unknown, at: number | null): Told => ({ type: "ended", background: String(id), at, how: status === "lost" ? "lost" : endedOf(status).ended });
 
-const untagged = (line: Json): string => textOf(line["content"]).replace(/^<system-(?:notice|reminder)>\s*([^]*?)\s*<\/system-(?:notice|reminder)>$/, "$1");
+export const untagged = (line: Json): string => textOf(line["content"]).replace(/^<system-(?:notice|reminder)>\s*([^]*?)\s*<\/system-(?:notice|reminder)>$/, "$1");
 
 /** What a line of pi, and of the programs made from it, says to a person. */
 export function tell(line: Json): Told[] {
@@ -67,7 +67,6 @@ export function tell(line: Json): Told[] {
     case "branch_summary": return note(line, line["summary"]);
     // what an extension says, or wakes the agent with
     case "custom_message": return line["display"] === false ? []
-      : line["customType"] === "async-result" && Array.isArray(line["details"]?.jobs) ? [...note(line, untagged(line)), ...(line["details"].jobs as Json[]).map(({ jobId, status = "completed" }) => ended(jobId, status, at))]
       : line["customType"] === "skill-prompt" ? user(line, `/skill:${line["details"]?.name} ${line["details"]?.args ?? ""}`)
       : note(line, untagged(line));
     case "model_change": return ran(modelOf(line["provider"], line["modelId"]));

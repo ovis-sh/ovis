@@ -8,3 +8,9 @@ export async function copy(text: string): Promise<boolean> {
   field.select();
   try { return document.execCommand("copy"); } finally { field.remove(); }
 }
+
+/** For a press after which nothing shows that it was copied, as one in a menu: a line says so, or that it was not. */
+export async function copyTold(text: string, what: "link" | "path" | "text"): Promise<void> {
+  const done = await copy(text);
+  (await import("./copied.ts").catch(() => null))?.tell(done ? what : "not");
+}
