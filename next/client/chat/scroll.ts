@@ -32,11 +32,12 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (!row.isConnected) return hold();
     // rows are taken for higher than they are until they come near. Where they turn out lower there can be less to scroll
     // than up to here, and the browser goes back to where that ends: nobody scrolled so far
-    const taken = Math.max(0, lastOf(box) - Math.max(at, last)), stands = row.getBoundingClientRect().top;
-    const wanted = top - (box.scrollTop - at - taken), moved = stands - wanted;
+    const end = lastOf(box), taken = box.scrollTop <= end + 1 ? Math.max(0, end - Math.max(at, last)) : 0;
+    const wanted = top - (box.scrollTop - at - taken), moved = row.getBoundingClientRect().top - wanted;
     if (Math.abs(moved) < 2 && taken === 0) return;
     if (Math.abs(moved) >= 2) box.scrollTop += moved;
-    // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up
+    // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
+    // cannot be reached at the very beginning can be once older ones have come in
     held.current = { row, top: wanted, at: box.scrollTop, last: lastOf(box) };
   }, [scroller, hold]);
 

@@ -863,13 +863,6 @@ export const WAYS: Ways = {
     await see(page.getByText("Line 199."));
     const line = page.getByText("Line 170.");
     await show(line);
-    const top = async (line: Locator): Promise<number> => Math.round((await line.boundingBox())!.y);
-    /** Where a line is once it stays: the rows around it are drawn as they come into view, which may take a slow machine a while. */
-    const rest = async (line: Locator): Promise<number> => {
-      let at = NaN;
-      await until(async () => { const was = at; at = await top(line); await Bun.sleep(300); return was === at && at === await top(line); });
-      return at;
-    };
     const before = await rest(line);
     for (let i = 0; i < 5; i++) { pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}\n\nand more\n\nand more` }); await Bun.sleep(60); }
     await see(page.getByRole("button", { name: "New below" }));
@@ -888,6 +881,21 @@ export const WAYS: Ways = {
     await see(page.getByText("News 4"));
     pc.say("pay", { type: "text", id: "last", at: Date.now(), text: "The very last" });
     await until(() => inView(page.getByText("The very last")));
+  } },
+
+  "what is read at the beginning stays where it is when a row below turns out lower": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 20 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` })), { type: "text", text: "Much to say.\n\n".repeat(12) }));
+    await open();
+    await see(page.getByText("Much to say.").last());
+    const line = page.getByText("Line 0.");
+    await show(line);
+    await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
+    const before = await rest(line);
+    // there is less to scroll then than up to here, and the browser goes back to where that ends
+    await page.locator(".row", { hasText: "Much to say." }).evaluate((row) => { (row as HTMLElement).style.height = "2rem"; });
+    const after = await rest(line);
+    ok(Math.abs(after - before) <= 2, `${before}, and after it got lower ${after}`);
   } },
 
   "the chat follows the terminal to another conversation": { async walk({ page, pc, open }) {
@@ -1949,6 +1957,14 @@ export const gone = (what: Locator): Promise<void> => what.first().waitFor({ sta
 async function written(page: Page): Promise<void> {
   await until(() => page.evaluate<boolean>(`caches.open("ovis-next").then((all) => all.match("/next/")).then((kept) => kept !== undefined)`));
   await Bun.sleep(1_200);
+}
+
+/** Where a line is once it stays: the rows around it are drawn as they come into view, which may take a slow machine a while. */
+async function rest(line: Locator): Promise<number> {
+  const top = async (): Promise<number> => Math.round((await line.boundingBox())!.y);
+  let at = NaN;
+  await until(async () => { const was = at; at = await top(); await Bun.sleep(300); return was === at && at === await top(); });
+  return at;
 }
 
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
