@@ -2772,6 +2772,8 @@ export const WAYS: Ways = {
   } },
 
   "a PC with nothing open says how to begin, also where a pane was open the last time": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    // one that has seen the guide of today's screens
+    await chosen(page, { settings: {} });
     await open("/next/pane/count/terminal");
     await see(page.getByRole("link", { name: /landing/ }).first());
     await written(page);
