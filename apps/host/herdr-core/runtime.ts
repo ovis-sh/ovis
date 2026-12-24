@@ -178,6 +178,11 @@ export function coreFactsSettled(): Promise<void> {
 }
 
 let connection: HcConnection | null = null;
+/** what a terminal of this start's core gets, whichever screens open it */
+let openedWith: ReturnType<typeof terminalEnvFor> | null = null;
+
+/** The environment of a terminal opened now: the login's, with what Ovis adds (terminal-env.ts). */
+export const openingEnv = (): Promise<Record<string, string>> => openedWith?.() ?? userTerminalEnv(hcEnv() ?? process.env);
 
 /** the runtime this process serves, from its start's return until its stop let go of the core */
 let current: ServedRuntime | null = null;
@@ -412,11 +417,12 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
       const local = hcMachine() === null;
       const starter = local ? hcEnv() ?? process.env : process.env;
       const hooks = local && unix ? shellHooksFor(join(stateDir, "shell"), starter) : undefined;
+      const opening = local ? openedWith = terminalEnvFor(hc, reading, starter, coreEnvironment, hooks) : undefined;
       core = coreWire(hc, (terminal, turn, labels) => coreSeenMarker().observe(terminal, turn, labels),
-        local ? {
+        opening ? {
           ...agents.adapter,
           ...(agents.codexSession && { codexSession: agents.codexSession(hooks?.codexHost) }),
-          terminalEnv: terminalEnvFor(hc, reading, starter, coreEnvironment, hooks),
+          terminalEnv: opening,
         } : { otherMachine: true });
     } catch (error) {
       throw new CoreStartFailed(`herdr-core could not be reached: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
@@ -550,7 +556,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   function clearRun(): void {
     if (mine !== null && current === mine) current = null;
     if (endpoint !== null && heldEndpoint === endpoint.path) heldEndpoint = null;
-    if (connection === hc) connection = null;
+    if (connection === hc) connection = openedWith = null;
     marker = null;
     terminalEnvironment = {};
     serveRuntime(null);

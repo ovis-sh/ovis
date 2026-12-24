@@ -11,7 +11,6 @@ import { copy } from "../copy.ts";
 import { go } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Later, later } from "../later.ts";
-import { change as ask } from "../layout.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import icon from "../icon.png?no-inline";
@@ -24,8 +23,11 @@ import { shows, use, used, viewed } from "../used.ts";
 import { FIRST_HERE, HOME, leaveFor, screenAt, today } from "../way.ts";
 import { t } from "../words.ts";
 import { Panes } from "./split.tsx";
-import { Ask, Strip, useLayout } from "./tabs.tsx";
+import { Strip, useLayout } from "./tabs.tsx";
 
+/** What a right click has for a tab and a pane; main.tsx fetches it after the first picture. */
+export const usePaneMenu = later(() => import("./pane-menu.tsx"));
+const useClose = later(() => import("./close.tsx"));
 const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
 
@@ -87,19 +89,10 @@ export function PaneScreen(props: ScreenProps) {
     change(home, (all) => withOpen(all, { pane: place.pane, at: of ? fixed(of, at) : at }, { from: from === undefined ? undefined : Number(from), busy: [...busy.current], instead: link.dataset["replace"] !== undefined }));
   }
 
-  const [closing, setClosing] = useState<{ home: string; failed?: string; sent?: true } | null>(null);
+  /** The workspace somebody was asked about, whether to close it. */
+  const [closing, setClosing] = useState<string | null>(null), close = useClose(closing !== null), menu = usePaneMenu(false);
   // it asks about the workspace that is shown, and of nobody who may only watch
-  if (closing && (closing.home !== home || pc?.watch)) setClosing(null);
-  /** Ends all that runs in the workspace. Nobody stays at a pane that is gone. */
-  async function close(id: string): Promise<void> {
-    if (closing?.sent) return;
-    const from = location.href;
-    setClosing({ home, sent: true });
-    const outcome = await ask(address, { do: "close_workspace", workspace: id }), failed = "failed" in outcome ? outcome.failed : "unsure" in outcome ? t.maybeClosed : null;
-    // whoever did not wait for it is elsewhere, or asked about another one since
-    setClosing((now) => now?.sent && now.home === home ? failed === null ? null : { home, failed } : now);
-    if (failed === null && location.href === from) go(`${HOME}/`, true);
-  }
+  if (closing !== null && (closing !== home || pc?.watch)) setClosing(null);
 
   const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!;
@@ -127,7 +120,7 @@ export function PaneScreen(props: ScreenProps) {
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
       FIRST_HERE ? { icon: Undo2, label: t.toEarlier, act: () => leaveFor(today(address, pane.id, shown || "chat")) } : { icon: ExternalLink, label: t.openInOld, href: today(address, pane.id, shown || "chat") },
       ...narrow && pulls ? pullChoices(pulls) : [],
-      ...workspace && !workspace.loose && !pc.watch ? [{ icon: X, label: t.closeWorkspace, act: () => setClosing({ home }) }] : [],
+      ...workspace && !workspace.loose && !pc.watch ? [{ icon: X, label: t.closeWorkspace, ends: true as const, act: () => setClosing(home) }] : [],
     ]} />;
   return (
     <main data-away={address ? "" : undefined} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
@@ -148,7 +141,8 @@ export function PaneScreen(props: ScreenProps) {
           {more}
         </div>
       </header>
-      {closing && workspace && <Ask title={t.closeWhat(workspace.name)} text={[closing.failed, t.closesAll(workspace.panes.length)].filter(Boolean).join(" ")} yes={closing.sent ? t.closing : t.close} busy={!!closing.sent} act={() => void close(workspace.id)} onClose={() => setClosing(null)} />}
+      {closing !== null && close && pc && workspace && <close.CloseWorkspace key={home} {...{ pc, workspace }} shown={at["pane"]} onClose={() => setClosing(null)} />}
+      {menu && pc && pane && workspace && <menu.PaneMenu key={`menu ${home}`} {...{ pc, workspace, layout, offered }} shown={pane} />}
       {narrow && strip}
       {layout.said}
       {pc && pane ? <div className="flex min-h-0 flex-1">

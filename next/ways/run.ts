@@ -4,6 +4,7 @@ import { gzipSync } from "node:zlib";
 import { type Browser, chromium, type Page, webkit } from "playwright-core";
 import { type ScriptedPc, serve } from "./server.ts";
 import { shop } from "./shop.ts";
+import { MENU_WAYS } from "./ways.menus.ts";
 import { RECORDED_WAYS } from "./ways.recorded.ts";
 import { TERMINAL_WAYS } from "./ways.terminal.ts";
 import { type Ways, WAYS } from "./ways.ts";
@@ -41,7 +42,7 @@ async function firstLoad(): Promise<number> {
   return [new TextEncoder().encode(page), ...await Promise.all(files)].reduce((sum, bytes) => sum + gzipSync(bytes).length, 0);
 }
 const words = process.argv.slice(2);
-const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...RECORDED_WAYS }).flatMap(([name, way]) => [{ name, way, first: false }, { name: `${name}, these screens first`, way, first: true }])
+const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...MENU_WAYS, ...RECORDED_WAYS }).flatMap(([name, way]) => [{ name, way, first: false }, { name: `${name}, these screens first`, way, first: true }])
   .filter(({ name }) => words.every((word) => name.includes(word)));
 const browsers = [["chromium", chromium], ["webkit", webkit]] as const;
 
