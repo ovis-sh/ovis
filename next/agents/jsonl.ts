@@ -1,4 +1,5 @@
 /** Records an agent keeps as a file of JSON values, one per line, only ever added to: the entries, read from its end. */
+import { constants } from "node:fs";
 import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { Entry } from "../protocol/v1.ts";
@@ -240,8 +241,11 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
     return told;
   };
   const reading = async <Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> => {
-    await using file = await open(record);
-    return await read(file, (await file.stat()).size);
+    // whoever reads a pipe waits for somebody who writes
+    await using file = await open(record, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const own = await file.stat();
+    if (!own.isFile()) throw new Error("This is no ordinary file");
+    return await read(file, own.size);
   };
   return {
     of,

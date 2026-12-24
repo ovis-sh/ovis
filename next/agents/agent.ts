@@ -161,6 +161,8 @@ export interface Running {
   processes: readonly { pid: number; argv: readonly string[] }[];
   /** The conversation herdr reports for it: an id, or a file. */
   session: string | null;
+  /** No program: somebody looks for the earlier conversations of the folder, of which there may be many. */
+  past?: true;
 }
 
 export interface Stretch {

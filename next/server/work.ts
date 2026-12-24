@@ -1,6 +1,6 @@
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { AGENTS, agentOf } from "../agents/index.ts";
 import { type Agents, type Change, Conversation, type Conversations, type Start } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
@@ -9,6 +9,9 @@ import type { Turns } from "./turns.ts";
 
 /** How long a shell may take to come up, with all its owner has it do first. */
 const SHELL_MS = 10_000;
+
+/** A shell by its name, whatever stands around it. */
+const SHELL = /^-?(?!ssh|mosh)(?:[a-z]*sh|nu|cmd|powershell)(?:\.exe)?$/i;
 
 /** Makes a change, and starts the agent it names in the new terminal: typed there as a person would, so that the shell finds it as it does for them. */
 export async function change(runtime: Runtime, wanted: Change, turns: Turns, access: AbortSignal): Promise<string | null> {
@@ -27,12 +30,14 @@ export async function change(runtime: Runtime, wanted: Change, turns: Turns, acc
 async function begin(runtime: Runtime, pane: string, command: string, access: AbortSignal): Promise<void> {
   let typing = false;
   try {
-    let before = "";
-    for (const end = Date.now() + SHELL_MS; Date.now() < end; await Bun.sleep(300)) {
-      const screen = Bun.stripANSI(await runtime.screen(pane)).trim();
-      if (screen && screen === before) break;
+    let before = "", ready = false;
+    // it shows its prompt, and nothing it was told to do first is in front of it
+    for (const end = Date.now() + SHELL_MS; !ready && Date.now() < end; await Bun.sleep(ready ? 0 : 300)) {
+      const [screen, { processes: [front] }] = await Promise.all([runtime.screen(pane).then((text) => Bun.stripANSI(text).trim()), runtime.running(pane)]);
+      ready = screen !== "" && screen === before && (!front || front.argv.slice(0, 2).some((word) => SHELL.test(word.split(/[\\/]/).at(-1)!)));
       before = screen;
     }
+    if (!ready) throw new Error("its shell shows no prompt yet");
     if (access.aborted) throw new Error("this device has no access any more");
     typing = true;
     await runtime.type(pane, { command }, access);
@@ -90,11 +95,11 @@ const MOST = 50;
 
 /** What was talked about in a folder before, with every agent that can go on with it. */
 export async function conversations(runtime: Runtime, chats: Chats, folder: string): Promise<Conversations> {
-  // Windows signs in to whatever PC a path names, and what a record says is not to be trusted with that
-  const real = async (path: string): Promise<string> => process.platform === "win32" && !/^[a-z]:[\\/]/i.test(path) ? path : await realpath(path).catch(() => path);
-  const here = await real(folder.replace(/^~(?=[\\/]|$)/, homedir()));
+  // Windows signs in to whatever PC a path leads to, and what a record says is not to be trusted with that: there no link is followed
+  const windows = process.platform === "win32", real = async (path: string): Promise<string> => windows ? resolve(path).toLowerCase() : await realpath(path).catch(() => path);
+  const asked = folder.replace(/^~(?=[\\/]|$)/, homedir()), here = await real(asked);
   const found = (await Promise.all(AGENTS.flatMap(({ id, name, records, ...agent }) => agent.start && records ? [(async () => {
-    const all = await (async () => await records.of({ folder: here, processes: [], session: null }))().catch(() => []);
+    const all = await (async () => await records.of({ folder: windows ? asked : here, processes: [], session: null, past: true }))().catch(() => []);
     return await Promise.all(all.map(async (record) => {
       // one that cannot be read is not offered
       const about = await (async () => await records.about(record))().catch(() => null);

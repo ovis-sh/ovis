@@ -116,10 +116,10 @@ export const records: Records = {
   about(record) {
     const cut = record.lastIndexOf("#"), resume = record.slice(cut + 1);
     using store = new Database(record.slice(0, cut), { readonly: true });
-    const row = store.query<{ cwd: string | null; title: string | null; at: number }, [string]>(
-      "SELECT cwd, title, max(started_at, coalesce(last_activity_at, 0)) AS at FROM sessions WHERE id = ? AND source IN ('cli', 'tui')",
-    ).get(resume);
-    const title = row?.title || conversation(record, (rows) => rows(0, END, -1).flatMap(({ value }) => tell(value)).find((item) => item.type === "user"))?.text;
-    return Promise.resolve(row?.cwd && title ? { resume, folder: row.cwd, title: titled(title), at: row.at * 1000 } : null);
+    const row = store.query<Json, [string]>("SELECT *, max(started_at, coalesce(last_activity_at, 0)) AS at FROM sessions WHERE id = ? AND source IN ('cli', 'tui')").get(resume);
+    // a helper's, and one that went on in another when it was compressed: that one is opened in its place
+    if (row?.["end_reason"] === "compression" || parsed(row?.["model_config"] || "null")?.["_delegate_from"]) return Promise.resolve(null);
+    const title = row?.["title"] || conversation(record, (rows) => rows(0, END, -1).flatMap(({ value }) => tell(value)).find((item) => item.type === "user"))?.text;
+    return Promise.resolve(row?.["cwd"] && title ? { resume, folder: row["cwd"], title: titled(title), at: row["at"] * 1000 } : null);
   },
 };
