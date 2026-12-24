@@ -13,6 +13,25 @@ const HANDLES = 28;
 const NARROW = 560;
 
 const REPLY = ".row > .says";
+/** What is selected as it reads there, and a formula as it was written: its signs alone say something else. */
+function wordsOf(selection: Selection, selected: Range, reply: Element): string {
+  if (!reply.querySelector(".katex")) return selection.toString();
+  const range = selected.cloneRange(), at = (node: Node): Element | null | undefined => (node instanceof Element ? node : node.parentElement)?.closest(".katex");
+  const first = at(range.startContainer), last = at(range.endContainer), copy = document.createElement("div");
+  if (first) range.setStartBefore(first);
+  if (last) range.setEndAfter(last);
+  copy.className = "says";
+  copy.style.cssText = "position:fixed;left:-9999px";
+  copy.append(range.cloneContents());
+  if (!copy.querySelector(".katex")) return selection.toString();
+  for (const one of copy.querySelectorAll("figcaption, button")) one.remove();
+  for (const one of copy.querySelectorAll(".katex")) {
+    const block = one.closest(".katex-display"), sign = block ? "$$" : "$";
+    (block ?? one).replaceWith(`${sign}${one.querySelector("annotation")?.textContent ?? one.textContent}${sign}`);
+  }
+  document.body.append(copy);
+  try { return copy.innerText; } finally { copy.remove(); }
+}
 /** The words of one reply that are selected; null where something else is, or something of more than one. */
 function selectedIn(chat: HTMLElement): string | null {
   const selection = getSelection();
@@ -26,7 +45,7 @@ function selectedIn(chat: HTMLElement): string | null {
     rest.setEnd(range.endContainer, range.endOffset);
     if (rest.toString().trim()) return null;
   }
-  const text = selection.toString();
+  const text = wordsOf(selection, range, reply);
   return text.trim() ? text : null;
 }
 
