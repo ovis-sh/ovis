@@ -28,7 +28,7 @@ it("connects to a terminal only who is signed in, from its own page and with an 
   expect(await first(whole, {})).toBe("refused");
   expect(await first(whole, { ...signedIn, origin: "https://elsewhere.example" })).toBe("refused");
   expect(await first("?viewer=v", signedIn)).toBe("refused");
-  expect(await first(whole, signedIn)).toEqual({ type: "here", typed: null, goes_on: false });
+  expect(await first(whole, signedIn)).toEqual({ type: "here", mark: expect.any(String), typed: null, goes_on: false, types: true });
 }));
 
 it("connects a phone that comes through the relay to a terminal", async () => {
@@ -37,6 +37,6 @@ it("connects a phone that comes through the relay to a terminal", async () => {
     const phone = await relayConnection(fixture, { websocket: fixture.app.context.services.core.socketHandlers });
     await phone.auth(await relayDevice(fixture));
     const said: unknown = await phone.openSocket("/v1/panes/p/terminal?viewer=v&columns=80&rows=24").until(() => true);
-    expect(said).toEqual({ type: "here", typed: null, goes_on: false });
+    expect(said).toEqual({ type: "here", mark: expect.any(String), typed: null, goes_on: false, types: true });
   } finally { await fixture.close(); }
 });

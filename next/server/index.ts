@@ -1,10 +1,11 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, type Load, Message, ModelChange, type Models, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Counting, type Detail, type Event, type Failure, type Load, Message, ModelChange, type Models, type Receipt, Seen, Stop, Tapped, Told, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts } from "./alerts.ts";
 import { Chats } from "./chats.ts";
+import { type Begins, BY_CHANGE, type Counts, delivered, isPressed } from "./counts.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
@@ -26,7 +27,7 @@ export interface Next {
   /** Answers a request that was already let in, or null when its path is none of these. `owner`: who asks, as the host knows them; null for the person at this PC. `types`: it may type, not only look, which it is told; what it asks for is let in or refused before. */
   fetch(request: Request, until?: Until, owner?: string | null, types?: boolean): Promise<Response | null>;
   /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. */
-  socket(url: URL, types: boolean): Wired | null;
+  socket(url: URL, types: boolean, until?: Until): Wired | null;
 }
 
 /** What the host knows that next/ does not. Without it no allowance is read and nobody is alerted. */
@@ -45,6 +46,7 @@ export interface Host {
   muted(pane: string): boolean;
   /** The other PCs it passes requests on to, in the order they are listed. */
   others(): { id: string; name: string }[];
+  counts?: Counts;
 }
 
 const failure = (status: number, code: string, message: string): Response =>
@@ -73,16 +75,17 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
 export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined, host ? () => host.others() : undefined)): Next {
-  const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
+  const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const turns = new Turns(), terminals = new Terminals(runtime, turns);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
   /** What types: each checks its body, and answers with a receipt. */
-  const acts: Record<string, (pane: string, body: unknown, access: AbortSignal) => Promise<Receipt> | null> = {
-    answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access) : null; },
-    message: (pane, body, access) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access) : null; },
-    model: (pane, body, access) => { const given = ModelChange.safeParse(body); return given.success ? talk.model(pane, given.data, access) : null; },
-    stop: (pane, body, access) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data, access) : null; },
+  const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request) => Promise<Receipt> | null> = {
+    answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access, answered(pane)) : null; },
+    message: (pane, body, access, request) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access, delivered(counts, request, ["chat_send"])) : null; },
+    model: (pane, body, access, request) => { const given = ModelChange.safeParse(body); return given.success ? talk.model(pane, given.data, access, delivered(counts, request, ["model_change"])) : null; },
+    stop: (pane, body, access, request) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data, access, delivered(counts, request, ["composer_stop"])) : null; },
   };
+  const answered = (pane: string): Begins => () => { const ends = counts?.answering(pane); return ({ result }) => ends?.(result === "delivered"); };
 
   async function chat(pane: string, entry: string | undefined, asked: URLSearchParams): Promise<Response> {
     const [conversation, before, after] = ["conversation", "before", "after"].map((name) => asked.get(name) ?? undefined);
@@ -116,7 +119,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
         parts.push(part);
       }
-      return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, Buffer.concat(parts), access.signal) } });
+      const etag = await files.write(path, folder, tag, Buffer.concat(parts), access.signal);
+      counts?.used(request, ["file_save"]);
+      return new Response(null, { status: 204, headers: { etag } });
     } catch (error) { return refusal(error); } finally { done?.(); }
   }
 
@@ -138,7 +143,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
       const done = changing.then(() => { if (access.signal.aborted) throw revoked(); return runtime.change(wanted.data, access.signal); });
       changing = done.catch(() => {});
-      return Response.json({ pane: await done } satisfies Changed);
+      const pane = await done, use = BY_CHANGE[wanted.data.do];
+      if (use) counts?.used(request, [use]);
+      return Response.json({ pane } satisfies Changed);
     } catch (error) {
       return error instanceof Refused ? refusal(error) : failure(409, "not_done", error instanceof Error ? error.message : String(error));
     } finally {
@@ -162,7 +169,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   let here = -Infinity;
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
-  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS);
+  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS, counts);
   void alerts?.follow();
 
   async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
@@ -178,10 +185,27 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return new Response(null, { status: 204 });
   }
 
+  /** What a page tells of itself, and whether somebody has to be told first what is counted. */
+  async function count(request: Request, drives: boolean): Promise<Response> {
+    const told = Told.safeParse(await request.json().catch(() => null));
+    if (!told.success) return failure(400, "invalid", "This is nothing to count");
+    const { used = [], shown, since, seen, off, opened } = told.data;
+    // the word of a page that has not heard yet that somebody turned the counts off: the answer says so, and it is told again
+    const stale = since !== undefined && since !== counts?.now().since;
+    if (off && !drives) return failure(403, "read_only", "This device can only watch");
+    if (drives) {
+      // what comes with the word that the notice was seen is from before it
+      if (off) counts?.off(); else if (seen !== undefined) counts?.told(seen); else if (since !== undefined && !stale) counts?.used(request, used.filter(isPressed), shown);
+    }
+    if (opened !== undefined && !stale) counts?.opened(request, opened);
+    const { untold, since: now } = counts?.now() ?? { untold: false, since: null };
+    return Response.json({ untold: untold && drives, since: drives ? now : null } satisfies Counting);
+  }
+
   return {
-    socket({ pathname, searchParams }, types) {
+    socket({ pathname, searchParams }, types, until) {
       const [, pane, what] = PANE.exec(pathname) ?? [];
-      return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types) : null;
+      return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types, until) : null;
     },
     async fetch(request, until, owner = null, types = true) {
       const { pathname, searchParams } = new URL(request.url);
@@ -195,6 +219,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
+      if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
+      if (pathname === "/v1/alerts/opened") {
+        const refused = use("POST"), tapped = refused ? null : Tapped.safeParse(await request.json().catch(() => null));
+        if (tapped?.success) counts?.alert("opened", tapped.data.since);
+        return refused ?? new Response(null, { status: 204 });
+      }
       if (pathname === "/v1/alerts") return alert(request, searchParams.get("endpoint"), owner);
       if (pathname === "/v1/here") {
         const refused = use("POST");
@@ -224,7 +254,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       }
       const access = new AbortController(), done = until?.(() => access.abort());
       try {
-        const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal);
+        const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request);
         if (!receipt) return failure(400, "invalid", `This is no ${what}`);
         if (what === "message" && receipt.result !== "refused") list.expect(pane);
         void list.refresh();

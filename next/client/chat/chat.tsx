@@ -1,6 +1,7 @@
 import { ArrowDown } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Entry, Pane } from "../../protocol/v1.ts";
+import type { Drafts } from "../drafts.ts";
 import type { Sent } from "../outbox.ts";
 import { Mark } from "../parts.tsx";
 import { t } from "../words.ts";
@@ -8,19 +9,21 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import { type Row, rowsOf, shown } from "./rows.ts";
+import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
+
 
 const NONE: readonly Entry[] = [];
 /** Whether a person said it, or ran it. */
 const isMine = (row: Row | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "entry" && (row.entry.type === "user" || (row.entry.type === "note" && row.entry.of === "output"));
 
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
-export function ChatBox({ reader, pane, connected, known, sent, carded, act }: { reader: ChatReader; pane: Pane; connected: boolean; /** What the PC said of the pane still holds. */ known: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts }) {
+export function ChatBox({ reader, pane, connected, known, sent, carded, act, drafts, draftKey }: { reader: ChatReader; pane: Pane; connected: boolean; /** What the PC said of the pane still holds. */ known: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   const view = useSyncExternalStore(reader.subscribe, reader.view);
   const failed = useSyncExternalStore(reader.subscribe, reader.failed);
   const [older, setOlder] = useState(false);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
-  const { atEnd, onScroll, toEnd } = useReading(scroller, content);
+  const { atEnd, onScroll, toEnd } = useReading(scroller, content), passage = usePassage();
 
   // at first, with each connection, and whenever the PC says that there is more
   useEffect(() => { if (connected) void reader.read(); }, [reader, connected, pane.chat, pane.status]);
@@ -66,6 +69,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act }: {
         </div>
       </div>
       {!atEnd && <button type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={toEnd}>{news && t.newBelow}<ArrowDown size={18} /></button>}
+      {passage && drafts && <passage.Passage chat={draftKey} scroller={scroller} drafts={drafts} />}
     </div>
   );
 }
