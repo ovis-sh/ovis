@@ -1,5 +1,5 @@
 import { ArrowDownAZ, ArrowDownZA, ChevronDown, ChevronRight, Clock, ClockArrowDown, ClockArrowUp, Hourglass, Layers } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Status } from "../../protocol/v1.ts";
 import { familiesOf, inOrder, keepOrder, type Order, orderNow } from "../agent-order.ts";
 import { type Choice, More } from "../more.tsx";
@@ -23,8 +23,10 @@ interface Family { agent: Place; helpers: Place[]; now: Group }
 
 /** Who came while the rows are held stands here, below all others and without a head. */
 const NEW = "new";
-/** The rows as they stood when the pointer or a finger came: where each agent that was seen stood, whom there was, and who showed though it was folded away. */
-interface Held { at: ReadonlyMap<string, readonly [part: string, at: number]>; known: ReadonlySet<string>; asking: ReadonlySet<string>; chosen: string | undefined }
+/** Where an agent stood, and whether its row was there to be seen. */
+interface Stood { part: string; at: number; seen: boolean }
+/** The rows as they stood when the pointer or a finger came, and what somebody has unfolded since: where each agent stood, whom there was, and who showed though it was folded away. */
+interface Held { at: Map<string, Stood>; /** Whoever comes stands behind all of those. */ next: number; known: ReadonlySet<string>; asking: ReadonlySet<string>; chosen: string | undefined }
 
 /** Every agent, by how it stands or as somebody chose, each with its helpers under it. `searching`: what is looked for shows also where it was folded away. */
 export function Agents({ places, statusOf, chosen, searching, sent, open: shown, turn, isOpen, fold, menuOf }: {
@@ -36,7 +38,7 @@ export function Agents({ places, statusOf, chosen, searching, sent, open: shown,
   const byKey = new Map(places.map((place) => [keyOf(place), place]));
   const families = familiesOf(places, ({ pc, pane }) => pane.parent === undefined ? undefined : byKey.get(`${pc.address}|${pane.parent}`))
     .map(([agent, ...helpers]): Family => ({ agent: agent!, helpers, now: URGENCY.find((group) => [agent!, ...helpers].some((place) => groupOf(place) === group))! }));
-  const asking = places.filter((place) => statusOf(place) === "blocked").length;
+  const asking = places.filter((place) => groupOf(place) === "blocked").length;
   /** What is open beside the list stays in sight, and while the rows are held also what was. */
   const isHere = (place: Place): boolean => [chosen, held?.chosen].includes(keyOf(place));
   const hasHere = ({ agent, helpers }: Family): boolean => [agent, ...helpers].some(isHere);
@@ -45,18 +47,26 @@ export function Agents({ places, statusOf, chosen, searching, sent, open: shown,
   const partOf = ({ agent, now }: Family): string => order.by === "state" ? now : order.by === "workspace" ? `${agent.pc.address}|${agent.workspace.id}` : order.by === "waiting" && now === "idle" ? now : "";
   const isPartOpen = (part: string): boolean => searching || (part === "idle" ? isOpen("ready", false) : isOpen(`agents:${part}`));
   const compare = inOrder(order), ranked = ({ agent: { pane }, now }: Family) => ({ title: pane.title, since: pane.since, asks: now === "blocked" });
-  const stand = [...families].sort((a, b) => compare(ranked(a), ranked(b))).map((family, index) => {
-    const part = partOf(family), [there, at] = held?.at.get(keyOf(family.agent)) ?? [held && isPartOpen(part) ? NEW : part, families.length + index];
-    return { family, part: there, at };
+  const stand = [...families].sort((a, b) => compare(ranked(a), ranked(b))).map((family) => {
+    const part = partOf(family), stood = held?.at.get(keyOf(family.agent));
+    // one in a closed part is not seen, and comes out below all others when it begins to need somebody
+    return stood && (stood.seen || stood.part === part) ? { family, part: stood.part, at: stood.at } : { family, part: held && isPartOpen(part) ? NEW : part, at: Number.MAX_SAFE_INTEGER };
   });
   const parts = [...new Set([...order.by === "state" ? GROUPS : order.by === "waiting" ? ["", "idle"] : stand.map(({ part }) => part).filter((part) => part !== NEW), NEW])]
     .map((part) => ({ part, those: stand.filter((one) => one.part === part).sort((a, b) => a.at - b.at).map(({ family }) => family) })).filter(({ those }) => those.length > 0);
 
-  // one in a closed group is not seen, and comes out when it begins to need somebody
+  const isSeen = (part: string, family: Family): boolean => part === NEW || isPartOpen(part) || hasHere(family);
+  // who has come since or was unfolded keeps that place too
+  useEffect(() => {
+    if (held) for (const { part, those } of parts) for (const family of those) {
+      const key = keyOf(family.agent), stood = held.at.get(key);
+      held.at.set(key, { part, at: stood?.part === part ? stood.at : held.next++, seen: isSeen(part, family) });
+    }
+  });
   const hold = (): void => {
     clearTimeout(letting.current);
     setHeld({
-      at: new Map(parts.flatMap(({ part, those }) => those.map((family, at) => ({ family, at })).filter(({ family }) => isPartOpen(part) || hasHere(family)).map(({ family, at }) => [keyOf(family.agent), [part, at]] as const))),
+      at: new Map(parts.flatMap(({ part, those }) => those.map((family, at) => [keyOf(family.agent), { part, at, seen: isSeen(part, family) }] as const))), next: places.length,
       known: new Set(byKey.keys()), asking: new Set(families.flatMap(({ helpers }) => helpers).filter((place) => groupOf(place) === "blocked").map(keyOf)), chosen,
     });
   };
@@ -64,17 +74,24 @@ export function Agents({ places, statusOf, chosen, searching, sent, open: shown,
   const letGo = (ms: number): void => { clearTimeout(letting.current); letting.current = setTimeout(() => setHeld(null), ms); };
   const arrange = (change: Partial<Order>): void => { const next = { ...order, ...change }; setOrder(next); keepOrder(next); setHeld(null); };
 
+  // a row that goes to another part is made anew, and takes along what the keyboard was at
+  const section = useRef<HTMLElement>(null), at = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (at.current === null || document.activeElement !== document.body) return;
+    const link = section.current?.querySelector<HTMLElement>(`a[href=${JSON.stringify(at.current)}]`);
+    if (link) link.focus({ preventScroll: true }); else at.current = null;
+  });
+
   const row = (place: Place, helpers?: readonly Place[], open = false): ReactNode => {
-    const { pc, workspace, pane } = place, key = keyOf(place), status = statusOf(place), current = chosen === key, helps = helpers === undefined;
+    const { pc, workspace, pane } = place, key = keyOf(place), status = statusOf(place), current = chosen === key, helps = helpers === undefined, id = `agent-${encodeURIComponent(key)}`;
     const behind = [...order.by === "workspace" ? [] : [nameOf(workspace), pc.id !== null && pc.name], pane.topic].filter((text) => text && text !== pane.title).join(" · "), time = pane.since !== undefined && status !== "unknown" && age(now - pane.since);
     // the link lies over all of the row, and under the button in it
     return <div data-menu={menuOf(place)} className={`${ROW} relative touch:min-h-11 ${current ? "bg-row font-semibold text-strong" : "hover:bg-row-hover"} ${helps ? "min-h-6.5 pl-8" : "min-h-7"}`}>
-      <a href={linkTo(pc, pane.id)} aria-current={current ? "page" : undefined} title={[pane.title, behind, time].filter(Boolean).join(" · ")} className={`flex min-w-0 flex-1 items-center gap-2 rounded-md after:absolute after:inset-0 after:rounded-md ${current ? "" : helps || (status === "idle" && !pane.failed && order.by !== "state" && order.by !== "waiting") ? "text-name" : "text-text"}`}>
+      <a id={id} href={linkTo(pc, pane.id)} aria-labelledby={`${id} ${id}-now`} aria-current={current ? "page" : undefined} title={[pane.title, behind, time].filter(Boolean).join(" · ")} className={`flex min-w-0 flex-1 items-center gap-2 rounded-md after:absolute after:inset-0 after:rounded-md ${current ? "" : helps || (status === "idle" && !pane.failed && order.by !== "state" && order.by !== "waiting") ? "text-name" : "text-text"}`}>
         <Mark agent={pane.agent} size={helps ? 14 : 16} tint="text-text" /><span className="title min-w-0 truncate leading-5">{pane.title}</span><Behind lit={current}>{!helps && behind}</Behind>
       </a>
       {helpers && helpers.length > 0 && <button type="button" className="relative -mx-1 grid size-6 flex-none place-items-center rounded-sm text-dim hover:bg-hover touch:size-11" aria-label={t.helpersOf(pane.title)} aria-expanded={open} onClick={() => fold(`helpers:${key}`)}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>}
-      {!helps && time && <small className={`flex-none tabular-nums ${SMALL} ${current ? "text-dim" : "text-faint"}`}>{time}</small>}
-      <State place={place} status={status} sent={sent} />
+      <span id={`${id}-now`} className="contents">{!helps && time && <small className={`flex-none tabular-nums ${SMALL} ${current ? "text-dim" : "text-faint"}`}>{time}</small>}<State place={place} status={status} sent={sent} /></span>
     </div>;
   };
   const family = ({ agent, helpers }: Family): ReactNode => {
@@ -85,7 +102,7 @@ export function Agents({ places, statusOf, chosen, searching, sent, open: shown,
   };
 
   const Arrow = shown ? ChevronDown : ChevronRight;
-  return <section className={`agents flex min-h-0 flex-col ${shown ? "flex-1 basis-0" : "flex-none"}`} onPointerEnter={hold} onPointerLeave={({ pointerType }) => { if (pointerType !== "touch") letGo(0); }} onTouchEnd={() => letGo(1_000)} onTouchCancel={() => letGo(1_000)}>
+  return <section ref={section} className={`agents flex flex-col ${shown ? "min-h-22.5 flex-1 basis-0" : "flex-none"}`} onFocus={({ target }) => { at.current = target.closest("li")?.querySelector("a")?.getAttribute("href") ?? null; }} onBlur={() => { at.current = null; }} onPointerEnter={hold} onPointerMove={({ target, currentTarget }) => { if (!held && currentTarget.contains(target as Node)) hold(); }} onPointerLeave={({ pointerType }) => { if (pointerType !== "touch") letGo(0); }} onTouchEnd={() => letGo(1_000)} onTouchCancel={() => letGo(1_000)}>
     <div className="flex h-9 flex-none items-center px-2 text-dim touch:h-12">
       <h2 className="min-w-0 flex-1"><button type="button" className={`group h-7 hover:bg-row-hover touch:h-11 ${ROW} ${SMALL}`} aria-expanded={shown} onClick={turn}>{t.agents}<span className="text-faint tabular-nums">{families.length}</span>
         {/* folded, it still says at once that somebody asks, and where they do not stand on top */}

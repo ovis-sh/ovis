@@ -1304,8 +1304,12 @@ export const WAYS: Ways = {
     await see(rowOf(agents, "재시도 테스트").getByRole("img", { name: "Background" }));
     pcs.get("mini")!.change("flag", { status: "blocked" });
     await until(async () => (await names())[1] === "--retry 옵션");
-    await agents.getByRole("button", { name: /^Ready\s*2/ }).tap();
+    const ready = agents.getByRole("button", { name: /^Ready\s*2/ });
+    // also while the pointer is there: whom a tap brings out stands under the head that was tapped
+    await ready.hover();
+    await ready.tap();
     deepEqual((await names()).slice(-2), ["재고 세기", "첫 화면 문구"]);
+    ok((await ready.boundingBox())!.y < (await agents.getByText("재고 세기").boundingBox())!.y);
     // no row moves away under the pointer; once that has left, who asks goes up
     const before = await names();
     await agents.getByText("재고 세기").hover();
@@ -1314,6 +1318,12 @@ export const WAYS: Ways = {
     deepEqual(await names(), before);
     await page.locator(".workspace").first().hover();
     await until(async () => (await names())[2] === "재고 세기");
+    // the keyboard stays with an agent that goes to another group, and its state belongs to its name
+    const copy = agents.getByRole("link", { name: /^첫 화면 문구/ });
+    await copy.focus();
+    pcs.get("hatch")!.change("copy", { status: "blocked" });
+    await see(agents.getByRole("link", { name: /^첫 화면 문구.*Question/ }));
+    ok(await copy.evaluate((link) => link === document.activeElement));
   } },
 
   "the agents stand as somebody orders them, and at first as they had them in the old client": { size: { width: 1280, height: 900 }, async walk({ page, open }) {
@@ -1359,20 +1369,29 @@ export const WAYS: Ways = {
     await until(async () => (await names()).includes("환불 단추 만들기") && !(await names()).includes("재시도 테스트"));
   } },
 
-  "the button of the PCs leads back to where one was on each, and new work begins on the one that is open": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
+  "the button of the PCs leads back to where one was on each, and new work begins on the one that is open": { size: { width: 1280, height: 800 }, async walk({ page, pcs: all, open }) {
+    all.get("hatch")!.off = true;
     await open("/next/pane/export");
     const pcs = (name: string): Locator => page.getByRole("button", { name: `PCs: ${name}` }), begin = page.getByRole("link", { name: "New work", exact: true });
     equal(await begin.getAttribute("href"), "/next/new");
     await pcs("쓰래드리퍼").click();
+    // of one that was off all the time nothing is known, and there is nothing to go to
+    await see(page.getByRole("menuitem", { name: /^호스트해치/, disabled: true }));
     // where one never was on a PC, it is what stands in front there
     await page.getByRole("menuitem", { name: "맥미니" }).click();
     await see(page.getByRole("heading", { name: "--retry 옵션" }));
+    const there = new URL(page.url()).pathname;
     equal(await begin.getAttribute("href"), await page.getByRole("link", { name: "New work · 맥미니" }).getAttribute("href"));
     await pcs("맥미니").click();
     await see(page.getByRole("menuitem", { name: /^쓰래드리퍼.*1 needs you/ }));
     equal(await page.getByRole("menuitem", { name: "Add a PC" }).getAttribute("href"), await page.getByRole("menuitem", { name: "Manage PCs" }).getAttribute("href"));
     await page.getByRole("menuitem", { name: "쓰래드리퍼" }).click();
     await see(page.getByRole("heading", { name: "내보내기 버튼" }));
+    // one that is hidden is the one that is open all the same
+    await page.evaluate(() => { localStorage.setItem("ovis:hidden-pcs", '["mini"]'); });
+    await open(there);
+    await see(pcs("맥미니"));
+    ok((await begin.getAttribute("href"))!.includes("mini"));
   } },
 
   "an agent that an error stopped keeps its sign, also once it was looked at": { async walk({ page, pcs, open }) {
@@ -2264,6 +2283,10 @@ export const WAYS: Ways = {
     await see(page.locator(".list"));
     equal(await width(), 256);
     equal(await height(), low + 16);
+    // in a lower window they stay above what is at the foot, however high the workspaces were drawn
+    await page.setViewportSize({ width: 1280, height: 360 });
+    await until(async () => await height() >= 90 && await page.locator(".agents").evaluate((agents) => agents.getBoundingClientRect().bottom <= agents.parentElement!.querySelector(".list > footer")!.getBoundingClientRect().top + 1));
+    await page.setViewportSize({ width: 1280, height: 700 });
     await page.getByRole("button", { name: "Hide workspace list" }).click();
     await until(async () => await page.locator(".list").count() === 0);
     await page.reload();
@@ -2578,9 +2601,9 @@ export const WAYS: Ways = {
   } },
 };
 
-/** The field of the search, while one types into it. */
 /** The row of an agent below the workspaces. */
 const rowOf = (agents: Locator, name: string): Locator => agents.locator("li > div", { hasText: name });
+/** The field of the search, while one types into it. */
 const search = (page: Page): Locator => page.locator("input[type=search]:focus");
 /** Opens a pane at rest, and waits until what is there already is no news. */
 async function elsewhere(page: Page, open: Way["open"]): Promise<void> {

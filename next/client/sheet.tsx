@@ -52,7 +52,7 @@ export function PhoneMenu({ label, head, button, onClose, onClickCapture, choice
         {partsOf(choices).map((those, at) => <div key={at} {...those[0].part && { role: "group", "aria-label": those[0].part }} className={at > 0 ? "mt-1 border-t border-hair" : ""}>
           {those[0].part !== undefined && <p aria-hidden className="px-2 pt-2 text-xs text-dim">{those[0].part}</p>}
           {those.map((choice, index) => {
-            const key = `${index} ${choice.label}`, look = { className: `${row} min-h-12 gap-3`, children: inside(choice), onClick: choice.act };
+            const key = `${index} ${choice.label}`, look = { disabled: choice.off, className: `${row} min-h-12 gap-3 disabled:opacity-50`, children: inside(choice), onClick: choice.act };
             // what leads to others to choose from leaves it open
             return choice.into ? <button key={key} type="button" {...look} /> : <Drawer.Close key={key} {...look} {...choice.uses} {...choice.href && { nativeButton: false, render: <a href={choice.href} data-replace={choice.replace} /> }} />;
           })}

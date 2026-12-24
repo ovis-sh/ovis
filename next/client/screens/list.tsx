@@ -109,7 +109,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   };
   const trees = pcs.map((pc) => ({ pc, branches: branchesOf(pc).flatMap((branch) => fitsOf(pc, branch)) })), nothing = trees.every(({ branches }) => branches.length === 0);
 
-  const on = pcAt(pcs, chosen) ?? own, keys = written("search")?.replaceAll("+", " ").replace("Shift", "⇧");
+  const on = pcAt(all, chosen) ?? own, keys = written("search")?.replaceAll("+", " ").replace("Shift", "⇧");
   const plus = isOn(on) && canBegin(all, on) && <a className={`${BUTTON} text-dim`} href={`${HOME}${on.address}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
   if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></section>;
   return (
@@ -168,7 +168,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
         </div>
       </div>
       {everyone.length > 0 && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen(half)) fold(half); }}
-        className="relative z-10 h-px flex-none cursor-row-resize bg-line outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 hover:bg-line-strong focus-visible:bg-accent active:bg-accent touch:before:-top-4 touch:before:h-8 touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
+        className="relative z-10 h-px flex-none cursor-row-resize bg-line outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 hover:bg-line-strong focus-visible:bg-accent active:bg-accent touch:before:inset-x-[calc(50%-3rem)] touch:before:-top-6 touch:before:h-8 touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
       {everyone.length > 0 && <Agents places={everyone} searching={word !== ""} open={agents} turn={() => fold(half)} menuOf={({ pc, pane }) => menuOf("agent", pc, pane.id)} {...{ statusOf, chosen, sent, isOpen, fold }} />}
       {newHere && !away && <newHere.NewHere />}
       <footer className="flex-none border-t border-line pb-safe">
@@ -182,21 +182,26 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   );
 }
 
-/** The other PCs: a press goes to what was open last on one, or to new work where nothing is. It says on which one is, where that is not the PC the page came from. */
+/** The other PCs: a press goes to what was open last on one, or to new work where nothing is; one that is off and of which nothing is known leads nowhere. It says on which one is, where that is not the PC the page came from. */
 function PcButton({ all, pcs, on, own, backAt }: { all: readonly PcView[]; pcs: readonly PcView[]; on: PcView; own: PcView; backAt: (pc: PcView) => Place | undefined }) {
   const hint = (pc: PcView): string => {
-    const waiting = workspacesOf(pc).flatMap((workspace) => panesNow(pc, workspace)).filter(({ agent, status }) => agent && status === "blocked").length;
-    return isAway(all, pc) ? t.connection[pc.connection === "update" ? "off" : pc.connection] : waiting > 0 ? t.needYou(waiting) : "";
+    const waiting = workspacesOf(pc).flatMap((workspace) => panesNow(pc, workspace)).filter(({ agent, status, failed }) => agent && (status === "blocked" || failed)).length;
+    return isAway(all, pc) ? pc.connection === "update" ? t.updateOvis : t.connection[pc.connection] : waiting > 0 ? t.needYou(waiting) : "";
   };
   return <More label={t.pcsNow(on.name)} align="start" look={on === own ? `${TOOL} text-dim aria-expanded:bg-hover` : "flex h-8.5 max-w-28 min-w-8.5 flex-none items-center gap-1.5 rounded-sm px-2.25 text-accent hover:bg-hover aria-expanded:bg-hover touch:h-11 touch:px-3.25"}
     trigger={<><Monitor size={16} className="flex-none" />{on !== own && <span className={`min-w-0 truncate ${SMALL}`}>{on.name}</span>}</>} choices={[
-      ...pcs.map((pc, index): Choice => { const place = backAt(pc); return { icon: Monitor, label: pc.name, hint: hint(pc), on: pc === on, href: place ? linkTo(pc, place.pane.id) : `${HOME}${pc.address}/new`, ...index === 0 ? { part: t.pcs } : {} }; }),
+      ...pcs.map((pc, index): Choice => {
+        const place = backAt(pc), leads = place ? { href: linkTo(pc, place.pane.id) } : isOn(pc) && canBegin(all, pc) ? { href: `${HOME}${pc.address}/new` } : { off: true };
+        return { icon: Monitor, label: pc.name, hint: hint(pc), on: pc === on, ...leads, ...index === 0 ? { part: t.pcs } : {} };
+      }),
       ...own.watch ? [] : [{ icon: Plus, label: t.addPc, part: "", href: settingsAt("environments") }, { icon: Settings, label: t.managePcs, href: settingsAt("environments") }],
     ]} />;
 }
 
+/** The colours a workspace can have: four the theme has for code, and four more. */
+const TAGS = ["s-type", "s-meta", "s-string", "s-number", "tag-0", "tag-1", "tag-2", "tag-3"];
 /** The colour of a workspace, always the same for one id: the PC gives that, and every device hears the same. */
-const tagOf = (id: string): string => `var(--tag-${Array.from(id).reduce((sum, char) => (sum * 31 + char.codePointAt(0)!) % 8191, 7) % 8})`;
+const tagOf = (id: string): string => `var(--${TAGS[Array.from(id).reduce((sum, char) => (sum * 31 + char.codePointAt(0)!) % 8191, 7) % 8]!})`;
 const Tag = ({ id }: { id: string }) => <i aria-hidden className="block size-2.5 flex-none rounded-[3px]" style={{ background: tagOf(id) }} />;
 
 const FOLDS = "ovis:next-folds";
