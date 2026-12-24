@@ -722,6 +722,15 @@ it("tells its clock only to a phone that offered to take it: an older phone refu
   }
 });
 
+it("tells what may be done with a file only to who asks the new API: an older phone refuses the header", async () => {
+  const f = fixture(), asked: (string | null)[] = [];
+  const link = await relayConnection(f, { dispatch: async (request) => { asked.push(request.headers.get("if-match")); return new Response(null, { status: 204, headers: { allow: "GET, PUT" } }); } });
+  await link.auth(await relayDevice(f));
+  const allows = async (path: string) => (await link.open(path, { headers: [["if-match", '"1"']] }).response).headers.get("allow");
+  expect([await allows("/v1/files?path=a.txt&pane=p"), await allows("/api/fs/file?path=a.txt")]).toEqual(["GET, PUT", null]);
+  expect(asked).toEqual(['"1"', '"1"']);
+});
+
 it("renders pages without an absolute page-media origin over the relay", async () => {
   const f = fixture();
   const dir = mkdtempSync(join(tmpdir(), "ovis-relay-page-"));

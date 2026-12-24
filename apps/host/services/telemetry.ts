@@ -20,7 +20,7 @@ import { localQuality } from "../runtime/quality.ts";
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { ACTIVE_LATE_DAYS, countBucket, COUNTS_LATE_DAYS, emptyUsage, harnessOf, sameUsage, type TelemetryAnswerWay, TELEMETRY_COUNT_MAX, telemetrySettings, type TelemetryActive, type TelemetryBucket, type TelemetryChange, type TelemetryCounter, type TelemetryCounts, type TelemetryCountsChange, type TelemetryCountSide, type TelemetryEvent, type TelemetryHarness, type TelemetryIngress, type TelemetryRuntime, type TelemetryStatus, type TelemetrySurface, type TelemetryUsage, type TelemetryUsageCount } from "../../../packages/protocol/telemetry.ts";
+import { ACTIVE_LATE_DAYS, countBucket, COUNTS_LATE_DAYS, emptyUsage, harnessOf, sameUsage, type TelemetryAnswerWay, TELEMETRY_COUNT_MAX, telemetrySettings, type TelemetryActive, type TelemetryBucket, type TelemetryChange, type TelemetryCounter, type TelemetryCounts, type TelemetryCountsChange, type TelemetryCountSide, type TelemetryEvent, type TelemetryHarness, type TelemetryRuntime, type TelemetryStatus, type TelemetryUsage, type TelemetryUsageCount } from "../../../packages/protocol/telemetry.ts";
 import { COUNTS_ON, NOTICE_VERSION, SETTINGS_LIST } from "../../../packages/protocol/telemetry-notice.ts";
 import type { TelemetrySettingsReading } from "../../../packages/protocol/telemetry-settings.ts";
 import { closeSettingsDay, emptyLedger, readSettings, settingsMessage } from "./telemetry-settings.ts";
@@ -30,7 +30,7 @@ import { errorResponse } from "../herdr/worded-errors.ts";
 import { heldStateFolderPath, type StateFolderHold } from "../platform/state-folder.ts";
 import { FileBusyError } from "../platform/file-pool.ts";
 import { updateRequestAllowed } from "./updates/update-api.ts";
-import { TELEMETRY_URL, ACTIVE_URL, COUNTS_URL, SETTINGS_URL, FILE, OFF_FILE, MIGRATED_MARK, LOCK_FILE, LOCK_WAIT_MS, heldLocks, CHANGE_BUSY, sleepSync, staleLock, SEND_TIMEOUT_MS, START_DELAY_MS, NOTICE_GRACE_MS, COUNTS_SETTLE_MS, USAGE_RESEND_MS, MAX_CHANGE_BYTES, claimSend, type ActiveDay, type VisitPane, withPanes, withKind, type Timer, type PaneWait, MAX_WAITS, utcDay, sameHarnesses, message, readActive, widthCounts, type Saved, type Env, telemetryBlocked, installMethod, telemetryChange, offMark, pageGeneration, fileSaysOn, keptDiffers, readSaved } from "./telemetry-records.ts";
+import { TELEMETRY_URL, ACTIVE_URL, COUNTS_URL, SETTINGS_URL, FILE, OFF_FILE, MIGRATED_MARK, LOCK_FILE, LOCK_WAIT_MS, heldLocks, CHANGE_BUSY, sleepSync, staleLock, SEND_TIMEOUT_MS, START_DELAY_MS, NOTICE_GRACE_MS, COUNTS_SETTLE_MS, USAGE_RESEND_MS, MAX_CHANGE_BYTES, claimSend, type ActiveDay, type VisitPane, withPanes, withKind, type Timer, type PaneWait, MAX_WAITS, type TelemetryVisit, utcDay, sameHarnesses, message, readActive, widthCounts, type Saved, type Env, telemetryBlocked, installMethod, telemetryChange, offMark, pageGeneration, fileSaysOn, keptDiffers, readSaved } from "./telemetry-records.ts";
 
 export class Telemetry {
   private saved: Saved;
@@ -242,7 +242,8 @@ export class Telemetry {
     const entry = this.saved.counts.find((known) => known.day === day);
     return { event: "counts", day, install_id: this.saved.install_id, version: entry?.version ?? this.options.version, narrow: widthCounts(entry?.narrow ?? null), wide: widthCounts(entry?.wide ?? null),
       // a day kept by an app that counted no features says so by having no `host`: they are not known, not unused
-      ...(entry !== undefined && entry.host === undefined ? {} : { host: widthCounts(entry?.host ?? null) ?? { counts: {}, shown: [] } }) };
+      ...(entry !== undefined && entry.host === undefined ? {} : { host: widthCounts(entry?.host ?? null) ?? { counts: {}, shown: [] } }),
+      ...(entry !== undefined && entry.next_narrow === undefined && entry.next_wide === undefined ? {} : { next_narrow: widthCounts(entry?.next_narrow ?? null), next_wide: widthCounts(entry?.next_wide ?? null) }) };
   }
 
   private activeMessage(entry?: { day: string; harnesses: TelemetryHarness[]; usage: TelemetryUsage }): TelemetryActive {
@@ -255,7 +256,7 @@ export class Telemetry {
       arch: this.options.arch ?? process.arch,
       install_method: installMethod(this.options.env),
       harnesses: [...(entry?.harnesses ?? [])],
-      usage: entry ? { ...entry.usage, surfaces: [...entry.usage.surfaces], ingress: [...entry.usage.ingress] } : emptyUsage(),
+      usage: entry ? { ...entry.usage, surfaces: [...entry.usage.surfaces], ingress: [...entry.usage.ingress], ...entry.usage.next_surfaces && { next_surfaces: [...entry.usage.next_surfaces] } } : emptyUsage(),
       runtime: this.options.runtime ?? "herdr",
     };
   }
@@ -447,8 +448,10 @@ export class Telemetry {
 
   /** One answer that went the given way: counted under its way, and as a prompt answer when it went from Ovis. */
   private tallyAnswer(way: TelemetryAnswerWay, generation: number | null): void {
-    if (generation === null || generation !== this.saved.forgotten) return;
+    if (generation === null) return;
     this.countToday(`the ${way} answer count`, (entry) => {
+      // read anew under the lock: another server may have turned the counts off and on since
+      if (generation !== this.saved.forgotten) return false;
       const count = Math.min((entry.answer_counts[way] ?? 0) + 1, TELEMETRY_COUNT_MAX);
       entry.answer_counts = { ...entry.answer_counts, [way]: count };
       const bucket = countBucket(count) as TelemetryBucket;
@@ -503,7 +506,7 @@ export class Telemetry {
   }
 
   /**
-   * Adds what a browser used in one width, or what ran without one (`host`), to today's counts (each to TELEMETRY_COUNT_MAX) under the running
+   * Adds what a browser used in one width of either client, or what ran without one (`host`), to today's counts (each to TELEMETRY_COUNT_MAX) under the running
    * version; never while usage is not counted (off, blocked, or the current notice not shown), so nothing
    * pressed before the notice is kept. It sends nothing by itself.
    */
@@ -518,7 +521,7 @@ export class Telemetry {
       this.prune();
       let entry = this.saved.counts.find((known) => known.day === day);
       if (!entry) {
-        entry = { day, version: this.options.version, narrow: null, wide: null, host: null };
+        entry = { day, version: this.options.version, narrow: null, wide: null, host: null, next_narrow: null, next_wide: null };
         this.saved.counts = [...this.saved.counts, entry].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
       }
       entry.version = this.options.version;
@@ -792,7 +795,7 @@ export class Telemetry {
     clearTimeout(this.timer); this.abort?.abort(); this.activeTimer?.clear(); this.activeAbort?.abort(); this.countsTimer?.clear(); this.countsAbort?.abort(); this.settingsAbort?.abort();
   }
 
-  active(agents: readonly VisitPane[] | Promise<readonly VisitPane[]>, visit: { surface?: TelemetrySurface | null | undefined; ingress?: TelemetryIngress | null | undefined } = {}): Promise<void> {
+  active(agents: readonly VisitPane[] | Promise<readonly VisitPane[]>, visit: TelemetryVisit = {}): Promise<void> {
     const day = utcDay(this.now());
     // the counter the visit is recorded under, or null when it is not kept: while off, before the current notice, when its
     // write failed, or when another server held the lock
@@ -808,11 +811,12 @@ export class Telemetry {
       }
       const today = this.saved.active.find((entry) => entry.day === day);
       if (today) {
-        const surfaces = withKind(today.usage.surfaces, visit.surface);
+        const surfaces = withKind(today.usage.surfaces, visit.next ? null : visit.surface);
+        const next_surfaces = withKind(today.usage.next_surfaces ?? [], visit.next ? visit.surface : null);
         const ingress = withKind(today.usage.ingress, visit.ingress);
-        if (!today.visited || surfaces.join() !== today.usage.surfaces.join() || ingress.join() !== today.usage.ingress.join()) {
+        if (!today.visited || surfaces.join() !== today.usage.surfaces.join() || next_surfaces.join() !== (today.usage.next_surfaces ?? []).join() || ingress.join() !== today.usage.ingress.join()) {
           today.visited = true;
-          today.usage = { ...today.usage, surfaces, ingress };
+          today.usage = { ...today.usage, surfaces, ingress, next_surfaces };
           changed = true;
         }
       }

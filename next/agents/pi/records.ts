@@ -2,7 +2,9 @@ import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Records } from "../agent.ts";
+import type { Runs } from "../../protocol/v1.ts";
 import { type Json, jsonlRecords, type NoteKind, patched, type Told } from "../jsonl.ts";
+import { modelOf } from "./models.ts";
 
 /** A file's folder is named after the one pi ran in, `/` as `-`: whole in pi's own, from the home folder on in omp's. */
 const inFolder = (name: string, folder: string): boolean =>
@@ -51,6 +53,8 @@ export function tell(line: Json): Told[] {
     case "custom_message": return line["display"] === false ? []
       : line["customType"] === "skill-prompt" ? user(line, `/skill:${line["details"]?.name} ${line["details"]?.args ?? ""}`)
       : note(line, textOf(line["content"]).replace(/^<system-(?:notice|reminder)>\s*([^]*?)\s*<\/system-(?:notice|reminder)>$/, "$1"));
+    case "model_change": return ran(modelOf(line["provider"], line["modelId"]));
+    case "thinking_level_change": return typeof line["thinkingLevel"] === "string" ? [{ type: "runs", runs: { effort: line["thinkingLevel"] } }] : [];
     case "message": break;
     default: return [];
   }
@@ -69,6 +73,7 @@ export function tell(line: Json): Told[] {
         return text?.trim() ? [{ type: block["type"], at, text }] : [];
       }),
       ...note(line, message["errorMessage"]).map((told) => ({ ...told, failed: true as const })),
+      ...ran(modelOf(message["provider"], message["model"])),
       ...message["stopReason"] === "toolUse" ? [] : [{ type: "over" as const }],
     ];
     case "toolResult": return [{ type: "answer", call: message["toolCallId"], ok: message["isError"] !== true, text: textOf(message["content"]), ...EDITS.test(message["toolName"]) && { edits: editedBy(message["details"] ?? {}) } }];
@@ -80,6 +85,8 @@ export function tell(line: Json): Told[] {
     default: return [];
   }
 }
+
+const ran = (model: Runs["model"]): Told[] => model ? [{ type: "runs", runs: { model } }] : [];
 
 const EDITS = /^(?:edit|write|apply_patch)$/;
 /** omp and OmO name the files of an edit in its result, each in its own way. */
