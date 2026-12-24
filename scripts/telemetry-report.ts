@@ -16,7 +16,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TELEMETRY_HARNESSES } from "../packages/protocol/telemetry.ts";
 import { FEATURE_ROWS, FEATURE_USE, FEATURES_COLUMN_QUERY, FEATURES_QUERY, featureUse } from "./telemetry-features-report.ts";
-import { screens, SCREENS_COLUMN_QUERY, SCREENS_QUERIES } from "./telemetry-screens-report.ts";
+import { screens, SCREENS_COLUMN_QUERY, SCREENS_QUERY } from "./telemetry-screens-report.ts";
 import {
   SETTING_CHOICES, SETTING_OUTCOMES, SETTING_SIDES, SETTING_STATES, SETTING_USE, SETTING_USES, settingChoices, settingOutcomes, settingSides, SETTINGS_QUERIES, SETTINGS_TABLE_QUERY, settingUses,
 } from "./telemetry-settings-report.ts";
@@ -159,18 +159,18 @@ if (import.meta.main) {
   const keepsFeatures = Number((await ask(FEATURES_COLUMN_QUERY))[0]?.["tables"]) > 0;
   if (keepsFeatures) await ask(FEATURES_QUERY);
   const keepsScreens = Number((await ask(SCREENS_COLUMN_QUERY))[0]?.["tables"]) > 0;
-  const asked = keepsScreens ? [await ask(SCREENS_QUERIES[0]!), await ask(SCREENS_QUERIES[1]!)] as const : null;
+  const asked = keepsScreens ? await ask(SCREENS_QUERY) : null;
   const rowsOf = (title: string) => results.find((result) => result.title === title)?.rows ?? [];
-  if (asked) results.push(...screens(...asked));
+  if (asked) results.push(...screens(asked));
   results.push({ title: COUNTER_SHARES, rows: counterShares(rowsOf(COUNTS_INSTALLS), rowsOf(COUNTS_BUCKETS), rowsOf(COUNTS_PER_INSTALL)) });
   results.push({ title: FEATURE_USE, rows: featureUse(rowsOf(FEATURE_ROWS)) });
   results.push({ title: SETTING_SIDES, rows: settingSides(rowsOf(SETTING_STATES)) });
   results.push({ title: SETTING_OUTCOMES, rows: settingOutcomes(rowsOf(SETTING_STATES)) });
   results.push({ title: SETTING_CHOICES, rows: settingChoices(rowsOf(SETTING_STATES)) });
   results.push({ title: SETTING_USES, rows: settingUses(rowsOf(SETTING_USE)) });
-  const shown = results.filter(({ title }) => ![...QUERIES, SETTINGS_TABLE_QUERY, ...SETTINGS_QUERIES, FEATURES_COLUMN_QUERY, FEATURES_QUERY, SCREENS_COLUMN_QUERY, ...SCREENS_QUERIES].find((query) => query.title === title)?.hidden);
+  const shown = results.filter(({ title }) => ![...QUERIES, SETTINGS_TABLE_QUERY, ...SETTINGS_QUERIES, FEATURES_COLUMN_QUERY, FEATURES_QUERY, SCREENS_COLUMN_QUERY, SCREENS_QUERY].find((query) => query.title === title)?.hidden);
   const heading = "Telemetry report";
-  const note = `Run at ${new Date().toISOString()}. Counts are a trend, not an audit (apps/telemetry/README.md).${keepsSettings ? "" : " This database has no setting_states table yet: nothing is known of any setting."}${keepsFeatures ? "" : " Its counts have no host column yet: nothing is known of any feature."}${keepsScreens ? "" : " Nor a column for the new screens."}`;
+  const note = `Run at ${new Date().toISOString()}. Counts are a trend, not an audit (apps/telemetry/README.md).${keepsSettings ? "" : " This database has no setting_states table yet: nothing is known of any setting."}${keepsFeatures ? "" : " Its counts have no host column yet: nothing is known of any feature."}${keepsScreens ? " Every table of buttons and features that does not name the new screens is of today's alone." : " Nor a column for the new screens."}`;
   writeFileSync(out, [`# ${heading}\n\n${note}`, ...shown.map(({ title, rows }) => `## ${title}\n\n${table(rows)}`)].join("\n\n") + "\n");
   if (page) writeFileSync(page, html(`${heading} · ${note}`, shown));
   console.log(`telemetry report: ${shown.length} tables written to ${out}${page ? ` and ${page}` : ""}`);

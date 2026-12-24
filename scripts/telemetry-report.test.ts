@@ -258,7 +258,7 @@ describe.skipIf(process.platform === "win32")("telemetry report", () => {
   it("reads the settings, the features and the new screens too where the receiver keeps them", async () => {
     const result = await run(false, '[{"results":[{"tables":1}],"success":true}]');
     expect(result.exitCode).toBe(0);
-    expect(result.calls).toHaveLength(QUERIES.length + 1 + SETTINGS_QUERIES.length + 2 + 3);
+    expect(result.calls).toHaveLength(QUERIES.length + 1 + SETTINGS_QUERIES.length + 2 + 2);
     expect(result.calls.some((call) => /\b(INSERT|UPDATE|DELETE|DROP|ALTER)\b/i.test(call))).toBe(false);
     expect(result.report).not.toContain("no setting_states table yet");
     expect(result.report).not.toContain("no host column yet");
