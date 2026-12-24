@@ -54,6 +54,8 @@ export interface OpenPanel {
   url: string;
   profile?: string | undefined;
   placement?: BrowserPanelPlacement | undefined;
+  /** the pane's agent asked, not a person at a window */
+  byAgent?: boolean | undefined;
 }
 
 export interface BrowserPanelsOptions {
@@ -104,6 +106,8 @@ export class BrowserPanels {
   private readonly panels = new Map<string, KeptPanel>();
   /** the owners read ahead of this PC's kept roster, by panel and tab, each with when it was read (ROSTER_LAG_MS) */
   private readonly ahead = new Map<string, number>();
+  /** by pane of this PC, the panel its agent opened last since this server started, and when */
+  private readonly byAgents = new Map<string, { id: string; at: number }>();
   /** set while an owner is held for having been read ahead: the rosters are asked again then, whether or not one changes */
   private recheck: ReturnType<typeof setTimeout> | undefined;
   private readonly path: string;
@@ -183,6 +187,14 @@ export class BrowserPanels {
     return () => { this.listeners.delete(listener); };
   }
 
+  /** The page the pane's agent opened last, as long as a tab holds it. */
+  openedByAgent(paneId: string): { url: string; at: number } | undefined {
+    const opened = this.byAgents.get(paneId);
+    const panel = opened && this.panels.get(opened.id);
+    if (opened && !panel) this.byAgents.delete(paneId);
+    return opened && panel && { url: panel.url, at: opened.at };
+  }
+
   private held(id: string): KeptPanel {
     const panel = this.panels.get(id);
     if (panel === undefined) throw new BrowserPanelRefused("browser_panel_closed");
@@ -234,7 +246,7 @@ export class BrowserPanels {
    * a new one. A localhost page is the pane's own PC's; a site opens on this PC alone, whose agent browser draws it.
    * Every refusal leaves what is kept as it was.
    */
-  async open({ machineId, paneId, url: given, profile, placement }: OpenPanel): Promise<BrowserPanel> {
+  async open({ machineId, paneId, url: given, profile, placement, byAgent }: OpenPanel): Promise<BrowserPanel> {
     const url = browserPanelUrl(given);
     if (url === null) throw new BrowserPanelRefused("browser_not_web");
     const drawn = drawnBy(url);
@@ -252,6 +264,7 @@ export class BrowserPanels {
       this.panels.set(panel.id, panel);
     }
     this.listed.add(machineId);
+    if (byAgent) this.byAgents.set(paneId, { id: panel.id, at: this.now() });
     const held = panel.owners.find((kept) => kept.tab_id === owner.tab_id);
     if (held === undefined || !sameOwner(held, owner)) {
       panel.owners = [...panel.owners.filter((kept) => kept !== held), owner];

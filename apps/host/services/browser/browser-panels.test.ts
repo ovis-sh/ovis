@@ -59,6 +59,29 @@ describe("opening a panel", () => {
     expect(panels.list()).toHaveLength(3);
   }));
 
+  it("knows the page an agent opened last from its pane as long as a tab holds it, and none that a person opened", () => withTempDir("ovis-panels-", async (dir) => {
+    let now = 1_000;
+    const panels = new BrowserPanels({ stateDir: dir, machines: here, now: () => now++ });
+    const open = (paneId: string, url: string, byAgent?: boolean) => panels.open({ machineId: "local", paneId, url, byAgent });
+    await open("w1:p1", "http://localhost:3000/");
+    expect(panels.openedByAgent("w1:p1")).toBeUndefined();
+    const first = await open("w1:p1", "http://localhost:5173/", true);
+    const opened = panels.openedByAgent("w1:p1");
+    expect(opened?.url).toBe("http://localhost:5173/");
+    await open("w1:p1", "http://localhost:3000/");
+    expect(panels.openedByAgent("w1:p1")).toEqual(opened);
+    // the same page once more is news again
+    await open("w1:p1", "http://localhost:5173/", true);
+    expect(panels.openedByAgent("w1:p1")!.at).toBeGreaterThan(opened!.at);
+    const site = await open("w1:p1", "https://example.com/", true);
+    expect(panels.openedByAgent("w1:p1")?.url).toBe("https://example.com/");
+    expect(panels.openedByAgent("w1:p2")).toBeUndefined();
+    panels.close(first.id);
+    expect(panels.openedByAgent("w1:p1")?.url).toBe("https://example.com/");
+    panels.close(site.id);
+    expect(panels.openedByAgent("w1:p1")).toBeUndefined();
+  }));
+
   it("refuses an address that is no web page", () => withTempDir("ovis-panels-", async (dir) => {
     const panels = registry(dir, here());
     for (const url of ["file:///etc/passwd", "chrome://settings", "javascript:alert(1)", "data:text/html,x", "http://user:pw@example.com/"]) {
