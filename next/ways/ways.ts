@@ -475,6 +475,46 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay gets later"]);
   } },
 
+  "a file on a slow line says how far it is, loses one piece with a cut or a reload, and is taken back on its way": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    const from: number[] = [], bytes = 5 * 16 * 1024, buffer = Buffer.alloc(bytes), goOn: ((arrives: boolean) => void)[] = [], mine = page.locator(".mine", { hasText: "read this" });
+    pc.takes = (at) => new Promise((resolve) => { from.push(at); goOn.push(resolve); });
+    const next = async (arrives: boolean): Promise<void> => { const { length } = from; goOn.at(-1)!(arrives); await until(() => from.length > length); };
+    const sends = async (): Promise<void> => { await page.locator("input[type=file]").setInputFiles({ name: "report.pdf", mimeType: "application/pdf", buffer }); await write(page, "read this"); };
+    await sends();
+    await until(() => from.length === 1);
+    await next(true);
+    await see(mine.getByText(/^Sending… \d\d %/));
+    const [, second] = from as [number, number];
+    await next(false);
+    equal(from.at(-1), second);
+    await see(mine.getByText(/^Sending… \d\d %/));
+    // a private window of WebKit, as this one, keeps no file for the next page
+    if (page.context().browser()!.browserType().name() !== "webkit") {
+      await page.reload();
+      await until(() => from.length === 4);
+      // it asks how much is there
+      equal(from.at(-1), 0);
+      await next(true);
+      equal(from.at(-1), second);
+    }
+    pc.takes = async () => true;
+    goOn.at(-1)!(true);
+    await until(() => pc.typed.length === 1);
+    deepEqual([pc.typed, pc.uploads], [["pay gets read this /shop/.ovis/report.pdf"], [{ name: "report.pdf", size: bytes }]]);
+    pc.takes = (at) => new Promise((resolve) => { from.push(at); goOn.push(resolve); });
+    const { length } = from;
+    await sends();
+    await until(() => from.length === length + 1);
+    await next(true);
+    await mine.last().getByRole("button", { name: "Cancel" }).tap();
+    goOn.at(-1)!(true);
+    equal(await box(page).inputValue(), "read this");
+    equal(pc.typed.length, 1);
+  } },
+
   "a message written for a conversation that is over goes nowhere, until it is sent again": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
