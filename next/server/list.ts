@@ -34,7 +34,7 @@ export class List {
   /** By pane, until when it is looked at because something was typed into it. */
   #expected = new Map<string, number>();
 
-  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly quiet: (pane: string) => boolean = () => false, private readonly told: () => Pick<Pc, "server" | "others" | "usage"> = () => ({})) {
+  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly alerts: (pane: string) => Pick<Pane, "quiet" | "finish"> = () => ({}), private readonly told: () => Pick<Pc, "server" | "others" | "usage"> = () => ({})) {
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [] };
   }
 
@@ -103,7 +103,7 @@ export class List {
       const { version, workspaces, tabs, panes: found, marks } = await this.runtime.read(), panes = this.#names.of(found, tabs);
       const [placed, rested, chats] = await Promise.all([this.#repos.place(workspaces), this.rests.of(panes, marks), this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]), first = this.#pc.version === null;
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id), ...this.told() };
-      this.#take([this.#pc, ...this.#pulls.place(placed), ...tabs, ...rested.map((pane) => ({ ...pane, ...this.#working.has(pane.id) ? { status: "working" as const } : {}, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...this.quiet(pane.id) ? { quiet: true } : {} })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
+      this.#take([this.#pc, ...this.#pulls.place(placed), ...tabs, ...rested.map((pane) => ({ ...pane, ...this.#working.has(pane.id) ? { status: "working" as const } : {}, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...this.alerts(pane.id) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), ...this.told() };

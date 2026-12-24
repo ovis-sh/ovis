@@ -54,6 +54,9 @@ interface Viewer {
   wish: number;
 }
 
+/** What a terminal says by itself, and nobody typed: where the mouse is, its colours, that it is looked at. */
+const REPORTS = ["[<", "[M", "[?", "[I", "[O", "]1"].map((start) => `\x1b${start}`);
+
 /** The terminals people look at and type into, each open once for all of them. */
 export class Terminals {
   readonly #rooms = new Map<string, Room>();
@@ -61,7 +64,8 @@ export class Terminals {
   readonly #leaving = new Map<string, Promise<void>>();
   readonly #viewers = new Map<string, Viewer>();
 
-  constructor(private readonly runtime: Runtime, private readonly turns: Turns) {}
+  /** `typed`: a person typed into this pane. */
+  constructor(private readonly runtime: Runtime, private readonly turns: Turns, private readonly typed: (pane: string) => void = () => {}) {}
 
   /** `may`: whether it may type, and size the terminal, or only look, and `until` when it may do neither any more. null: the address is not as it has to be. */
   connect(pane: string, query: URLSearchParams, may: boolean, until?: Until): Wired | null {
@@ -213,6 +217,8 @@ export class Terminals {
         this.#leave(viewer, false);
         return wire?.close(AGAIN);
       }
+      const begins = new TextDecoder().decode(own.subarray(0, 3));
+      if (!REPORTS.includes(begins)) this.typed(room.pane);
       viewer.typed += own.length;
       say(viewer, { type: "typed", bytes: viewer.typed });
     });

@@ -5,7 +5,7 @@ import { until } from "./live.fixture.ts";
 import type { Runtime } from "./runtime.ts";
 
 const runtime = { kind: "herdr", read: async () => ({ version: "1", workspaces: [], tabs: [], panes: [], marks: new Map() }) } as unknown as Runtime;
-const quiet: Host = { usage: () => false, hidden: () => null, order: () => [], kept: [], access: () => "all", muted: () => false, server: () => undefined, others: () => [], ask: async () => Response.json({}, { status: 404 }) };
+const quiet: Host = { usage: () => false, hidden: () => null, order: () => [], kept: [], access: () => "all", finish: () => undefined, typed: () => {}, seen: () => {}, muted: () => false, server: () => undefined, others: () => [], ask: async () => Response.json({}, { status: 404 }) };
 const desk: Pc = { kind: "pc", name: "far", runtime: "herdr", version: "1", problem: null, workspaces: [] };
 
 const ends: (() => void)[] = [];

@@ -93,7 +93,7 @@ export class News {
       const news = asked ? !this.#asked.has(asked) && wantsQuestion(question) : rest !== null && before !== undefined && (before.told === null || (rest === "failed" && before.told === "done")) && wantsRest(pane, working);
       // one that cannot be read yet may turn out to ask for something they do want to hear of
       if (asked && (old || news || question.options.length > 0)) this.#asked.add(asked);
-      known.set(pane.id, { busy, working, told: rest && (old || !before ? "failed" : news ? rest : before.told) });
+      known.set(pane.id, { busy, working, told: rest && (old || !before ? "failed" : news || pane.finish === "told" ? rest : before.told) });
       if (news && !old && !pane.quiet && !silent) found.push({ key: asked ?? `${address}|${pane.id} ${rest} ${pane.since}`, address, pane, question });
     }
     this.#known.set(address, known);
@@ -124,8 +124,10 @@ function wantsQuestion({ options }: Question): boolean {
 }
 
 /** Work whose beginning nobody saw counts as long. */
-function wantsRest({ failed, since }: Pane, working: number | null): boolean {
+function wantsRest({ failed, since, finish }: Pane, working: number | null): boolean {
   if (failed) return settings.alerts?.error === true;
   if (!settings.alerts || settings.alerts.done === "off") return false;
-  return settings.alerts.done === "always" || working === null || since === undefined || since - working >= LONG_MS;
+  // one that is held may be told later
+  if (!settings.alerts.workers && (finish === "held" || finish === "told")) return false;
+  return settings.alerts.done === "always" || finish === "long" || working === null || since === undefined || since - working >= LONG_MS;
 }

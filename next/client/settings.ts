@@ -39,11 +39,12 @@ export const settings = {
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
   /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
   quickReplies: Array.isArray(replies) ? replies.filter((text): text is string => typeof text === "string" && text.trim() !== "") : null,
-  /** What somebody wants to be told of while the page is open: of what an agent asks, may do or stopped on, and of finished work, all of it or what took long. */
+  /** What somebody wants to be told of while the page is open: of what an agent asks, may do or stopped on, and of finished work, all of it or what took long; `workers`: also where another agent gave the work and hears of it. */
   alerts: all["alertsOn"] === false ? null : {
     question: all["alertInput"] !== false,
     permission: (heard["permission"] ?? all["alertInput"]) !== false,
     error: heard["error"] !== false,
+    workers: heard["workers"] === true,
     done: oneOf("alertDone", ["off", "long", "always"]) ?? "long",
   },
   /** The keys somebody chose for themselves, by the old client's names; null where they want none. */
