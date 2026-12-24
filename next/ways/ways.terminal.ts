@@ -1276,17 +1276,24 @@ export const TERMINAL_WAYS: Ways = {
     await open(TERMINAL);
     await shows(page, "harbour");
     const at = await drawnAt(page, "harbour"), beside = await drawnAt(page, "see");
+    const marks = face(page).locator(".xterm-selection div");
     const mark = async (): Promise<void> => {
       await page.mouse.dblclick(...at);
+      await see(quote);
       await page.mouse.move(600, 400, { steps: 5 });
+      await gone(marks.first());
       await see(quote);
     };
-    // the next press or key says that nobody wants it
-    await mark();
-    await page.mouse.click(...beside);
-    await gone(quote);
-    await mark();
-    await page.keyboard.press("Shift+Tab");
+    // whatever else somebody does there says that nobody wants it
+    for (const act of [() => page.mouse.click(...beside), () => page.keyboard.press("Shift+Tab"), () => page.mouse.wheel(0, -200)]) {
+      await mark();
+      await act();
+      await gone(quote);
+    }
+    // a copy of the mark takes it away as well
+    await page.mouse.dblclick(...at);
+    await see(quote);
+    await page.keyboard.press("Control+c");
     await gone(quote);
     await mark();
     await quote.click();
