@@ -51,3 +51,24 @@ it("shows the whole command of a dialog higher than its pane from the record, of
     expect((await question()).text).toBe("Do you want to allow Claude to fetch this content?");
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
+
+it("knows a question again once the runtime says that its agent waits, and takes the same dialog asked later for another", async () => {
+  const dialog = readFileSync(join(import.meta.dir, "../agents/claude/recordings/2.1.356-approve-fetch.txt"), "utf8"), none = (): never => { throw new Error("Only looks"); };
+  let [status, mark, screen] = ["working" as "working" | "blocked", "1", dialog];
+  const runtime: Runtime = {
+    kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, history: none, running: none,
+    state: async () => ({ agent: "claude", status, mark, since: null }), screen: async () => screen,
+  };
+  const questions = new Questions(runtime, new Chats(runtime));
+  const id = async (...now: [typeof status, string, string]): Promise<string | undefined> => { [status, mark, screen] = now; return (await questions.look("a"))?.question?.id; };
+  const first = await id("working", "1", dialog);
+  expect(first).toBeString();
+  expect(await id("blocked", "2", dialog)).toBe(first);
+  // answered at the PC and asked again between two looks, and once more with a look between
+  const second = await id("blocked", "4", dialog);
+  expect(second).not.toBe(first);
+  expect(await id("working", "5", "")).toBeUndefined();
+  const third = await id("working", "5", dialog);
+  expect([first, second]).not.toContain(third);
+  expect(await id("blocked", "6", dialog)).toBe(third);
+});

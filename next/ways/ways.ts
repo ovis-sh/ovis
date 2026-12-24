@@ -691,6 +691,45 @@ export const WAYS: Ways = {
     equal(await page.title() === "1", false);
   } },
 
+  "what an agent does by a name is picked from a list, at the start of a message and within one": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.commands = [{ name: "compact", about: "Summarize" }, { name: "deploy", about: "Ship it", sign: "$", inside: true }, { name: "review", about: "Look it over", inside: true }];
+    await open();
+    const rows = page.getByRole("option");
+    await box(page).fill("/om");
+    await see(rows.filter({ hasText: "/compact" }));
+    equal(await rows.count(), 1);
+    await page.keyboard.press("Enter");
+    equal(await box(page).inputValue(), "/compact ");
+    // in the middle of one only what counts there, and only from its beginning
+    await box(page).fill("고친 뒤 /c");
+    equal(await rows.count(), 0);
+    // what stands before and after it stays, down to the end of the line
+    const back = async (steps: number): Promise<void> => { for (let i = 0; i < steps; i++) await page.keyboard.press("ArrowLeft"); };
+    await box(page).fill("고친 뒤 /rev\n그리고 끝");
+    await back(6);
+    await see(rows.filter({ hasText: "/review" }));
+    equal(await rows.count(), 1);
+    await page.keyboard.press("Escape");
+    equal(await rows.count(), 0);
+    await box(page).fill("고친 뒤 /rev 그리고");
+    await back(5);
+    await see(rows.filter({ hasText: "/review" }));
+    await page.keyboard.press("Tab");
+    equal(await box(page).inputValue(), "고친 뒤 /review 그리고");
+    // a path and a price are none
+    await box(page).fill("/usr/bin");
+    await back(7);
+    equal(await rows.count(), 0);
+    await box(page).fill("값은 $5");
+    equal(await rows.count(), 0);
+    await box(page).fill("$");
+    await rows.filter({ hasText: "$deploy" }).tap();
+    equal(await box(page).inputValue(), "$deploy ");
+    equal(await rows.count(), 0);
+    deepEqual(pc.typed, []);
+  } },
+
   "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
     pc.details.set("e1", "the whole file");
     await open();
@@ -1521,6 +1560,22 @@ export const WAYS: Ways = {
     await open("/next/");
     await page.getByRole("button", { name: "쓰래드리퍼" }).tap();
     deepEqual(await page.locator(".workspace .title").allTextContents(), ["cli-tools", "landing"]);
+  } },
+
+  "where the browser keeps no message, the comments it takes along stay until it is there": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(`Object.defineProperty(globalThis, "indexedDB", { get() { throw new Error("denied"); } }); localStorage.seeded ??= localStorage["ovis:reply-comments:pay"] = JSON.stringify([{ id: "a", quote: "a passage", comment: "why?" }])`);
+    await open();
+    await see(page.getByText("1 comment on the reply"));
+    pc.loseNext = Infinity;
+    await write(page, "and more");
+    await gone(page.getByText("1 comment on the reply"));
+    await Bun.sleep(500);
+    const waits = (): Promise<unknown> => page.evaluate("localStorage['ovis:reply-comments:pay'] ?? null");
+    ok(await waits());
+    pc.loseNext = 0;
+    await until(async () => pc.typed.length === 1 && await waits() === null);
+    deepEqual(pc.typed, ["pay gets > a passage\nwhy?\n\nand more"]);
   } },
 
   "a cut says nothing while it is short, and never moves a row": { async walk({ page, pcs, open }) {

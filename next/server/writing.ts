@@ -29,7 +29,7 @@ const AGAIN_MS = 500;
 /** So long it is looked on for somebody who left, and may be back at once: a long answer cannot be read from its middle. */
 const LINGER_MS = 10_000;
 
-interface Watched { changed: Set<() => void>; told: Told; until: number; left: number }
+interface Watched { changed: Set<() => void>; told: Told; until: number; left: number; /** Looks now, and not only at the next time. */ wake: () => void }
 /** What is known of the agent in a pane, from one look to the next. */
 interface Turn {
   agent: Agent;
@@ -69,7 +69,7 @@ export class Writing implements Source {
   constructor(private readonly runtime: Runtime, private readonly chats: Chats, private readonly list: List) {}
 
   follow(pane: string, changed: () => void): () => void {
-    const watched = this.#watched.get(pane) ?? { changed: new Set(), told: NOTHING, until: 0, left: 0 };
+    const watched = this.#watched.get(pane) ?? { changed: new Set(), told: NOTHING, until: 0, left: 0, wake: () => {} };
     watched.changed.add(changed);
     if (this.#watched.get(pane) !== watched) {
       this.#watched.set(pane, watched);
@@ -92,17 +92,19 @@ export class Writing implements Source {
   async #watch(pane: string, watched: Watched): Promise<void> {
     // the list is read only while somebody listens to it
     const listening = this.list.listen(() => {});
-    let turn: Turn | undefined, was: Pane["status"] | undefined;
-    for (; watched.changed.size > 0 || Date.now() < watched.left + LINGER_MS; await Bun.sleep(LOOK_MS)) {
-      const { agent: runs, status, background } = this.list.pane(pane) ?? {}, agent = runs && agentOf(runs.id);
+    let turn: Turn | undefined, was: Pane["status"] | undefined, seen = Date.now();
+    for (; watched.changed.size > 0 || Date.now() < watched.left + LINGER_MS; await Promise.race([Bun.sleep(LOOK_MS), new Promise<void>((resolve) => { watched.wake = resolve; })])) {
+      const { agent: runs, status, background } = this.list.pane(pane) ?? {}, agent = (runs && agentOf(runs.id)) ?? undefined;
       // herdr says for seconds of an agent at work that it does not know what that does, and of some it never does
       if ((status === "working" && !background) || (status !== was && (status === "unknown" || status === "blocked"))) this.expect(pane);
       was = status;
-      const works = (agent?.tells || agent?.writes) && Date.now() <= watched.until ? agent : undefined;
-      if (turn && turn.agent !== works) { turn.stop?.(); turn = undefined; }
-      if (works) turn ??= { agent: works, read: works.tells ? undefined : works.writes!(), stop: works.tells?.(null, () => {}), screen: "", asks: false, words: null, chat: null, mark: "", tried: 0, sought: undefined, telling: null };
-      // a pane that ends just now, or a record that is written anew: the next look tells
-      const told = turn ? await this.#look(pane, turn).catch(() => null) : { ...watched.told, text: "" };
+      // one that tells its words itself is listened to all the while, so that the first of them is not missed
+      const works = Date.now() <= watched.until, wanted = works || agent?.tells !== undefined;
+      if (turn && (turn.agent !== agent || !wanted)) { turn.stop?.(); turn = undefined; }
+      if (agent && wanted) turn ??= { agent, read: agent.tells ? undefined : agent.writes?.(), stop: agent.tells?.(null, () => {}), screen: "", asks: false, words: null, chat: null, mark: "", tried: 0, sought: undefined, telling: null };
+      // a pane that ends just now, or a record that is written anew: the next look tells. After a while nobody knows what it writes
+      const told = turn && (works || !turn.tried) ? await this.#look(pane, turn, watched).catch(() => Date.now() - seen > HOLD_MS ? { ...watched.told, text: "" } : null) : { ...watched.told, text: "" };
+      if (told) seen = Date.now();
       if (!told || (told.text === watched.told.text && (!told.text || told.conversation === watched.told.conversation))) continue;
       watched.told = told;
       for (const changed of watched.changed) changed();
@@ -112,13 +114,13 @@ export class Writing implements Source {
     (await listening)();
   }
 
-  async #look(pane: string, turn: Turn): Promise<Told> {
+  async #look(pane: string, turn: Turn, watched: Watched): Promise<Told> {
     const { agent } = turn, screen = await this.runtime.screen(pane), now = Date.now();
     if (screen !== turn.screen) {
       if (this.list.pane(pane)?.status === "unknown") this.expect(pane);
       const asks = Boolean(agent.question?.(screen));
-      if (asks && !turn.asks) {
-        // the list looks once a second, and only where the runtime says that somebody has to answer
+      // the list looks once a second, and only where the runtime says that somebody has to answer. A dialog may be drawn in parts
+      if (asks || turn.asks) {
         this.list.expect(pane);
         void this.list.news();
       }
@@ -128,23 +130,26 @@ export class Writing implements Source {
     if (!words) turn.sought = undefined;
     if (!words && turn.telling) turn.telling.part = null;
     const fresh = words !== null && words.part !== turn.telling?.part;
-    // one that tells its words itself is asked for those of its conversation, which it may have left while it tells none
-    if ((!turn.chat || fresh || (agent.tells && !words)) && ((fresh && words.part !== turn.sought) || now - turn.tried >= AGAIN_MS)) {
+    // words that it tells itself are of the conversation it was asked for. It may leave that while it tells none
+    let sure = agent.tells !== undefined;
+    if (agent.tells ? !words && now - turn.tried >= AGAIN_MS : (!turn.chat || fresh) && ((fresh && words.part !== turn.sought) || now - turn.tried >= AGAIN_MS)) {
       const { chat } = await this.chats.find(pane);
       Object.assign(turn, { tried: now, sought: words?.part });
-      if (!agent.tells) turn.chat = chat;
+      // what stays in its conversation though nothing on the screen is of that may show the words of a helper
+      if (!agent.tells) { turn.chat = chat; sure = chat?.agrees ?? false; }
       else if (chat?.sure && chat.record !== turn.chat?.record) {
         turn.stop?.();
-        Object.assign(turn, { chat, words: null });
+        Object.assign(turn, { chat, words: null, telling: null });
         const { writes } = this.chats, stop = agent.tells(chat.record, (said) => {
+          const first = !turn.words;
           turn.words = said?.text.trim() ? said : null;
           if (turn.words) writes.set(chat.record, turn.words.text); else writes.delete(chat.record);
+          if (first && turn.words) watched.wake();
         });
         turn.stop = () => { stop(); writes.delete(chat.record); };
       }
-      // what stays in its conversation though nothing on the screen is of that may show the words of a helper
-      if (fresh && turn.chat && (agent.tells ? turn.words?.part === words.part : chat?.agrees)) turn.telling = { ...turn.chat, part: words.part, at: now, mark: "", cursor: null, old: [], last: null, landed: false };
     }
+    if (fresh && turn.chat && sure) turn.telling = { ...turn.chat, part: words.part, at: now, mark: "", cursor: null, old: [], last: null, landed: false };
     const mark = await turn.chat?.records.mark(turn.chat.record) ?? "";
     // whoever looks is told at once that the record has more, and not at the list's next reading
     if (mark !== turn.mark) void this.list.news();
@@ -215,7 +220,8 @@ export class FarWriting implements Source {
     const followed = this.#followed.get(pane) ?? { changed: new Set(), told: NOTHING, gone: undefined, stream: new Stream((signal) => this.ask(`/v1/panes/${encodeURIComponent(pane)}/writing`, signal), {
       event: (said) => { const event = Written.safeParse(said).data; if (event) tell(heard(followed.told, event)); },
       end: (answer) => {
-        if (answer?.status === 404) followed.stream.close();
+        // one with an older Ovis: whoever looks next asks again
+        if (answer?.status === 404) { followed.stream.close(); if (this.#followed.get(pane) === followed) this.#followed.delete(pane); }
         // it mostly goes on at once; of a PC that is off nobody knows what it writes
         followed.gone ??= setTimeout(() => tell({ ...followed.told, text: "" }), HOLD_MS);
       },

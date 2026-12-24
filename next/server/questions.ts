@@ -39,6 +39,8 @@ export class Questions {
   #seen = new Map<string, number>();
   /** By pane, the dialog of the last look. */
   #last = new Map<string, { mark: string; asked: Asked }>();
+  /** By pane, the dialog that stood there at every look since `mark`, and the mark with which the runtime called the agent blocked for it. */
+  #stands = new Map<string, { says: string; mark: string; blocked: string | undefined }>();
 
   constructor(private readonly runtime: Runtime, private readonly chats: Chats) {}
 
@@ -62,6 +64,7 @@ export class Questions {
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
       if (told) keep(this.#last, pane, { mark: state.mark, asked: told });
       const read = told ?? (state.status === "blocked" ? UNREADABLE : null);
+      if (!read) this.#stands.delete(pane);
       // herdr calls it blocked for a question that it goes on without
       if (!read) return { state: told === false && state.status === "blocked" ? { ...state, status: "working" } : state, agent, screen, question: null };
       // nobody may answer the whole who saw only a part of it, or another whole
@@ -96,8 +99,13 @@ export class Questions {
     return `${like}~${times}`;
   }
 
-  #question(pane: string, { mark, since }: State, asked: Asked): Question {
-    const like = Bun.hash(JSON.stringify([pane, mark, asked])).toString(36);
+  #question(pane: string, { status, mark, since }: State, asked: Asked): Question {
+    const says = JSON.stringify(asked);
+    let stands = this.#stands.get(pane);
+    // the runtime calls it blocked a moment after the dialog came up, which makes no other question of it
+    if (stands?.says !== says || (stands.blocked ?? mark) !== mark) keep(this.#stands, pane, stands = { says, mark, blocked: undefined });
+    if (status === "blocked") stands.blocked = mark;
+    const like = Bun.hash(JSON.stringify([pane, stands.mark, asked])).toString(36);
     const times = this.#answered.get(like);
     const id = times ? `${like}~${times}` : like;
     if (!this.#seen.has(id)) keep(this.#seen, id, Date.now());
