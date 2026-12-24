@@ -7,7 +7,7 @@ import { type Counts, delivered } from "./counts.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Input, Runtime, State } from "./runtime.ts";
-import { Talk } from "./talk.ts";
+import { madeOf, Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 
 /** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
@@ -28,11 +28,54 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
 }
 const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, "../agents", name)).text();
 
+it("takes the words in a line for messages of its own only where they are nothing else for certain", () => {
+  const rows = Array.from({ length: 30 }, (_, i) => `row ${i}`).join("\n"), all = ["The first one", `${"x".repeat(1_199)}y`, `${rows}\n/shop/a.png`, "👍", "look\n/shop/b.png"].map((text, at) => ({ request: String(at), text }));
+  const of = (line: string, said = all): string | undefined => madeOf(line, said)?.map(({ request }) => request).join("");
+  expect(of("[Pasted Content 1200 chars] [Pasted text #4 +30 lines]\n👍 look /shop/\n  b.png")).toBe("1234");
+  expect(of("look /shop/b.png")).toBe("4");
+  // those of somebody at the terminal, or a picture of theirs
+  for (const line of ["", "look", "🙏 look /shop/b.png", "[Pasted text #5 +29 lines] 👍 look /shop/b.png", "[Pasted text #5]", "[Image #1]", "and The first one"]) expect(of(line, line.includes("first") ? all.slice(0, 1) : all)).toBeUndefined();
+  const start = performance.now();
+  madeOf("[Image #1] [Image #2] [Image #3] what is this", [{ request: "", text: "[paste ".repeat(3_000) }]);
+  madeOf("[paste 1".repeat(3_000), all);
+  expect(performance.now() - start).toBeLessThan(500);
+});
+
 it("stops an agent also where the runtime does not know what it does, and does not call it stopped", async () => {
   const { stop, typed } = pane("claude", () => "", () => ({ status: "unknown" }));
   expect(await stop()).toBe("unclear");
   expect(typed).toEqual([{ key: "esc" }]);
 }, 10_000);
+
+it("presses again what stops an agent where an open list took it, and never at rest or in the turn after", async () => {
+  const agents = [
+    ["claude", (seconds: number) => `✽ Raising the limit (30s)… (1m ${seconds}s · ↓ 9 tokens · thought for 2s)`, "∷ Interrupted · What should Claude do instead?"],
+    ["codex", (seconds: number) => `◦ Working (1m ${seconds}s • esc to interrupt)`, "■ Conversation interrupted - use /feedback if something went wrong"],
+  ] as const;
+  await Promise.all(agents.flatMap(([agent, line, stopped]) => {
+    const past = (ms: number): number => Math.floor(ms / 1_000), young = (ms: number): string => line(past(ms)).replace("1m ", "");
+    const counts = (ms: number): string => line(8 + past(ms)), writes = (ms: number): string => "word ".repeat(ms / 100);
+    // what stands there from the first key on, or null at rest; before that; and after how many keys it rests
+    const cases: [string, (ms: number) => string | null, string, number, number, string][] = [
+      ["the list closes, and it works on", counts, counts(0), 2, 2, "delivered"],
+      ["vim's way of writing takes one too", counts, counts(0), 3, 3, "delivered"],
+      ["it writes, and counts nothing", writes, "", 2, 2, "delivered"],
+      ["it takes no key at all", counts, "", Infinity, 3, "unclear"],
+      ["the runtime tells late that it rests", (ms) => ms < 1_800 ? `${stopped}\n${writes(ms)}` : null, counts(0), Infinity, 1, "delivered"],
+      ["a message that waited is next", (ms) => `${stopped}\n${young(ms)}`, counts(0), Infinity, 1, "unclear"],
+      ["it had written, and the next one is quick to begin", (ms) => `${stopped}\n${young(ms + 500)}`, writes(500), Infinity, 1, "unclear"],
+      ["the next one writes at once", (ms) => `${stopped}\n${writes(ms)}`, writes(500), Infinity, 1, "unclear"],
+      ["the last one came to its end, and the next one soon writes", (ms) => ms < 700 ? young(ms) : writes(ms), writes(500), Infinity, 1, "unclear"],
+      ["nothing moves", () => counts(0), counts(0), Infinity, 1, "unclear"],
+    ];
+    return cases.map(async ([what, after, before, rests, keys, result]) => {
+      let since = 0;
+      const now = (typed: number): string | null => typed === 0 ? before : typed >= rests ? null : after(Date.now() - (since ||= Date.now()));
+      const { stop, typed } = pane(agent, (typed) => now(typed) ?? "", (typed) => ({ status: now(typed) === null ? "idle" : "working" }));
+      expect([agent, what, await stop(), typed]).toEqual([agent, what, result, Array<Input>(keys).fill({ key: "esc" })]);
+    });
+  }));
+}, 30_000);
 
 it("presses no key to stop an agent whose turn is over while its command goes on", async () => {
   const { stop, typed, written } = pane("claude", () => "", () => ({ status: "working", background: true }));

@@ -31,6 +31,8 @@ it("shows the chat whatever a file in it is called", () => {
   // how it wrote a name goes along, where it may have left out folders, and stays there once the pane's own is known
   expect([addressOf(pc, "p", "b.ts:3", "/x/docs"), addressOf(pc, "p", "/x/b.ts:3", "/x/docs")]).toEqual(["/next/pane/p/file/%2Fx%2Fdocs%2Fb.ts%3A3;b.ts", "/next/pane/p/file/%2Fx%2Fb.ts%3A3"]);
   expect([fixed({ folder: "/x" } as Pane, "file/b.ts%3A3;b.ts"), fixed({ folder: "/x" } as Pane, "file/b.ts"), fixed({ folder: "/x" } as Pane, "web/a%3Bb")]).toEqual(["file/%2Fx%2Fb.ts%3A3;b.ts", "file/%2Fx%2Fb.ts", "web/a%3Bb"]);
+  // up from the folder of the text, not from the pane's
+  expect(addressOf(pc, "p", "..", "/x/docs")).toBe("/next/pane/p/file/%2Fx%2Fdocs%2F..;..");
   expect(placed(decodeURIComponent(linkToFile(pc, "p", "report:12").split("/").at(-1)!)).path).toBe("report:12");
   expect(nameOf(`${"/".repeat(100_000)}a.ts`)).toBe("a.ts");
 });

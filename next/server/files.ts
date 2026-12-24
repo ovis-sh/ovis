@@ -153,20 +153,17 @@ export class Files {
 
   /**
    * What may be meant by a `path` where nothing is: the same letters as the disk writes them, or else the files further
-   * below the pane's folder that end in `named` (`ending`), the path as an agent wrote it, who leaves out folders. None
-   * that a person may not open. `more`: there are more, or may be.
+   * below the pane's folder that end in `named` (`ending`), the path as an agent wrote it, who leaves out folders. That
+   * is a file of this folder: a pane that has gone elsewhere since has none for it. None that a person may not open.
+   * `more`: there are more.
    */
   async meant(path: string, folder: string, named: string | null, ending: Named["ending"]): Promise<{ files: string[]; more: boolean }> {
-    let files = await inOtherLetters(placeOf(path, folder), folder), more = false;
-    const end = named === null || isAbsolute(named) || named.startsWith("~") ? "." : normalize(named);
-    if (files.length === 0 && isAbsolute(folder) && end !== "." && !end.startsWith("..")) {
-      const below = await ending(await this.reach(folder, folder), end.split(sep).join("/"));
-      files = below.files.map((one) => join(folder, one));
-      more = below.more;
-    }
+    const place = placeOf(path, folder), end = named === null || isAbsolute(named) || named.startsWith("~") ? "." : normalize(named);
+    let files = await inOtherLetters(place, folder);
+    if (files.length === 0 && isAbsolute(folder) && inside(folder, place) && end !== "." && !end.startsWith("..")) files = (await ending(await this.reach(folder, folder), end.split(sep).join("/"))).map((one) => join(folder, one));
     const opens = await Promise.all(files.map((one) => this.#opens(one, folder)));
     files = files.filter((_, at) => opens[at]);
-    return { files: files.slice(0, MOST_MEANT), more: more || files.length > MOST_MEANT };
+    return { files: files.slice(0, MOST_MEANT), more: files.length > MOST_MEANT };
   }
   async #opens(path: string, folder: string): Promise<boolean> {
     try {
