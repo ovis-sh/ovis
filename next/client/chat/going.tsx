@@ -1,7 +1,7 @@
 /** What an agent works through beside its answer, at the message box: the plan it keeps, and what it started in the background. The looks are the old client's. */
 import { Popover } from "@base-ui/react/popover";
 import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, CircleX, Layers, ListChecks, type LucideIcon } from "lucide-react";
-import { type Ref, useEffect, useRef, useState } from "react";
+import { type Ref, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Pane, type Step, type Task, Work } from "../../protocol/v1.ts";
 import { within } from "../outbox.ts";
 import { StatusSign, useNarrow, useNow } from "../parts.tsx";
@@ -14,30 +14,36 @@ import { t } from "./words.ts";
 /** So long at least between two looks, as an agent at work writes all the time; and until the next one where no answer came. */
 const PAUSE_MS = 2_000, AGAIN_MS = 10_000, PATIENCE_MS = 20_000;
 
-/** What goes on there, read again when the record has grown or the agent does something else, as long as somebody sees it; null where nobody knows, as from an Ovis of before. */
-function useWork(at: string, { chat, status, background }: Pane, seen: boolean): Work | null {
-  const [work, setWork] = useState<Work | null>(null), look = useRef(() => {}), sees = useRef(seen);
-  useEffect(() => { sees.current = seen; });
+/** What goes on there, read again when the record has grown or the agent does something else, as long as `asks`; null where nobody knows, as from an Ovis of before. */
+function useWork(at: string, { chat, status, background }: Pane, asks: boolean): Work | null {
+  const [work, setWork] = useState<Work | null>(null), look = useRef(() => {});
+  useEffect(() => () => setWork(null), [at]);
   useEffect(() => {
-    let over = false, busy = false, wanted = false, timer: ReturnType<typeof setTimeout> | undefined;
+    if (!asks) return;
+    const over = new AbortController();
+    let busy = false, wanted = false, timer: ReturnType<typeof setTimeout> | undefined;
     const read = async (): Promise<void> => {
-      // a PC that cannot be reached answers too, by whoever stands before it
-      const told = await fetch(`${at}/work`, { signal: within(PATIENCE_MS) }).then(async (answer) => answer.ok ? Work.safeParse(await answer.json()).data ?? null : answer.status === 404 ? null : undefined).catch(() => undefined);
-      if (over) return;
-      if (told === undefined) wanted = true; else setWork(told);
-      timer = setTimeout(() => { busy = false; if (wanted && sees.current) look.current(); }, told === undefined ? AGAIN_MS : PAUSE_MS);
-    };
-    look.current = () => {
-      wanted = busy;
-      if (busy) return;
       busy = true;
-      void read();
+      wanted = false;
+      // a PC that cannot be reached answers too, by whoever stands before it
+      const told = await fetch(`${at}/work`, { signal: within(PATIENCE_MS, over.signal) }).then(async (answer) => answer.ok ? Work.safeParse(await answer.json()).data ?? null : answer.status === 404 ? null : undefined).catch(() => undefined);
+      if (over.signal.aborted) return;
+      if (told !== undefined) setWork(told);
+      // one that does not know what is asked will not learn it on the way
+      if (told === null) return;
+      if (!told) wanted = true;
+      timer = setTimeout(() => { busy = false; if (wanted) void read(); }, told ? PAUSE_MS : AGAIN_MS);
     };
-    return () => { over = true; clearTimeout(timer); setWork(null); };
-  }, [at]);
-  useEffect(() => { if (seen) look.current(); }, [at, chat, status, background, seen]);
+    look.current = () => { if (busy) wanted = true; else void read(); };
+    return () => { over.abort(); clearTimeout(timer); look.current = () => {}; };
+  }, [at, asks]);
+  useEffect(() => { look.current(); }, [at, chat, status, background, asks]);
   return work;
 }
+
+const onTurn = (turned: () => void): (() => void) => { document.addEventListener("visibilitychange", turned); return () => document.removeEventListener("visibilitychange", turned); };
+/** Whether this page is one that can be seen, and in no tab behind another. */
+const useShown = (): boolean => useSyncExternalStore(onTurn, () => !document.hidden);
 
 type State = Task["state"] | Step["state"];
 const SIGNS: Readonly<Record<State, [LucideIcon, string]>> = {
@@ -45,9 +51,9 @@ const SIGNS: Readonly<Record<State, [LucideIcon, string]>> = {
   failed: [CircleX, "text-blocked"], lost: [CircleAlert, "text-blocked"], cancelled: [CircleSlash, "text-dim"],
 };
 
-/** How far the plan is and how many run in the background. A press shows all of it. `seen`: somebody has this chat on the screen, and its PC is there. */
-export function Going({ at, pane, seen }: { at: string; pane: Pane; seen: boolean }) {
-  const work = useWork(at, pane, seen), narrow = useNarrow(), [open, setOpen] = useState(false), button = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
+/** How far the plan is and how many run in the background. A press shows all of it. `seen`: this chat is on the screen. `live`: its PC is there. */
+export function Going({ at, pane, seen, live }: { at: string; pane: Pane; seen: boolean; live: boolean }) {
+  const work = useWork(at, pane, useShown() && seen && live), narrow = useNarrow(), [open, setOpen] = useState(false), button = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
   const { tasks, plan } = work ?? { tasks: [], plan: [] }, none = tasks.length + plan.length === 0;
   useEffect(() => { if (none || !seen) setOpen(false); }, [none, seen]);
   if (none) return null;
@@ -59,10 +65,10 @@ export function Going({ at, pane, seen }: { at: string; pane: Pane; seen: boolea
   return <>
     <Popover.Root open={open && !narrow} onOpenChange={setOpen}>
       <Popover.Trigger ref={button} aria-label={says} title={says} className={`relative flex h-8.5 flex-none items-center gap-1.5 rounded-full px-2.5 text-xs tabular-nums touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-1.25 ${!goesOn ? "text-dim hover:bg-hover" : pane.status === "blocked" ? "bg-blocked-soft text-blocked" : works ? "bg-working-soft text-working" : "bg-pill text-text"}`}>
-        {plan.length > 0 && <><ListChecks size={14} className="hidden flex-none @min-[20rem]:block" /><span className="flex-none"><span className="hidden @min-[28rem]:inline">{more.plan} </span>{done}/{plan.length}</span>{current && <span className="hidden max-w-56 truncate @min-[40rem]:block">· {current}</span>}</>}
-        {plan.length > 0 && run > 0 && <i className="h-4 w-px flex-none bg-current opacity-40" />}
+        {plan.length > 0 && <><ListChecks size={14} className="hidden flex-none @min-[24rem]:block" /><span className="flex-none"><span className="hidden @min-[28rem]:inline">{more.plan} </span>{done}/{plan.length}</span>{current && <span className="hidden max-w-56 truncate @min-[40rem]:block">· {current}</span>}</>}
+        {plan.length > 0 && run > 0 && <i className="hidden h-4 w-px flex-none bg-current opacity-40 @min-[24rem]:block" />}
         {(run > 0 || plan.length === 0) && <>{run > 0 ? <StatusSign status="working" background={!works} /> : <Layers size={14} className="flex-none" />}
-          <span className="flex-none">{run > 0 && <span className={plan.length > 0 ? "" : "@min-[28rem]:hidden"}>{run}</span>}{plan.length === 0 && <span className="hidden @min-[28rem]:inline">{run > 0 ? more.run(run) : more.behind}</span>}</span></>}
+          <span className={`flex-none ${plan.length > 0 ? "hidden @min-[24rem]:block" : ""}`}>{run > 0 && <span className={plan.length > 0 ? "" : "@min-[28rem]:hidden"}>{run}</span>}{plan.length === 0 && <span className="hidden @min-[28rem]:inline">{run > 0 ? more.run(run) : more.behind}</span>}</span></>}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner anchor={() => button.current?.closest("form") ?? null} side="top" align="start" sideOffset={8} collisionPadding={8} className="z-10">
@@ -70,7 +76,7 @@ export function Going({ at, pane, seen }: { at: string; pane: Pane; seen: boolea
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
-    {open && narrow && <Sheet label={label} open onClose={() => setOpen(false)} focus={() => list.current}>{inside}</Sheet>}
+    {open && narrow && <Sheet label={label} open onClose={() => { setOpen(false); button.current?.focus({ preventScroll: true }); }} focus={() => list.current}>{inside}</Sheet>}
   </>;
 }
 
