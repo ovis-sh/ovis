@@ -1363,6 +1363,26 @@ export const WAYS: Ways = {
     ok(Math.abs(after - before) <= 2, `${before}, and with the older ones ${after}`);
   } },
 
+  "where a chat was left holds over a reload, also further up than what comes first": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
+    await open();
+    await see(page.getByText("Line 119."));
+    // the first of what comes at once, and with that the older ones are read
+    await page.getByText("Line 75.").evaluate((line) => line.scrollIntoView());
+    const line = page.getByText("Line 40.", { exact: true });
+    await line.waitFor({ state: "attached" });
+    await line.evaluate((line) => line.scrollIntoView());
+    const at = await rest(line);
+    await page.reload();
+    await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+    // who went to the end is there again
+    await page.getByRole("button", { name: "To the newest" }).tap();
+    await until(() => inView(page.getByText("Line 119.")));
+    await page.reload();
+    await until(() => inView(page.getByText("Line 119.")));
+  } },
+
   "what is read in a chat stays where it is when the pane above it goes": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     const tab = (shape: Shape) => ({ kind: "tab" as const, id: "pay-tab", name: "Both", shape, alone: null });
@@ -2755,6 +2775,11 @@ export const WAYS: Ways = {
     const says = (count: number): Promise<void> => until(async () => await page.locator("html").getAttribute("data-badge") === String(count) && await page.title() === (count ? `(${count}) Ovis` : "Ovis"));
     await open("/next/");
     await says(1);
+    // each of several windows is known by what it shows
+    await page.locator(".workspace a", { hasText: "checkout-api" }).first().tap();
+    await until(async () => /^\(1\) .+ · Ovis$/.test(await page.title()));
+    await open("/next/");
+    await says(1);
     pc.change("count", { failed: true });
     await says(2);
     pc.change("pay", { status: "working" });
@@ -3054,7 +3079,7 @@ export const WAYS: Ways = {
     for (const [i, one] of windows.entries()) await write(one, `from ${i}`);
     await until(() => windows.every((_, i) => pc.typed.includes(`pay gets from ${i}`)));
     pc.change("pay", { status: "blocked" });
-    await until(async () => (await Promise.all(windows.map((one) => one.title()))).every((title) => title === "(1) Ovis"));
+    await until(async () => (await Promise.all(windows.map((one) => one.title()))).every((title) => title === "(1) 결제 중복 막기 · Ovis"));
   } },
 
   "where no WebSocket opens, what a PC tells comes over a request": { async walk({ page, pc, open }) {

@@ -11,15 +11,25 @@ const PRESS_MS = 1_500;
 const LEFT_MS = 3_000;
 
 /** Where somebody left a chat above its end: the first row on the screen, and how far below the edge it stood. */
-const places = new Map<string, { row: string; below: number }>();
+interface Place { row: string; below: number }
+/** Those that were left last, also over a reload of this window. */
+const PLACES = "ovis:next-places", MOST = 100;
+const places = new Map<string, Place>(kept());
+function kept(): [string, Place][] {
+  try { return JSON.parse(sessionStorage.getItem(PLACES) ?? "[]") as [string, Place][]; } catch { return []; }
+}
+// a phone may end a page that is out of sight without another word
+for (const over of ["pagehide", "visibilitychange"]) window.addEventListener(over, () => { try { sessionStorage.setItem(PLACES, JSON.stringify([...places].slice(-MOST))); } catch { /* until the page is closed */ } }, true);
+/** Keeps it as the last one that was left. */
+function leave(key: string, place: Place): void { places.delete(key); places.set(key, place); }
 
 /**
- * Keeps what is read where it is, and by `key` where it was, until the page is closed. The chat hangs on its lower end (`flex-direction: column-reverse`), so its newest
+ * Keeps what is read where it is, and by `key` where it was, until the window is closed. The chat hangs on its lower end (`flex-direction: column-reverse`), so its newest
  * line is in place without a script, and older ones that come in above move nothing. Only what grows below a reader has
  * to be made up for: the first row on the screen is remembered, and put back where it was. `settle` does so at once, for
  * whoever is about to change the rows.
  */
-export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null): { atEnd: boolean; onScroll: () => void; toEnd: () => void; settle: () => boolean; /** What was pressed may open, and stays in sight then. */ onPress: (target: Element) => void; /** Brings a row to the reader; false where it is not here. */ toRow: (id: string) => boolean } {
+export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null): { atEnd: boolean; onScroll: () => void; toEnd: () => void; settle: () => boolean; /** What was pressed may open, and stays in sight then. */ onPress: (target: Element) => void; /** Brings a row to the reader; false where it is not here. */ toRow: (id: string) => boolean; /** The row of the place somebody left is not here yet, and may stand further up. */ isAwaited: () => boolean } {
   const [now, setNow] = useState({ key, end: true });
   /** Where it was left holds from the first moment on. */
   const atEnd = now.key === key ? now.end : key === null || !places.has(key);
@@ -30,7 +40,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   /** At the end what grows goes up: so far below the edge stood what somebody pressed just now. */
   const pressed = useRef<{ what: Element; below: number; when: number } | null>(null);
   /** The place somebody left whose row is not here yet: the PC may tell of it in a moment. */
-  const left = useRef<{ row: string; below: number; when: number } | null>(null);
+  const left = useRef<Place & { when: number } | null>(null);
 
   const hold = useCallback((): void => {
     const box = scroller.current, rows = content.current;
@@ -41,10 +51,10 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const edge = box.getBoundingClientRect().top, row = end ? undefined : firstBelow(rows.children, edge), top = row ? topOf(row) : 0;
     held.current = row ? { row, top, at: box.scrollTop, last: lastOf(box) } : null;
     const id = row instanceof HTMLElement ? row.dataset["id"] : undefined;
-    if (key !== null) if (id) places.set(key, { row: id, below: top - topOf(box) }); else places.delete(key);
+    if (key !== null) if (id) leave(key, { row: id, below: top - topOf(box) }); else places.delete(key);
   }, [scroller, content, key, setAtEnd]);
 
-  const stand = useCallback(({ row: id, below }: { row: string; below: number }): boolean => {
+  const stand = useCallback(({ row: id, below }: Place): boolean => {
     const box = scroller.current, row = Array.from(content.current?.children ?? []).find((one) => (one as HTMLElement).dataset["id"] === id);
     if (!box || !row) return false;
     // what was open in it when it was left may not be any more
@@ -124,14 +134,18 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const toRow = useCallback((row: string): boolean => {
     if (!stand({ row, below: UPPER })) return false;
     left.current = pressed.current = null;
-    if (key !== null && held.current) places.set(key, { row, below: held.current.top - topOf(scroller.current!) });
+    if (key !== null && held.current) leave(key, { row, below: held.current.top - topOf(scroller.current!) });
     return true;
   }, [scroller, key, stand]);
   const onPress = useCallback((target: Element): void => {
     const box = scroller.current, what = target.closest("[aria-expanded], summary") && target.closest("figure, li, .work, .me, .row");
     if (box && what) pressed.current = { what, below: what.getBoundingClientRect().top - box.getBoundingClientRect().top, when: Date.now() };
   }, [scroller]);
-  return { atEnd, onScroll, toEnd, settle, onPress, toRow };
+  const isAwaited = useCallback((): boolean => {
+    const { current } = left;
+    return current !== null && Date.now() - current.when < LEFT_MS && !stand(current);
+  }, [stand]);
+  return { atEnd, onScroll, toEnd, settle, onPress, toRow, isAwaited };
 }
 
 /** Where a row stands in the window, also while its pane is on its way there. */

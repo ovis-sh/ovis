@@ -46,7 +46,7 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
   // what the browser did to the place is only to be told from a finger before other rows come in
   const settled = useRef((): unknown => null), subscribe = useCallback((changed: () => void) => reader.subscribe(() => { settled.current(); changed(); }), [reader]);
   const view = useSyncExternalStore(subscribe, reader.view);
-  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow } = useReading(scroller, content, key), passage = usePassage();
+  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow, isAwaited } = useReading(scroller, content, key), passage = usePassage();
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
 
   // what goes on in the background is no turn any more
@@ -81,15 +81,15 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
   const readOlder = useCallback((): void => { setOlder(true); void reader.older().finally(() => setOlder(false)); }, [reader]);
   // told by the browser: to measure it at each scroll moves what is read in WebKit
   const before = view?.before, unbegun = entries.length > 0 && entries.length < MANY && !rows.some((row) => row.kind === "entry" && (isPersons(row.entry) || row.begins)), more = useRef<HTMLButtonElement>(null);
-  const isLost = !resting && entries.length < MANY && view !== null && sent.some((item) => isAbove(item, view));
+  const isShort = entries.length < MANY, isLost = !resting && isShort && view !== null && sent.some((item) => isAbove(item, view));
   useEffect(() => {
     if (before == null || !connected || failed) return;
     // what the newest turn said is copied whole, and its time counts from its beginning. What was sent further up is there, or still waits
-    if (unbegun || isLost) return readOlder();
+    if (unbegun || isLost || (isShort && isAwaited())) return readOlder();
     const watch = new IntersectionObserver((seen) => { if (seen.some(({ isIntersecting }) => isIntersecting)) readOlder(); }, { root: scroller.current, rootMargin: `${EARLY}px 0px 0px` });
     watch.observe(more.current!);
     return () => watch.disconnect();
-  }, [before, connected, failed, unbegun, isLost, readOlder]);
+  }, [before, connected, failed, unbegun, isLost, isShort, isAwaited, readOlder]);
   /** What somebody found in it: older ones are read until it is here. */
   const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching);
   useKey("find", offer && front ? () => setSearching(true) : undefined);
