@@ -930,7 +930,7 @@ export const WAYS: Ways = {
     await until(async () => await taken() === code);
     // opened at the end of the chat, its beginning stays in sight
     await listing.getByRole("button", { name: "Show all 120 lines" }).tap();
-    equal(await last.count(), 1);
+    await last.waitFor({ state: "attached" });
     await until(() => inView(listing.getByText(/^src\/n\.ts/)));
     await listing.getByRole("button", { name: "Show less" }).tap();
     equal(await last.count(), 0);
