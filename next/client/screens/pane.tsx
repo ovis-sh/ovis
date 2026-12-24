@@ -133,7 +133,7 @@ export function PaneScreen(props: ScreenProps) {
       { icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, `web/${NO_PAGE}`) },
       ...workspace && !pc.watch ? [{ icon: Plus, label: t.newHere, href: linkToNew(pc, workspace.id) }] : [],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
-      FIRST_HERE ? { icon: Undo2, label: t.toEarlier, act: () => leaveFor(today(address, pane.id, shown || "chat")) } : { icon: ExternalLink, label: t.openInOld, href: today(address, pane.id, shown || "chat") },
+      FIRST_HERE ? { icon: Undo2, label: t.toEarlier, act: () => leaveFor(today(address, pane.own ?? pane.id, shown || "chat")) } : { icon: ExternalLink, label: t.openInOld, href: today(address, pane.own ?? pane.id, shown || "chat") },
       ...narrow && pulls ? pullChoices(pulls) : [],
       ...workspace && !workspace.loose && !pc.watch ? [{ icon: X, label: t.closeWorkspace, ends: true as const, act: () => setClosing(home) }] : [],
     ]} />;
