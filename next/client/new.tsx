@@ -74,7 +74,7 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => <
 function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, children }: { tree: Making; setTree: (tree: Making) => void; pc: PcView; own: PcView; workspace: Workspace | undefined; covered: boolean; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
   const known = recent(pc);
   const [folder, pickFolder] = useState(workspace ? workFolder(pc, workspace) : known[0] ?? "~"), [browsing, setBrowsing] = useState(false), [pressed, setPressed] = useState(false), [meant, setMeant] = useState<string | null>(null);
-  const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, draft = `${pc.address}|${workspace?.id ?? ""}`, [planned, setPlanned] = useState(() => drafts.get(draft) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT));
+  const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, draft = `${pc.address}|${workspace?.id ?? ""}`, [planned, setPlanned] = useState(() => drafts.get(draft) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT) ?? recall("ovis:new-session-agent"));
   const [name, setName] = useState(""), [may, setMay] = useState<{ agent: string; permission: string } | null>(null);
   // the one that was started last may not be on this PC; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";

@@ -13,7 +13,7 @@ const time = z.number();
 /** Columns or rows of a terminal, also as an address says them. */
 const cells = z.coerce.number().check(z.int(), z.gte(1), z.lte(1_000));
 
-// ── What a PC tells by itself: GET /v1/events ────────────────────────────────────────────────────────────────────────
+// ── What a PC tells by itself: GET /v1/events, or a WebSocket there ──────────────────────────────────────────────────
 
 /** herdr's five words. `done` is finished and not looked at yet; `blocked` waits for an answer. */
 export const Status = z.enum(["working", "blocked", "done", "idle", "unknown"]);
@@ -39,6 +39,8 @@ export const Pc = z.object({
   runtime: z.enum(["herdr", "herdr-core"]),
   /** The runtime's version, null until it answered once. */
   version: z.nullable(z.string()),
+  /** Another one whenever the runtime was started anew: it gives the ids of its panes out again then. */
+  run: z.optional(z.string()),
   /** Why the runtime does not answer now; what it said last stays in the list. */
   problem: z.nullable(z.string()),
   /** The workspaces in the order to show them. */
@@ -391,6 +393,14 @@ export type AsideAnswer = z.infer<typeof AsideAnswer>;
 /** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/`, or this `sign`, and one of these names; or has it anywhere, where it counts `inside`. */
 export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) })) });
 export type Commands = z.infer<typeof Commands>;
+
+/**
+ * GET /v1/panes/:pane/chat/search?words=&conversation=&before=: what somebody wrote and the agent's answers that hold these words, newest
+ * first, with a little of the text around them. One answer may stop on the way: `before` goes on from there. `409 gone` where the pane is
+ * in another conversation than that.
+ */
+export const Finds = z.object({ conversation: z.string(), before: z.nullable(z.string()), finds: z.array(z.object({ entry: z.string(), mine: z.boolean(), at: z.nullable(z.number()), lead: z.string(), words: z.string(), rest: z.string() })) });
+export type Finds = z.infer<typeof Finds>;
 
 /**
  * GET /v1/panes/:pane/files?named=: the files below its folder, or the one that `below` names, that somebody means by
