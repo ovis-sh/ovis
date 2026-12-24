@@ -101,6 +101,11 @@ it("reads the letters the PC names, without the mark before them, and none again
   asked.mockResolvedValueOnce(new Response(null, { status: 304, headers: { etag: '"k"' } }));
   expect(await read("", "p", "a.txt", { before: old })).toBe(old);
   expect(asked.mock.calls.at(-1)![1]!.headers).toEqual({ "if-none-match": '"k"' });
+  // a picture that the browser could not fetch is another one then, which it fetches again (file.tsx)
+  const picture = { kind: "image", tag: '"p"' } as const;
+  asked.mockResolvedValueOnce(new Response(null, { status: 304 }));
+  const now = await read("", "p", "a.png", { before: picture });
+  expect([now, now === picture]).toEqual([picture, false]);
   asked.mockResolvedValueOnce(new Response("a", { headers: { "content-type": "text/plain; charset=utf-8", etag: '"k"', allow: "GET, PUT" } }));
   expect(await read("", "p", "a.txt", { before: old, anew: true })).toMatchObject({ text: "a", editable: true });
   expect(asked.mock.calls.at(-1)![1]!.headers).toEqual({});
