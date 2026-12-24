@@ -71,6 +71,22 @@ export function attaching(command: readonly string[], socket: string, terminal: 
   };
 }
 
+/** Reads a line of JSON for each screen, as `herdr terminal session` prints them. */
+async function screens(from: ReadableStream<Uint8Array>, took: Took): Promise<void> {
+  const decoder = new TextDecoder();
+  let rest = "";
+  took(MODES);
+  for await (const part of from) {
+    const lines = (rest + decoder.decode(part, { stream: true })).split("\n");
+    rest = lines.pop()!;
+    for (const line of lines) {
+      const { type, bytes, reason, full, width, height } = JSON.parse(line) as { type: string; bytes?: string; reason?: string; full?: boolean; width?: number; height?: number };
+      if (type === "terminal.frame") took(Buffer.from(bytes!, "base64").toString("latin1"), { columns: width!, rows: height!, whole: full === true });
+      if (type === "terminal.closed") took(LEFT + (reason ?? ""));
+    }
+  }
+}
+
 /** What the attach asks of its terminal at its start: the mouse, and pastes that are marked. */
 const MODES = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?2004h";
 /** The two keys that also turn herdr's own pages. */
@@ -119,23 +135,9 @@ export function controlling(command: readonly string[], socket: string, terminal
       grid = to;
       tell({ type: "terminal.resize", cols: to.columns, rows: to.rows });
     };
-    const read = async (): Promise<void> => {
-      const decoder = new TextDecoder();
-      let rest = "";
-      took(MODES);
-      for await (const part of child.stdout) {
-        const lines = (rest + decoder.decode(part, { stream: true })).split("\n");
-        rest = lines.pop()!;
-        for (const line of lines) {
-          const { type, bytes, reason, full, width, height } = JSON.parse(line) as { type: string; bytes?: string; reason?: string; full?: boolean; width?: number; height?: number };
-          if (type === "terminal.frame") took(Buffer.from(bytes!, "base64").toString("latin1"), { columns: width!, rows: height!, whole: full === true });
-          if (type === "terminal.closed") took(LEFT + (reason ?? ""));
-        }
-      }
-    };
     return {
       // one that says what nobody can read is held no longer
-      over: Promise.all([child.exited, read().catch(() => child.kill())]),
+      over: Promise.all([child.exited, screens(child.stdout, took).catch(() => child.kill())]),
       async type(bytes) {
         const parts = Buffer.from(bytes).toString("latin1").split(REPORTS).flatMap((part) => part.startsWith("\x1b[200~") ? part : inPieces(part));
         const { promise: unread, reject } = Promise.withResolvers<never>();
@@ -145,6 +147,60 @@ export function controlling(command: readonly string[], socket: string, terminal
       size,
       paint: () => size(grid),
       leave: () => tell({ type: "terminal.release" }),
+      kill: () => child.kill(),
+    };
+  };
+}
+
+/** A paste without a line's end, a tab or another key in it: without its marks it does the same, also in a program that knows none. */
+const LINE = new RegExp(`${"\x1b"}\\[200~(\\P{Cc}*)${"\x1b"}\\[201~`, "gu");
+/** herdr takes 1 MiB at once at most, and a byte is written with up to six. */
+const AT_ONCE = 150_000;
+/** Those that look on now. They end with nobody's terminal, so not by themselves with this server. */
+const watchers = new Set<Bun.Subprocess>();
+process.on("exit", () => { for (const child of watchers) child.kill(); });
+
+/**
+ * `herdr terminal session observe`, while another program holds the terminal: what that one shows, at its size. What is
+ * typed goes the way of commands, as it is. Nobody says there which modes the program has asked for: a mouse only turns
+ * the pages, and several lines stay marked as one paste, or a shell would run each. `scroll` answers whether there was
+ * anything to turn: where a program has the whole screen, a key for that is its own.
+ */
+export function watching(command: readonly string[], socket: string, terminal: string, type: (text: string) => Promise<unknown>, scroll: (lines: number) => Promise<boolean>): Holds {
+  return (grid, _take, took) => {
+    const over = Promise.withResolvers<void>(), decoder = new TextDecoder();
+    let child: Bun.Subprocess<"pipe", "pipe", "ignore">, drawn = false;
+    /** Its first screen is a whole one, and no other is for certain. */
+    const begin = (): void => {
+      const before = child, one = child = Bun.spawn([...command, "terminal", "session", "observe", terminal, "--cols", String(grid.columns), "--rows", String(grid.rows)], { env: environment(socket.replace(/^\\\\\.\\pipe\\/, "")), stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+      watchers.add(one);
+      drawn = false;
+      before?.kill();
+      void screens(one.stdout, (part, says) => {
+        if (child !== one) return;
+        drawn ||= says !== undefined;
+        took(part, says);
+      }).catch(() => one.kill()).then(() => one.exited).then(() => {
+        watchers.delete(one);
+        if (child === one) over.resolve();
+      });
+    };
+    /** Without herdr's program, which may be away for a moment, it is over: who looks comes again. */
+    const anew = (): void => { try { begin(); } catch { child.kill(); over.resolve(); } };
+    begin();
+    return {
+      over: over.promise,
+      async type(bytes) {
+        for (const part of decoder.decode(bytes, { stream: true }).replace(LINE, "$1").split(REPORTS)) {
+          const what = said(part, grid.rows) as { type: string; direction?: string; lines?: number; source?: string } | null;
+          const turned = what?.type === "terminal.scroll" && await scroll(what.direction === "up" ? what.lines! : -what.lines!);
+          if (what?.type !== "terminal.input" && (turned || what?.source !== "page_key")) continue;
+          for (const piece of inPieces(Buffer.from(part).toString("latin1"), AT_ONCE)) await type(Buffer.from(piece, "latin1").toString());
+        }
+      },
+      size(to) { grid = to; anew(); },
+      paint() { if (drawn) anew(); },
+      leave: () => child.kill(),
       kill: () => child.kill(),
     };
   };
