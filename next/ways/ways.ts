@@ -165,6 +165,7 @@ export const WAYS: Ways = {
     await own.pressSequentially("Put it");
     await own.press("Shift+Enter");
     await own.pressSequentially("in a file");
+    await ready(card(page).getByRole("button", { name: "Send answer" }));
     await own.press("Enter");
     await gone(card(page));
     deepEqual(pc.typed, ["pay answers q1: Put it\nin a file"]);
