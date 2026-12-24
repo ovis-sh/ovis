@@ -14,7 +14,7 @@ import type { PcView } from "../pc.ts";
 import { canBegin, isAway, isOn, linkTo, ownOf, panesOf as panesNow, pcAt, shownOf, tabOf, troubleOf, workspacesOf } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
-import { recall, remember } from "../remember.ts";
+import { oldName, recall, remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
 import { lastOpen, saved } from "../settings.ts";
 import sheep from "../sheep.svg?no-inline";
@@ -49,6 +49,8 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   /** What is looked for; null while nobody looks for anything. */
   const [wanted, setWanted] = useState<string | null>(null);
   const [isOpen, fold] = useFolds(), menu = useListMenu(false);
+  /** Whether the worktrees of a workspace show: until somebody folds them here, as they did on the old client's list. */
+  const isUnfolded = (pc: PcView, { id, repo }: Workspace): boolean => isOpen(`${pc.address}|${id}`, recall(`ovis:worktree-group-collapsed:${oldName(pc.address)}:${repo?.id}`) !== "1");
   /** What the menu of a row is known by. A device that may only watch gets none, but to hide a PC. */
   const menuOf = (kind: "pc" | "workspace" | "agent", pc: PcView, id = ""): string | undefined => (kind === "pc" && pc.id !== null || isOn(pc) && canBegin(all, pc)) ? `${kind}:${pc.address}|${id}` : undefined;
   const narrow = useNarrow();
@@ -114,7 +116,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   return (
     <section tabIndex={-1} className="list flex h-full min-h-0 flex-col border-hair bg-chrome pl-safe text-sm outline-none max-wide:border-r touch:text-base" aria-label={t.workspaces}>
       {narrow && <Restarted pcs={all} />}
-      {menu && <menu.ListMenu {...{ pcs: all, fold }} chosen={covered ? undefined : chosen} isOpen={word ? undefined : isOpen} />}
+      {menu && <menu.ListMenu {...{ pcs: all, fold }} chosen={covered ? undefined : chosen} isOpen={word ? undefined : isUnfolded} />}
       <div className="flex flex-none items-center gap-1 px-2 py-2 touch:pt-2.5">
         <label className="flex h-7.5 min-w-0 flex-1 cursor-text items-center gap-2 rounded-md bg-row-hover px-2 text-faint outline-accent has-[input:focus]:outline-1 touch:h-11">
           <img src={sheep} alt="" width={16} height={16} className="flex-none" />
@@ -139,7 +141,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
             // as it was folded in the old client, until somebody turns it here
             const shut = many && !word && !isOpen(`pc:${pc.address}`, recall(`ovis:pc-collapsed:${PAGE === null ? "" : `${PAGE}:`}${pc.id ?? "local"}`) !== "1"), way = pc.id === null ? t.host : t.ways[pc.way ?? ""], Arrow = shut ? ChevronRight : ChevronDown;
             return (branches.length > 0 || (many && !word)) && <section key={pc.address} data-away={isOwn(pc.address) ? undefined : ""} className="pc not-first:pt-1" aria-label={many ? pc.name : undefined}>
-              {many && <h3 className={`group/pc relative ${isAway(all, pc) ? "opacity-70" : ""}`} data-menu={menuOf("pc", pc)}><button type="button" className={`${ROW} ${SMALL} min-h-6.5 hover:bg-row-hover touch:min-h-11 ${pc === on && chosen !== undefined ? "text-text" : "text-dim"}`} aria-expanded={!shut} onClick={() => fold(`pc:${pc.address}`)}>
+              {many && <h3 className={`group/pc relative ${isAway(all, pc) ? "opacity-70" : ""}`} data-menu={menuOf("pc", pc)}><button type="button" className={`${ROW} ${SMALL} min-h-6.5 hover:bg-row-hover touch:min-h-11 ${pc === on && chosen !== undefined ? "text-text" : "text-dim"}`} aria-expanded={!shut} onClick={() => fold(`pc:${pc.address}`, shut)}>
                 <span className={SIGN}><Monitor size={14} className="text-dim" /></span><span className="min-w-0 truncate">{pc.name}</span>
                 {way && <small className="flex-none text-[1em] text-faint">{way}</small>}
                 {pc.connection === "connecting" && isOn(own) && <small className="min-w-0 truncate text-[1em]">{t.connection.connecting}</small>}
@@ -148,14 +150,14 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
               {pc.id !== null && <Whereabouts pc={pc} away={isAway(all, pc)} watch={own.watch} />}
               {!shut && branches.length === 0 && pc.connection === "live" && <p className={`pb-1 pl-8 text-faint ${SMALL}`}>{t.nothingOpen}</p>}
               {!shut && <ul className={isOn(pc) ? "" : "opacity-60"}>{branches.map(({ workspace, under }) => {
-                const key = `${pc.address}|${workspace.id}`, open = word !== "" || isOpen(key), Arrow = open ? ChevronDown : ChevronRight;
+                const key = `${pc.address}|${workspace.id}`, open = word !== "" || isUnfolded(pc, workspace), Arrow = open ? ChevronDown : ChevronRight;
                 // the one that is open beside the list stays in sight
                 const shown = under.filter((other) => open || other.panes.some((pane) => chosen === `${pc.address}|${pane}`));
                 return <li key={workspace.id} ref={joins} className="workspace">
                   <div className="relative">
                     {row(pc, workspace, under.filter((other) => !shown.includes(other)), under.length > 0 ? "head" : "top")}
                     {/* its colour, and an arrow under the pointer or where they are folded away; as wide as a finger needs, over the edge of the list */}
-                    {under.length > 0 && <button type="button" data-menu={menuOf("workspace", pc, workspace.id)} className="group/sign absolute inset-y-0 left-0 grid w-8 place-items-center rounded-md hover:bg-hover touch:-left-2 touch:w-11 touch:pl-1" aria-label={t.worktreesOf(nameOf(workspace))} aria-expanded={open} onClick={() => fold(key)}>
+                    {under.length > 0 && <button type="button" data-menu={menuOf("workspace", pc, workspace.id)} className="group/sign absolute inset-y-0 left-0 grid w-8 place-items-center rounded-md hover:bg-hover touch:-left-2 touch:w-11 touch:pl-1" aria-label={t.worktreesOf(nameOf(workspace))} aria-expanded={open} onClick={() => fold(key, !open)}>
                       {open && <span className="group-hover/sign:hidden group-focus-visible/sign:hidden"><Tag id={workspace.id} /></span>}<Arrow size={14} strokeWidth={2.5} className={open ? "hidden group-hover/sign:block group-focus-visible/sign:block" : ""} style={{ color: tagOf(workspace.id) }} /></button>}
                   </div>
                   {shown.length > 0 && <ul>{shown.map((other) => <li key={other.id} ref={joins} className={TREE}>{row(pc, other, [], "under")}</li>)}</ul>}
@@ -165,9 +167,9 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
           })}
         </div>
       </div>
-      {everyone.length > 0 && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen(half)) fold(half); }}
+      {everyone.length > 0 && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen(half)) fold(half, true); }}
         className="relative z-10 h-px flex-none cursor-row-resize bg-line outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 hover:bg-line-strong focus-visible:bg-accent active:bg-accent touch:before:inset-x-[calc(50%-3rem)] touch:before:-top-6 touch:before:h-8 touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
-      {everyone.length > 0 && <Agents places={everyone} searching={word !== ""} open={agents} turn={() => fold(half)} menuOf={({ pc, pane }) => menuOf("agent", pc, pane.id)} {...{ statusOf, chosen, sent, isOpen, fold }} />}
+      {everyone.length > 0 && <Agents places={everyone} searching={word !== ""} open={agents} turn={() => fold(half, !isOpen(half))} menuOf={({ pc, pane }) => menuOf("agent", pc, pane.id)} {...{ statusOf, chosen, sent, isOpen, fold }} />}
       {newHere && !away && <newHere.NewHere />}
       <footer className="flex-none border-t border-line pb-safe">
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">
@@ -203,11 +205,11 @@ const tagOf = (id: string): string => `var(--${TAGS[Array.from(id).reduce((sum, 
 const Tag = ({ id }: { id: string }) => <i aria-hidden className="block size-2.5 flex-none rounded-[3px]" style={{ background: tagOf(id) }} />;
 
 const FOLDS = "ovis:next-folds";
-/** What somebody folded or unfolded, on this device: the names of all that are not as they usually are. */
-function useFolds(): [isOpen: (key: string, usual?: boolean) => boolean, fold: (key: string) => void] {
-  const [turned, setTurned] = useState<readonly string[]>(() => { const kept = saved(FOLDS); return Array.isArray(kept) ? kept : []; });
-  useEffect(() => { remember(FOLDS, JSON.stringify(turned)); }, [turned]);
-  return [(key, usual = true) => turned.includes(key) !== usual, (key) => setTurned((now) => now.includes(key) ? now.filter((other) => other !== key) : [...now, key])];
+/** What somebody folded (false) or unfolded, on this device, by name; all else is as it usually is. */
+function useFolds(): [isOpen: (key: string, usual?: boolean) => boolean, fold: (key: string, open: boolean) => void] {
+  const [chosen, choose] = useState<Readonly<Record<string, boolean>>>(() => { const kept = saved(FOLDS); return kept === null || typeof kept !== "object" || Array.isArray(kept) ? {} : kept as Record<string, boolean>; });
+  useEffect(() => { remember(FOLDS, JSON.stringify(chosen)); }, [chosen]);
+  return [(key, usual = true) => chosen[key] ?? usual, (key, open) => choose((now) => ({ ...now, [key]: open }))];
 }
 
 const pullsOf = ({ pulls = [] }: Workspace): string[] => pulls.map(({ number, title }) => `#${number} ${title}`);

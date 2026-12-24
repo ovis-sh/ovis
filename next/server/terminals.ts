@@ -23,7 +23,8 @@ const LOST_MS = 15_000;
 /** What a viewer typed is counted so long after it was last here. */
 const COUNTED_MS = 24 * 60 * 60_000;
 /** What a connection is closed with that nobody needs any more, and one that its viewer is to open again. */
-const DONE = 1000, AGAIN = 1012;
+const DONE = 1000;
+export const AGAIN = 1012;
 /** How often it is seen whether somebody opened a window of herdr since. */
 const WATCH_MS = 2_000;
 

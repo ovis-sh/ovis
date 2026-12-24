@@ -11,5 +11,5 @@ export const agy: Agent = {
   start: ({ model, resume }) => ["agy", ...model ? ["--model", model] : [], ...resume ? ["--conversation", resume] : []],
   permissions: { on: ["--dangerously-skip-permissions"] },
   efforts: option("--effort", "low", "medium", "high", "xhigh", "max"),
-  question, press, input, unsaid, commands, aside, records, limits, models, runs,
+  question, press, input, unsaid, background: {}, commands, aside, records, limits, models, runs,
 };
