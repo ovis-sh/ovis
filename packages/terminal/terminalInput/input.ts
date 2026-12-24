@@ -1,7 +1,7 @@
 // Copyright (c) The xterm.js authors. MIT License.
 // Adapted for Ovis.
 
-import { handlePasteEvent, moveTextAreaUnderMouseCursor, paste, rightClickHandler } from "./clipboard.ts";
+import { handlePasteEvent, moveTextAreaUnderMouseCursor, paste } from "./clipboard.ts";
 import { trimCopiedText } from "../trimCopiedText.ts";
 import { CompositionHelper } from "./composition.ts";
 import { C0 } from "./controls.ts";
@@ -312,7 +312,7 @@ export class TerminalInput {
     this.pasteText(text);
   }
 
-  /** Text the person marked goes into the field, for Linux to paste with the middle button. It was never typed. */
+  /** Text the person marked goes into the field, for the browser's menu and, on Linux, for the middle button. It was never typed. */
   public stage(text: string): void {
     this._composition.commitNow();
     this.textarea.value = text;
@@ -407,10 +407,9 @@ export class TerminalInput {
     element.addEventListener("paste", onPaste, { signal });
 
     const rightClick = (ev: MouseEvent) => {
-      rightClickHandler(ev, textarea, screen, () => trimCopiedText(this.host.selectionText?.() ?? ""), (event) => {
-        if (this.host.rightClickSelectsWord ?? this.platform.isMac) this.host.selectWordAt?.(event);
-      });
-      this._composition.stageSelection();
+      moveTextAreaUnderMouseCursor(ev, textarea, screen);
+      if (this.host.rightClickSelectsWord ?? this.platform.isMac) this.host.selectWordAt?.(ev);
+      this.stage(trimCopiedText(this.host.selectionText?.() ?? ""));
     };
     if (this.platform.isFirefox) {
       element.addEventListener("mousedown", (ev) => { if (ev.button === 2) rightClick(ev); }, { signal });

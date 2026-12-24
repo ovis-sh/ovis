@@ -45,13 +45,3 @@ export function moveTextAreaUnderMouseCursor(event: MouseEvent, textarea: HTMLTe
   });
   textarea.focus();
 }
-
-export function rightClickHandler(
-  event: MouseEvent, textarea: HTMLTextAreaElement, screen: HTMLElement,
-  selectionText?: () => string, selectWordAt?: (event: MouseEvent) => void,
-): void {
-  moveTextAreaUnderMouseCursor(event, textarea, screen);
-  selectWordAt?.(event);
-  textarea.value = selectionText?.() ?? "";
-  textarea.select();
-}

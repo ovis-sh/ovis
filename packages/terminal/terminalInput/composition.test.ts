@@ -1148,6 +1148,18 @@ describe("typed after a mark on Linux", () => {
     expect(e.sent).toEqual(["한", "\r"]);
   });
 
+  it("an open syllable arrives, and nothing of what the right button puts there for the browser's menu", () => {
+    const { e, textarea, key } = linux();
+    // what is typed takes the mark away
+    Object.assign(e.host, { selectionText: () => e.sent.length ? "" : "status" });
+    key("한", true);
+    dispatch(e.host.element, "contextmenu", { button: 2 });
+    dispatch(textarea, "compositionend", { data: "한" });
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["한"]);
+    expect(textarea.value).toBe("status");
+  });
+
   it("a period of the input method deletes nothing", () => {
     const { e, mark, key } = linux();
     mark();
