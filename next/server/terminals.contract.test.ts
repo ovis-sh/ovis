@@ -224,7 +224,8 @@ it.skipIf(!core.here)("herdr-core: tells a program that asks the colours and the
   await two.shows("^[]11;rgb:1010/2020/3030^[\\^[[6;21;9t");
   two.type("!");
   await two.shows("^[]11;rgb:fafa/fbfb/fcfc^[\\^[[6;38;17t");
-  // who has the size does not take that back by a change of its own
+  // who has the size does not take that back by a change of its own, nor by leaving its screen
+  one.type("\x1b[O");
   one.say({ type: "size", columns: 80, rows: 24 });
   one.say({ type: "looks", text: "#eeeeee", back: "#000000", cursor: "#ffffff", cell: [9, 21] });
   two.say({ type: "looks", text: "#111111", back: "#a0b0c0", cursor: "#000000", cell: [17, 38] });

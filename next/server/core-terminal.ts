@@ -1,8 +1,8 @@
 import { type Channel, CLOSE, DATA, FACTS, FOCUS, Frames, RESIZE, type Took } from "./core-frames.ts";
-import { AHEAD, type Grid, type Look, type Reader, type Terminal } from "./terminal.ts";
+import { AHEAD, focusOf, type Grid, type Look, type Reader, type Terminal } from "./terminal.ts";
 
 /** Where a paint of the whole screen ends. */
-const PAINTED = /\[\?9001[hl]/;
+const PAINTED = new RegExp(`${"\x1b"}\\[\\?9001[hl]`);
 /** The other reasons for an end are herdr-core's own (`holder_lost`, `server_stop`): the terminal may be back. */
 const EXITED = /"reason":"(?:exited|killed)"/;
 /**
@@ -46,9 +46,9 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
   const type = async (bytes: Uint8Array): Promise<void> => {
     const channel = await typing();
     channel.send(RESIZE, sizeOf(wanted ?? now));
-    const word = bytes.length === 3 ? Buffer.from(bytes).toString("latin1") : "";
-    if (word === "\x1b[I" || word === "\x1b[O") channel.send(FOCUS, new Uint8Array([Number(word === "\x1b[I")]));
-    else channel.send(DATA, bytes);
+    const focus = focusOf(bytes);
+    if (focus === null) channel.send(DATA, bytes);
+    else channel.send(FOCUS, new Uint8Array([Number(focus)]));
     // it takes what was typed before it answers this
     const { state } = await frames.call("terminal.get", { terminal }) as { state: string };
     if (state !== "live") throw new Error(`${terminal} is over`);
@@ -107,6 +107,7 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
         read(bytes) {
           const before = Math.min(old, bytes);
           unread -= bytes;
+          if (unread < BEHIND) behind = 0;
           old -= before;
           if (bytes > before) void attached.then((channel) => channel.credit(bytes - before), () => {});
         },

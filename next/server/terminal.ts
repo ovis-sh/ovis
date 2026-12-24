@@ -28,6 +28,9 @@ export interface Look {
 /** herdr-core's own measure, and the one for herdr 1. */
 export const AHEAD = 256 * 1024;
 
+/** Whether that is a screen's word that it has the focus now (true) or has it no more, which nobody typed; null for all else. */
+export const focusOf = (bytes: Uint8Array): boolean | null => bytes.length === 3 && bytes[0] === 0x1b && bytes[1] === 0x5b && (bytes[2] === 0x49 || bytes[2] === 0x4f) ? bytes[2] === 0x49 : null;
+
 /** A pane's terminal, held open for all who look at it. */
 export interface Terminal {
   /** A whole screen first, and then all that changes. With up to so many lines of what is above it, where the runtime does not move those itself for all who look. */
