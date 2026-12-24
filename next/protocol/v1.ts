@@ -369,13 +369,16 @@ export type AsideAnswer = z.infer<typeof AsideAnswer>;
 export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) })) });
 export type Commands = z.infer<typeof Commands>;
 
-/** GET /v1/panes/:pane/files?named=: the files below its folder that somebody means by these letters, by their paths from there, the likeliest first. */
+/**
+ * GET /v1/panes/:pane/files?named=: the files below its folder, or the one that `below` names, that somebody means by
+ * these letters, by their paths from there, the likeliest first: 20 of them, or as many as `most` says, up to 100; `plain`: without what begins with a dot.
+ */
 export const NamedFiles = z.object({ files: z.array(z.string()) });
 export type NamedFiles = z.infer<typeof NamedFiles>;
 
 /** GET /v1/panes/:pane/chat/:entry/:n?conversation= is the picture `n` of an entry that has `pictures`: a PNG, a JPEG, a GIF or a WebP. */
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
-export const Detail = z.object({ text: z.string() });
+export const Detail = z.object({ given: z.looseObject({}), answer: z.nullable(z.string()) });
 export type Detail = z.infer<typeof Detail>;
 
 /**
@@ -552,7 +555,9 @@ export type ViewerWord = z.infer<typeof ViewerWord>;
  * `Range` asks for a part, as it must of a text too long to show (413), and `&download` for a file to keep.
  *
  * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
- * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written.
+ * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written. With `If-None-Match: *` it
+ * makes an empty file, or with `&folder` a folder, and those on the way to it (201), or says that the name is taken (409).
+ * `Allow` names PUT for a folder in which this may be done.
  */
 export const Folder = z.object({
   /** Where it really is. */
