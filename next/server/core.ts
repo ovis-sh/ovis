@@ -176,7 +176,8 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
   const lostAt = async (now: string): Promise<number> => {
     if (now !== holders) {
       const { terminals } = Ended.parse(await ask("terminal.list", { all: true }));
-      lost = Math.max(0, ...terminals.map(({ address, reason, finished_ms }) => reason === "holder_lost" && !address.includes("/") ? finished_ms ?? 0 : 0));
+      // one that was told keeps its time, also once those terminals are gone
+      lost = Math.max(lost, ...terminals.map(({ address, reason, finished_ms }) => reason === "holder_lost" && !address.includes("/") ? finished_ms ?? 0 : 0));
       holders = now;
     }
     // the same loss is heard of a little later than it was written down

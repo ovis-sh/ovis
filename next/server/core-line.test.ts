@@ -60,6 +60,10 @@ it("tells whose programs end with the last login, and when all did at once: aske
   // of one that has a shell again only who listened knows
   heard = died + 50;
   expect((await told()).lost).toBe(died);
+  // and it is the same loss once they are gone
+  all["server.status"] = now({ holders: [{ instance: "c" }] });
+  all["terminal.list"] = { terminals: [] };
+  expect([(await told()).lost, asked()]).toEqual([died, 3]);
   heard = died + 30_000;
   expect((await told()).lost).toBe(heard);
   // of another machine it is known whether they stay, and not when they were lost
