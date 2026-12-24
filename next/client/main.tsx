@@ -14,7 +14,7 @@ import { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { besideOf, canBegin, inNeed, isAway, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
+import { besideOf, canBegin, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { useArrange } from "./screens/agents.tsx";
 import { BoxScreen } from "./screens/box.tsx";
@@ -158,7 +158,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
 function Nothing({ pcs }: { pcs: readonly PcView[] }) {
   const own = ownOf(pcs);
   if (shownOf(pcs).some((pc) => !isAway(pcs, pc) && workspacesOf(pc).length > 0)) return t.pick;
-  if (own.connection !== "live" || pcOf(own)?.problem) return <None pcs={pcs} pc={own} />;
+  if (!isOn(own) || pcOf(own)?.problem) return <None pcs={pcs} pc={own} />;
   return canBegin(pcs, own) ? <a className="text-accent" href={`${HOME}${own.address}/new`}>{t.newWork}</a> : t.noneOpen;
 }
 

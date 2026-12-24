@@ -43,7 +43,9 @@ export function troubleOf(pc: PcView): string {
 /** The same for who looks at something there: with a PC that is lost those behind it are, of which nobody knows more. `at` is the one it is about, which is named then. */
 export function troubleAt(pcs: readonly PcView[], pc: PcView): { why: string; at: PcView } {
   const { address, connection } = pc, before = (connection === "lost" || connection === "signed_out") && !isReached(address) && pcs.find((other) => address.startsWith(`${other.address}/pc/`) && other !== pc);
-  return before ? { why: `${before.name}: ${troubleOf(before)}`, at: before } : { why: troubleOf(pc), at: pc };
+  // one that has just come back says nothing yet of those behind it
+  const says = before && troubleOf(before);
+  return says ? { why: `${before.name}: ${says}`, at: before } : { why: troubleOf(pc), at: pc };
 }
 
 /** One press is one try, however long that takes. */
@@ -63,7 +65,7 @@ export function Helps({ pc, look = "min-h-7 flex-none px-1 font-medium text-acce
   }
   if (pc.connection !== "lost" || !pc.again) return null;
   const says = checks ? words.checking : words.check;
-  return <button type="button" className={look} aria-disabled={checks} aria-label={says} title={sign ? says : undefined} onClick={() => { if (!checks) { setChecks(true); pc.again!(); } }}>{sign ? <RotateCw size={16} /> : says}</button>;
+  return <button type="button" className={look} aria-disabled={checks} aria-label={says} title={sign ? says : undefined} /* who writes in a terminal goes on there */ onMouseDown={(event) => event.preventDefault()} onClick={() => { if (!checks) { setChecks(true); pc.again!(); } }}>{sign ? <RotateCw size={16} /> : says}</button>;
 }
 
 /** Over a chat on a phone, which does not show the list: why what stands there may be old. It takes no room, or the terminal behind the chat would be made smaller, for everybody; a terminal says it itself. */

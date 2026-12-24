@@ -38,5 +38,7 @@ it("names the PC on the way where that one is lost, and says nothing of those be
   const own = view({ connection: "lost", again: () => {} }), behind = view({ id: "b", address: "/pc/b", name: "lab", connection: "lost" }), pcs = [own, behind];
   expect(troubleAt(pcs, behind)).toEqual({ why: `desk: ${words.pc}`, at: own });
   expect(troubleAt(pcs, own)).toEqual({ why: words.pc, at: own });
+  // the one on the way has just come back, and what is behind it not yet
+  expect(troubleAt([view(), behind], behind)).toEqual({ why: words.pc, at: behind });
   expect(troubleAt([view(), { ...behind, connection: "off" }], { ...behind, connection: "off" }).why).toBe(words.pc);
 });
