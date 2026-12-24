@@ -35,6 +35,36 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.getByRole("button", { name: "Search" }).tap();
     await page.getByRole("searchbox").fill("재시도");
     deepEqual(await names(), ["checkout-api"]);
+    await page.getByRole("searchbox").fill("");
+    await page.getByRole("button", { name: "Search" }).tap();
+    // what was looked at is at rest
+    const agents = page.locator(".agents");
+    await agents.getByRole("button", { name: "Agents" }).tap();
+    await see(agents.getByRole("link", { name: "내보내기 버튼" }).getByRole("img", { name: "Done" }));
+    await agents.getByText("내보내기 버튼").tap();
+    await see(page.getByRole("heading", { name: "내보내기 버튼" }));
+    await page.getByRole("link", { name: /^Back/ }).tap();
+    await see(agents.getByRole("button", { name: "+3 ready" }));
+    equal(await page.getByRole("img", { name: "Done" }).count(), 0);
+  } },
+
+  "what was read here is read on every device, also when its PC was away then": { async walk({ page, pc, open }) {
+    const status = (): string => (pc.entities.get("pane:export") as { status: string }).status;
+    await open("/next/pane/pay");
+    await written(page);
+    equal(status(), "done");
+    pc.off = true;
+    pc.cut();
+    await open("/next/pane/export");
+    await see(page.getByText("내보내기 버튼"));
+    await Bun.sleep(500);
+    pc.off = false;
+    await until(() => status() === "idle");
+    // a word that was lost is said again, though nothing else happens there
+    pc.loseNext = 1;
+    pc.change("export", { status: "done", since: Date.now() });
+    await until(() => status() === "idle");
+    equal(pc.loseNext, 0);
   } },
 
   "a folder has its worktrees under it and no agents, and speaks for those that are folded away": { async walk({ page, pc, open }) {
@@ -134,6 +164,17 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     for (const pc of pcs.values()) { pc.off = true; pc.cut(); }
     await see(page.locator(".connections").getByText(/No connection/));
     equal(await top(), before);
+  } },
+
+  "a wide window has the list beside the chat": { size: { width: 1280, height: 420 }, async walk({ page, open }) {
+    await open("/next/");
+    await page.locator(".agents").getByRole("link", { name: /재시도 테스트/ }).click();
+    await see(page.getByRole("heading", { name: "재시도 테스트" }));
+    await see(page.locator(".agents a[aria-current=page]", { hasText: "재시도 테스트" }));
+    await see(page.locator(".workspace a[aria-current=page]", { hasText: "checkout-api" }));
+    // the line at the bottom leads to the one that waits
+    await page.getByRole("link", { name: "1 needs you" }).click();
+    await see(page.getByRole("heading", { name: "결제 중복 막기" }));
   } },
 
   "a PC that falls silent is told of though nothing closed": { async walk({ page, pcs, open }) {
