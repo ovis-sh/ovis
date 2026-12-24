@@ -7,6 +7,7 @@ import { AGENTS, agentOf } from "../agents/index.ts";
 import { type Agents, type Change, Conversation, type Conversations, type Start } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
 import type { Chats } from "./chats.ts";
+import { writePrivate } from "./private.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Turns } from "./turns.ts";
 
@@ -23,11 +24,11 @@ function shellOf(argv: readonly string[]): string | undefined {
 }
 
 /** Makes a change, and starts the agent it names in the new terminal: typed there as a person would, so that it has all their shell gives it. */
-export async function change(runtime: Runtime, wanted: Change, turns: Turns, access: AbortSignal): Promise<string | null> {
+export async function change(runtime: Runtime, wanted: Change, turns: Turns, access: AbortSignal, asks: Asking = () => []): Promise<string | null> {
   const start = "start" in wanted ? wanted.start : undefined;
   if (start && runtime.elsewhere) throw new Error(`Nobody here knows the agents of ${runtime.elsewhere}`);
   if (runtime.elsewhere && wanted.do.endsWith("_worktree")) throw new Error("Worktrees are made only on the PC that runs Ovis");
-  const argv = start && argvOf(start);
+  const argv = start && argvOf(start, asks);
   // the runtime would choose one by itself, and then nobody knew whether the shell is still in it
   if (wanted.do === "new_tab" && start && !wanted.folder) {
     const { workspace } = wanted, { workspaces, panes } = await runtime.read(), home = workspaces.find(({ id }) => id === workspace), folder = home?.folder ?? panes.find(({ id }) => id === home?.panes[0])?.folder;
@@ -94,7 +95,19 @@ async function isHeld(shell: number): Promise<boolean> {
   return (await Promise.all(children.split(" ").filter(Boolean).map(async (pid) => await group(pid) === job && ([own, null].includes(await input(pid)) || await asks(pid))))).includes(true);
 }
 
-export function argvOf({ agent: id, resume, model, permission, effort }: Start): string[] {
+/** The words that have an agent ask before it does something, where it would not by itself. */
+type Asking = (agent: Agent) => readonly string[];
+
+/** `wanted`: whether this agent is to ask. The file is written anew each time: another Ovis may have written the one there. */
+export const asking = (folder: string | null, wanted: (agent: string) => boolean): Asking => ({ id, name, asks }) => {
+  if (!asks || !wanted(id)) return [];
+  if (!folder) throw new Error(`There is no place for what makes ${name} ask first`);
+  const path = resolve(folder, asks.file);
+  writePrivate(path, asks.source);
+  return asks.words(path);
+};
+
+export function argvOf({ agent: id, resume, model, permission, effort }: Start, asks: Asking = () => []): string[] {
   const agent = agentOf(id), argv = agent?.start?.({ ...resume && { resume }, ...model && { model } });
   if (!argv) throw new Error(`Nobody knows how to start ${id}`);
   const words = (known: Agent["efforts"] = {}, chosen: string | undefined): readonly string[] => {
@@ -102,14 +115,15 @@ export function argvOf({ agent: id, resume, model, permission, effort }: Start):
     if (!Object.hasOwn(known, chosen)) throw new Error(`${agent!.name} cannot be started with ${chosen}`);
     return known[chosen]!;
   };
-  return [argv[0]!, ...words(agent!.permissions, permission), ...words(agent!.efforts, effort), ...argv.slice(1)];
+  return [argv[0]!, ...asks(agent!), ...words(agent!.permissions, permission), ...words(agent!.efforts, effort), ...argv.slice(1)];
 }
 
-/** A command as somebody types it into this shell. The protocol lets no word in that has anything a shell reads, but for the `[1m]` of a model, which is a pattern to some. */
+/** A command as somebody types it into this shell. The protocol lets no word in that has anything a shell reads, but for the `[1m]` of a model, which is a pattern to some; a path of this PC may have a space. */
 function typed(shell: string, path: string, rest: readonly string[]): string {
-  const program = /^[\w./+@-]+$/.test(path) ? path : /^cmd\b/i.test(shell) ? `"${path}"` : /^(?:pwsh|powershell)\b/i.test(shell) ? `& '${path.replaceAll("'", "''")}'`
-    : /^nu\b/i.test(shell) ? `^"${path.replace(/["\\]/g, "\\$&")}"` : `'${path.replaceAll("'", "'\\''")}'`;
-  return [program, ...rest.map((word) => word.includes("[") && !/^cmd\b/i.test(shell) ? `'${word}'` : word)].join(" ");
+  const cmd = /^cmd\b/i.test(shell), power = /^(?:pwsh|powershell)\b/i.test(shell), nu = /^nu\b/i.test(shell);
+  const quoted = (word: string): string => cmd ? `"${word}"` : power ? `'${word.replaceAll("'", "''")}'` : nu ? `"${word.replace(/["\\]/g, "\\$&")}"` : `'${word.replaceAll("'", "'\\''")}'`;
+  const plain = (word: string): boolean => /^[\w./+@:=-]+$/.test(word);
+  return [plain(path) ? path : `${power ? "& " : nu ? "^" : ""}${quoted(path)}`, ...rest.map((word) => plain(word) ? word : quoted(word))].join(" ");
 }
 
 let known: { at: number; places: Promise<Map<string, string>> } | null = null;
