@@ -146,6 +146,15 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     const again = look(terminals, pane, wish);
     expect(await again.size()).not.toBe("50x20");
     again.leave();
+    // a mouse on its way over one window takes the size from no other. A press does
+    const left = look(terminals, pane, { columns: "80", rows: "20", fit: "always" }), right = look(terminals, pane, { columns: "100", rows: "25", fit: "always" });
+    await until(left.size, (size) => size === "100x25");
+    left.type("\x1b[<35;2;2M");
+    await until(() => left.typed(), Boolean);
+    expect(await right.size()).toBe("100x25");
+    left.type("\x1b[<0;2;2M");
+    await until(right.size, (size) => size === "80x20");
+    for (const one of [left, right]) one.leave();
   }, 30_000);
 
   it("goes on where a lost connection was: types what that sent once, tells how much that is, and shows only what is new", async () => {

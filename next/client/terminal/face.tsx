@@ -207,14 +207,15 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
   const place = `${where} ${shown.question}`, asked = useRef({ place, turn: 0 }), to = asked.current.place === place ? asked.current.turn : asked.current.turn + 1;
   asked.current = { place, turn: to };
   const put = useRef<(text: string, there: number) => void>(() => {});
-  /** Each line of it would be a command at once, from a finger that saw none of it. */
-  const runs = (text: string): boolean => touch && where === "screen" && box !== null && !box.view.brackets && /[\r\n]/.test(text);
+  /** Each line of it would be a command at once, from a finger that saw none of it. An answer to a question is no such thing, and stands nowhere to be looked at. */
+  const runs = (text: string): boolean => touch && types && where === "screen" && shown.question === null && box !== null && !box.view.brackets && /[\r\n]/.test(text);
   put.current = (text, there) => {
     if (!box || over) return;
     if (there !== to) box.note(shown.question === null ? t.notPut : t.asksSecret);
     else if (hidden !== null) answer.current!.setRangeText(text, answer.current!.selectionStart!, answer.current!.selectionEnd!, "end");
     else if (open) typed.current!.put(text);
-    else if (runs(text)) { toWrite(text); box.note(t.lookFirst); }
+    // whoever sends it ends its last line
+    else if (runs(text)) { toWrite(text.replace(/\r?\n$|\r$/, "")); box.note(t.lookFirst); }
     else box.view.paste(text);
   };
   const upload = async (files: readonly File[]): Promise<void> => {

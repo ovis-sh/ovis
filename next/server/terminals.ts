@@ -56,6 +56,8 @@ interface Viewer {
 
 /** What a terminal says by itself, and nobody typed: where the mouse is, its colours, that it is looked at. */
 const REPORTS = ["[<", "[M", "[?", "[I", "[O", "]1"].map((start) => `\x1b${start}`);
+/** A mouse on its way over the terminal, or its wheel, 32 and 64 in its report: nobody has done anything there yet. */
+const passes = (bytes: Uint8Array): boolean => (Number(/^\p{Cc}\[<(\d+);/u.exec(new TextDecoder().decode(bytes.subarray(0, 8)))?.[1]) & 96) > 0;
 
 /** The terminals people look at and type into, each open once for all of them. */
 export class Terminals {
@@ -155,9 +157,12 @@ export class Terminals {
   #alone(place: Place): void {
     const { room } = place;
     place.alone = true;
-    if (this.runtime.kind === "herdr") place.watching = setInterval(() => {
+    if (this.runtime.kind !== "herdr") return;
+    const look = (): void => {
       if (room.sizing.at(-1) === place) void this.runtime.watched(room.pane).then((watched) => { if (watched && place.alone) this.#size(place, false); }, () => {});
-    }, WATCH_MS);
+    };
+    place.watching = setInterval(look, WATCH_MS);
+    look();
   }
 
   async #look(viewer: Viewer, place: Place, history: number): Promise<void> {
@@ -209,7 +214,7 @@ export class Terminals {
       const terminal = await room.terminal.catch(() => null);
       // not typed and not counted, so it is sent again. After a part that may be typed or not, nothing goes on
       if (!terminal || this.#viewers.get(viewer.key) !== viewer) return;
-      if (focusOf(own) === null) {
+      if (focusOf(own) === null && !passes(own)) {
         // before it is typed
         if (room.sizing.includes(place) && room.sizing.at(-1) !== place) this.#size(place, true, terminal);
         room.typist = place;

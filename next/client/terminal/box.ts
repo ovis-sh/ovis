@@ -53,6 +53,8 @@ export interface Opened {
 const MARK_THEMSELVES: ReadonlySet<string> = new Set(["opencode", ...settings.codexDrag ? ["codex"] : []]);
 /** A terminal that herdr's own window shares is given back so long after somebody left here, or used it last. */
 const LEFT_MS = 1_000, UNUSED_MS = 10_000;
+/** A PC that has not made it another size by then does not do so any more. */
+const RESIZED_MS = 1_000;
 /** Lines of the history asked for at once. */
 const HISTORY_LINES = 5_000;
 /** What moves the old lines where herdr 1 keeps them: a step of the wheel as a program is told of it, 64 up and 65 down, or a whole screen with a key. */
@@ -91,13 +93,13 @@ export class TerminalBox {
   pastes = (): void => {};
   /** Somebody at a PC wants the terminal at the size of this window. */
   #sizes = settings.wide === "fit";
-  /** This press takes the terminal back, and is for nobody else. */
-  #takes = false;
+  /** When it was last taken back, until it is there at the size of this window. */
+  #taken = -Infinity;
   #frame = 0;
   #closed = false;
   #noting: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly box: HTMLElement, host: HTMLElement, private readonly opened: Opened) {
+  constructor(private readonly box: HTMLElement, private readonly host: HTMLElement, private readonly opened: Opened) {
     this.view = openTerminal(host, {
       font: settings.font, size: this.#size, lineHeight: settings.lineHeight, colors: colorsNow(), wheelSpeed: settings.wheelSpeed, pictures: settings.pictures ?? opened.keeps, touch,
       pc: opened.pc, pane: opened.pane, agent: opened.agent, marksItself: () => MARK_THEMSELVES.has(opened.agent() ?? ""),
@@ -262,14 +264,23 @@ export class TerminalBox {
       }, isHere() ? UNUSED_MS : LEFT_MS);
     };
     const used = (): void => {
-      if (lent && this.#sizes) this.line.size(this.#room);
+      if (lent && this.#sizes) {
+        if (this.#shown.foreign) this.#taken = performance.now();
+        this.line.size(this.#room);
+      }
       lent = false;
       wait();
     };
-    for (const type of ["keydown", "input", "paste"]) place.addEventListener(type, used, { capture: true, signal });
-    // what somebody points at is not there any more once the terminal has another size
-    place.addEventListener("pointerdown", () => { this.#takes = lent && this.#sizes && this.#shown.foreign; used(); }, { capture: true, signal });
-    for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, () => setTimeout(() => { this.#takes = false; }), { capture: true, signal });
+    for (const type of ["input", "paste", "pointerdown"]) place.addEventListener(type, used, { capture: true, signal });
+    // such a key alone may be the way to another window
+    place.addEventListener("keydown", (event) => { if (!["Alt", "Control", "Meta", "Shift"].includes(event.key)) used(); }, { capture: true, signal });
+    // what somebody presses is not there any more once the terminal has another size
+    this.box.addEventListener("mousedown", (event) => {
+      if (performance.now() - this.#taken > RESIZED_MS || !this.host.contains(event.target as Node)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.view.focus();
+    }, { capture: true, signal });
     place.addEventListener("wheel", wait, { passive: true, signal });
     // a frame in this page takes the focus as well, and nobody has left for that
     window.addEventListener("blur", wait, { signal });
@@ -287,7 +298,6 @@ export class TerminalBox {
   // ── What becomes of it ──
   #typed(bytes: Uint8Array<ArrayBuffer>, mouse: boolean): void {
     if (this.#closed) return void this.line.type(bytes, false);
-    if (mouse && this.#takes) return;
     // who types looks at the newest line, and what still glides would leave it
     if (!mouse) { this.#touch?.stop(); this.#finder.drop(); }
     if (!this.line.type(bytes, this.#shown.question !== null)) return;
@@ -301,6 +311,7 @@ export class TerminalBox {
   #screen = async (grid: Grid, yours: boolean, bytes: Uint8Array): Promise<void> => {
     this.#show({ grid });
     this.#mine = yours;
+    this.#taken = -Infinity;
     if (!this.#jumped) this.#up = 0;
     this.#fit();
     this.#touch?.replaced();

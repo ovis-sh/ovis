@@ -8,6 +8,8 @@ const MOUSE = "\x1b[?1000h\x1b[?1006h";
 const TERMINAL = "/next/pane/pay/terminal";
 /** Every report of the mouse in what was typed. */
 const REPORTS = /\p{Cc}\[<\d+;\d+;\d+[Mm]/gu;
+/** Those of a mouse that only moves. */
+const HOVERS = /\p{Cc}\[<35;\d+;\d+M/gu;
 
 const face = (page: Page): Locator => page.locator("section.terminal").first();
 const canvas = (page: Page): Locator => face(page).locator(".pane-canvas");
@@ -764,21 +766,26 @@ export const TERMINAL_WAYS: Ways = {
     };
     await leaves(false);
     await lent();
-    // a mouse on its way over it takes nothing
+    // a mouse on its way over it takes nothing, nor does the key that leads to another window
     await page.mouse.move(400, 300, { steps: 5 });
+    await page.keyboard.press("Alt");
     equal(terminal.sizes.at(-1), "alone");
+    // the press that brings the window back is for nothing that stood there
+    terminal.typed = "";
     await leaves(false);
+    await page.mouse.click(...await wordAt(page, "here"));
     await until(() => terminal.sizes.at(-1) === size);
+    equal(terminal.typed.replace(HOVERS, ""), "");
     terminal.redraw();
     await gone(page.getByRole("button", { name: "Make the terminal as large as this window" }));
     await lent();
-    // a press takes it, and is for nothing that stood there
+    // nor is one that takes it while the window is there
     terminal.typed = "";
     await page.mouse.click(...await wordAt(page, "here"));
     await until(() => terminal.sizes.at(-1) === size);
     terminal.redraw();
     await gone(page.getByRole("button", { name: "Make the terminal as large as this window" }));
-    equal(terminal.typed, "");
+    equal(terminal.typed.replace(HOVERS, ""), "");
     const [x, y] = await wordAt(page, "here");
     await page.mouse.move(x, y);
     await page.mouse.down();
