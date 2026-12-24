@@ -1,9 +1,8 @@
-import { language, t as all } from "../words.ts";
+import { language, lasted, t as all } from "../words.ts";
 
 /** The words of the chat and its composer, fetched with it. */
 const en = {
   typeNumber: (range: string) => `Type ${range} to choose…`, typeNumberOrWords: (range: string) => `Type ${range} or your own reply…`, typeNumbers: "Type the numbers you choose, e.g. 1 3", typeAnswer: "Type your reply…",
-  recommended: "Recommended", grants: { once: "This time only", always: "Keep allowing", deny: "Deny" }, orOwnWords: "Or type your own answer", wholeQuestion: "Whole question", ownWords: "Say it in your own words", submit: "Send answer",
   answerAbove: "Answer on the card above", allowsNothing: "Not sent: nothing typed here allows anything. Answer on the card above.", asMessage: "Send as a message",
   chooseFirst: (range: string) => `Choose one of the options above: type ${range}.`, seeTerminal: "See the terminal", findInChat: "Search conversation", empty: "Nothing said yet.", begins: (agent: string, folder: string) => `What should ${agent} do in ${folder}?`, older: "Show earlier messages", between: "Messages in between are left out. Show more",
   chatFailed: "The conversation could not be read.", fromScreen: "No record of this conversation was found. This is the terminal's text.", newBelow: "New below", workingNow: "Working…", noPc: "Can't reach the PC. Reconnecting…",
@@ -36,7 +35,6 @@ type Words = typeof en;
 
 const ko: Words = {
   typeNumber: (range) => `${range} 중 하나를 입력…`, typeNumberOrWords: (range) => `${range} 또는 직접 답변 입력…`, typeNumbers: "고른 번호를 입력하세요. 예: 1 3", typeAnswer: "답변 입력…",
-  recommended: "추천", grants: { once: "이번만", always: "계속 허용", deny: "거부" }, orOwnWords: "또는 직접 답변 입력", wholeQuestion: "질문 전체", ownWords: "직접 써서 답하기", submit: "답 보내기",
   answerAbove: "위 카드에서 답하세요", allowsNothing: "보내지 않았어요. 여기에 쓴 글로는 아무것도 허락되지 않아요. 위 카드에서 답하세요.", asMessage: "메시지로 보내기",
   chooseFirst: (range) => `위 선택지 중 하나를 고르세요. ${range}를 입력하세요.`, seeTerminal: "터미널에서 보기", findInChat: "대화 검색", empty: "아직 나눈 말이 없어요.", begins: (agent, folder) => `${folder}에서 ${agent}에게 무엇을 맡길까요?`, older: "이전 대화 보기", between: "사이의 대화는 건너뛰었어요. 이어서 보기", chatFailed: "대화를 읽지 못했어요.", fromScreen: "이 대화의 기록을 찾지 못해 터미널의 글을 보여 줘요.",
   newBelow: "새 메시지", workingNow: "작업 중…", did: { edit: "편집함", write: "작성함", read: "읽음", command: "실행함" }, does: { edit: "편집 중", write: "작성 중", read: "읽는 중", command: "실행 중" }, worked: "작업함", noPc: "PC에 닿지 않아요. 다시 연결하는 중…",
@@ -62,3 +60,9 @@ const ko: Words = {
 
 /** Every word this part says: its own, and those all of Ovis has. */
 export const t = { ...all, ...language === "ko" ? ko : en };
+
+/** How long something took, with its seconds: `2m 36s`. */
+export function spent(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000)), rest = seconds % 60, whole = lasted((seconds - rest) * 1000);
+  return [...whole ? [whole] : [], ...!whole || (rest > 0 && seconds < 3600) ? [t.seconds(rest)] : []].join(" ");
+}

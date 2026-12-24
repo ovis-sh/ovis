@@ -1,7 +1,7 @@
 import { type PointerEvent, useLayoutEffect, useRef, useState } from "react";
 import type { Question } from "../protocol/v1.ts";
+import { t } from "./card-words.ts";
 import type { Sent } from "./outbox.ts";
-import { t } from "./words.ts";
 
 /** So long a new card takes no tap: nobody has read it, and the thumb may have meant what stood there before. */
 export const FRESH_MS = 600;

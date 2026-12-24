@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { grants } from "../../protocol/plain.ts";
 import type { Question } from "../../protocol/v1.ts";
 import { askedIn, saidOf, useRead } from "../card.tsx";
+import { t } from "../card-words.ts";
 import type { Drafts } from "../drafts.ts";
 import { later } from "../later.ts";
 import { isOpen, isTrouble, type Sent } from "../outbox.ts";
@@ -10,7 +11,6 @@ import { TOOL } from "../parts.tsx";
 import { Drawing } from "./drawing.tsx";
 import { Markdown, Words } from "./markdown.tsx";
 import { chatSettings as settings } from "./settings.ts";
-import { t } from "./words.ts";
 
 const useKeyed = later(() => import("../keyed.tsx"));
 
