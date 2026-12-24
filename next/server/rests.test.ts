@@ -163,5 +163,13 @@ it("keeps what somebody looked at, also after a restart, until the agent worked 
     expect(await status("working")).toBe("working");
     entries = [...entries, { ...said, id: "3", at: 5_000 }];
     expect(await status("done")).toBe("done");
+    // of one whose record is not found nobody knows when it ended
+    expect(await status("working")).toBe("working");
+    entries = [];
+    expect(await status("done")).toBe("done");
+    await rests.seen("p", null);
+    expect(await status("done")).toBe("idle");
+    rests = start();
+    expect(await status("done")).toBe("idle");
   } finally { rmSync(folder, { recursive: true }); }
 });
