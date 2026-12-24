@@ -2,6 +2,7 @@ import { Brain, Check, ChevronRight, FileDiff, FilePenLine, FileText, Images, Lo
 import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Detail, Entry } from "../../protocol/v1.ts";
 import { nameOf, SIGNS } from "../box/files.ts";
+import { broken } from "../broken-words.ts";
 import { answerOf, saidOf } from "../card.tsx";
 import { Held } from "../held.tsx";
 import { later } from "../later.ts";
@@ -25,13 +26,15 @@ const BUBBLE = "me ml-auto w-fit max-w-[92%] rounded-xl rounded-br-sm border bor
 const LINE = "flex min-h-8.5 w-full items-center gap-2 rounded-md px-1 text-left text-sm text-dim touch:min-h-11";
 
 /** One row of the chat. It is drawn again only when something in it changed, however long the chat is. */
-export const RowView = memo((given: RowProps) => <Held of={given.row} instead={(again) => <RowBroke row={given.row} again={again} />}><RowIn {...given} /></Held>, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && same(a.row, b.row));
+export const RowView = memo((given: RowProps) => <Held of={given.row} instead={(again) => <RowBroke {...given} again={again} />}><RowIn {...given} /></Held>, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && same(a.row, b.row));
 
 interface RowProps { row: Row; live?: Live; reader: Reader; act: Acts }
 /** One that cannot be drawn takes no other with it, and its words are there as they were written. */
-function RowBroke({ row, again }: { row: Row; again: () => void }) {
+function RowBroke({ row, act, again }: RowProps & { again: () => void }) {
   const text = row.kind === "entry" && "text" in row.entry ? row.entry.text : row.kind === "sent" && row.sent.what.kind === "message" ? row.sent.what.text : "";
-  return <div role="alert"><p className="text-sm text-dim">{t.broken} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={again}>{t.tryAgain}</button></p>{text && <p className="text-chat break-words whitespace-pre-wrap">{text}</p>}</div>;
+  // of one's own message the same word sends it again
+  const own = row.kind === "sent" && row.sent.what.kind === "message";
+  return <><p className="text-sm text-dim">{broken.part} {!own && <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={again}>{t.tryAgain}</button>}</p>{text && <p className="text-chat break-words whitespace-pre-wrap">{text}</p>}{own && <Went sent={row.sent} act={act} />}</>;
 }
 function RowIn({ row, live = null, reader, act }: RowProps) {
   if (row.kind === "work") return <WorkRow work={row} live={live} reader={reader} />;
@@ -217,19 +220,23 @@ function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
 
 const DO = "min-h-8.5 px-2 font-medium text-accent touch:min-h-11";
 
-function MessageRow({ sent, act }: { sent: Sent; act: Acts }) {
+/** Whether it went, and what can still be done with it. */
+function Went({ sent, act }: { sent: Sent; act: Acts }) {
+  const said = sent.state === "refused" ? t.why[sent.why ?? "failed"] : saidOf(sent) ?? t.delivered;
+  return <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}
+    {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{t.tryAgain}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
+    {sent.state === "waiting" && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
+    {(sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
+  </p>;
+}
+export function MessageRow({ sent, act }: { sent: Sent; act: Acts }) {
   const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ file }) => !isPicture(file)), pictures = useMemo(() => files.filter(({ file }) => isPicture(file)), [files]), shots = useShots(pictures.length > 0);
   if (sent.what.kind !== "message") return null;
-  const said = sent.state === "refused" ? t.why[sent.why ?? "failed"] : saidOf(sent) ?? t.delivered;
   return (
     <div className="mine">
       {pictures.length > 0 && <div className={`${SHOTS} justify-end ${isOpen(sent) ? "opacity-65" : ""}`}>{shots && <shots.Leaving files={pictures} />}</div>}
       {(sent.what.text !== "" || others.length > 0) && <div className={`${BUBBLE} ${isOpen(sent) ? "opacity-65" : ""}`}><Said text={sent.what.text} /><Files names={others.map(({ name }) => name)} /></div>}
-      <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}
-        {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{t.tryAgain}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
-        {sent.state === "waiting" && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
-        {(sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
-      </p>
+      <Went sent={sent} act={act} />
     </div>
   );
 }

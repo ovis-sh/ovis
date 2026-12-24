@@ -1206,17 +1206,21 @@ export const WAYS: Ways = {
     pc.files.set("/home/me/shop/long.txt", "line\n".repeat(30_000));
     await page.addInitScript("globalThis.Watch = globalThis.IntersectionObserver; globalThis.IntersectionObserver = class { constructor() { throw new Error('no watch'); } }");
     await open("/next/pane/pay/file/long.txt");
-    const broken = page.getByRole("alert").filter({ hasText: "no watch" });
-    await see(page.locator("[data-box]").getByRole("alert"));
-    await until(async () => await broken.count() === 2);
+    await see(page.locator("[data-box]").getByText("no watch"));
+    await until(async () => await page.getByText("no watch").count() === 2);
     await box(page).fill("Go on");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await until(() => pc.typed.includes("pay gets Go on"));
+    // and what did not go is seen
+    pc.next = (request) => ({ request, result: "refused", why: "draft" });
+    await box(page).fill("And then");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await see(page.getByText("somebody's words stand in the terminal's input line"));
     await page.getByRole("link", { name: "Terminal", exact: true }).click();
     await see(page.locator(".pane-terminal"));
     await page.getByRole("link", { name: "Chat", exact: true }).click();
     await page.evaluate("globalThis.IntersectionObserver = globalThis.Watch");
-    await broken.first().getByRole("button", { name: "Try again" }).click();
+    await page.getByRole("button", { name: "Try again" }).first().click();
     await see(page.getByRole("log", { name: "Chat" }));
     await page.locator("[data-box]").getByRole("button", { name: "Close" }).click();
     await gone(page.locator("[data-box]"));

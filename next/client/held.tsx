@@ -1,11 +1,20 @@
 import { Component, type ReactNode } from "react";
-import { today } from "./way.ts";
-import { t } from "./words.ts";
+import type { BrokenProps } from "./broken.tsx";
+import { later } from "./later.ts";
+
+/** What stands in the place of a part that broke; main.tsx fetches it after the first picture. */
+export const useBroken = later(() => import("./broken.tsx"));
+export function Broke(given: BrokenProps) {
+  const part = useBroken();
+  return part && <part.Broken {...given} />;
+}
 
 interface Props {
   children: ReactNode;
   /** Once this is another one it is drawn anew. */
   of?: unknown;
+  /** The place, where the usual words need more around them there. */
+  as?: BrokenProps["as"];
   /** What stands there instead of the usual words. `again` draws it anew. */
   instead?: (again: () => void, error: unknown) => ReactNode;
 }
@@ -18,20 +27,7 @@ export class Held extends Component<Props, State> {
   static getDerivedStateFromError(error: unknown): Pick<State, "broke"> { return { broke: { error } }; }
   #again = (): void => this.setState({ broke: null });
   override render(): ReactNode {
-    const { broke } = this.state, { children, instead = (again, error) => <Broken again={again} error={error} /> } = this.props;
-    return broke ? instead(this.#again, broke.error) : children;
+    const { broke } = this.state, { children, as, instead } = this.props;
+    return !broke ? children : instead ? instead(this.#again, broke.error) : <Broke as={as} again={this.#again} error={broke.error} />;
   }
 }
-
-/** Says that a part could not be drawn. Who writes to us about it can say what the mistake was, also from a phone. */
-export const Broken = ({ again, error, children }: { again: () => void; error: unknown; children?: ReactNode }) => <div role="alert" className="m-auto max-w-full p-8 text-center text-sm text-dim">
-  {children ?? <p>{t.broken}</p>}
-  <p className="mt-1 font-mono text-xs break-words">{String(error)}</p>
-  <button type="button" className="mt-2 min-h-11 px-3 font-medium text-accent" onClick={again}>{children ? t.reload : t.tryAgain}</button>
-</div>;
-
-/** Nothing of the page is left: it is loaded anew, or the earlier screens are there. */
-export const pageBroke = (error: unknown): ReactNode => <main className="flex h-full flex-col bg-panel">
-  <Broken again={() => location.reload()} error={error}><h1 className="font-semibold text-strong">{t.pageBroke}</h1></Broken>
-  <a className="mx-auto mb-[calc(2rem+env(safe-area-inset-bottom,0px))] flex min-h-11 items-center px-3 text-sm text-accent" href={today()}>{t.openInOld}</a>
-</main>;
