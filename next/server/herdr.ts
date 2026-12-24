@@ -4,7 +4,7 @@ import * as z from "zod/mini";
 import { AGENTS, agentNamed } from "../agents/index.ts";
 import { type Shape, Status } from "../protocol/v1.ts";
 import { ask as askOne, Refusal } from "./ask.ts";
-import { find } from "./herdr-find.ts";
+import { find, lines } from "./herdr-find.ts";
 import { Ends } from "./herdr-ends.ts";
 import { PaneIds } from "./herdr-ids.ts";
 import { attaching, controlling, sizeOf, watching } from "./herdr-holds.ts";
@@ -324,5 +324,6 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     // only a look in its own window counts for herdr
     seen: async () => false,
     find: (pane, asked, access) => find((method, params) => ask(method, params, access), pane, asked),
+    lines: (pane, asked, access) => lines((method, params) => ask(method, params, access), pane, asked),
   };
 }

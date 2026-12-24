@@ -1,7 +1,8 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, Find, type Finds, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
+import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -40,6 +41,11 @@ export class ScriptedPc {
   changing: Promise<void> = Promise.resolve();
   /** By whole path, the texts on its disk. A path that begins nowhere is from the folder of its pane. */
   readonly files = new Map<string, string>();
+  /** By their path, how often it sent a file or a folder, and how often it said of one that it is the same. */
+  readonly sent = new Map<string, number>();
+  same = 0;
+  /** Whether a question for a file gets no answer. */
+  unanswered: ((asked: URLSearchParams) => boolean) | null = null;
   /** By entry and number, `e1/0`, a PNG in base64. */
   readonly pictures = new Map<string, string>();
   /** A save is answered only after this. */
@@ -144,6 +150,9 @@ export class ScriptedPc {
   /** What was looked for in the old lines of its terminals, and what the runtime finds. */
   readonly finds: Find[] = [];
   onFind: (find: Find) => Found = () => ({ total: 0, at: null, behind: 0 });
+  /** What was asked of those lines for a mark, and what the runtime says. */
+  readonly reached: Lines[] = [];
+  onReach: (asked: Lines) => Lined = () => ({ behind: 0, above: 0 });
 
   #receipts = new Map<string, Receipt>();
   #readers = new Set<{ tell(event: Event): void; end(): void }>();
@@ -284,7 +293,7 @@ export class ScriptedPc {
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|aside|seen|changes|model|find|work)(?:\/(.+))?$/.exec(path) ?? [];
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|aside|seen|changes|model|find|work|lines)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
@@ -323,6 +332,11 @@ export class ScriptedPc {
       this.finds.push(find);
       return Response.json(this.onFind(find) satisfies Found);
     }
+    if (what === "lines") {
+      const lines = Lines.parse(await request.json());
+      this.reached.push(lines);
+      return Response.json(this.onReach(lines) satisfies Lined);
+    }
     if (what === "model" && request.method === "GET") return this.models.has(pane) ? Response.json(this.models.get(pane)) : new Response(null, { status: 502 });
     if (what === "seen") {
       this.looked += 1;
@@ -351,8 +365,17 @@ export class ScriptedPc {
   }
 
   async #file(request: Request, query: URLSearchParams): Promise<Response> {
+    if (this.unanswered?.(query)) return Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 503 });
     const folder = (this.entities.get(`pane:${query.get("pane")}`) as Pane | undefined)?.folder ?? "/", path = resolve(folder, query.get("path")!), text = this.files.get(path);
     const none = (status: number, code: string): Response => Response.json({ error: { code, message: code } }, { status });
+    // as a PC: no browser keeps it, and what was packed on its way has a weak tag
+    const strong = (tag: string | null | undefined): string | undefined => tag?.replace(/^W\//, "");
+    const send = (given: Record<string, string>, body: string, status = 200): Response => {
+      const headers = { ...given, "cache-control": "no-store", etag: status === 200 && body.length >= 1024 ? `W/${strong(given["etag"])}` : given["etag"]! };
+      if (strong(request.headers.get("if-none-match")) === strong(headers.etag)) { this.same += 1; return new Response(null, { status: 304, headers }); }
+      this.sent.set(path, (this.sent.get(path) ?? 0) + 1);
+      return new Response(body, { status, headers });
+    };
     if (request.headers.get("if-none-match") === "*") {
       this.made += 1;
       await this.making;
@@ -366,18 +389,20 @@ export class ScriptedPc {
       const files = letters.length || !named ? letters : all.filter((file) => file.startsWith(`${folder}/`) && file.normalize("NFC").endsWith(`/${named.normalize("NFC")}`));
       const below = [...this.files.keys()].filter((file) => file.startsWith(`${path}/`)).map((file) => file.slice(path.length + 1));
       const names = [...new Set(below.map((file) => file.split("/")[0]!))], entries = names.map((name) => ({ name, folder: !below.includes(name), size: 1, changed: 0 }));
-      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder, { headers: { allow: this.locked.has(path) ? "GET" : "GET, PUT" } })
+      return names.length > 0 ? send({ "content-type": "application/json", allow: this.locked.has(path) ? "GET" : "GET, PUT", etag: `W/"${Bun.hash(names.join("/"))}"` }, JSON.stringify({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder))
         : files.length === 1 && query.has("meant") ? await this.#file(request, new URLSearchParams({ pane: query.get("pane") ?? "", path: files[0]! }))
         : Response.json({ error: { code: "not_found", message: "not_found", files: files.slice(0, 10), ...files.length > 10 && { more: true } } } satisfies Failure, { status: 404 });
     }
     const tag = (text: string): string => `"${Bun.hash(text)}"`;
     if (request.method === "PUT") {
-      if (request.headers.get("if-match") !== tag(text)) return none(412, "changed");
+      if (strong(request.headers.get("if-match")) !== tag(text)) return none(412, "changed");
       this.files.set(path, await request.text());
       await this.saving;
       return new Response(null, { status: 204, headers: { etag: tag(this.files.get(path)!) } });
     }
-    return new Response(text, { headers: { "content-type": path.endsWith(".svg") ? "image/svg+xml" : "text/plain; charset=utf-8", etag: tag(text), allow: "GET, PUT" } });
+    const part = Number(/^bytes=0-(\d+)$/.exec(request.headers.get("range") ?? "")?.[1] ?? NaN) + 1, long = text.length > 8 * 1024 * 1024;
+    if (long && !part) return none(413, "too_large");
+    return send({ "content-type": path.endsWith(".svg") ? "image/svg+xml" : "text/plain; charset=utf-8", etag: tag(text), allow: long ? "GET" : "GET, PUT", ...long && { "content-range": `bytes 0-${part - 1}/${text.length}` } }, long ? text.slice(0, part) : text, long ? 206 : 200);
   }
 
   /** Does what new work needs, and writes down the rest. */
