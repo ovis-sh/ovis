@@ -25,6 +25,8 @@ export class ScriptedPc {
   /** Everything that was typed into a terminal, in order: one line for each time, so that twice shows. */
   readonly typed: string[] = [];
   readonly uploads: { name: string; size: number }[] = [];
+  /** How often it was told that somebody looked at a pane. */
+  looked = 0;
   /** How often each request came. */
   readonly asked = new Map<string, number>();
   /** Off: every request ends without an answer. */
@@ -99,6 +101,7 @@ export class ScriptedPc {
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
     if (what === "seen") {
+      this.looked += 1;
       if (this.loseNext > 0) { this.loseNext -= 1; return new Response(null, { status: 504 }); }
       const seen = await request.json() as { since: number | null }, { status, since } = this.entities.get(`pane:${pane}`) as Pane;
       if (status === "done" && (since ?? null) === seen.since) this.change(pane, { status: "idle" });

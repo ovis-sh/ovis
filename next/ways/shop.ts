@@ -83,7 +83,7 @@ export function shop(): Map<string, ScriptedPc> {
     pane("refund", pi, "working", "환불 단추 만들기", { since: now - 2 * MINUTE }),
     push(),
     limit("claude", "sam@example.com", "max", [["session", .38, 2.4], ["week", .61, 78], ["week", .12, 78, "Sonnet"]], { extra: { currency: "USD", used: 12.19, most: 15.39, left: null } }),
-    limit("codex", "sam@work.example", "pro", [["session", .22, 1.2], ["week", .84, 97]], { extra: { currency: null, used: null, most: null, left: 1232 } }),
+    limit("codex", "sam@work.example", "pro", [["session", .22, 1.2], ["week", .84, 97]], { extra: { currency: null, used: null, most: null, left: 1232 }, spare: { count: 1, ends: Date.now() + 52 * HOUR } }),
     limit("codex", "sam@example.com", "plus", [["session", .05, 3.1], ["week", .31, 140]]),
     limit("cursor", "sam@example.com", "pro", [["month", .27, 290], ["month", .19, 290, "Cursor models"], ["month", .08, 290, "Other models"]]),
   );
