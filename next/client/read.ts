@@ -3,6 +3,7 @@ import { keep, keptUnder, onKept } from "./kept.ts";
 import { within } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { paneOf } from "./pcs.ts";
+import { fetch } from "./way.ts";
 
 /** A PC that took a mark says so at once; one that did not is told again after a while. */
 const PATIENCE_MS = 10_000;

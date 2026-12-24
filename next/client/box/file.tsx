@@ -5,6 +5,7 @@ import { BoxAddress, Markdown } from "../chat/markdown.tsx";
 import { keep, kept } from "../kept.ts";
 import { type Choice, More } from "../more.tsx";
 import { TOOL, useNarrow } from "../parts.tsx";
+import { address, download, openAlone } from "../way.ts";
 import { t } from "../words.ts";
 import { addressOf, folderOf, nameOf, type Opened, placed, placeIn, read, save, urlOf, wholePath } from "./files.ts";
 import { FolderBox } from "./folder.tsx";
@@ -16,6 +17,22 @@ type Text = Extract<Opened, { kind: "text" }>;
 const MOST_READ = 300_000;
 /** What somebody wrote over the text with `tag` and has not saved. It is kept on the device until they save it or drop it. */
 interface Edit { tag: string; text: string }
+
+/** A file that the browser shows by itself, once it has an address for it. */
+function Media({ kind, url, name }: { kind: "image" | "video" | "audio" | "pdf"; url: string; name: string }) {
+  const [made, setMade] = useState<{ url: string; src: string | null }>();
+  useEffect(() => {
+    const stop = new AbortController(), show = (src: string | null): void => { if (!stop.signal.aborted) setMade({ url, src }); };
+    void Promise.resolve(address(url, stop.signal)).then(show, () => show(null));
+    return () => stop.abort();
+  }, [url]);
+  const src = made?.url === url ? made.src : undefined;
+  if (!src) return <Note>{src === null ? t.noFile.connection : t.opening}</Note>;
+  return kind === "image" ? <div className="grid min-h-0 flex-1 place-items-center overflow-auto p-4"><img className="max-h-full max-w-full object-contain" src={src} alt={name} /></div>
+    : kind === "video" ? <video className="min-h-0 w-full flex-1" src={src} controls playsInline />
+    : kind === "audio" ? <audio className="m-auto w-4/5" src={src} controls />
+    : <iframe className="min-h-0 w-full flex-1 bg-[#fff]" src={src} title={name} />;
+}
 
 /** A file of the PC, or a folder, as `at` names it. */
 export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
@@ -40,16 +57,13 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
   const given = { pc, pane, path, ends };
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
-  const none = !opened || opened.kind === "text" || opened.kind === "none", shown = !none ? url({ v: opened.tag }) : "", name = nameOf(path);
-  const download = <a className="text-accent" href={url({ download: "" })} download>{t.download}</a>;
-  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} {...ends} tools={!none && <Tools {...given} choices={opened.kind === "other" ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => { window.open(shown, "_blank", "noopener"); } }]} />}>
+  const name = nameOf(path), shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
+  const fetched = <button type="button" className="text-accent" onClick={() => download(url({ download: "" }))}>{t.download}</button>;
+  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} {...ends} tools={shown !== null && <Tools {...given} choices={opened?.kind === "other" ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone(shown) }]} />}>
     {!opened || opened.kind === "text" ? <Note>{t.opening}</Note>
-      : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}{opened.why === "too_large" && <><br />{download}</>}</Note>
-      : opened.kind === "image" ? <div className="grid min-h-0 flex-1 place-items-center overflow-auto p-4"><img className="max-h-full max-w-full object-contain" src={shown} alt={name} /></div>
-      : opened.kind === "video" ? <video className="min-h-0 w-full flex-1" src={shown} controls playsInline />
-      : opened.kind === "audio" ? <audio className="m-auto w-4/5" src={shown} controls />
-      : opened.kind === "pdf" ? <iframe className="min-h-0 w-full flex-1 bg-[#fff]" src={shown} title={name} />
-      : <Note>{t.notShown}<br />{download}</Note>}
+      : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}{opened.why === "too_large" && <><br />{fetched}</>}</Note>
+      : opened.kind === "other" ? <Note>{t.notShown}<br />{fetched}</Note>
+      : <Media kind={opened.kind} url={shown!} name={name} />}
   </Frame>;
 }
 
@@ -57,7 +71,7 @@ interface Given extends BoxProps { path: string }
 
 function Tools({ pc, pane, path, choices }: Omit<Given, "ends"> & { choices: readonly Choice[] }) {
   return <More label={t.more} head={path} trigger={<Ellipsis size={18} />} choices={[
-    ...choices, { icon: Link, label: t.copyPath, act: () => void copy(wholePath(pane, path)) }, { icon: Download, label: t.download, href: urlOf(pc.address, pane.id, path, { download: "" }) },
+    ...choices, { icon: Link, label: t.copyPath, act: () => void copy(wholePath(pane, path)) }, { icon: Download, label: t.download, act: () => download(urlOf(pc.address, pane.id, path, { download: "" })) },
   ]} />;
 }
 

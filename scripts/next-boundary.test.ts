@@ -28,6 +28,19 @@ it("next/ imports itself and npm packages, never the old code", () => {
     "Code in next/ imports nothing from apps/, packages/, scripts/ or server/, and each of its folders only what scripts/next-boundary.test.ts says. Write what it needs in next/, smaller; do not reach over for it:");
 });
 
+/** A line of the client that asks a PC, or names a screen, past next/client/way.ts. */
+const passes = (code: string): string[] => code.split("\n").filter((line, i, all) =>
+  /\bnew (?:WebSocket|EventSource)\(|\b(?:window|globalThis|self)\.fetch\b|[`"']\/next\/(?!sw\.js|["'])/.test(line)
+  || /(?<![.\w#])fetch\(/.test(line) && !all.some((other) => /^import \{[^}]*\bfetch\b[^}]*\} from "[./]+\/way\.ts";$/.test(other)));
+
+it("the client of next/ reaches a PC by next/client/way.ts alone, so that the phone apps can hand in their own way", () => {
+  const code = files("next/client/**/*.{ts,tsx}").filter((file) => !/\/way\.ts$|\.test\.ts$|\/node_modules\/|vite\.config\.ts$/.test(file));
+  fail(code.flatMap((file) => passes(stripComments(read(file))).map((line) => `${file}: ${line.trim()}`)),
+    "Import `fetch`, `openSocket` and the rest from next/client/way.ts, and begin the address of a screen with its HOME:");
+  expect(passes("void fetch(url);\nnew WebSocket(url);\nwindow.fetch(url);\ngo(`/next/pane/1`);\nthis.fetch(url);")).toHaveLength(4);
+  expect(passes('import { fetch, HOME } from "./way.ts";\nvoid fetch(url);\nnavigator.serviceWorker.register("/next/sw.js");')).toEqual([]);
+});
+
 it("tells an import that stays from one that reaches over", () => {
   const from = (specifier: string) => allowed("next/server/list.ts", specifier);
   expect(["./ask.ts", "../protocol/v1.ts", "../agents/index.ts", "node:net", "zod/mini"].map(from)).toEqual([true, true, true, true, true]);
