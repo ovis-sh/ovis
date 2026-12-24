@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Maximize2, Minus, Plus, Scan, X } from "lucide-react";
-import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { TOOL } from "../parts.tsx";
 import { t } from "../words.ts";
 import { more } from "./more-words.ts";
@@ -26,32 +26,34 @@ const COLOURS = new Map(Object.entries({ fg: "text", muted: "dim", border: "line
 export function Figure({ code, children }: { code: string; children: ReactNode }) {
   const now = useTheme(), figure = useMemo(() => {
     // a picture sees none of the page's colours
-    const text = colour("text"), svg = new DOMParser().parseFromString(code.replace(/var\(\s*--([\w-]{1,64})\s*(?:,((?:[^()]|\([^()]*\)){0,200}))?\)/g, (_, name: string, other?: string) => COLOURS.has(name) ? colour(COLOURS.get(name)!) : other?.trim() || text), "text/html").querySelector("svg");
-    if (!svg) return null;
+    const text = colour("text"), all = new DOMParser().parseFromString(code.replace(/var\(\s*--([\w-]{1,64})\s*(?:,((?:[^()]|\([^()]*\)){0,200}))?\)/g, (_, name: string, other?: string) => COLOURS.has(name) ? colour(COLOURS.get(name)!) : other?.trim() || text), "text/html").body.children, svg = all[0];
+    // two of them are no picture
+    if (!svg || all.length > 1) return null;
     const [, , width, height] = svg.getAttribute("viewBox")?.trim().split(/[\s,]+/) ?? [];
     for (const [name, value] of Object.entries({ color: text, "font-family": "sans-serif", ...width && height && !svg.hasAttribute("width") && !svg.hasAttribute("height") && { width, height } })) if (!svg.hasAttribute(name)) svg.setAttribute(name, value);
     return { src: addressOf(svg), label: svg.querySelector("title")?.textContent || null };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code, now]);
-  return figure ? <Picture {...figure} /> : <>{children}</>;
+  return figure ? <Picture {...figure}>{children}</Picture> : <>{children}</>;
 }
 
 interface Point { x: number; y: number }
 /** Where the picture lies in the window: its corner, and how large one of its points is. */
 interface View extends Point { scale: number }
 
-/** A drawing in a reply, no wider than that; a press shows it over the whole window. */
-export function Picture({ src, label }: { src: string; label: string | null }) {
-  const [at, setAt] = useState<Point | null>(null), name = label ?? more.diagram;
+/** A drawing in a reply, no wider than that; a press shows it over the whole window. `children`, its code, where the browser cannot read it. */
+export function Picture({ src, label, children }: { src: string; label: string | null; children: ReactNode }) {
+  const [at, setAt] = useState<Point | null>(null), [broken, setBroken] = useState(""), name = label ?? more.diagram;
   const press = ({ clientX, clientY, currentTarget }: MouseEvent): void => {
     const { left, top, width, height } = currentTarget.getBoundingClientRect();
     setAt({ x: (clientX - left) / width, y: (clientY - top) / height });
   };
+  if (broken === src) return children;
   return (
     <div className="group relative">
-      <img src={src} alt={name} draggable={false} className="mx-auto h-auto max-h-96! cursor-zoom-in" onClick={press} />
+      <img src={src} alt={name} draggable={false} className="mx-auto h-auto max-h-96! cursor-zoom-in" onClick={press} onError={() => setBroken(src)} />
       <button type="button" className={`${TOOL} absolute! top-0 right-0 bg-panel/80 text-dim`} aria-label={more.enlarge} title={more.enlarge} onClick={() => setAt({ x: .5, y: 0 })}><Maximize2 size={14} /></button>
-      {at && <Viewer src={src} name={name} at={at} close={() => setAt(null)} />}
+      {at && <Viewer src={src} name={name} at={at} close={setAt} />}
     </div>
   );
 }
@@ -59,13 +61,20 @@ export function Picture({ src, label }: { src: string; label: string | null }) {
 const STEP = 1.5, EDGE = 16, PAN = 80;
 
 /** Moved and made larger with two fingers or one, the mouse and its wheel, or the keys. `at`: the part of it that was pressed. */
-function Viewer({ src, name, at, close }: { src: string; name: string; at: Point; close: () => void }) {
+function Viewer({ src, name, at, close }: { src: string; name: string; at: Point; close: (at: null) => void }) {
   const stage = useRef<HTMLDivElement>(null), image = useRef<HTMLImageElement>(null), fingers = useRef(new Map<number, Point>());
   const [view, setView] = useState<View | null>(null);
   const fitted = useCallback((): View => {
     const { clientWidth: width, clientHeight: height } = stage.current!, { naturalWidth: w, naturalHeight: h } = image.current!, scale = Math.min((width - 2 * EDGE) / w, (height - 2 * EDGE) / h, 2);
     return { scale, x: (width - w * scale) / 2, y: (height - h * scale) / 2 };
   }, []);
+  // a phone's own back closes it, as if it were a screen
+  useEffect(() => {
+    history.pushState(history.state, "");
+    const back = (): void => close(null);
+    addEventListener("popstate", back);
+    return () => removeEventListener("popstate", back);
+  }, [close]);
   /** One whose words could not be read as it fits opens at its own size, where it was pressed. */
   const begin = (): void => {
     const fit = fitted(), { clientWidth: width, clientHeight: height } = stage.current!, { naturalWidth: w, naturalHeight: h } = image.current!;
@@ -83,7 +92,7 @@ function Viewer({ src, name, at, close }: { src: string; name: string; at: Point
     all.set(pointerId, { x, y });
     if (!other) return move(x - before.x, y - before.y);
     const apart = (one: Point): number => Math.max(1, Math.hypot(one.x - other.x, one.y - other.y));
-    zoom(apart({ x, y }) / apart(before), { x: (x + other.x) / 2, y: (y + other.y) / 2 });
+    zoom(apart({ x, y }) / apart(before), { x: (before.x + other.x) / 2, y: (before.y + other.y) / 2 });
     move((x - before.x) / 2, (y - before.y) / 2);
   };
   const up = ({ pointerId }: PointerEvent): void => { fingers.current.delete(pointerId); };
@@ -102,7 +111,7 @@ function Viewer({ src, name, at, close }: { src: string; name: string; at: Point
     event.preventDefault();
   };
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) close(); }}>
+    <Dialog.Root open onOpenChange={(open) => { if (!open) history.back(); }}>
       <Dialog.Portal>
         <Dialog.Popup className="fixed inset-0 z-30 bg-bg text-text outline-none" onKeyDown={onKeyDown}>
           <Dialog.Title className="sr-only">{name}</Dialog.Title>
