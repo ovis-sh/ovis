@@ -9,6 +9,7 @@ import { change, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
 import { copy } from "../copy.ts";
+import { useLeft } from "../drafts.ts";
 import { go } from "../go.ts";
 import { Held } from "../held.tsx";
 import { press, useKey, written } from "../keys.ts";
@@ -60,11 +61,12 @@ const named = (word = "") => FACES.find(({ face }) => face === word) ?? FACES[0]
 
 /** One pane, as the face its address names. */
 export function PaneScreen(props: ScreenProps) {
-  const { pcs, read, at, covered } = props;
+  const { pcs, read, at, covered, drafts } = props;
   const address = at["pc"]!;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown } = named(at["face"]);
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
+  const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]);
 
   const done = pane?.status === "done";
@@ -164,6 +166,7 @@ export function PaneScreen(props: ScreenProps) {
       {narrow && strip}
       {layout.said}
       {pc && pane && <Restarted key={`stopped ${address}|${pane.id}`} pcs={[pc]} pane={pane.id} />}
+      {gone && left && <left.Gone href={today(address, at["pane"], shown || "chat")} close={() => drafts.readLeft(address)} />}
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
           head={several ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} faces={switchOf(one, false)}
