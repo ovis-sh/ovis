@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { closed, givenOf, type Json, type Line, PAGE, rowsBefore, stretch, type Told } from "../jsonl.ts";
+import { closed, givenOf, type Json, type Line, PAGE, patched, rowsBefore, stretch, type Told } from "../jsonl.ts";
 
 /** Hermes keeps all conversations in one database, a row for each message. A record is named `<database>#<conversation>`. */
 const STORE = join(process.env["HERMES_HOME"] || (process.platform === "win32" ? join(process.env["LOCALAPPDATA"] ?? homedir(), "hermes") : join(homedir(), ".hermes")), "state.db");
@@ -28,8 +28,8 @@ const EDITS = /^(?:write_file|patch)$/;
 /** A patch says in its first list all that it touched, in the others which of those it made or took away, and what it moved among the changes. */
 const editedBy = ({ no_change, files_modified: all, files_created: created = [], files_deleted: gone = [], diff = "" }: Json): unknown[] | undefined => {
   if (no_change || !Array.isArray(all)) return no_change ? [] : undefined;
-  const moves = Array.from(String(diff).matchAll(/^# Moved: (.+) -> (.+)$/gm)), added = [...created, ...moves.map(([, , to]) => to)], deleted = [...gone, ...moves.map(([, from]) => from)];
-  return all.map((path) => added.includes(path) === deleted.includes(path) ? path : added.includes(path) ? { added: path } : { deleted: path });
+  const moves = Array.from(String(diff).matchAll(/^# Moved: (.+) -> (.+)$/gm), ([, from, to]) => [from, to]), told = [...created, ...gone, ...moves.flat()];
+  return [...all.filter((path) => !told.includes(path)), ...gone.map((deleted: unknown) => ({ deleted })), ...created.map((added: unknown) => ({ added })), ...moves.flatMap(([from, to]) => patched("move", from, to))];
 };
 
 /** What a row says to a person. One of a shape that is not known says nothing, and keeps nobody from reading the others. */

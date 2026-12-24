@@ -55,11 +55,15 @@ function tell(line: Json): Told[] {
     default: return [];
   }
 }
-/** Its patch names the files as seen from the conversation's folder; an edit names them as the model did. */
+/** Its patch names the files as seen from the conversation's folder, one that moved only by where it is now; an edit names them as the model did. */
 const editedBy = ({ name, state }: Json, folder: string): unknown[] | undefined => {
   const whole = (path: unknown): unknown => typeof path === "string" ? resolve(folder, path) : path;
-  return /^(?:edit|write|multiedit)$/.test(name) ? [whole(state?.input?.path ?? state?.input?.filePath)]
-    : /patch$/.test(name) ? ((state?.metadata?.files ?? []) as Json[]).flatMap(({ type, status, movePath, filePath, file }) => patched(status ?? type, whole(filePath ?? file), whole(movePath))) : undefined;
+  if (!/patch$/.test(name)) return /^(?:edit|write|multiedit)$/.test(name) ? [whole(state?.input?.path ?? state?.input?.filePath)] : undefined;
+  const moves = new Map(Array.from(String(state?.input?.patchText).matchAll(/^\*\*\* Update File: (.+)\r?\n\*\*\* Move to: (.+)$/gm), ([, from, to]) => [whole(to!.trim()), whole(from!.trim())]));
+  return ((state?.metadata?.files ?? []) as Json[]).flatMap(({ type, status, movePath, filePath, file }) => {
+    const now = whole(movePath ?? file ?? filePath);
+    return patched(status ?? type, moves.get(now) ?? whole(filePath ?? file), now);
+  });
 };
 const outputOf = (state: Json): string => ((state["content"] ?? []) as Json[]).map((item) => item["type"] === "text" ? item["text"] : `[${item["type"]}]`).join("\n");
 
