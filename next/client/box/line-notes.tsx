@@ -30,7 +30,7 @@ export function quoteOf({ n, what, text: all }: Line, path: string, pc: string, 
   // longer than any run of them in the line, which so cannot end it
   let longest = 2;
   for (const [run] of text.matchAll(/`+/g)) longest = Math.max(longest, run.length);
-  const fence = "`".repeat(longest + 1), blank = /^[\s\u0085]+$/.test(text);
+  const fence = "`".repeat(longest + 1), blank = /^[\s\u0085]+$/.test(all);
   return [
     `Diff note on ${named(path)}, ${what === "removed" ? "deletions" : "additions"} side, line ${n} (${what})`,
     `PC ${named(pc)}, repository ${named(root)}`,
@@ -51,7 +51,7 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
   /** Undefined until the device has told what it kept: nothing is written over that unseen. */
   const [draft, setDraft] = useState<Draft | null>();
   useEffect(() => {
-    const look = (): void => { void kept<Draft>(key).catch(() => undefined).then((before) => setDraft(before ?? null)); };
+    const look = (): void => { void kept<Draft>(key).catch(() => undefined).then((before) => { setDraft(before ?? null); if (before) setSaid(""); }); };
     look();
     // written, added or dropped in another tab, it is so in this one
     return onKept((changed) => { if (changed === key) look(); });
@@ -71,9 +71,9 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
       if (row !== marked.current) {
         marked.current?.removeAttribute("data-picked");
         row?.setAttribute("data-picked", "");
-        // it is no longer there: nobody would see any more what they write about
-        if (!row && marked.current && !writes) setPicked(null);
       }
+      // it is no longer among those that are drawn: nobody would see any more what they write about
+      if (!row && !writes && box.current!.querySelector("[data-n]")) setPicked(null);
       marked.current = row;
     };
     show();
@@ -102,7 +102,7 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
   };
   const step = (event: KeyboardEvent): void => {
     if (draft || event.altKey || event.ctrlKey || event.metaKey || (event.target as Element).closest("button,a")) return;
-    if (event.key === "Enter" && now) { event.preventDefault(); return begin(); }
+    if (event.key === "Enter" && now && !event.repeat) { event.preventDefault(); return begin(); }
     const by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (!by) return;
     event.preventDefault();
