@@ -1,7 +1,7 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Finds, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Finds, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -217,6 +217,11 @@ export class ScriptedPc {
     if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$|notices$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
     if (path === "/v1/notices") return Response.json(this.notices satisfies Notices);
     if (path === "/v1/alerts" && this.refusedAlert) return this.alertsFail ? new Response(null, { status: 503 }) : request.method === "GET" ? Response.json({ key: "", ...query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey) : new Response(null, { status: 204 });
+    if (path === "/v1/pin") {
+      const { pin, on } = PinChange.parse(await request.json()), now = this.entities.get("pc") as Pc, others = now.pins!.filter((one) => !Bun.deepEquals(one, pin));
+      this.put({ ...now, pins: on ? [...others, pin] : others });
+      return new Response(null, { status: 204 });
+    }
     if (path === "/v1/mute") {
       const { pane, pc = "", on } = Mute.parse(await request.json());
       behind.get(pc)!.change(pane, { quiet: on || undefined });

@@ -503,6 +503,45 @@ export const WAYS: Ways = {
     await gone(page.getByRole("button", { name: "Stop" }));
   } },
 
+  "what was said in a long turn stands where it was said, and never comes back at the end": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const step = (n: number): Entry => ({ type: "tool", id: `step${n}`, at: Date.now(), name: "Bash", summary: `Step ${n}`, ok: true, detail: true });
+    pc.chats.set("pay", talk({ type: "user", text: "Go through all of it" }, ...Array.from({ length: 80 }, (_, i) => ({ type: "text" as const, text: `Part ${i}.` }))));
+    pc.change("pay", { status: "working" });
+    let steps = 0;
+    // it comes to each of them after a while, and goes on for longer than a page; to these two not yet
+    const last = ["Not yet", "Nor to this"];
+    pc.onMessage = (pane, { text }) => {
+      if (!last.includes(text)) setTimeout(() => pc.say(pane, { type: "user", id: text, at: Date.now(), text, files: [] }, ...Array.from({ length: 12 }, () => step(++steps))), 100);
+    };
+    await open();
+    for (let n = 1; n <= 10; n++) { await write(page, `Word ${n}`); await until(() => steps === 12 * n); }
+    await write(page, "Not yet");
+    const waits = page.getByText("Delivered");
+    const alone = async (): Promise<void> => { await see(page.locator(".mine", { hasText: "Not yet" })); await until(async () => await waits.count() === 1); };
+    await alone();
+    await page.reload();
+    await alone();
+    // one that it comes to while nobody looks stands further up than what is read then: the record is read back to there, and tells it from the one that waits
+    await write(page, "Nor to this");
+    await until(async () => await waits.count() === 2);
+    // the device keeps one page of a chat, and what goes on after that only while no more of it was read
+    pc.say("pay", { type: "text", id: "more", at: Date.now(), text: "Still at it." });
+    await see(page.getByText("Still at it."));
+    await Bun.sleep(300);
+    await page.goto("about:blank");
+    pc.say("pay", { type: "user", id: "unseen", at: Date.now(), text: "Not yet", files: [] }, ...Array.from({ length: 120 }, (_, i): Entry => ({ type: "text", id: `on${i}`, at: Date.now(), text: `On ${i}.` })));
+    await open();
+    await see(page.locator(".mine", { hasText: "Nor to this" }));
+    await until(async () => await waits.count() === 1);
+    pc.say("pay", { type: "user", id: "last", at: Date.now(), text: "Nor to this", files: [] });
+    await until(async () => await waits.count() === 0);
+    for (const status of ["done", "working"] as const) { pc.change("pay", { status }); await Bun.sleep(300); equal(await waits.count(), 0); }
+    await page.reload();
+    await see(page.getByText("Nor to this"));
+    equal(await waits.count(), 0);
+  } },
+
   "a key that is held sends no command it took from the list, and stops nobody": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.commands = [{ name: "clear", about: "Start anew" }];
@@ -722,6 +761,40 @@ export const WAYS: Ways = {
     await see(page.locator(".composer").getByText("The agent has not confirmed the change. Check its terminal."));
     await see(pill.getByText("xhigh"));
     equal(pc.typed.length, 2);
+  } },
+
+  "the message box says how full the agent's memory is and that it only plans, for as long as its PC knows": { async walk({ page, pc, open }) {
+    const model = { id: "claude-opus-5-6", name: "Opus 5.6" }, ring = page.getByRole("button", { name: /^Context/ }), plans = page.getByRole("img", { name: "Plan mode" });
+    const runs = (now: object): void => { pc.runs.set("pay", { model, effort: "high", ...now }); pc.change("pay", { chat: `${Math.random()}` }); };
+    pc.gone("question:q1");
+    runs({ context: { used: 42_000, window: 258_000 }, plans: true });
+    await open();
+    await see(plans);
+    equal(await ring.getAttribute("aria-label"), "Context 84% left · 42k of 258k tokens");
+    // a finger has nothing that hovers: a press tells the number, and takes the keyboard from nobody
+    await box(page).tap();
+    await ring.tap();
+    await see(page.getByText("Context 84% left · 42k of 258k tokens"));
+    ok(await box(page).evaluate((element) => element === document.activeElement));
+    await page.locator(".scroller").first().tap({ position: { x: 3, y: 40 } });
+    await gone(page.getByText("Context 84% left · 42k of 258k tokens"));
+    // what somebody writes is not covered by it, and Escape stops no agent as long as it is open
+    const number = page.getByText("Context 84% left · 42k of 258k tokens");
+    pc.change("pay", { status: "working" });
+    await ring.tap();
+    await see(number);
+    await box(page).pressSequentially("wait");
+    await gone(number);
+    await ring.tap();
+    await see(number);
+    await box(page).press("Escape");
+    await gone(number);
+    deepEqual(pc.typed, []);
+    runs({ context: { used: 1_100_000, window: 1_000_000 }, plans: false });
+    await see(page.getByRole("button", { name: "Context 0% left · 1.1M of 1M tokens" }));
+    await gone(plans);
+    runs({ context: null });
+    await gone(ring);
   } },
 
   "many models are found by a word, and those with a star are the old client's": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
@@ -1405,7 +1478,8 @@ export const WAYS: Ways = {
   "a page that breaks as a whole says so, and is loaded anew": { async walk({ page, pc, open }) {
     await open();
     await see(box(page).or(card(page)));
-    await page.evaluate("globalThis.URL = class { constructor() { throw new Error('no address'); } }");
+    // only what is drawn breaks: whatever fetches the other parts, three seconds after the page has come, makes addresses too
+    await page.evaluate("{ const Whole = URL; globalThis.URL = function (of, by) { if (of === location.href) throw new Error('no address'); return new Whole(of, by); }; }");
     pc.change("pay", { status: "working" });
     await see(page.getByText("Ovis stopped on a mistake of its own."));
     await see(page.getByRole("link", { name: "Open in the old Ovis" }));
