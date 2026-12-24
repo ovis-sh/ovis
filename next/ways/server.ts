@@ -97,8 +97,8 @@ export class ScriptedPc {
     if (path === "/v1/events") return this.#events();
     if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
     if (path === "/v1/load") return Response.json(this.load);
-    if (path === "/v1/here") return new Response(null, { status: 204 });
-    if (this.watch && !/^\/v1\/panes\/[^/]+\/chat/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+    // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go
+    if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
     if (path === "/v1/agents") return Response.json({ agents: this.agents } satisfies Agents);
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
     if (path === "/v1/layout") {
