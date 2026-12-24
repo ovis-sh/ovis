@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { entryOf, rowsOf, shown } from "./rows.ts";
+import { found, isAbove, rowsOf, shown } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 
@@ -28,23 +28,35 @@ it("shows no word of a conversation that /clear has emptied, and one that nobody
   expect(left(said("4", "count the bolts", "terminal"))).toEqual(["4"]);
 });
 
+const sent = (request: string, text: string, after: string | null, more: Partial<Sent> = {}, conversation = "a"): Sent => ({ request, address: "", pane: "p", made: 100, settled: 100, state: "delivered", what: { kind: "message", text, files: [], conversation, after }, ...more });
+const said = (id: string, text: string, at = 90): Entry => entry(id, at, { type: "user", text }), one = entry("one", 90, { type: "text" });
+/** Which of them the chat still shows, while the agent works. */
+const left = (items: Sent[], entries: Entry[], more: Partial<ChatView> = {}, now = 101): string[] => shown(items, viewOf(entries, more), false, now).map(({ request }) => request);
+
 it("keeps a message in sight until the record has it, and never brings one back from before what is here", () => {
-  const sent = (request: string, text: string, after: string | null, more: Partial<Sent> = {}): Sent => ({ request, address: "", pane: "p", made: 100, settled: 100, state: "delivered", what: { kind: "message", text, files: [], conversation: "a", after }, ...more });
-  const said = (id: string, text: string): Entry => entry(id, 90, { type: "user", text }), one = entry("one", 90, { type: "text" });
-  const left = (item: Sent, entries: Entry[], more: Partial<ChatView> = {}): boolean => shown([item], viewOf(entries, more), false, 101).length === 1;
   // it works on, and may come to it yet
-  expect(left(sent("1", "Fix it", "one"), [one])).toBe(true);
-  expect(left(sent("1", "Fix it", "one"), [one, said("two", "Fix it")])).toBe(false);
-  // where it was written stands further up, or in another conversation: the first of all goes by its time
-  expect(left(sent("1", "Fix it", "zero"), [one])).toBe(false);
-  expect([left(sent("1", "Fix it", null, { made: 80 }), [one]), left(sent("1", "Fix it", null), [one]), left(sent("1", "Fix it", "terminal"), [one])]).toEqual([false, true, true]);
+  expect(left([sent("1", "Fix it", "one")], [one])).toEqual(["1"]);
+  expect(left([sent("1", "Fix it", "one")], [one, said("two", "Fix it")])).toEqual([]);
   // the record had it, and it was taken back there or is no longer in sight
-  expect(left(sent("1", "Fix it", "one", { entry: "two" }), [one])).toBe(false);
-  // what went wrong stays, and so does what is said to a program whose record is not found
-  expect(left(sent("1", "Fix it", "zero", { state: "unclear" }), [one])).toBe(true);
-  expect(left(sent("1", "Fix it", "zero"), [entry("terminal", 0, { type: "text", at: null })], { from: "screen", conversation: null })).toBe(true);
-  // of two alike the first one took the first entry
-  const both = [sent("1", "And this", "one", { entry: "two" }), sent("2", "And this", "one")];
-  expect(entryOf(both[1]!, viewOf([one, said("two", "And this")]), both)).toBeUndefined();
-  expect(entryOf(both[1]!, viewOf([one, said("two", "And this"), said("three", "And this")]), both)?.id).toBe("three");
+  expect(left([sent("1", "Fix it", "one", { entry: "a two" })], [one])).toEqual([]);
+  // where it was written stands further up: what is there tells more, unless all of it is older
+  const above = sent("1", "Fix it", "zero"), more = { before: "9" };
+  expect([left([above], [one], more), isAbove(above, viewOf([one], more)), isAbove(above, viewOf([one])), isAbove({ ...above, made: 3_600_000 }, viewOf([one], more))]).toEqual([[], true, false, false]);
+  expect(left([{ ...above, state: "unclear" }], [one, said("two", "Fix it")], more)).toEqual(["1"]);
+  // the first of all goes by its time
+  expect(left([sent("1", "Fix it", null, { made: 80 }), sent("2", "Fix it", null), sent("3", "Fix it", "terminal")], [one])).toEqual(["2", "3"]);
+  // a program whose record is not found shows itself what was said to it
+  const screen = [entry("terminal", 0, { type: "text", at: null })];
+  expect([101, 30_000].map((now) => left([sent("1", "Fix it", "zero"), sent("2", "And this", "zero", { state: "unclear" })], screen, { from: "screen", conversation: null }, now))).toEqual([["1", "2"], ["2"]]);
+});
+
+it("takes no entry for two messages, and none for one that was written elsewhere", () => {
+  const twice = [one, said("two", "Go on")];
+  expect([...found([sent("1", "Go on", "one"), sent("2", "Go on", "one")], viewOf(twice))]).toEqual([["1", "a two"]]);
+  // one from further up, one that may not have arrived and one of another conversation leave it to the one that was said here
+  for (const other of [sent("1", "Go on", "zero"), sent("1", "Go on", "one", { state: "unclear" }), sent("1", "Go on", "one", {}, "b")]) expect([...found([other, sent("2", "Go on", "one")], viewOf(twice, { before: "9" }))]).toEqual([["2", "a two"]]);
+  // two conversations begin alike: `two` was another message there
+  expect(left([sent("1", "Fix A", "one", { entry: "b two" }, "b"), sent("2", "Fix B", "one")], [one, said("two", "Fix B")])).toEqual([]);
+  // said there, and nothing here is it
+  expect([90, 110].map((at) => left([sent("1", "Fix A", "one", {}, "b")], [one, said("two", "Fix B", at)]))).toEqual([["1"], []]);
 });

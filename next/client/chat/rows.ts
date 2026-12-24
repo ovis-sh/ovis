@@ -46,43 +46,80 @@ export const isPersons = (entry: Entry): boolean => entry.type === "user" || (en
 /** By the PC's clock, as the entries are: a phone's own may be minutes off. */
 const askedAt = ({ what, made }: Sent): number => what.kind === "answer" ? what.question.asked : made;
 
+type Message = Extract<Sent["what"], { kind: "message" }>;
 const row = (sent: Sent): Row => ({ kind: "sent", id: sent.request, sent });
 
 const words = (text: string): string => text.replace(/\s+/g, " ").trim();
 
-/**
- * The entry of the record that is this message: it has its words, and comes after the one that was the newest when it was
- * written. One that is another message of `sent` is passed over.
- */
-export function entryOf(item: Sent, { conversation, entries }: Pick<ChatView, "conversation" | "entries">, sent: readonly Sent[]): Entry | undefined {
-  const { what, state, unsure } = item;
-  // what never left is not there, though somebody may have written the same elsewhere
-  if (what.kind !== "message" || state === "refused" || (state === "waiting" && !unsure)) return undefined;
-  const from = entries.findIndex(({ id }) => id === what.after) + 1;
-  // what it came after is not in sight. Then all that is comes later in the same conversation; in another only one that was delivered may be anywhere
-  if (from === 0 && what.after !== null && state !== "delivered" && what.conversation !== conversation) return undefined;
-  // files follow the words as paths, or as whatever the agent makes of them
-  const mine = words(what.text), isMine = (said: string): boolean => what.files.length === 0 ? said === mine
-    : mine ? said.startsWith(mine) : what.files.some(({ name, path }) => said.includes(words(path ?? name)));
-  return entries.slice(from).find((entry) => entry.type === "user" && (isMine(words(entry.text)) || (!mine && entry.pictures !== undefined)) && !sent.some((other) => other !== item && other.entry === entry.id));
-}
-
 /** What stands in a chat for an agent of which no record is found: it is no conversation yet. */
 const SCREEN = "terminal";
+type Of = Pick<ChatView, "conversation" | "entries">;
+
+/**
+ * Where the entries begin that came after it was written; null where that place is not here, and undefined where nothing
+ * tells it: it was written before the chat was there, or in another conversation, whose ids may be the same.
+ */
+function placeOf({ after, conversation }: Message, view: Of): number | null | undefined {
+  if (after === null || after === SCREEN || conversation !== view.conversation) return undefined;
+  return view.entries.findIndex(({ id }) => id === after) + 1 || null;
+}
+
+/** Whether this entry is the message, by its words. Files follow them as paths, or as whatever the agent makes of them. */
+function isSaid(entry: Entry, { text, files }: Message): boolean {
+  if (entry.type !== "user") return false;
+  const mine = words(text), said = words(entry.text);
+  return files.length === 0 ? said === mine : mine ? said.startsWith(mine) : entry.pictures !== undefined || files.some(({ name, path }) => said.includes(words(path ?? name)));
+}
+
+/**
+ * By its request, the entry that each message of `sent` is, of those of which that was not known yet. No entry is two of them.
+ * One whose place is here goes before one that may be anywhere, and one that was delivered before one of which that is not known.
+ * Of one whose place is not here nothing is said: the same words may be another's.
+ */
+export function found(sent: readonly Sent[], view: Of): Map<string, string> {
+  const all = new Map<string, string>(), taken = new Set(sent.map(({ entry }) => entry)), nameOf = ({ id }: Entry): string => `${view.conversation} ${id}`;
+  const open = sent.flatMap((item) => {
+    const { what, state, unsure, entry } = item;
+    // what never left is not there, though somebody may have written the same elsewhere
+    if (what.kind !== "message" || entry !== undefined || state === "refused" || (state === "waiting" && !unsure)) return [];
+    const place = placeOf(what, view);
+    if (place === null || (place === undefined && what.after !== null && state !== "delivered")) return [];
+    return [{ item, what, place, rank: place === undefined ? 2 : state === "delivered" ? 0 : 1 }];
+  });
+  for (const { item, what, place } of open.sort((a, b) => a.rank - b.rank)) {
+    const entry = view.entries.slice(place).find((entry) => isSaid(entry, what) && !taken.has(nameOf(entry)));
+    if (!entry) continue;
+    taken.add(nameOf(entry));
+    all.set(item.request, nameOf(entry));
+  }
+  return all;
+}
+
+const sinceOf = (entries: readonly Entry[]): number => entries.find(({ at }) => at !== null)?.at ?? Infinity;
+/** The clocks of two devices differ by less. */
+const CLOCKS_MS = 10 * 60_000;
+/** Whether it was written further up in this conversation than what is here, so that only older entries tell what became of it. */
+export const isAbove = (item: Sent, view: ChatView): boolean => item.what.kind === "message" && item.entry === undefined && (item.state === "delivered" || item.state === "unclear")
+  && view.from === "record" && view.before !== null && placeOf(item.what, view) === null && sinceOf(view.entries) > item.made - CLOCKS_MS;
 
 /**
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
- * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered goes with them where it was written before what is here.
- * One that never shows up, as `/model`, goes once the agent is `resting`, and `/clear` as soon as nothing is left of the conversation it was said in, with all that was said there before it.
+ * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered is not shown
+ * while its place is not here. One that never shows up, as `/model`, goes once the agent is `resting` or has no record,
+ * and `/clear` as soon as nothing is left of the conversation it was said in, with all that was said there before it.
  * A key that went into a dialog only where that went wrong: the dialog showed itself what came of it.
  */
 export const shown = (sent: readonly Sent[], view: ChatView | null, resting: boolean, now = Date.now()): Sent[] => {
-  const entries = view?.entries ?? [], since = entries.find(({ at }) => at !== null)?.at ?? Infinity;
+  const entries = view?.entries ?? [], since = sinceOf(entries), newest = entries.findLast(({ at }) => at !== null)?.at ?? 0, has = view && found(sent, view), isRecord = view?.from === "record";
   const cleared = entries.length > 0 ? -1 : sent.findLastIndex(({ state, what }) => state === "delivered" && what.kind === "message" && what.after !== null && what.after !== SCREEN);
-  const isEarlier = ({ what, made }: Sent): boolean => what.kind === "message" && view?.from === "record" && entries.length > 0
-    && (what.after === null || what.after === SCREEN ? made < since : !entries.some(({ id }) => id === what.after));
-  return sent.filter((item, i) => item.what.kind === "answer" ? item.what.question.screen ? isTrouble(item) : item.state !== "delivered" || askedAt(item) >= since
-    : item.entry === undefined && !(view && entryOf(item, view, sent)) && !(item.state === "delivered" && (isEarlier(item) || (resting && (now - item.settled! > GONE_MS || i <= cleared)))));
+  const isEarlier = (item: Sent, what: Message): boolean => isRecord && entries.length > 0
+    && (what.after === null || what.after === SCREEN ? item.made < since : what.conversation === view.conversation ? placeOf(what, view) === null : item.made < newest);
+  return sent.filter((item, i) => {
+    const { what, state } = item;
+    if (what.kind === "answer") return what.question.screen ? isTrouble(item) : state !== "delivered" || askedAt(item) >= since;
+    if (item.entry !== undefined || has?.has(item.request)) return false;
+    return state !== "delivered" || !(isEarlier(item, what) || ((resting || !isRecord) && now - item.settled! > GONE_MS) || (resting && i <= cleared));
+  });
 };
 const GONE_MS = 20_000;
 

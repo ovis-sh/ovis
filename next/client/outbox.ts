@@ -21,7 +21,7 @@ export interface Sent {
   /** It may have arrived already, though no answer to it did: a connection can end between the two. */
   unsure?: boolean;
   why?: Extract<Receipt, { result: "refused" }>["why"];
-  /** Of a message: the entry of the record that it was, once that had it. Somebody may take it back there later. */
+  /** Of a message: its conversation and the entry it was there, once the record had it. Somebody may take it back there later. */
   entry?: string;
   settled?: number;
 }
