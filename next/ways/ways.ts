@@ -397,6 +397,20 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
   } },
 
+  "the branch's pull request and the load of the PC stand in the status line, and a pull request is found by its number": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
+    await open("/next/pane/refund");
+    const line = page.locator("main footer");
+    equal(await line.getByRole("link", { name: /#482/ }).getAttribute("href"), "https://github.com/me/shop/pull/482");
+    await line.getByRole("button", { name: /CPU 12%.*Memory 39%.*Disk 90%/ }).click();
+    await see(page.getByText("71 GB / 184 GB"));
+    await see(page.getByText("up for 5d"));
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Search" }).click();
+    await page.getByRole("searchbox").fill("#482");
+    await see(page.locator(".workspace a").filter({ hasText: "환불 화면" }));
+    equal(await page.locator(".pc").count(), 1);
+  } },
+
   "the list beside the chat keeps the sizes it was drawn to, and folds to a strip": { size: { width: 1280, height: 700 }, async walk({ page, open }) {
     await page.addInitScript(() => { localStorage.setItem("ovis:sidebar-width", "400"); });
     await open("/next/pane/pay");

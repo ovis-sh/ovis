@@ -46,6 +46,8 @@ export const Workspace = z.object({
   repo: z.optional(z.object({ id, linked: z.boolean() })),
   /** The branch checked out there; none is told while no branch is. */
   branch: z.optional(z.string()),
+  /** The branch's pull request. Of an open one the state tells what it waits for: `failing` checks, `changes` that were asked for, `pending` checks, or nothing. */
+  pull: z.optional(z.object({ number: z.number(), url: z.string(), state: z.enum(["failing", "changes", "pending", "open", "draft", "merged", "closed"]) })),
 });
 export type Workspace = z.infer<typeof Workspace>;
 
@@ -282,6 +284,18 @@ export const Changes = z.object({
   cut: z.boolean(),
 });
 export type Changes = z.infer<typeof Changes>;
+
+/** GET /v1/load: what the PC has to do now, null for what it cannot tell. Sizes are in bytes, `cpu` is from 0 to 1. */
+export const Load = z.object({
+  cpu: z.nullable(z.number()), cores: z.number(),
+  memory: z.nullable(z.object({ used: z.number(), size: z.number() })),
+  /** How many programs waited for a core, on average over 1, 5 and 15 minutes. */
+  waiting: z.nullable(z.array(z.number())),
+  /** When it was started. */
+  since: time,
+  disks: z.array(z.object({ path: z.string(), used: z.number(), size: z.number() })),
+});
+export type Load = z.infer<typeof Load>;
 
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
