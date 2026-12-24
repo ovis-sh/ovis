@@ -47,8 +47,10 @@ test("an answer from its card is one of Ovis, and an alert it sent or that was t
   counts.told(NOTICE_VERSION);
   counts.answering("p")(true);
   counts.answering("p")(false);
-  counts.alert("delivered");
-  counts.alert("opened");
+  const since = counts.now().since!;
+  counts.alert("delivered", since);
+  counts.alert("opened", since);
+  counts.alert("opened", since + 1);
   expect(today().usage).toMatchObject({ prompt_answers: 1, answers: { screen: 1 }, alerts_delivered: 1, alerts_opened: 1 });
 });
 
