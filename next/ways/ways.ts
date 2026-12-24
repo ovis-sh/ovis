@@ -2019,16 +2019,23 @@ export const WAYS: Ways = {
 
   "the keyboard goes along with who ended a terminal, and with nobody who types elsewhere": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
-    pc.put({ ...pc.entities.get("workspace:stock") as Workspace, panes: ["count"], tabs: ["count-tab"] }, { ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", "export", "retry", "log"], tabs: ["pay-tab", "log-tab"] }, { kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: .3, first: { pane: "pay" }, second: { split: "right", share: .5, first: { pane: "export" }, second: { pane: "retry" } } }, alone: null });
+    pc.put({ ...pc.entities.get("workspace:stock") as Workspace, panes: ["count"], tabs: ["count-tab"] }, { ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", "export", "retry", "log", "late"], tabs: ["pay-tab", "log-tab", "late-tab"] }, { ...pc.entities.get("pane:log") as Pane, id: "late", title: "late" }, { kind: "tab", id: "late-tab", name: null, shape: { pane: "late" }, alone: null }, { kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: .3, first: { pane: "pay" }, second: { split: "right", share: .5, first: { pane: "export" }, second: { pane: "retry" } } }, alone: null });
     const [pay, , retry] = ["pay", "export", "retry"].map((pane) => { const terminal = pc.terminal(pane); terminal.print("$ "); return terminal; }), at = (pane: string): Promise<void> => until(() => page.url().endsWith(`/pane/${pane}/terminal`));
     const types = (): Promise<void> => until(() => page.evaluate("document.activeElement?.matches('.terminal textarea') === true"));
     await open("/next/pane/export/terminal");
     await types();
     await until(() => [pay!, retry!].every(({ opened }) => opened === 1));
-    await page.keyboard.type("exit\n");
+    await page.keyboard.type("exit");
+    // whoever holds the key until they see it, or presses it once more, does not end the next one with it
+    await page.keyboard.down("Enter");
     pc.ends("export");
     await at("pay");
     await types();
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await page.keyboard.press("Control+D");
+    await Bun.sleep(600);
+    equal(pay!.typed, "");
     await page.keyboard.type("on");
     await until(() => pay!.typed === "on");
     // and the ones beside it have gone on as they were
@@ -2049,6 +2056,16 @@ export const WAYS: Ways = {
     await page.keyboard.type("g");
     equal(await search(page).inputValue(), "log");
     deepEqual([retry!.typed, pc.terminal("log").typed], ["", ""]);
+    // nor does an Enter that looks for the next place in a terminal end it
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByText("Find in terminal").click();
+    await see(page.getByRole("search"));
+    await page.keyboard.type("$\n");
+    pc.ends("log");
+    await at("late");
+    await until(() => pc.terminal("late").opened === 1);
+    await page.keyboard.type("exit\n");
+    equal(pc.terminal("late").typed, "");
   } },
 
   "a note on a changed line is there again after a reload, until it goes with the message": { async walk({ page, pc, open }) {

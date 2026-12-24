@@ -51,9 +51,20 @@ const useSheet = later(() => import("./sheet.tsx"));
 /** The last screen beside the list, on this device: what a phone shows behind its list. */
 const LAST = "ovis:next-last";
 
-/** Whoever ends a terminal by their own hand has pressed this last. */
-let ended = false;
-window.addEventListener("keydown", ({ key, ctrlKey }) => { ended = key === "Enter" || (ctrlKey && key.toLowerCase() === "d"); }, true);
+/**
+ * The Enter or Ctrl+D somebody pressed last in a terminal or the line for messages: whoever ends a pane by their own hand
+ * did it with that, a moment ago. They may press it once more, or hold it, until they see that it has led on: that was
+ * meant for the pane that ended, and would end the next one too.
+ */
+let ended: { at: number; box: Element } | undefined, pressed = 0, led = -Infinity;
+const ENDS_MS = 3_000, SEEN_MS = 500;
+window.addEventListener("keydown", (event) => {
+  const { target, timeStamp, keyCode } = event;
+  if (!event.repeat) pressed = timeStamp;
+  if (pressed < led + SEEN_MS) { event.preventDefault(); return event.stopImmediatePropagation(); }
+  // by its number, as the terminal takes it: with Hangul or Cyrillic that key has another letter
+  ended = (keyCode === 13 || (event.ctrlKey && keyCode === 68)) && target instanceof Element && target.matches(".terminal textarea, .composer [role=combobox]") ? { at: timeStamp, box: target } : undefined;
+}, true);
 
 function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
   const views = useSyncExternalStore(all.subscribe, all.views);
@@ -76,7 +87,11 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     const beside = besideOf(gone.pc, pc!, gone.pane), next = beside === undefined ? "/" : linkTo(pc!, beside).slice(HOME.length);
     // under the list of a phone it is only another one that waits there
     if (!here || beside === undefined) remember(LAST, beside === undefined ? null : next);
-    if (here) go(HOME + next, true, !(ended && document.activeElement?.closest(".terminal, .composer"))); else again((n) => n + 1);
+    stood.current = undefined;
+    if (!here) return again((n) => n + 1);
+    const mine = ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS;
+    if (mine) led = performance.now();
+    go(HOME + next, true, !mine);
   });
   useEffect(() => { if (here && !gone) remember(LAST, path); });
   const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here };
