@@ -33,11 +33,13 @@ interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; 
 interface Place { room: Room; grid: Grid; sizes: boolean; alone?: ReturnType<typeof setInterval>; showing: Showing; looks?: Looks }
 
 /** What its screen is made of. `told`: what it has not said to have seen; `seen`: how much came before that. */
-interface Showing { told: (string | Uint8Array)[]; seen: number; look?: Look }
+interface Showing { id: string; told: (string | Uint8Array)[]; seen: number; look?: Look }
+const newShowing = (): Showing => ({ id: crypto.randomUUID(), told: [], seen: 0 });
 
 /** Somebody who looks at one terminal, over all the connections it needs for that. With other rights it is somebody else. */
 interface Viewer {
   key: string;
+  id: string;
   /** Its connection, and whether it was greeted on it: it is told nothing before. */
   wire: Wire | null;
   greeted: boolean;
@@ -47,6 +49,8 @@ interface Viewer {
   /** How many of the bytes it sent are typed. `last`: until all that came are. */
   typed: number;
   last: Promise<unknown>;
+  /** How many of its words on the size were heard. */
+  wish: number;
 }
 
 /** The terminals people look at and type into, each open once for all of them. */
@@ -77,28 +81,32 @@ export class Terminals {
 
   #enter(wire: Wire, pane: string, query: z.output<typeof TerminalQuery>, types: boolean): Viewer {
     const key = `${types} ${pane} ${query.viewer}`, known = this.#viewers.get(key), before = known?.wire;
-    const viewer = known ?? { key, wire, greeted: false, place: null, typed: 0, last: Promise.resolve() };
+    const viewer = known ?? { key, id: crypto.randomUUID(), wire, greeted: false, place: null, typed: 0, last: Promise.resolve(), wish: query.wish };
     this.#viewers.set(key, viewer);
     clearTimeout(viewer.leaving);
     Object.assign(viewer, { wire, greeted: false });
     before?.close(DONE);
 
-    const grid = { columns: query.columns, rows: query.rows }, { place } = viewer;
-    const goesOn = place !== null && query.seen !== undefined && this.#saw(place.showing, query.seen);
+    const grid = { columns: query.columns, rows: query.rows }, { place } = viewer, [who, what] = query.mark?.split("/") ?? [];
+    const goesOn = place !== null && place.showing.id === what && query.seen !== undefined && this.#saw(place.showing, query.seen);
     // what it wants of the size stays as it is, also where a whole new screen begins
     if (place && (goesOn || this.#rooms.get(pane) === place.room)) {
       place.grid = grid;
-      if (place.room.sizing.at(-1) === place) this.#size(place, true);
+      if (types && query.wish > viewer.wish) this.#wants(place, query.fit === "always");
+      else if (place.room.sizing.at(-1) === place) this.#size(place, true);
     } else {
       viewer.place = this.#place(pane, grid, query, types);
       this.#giveUp(viewer, place);
     }
+    viewer.wish = Math.max(viewer.wish, query.wish);
     if (!goesOn) void this.#look(viewer, viewer.place!, query.history);
     // what it sent before is typed first, and counts
     void viewer.last.then(() => {
       if (viewer.wire !== wire) return;
       viewer.greeted = true;
-      say(viewer, { type: "here", typed: known ? viewer.typed : null, goes_on: goesOn });
+      // it has not heard of this one before, though an earlier connection may have been lost on the way to it
+      if (who !== viewer.id) viewer.typed = 0;
+      say(viewer, { type: "here", mark: `${viewer.id}/${viewer.place?.showing.id ?? ""}`, typed: who === viewer.id ? viewer.typed : null, goes_on: goesOn, types });
       for (const frame of viewer.place?.showing.told ?? []) wire.send(frame);
     });
     return viewer;
@@ -112,7 +120,7 @@ export class Terminals {
       if (free && place.sizes && !room.sizing.includes(place)) room.sizing.unshift(place);
       return this.runtime.open(pane, room.sizing.at(-1)?.grid ?? null, types && take !== undefined);
     }) };
-    const place: Place = { room, grid, sizes: types && fit !== undefined, showing: { told: [], seen: 0 } }, first = !room.places.size;
+    const place: Place = { room, grid, sizes: types && fit !== undefined, showing: newShowing() }, first = !room.places.size;
     this.#rooms.set(pane, room);
     room.places.add(place);
     if (there) this.#size(place, place.sizes && (fit === "always" || first));
@@ -124,7 +132,7 @@ export class Terminals {
   }
 
   async #look(viewer: Viewer, place: Place, history: number): Promise<void> {
-    const { room } = place, showing: Showing = { told: [], seen: 0 }, isHere = (): boolean => viewer.place === place && place.showing === showing;
+    const { room } = place, showing = newShowing(), isHere = (): boolean => viewer.place === place && place.showing === showing;
     place.showing.look?.leave();
     place.showing = showing;
     const tell = (frame: string | Uint8Array): void => {
@@ -195,12 +203,13 @@ export class Terminals {
     if (word?.type === "seen") this.#saw(place.showing, word.frames);
     if (word?.type === "there") say(viewer, { type: "typed", bytes: viewer.typed });
     if (!types) return;
-    if (word?.type === "size") {
-      place.grid = { columns: word.columns, rows: word.rows };
-      stopWatching(place);
-      this.#size(place, true);
+    if (word?.type === "size") place.grid = { columns: word.columns, rows: word.rows };
+    if (word?.type === "size" || word?.type === "own") {
+      if (word.wish !== undefined) {
+        viewer.wish = word.wish;
+        this.#wants(place, word.type === "size");
+      } else if (place.room.sizing.at(-1) === place) this.#size(place, true);
     }
-    if (word?.type === "own") this.#size(place, false);
     if (word?.type === "looks") {
       place.looks = word;
       void place.room.terminal.then((terminal) => paint(place.room, terminal), () => {});
@@ -214,6 +223,12 @@ export class Terminals {
     showing.seen = frames;
     showing.look?.read(seen.reduce((sum, frame) => sum + (typeof frame === "string" ? 0 : frame.length), 0));
     return true;
+  }
+
+  /** Somebody said so, whoever looks. */
+  #wants(place: Place, sizes: boolean): void {
+    stopWatching(place);
+    this.#size(place, sizes);
   }
 
   /** It sizes the terminal from now on; or not any more, and the size goes back to who wanted one before, or to what it is without anybody here. */
