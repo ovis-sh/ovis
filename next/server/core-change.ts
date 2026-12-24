@@ -27,9 +27,9 @@ export async function changeCore(
     for (const one of await Promise.allSettled(panes.map(act))) if (one.status === "rejected") throw one.reason;
   };
   const label = (panes: readonly string[], labels: Record<string, string>) => each(panes, (terminal) => ask("terminal.label", { terminal, labels }));
-  const mayEnd = (panes: readonly string[]): void => {
+  const mayEnd = (panes: readonly string[], now = seen): void => {
     // herdr-core ends with a terminal what that started, which stands in other tabs here
-    if (seen.terminals.some(({ address, state, parent, die_with_parent }) => state === "live" && die_with_parent && parent && panes.includes(parent) && !panes.includes(address))) {
+    if (now.terminals.some(({ address, state, parent, die_with_parent }) => state === "live" && die_with_parent && parent && panes.includes(parent) && !panes.includes(address))) {
       throw new Error("The terminals it started would close with it. Close those first");
     }
   };
@@ -129,8 +129,8 @@ export async function changeCore(
       mayChange(seen);
       const workspace = spaceOf(change.workspace);
       mayEnd(workspace.panes);
-      // Windows moves no folder that a terminal is in
-      await remove(workspace, change, look, process.platform === "win32" ? () => kill(workspace.panes) : async () => {});
+      // git may have taken its time since. Windows moves no folder that a terminal is in
+      await remove(workspace, change, async () => { const now = await look(); mayEnd(workspace.panes, now); return now; }, process.platform === "win32" ? () => kill(workspace.panes) : async () => {});
       // with what was opened there meanwhile
       await kill((await look()).workspaces.find(({ id }) => id === workspace.id)?.panes ?? []);
       break;
