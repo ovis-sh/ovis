@@ -4,7 +4,7 @@ import type { Told } from "./jsonl.ts";
 export interface GoesOn {
   /** Something that its last turn started in the background goes on; "unknown" where none is seen that does, and the turn began before what was read. */
   background?: true | "unknown";
-  /** When it goes on by itself, as its last turn set. */
+  /** When it goes on by itself, as its last turn set; 0 where that was taken back. */
   wakes?: number;
 }
 
@@ -14,7 +14,7 @@ export class Work {
   readonly #tasks = new Map<string, { turn: number; over: boolean } & Pick<Call, "apart" | "until">>();
   readonly #calls = new Map<string, Pick<Call, "apart" | "until">>();
   #turn = 0;
-  #wakes = 0;
+  #wakes: number | undefined;
   /** The turn is over, and the next message begins one. */
   #over: boolean;
 
@@ -36,14 +36,14 @@ export class Work {
     else if (beginsTurn(item) && (!this.steers || this.#over)) {
       this.#over = false;
       this.#turn += 1;
-      this.#wakes = 0;
+      this.#wakes = undefined;
       this.begins = true;
     }
   }
 
   get goesOn(): GoesOn {
     const background = [...this.#tasks.values()].some(({ turn, over, apart, until = Infinity }) => !over && !apart && turn === this.#turn && until > Date.now()) || (this.begins ? undefined : "unknown");
-    return { ...background && { background }, ...this.#wakes > 0 && { wakes: this.#wakes } };
+    return { ...background && { background }, ...this.#wakes !== undefined && { wakes: this.#wakes } };
   }
 }
 
