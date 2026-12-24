@@ -2,7 +2,7 @@ import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Question, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
-import { settings } from "./settings.ts";
+import { settings, touch } from "./settings.ts";
 import { HOME } from "./way.ts";
 import { t } from "./words.ts";
 
@@ -84,11 +84,20 @@ export const workspacesOf = (pc: PcView): Workspace[] =>
 export const tabOf = ({ entities }: PcView, { id }: Pane): Tab | undefined => [...entities.values()].find((entity): entity is Tab => entity.kind === "tab" && panesIn(entity.shape).includes(id));
 export const questionIn = ({ entities }: PcView, pane: string): Question | undefined =>
   [...entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane);
+
+/** The face each pane was looked at with last, since the page was opened. */
+const faces = new Map<string, string>();
+export function seenWith(address: string, pane: string, face: string): void { faces.set(`${address}|${pane}`, face); }
+/** As the old client opens one that was not looked at yet: by its setting, or an agent's chat on a phone and the terminal on a PC. */
+const firstFace = (pc: PcView, pane: string): string => paneOf(pc, pane)?.agent !== null && (settings.opensWith ?? (touch ? "chat" : "terminal")) === "chat" ? "" : "terminal";
+
+export const faceOf = (pc: PcView, pane: string): string => faces.get(`${pc.address}|${pane}`) ?? firstFace(pc, pane);
+
+export const linkTo = (pc: PcView, pane: string, face = faceOf(pc, pane)): string => `${HOME}${pc.address}/pane/${encodeURIComponent(pane)}${face && `/${face}`}`;
 /** Where new work begins in a new tab of `workspace`. */
 /** Whether new work can be begun on a PC from this device. */
 export const canBegin = (pcs: readonly PcView[], pc: PcView): boolean => !ownOf(pcs).watch && !pc.watch && !isSaid(pc);
 export const linkToNew = (pc: PcView, workspace: string): string => `${HOME}${pc.address}/new/${encodeURIComponent(workspace)}`;
-export const linkTo = (pc: PcView, pane: string, face = ""): string => `${HOME}${pc.address}/pane/${encodeURIComponent(pane)}${face && `/${face}`}`;
 /** Where agents wait for an answer, from `place` (`address|pane`) on and round again, so that one after the other has its turn. On a PC that is hidden they do while somebody is there. */
 export function waitingAfter(pcs: readonly PcView[], place: string | undefined): string[] {
   const shown = shownOf(pcs);

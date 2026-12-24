@@ -59,6 +59,12 @@ export const terminalSettings = {
   hiddenField: chosen("ovis:terminal-password-field", touch),
   /** A tap on the terminal leaves the keyboard down; its button brings it. */
   keyboardOnRequest: chosen("ovis:terminal-keyboard-on-request", false),
+  /** Two taps on the terminal, one right after the other, paste. */
+  tapsPaste: chosen("ovis:terminal-double-tap-paste", false),
+  /** Who has herdr's own window beside Ovis gets a terminal back there while it is not used here. */
+  shares: all["releasePaneAway"] === true,
+  /** Codex marks and scrolls by itself what the mouse is drawn over. */
+  codexDrag: all["codexDrag"] === true,
   /** With a line to type in, the key bar stands behind a button beside that line. */
   foldBar: chosen("ovis:terminal-fold-key-bar", false),
   haptics: chosen("ovis:key-bar-haptics", false),
