@@ -42,7 +42,7 @@ const en = {
   answerGone: "Too late: the question was gone. Nothing was typed.", answerUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.",
   answerExpired: "No connection for 15 minutes, so this answer was dropped. If the question is still there, answer it again.", answerRefused: "Not answered. Nothing was typed.", dismiss: "Dismiss", answered: "Answered",
   // the chat
-  loading: "Reading the conversation…", begins: (agent: string, folder: string) => `What should ${agent} do in ${folder}?`, older: "Show earlier messages", chatFailed: "The conversation could not be read.", tryAgain: "Try again",
+  loading: "Reading the conversation…", cutOff: "Can't reach the PC. Reconnecting…", begins: (agent: string, folder: string) => `What should ${agent} do in ${folder}?`, older: "Show earlier messages", chatFailed: "The conversation could not be read.", tryAgain: "Try again",
   fromScreen: "No record of this conversation was found. This is the terminal's text.", toEnd: "To the newest", newBelow: "New below",
   seconds: (n: number) => `${n}s`, workingNow: "Working…", needsYou: "Needs you", did: { edit: "Edited", write: "Wrote", read: "Read", command: "Ran" }, does: { edit: "Editing", write: "Writing", read: "Reading", command: "Running" }, wrap: "Wrap lines",
   worked: "Worked", workedFor: (time: string) => `Worked ${time}`, edits: (n: number) => n === 1 ? "1 edit" : `${n} edits`, commands: (n: number) => n === 1 ? "1 command" : `${n} commands`,
@@ -147,7 +147,7 @@ const ko: Words = {
   sending: "보내는 중…", waitsForConnection: "연결이 없어요. 15분 안에 연결되면 보내요.",
   answerGone: "늦었어요. 질문이 이미 사라져서 아무것도 입력하지 않았어요.", answerUnclear: "입력했지만 받아들여졌는지 알 수 없어요. 터미널을 보세요.",
   answerExpired: "15분 동안 연결이 없어 이 답을 버렸어요. 질문이 아직 있으면 다시 답하세요.", answerRefused: "답하지 못했어요. 아무것도 입력하지 않았어요.", dismiss: "닫기", answered: "답함",
-  loading: "대화를 읽는 중…", begins: (agent, folder) => `${folder}에서 ${agent}에게 무엇을 맡길까요?`, older: "이전 대화 보기", chatFailed: "대화를 읽지 못했어요.", tryAgain: "다시 해 보기",
+  loading: "대화를 읽는 중…", cutOff: "PC에 닿지 않아요. 다시 연결하는 중…", begins: (agent, folder) => `${folder}에서 ${agent}에게 무엇을 맡길까요?`, older: "이전 대화 보기", chatFailed: "대화를 읽지 못했어요.", tryAgain: "다시 해 보기",
   fromScreen: "이 대화의 기록을 찾지 못해 터미널의 글을 보여 줘요.", toEnd: "맨 아래로", newBelow: "새 메시지",
   seconds: (n) => `${n}초`, workingNow: "작업 중…", needsYou: "응답 필요", did: { edit: "편집함", write: "작성함", read: "읽음", command: "실행함" }, does: { edit: "편집 중", write: "작성 중", read: "읽는 중", command: "실행 중" }, wrap: "줄 바꿈",
   worked: "작업함", workedFor: (time) => `${time} 작업`, edits: (n) => `편집 ${n}개`, commands: (n) => `명령 ${n}개`, reads: (n) => `파일 읽기 ${n}개`, tools: (n) => `다른 도구 ${n}개`, thought: "생각함",

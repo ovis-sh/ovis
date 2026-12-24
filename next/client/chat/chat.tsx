@@ -5,6 +5,8 @@ import { nameOf as lastOf } from "../box/files.ts";
 import type { Drafts } from "../drafts.ts";
 import type { Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
+import type { PcView } from "../pc.ts";
+import { isOn } from "../pcs.ts";
 import { settings } from "../settings.ts";
 import { t } from "../words.ts";
 import { Unfinished } from "./code.tsx";
@@ -29,7 +31,9 @@ const touch = matchMedia("(pointer: coarse)");
 const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]";
 
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
-export function ChatBox({ reader, pane, where, connected, known, sent, carded, act, drafts, draftKey }: { reader: ChatReader; pane: Pane; /** The name of its PC. */ where: string; connected: boolean; /** What the PC said of the pane still holds. */ known: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
+export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey }: { reader: ChatReader; pc: PcView; pane: Pane; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
+  // what the PC said of the pane still holds for a moment after a cut
+  const connected = pc.connection === "live", known = isOn(pc);
   const failed = useSyncExternalStore(reader.subscribe, reader.failed);
   const [older, setOlder] = useState(false);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
@@ -77,6 +81,8 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
   // it waits for the first word
   const begins = view && rows.length === 0 && resting && drafts ? pane.agent : null;
+  // without a word an agent at work would seem to be done. Before the first connection only that one has its line, or a chat at rest would jump
+  const cut = known || (pc.connection === "connecting" && !status) ? null : pc.connection === "lost" || pc.connection === "off" ? t.cutOff : t.connection[pc.connection];
   const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = newest !== undefined && newest.id !== last && nameOf(newest) !== last;
   return (
     <div className="chat relative min-h-0 flex-1">
@@ -86,7 +92,7 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
           {view?.from === "screen" && pane.agent && <p className={note}>{t.fromScreen}</p>}
           {!view && !failed && <p className={note}>{connected ? t.loading : t.connection.lost}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
-          {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{where} · {pane.folder}</p></div>}
+          {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{pc.name} · {pane.folder}</p></div>}
           <div ref={content} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setOver(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
             {rows.map((row, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
@@ -99,6 +105,7 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
               </div>;
             })}
             {live?.status === "working" && rows.length > 0 && rows.at(-1)!.kind !== "work" && <p className="mt-3 flex min-h-8.5 items-center gap-2 px-1 text-sm text-dim touch:min-h-11"><Working since={live.since} /></p>}
+            {cut && view && <p className="mt-3 flex min-h-8.5 items-center px-1 text-sm text-dim touch:min-h-11" role="status">{cut}</p>}
           </div>
         </div>
       </div>

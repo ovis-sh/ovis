@@ -2167,6 +2167,24 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay gets > a passage\nwhy?\n\nand more"]);
   } },
 
+  "a chat whose PC is gone says so where it said that the agent works, and a short cut says nothing": { async walk({ page, pc, open }) {
+    const log = page.getByRole("log"), works = log.getByText("Working…"), cut = log.getByRole("status").getByText("Can't reach the PC. Reconnecting…");
+    pc.change("count", { status: "working" });
+    await open("/next/pane/count");
+    await see(works);
+    pc.cut();
+    await Bun.sleep(1_500);
+    await see(works);
+    equal(await cut.count(), 0);
+    pc.off = true;
+    pc.cut();
+    await see(cut);
+    equal(await works.count(), 0);
+    pc.off = false;
+    await see(works);
+    equal(await cut.count(), 0);
+  } },
+
   "a cut says nothing while it is short, and never moves a row": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("landing"));
