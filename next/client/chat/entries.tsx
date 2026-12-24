@@ -1,5 +1,5 @@
-import { Brain, Check, ChevronRight, Cloud, FileDiff, FileText, FilePenLine, type LucideIcon, Search, SquareTerminal, Wrench, X } from "lucide-react";
-import { memo, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Brain, Check, ChevronRight, FileDiff, FileText, FilePenLine, LoaderCircle, type LucideIcon, Search, SquareTerminal, Wrench, X } from "lucide-react";
+import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Entry } from "../../protocol/v1.ts";
 import { nameOf, SIGNS } from "../box/files.ts";
 import { answerOf, saidOf } from "../card.tsx";
@@ -106,12 +106,27 @@ function Given({ tool }: { tool: Tool }) {
 /** How long the agent has been at it, by the second. */
 const Elapsed = ({ since }: { since: number }) => <span className="flex-none tabular-nums">· {spent(useNow(1000) - since)}</span>;
 
+const Drawn = ({ children }: { children: ReactNode }) => <svg viewBox="0 0 24 24" fill="currentColor" className="absolute inset-0 size-full">{children}</svg>;
+const PUFFS = [[6.4, 14.6, 3.9], [9.6, 10.2, 4.3], [14.8, 10.5, 4.2], [17.8, 14.5, 3.7]] as const;
+const LEVELS = ["translateY(2.08%) scale(.86)", "translateY(-1.88%) scale(1.01)", "translateY(-5.83%) scale(1.16)", "translateY(-1.88%) scale(1.01)"];
+/** Each puff is a quarter of the way ahead of the one before it, and they end together: the page is told of every end. */
+const from = (level: number): Record<string, string> => Object.fromEntries(LEVELS.map((_, i) => [`--at-${i}`, LEVELS[(level + i) % LEVELS.length]!]));
+/** A cloud whose puffs rise and fall one after another. Each is a box with its own drawing: a browser moves a box without the page's work, and no part of a drawing. */
+const Billowing = () => (
+  <span className="relative size-4 flex-none text-accent" aria-hidden>
+    <Drawn><circle cx="12" cy="14.2" r="4.4" /><rect x="6.4" y="13.8" width="11.4" height="4.8" rx="2.4" /></Drawn>
+    {PUFFS.map(([x, y, r], i) => <i key={i} className="absolute inset-0 animate-billow" style={{ transformOrigin: `${x / .24}% ${y / .24}%`, ...from(i) }}><Drawn><circle cx={x} cy={y} r={r} /></Drawn></i>)}
+  </span>
+);
+/** In the place of its sign while a tool runs, which may be for minutes: a turn in eight steps. */
+const Turning = () => <i className="flex-none animate-[spin_1.6s_steps(8)_infinite] text-working" aria-hidden><LoaderCircle size={13} /></i>;
+
 /** The one line that says that the agent works, and at what. */
 export function Working({ since, tool, counts }: { since: number | undefined; tool?: Tool | undefined; counts?: string }) {
   const step = tool && told(tool, true);
   return <>
-    <Cloud size={16} fill="currentColor" className="flex-none animate-pulse text-accent" /><b className="flex-none font-medium text-text">{t.workingNow}</b>
-    {step && <span className="flex min-w-0 items-center gap-1.5 text-xs text-text">· <step.icon size={13} className={`flex-none ${step.tint}`} /><span className="truncate">{step.words} <Given tool={tool} /></span></span>}
+    <Billowing /><b className="shines flex-none font-medium text-text">{t.workingNow}</b>
+    {step && <span className="flex min-w-0 items-center gap-1.5 text-xs text-text">· {tool.ok === null ? <Turning /> : <step.icon size={13} className={`flex-none ${step.tint}`} />}<span className="truncate">{step.words} <Given tool={tool} /></span></span>}
     {since !== undefined && <Elapsed since={since} />}
     {counts && <span className="truncate max-wide:hidden">· {counts}</span>}
   </>;
@@ -156,7 +171,7 @@ function ToolRow({ tool, working, detail }: { tool: Tool; working: boolean; deta
     return () => { over = true; };
   }, [open, detail, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);
-  const line = <><Icon size={13} className={`flex-none ${tint}`} /><span className="min-w-0 flex-1 truncate">{words} <Given tool={tool} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}</>;
+  const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<span className="min-w-0 flex-1 truncate">{words} <Given tool={tool} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}</>;
   return tool.detail
     ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
       {open && <pre className="mb-2 max-h-[50vh] overflow-auto overscroll-x-contain rounded-md border border-hair bg-code px-3 py-2 text-xs/normal">{more === null ? "…" : <Drawing text={more} />}</pre>}</>
