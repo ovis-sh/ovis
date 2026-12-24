@@ -42,6 +42,17 @@ it("keeps the week that only an older reading has, until that starts anew", () =
   expect(spans(NOW - 1)).toEqual([["session", .2]]);
 });
 
+it("stands in the order that the PC tells, and believes the last word on what is spare and each window", () => {
+  const all = (first: Limit, second: Limit): Limit | undefined => accountsOf([pc("", first), pc("mini", second)], "manual", "session", NOW)[0]![1][0];
+  expect(shown([pc("", limit("a", .1, { place: 1 }), limit("b", .2, { place: 0 }))]).map((account) => (account as unknown[])[0])).toEqual(["b", "a"]);
+  expect(all(limit("a", .1, { read: NOW - 9, spare: { count: 1, ends: null } }), limit("a", .2, { spare: { count: 0, ends: null } }))!.spare).toMatchObject({ count: 0 });
+  expect(all(limit("a", .1, { read: NOW - 9, spare: { count: 1, ends: null } }), limit("a", 0, { windows: [], spare: { count: 0, ends: null } }))!.spare).toMatchObject({ count: 0 });
+  expect(all(limit("a", .1, { read: NOW - 9, spare: { count: 1, ends: null } }), limit("a", .2))!.spare).toMatchObject({ count: 1 });
+  // read long ago, whatever came since beside it
+  const week = (used: number, read?: number): Limit["windows"][number] => ({ span: "week", of: null, used, resets: null, ...read === undefined ? {} : { read } });
+  expect(all(limit("a", 0, { read: NOW - 5, windows: [week(.6)] }), limit("a", 0, { windows: [week(.2, NOW - 9)] }))!.windows[0]).toMatchObject({ used: .6 });
+});
+
 it("puts what is over as unused, and what cannot be read last", () => {
   const over = limit("over", .9, { windows: [{ span: "session", of: null, used: .9, resets: NOW - 1 }] }), all = pc("", limit("bad", 0, { problem: "failed" }), limit("half", .5), over);
   expect(shown([all], "remaining").map((account) => (account as unknown[])[0])).toEqual(["over", "half", "bad"]);
