@@ -14,10 +14,11 @@ const en = {
   plan: "Plan", behind: "Background tasks", planAndBehind: "Plan and background tasks", doneOf: (done: number, all: number) => `${done} of ${all} done`, run: (n: number) => n === 1 ? "1 background task" : `${n} background tasks`,
   noneRuns: "Nothing running right now", ended: (n: number) => `${n} recently ended`, states: { runs: "running", now: "running", open: "waiting", done: "done", failed: "failed", cancelled: "cancelled", lost: "lost" },
   goLater: "They go with your next message, not with this one", goFirst: "They go first in your next message, each as a quote", removeComments: "Remove all comments", removeComment: "Remove comment",
-  allSigns: (n: number) => `Show all ${n.toLocaleString()} characters`, stepIs: { done: "Done:", now: "In progress:", open: "To do:", dropped: "Cancelled:" },
+  allSigns: (n: number) => `Show all ${n.toLocaleString()} characters`, stepIs: { done: "Done:", now: "In progress:", open: "To do:", dropped: "Cancelled:" }, answer: "Answer:",
   findInChat: "Search conversation", findPlaceholder: "Search messages and answers…", findsWhat: "Finds a word in what you wrote and in the answers, earlier messages included.", atLeast: (n: number) => `Type at least ${n} characters.`, searching: "Searching earlier messages…", you: "You", tryAgain: "Try again",
   searchedAll: "Searched the whole conversation.", newestFinds: (n: number) => `Showing the newest ${n} matches.`, noFinds: "No message or answer holds this.", searchFailed: "Couldn't search the conversation.", conversationGone: "The conversation was replaced while it was searched.", noRecord: "This conversation isn't saved anywhere Ovis can read, so it can't be searched.",
   loadsEarlier: "Loading earlier messages…", notThere: "This message is no longer in the conversation.", earlierFailed: "Couldn't load the earlier messages.",
+  openedPage: "Opened a page", putAway: "Dismiss",
 };
 type Words = typeof en;
 
@@ -34,10 +35,11 @@ const ko: Words = {
   plan: "계획", behind: "백그라운드 작업", planAndBehind: "계획과 백그라운드 작업", doneOf: (done, all) => `${all}개 중 ${done}개 완료`, run: (n) => `백그라운드 작업 ${n}개`,
   noneRuns: "지금 실행 중인 작업이 없어요", ended: (n) => `최근 끝난 작업 ${n}개`, states: { runs: "실행 중", now: "하는 중", open: "대기", done: "완료", failed: "실패", cancelled: "취소됨", lost: "끊김" },
   goLater: "이 메시지가 아니라 다음 메시지와 함께 보냅니다", goFirst: "다음 메시지 앞에 각각 인용으로 붙여 보냅니다", removeComments: "코멘트 모두 삭제", removeComment: "코멘트 삭제",
-  allSigns: (n) => `${n.toLocaleString()}자 모두 보기`, stepIs: { done: "완료:", now: "진행 중:", open: "할 일:", dropped: "취소됨:" },
+  allSigns: (n) => `${n.toLocaleString()}자 모두 보기`, stepIs: { done: "완료:", now: "진행 중:", open: "할 일:", dropped: "취소됨:" }, answer: "답:",
   findInChat: "대화 검색", findPlaceholder: "메시지와 답변 검색…", findsWhat: "내가 쓴 메시지와 답변에서 단어를 찾습니다. 이전 메시지도 포함합니다.", atLeast: (n) => `${n}자 이상 입력하세요.`, searching: "이전 메시지 검색 중…", you: "나", tryAgain: "다시 시도",
   searchedAll: "대화 전체를 검색했습니다.", newestFinds: (n) => `가장 최근에 일치한 ${n}개를 표시합니다.`, noFinds: "이 내용이 있는 메시지나 답변이 없습니다.", searchFailed: "대화를 검색하지 못했습니다.", conversationGone: "검색하는 동안 대화가 바뀌었습니다.", noRecord: "이 대화는 Ovis가 읽을 수 있는 기록이 없어 검색할 수 없습니다.",
   loadsEarlier: "이전 메시지 불러오는 중…", notThere: "이 메시지는 더 이상 대화에 없습니다.", earlierFailed: "이전 메시지를 불러오지 못했습니다.",
+  openedPage: "페이지를 열었습니다", putAway: "닫기",
 };
 
 export const more: Words = language === "ko" ? ko : en;
