@@ -1,8 +1,9 @@
-import { ArrowDownAZ, ArrowDownZA, ChevronDown, ChevronRight, Clock, ClockArrowDown, ClockArrowUp, Hourglass, Layers } from "lucide-react";
+import { ChevronDown, ChevronRight, Clock } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Status } from "../../protocol/v1.ts";
 import { familiesOf, inOrder, keepOrder, type Order, orderNow } from "../agent-order.ts";
-import { type Choice, More } from "../more.tsx";
+import { later } from "../later.ts";
+import { More } from "../more.tsx";
 import { joins } from "../moves.ts";
 import type { Sent } from "../outbox.ts";
 import { Mark, useNow } from "../parts.tsx";
@@ -147,13 +148,9 @@ export function Agents({ places, pinned, statusOf, chosen, searching, sent, open
   </section>;
 }
 
-const ICONS = { state: Clock, workspace: Layers, waiting: Hourglass, activity: ClockArrowDown, name: ArrowDownAZ }, WITHIN = { recent: ClockArrowDown, wait: Hourglass, name: ArrowDownAZ };
-const TURNED = { activity: [ClockArrowDown, ClockArrowUp], name: [ArrowDownAZ, ArrowDownZA] } as const;
+export const useArrange = later(() => import("./arrange.tsx"));
 /** The clock at the head of the agents: how they stand, and what there is to say more of the order that holds. */
-function Arrange({ order: { by, within, reverse }, arrange }: { order: Order; arrange: (change: Partial<Order>) => void }) {
-  const orders = (["state", "workspace", "waiting", "activity", "name"] as const).map((one): Choice => ({ icon: ICONS[one], label: t.orders[one], on: one === by, act: () => arrange({ by: one }), ...one === "state" ? { part: t.sortAgents } : one === "waiting" ? { part: "" } : {} }));
-  const more = by === "state" ? (["recent", "wait", "name"] as const).map((one, index): Choice => ({ icon: WITHIN[one], label: t.withins[one], on: one === within, act: () => arrange({ within: one }), ...index === 0 ? { part: t.withinState } : {} }))
-    : by === "activity" || by === "name" ? ([0, 1] as const).map((back): Choice => ({ icon: TURNED[by][back], label: t.orderWays[by][back], on: (back === 1) === reverse, act: () => arrange({ reverse: back === 1 }), ...back ? {} : { part: "" } })) : [];
-  const Now = ICONS[by];
-  return <More label={`${t.sortAgents}: ${t.orders[by]}`} align="start" look={`${BUTTON} aria-expanded:bg-hover`} trigger={<Now size={16} />} choices={[...orders, ...more]} />;
+function Arrange({ order, arrange }: { order: Order; arrange: (change: Partial<Order>) => void }) {
+  const part = useArrange(), Now = part ? part.ICONS[order.by] : order.by === "state" && Clock;
+  return <More label={`${t.sortAgents}: ${t.orders[order.by]}`} align="start" look={`${BUTTON} aria-expanded:bg-hover`} trigger={Now && <Now size={16} />} choices={part?.choicesOf(order, arrange) ?? []} />;
 }

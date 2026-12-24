@@ -1,7 +1,7 @@
 import { Brain, Check, ChevronRight, FileDiff, FilePenLine, FileText, Images, LoaderCircle, Search, SquareTerminal, Wrench, X, type LucideIcon } from "lucide-react";
 import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Detail, Entry } from "../../protocol/v1.ts";
-import { nameOf, SIGNS } from "../box/files.ts";
+import { SIGNS } from "../box/files.ts";
 import { broken } from "../broken-words.ts";
 import { answerOf, saidOf } from "../card.tsx";
 import { Held } from "../held.tsx";
@@ -10,9 +10,11 @@ import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { useNow } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { spent, t } from "./words.ts";
+import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
-import { Markdown } from "./markdown.tsx";
+import { Markdown, Own } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
+import { isPath, sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
 import { isPicture, type Kind, kindOf, type Row } from "./rows.ts";
 import { upTo } from "./scroll.ts";
@@ -89,7 +91,7 @@ function Said({ text }: { text: string }) {
   }, [long, open, text]);
   const fold = (): void => { setOpen(!open); if (open) upTo(words.current!); };
   return <>
-    <div ref={words} className={`says ${long && !open ? `-ml-4 max-h-[calc(12*1.65*var(--chat-size))] overflow-hidden pl-4 ${cut ? "[-webkit-mask-image:linear-gradient(#000_calc(100%-1.65*var(--chat-size)),transparent)] [mask-image:linear-gradient(#000_calc(100%-1.65*var(--chat-size)),transparent)]" : ""}` : ""}`}><Markdown text={text} /></div>
+    <div ref={words} className={`says ${long && !open ? `-ml-4 max-h-[calc(12*1.65*var(--chat-size))] overflow-hidden pl-4 ${cut ? "[-webkit-mask-image:linear-gradient(#000_calc(100%-1.65*var(--chat-size)),transparent)] [mask-image:linear-gradient(#000_calc(100%-1.65*var(--chat-size)),transparent)]" : ""}` : ""}`}><Own.Provider value><Markdown text={text} /></Own.Provider></div>
     {(open || (long && cut)) && <button type="button" className="-mr-1 mt-1 ml-auto block min-h-5 rounded-sm px-1 text-xs text-dim hover:bg-hover hover:text-strong touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : t.wholeMessage}</button>}
   </>;
 }
@@ -104,15 +106,15 @@ function same(a: Row, b: Row): boolean {
 
 /** So many files stand on their line; a press shows the others. */
 const FEW = 3;
-/** Files by their names, or their whole paths; with `open` a press on one shows it. */
+/** Files by their names, or their whole paths; with `open` a press on one shows it. What each is, new or gone, stands before it. */
 function Files({ names, of = {}, open = false }: { names: readonly string[]; of?: { added?: string[] | undefined; deleted?: string[] | undefined }; open?: boolean }) {
   const [all, setAll] = useState(false), more = open && !all ? names.length - FEW : 0;
-  const address = useContext(BoxAddress), look = "max-w-52 truncate rounded-sm bg-raised px-2 py-px font-mono text-xs/4.5 text-text";
-  return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{(more > 0 ? names.slice(0, FEW) : names).map((name, i) => {
-    const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [];
-    const said = <>{letter && <b className={`mr-1 font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}{nameOf(name)}</>;
-    return file !== null ? <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={file} title={name}>{said}</a> : <span key={i} className={look} title={open ? name : undefined}>{said}</span>;
-  })}{more > 0 && <button type="button" className={`${look} hover:bg-hover hover:text-strong touch:py-2`} aria-label={`${t.showMore} +${more}`} aria-expanded={false} onClick={() => setAll(true)}>+{more}</button>}</span>;
+  const address = useContext(BoxAddress), shared = useMemo(() => sharedEnds(names, true), [names]), look = "max-w-64 truncate text-xs/4.5 touch:py-3";
+  return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 touch:gap-y-0">{(more > 0 ? names.slice(0, FEW) : names).map((name, i) => {
+    const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [], said = <span className="file"><FileName path={name} shared={shared} sure /></span>;
+    return <span key={i} className="flex min-w-0 items-center gap-1">{letter && <b className={`text-xs font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}
+      {file !== null ? <a className={`text-file hover:underline ${look}`} href={file} title={name} aria-label={name}>{said}</a> : <span className={look} title={open ? name : undefined}>{said}</span>}</span>;
+  })}{more > 0 && <button type="button" className={`rounded-sm px-1 text-dim hover:bg-hover hover:text-strong ${look}`} aria-label={`${t.showMore} +${more}`} aria-expanded={false} onClick={() => setAll(true)}>+{more}</button>}</span>;
 }
 
 /** A tool in the words of a person: what it did or, while the agent is at it, does, where that is plain from its name. One that waits for a yes did nothing yet: it has only its name. */
@@ -124,11 +126,18 @@ function told({ name, ok }: Tool, working: boolean): { icon: LucideIcon; tint: s
   return { icon: Wrench, tint: "", words: name };
 }
 
-/** What a tool did and what it was given, the name of a file brighter than its folders. Where there is no room for all of it, the first folders go. */
-function Given({ words, tool: { name, summary } }: { words: string; tool: Tool }) {
-  const kind = kindOf(name), whole = /^(?:~?[\\/]|[A-Za-z]:[\\/])/.test(summary), cut = (kind === "edit" || kind === "read") && !summary.includes("://") && (whole || !/\s/.test(summary)) ? summary.lastIndexOf("/") + 1 : 0;
-  if (cut === 0) return <span className="min-w-0 flex-1 truncate">{words} <span className="font-mono text-xs">{summary}</span></span>;
-  return <span className="flex min-w-0 flex-1 items-baseline gap-1.5"><span className="max-w-full flex-none truncate">{words}</span> <span className="truncate font-mono text-xs [direction:rtl]"><bdi dir="ltr">{summary.slice(0, cut)}<span className="text-text">{summary.slice(cut)}</span></bdi></span></span>;
+/** The file that a tool works on, or the folder that it lists; null where it looks for something, for what begins there as a path may be a piece of a program. */
+function fileOf({ name, summary }: Tool): string | null {
+  if (!["edit", "read"].includes(kindOf(name)) || /grep|glob|search|find|fetch|url|web/i.test(name) || summary === name) return null;
+  // an agent's own tools are given a path, whatever its letters; what a tool that somebody brought along is given has to look like one
+  return isPath(summary) || (!name.startsWith("mcp__") && /[\\/.]/.test(summary) && !summary.includes("://")) ? summary : null;
+}
+/** What a tool did and what it was given: a file or a folder by its name, where `shared` has the ends of those beside it. */
+function Given({ words, tool, shared = "" }: { words: string; tool: Tool; shared?: string }) {
+  const file = fileOf(tool), { name, summary } = tool;
+  // the folder that it looks through: where there is no room for all of it, the first ones go
+  if (file === null && kindOf(name) === "read" && /^[^\s:]*[\\/][^\s:]*$/.test(summary)) return <span className="flex min-w-0 flex-1 items-baseline gap-1"><span className="max-w-full flex-none truncate">{words}</span> <span className="truncate font-mono text-xs [direction:rtl]"><bdi dir="ltr">{summary}</bdi></span></span>;
+  return <span className="min-w-0 flex-1 truncate">{words} {file === null ? <span className="font-mono text-xs">{summary}</span> : <span className="file text-xs" title={file}><FileName path={file} shared={shared} sure folder={/^ls$|list/i.test(name)} /></span>}</span>;
 }
 
 /** How long the agent has been at it, by the second. */
@@ -164,6 +173,7 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
   const [open, setOpen] = useState(false);
   const tools = work.entries.filter((entry): entry is Tool => entry.type === "tool");
   const count = (kind: Kind): number => tools.filter(({ name }) => kindOf(name) === kind).length;
+  const shared = useMemo(() => open ? sharedEnds(tools.flatMap((tool) => fileOf(tool) ?? []), true) : "", [open, work.entries]);
   const failed = tools.filter(({ ok }) => ok === false).length, time = work.took === null ? t.worked : t.workedFor(spent(work.took));
   const counts = ([["edit", t.edits], ["read", t.reads], ["command", t.commands], ["other", t.tools]] as const).flatMap(([kind, say]) => count(kind) > 0 ? [say(count(kind))] : []);
   return (
@@ -177,7 +187,7 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
         {/* never cut, as the counts before it may be */}
         {failed > 0 && <span className="flex-none">· {t.failedOnes(failed)}</span>}
       </button>
-      {open && <ul className="mt-1 ml-2.5 border-l border-line pl-3">{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>}
+      {open && <ul className="mt-1 ml-2.5 border-l border-line pl-3">{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} shared={shared} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>}
     </div>
   );
 }
@@ -187,7 +197,7 @@ const Thought = ({ text }: { text: string }) => <details className="group" open=
   <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
 </details>;
 
-function ToolRow({ tool, working, reader }: { tool: Tool; working: boolean; reader: Reader }) {
+function ToolRow({ tool, shared, working, reader }: { tool: Tool; shared: string; working: boolean; reader: Reader }) {
   const [more, setMore] = useState<Detail | string | null>(null), part = useStep(more !== null && typeof more !== "string");
   const [open, setOpen] = useState(false);
   // a call that goes on has more to tell once it has ended
@@ -199,7 +209,7 @@ function ToolRow({ tool, working, reader }: { tool: Tool; working: boolean; read
     return () => { over = true; };
   }, [open, reader, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);
-  const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<Given words={words} tool={tool} />{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
+  const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<Given words={words} tool={tool} shared={shared} />{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
   return tool.detail
     ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
       {open && (part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>)}
@@ -209,7 +219,7 @@ function ToolRow({ tool, working, reader }: { tool: Tool; working: boolean; read
 
 /** What can be done with something sent from here. */
 /** `again`: null where this device may only watch. */
-export interface Acts { forget(sent: Sent): void; /** The record has it, as this entry. */ recorded(sent: Sent, entry: string): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void; /** The way there. */ terminal: ReactNode }
+export interface Acts { forget(sent: Sent): void; /** The record has it as this entry, or never had it. */ recorded(sent: Sent, entry?: string): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void; /** The way there. */ terminal: ReactNode }
 
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;
@@ -227,12 +237,13 @@ const DO = "min-h-8.5 px-2 font-medium text-accent touch:min-h-11";
 
 /** Whether it went, and what can still be done with it. */
 function Went({ sent, act }: { sent: Sent; act: Acts }) {
-  const said = sent.state === "refused" ? t.why[sent.why ?? "failed"] : saidOf(sent) ?? (sent.opened ? t.opensThere : t.delivered);
+  const said = sent.state === "refused" ? t.why[sent.why ?? "failed"] : saidOf(sent) ?? (sent.opened ? t.opensThere : t.delivered), missing = sent.state === "missing";
   return <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}{sent.draft?.trim() && <q className="block max-h-24 overflow-y-auto break-words text-text">{sent.draft}</q>}
     {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{sent.draft === undefined ? t.tryAgain : t.clearAndSend}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
-    {(sent.opened || (sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input"))) && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
+    {missing && act.again && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button>}
+    {(sent.opened || missing || (sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input"))) && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
     {sent.state === "waiting" && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
-    {(sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
+    {(missing || sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
   </p>;
 }
 function MessageRow({ sent, act }: { sent: Sent; act: Acts }) {

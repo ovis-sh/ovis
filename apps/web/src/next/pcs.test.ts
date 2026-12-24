@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, jest } from "bun:test";
 import type { OtherPcCandidate, OtherPcTransport } from "../lib/relay/otherPcs.ts";
+import { RelayPcOfflineError, RelayRefusedError, RelayUnreachableError } from "../lib/relay/channel.ts";
 import { CarrierDownError } from "../lib/transport.ts";
 import { PhonePc, PhonePcs } from "./pcs.ts";
 import { Shown } from "./shown.ts";
@@ -93,6 +94,38 @@ it("stays closed once it was, whatever becomes of the socket behind it", async (
   expect([heard, sent, socket.readyState]).toEqual([["open", "close"], ["a"], WebSocket.CLOSED]);
 });
 
+it("says why the PC is not reached as far as that is known, and tries it at once for who asks", async () => {
+  let fails: Error | null = new RelayUnreachableError(1006), opens = 0, asked = 0, looks: (() => void)[] = [];
+  const causes: unknown[] = [], transport = { route: "relay" as "relay" | undefined, unreached: undefined as "pc" | "relay" | "places" | undefined, server: { version: "0.6.0" }, onRouteChange: (look: () => void) => { looks.push(look); return () => { looks = looks.filter((one) => one !== look); }; }, reconnectNow: () => { asked += 1; }, fetch: async () => stream(), close: () => {} };
+  const pc: PhonePc = new PhonePc({ server_id: "a".repeat(32) } as OtherPcCandidate, () => {}, () => async () => { opens += 1; if (fails) throw fails; return transport as unknown as OtherPcTransport; }, () => { causes.push(pc.cause); });
+  expect([(await pc.fetch("/v1/events")).status, pc.cause]).toEqual([503, "relay"]);
+  // it is not tried anew before its time, but for who asks
+  await pc.fetch("/v1/events");
+  expect(opens).toBe(1);
+  for (const [error, cause] of [[new RelayRefusedError(1013), "other"], [new RelayPcOfflineError(), "pc"], [new Error("no more is known"), undefined]] as const) {
+    fails = error;
+    pc.again();
+    await pc.fetch("/v1/events");
+    expect(pc.cause).toBe(cause);
+  }
+  expect(opens).toBe(4);
+  fails = null;
+  pc.again();
+  expect([(await pc.fetch("/v1/events")).status, pc.cause]).toEqual([200, undefined]);
+  // its connection goes, and one press is one try
+  Object.assign(transport, { route: undefined, unreached: "places" });
+  for (const look of looks) look();
+  expect(causes).toEqual(["relay", "other", "pc", undefined, undefined, "places"]);
+  pc.again();
+  expect(asked).toBe(1);
+});
+
+it("says that nobody is there for the PC as soon as the relay does, while it is still waited for", async () => {
+  const pc = new PhonePc({ server_id: "a".repeat(32) } as OtherPcCandidate, () => {}, (away) => async () => { away(true); return await new Promise<never>(() => {}); });
+  await pc.fetch("/v1/events");
+  expect(pc.cause).toBe("pc");
+});
+
 it("says of a message given up before there was a connection that the PC has not heard of it", async () => {
   const over = new AbortController(), pc = new PhonePc({ server_id: "a".repeat(32) } as OtherPcCandidate, () => {}, () => () => new Promise(() => {}));
   const message = pc.fetch("/v1/panes/p1/message", { method: "POST", signal: over.signal }), read = pc.fetch("/v1/panes/p1/chat", { signal: over.signal }).then(() => "read", () => "given up");
@@ -164,6 +197,16 @@ it("finds a PC that only the account knows once that was asked, and lets go of i
   });
   expect((await pcs.find(OTHER))?.candidate.browser?.signInId).toBe("i1");
   expect(shown.list().map(({ name }) => name)).toEqual(["", "Studio"]);
+  // what it finds out of one stands in the list, which tries it for who asks
+  const studio = (await pcs.find(OTHER))!, tries: string[] = [];
+  let looked = 0;
+  shown.follow(() => { looked += 1; });
+  Object.defineProperty(studio, "cause", { configurable: true, get: () => "places" });
+  studio.because();
+  expect([shown.list().map(({ cause }) => cause), looked]).toEqual([[undefined, "places"], 1]);
+  studio.again = () => { tries.push("again"); };
+  shown.list()[1]!.again!();
+  expect(tries).toEqual(["again"]);
   // the account is not asked again for each one that nobody knows
   expect(await pcs.find("c".repeat(32))).toBeUndefined();
   expect(asked).toBe(1);

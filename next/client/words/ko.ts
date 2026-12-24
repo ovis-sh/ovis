@@ -1,9 +1,9 @@
 import type { Words } from "../words.ts";
 
 export const words: Words = {
-  connection: { connecting: "연결하는 중…", live: "연결됨", lost: "연결 안 됨", signed_out: "연결 안 됨", off: "연결 안 됨", update: "여기서 보려면 그 PC의 Ovis를 업데이트하세요", refused: "이 PC를 더는 들여보내지 않아요" }, cut: "연결 끊김", tooOld: "그 PC의 Ovis가 오래돼서 할 수 없어요. 먼저 업데이트하세요.", lastSeen: (when) => `${when}에 마지막으로 봄`,
-  host: "호스트", ways: { address: "주소" }, updateOvis: "Ovis 업데이트", updatesOvis: "그 PC의 Ovis를 업데이트하는 중…", notUpdated: "그 PC의 Ovis를 업데이트하지 못했어요.",
-  signIn: "먼저 이 PC에 로그인하세요.", openOvis: "Ovis 열기", runtimeSilent: (what) => `${what}가 대답하지 않아요. 다시 해 보는 중이에요.`,
+  connection: { connecting: "연결하는 중…", live: "연결됨", lost: "연결 안 됨", signed_out: "연결 안 됨", off: "연결 안 됨", update: "여기서 보려면 그 PC의 Ovis를 업데이트하세요", refused: "이 PC를 더는 들여보내지 않아요" }, tooOld: "그 PC의 Ovis가 오래돼서 할 수 없어요. 먼저 업데이트하세요.",
+  host: "호스트", ways: { address: "주소" }, updateOvis: "Ovis 업데이트", updatesOvis: "그 PC의 Ovis를 업데이트하는 중…",
+  signIn: "먼저 이 PC에 로그인하세요.", openOvis: "Ovis 열기",
   workspaces: "워크스페이스", worktreesOf: (name) => `${name}의 워크트리`, agents: "에이전트", hideList: "워크스페이스 목록 숨기기", showList: "워크스페이스 목록 보이기", listWidth: "목록 너비. 끌어서 바꾸고, 두 번 누르면 처음대로", agentsHeight: "에이전트 칸 높이. 끌어서 바꾸고, 두 번 누르면 처음대로", nothingOpen: "이 PC에 열린 것이 없어요.",
   nothingFound: "찾은 것이 없어요.", search: "찾기", searchOvis: "Ovis에서 찾기", settings: "설정", back: "뒤로", backWaiting: (n) => `뒤로, 다른 곳에서 ${n}개가 기다려요`,
   question: "질문", done: "끝남", stopped: "오류로 멈춤", terminal: "터미널", chat: "채팅", notHandedOver: "전달 안 됨", unsent: "아직 안 보냄",
@@ -11,8 +11,8 @@ export const words: Words = {
   justNow: "방금", ago: (time) => `${time} 전`,
   minutes: (n) => `${n}분`, hours: (n) => `${n}시간`, days: (n) => `${n}일`,
   working: "일하는 중", background: "백그라운드", pinned: "고정됨", groups: { blocked: "응답 필요", done: "완료", working: "작업 중", unknown: "상태 알 수 없음", idle: "준비됨" }, helpersOf: (name) => `${name}의 도우미`,
-  pcs: "PC", pcsNow: (name) => `PC: ${name}`, addPc: "PC 추가", managePcs: "PC 관리", sortAgents: "에이전트 정렬", withinState: "같은 상태 안에서",
-  orders: { state: "급한 순", workspace: "워크스페이스별", waiting: "응답 필요 먼저", activity: "활동순", name: "이름순" }, withins: { recent: "최근", wait: "오래 기다린 순", name: "이름" }, orderWays: { name: ["가나다순", "가나다 역순"], activity: ["최근 변경 먼저", "오래된 변경 먼저"] },
+  pcs: "PC", pcsNow: (name) => `PC: ${name}`, addPc: "PC 추가", managePcs: "PC 관리", sortAgents: "에이전트 정렬",
+  orders: { state: "급한 순", workspace: "워크스페이스별", waiting: "응답 필요 먼저", activity: "활동순", name: "이름순" },
   gone: "이 터미널은 이제 없어요.", pick: "왼쪽에서 에이전트를 고르세요.", noneOpen: "이 PC에 열린 것이 없어요.", toLast: "마지막에 보던 것 열기",
   more: "더 보기", chosen: "선택됨", nextWaiting: "다음 응답 필요 패널 열기", toFace: { terminal: "터미널로 바꾸기", chat: "채팅으로 바꾸기" }, copyLink: "링크 복사", openInOld: "이전 Ovis에서 열기", toEarlier: "이전 화면으로 돌아가기",
   pulls: (n, state) => `PR ${n}개, 먼저 볼 것: ${state}`, pullState: { failing: "검사 실패", changes: "수정 요청됨", pending: "검사 중", open: "열림", draft: "초안", merged: "병합됨", closed: "닫힘" },

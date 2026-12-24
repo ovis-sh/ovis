@@ -59,6 +59,7 @@ export function saidOf({ state, what, unsure }: Sent): string | null {
     case "gone": return t.answerGone;
     case "refused": return t.answerRefused;
     case "unclear": return answer ? t.answerUnclear : t.messageUnclear;
+    case "missing": return t.messageMissing;
     case "delivered": return null;
   }
 }

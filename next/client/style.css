@@ -16,7 +16,7 @@
   --shadow-card: var(--shadow-card); --shadow-menu: var(--shadow-menu); --shadow-drawer: var(--shadow-drawer); --shadow-edge: var(--shadow-edge);
   --color-bg: var(--bg); --color-chrome: var(--chrome); --color-panel: var(--panel); --color-raised: var(--raised); --color-pop: var(--pop); --color-hover: var(--hover); --color-input: var(--input); --color-box: var(--box); --color-well: var(--well); --color-frame: var(--frame);
   --color-line: var(--line); --color-line-strong: var(--line-strong); --color-hair: var(--hair); --color-hair-strong: var(--hair-strong);
-  --color-text: var(--text); --color-dim: var(--dim); --color-name: var(--name); --color-faint: var(--faint); --color-strong: var(--strong); --color-accent: var(--accent); --color-accent-soft: var(--accent-soft); --color-primary: var(--primary); --color-on-primary: var(--on-primary);
+  --color-text: var(--text); --color-dim: var(--dim); --color-name: var(--name); --color-faint: var(--faint); --color-file: var(--file); --color-strong: var(--strong); --color-accent: var(--accent); --color-accent-soft: var(--accent-soft); --color-primary: var(--primary); --color-on-primary: var(--on-primary);
   --color-working: var(--working); --color-blocked: var(--blocked); --color-done: var(--done); --color-notice: var(--notice); --color-working-soft: var(--working-soft); --color-blocked-soft: var(--blocked-soft); --color-done-soft: var(--done-soft); --color-notice-soft: var(--notice-soft); --color-merged: var(--merged); --color-merged-soft: var(--merged-soft);
   --color-bubble: var(--bubble); --color-bubble-line: var(--bubble-line); --color-tab: var(--tab); --color-row: var(--row); --color-row-hover: var(--row-hover); --color-key: var(--key); --color-pill: var(--pill); --color-scrim: var(--scrim);
   --color-code: var(--code); --color-code-word: var(--code-word);
@@ -146,11 +146,10 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* in the room before the first word, so that no line ends between the two */
 .says .web { position: relative; padding-left: 1.18em; }
 .says .chip { padding: 0 .4em 0 1.45em; border-radius: 6px; background: var(--raised); color: var(--strong); font-family: --theme(--font-mono); font-size: .87em; text-decoration: none; }
-/* what is copied is the whole address */
 .chip > [data-name]::before { content: attr(data-name); }
-/* a copy takes the look along, and would paste nothing one can see. Safari gives a ligature its room at any size */
-.chip > .whole { font-size: 0; font-variant-ligatures: none; }
-.copying .chip > .whole { font-size: inherit; }
+/* What is copied, found and heard is the whole address, or the whole path. A copy takes the look along, and would paste nothing one can see. Safari gives a ligature its room at any size */
+.whole { font-size: 0; line-height: 0; white-space: nowrap; font-variant-ligatures: none; }
+.copying .whole { font-size: inherit; line-height: inherit; }
 .chip:hover { background: var(--hover); }
 .says .chip > svg { top: .3em; left: .35em; }
 .web > svg { position: absolute; top: .16em; left: 0; width: .9em; height: .9em; }
@@ -159,8 +158,12 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* code keeps its colours */
 .linked, .says .linked { color: inherit; text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 4px; }
 .linked .wide { text-decoration: inherit; }
-.says .file { color: var(--strong); text-decoration-style: dotted; }
-.says .file:is(:hover, :focus-visible) { color: var(--accent); text-decoration: underline; }
+.file { color: var(--file); font-weight: 500; }
+/* the name and not all of it: behind the folders before it a line may end */
+.file > .name { position: relative; padding-left: 1.35em; }
+.name > .kind { position: absolute; top: .05em; left: 0; }
+.says .file { color: var(--file); text-decoration: none; }
+.says a.file:is(:hover, :focus-visible) { text-decoration: underline; }
 .says hr { width: 32%; margin: 1rem auto; border-top: 1px solid var(--line); }
 .says blockquote { padding: .5rem .75rem; border-left: 3px solid var(--line-strong); border-radius: 0 6px 6px 0; color: var(--dim); }
 :is(.says :not(pre)) > code { padding: 2px 6px; border-radius: 6px; background: var(--code-word); color: var(--strong); font-size: .87em; -webkit-box-decoration-break: slice; }

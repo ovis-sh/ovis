@@ -13,9 +13,9 @@ export const atFile = (path: string, line: number | null = placed(path).line && 
 /** The address of the box that shows `path`; one that begins nowhere is from the folder of the pane. */
 export const linkToFile = (pc: PcView, pane: string, path: string): string => linkTo(pc, pane, atFile(path));
 
-/** `a.ts:12`, `a.ts:12:5` and `a.ts#L12` are a file and the line in it. */
+/** `a.ts:12`, `a.ts:12:5`, `a.ts:12-20` and `a.ts#L12` are a file and the line in it. */
 export function placed(at: string): { path: string; line: number | null } {
-  const [, path, colon, hash] = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(at) ?? [];
+  const [, path, colon, hash] = /^(.+?)(?::(\d+)(?:[:-]\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(at) ?? [];
   return path === undefined ? { path: at, line: null } : { path, line: Number(colon ?? hash) };
 }
 /** Without the slashes at its end, but for one that is all there is. A pattern would take minutes over a name of a hundred thousand slashes. */

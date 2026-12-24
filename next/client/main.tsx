@@ -16,8 +16,9 @@ import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
 import { besideOf, canBegin, inNeed, isAway, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
+import { useArrange } from "./screens/agents.tsx";
 import { BoxScreen } from "./screens/box.tsx";
-import { List, useListMenu } from "./screens/list.tsx";
+import { List, useListMenu, useUsage } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
 import { LAST, recall, remember } from "./remember.ts";
@@ -27,6 +28,7 @@ import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "
 import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
 import { say } from "./writing.ts";
+import { None } from "./why.tsx";
 import { view } from "./workspaces.ts";
 import "./style.css";
 
@@ -147,10 +149,9 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
 
 /** What a wide window says beside its list while there is nothing to show there. */
 function Nothing({ pcs }: { pcs: readonly PcView[] }) {
-  const own = ownOf(pcs), silent = pcOf(own);
+  const own = ownOf(pcs);
   if (shownOf(pcs).some((pc) => !isAway(pcs, pc) && workspacesOf(pc).length > 0)) return t.pick;
-  if (own.connection !== "live") return t.connection[own.connection];
-  if (silent?.problem) return t.runtimeSilent(silent.runtime);
+  if (own.connection !== "live" || pcOf(own)?.problem) return <None pcs={pcs} pc={own} />;
   return canBegin(pcs, own) ? <a className="text-accent" href={`${HOME}${own.address}/new`}>{t.newWork}</a> : t.noneOpen;
 }
 
@@ -261,7 +262,7 @@ void first.then(() => setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
   withOld().catch(() => {});
-  for (const part of [useNote, useListMenu, usePaneMenu, useBroken, useBoxes]) part.want();
+  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes]) part.want();
 }, navigator.serviceWorker?.controller ? 0 : 3_000));
 // it keeps this page for a time without a connection
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => { await first; active?.postMessage({ keep: `${HOME}/` }); }).catch((error: unknown) => { console.warn(error); });
