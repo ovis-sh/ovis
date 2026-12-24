@@ -32,8 +32,8 @@ export function nextRoutes({ request, url, pathname, ctx, permissions }: RouteRe
   ctx.timeout(request, 60);
   const until = permissions.streamLifetime(devices);
   if (pc !== null) {
-    // a device of this PC is called by this PC, about every PC of the list: another one does not know whom to stop calling
-    if (path === "/v1/alerts" || !machines) return failure(404, "not_found", "Only this PC itself has that");
+    // a device of this PC is called by this PC, about every PC of the list: another one does not know whom to stop calling, nor who is here
+    if (path === "/v1/alerts" || path === "/v1/here" || !machines) return failure(404, "not_found", "Only this PC itself has that");
     return passOn(machines, pc, path + url.search, request, permissions.readOnly, until);
   }
   return next.fetch(request, until, permissions.alertOwner === undefined ? OPEN : permissions.alertOwner).then((answer) => answer ?? NO_ROUTE);

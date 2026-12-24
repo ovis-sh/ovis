@@ -45,7 +45,7 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   // it passes on what is its own only: there the list goes no further
   expect(await pcOf(await ask("/v1/events"))).toMatchObject({ kind: "pc", others: [] });
   expect((await fetch(`${a.base}/pc/nobody/v1/load`, { headers: signedIn })).status).toBe(404);
-  expect(await status("/v1/alerts")).toBe(404);
+  expect([await status("/v1/alerts"), await status("/v1/here", { method: "POST" })]).toEqual([404, 404]);
 
   const watcher = { authorization: `Device ${a.devices.pair(a.devices.startPairing().code, "Viewer", "watch")!.token}` };
   expect([
@@ -121,6 +121,6 @@ it("lets who may only watch look at a terminal there, and neither type, size nor
     expect(told).toEqual(["word", [1, 2]]);
     return [asked[0]!.url, heard];
   };
-  expect(await look(true)).toEqual(["/v1/panes/p/terminal?viewer=v&columns=80&rows=24", ['{"type":"seen","frames":1}']]);
+  expect(await look(true)).toEqual(["/v1/panes/p/terminal?viewer=watches+v&columns=80&rows=24", ['{"type":"seen","frames":1}']]);
   expect(await look(false)).toEqual(["/v1/panes/p/terminal?viewer=v&columns=80&rows=24&fit=always&take=1", ["ls", '{"type":"seen","frames":1}', '{"type":"size","columns":10,"rows":10}']]);
 });

@@ -96,7 +96,11 @@ export function passOnSocket(machines: Pick<MachineManager, "endpoint">, id: str
   const there = machines.endpoint(id);
   if (!there) return null;
   const url = new URL(there.url.replace(/^http/, "ws") + path);
-  if (watches) for (const right of ["fit", "take"]) url.searchParams.delete(right);
+  if (watches) {
+    for (const right of ["fit", "take"]) url.searchParams.delete(right);
+    // there all who come from here may type: under the name of one who does, it would go on in their place
+    url.searchParams.set("viewer", `watches ${url.searchParams.get("viewer")}`);
+  }
   let far: WebSocket | undefined;
   /** What came before the other end was open. */
   const early: (string | Uint8Array<ArrayBuffer>)[] = [];
