@@ -14,9 +14,10 @@ const LONG = 12, HEAD = 40;
  * lines decide: those of a conversation that was left stand further up, and one line alone may be anybody's. Where lines
  * of two records begin alike, a place is only that one's which goes on there as the terminal does. `known` is the one
  * that agreed last, `just` when that was only a moment ago. `ahead`: it is `known`, though a fork of it has more of what is
- * there. `said` stands in the line for messages and is no evidence: any conversation may have had the same words.
+ * there. `thin`: so little is there that the program itself knows better, where it tells. `said` stands in the line for
+ * messages and is no evidence: any conversation may have had the same words.
  */
-export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = ""): { at: number; ahead: boolean } {
+export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = ""): { at: number; ahead: boolean; thin: boolean } {
   const rows = terminal.split("\n").map(bare).filter(Boolean), text = rows.join("");
   let length = 0;
   const starts = rows.map((row) => (length += row.length) - row.length);
@@ -51,21 +52,24 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
   const older = (index: number): number => [...new Set(records[index]!.map(bare))].filter((line) => line && place(line)[0] >= 0).length;
   let best = -1, most = [0, 0, 0], agrees = false;
   for (const [index, { all, fit, ends, places }] of found.entries()) {
-    // a third of them, or the very last one with another: a diagram is drawn as no record has it, and may push the rest away
-    if (places.size < (index === known ? 1 : Math.min(all, 2)) || (places.size * 3 < fit && !(ends && places.size > 1))) continue;
+    // a third of them, or the very last one with another: a diagram is drawn as no record has it, and may push the rest away.
+    // Where not even two have room, any row would do: only the last one of the known one does
+    const wanted = fit > 1 || (ends && index === known) ? fit : all;
+    if (places.size < (index === known ? 1 : Math.min(all, 2)) || (places.size * 3 < wanted && !(ends && places.size > 1))) continue;
     const own = [...places].flatMap(([at, much]) => much === top.get(at) ? [at] : []);
     if (own.length === 0) continue;
     if (index === known) agrees = true;
-    // then how many there are, and how few are missing. Of two that say the same it is the likelier, which comes first
+    // then how many there are, and how few are missing. Of two that say the same it is the known one, then the likelier, which comes first
     const here = [lowest.filter((at) => own.includes(at)).length, own.length, own.length / all];
     const differs = here.findIndex((value, at) => value !== most[at]);
-    if (differs < 0 ? older(index) > older(best) : here[differs]! > most[differs]!) { best = index; most = here; }
+    if (differs < 0 ? older(index) + (index === known ? 0.5 : 0) > older(best) : here[differs]! > most[differs]!) { best = index; most = here; }
   }
+  const told = (at: number, ahead = false) => ({ at, ahead, thin: at >= 0 && found[at]!.places.size * 3 < found[at]!.all });
   // what was said just now is on the screen before it is in the pane's own record. One that began as that did, a fork say,
   // may have the same words ("go on") and be ahead by them: the pane is in that one only if its newest line is there too
-  if (best === known || !just || !agrees || found[best]!.ends) return { at: best, ahead: false };
-  const shown = [...found[best]!.places.keys()], shared = shown.filter((at) => found[known]!.places.has(at));
-  return shared.length < shown.length && shared.length * 2 >= shown.length ? { at: known, ahead: true } : { at: best, ahead: false };
+  if (best === known || !just || !agrees || found[best]!.ends) return told(best);
+  const shown = [...found[best]!.places.keys()], shared = shown.filter((at) => found[known]!.places.has(at)).length;
+  return shared * 2 >= shown.length ? told(known, shared < shown.length) : told(best);
 }
 
 /** Whether `part`, a dialog's own shortened view with its headings and line numbers, is one of `whole`. */

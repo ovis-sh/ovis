@@ -1,5 +1,5 @@
-import { expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { expect, it, setSystemTime } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentOf } from "../agents/index.ts";
@@ -79,8 +79,49 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     // at rest it may have gone on in that one, whatever its note says
     status = "idle";
     expect((await anew.find("p")).chat?.record).toEndWith("/a.jsonl");
+    // but not where that is only a row or two of many
+    writeFileSync(join(home, "projects/-shop/a.jsonl"), [...Array.from({ length: 10 }, (_, at) => `Something else, number ${at}, that is nowhere on this terminal`), ...terminal.split("\n")].map((text, at) => `${JSON.stringify({ type: "assistant", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+    expect((await anew.find("p")).chat).toMatchObject({ sure: true, record: expect.stringMatching(`${id}.jsonl$`) });
   } finally {
     Object.assign(claude, { staysAtWork: stays });
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+it("follows an agent at work into the conversation it began, and into none that another pane is in", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), old = "11111111-2222-4333-8444-555555555555";
+  try {
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    const write = (name: string, at: number, ...words: string[]): void => {
+      const path = join(home, `projects/-shop/${name}.jsonl`);
+      writeFileSync(path, words.map((text, n) => `${JSON.stringify({ type: n % 2 ? "assistant" : "user", uuid: `${n}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+      utimesSync(path, at, at);
+    };
+    const none = (): never => { throw new Error("Only looks"); }, terminals: Record<string, string> = {};
+    let status: "working" | "idle" = "working";
+    const chats = new Chats({
+      kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
+      state: async () => ({ agent: "claude", status, mark: status, since: 1 }),
+      history: async (pane) => terminals[pane]!,
+      running: async (pane) => ({ folder: "/shop", processes: [{ pid: 2 ** 30, argv: pane === "p" ? ["claude", "--resume", old] : ["claude"] }], session: null }),
+    }), of = async (pane: string): Promise<string | undefined> => /([^/\\]+)\.jsonl$/.exec((await chats.find(pane)).chat?.record ?? "")?.[1];
+    write(old, 1, "Fix the login", "The login works again.");
+    terminals["p"] = "Fix the login\nThe login works again.\n/clear\nWrite the invoice";
+    expect(await of("p")).toBe(old);
+    write("new", 2, "/clear", "", "Write the invoice", "The invoice is in out/invoice.pdf.");
+    terminals["p"] += "\nThe invoice is in out/invoice.pdf.";
+    expect(await of("p")).toBe("new");
+    // another agent gives the same answer, and has it in its record first
+    write("other", 3, "Write the invoice", "The invoice is in out/invoice.pdf.", "Write the reminder", "The reminder is in out/reminder.pdf.");
+    terminals["q"] = "Write the invoice\nThe invoice is in out/invoice.pdf.\nWrite the reminder\nThe reminder is in out/reminder.pdf.";
+    expect(await of("q")).toBe("other");
+    terminals["p"] = terminals["q"]!;
+    expect(await of("p")).toBe("new");
+    // its turn is over, and its own record not there yet; where that stays so, it did go to the other one
+    status = "idle";
+    expect(await of("p")).toBe("new");
+    expect((await chats.find("p")).chat?.sure).toBe(false);
+    setSystemTime(Date.now() + 4_000);
+    expect(await of("p")).toBe("other");
+  } finally { setSystemTime(); rmSync(home, { recursive: true, force: true }); }
 });

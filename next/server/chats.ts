@@ -47,19 +47,22 @@ export class Chats {
     // herdr says for seconds of an agent at work that it does not know what that does, and so it does of one at rest
     const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked" || (status === "unknown" && last?.pid === pid && last?.busy === true);
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
+    const just = last !== undefined && at - last.at < CLOSE_MS;
     const lines = await Promise.all(paths.map(async (path) => [...await this.#linesOf(records, path), ...this.writes.get(path)?.split("\n") ?? []]));
-    const { at: shown, ahead } = belongs(terminal, lines, paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS, said);
+    const { at: shown, ahead, thin } = belongs(terminal, lines, paths.indexOf(known!), just, said);
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same,
-    // also where another agent has written the same, unless that record is the likelier one
+    // unless one that agrees is the likelier. And one that another pane is in is not believed at once: that agent has written the same
     const stays = busy && agent?.staysAtWork === true, sameStatus = stays && status !== "unknown" && last?.mark === mark;
-    const agrees = sameStatus && known !== undefined && shown > paths.indexOf(known) ? undefined : paths[shown], held = agrees ?? (sameStatus ? known : undefined);
-    // such an answer can take minutes, and after a start of ours no look came before it, or the terminal is so small that it shows
-    // next to nothing: then the program itself may tell
-    const own = held === undefined ? await records.own?.(running, paths) : undefined;
-    const record = held ?? own ?? (stays && last?.busy && at - last.at < CLOSE_MS ? known : undefined);
-    // one that looked later may be done before this one: what it saw stays
-    if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || own || !last ? mark : last.mark, busy, at });
-    return { terminal, folder: running.folder, agent, program, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, agrees: agrees !== undefined && !ahead, sure: (agrees !== undefined && !ahead) || sameStatus || own !== undefined } : null };
+    const isTaken = (sameStatus || just) && [...this.#known].some(([other, { record }]) => other !== pane && record !== undefined && record === paths[shown]);
+    const isOther = known !== undefined && paths[shown] !== known && (isTaken || (sameStatus && shown > paths.indexOf(known)));
+    const agrees = isOther ? undefined : paths[shown], held = agrees ?? (sameStatus || isOther ? known : undefined);
+    // such an answer can take minutes, and after a start of ours no look came before it, or the terminal shows next to nothing:
+    // then the program itself may tell, and what it says stands first
+    const own = held === undefined || isOther || (agrees && thin && shown > 0) ? await records.own?.(running, paths) : undefined, shows = agrees !== undefined && !ahead && (own ?? agrees) === agrees;
+    const record = own ?? held ?? (stays && last?.busy && just ? known : undefined);
+    // one that looked later may be done before this one: what it saw stays, as does what was known before one that is not believed yet
+    if ((own || !isOther) && (this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || own || !last ? mark : last.mark, busy, at });
+    return { terminal, folder: running.folder, agent, program, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, agrees: shows, sure: shows || sameStatus || own !== undefined } : null };
   }
 
   async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {

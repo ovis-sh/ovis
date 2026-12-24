@@ -28,9 +28,9 @@ it.each([
 it("stays in a conversation where another, that began as it did, has the words said just now", () => {
   const own = ["Fix the button", "The button is fixed. All tests pass."], fork = [...own, "Go on", "The next button is fixed too."];
   const just = shown(...own, "❯ Go on");
-  expect(belongs(just, [own, fork], 0, true)).toEqual({ at: 0, ahead: true });
+  expect(belongs(just, [own, fork], 0, true)).toMatchObject({ at: 0, ahead: true });
   // nor are words that stand in the line, and are not sent yet, anybody's
-  expect(belongs(just, [own, fork], 0, true, "Go on")).toEqual({ at: 0, ahead: false });
+  expect(belongs(just, [own, fork], 0, true, "Go on")).toMatchObject({ at: 0, ahead: false });
   expect(belongs(shown("❯ Go on"), [["Go on", "It goes on."]], 0, true, "Go on").at).toBe(-1);
   // it went on with the other one: just now, or while nobody looked
   expect(belongs(shown(...fork), [own, fork], 0, true).at).toBe(1);
@@ -40,13 +40,26 @@ it("stays in a conversation where another, that began as it did, has the words s
   expect(belongs(shown("Fix it", ...other.slice(0, -1)), [["Fix it", "ok"], other], 0, true).at).toBe(1);
 });
 
-it("tells two agents that gave the same long answer apart by what was said before it, and by the likelier record where nothing else is there", () => {
+it("tells two agents that gave the same long answer apart by what was said before it, and by what is known, or likelier, where nothing else is there", () => {
   const same = Array.from({ length: 14 }, (_, at) => `Step ${at + 1} is done and checked.`), one = ["Build the shop", ...same, ...same], two = ["Build the blog", ...same];
   for (const [known, just] of [[-1, false], [0, true], [1, true]] as const) {
-    expect(belongs(shown(...two, "❯"), [one, two], known, just)).toEqual({ at: 1, ahead: false });
+    expect(belongs(shown(...two, "❯"), [one, two], known, just)).toMatchObject({ at: 1, ahead: false });
     // the last line is drawn otherwise than it was written
-    expect(belongs(shown(...same.slice(0, -1), "Step fourteen"), [one, two], known, just)).toEqual({ at: 0, ahead: false });
+    expect(belongs(shown(...same.slice(0, -1), "Step fourteen"), [one, two], known, just)).toMatchObject({ at: Math.max(known, 0), ahead: false });
   }
+  // one that has all that is there, and less besides, is no more this pane's than the known one
+  const three = ["Read the plan", "Build the shop"], more = [...three, "The door is drawn otherwise", "And so is the window"];
+  expect(belongs(shown(...three), [[...three, "Something that is not there"], more], 1, true)).toMatchObject({ at: 1, ahead: false });
+});
+
+it("takes no row that anybody may have for a conversation where its newest line alone has no room", () => {
+  const long = Array.from({ length: 90 }, (_, at) => `word${at}`).join(" "), others = Array.from({ length: 10 }, (_, at) => `Step ${at + 1} is done and checked.`);
+  const small = shown("word70 word71 word72", "yes", "commit it", "word73 word74");
+  expect(belongs(small, [[...others, "yes", "commit it", long]]).at).toBe(-1);
+  expect(belongs(small, [[...others, "yes", long]], 0).at).toBe(-1);
+  // the known one is there by its last line alone, and that is little where the program itself says otherwise
+  expect(belongs("Step 10 is done and checked.", [others, login], 0)).toEqual({ at: 0, ahead: false, thin: true });
+  expect(belongs(shown(...others), [others, login], 0).thin).toBe(false);
 });
 
 it("knows the call that a dialog shows a part of", () => {

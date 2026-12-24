@@ -14,7 +14,7 @@ function threads(): Database | null {
   return list ? new Database(join(HOME, list), { readonly: true }) : null;
 }
 
-/** The conversation herdr or its command names, then this folder's and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
+/** The conversation herdr names, then this folder's, the one its command names among them as `/new` leaves that, and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
 function newest({ folder, processes, session, past }: Running): string[] {
   const words = processes.flatMap(({ argv }) => argv);
   const named = [session ?? "", words[words.indexOf("resume") + 1] ?? ""].map((name) => /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/.exec(name)?.[0] ?? "");
@@ -23,7 +23,7 @@ function newest({ folder, processes, session, past }: Running): string[] {
   // the rest is what programs and Codex's own helpers said to it
   return list.query<{ path: string }, string[]>(`SELECT rollout_path AS path FROM threads
     WHERE id IN (?1, ?2) OR (source IN ('cli', 'vscode') AND archived = 0)
-    ORDER BY id = ?1 DESC, id = ?2 DESC, cwd IN (?3, '\\\\?\\' || ?3) DESC, updated_at DESC LIMIT 40`).all(...named as [string, string], folder).map(({ path }) => path).filter((path) => existsSync(path) || (past && existsSync(`${path}.zst`)));
+    ORDER BY id = ?1 DESC, (id = ?2 OR cwd IN (?3, '\\\\?\\' || ?3)) DESC, updated_at DESC LIMIT 40`).all(...named as [string, string], folder).map(({ path }) => path).filter((path) => existsSync(path) || (past && existsSync(`${path}.zst`)));
 }
 
 const about: Records["about"] = (record) => {

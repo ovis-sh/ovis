@@ -20,24 +20,27 @@ async function isOf(pid: number, start: string): Promise<boolean> {
   return words(told) !== "" && words(told) === words(start);
 }
 
-/** The conversation Claude says this process is in, then the one herdr or its command names, then the newest of its folder. */
+/** The conversation Claude says this process is in, or herdr, then the newest of its folder: among them the one its command names, which `/clear` leaves. */
 const of: Records["of"] = async ({ folder, processes, session, past }) => {
-  const names: string[] = [];
+  const named: string[] = [], begun: string[] = [];
   for (const { pid, argv } of processes) {
     const own = await noteOf(pid);
-    if (own) names.unshift(own["sessionId"]);
-    names.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
+    // one that went on in the background and was opened again here is another by now, and the note stays on the old one
+    if (own && !own["parkedJobId"]) named.unshift(own["sessionId"]);
+    begun.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
   }
-  const ids = [...names, session ? basename(session, ".jsonl") : ""].filter((name) => /^[\da-f-]{36}$/.test(name));
+  if (session) named.push(basename(session, ".jsonl"));
+  const ids = [...named, ...begun].filter((name) => /^[\da-f-]{36}$/.test(name));
   const projects = await readdir(join(home(), "projects")).catch(() => []);
   const files = [...ids.flatMap((id) => projects.map((project) => ({ project, name: `${id}.jsonl` }))), ...await inFolder(folder)];
   const found = await Promise.all(files.map(async ({ project, name }) => {
     const path = join(home(), "projects", project, name);
-    return await stat(path).then(({ mtimeMs }) => ({ path, mtimeMs, named: ids.includes(name.slice(0, -6)) }), () => null);
+    return await stat(path).then(({ mtimeMs }) => ({ path, mtimeMs, id: name.slice(0, -6) }), () => null);
   }));
-  const there = found.flatMap((file) => file ?? []);
-  const newest = there.filter(({ named }) => !named).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, past ? 100 : 20);
-  return [...new Set([...there.filter(({ named }) => named), ...newest].map(({ path }) => path))];
+  const there = found.flatMap((file) => file ?? []).sort((a, b) => b.mtimeMs - a.mtimeMs);
+  let room = past ? 100 : 20;
+  const newest = there.filter(({ id }) => !named.includes(id) && (begun.includes(id) || room-- > 0));
+  return [...new Set([...named.flatMap((name) => there.filter(({ id }) => id === name)), ...newest].map(({ path }) => path))];
 };
 
 async function inFolder(folder: string): Promise<{ project: string; name: string }[]> {
@@ -171,7 +174,6 @@ export const records: Records = {
       const note = await noteOf(pid);
       if (!note) continue;
       const own = records.find((path) => basename(path, ".jsonl") === note["sessionId"]);
-      // one that went on in the background and was opened again here is another by now, and the note stays on the old one
       return own && !note["parkedJobId"] && await isOf(pid, String(note["procStart"])) ? own : undefined;
     }
   },
