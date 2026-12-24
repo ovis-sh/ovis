@@ -498,10 +498,8 @@ export const WAYS: Ways = {
     // a private window of WebKit, as this one, keeps no file for the next page
     if (page.context().browser()!.browserType().name() !== "webkit") {
       await page.reload();
-      await until(() => from.length === 4);
       // it asks how much is there
-      equal(from.at(-1), 0);
-      await next(true);
+      await until(() => from.length === 4);
       equal(from.at(-1), second);
     }
     pc.takes = async () => true;
@@ -517,6 +515,31 @@ export const WAYS: Ways = {
     goOn.at(-1)!(true);
     equal(await box(page).inputValue(), "read this");
     equal(pc.typed.length, 1);
+  } },
+
+  // a private window of WebKit, as in these ways, keeps no file for another one
+  "with two windows open a file goes over the line once, and where the one that sends it is closed the other goes on": { on: "chromium", async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    const other = await page.context().newPage(), from: number[] = [], sends: Page[] = [], bytes = 10 * 16 * 1024;
+    await other.goto(page.url());
+    await see(box(other));
+    for (const one of [page, other]) one.on("request", (request) => { if (/\/pieces\?.*\bat=/.test(request.url())) sends.push(one); });
+    pc.takes = async (at) => { from.push(at); return from.length < 3 || new Promise(() => {}); };
+    await page.locator("input[type=file]").setInputFiles({ name: "report.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(bytes) });
+    await write(page, "read this");
+    await until(() => from.length === 3);
+    const [first] = sends, second = first === page ? other : page;
+    deepEqual([new Set(sends).size, new Set(from).size], [1, 3]);
+    // the one that waits says how far it is, too
+    await see(second.locator(".mine", { hasText: "read this" }).getByText(/^Sending… [1-9]\d %/));
+    pc.takes = async (at) => { from.push(at); return true; };
+    await first!.close();
+    await until(() => pc.typed.length === 1);
+    deepEqual([pc.typed, pc.uploads], [["pay gets read this /shop/.ovis/report.pdf"], [{ name: "report.pdf", size: bytes }]]);
+    // nothing went twice but the piece that was on its way
+    equal(new Set(from).size, from.length - 1);
   } },
 
   "a message written for a conversation that is over goes nowhere, until it is sent again": { async walk({ page, pc, open }) {

@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it, setSystemTime } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,21 +35,45 @@ it("puts the pieces of a file together, whatever comes twice, too early or after
   const kept: string[] = [], keeps = async (all: ReadableStream<Uint8Array>): Promise<string> => { kept.push(await new Response(all).text()); return "/kept"; };
   try {
     let pieces = new Pieces(folder);
-    const add = (at: number, to: number) => pieces.add(name, at, whole.length, whole.subarray(at, to), keeps);
+    const add = (at: number | null, to: number) => pieces.add(name, "", whole.length, at, whole.subarray(at ?? to, to), keeps);
+    expect(await add(null, 0)).toBe(0);
     expect(await add(0, 4)).toBe(4);
     // one before it is missing
     expect(await add(8, 13)).toBe(4);
     pieces = new Pieces(folder);
-    // the first one tells how much there is
+    expect(await add(null, 0)).toBe(4);
     expect(await add(0, 3)).toBe(4);
     expect(await add(4, 8)).toBe(8);
     expect(await Promise.all([add(8, 13), add(8, 13)])).toEqual(["/kept", "/kept"]);
     expect(await add(8, 13)).toBe("/kept");
     expect(kept).toEqual([whole.toString()]);
     // nobody went on with it
-    await pieces.add("left-over", 0, 9, whole.subarray(0, 4), keeps);
-    utimesSync(join(folder, "left-over"), 0, 0);
-    await pieces.add("another", 0, 9, whole.subarray(0, 4), keeps);
-    expect(readdirSync(folder)).toEqual(["another"]);
+    await pieces.add("left-over", "", 9, 0, whole.subarray(0, 4), keeps);
+    utimesSync(join(folder, "left-over-9-"), 0, 0);
+    await pieces.add("another", "", 9, 0, whole.subarray(0, 4), keeps);
+    expect(readdirSync(folder)).toEqual(["another-9-"]);
   } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+it("lets one window send a file at a time, another once that one is silent, and keeps it once", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "pieces-")), of = "of-one-file", kept: string[] = [], keeps = async (all: ReadableStream<Uint8Array>): Promise<string> => { kept.push(await new Response(all).text()); return "/kept"; };
+  try {
+    const pieces = new Pieces(folder), send = async (by: string, sum: string, at: number | null, text = "") => {
+      const waits = pieces.begins(of, by);
+      if (waits) return waits;
+      try { return await pieces.add(of, sum, 6, at, Buffer.from(text), keeps); } finally { pieces.ends(of, by); }
+    };
+    expect(await send("a", "", null)).toBe(0);
+    expect(await send("b", "", null)).toEqual({ there: 0, waits: expect.any(Number) });
+    expect(await send("a", "", 0, "one")).toBe(3);
+    const { waits } = await send("b", "", 3, "two") as { waits: number };
+    expect(await send("b", "", null)).toEqual({ there: 3, waits: expect.any(Number) });
+    setSystemTime(Date.now() + waits + 1);
+    // it was drawn anew there: other bytes, which begin from the first
+    expect(await send("b", "x", null)).toBe(0);
+    expect(await send("a", "", 3, "two")).toEqual({ there: 3, waits: expect.any(Number) });
+    expect(await send("b", "x", 0, "ONETWO")).toBe("/kept");
+    expect(await send("a", "", null)).toBe("/kept");
+    expect(kept).toEqual(["ONETWO"]);
+  } finally { setSystemTime(); rmSync(folder, { recursive: true, force: true }); }
 });

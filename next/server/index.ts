@@ -464,14 +464,17 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
           : path === null ? failure(413, "too_large", "A file may have 32 MB") : failure(500, "failed", "The file could not be kept");
       }
       if (what === "pieces") {
-        const name = searchParams.get("name") ?? "", of = searchParams.get("of") ?? "", [at, size] = [Number(searchParams.get("at")), Number(searchParams.get("size"))] as const;
+        const [name, of, by, sum] = ["name", "of", "by", "sum"].map((key) => searchParams.get(key) ?? "") as [string, string, string, string], at = searchParams.has("at") ? Number(searchParams.get("at")) : null, from = at ?? 0, size = Number(searchParams.get("size"));
         if (size > MOST_BYTES) return failure(413, "too_large", "A file may have 32 MB");
+        if (!/^[\w-]{8,100}$/.test(of) || !/^\w{0,20}$/.test(sum)) return failure(400, "invalid", "This is no piece of a file");
+        const waits = pieces.begins(of, by);
+        if (waits) return Response.json(waits satisfies Piece);
         try {
           const piece = new Uint8Array(await request.arrayBuffer());
-          if (!/^[\w-]{8,100}$/.test(of) || !Number.isInteger(at) || at < 0 || !(at + piece.byteLength <= size)) return failure(400, "invalid", "This is no piece of a file");
-          const there = await pieces.add(of, at, size, piece, async (whole) => keep((await runtime.running(pane)).folder, name, whole));
+          if (!Number.isInteger(size) || !Number.isInteger(from) || from < 0 || from + piece.byteLength > size) return failure(400, "invalid", "This is no piece of a file");
+          const there = await pieces.add(of, sum, size, at, piece, async (whole) => keep((await runtime.running(pane)).folder, name, whole));
           if (there !== null) return Response.json((typeof there === "number" ? { there } : { there: size, path: there }) satisfies Piece);
-        } catch { /* as where it is not kept */ }
+        } catch { /* as where it is not kept */ } finally { pieces.ends(of, by); }
         return failure(500, "failed", "The file could not be kept");
       }
       if (what === "seen") {

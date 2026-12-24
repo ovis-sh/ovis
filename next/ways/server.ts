@@ -75,8 +75,8 @@ export class ScriptedPc {
   /** Everything that was typed into a terminal, in order: one line for each time, so that twice shows. */
   readonly typed: string[] = [];
   readonly uploads: { name: string; size: number }[] = [];
-  /** What is there of each file that comes in pieces. `takes`: whether the piece that begins there arrives. */
-  readonly #pieces = new Map<string, Buffer<ArrayBuffer>>();
+  /** What is there of each file that comes in pieces, and whose turn it is to send it. `takes`: whether the piece that begins there arrives. */
+  readonly #pieces = new Map<string, { bytes: Buffer<ArrayBuffer>; by: string; until: number }>();
   takes?: (at: number) => Promise<boolean>;
   /** The last of them. */
   uploaded = Buffer.alloc(0);
@@ -350,13 +350,19 @@ export class ScriptedPc {
       return new Response(null, { status: 204 });
     }
     if (what === "pieces") {
-      const [name, of, at, size] = ["name", "of", "at", "size"].map((key) => query.get(key)!) as [string, string, string, string], bytes = Buffer.from(await request.arrayBuffer());
+      const [name, of, by, at, size] = ["name", "of", "by", "at", "size"].map((key) => query.get(key)!) as [string, string, string, string | null, string], known = this.#pieces.get(of) ?? { bytes: Buffer.alloc(0), by, until: 0 }, wait = known.until - Date.now();
+      if (known.by !== by && wait > 0) return Response.json({ there: known.bytes.length, waits: Math.min(wait, 200) } satisfies Piece);
+      this.#pieces.set(of, Object.assign(known, { by, until: Infinity }));
+      const ends = (): void => { known.until = Date.now() + 500; };
+      request.signal.addEventListener("abort", ends);
+      const bytes = Buffer.from(await request.arrayBuffer()), arrives = at === null || await this.takes?.(Number(at)) !== false;
+      ends();
       // a piece that is lost on its way is sent again
-      if (await this.takes?.(Number(at)) === false) return new Response(null, { status: 503 });
-      const known = this.#pieces.get(of) ?? Buffer.alloc(0), all = known.length === Number(at) ? Buffer.concat([known, bytes]) : known, there = all.length;
-      this.#pieces.set(of, all);
-      if (there < Number(size)) return Response.json({ there } satisfies Piece);
-      this.uploaded = all;
+      if (!arrives) return new Response(null, { status: 503 });
+      if (known.bytes.length === Number(at)) known.bytes = Buffer.concat([known.bytes, bytes]);
+      const there = known.bytes.length;
+      if (at === null || there < Number(size)) return Response.json({ there } satisfies Piece);
+      this.uploaded = known.bytes;
       this.uploads.push({ name, size: there });
       return Response.json({ there, path: `/shop/.ovis/${name}` } satisfies Piece);
     }

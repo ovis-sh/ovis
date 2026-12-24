@@ -6,6 +6,8 @@ import { MOST_BYTES } from "../protocol/v1.ts";
 
 /** So long the pieces of a file wait for the rest of it. */
 const WAITS_MS = 24 * 60 * 60_000;
+/** So long a piece may be on its way, and so long after it the same window has the turn still. */
+const PIECE_MS = 30_000, TURN_MS = 3_000;
 
 /**
  * Keeps a file that somebody attached and answers its path; null for one that is too large. It lies beside the work of
@@ -42,17 +44,34 @@ export async function keep(folder: string, name: string, body: ReadableStream<Ui
 export class Pieces {
   /** Those that are whole, by their id: the answer to the last piece may be lost, and it comes again. */
   #whole = new Map<string, Promise<string | null>>();
+  /** Which window sends a file and until when it has the turn, and how much of it is there. */
+  #turns = new Map<string, { by: string; until: number; there: number }>();
 
   constructor(private readonly folder: string) { void this.#clear().catch(() => { /* there is none yet */ }); }
 
-  /** Puts a piece where it belongs, unless one before it is missing, and answers how much is there; or once it is all of it, what `keeps` answers, which is asked once. */
-  async add(id: string, at: number, size: number, piece: Uint8Array, keeps: (whole: ReadableStream<Uint8Array>) => Promise<string | null>): Promise<number | string | null> {
-    if (this.#whole.has(id)) return this.#whole.get(id)!;
+  /** Gives `by` the turn to send this file, which it has until `ends` and a little longer; or says how much is there and how long to wait, where another window has it. */
+  begins(of: string, by: string): { there: number; waits: number } | null {
+    const now = Date.now(), turn = this.#turns.get(of);
+    if (turn && turn.by !== by && turn.until > now && !this.#whole.has(of)) return { there: turn.there, waits: turn.until - now };
+    for (const [of, { until }] of this.#turns) if (until < now) this.#turns.delete(of);
+    this.#turns.set(of, { by, until: now + PIECE_MS, there: turn?.there ?? 0 });
+    return null;
+  }
+  ends(of: string, by: string): void {
+    const turn = this.#turns.get(of);
+    if (turn?.by === by) turn.until = Date.now() + TURN_MS;
+  }
+
+  /** Puts a piece where it belongs, unless one before it is missing, and answers how much is there; or once it is all of it, what `keeps` answers, which is asked once for each `of`, whatever its bytes. Without a piece it only answers. */
+  async add(of: string, sum: string, size: number, at: number | null, piece: Uint8Array, keeps: (whole: ReadableStream<Uint8Array>) => Promise<string | null>): Promise<number | string | null> {
+    if (this.#whole.has(of)) return this.#whole.get(of)!;
+    const path = join(this.folder, `${of}-${size}-${sum}`), turn = this.#turns.get(of);
+    if (at === null) return (await stat(path).catch(() => null))?.size ?? 0;
     if (at === 0) {
       await mkdir(this.folder, { recursive: true, mode: 0o700 });
       await this.#clear();
     }
-    const path = join(this.folder, id), file = await open(path, constants.O_RDWR | constants.O_CREAT, 0o600);
+    const file = await open(path, constants.O_RDWR | constants.O_CREAT, 0o600);
     let there: number;
     try {
       ({ size: there } = await file.stat());
@@ -62,10 +81,11 @@ export class Pieces {
         there = Math.max(there, at + piece.byteLength);
       }
     } finally { await file.close(); }
+    if (turn) turn.there = there;
     if (there < size) return there;
-    const whole = this.#whole.get(id) ?? keeps(Bun.file(path).stream()).then(async (kept) => { await unlink(path).catch(() => {}); return kept; });
-    this.#whole.set(id, whole);
-    whole.catch(() => this.#whole.delete(id));
+    const whole = this.#whole.get(of) ?? keeps(Bun.file(path).stream()).then(async (kept) => { await unlink(path).catch(() => {}); return kept; });
+    this.#whole.set(of, whole);
+    whole.catch(() => this.#whole.delete(of));
     return whole;
   }
 
