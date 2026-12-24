@@ -1,4 +1,5 @@
 import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { offBy } from "../moves.ts";
 
 /** So near the end, a reader is at the end and stays there. */
 const NEAR = 32;
@@ -11,7 +12,7 @@ const NEAR = 32;
  */
 export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>): { atEnd: boolean; onScroll: () => void; toEnd: () => void; settle: () => void } {
   const [atEnd, setAtEnd] = useState(true);
-  /** The first row on the screen, and how far above the lower end of the box while that was scrolled to `at`, and could be as far as `last`. */
+  /** The first row on the screen, and where it stood while the box was scrolled to `at`, and could be as far as `last`. */
   const held = useRef<{ row: Element; top: number; at: number; last: number } | null>(null);
 
   const hold = useCallback((): void => {
@@ -20,7 +21,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const end = box.scrollTop > -NEAR;
     setAtEnd(end);
     const row = end ? undefined : firstBelow(rows.children, box.getBoundingClientRect().top);
-    held.current = row ? { row, top: topIn(box, row), at: box.scrollTop, last: lastOf(box) } : null;
+    held.current = row ? { row, top: topOf(row), at: box.scrollTop, last: lastOf(box) } : null;
   }, [scroller, content]);
 
   /** Whatever the held row moved beyond what was scrolled, something below it grew or shrank. Says whether anybody scrolled. */
@@ -33,7 +34,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // rows are taken for higher than they are until they come near. Where they turn out lower there can be less to scroll
     // than up to here, and the browser goes back to where that ends: nobody scrolled so far, but for a bounce past the end
     const end = lastOf(box), to = box.scrollTop, taken = to <= end + 1 ? Math.max(0, to - Math.max(at, last)) : 0;
-    const scrolled = to - at - taken, wanted = top - scrolled, moved = topIn(box, row) - wanted;
+    const scrolled = to - at - taken, wanted = top - scrolled, moved = topOf(row) - wanted;
     if (Math.abs(moved) < 2 && taken === 0) return Math.abs(scrolled) >= 1;
     if (Math.abs(moved) >= 2) box.scrollTop += moved;
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
@@ -66,8 +67,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   return { atEnd, onScroll, toEnd, settle };
 }
 
-/** From the lower end of the box, which all of it hangs on: the box may be on its way across the window, or get more room above. */
-const topIn = (box: HTMLElement, row: Element): number => row.getBoundingClientRect().top - box.getBoundingClientRect().bottom;
+/** Where a row stands in the window, also while its pane is on its way there. */
+const topOf = (row: Element): number => row.getBoundingClientRect().top - offBy(row);
 
 /** How far back the box can be scrolled now. */
 const lastOf = (box: HTMLElement): number => box.clientHeight - box.scrollHeight;

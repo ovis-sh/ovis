@@ -46,6 +46,12 @@ function start(card: HTMLElement, from: Place, to: Place): void {
   moves.set(card, { from, to, size: { width: to.width + right, height: to.height + down }, shown, end });
 }
 
+/** How much lower `inside` is seen than it stands, while the card it is in is on its way. */
+export function offBy(inside: Element): number {
+  for (const [card, { from, to, shown }] of moves) if (card.contains(inside)) return (from.y - to.y) * (1 - (shown.effect?.getComputedTiming().progress ?? 1));
+  return 0;
+}
+
 let due = false;
 /** Cards came or went: those that stay go from where they are seen to where they stand now. */
 function move(): void {
@@ -65,6 +71,9 @@ const sizes = new ResizeObserver(() => {
   for (const [card, { size, end }] of [...moves]) if (Math.abs(card.offsetWidth - size.width) > 1 || Math.abs(card.offsetHeight - size.height) > 1) end();
   look();
 });
+
+/** A column that is scrolled takes its cards along. */
+addEventListener("scroll", ({ target }) => { if ([...cards.keys()].some((card) => (target as Node).contains(card))) look(); }, { capture: true, passive: true });
 
 /** The `ref` of a card: what stands in the window beside others, and takes room from them or leaves it to them. */
 export function stands(card: HTMLElement | null): (() => void) | undefined {
