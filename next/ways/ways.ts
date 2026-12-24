@@ -9,6 +9,45 @@ import { push, talk } from "./shop.ts";
 /** `device`: what the page takes itself to be on, over a phone; `on`: the one browser that has it. */
 export type Ways = Record<string, { size?: { width: number; height: number }; on?: "chromium" | "webkit"; device?: Device; walk(way: Way): Promise<void> }>;
 export interface Device { userAgent?: string; platform: string; touch: number }
+/** The last words of a chat, looked at after every frame: before it is drawn they may still be put back. */
+async function still({ page, pc, open }: Way): Promise<void> {
+  pc.gone("question:q1");
+  pc.change("pay", { status: "working", since: Date.now() - 600_000 });
+  const words = (i: number): string => `Line ${i}. ${"More words of it. ".repeat(i % 9)}`, news = (i: number): void => pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}\n\nand more\n\nand more` });
+  pc.chats.set("pay", talk(...Array.from({ length: 40 }, (_, i) => ({ type: "text" as const, text: words(i) }))));
+  await open();
+  await see(page.getByText("Working…"));
+  const up = (by: number): Promise<void> => page.locator(".chat .scroller").evaluate((box, by) => { (box as unknown as { scrollBy(x: number, y: number): void }).scrollBy(0, by); }, by);
+  const last = page.getByRole("log").getByText("Line 39.");
+  // the row that comes into sight above has its own height only then, and takes nobody back
+  const first = await rest(last);
+  for (let by = 7; by <= 126; by += 7) { await up(-7); await Bun.sleep(60); equal(Math.round((await last.boundingBox())!.y), first + by); }
+  await up(10_000);
+  const looks = async (what: Locator, change: () => Promise<void>): Promise<number> => {
+    const before = await rest(what);
+    await what.evaluate((element) => { const all: number[] = [], after = new MessageChannel(), look = (): void => { requestAnimationFrame(() => { after.port2.postMessage(0); }); };
+      after.port1.onmessage = () => { all.push(element.getBoundingClientRect().top); look(); };
+      look();
+      Object.assign(globalThis, { tops: all }); });
+    await change();
+    await rest(what);
+    // one look may come between what came in and the frame that shows it
+    const off = (await page.evaluate<number[]>("tops")).map((top) => Math.abs(top - before));
+    return Math.max(...off.map((by, i) => Math.min(by, off[i + 1] ?? by)));
+  };
+  const drops = await looks(last, async () => { pc.change("pay", { status: "idle", since: Date.now() }); await gone(page.getByText("Working…")); });
+  // nor when it works again, but for the line with the copies: with a mouse it has room of its own
+  const rises = await looks(last, async () => { pc.change("pay", { status: "working", since: Date.now() }); await see(page.getByText("Working…")); });
+  ok(drops <= 1 && rises <= (page.viewportSize()!.width > 1_000 ? 33 : 1), `They moved by ${drops} and ${rises} px`);
+  await up(-12);
+  const moved = await looks(last, async () => { for (let i = 0; i < 4; i++) { news(i); await page.getByText(`News ${i}`).waitFor({ state: "attached" }); if (i === 0) await see(page.getByRole("button", { name: "New below" })); } });
+  ok(moved <= 2, `It was taken along by ${moved} px`);
+  // at the very end it goes on
+  await up(10_000);
+  news(4);
+  await until(() => inView(page.getByText("News 4")));
+}
+
 export const WAYS: Ways = {
   "from an alert to an answer": { async walk({ page, pc, open }) {
     await open();
@@ -1726,6 +1765,27 @@ export const WAYS: Ways = {
     ok(Math.abs(still - mine) <= 2, `${mine}, and after the other window ${still}`);
   } },
 
+  "an agent that its own work woke is at it since then, and not since its status is the same": { async walk({ page, pc, open }) {
+    const MINUTE = 60_000, ago = (minutes: number): number => Date.now() - minutes * MINUTE;
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: ago(18 * 60) });
+    pc.chats.set("pay", talk({ type: "user", text: "Watch the build", at: ago(18 * 60) }, { type: "tool", name: "Bash", summary: "bun run build", ok: true, at: ago(18 * 60 - 1) }, { type: "text", text: "I watch it.", ends: true, at: ago(17 * 60) }));
+    await open();
+    // nothing tells yet when the end of a command woke it, nor that it did
+    await see(page.getByText("Working…"));
+    equal(await page.getByText(/^· \d+[hms]/).count(), 0);
+    pc.say("pay", { type: "tool", id: "woken", name: "Bash", summary: "cat log", ok: true, detail: true, at: ago(3.5) }, { type: "tool", id: "then", name: "Bash", summary: "bun test", ok: null, detail: true, at: ago(2) });
+    const working = page.getByText(/^· (?:\d+h ?)?\d+m ?\d*s?$/);
+    await see(working);
+    match(await working.innerText(), /^· 3m/);
+    // the turn before is told by itself
+    await see(page.getByText(/^Worked 1h/));
+    // what was sent just now is not in the record yet, and what stands there is over
+    pc.say("pay", { type: "text", id: "said", at: ago(1), text: "It passed." });
+    pc.change("pay", { status: "working", since: ago(0) });
+    await until(async () => /^· \d+s$/.test(await page.getByText(/^· \d+s$/).innerText().catch(() => "")));
+  } },
+
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const code = "// see https://example.com/guide에서\nconst at = 'https://example.com/a?b=1';\nopen(`https://${host}/`);";
@@ -1916,6 +1976,9 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: /below|end/i }).tap();
     await until(() => inView(page.getByText("Written 59.")));
   } },
+
+  "nobody's words move when a turn ends, and who goes up a little is not taken along": { walk: still },
+  "nobody's words move when a turn ends, and who goes up a little is not taken along, on a PC": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, walk: still },
 
   "a page that nobody sees asks for no words, and has them all when it is seen again": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
