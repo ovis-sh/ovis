@@ -7,18 +7,25 @@ import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, type Told 
 
 const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
 
-/** The conversation Claude says this process is in. */
-const sessionOf = async (pid: number): Promise<string | null> => {
+/** What Claude notes of this process, the conversation it is in among it. */
+const noteOf = async (pid: number): Promise<Json | null> => {
   const own = await readFile(join(home(), "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null);
-  return typeof own?.sessionId === "string" ? own.sessionId : null;
+  return typeof own?.sessionId === "string" ? own : null;
 };
+/** Whether that note is not of a dead process that had the same number: by the start of it, as Claude writes that. On Windows nobody tells. */
+async function isOf(pid: number, start: string): Promise<boolean> {
+  if (process.platform === "linux") return /^.*\) (?:\S+ ){19}(\d+)/s.exec(await readFile(`/proc/${pid}/stat`, "utf8").catch(() => ""))?.[1] === start;
+  if (process.platform !== "darwin") return false;
+  const told = await Bun.$`/bin/ps -o lstart= -p ${pid}`.env({ LC_ALL: "C", TZ: "UTC" }).quiet().nothrow().text(), words = (text: string): string => text.trim().replace(/\s+/g, " ");
+  return words(told) !== "" && words(told) === words(start);
+}
 
 /** The conversation Claude says this process is in, then the one herdr or its command names, then the newest of its folder. */
 const of: Records["of"] = async ({ folder, processes, session, past }) => {
   const names: string[] = [];
   for (const { pid, argv } of processes) {
-    const own = await sessionOf(pid);
-    if (own) names.unshift(own);
+    const own = await noteOf(pid);
+    if (own) names.unshift(own["sessionId"]);
     names.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
   }
   const ids = [...names, session ? basename(session, ".jsonl") : ""].filter((name) => /^[\da-f-]{36}$/.test(name));
@@ -159,9 +166,14 @@ const printed = (text: string): string | null =>
   /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
 
 export const records: Records = {
-  async own({ processes: [program] }, records) {
-    const id = program && await sessionOf(program.pid);
-    return id ? records.find((path) => basename(path, ".jsonl") === id) : undefined;
+  async own({ processes }, records) {
+    for (const { pid } of processes) {
+      const note = await noteOf(pid);
+      if (!note) continue;
+      // one that went on in the background and was opened again here is another by now, and the note stays on the old one
+      if (note["parkedJobId"] || !await isOf(pid, String(note["procStart"]))) return;
+      return records.find((path) => basename(path, ".jsonl") === note["sessionId"]);
+    }
   },
   ...jsonlRecords({
     of, tell,
