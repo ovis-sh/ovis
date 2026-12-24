@@ -16,8 +16,12 @@ export interface Look {
 /** For a dialog that only the terminal can show: the person is told that there is one. */
 const UNREADABLE: Asked = { text: "", about: null, options: [], many: false, write: false };
 
-/** What a runtime says of an agent when it sees neither work nor a question. */
-const OVERLOOKED: ReadonlySet<Status> = new Set(["idle", "done", "unknown"]);
+/** herdr does not know every dialog, and calls an agent now one and now the other of these while it waits in one. */
+const OVERLOOKED: ReadonlySet<Status> = new Set(["idle", "unknown"]);
+/** After longer without a look the agent may have worked and asked the like of it again. The list looks each second at one that asks. */
+const UNSEEN_MS = 3_000;
+/** All of a mark but the time of the last change: another terminal, or another turn where the runtime counts them, asks anew. */
+const placeOf = (mark: string): string => mark.slice(0, mark.lastIndexOf("."));
 
 /** Whether two questions read the same: one asked again, or still the same one. */
 export const alike = (one: Question, other: Question): boolean =>
@@ -33,15 +37,16 @@ function keep<T>(map: Map<string, T>, id: string, value: T): void {
 /**
  * The questions on the screens of the agents. A question's id says which time it was asked: it is made of the runtime's
  * mark, which moves on with every change of the status, and of what the dialog says. So the same dialog asked again is
- * another question, and a question keeps its id when Ovis starts again.
+ * another question, and a question keeps its id when Ovis starts again. One the runtime overlooks keeps the mark it was
+ * first seen with, as long as somebody looks.
  */
 export class Questions {
   /** How often an answer was handed in to a dialog that looks like this one and has this mark: what stands there then is another question. */
   #answered = new Map<string, number>();
   /** When each was seen here first. */
   #seen = new Map<string, number>();
-  /** By pane, the dialog of the last look, and the mark it was first seen with. */
-  #last = new Map<string, { mark: string; first: string; asked: Asked; overlooked: boolean }>();
+  /** By pane, the dialog of the last look, how it was first seen, and until when it is the same one under another mark. */
+  #last = new Map<string, { mark: string; first: Pick<State, "mark" | "since">; asked: Asked; until: number }>();
 
   constructor(private readonly runtime: Runtime, private readonly chats: Chats) {}
 
@@ -52,8 +57,7 @@ export class Questions {
       if (!state) return null;
       let screen = await this.runtime.screen(pane);
       const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane), overlooked = OVERLOOKED.has(state.status);
-      // herdr does not know every dialog, and then calls the agent now this and now that while the same question stands there
-      const stands = last && (last.mark === state.mark || (last.overlooked && overlooked));
+      const stands = last && (last.mark === state.mark || (overlooked && Date.now() < last.until && placeOf(last.mark) === placeOf(state.mark)));
       // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
       const same = shown && stands && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? last.asked : shown;
       let whole: string | null = null;
@@ -65,15 +69,15 @@ export class Questions {
       }
       // the status changed meanwhile: this screen may show the question before or after
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
-      const first = same ? last.first : state.mark;
-      if (told) keep(this.#last, pane, { mark: state.mark, first, asked: told, overlooked });
+      const first = same ? last.first : { mark: state.mark, since: state.since }, kept = this.#last.get(pane);
+      if (told) keep(this.#last, pane, { mark: state.mark, first, asked: told, until: overlooked ? Date.now() + UNSEEN_MS : 0 });
       // what comes after a moment without one may be asked anew
-      else if (last) last.overlooked = false;
+      else if (kept) kept.until = 0;
       const read = told ?? (state.status === "blocked" ? UNREADABLE : null);
       // herdr calls it blocked for a question that it goes on without
       if (!read) return { state: told === false && state.status === "blocked" ? { ...state, status: "working" } : state, agent, screen, question: null };
       // nobody may answer the whole who saw only a part of it, or another whole
-      const { cut, ...asked } = read, question = this.#question(pane, { ...state, mark: first }, cut && whole !== null ? { ...asked, about: whole } : asked);
+      const { cut, ...asked } = read, question = this.#question(pane, { ...state, ...first }, cut && whole !== null ? { ...asked, about: whole } : asked);
       return { state, agent, screen, question: cut && whole === null ? { ...question, ...UNREADABLE } : question };
     }
     throw new Error(`The status of ${pane} does not rest`);

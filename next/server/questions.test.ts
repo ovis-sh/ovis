@@ -1,11 +1,11 @@
-import { expect, it } from "bun:test";
+import { expect, it, setSystemTime } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Chats } from "./chats.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
-import type { Runtime, State } from "./runtime.ts";
+import type { Input, Runtime, State } from "./runtime.ts";
 import { Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 
@@ -52,29 +52,51 @@ it("shows the whole command of a dialog higher than its pane from the record, of
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-it("keeps a question the same one while a runtime that does not know the dialog changes its mind about the agent, and takes one after work for another", async () => {
+it("keeps a question the same one while a runtime that does not know the dialog changes its mind about the agent, and only then", async () => {
   const hooks = readFileSync(join(import.meta.dir, "../agents/codex/recordings/0.179.0-hooks.ansi"), "utf8");
   const none = (): never => { throw new Error("Only looks"); };
-  let status: State["status"] = "unknown", mark = 1, screen = hooks;
+  let status: State["status"] = "unknown", terminal = "a", changes = 1, screen = hooks;
+  const typed: Input[] = [];
   const runtime: Runtime = {
-    kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, history: none, running: none,
-    state: async () => ({ agent: "codex", status, mark: `${mark}`, since: null }),
+    kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, history: none, running: none,
+    type: async (_, input) => { typed.push(input); screen = "› "; },
+    state: async () => ({ agent: "codex", status, mark: `${terminal}.${changes}`, since: null }),
     screen: async () => screen,
   };
-  const questions = new Questions(runtime, new Chats(runtime));
-  const id = async (now: State["status"]) => { status = now; mark++; return (await questions.look("a"))!.question?.id; };
-  const first = await id("unknown");
-  expect(first).toBeString();
-  expect(await id("idle")).toBe(first);
-  expect(await id("unknown")).toBe(first);
+  const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns());
+  const id = async (now: State["status"]) => { status = now; changes++; return (await questions.look("a"))!.question?.id; };
+  const answer = (question: string) => talk.answer("a", { request: crypto.randomUUID(), question, options: ["1"], text: null });
+  try {
+    let last = (await id("unknown"))!;
+    expect(last).toBeString();
+    expect(await id("idle")).toBe(last);
+    expect(await id("unknown")).toBe(last);
 
-  // answered at the terminal: the agent works or shows its line, and then asks the like of it
-  const second = await id("working");
-  expect(second).not.toBe(first);
-  const third = await id("idle");
-  expect(third).not.toBe(second);
-  screen = "› ";
-  expect(await id("idle")).toBeUndefined();
-  screen = hooks;
-  expect(await id("idle")).not.toBe(third);
+    /** The like of it asked anew: an answer to the one before goes nowhere. */
+    const another = async (now: State["status"], case_: string) => {
+      const next = (await id(now))!;
+      expect(next, case_).toBeString();
+      expect(next, case_).not.toBe(last);
+      expect((await answer(last)).result, case_).toBe("gone");
+      last = next;
+    };
+    for (const now of ["working", "idle", "blocked", "idle", "done", "idle"] as const) await another(now, now);
+    terminal = "b";
+    await another("idle", "in another terminal");
+    screen = "› ";
+    expect(await id("idle")).toBeUndefined();
+    screen = hooks;
+    await another("idle", "after a look without one");
+    expect(typed).toEqual([]);
+
+    // herdr changes its mind between the card and the answer
+    status = "unknown"; changes++;
+    expect((await answer(last)).result).toBe("delivered");
+    expect(typed).toEqual([{ key: "enter" }]);
+
+    screen = hooks;
+    last = (await id("idle"))!;
+    setSystemTime(Date.now() + 5_000);
+    await another("idle", "after nobody looked for a while");
+  } finally { setSystemTime(); }
 });
