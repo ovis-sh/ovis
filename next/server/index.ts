@@ -1,6 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, type OtherPc, type Pane, type Receipt, Seen, Stop, Tapped, Told, type Uploaded, type Writing as Written } from "../protocol/v1.ts";
+import { type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, type OtherPc, type Pane, type Receipt, Seen, Stop, Tapped, Told, type Uploaded, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
@@ -85,7 +85,9 @@ function refusal(error: unknown): Response {
 }
 
 /** What is read or written on this PC's own disk. */
-const DISK = /^\/v1\/(?:files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
+/** Why git makes or deletes no worktree, by its own words in English, for what a person is told in theirs. */
+const BY_GIT = [["no_commits", /invalid reference: HEAD\b/], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files/]] as const;
+const DISK = /^\/v1\/(?:worktrees|files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
 const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing)|chat(?:\/([^/]+))?)$/;
 
 /**
@@ -155,8 +157,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   let changing: Promise<unknown> = Promise.resolve();
-  /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts. */
+  /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts, nor for git. */
   const inOrder: Runtime = { ...runtime, change(wanted, access) {
+    if (wanted.do === "new_worktree" || wanted.do === "open_worktree" || wanted.do === "delete_worktree") return runtime.change(wanted, access);
     const done = changing.then(() => { if (access?.aborted) throw revoked(); return runtime.change(wanted, access); });
     changing = done.catch(() => {});
     return done;
@@ -173,11 +176,19 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       return Response.json({ pane } satisfies Changed);
     } catch (error) {
       if (error instanceof Refused) return refusal(error);
-      return error instanceof Refusal && error.kind === "unsure" ? failure(504, "unsure", error.message) : failure(409, "not_done", error instanceof Error ? error.message : String(error));
+      if (error instanceof Refusal && error.kind === "unsure") return failure(504, "unsure", error.message);
+      const why = error instanceof Error ? error.message : String(error);
+      return failure(409, BY_GIT.find(([, words]) => words.test(why))?.[0] ?? "not_done", why);
     } finally {
       over?.();
       void list.refresh();
     }
+  }
+
+  async function worktrees(workspace: string | null): Promise<Response> {
+    if (!workspace || !runtime.worktrees) return failure(400, "invalid", "Say of which workspace");
+    try { return Response.json({ worktrees: await runtime.worktrees(workspace) } satisfies Worktrees, { headers: { "cache-control": "no-store" } }); }
+    catch (error) { return failure(409, "not_done", error instanceof Error ? error.message : String(error)); }
   }
 
   /** Scrolls the pane for everybody, and so ends with the right to that. */
@@ -297,6 +308,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         const of = searchParams.get("folder");
         return use("GET") ?? (of ? Response.json(await conversations(runtime, chats, of) satisfies Conversations) : failure(400, "invalid", "Say of which folder"));
       }
+      if (pathname === "/v1/worktrees") return use("GET") ?? worktrees(searchParams.get("workspace"));
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
       if (pathname === "/v1/alerts/opened") {

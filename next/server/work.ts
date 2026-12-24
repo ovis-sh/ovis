@@ -26,6 +26,7 @@ function shellOf(argv: readonly string[]): string | undefined {
 export async function change(runtime: Runtime, wanted: Change, turns: Turns, access: AbortSignal): Promise<string | null> {
   const start = "start" in wanted ? wanted.start : undefined;
   if (start && runtime.elsewhere) throw new Error(`Nobody here knows the agents of ${runtime.elsewhere}`);
+  if (runtime.elsewhere && wanted.do.endsWith("_worktree")) throw new Error("Worktrees are made only on the PC that runs Ovis");
   const argv = start && argvOf(start);
   // the runtime would choose one by itself, and then nobody knew whether the shell is still in it
   if (wanted.do === "new_tab" && start && !wanted.folder) {

@@ -115,7 +115,7 @@ export class List {
   async #read(): Promise<void> {
     try {
       const { version, workspaces, tabs, panes: found, marks } = await this.runtime.read(), panes = this.#names.of(found, tabs);
-      const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces : this.#repos.place(workspaces), this.rests.of(panes, marks), this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]), first = this.#pc.version === null;
+      const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.rests.of(panes, marks), this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]), first = this.#pc.version === null;
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id), ...this.told() };
       this.#take([this.#pc, ...this.runtime.elsewhere ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane) => ({ ...pane, ...this.#working.has(pane.id) ? { status: "working" as const } : {}, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...this.alerts(pane.id) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
     } catch (error) {

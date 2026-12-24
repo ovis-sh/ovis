@@ -3,6 +3,7 @@ import type { Change, Tab, Workspace } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
 import { checkoutOf, isOwn, OTHER, ownDocument, ownId, splitAt, withPanes } from "./core-layout.ts";
 import { folderName, type Reading } from "./runtime.ts";
+import { add, open, type Opens, remove } from "./worktrees.ts";
 
 /** herdr-core as it was read last, with what a change of its tabs has to know. */
 export interface Seen extends Omit<Reading, "version"> {
@@ -87,10 +88,14 @@ export async function changeCore(
     return workspace;
   };
 
+  /** Opens a workspace of its own. */
+  const space = (folder: string, name: string, more: Record<string, string> = {}): Promise<string> => run(folder, { "ovis.workspace": name, "herdr.space": `ovis-${crypto.randomUUID()}`, "herdr.tab": `ovis-${crypto.randomUUID()}`, ...more });
+  const shows = ({ folder, name, label }: Opens): Promise<string> => space(folder, name, { "ovis.worktree": label }).catch((error: unknown) => { throw error instanceof Refusal && error.kind === "unsure" ? error : new Error(`The checkout is at ${folder}, but no terminal opened in it: ${error instanceof Error ? error.message : String(error)}`, { cause: error }); });
+
   switch (change.do) {
     case "new_workspace":
       mayChange(seen);
-      return await run(change.folder, { "ovis.workspace": change.name ?? folderName(change.folder), "herdr.space": `ovis-${crypto.randomUUID()}`, "herdr.tab": `ovis-${crypto.randomUUID()}` });
+      return await space(change.folder, change.name ?? folderName(change.folder));
     case "close_workspace":
       if (change.workspace === OTHER) throw new Error("These terminals belong to no workspace, and may have nothing to do with each other: close them one by one");
       await end(spaceOf(change.workspace).panes);
@@ -101,6 +106,21 @@ export async function changeCore(
       return await run(folder, {
         ...change.name ? { "ovis.tab": change.name } : {}, ...workspace.id === OTHER ? {} : { ...shared(workspace), "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}` },
       });
+    }
+    case "new_worktree":
+      mayChange(seen);
+      return await shows(await add(spaceOf(change.workspace), change));
+    case "open_worktree": {
+      mayChange(seen);
+      const found = await open(spaceOf(change.workspace), change.path, seen.workspaces);
+      return "kind" in found ? found.panes[0]! : await shows(found);
+    }
+    case "delete_worktree": {
+      mayChange(seen);
+      const workspace = spaceOf(change.workspace);
+      await remove(workspace, change, seen);
+      await end(workspace.panes);
+      break;
     }
     case "split": {
       const tab = tabOf(seen, change), workspace = seen.workspaces.find(({ tabs }) => tabs.includes(tab.id))!;

@@ -62,6 +62,10 @@ function shapeOf({ panes, splits }: z.infer<typeof Snapshot>["snapshot"]["layout
   return shape("");
 }
 
+const Listed = z.object({ path: z.string(), branch: text, is_detached: z.boolean(), is_prunable: z.boolean(), open_workspace_id: text });
+/** A checkout of a large repository takes its time. */
+const GIT_MS = 55_000;
+
 /** What herdr lays its panes out in while no window of its own is open. */
 const NO_WINDOW = { width: 120, height: 40 };
 const hasWindow = ({ width, height }: { width: number; height: number }): boolean => width !== NO_WINDOW.width || height !== NO_WINDOW.height;
@@ -117,6 +121,8 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
             // herdr knows the checkouts it opened as such. Of the others the shell's folder counts: a program may have gone into another one
             folder: worktree?.checkout_path ?? (own[0]?.cwd || undefined),
             repo: worktree ? { id: worktree.repo_key, linked: worktree.is_linked_worktree } : undefined,
+            // it deletes no checkout but one that it opened itself
+            worktrees: worktree?.is_linked_worktree ? "deletes" : "starts",
           };
         }),
         tabs: tabs.flatMap(({ tab_id: id, workspace_id, label }) => {
@@ -189,12 +195,26 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         place: async () => JSON.stringify((await stands()).rect),
       }, wanted, take);
     },
+    async worktrees(workspace_id) {
+      return z.object({ worktrees: z.array(Listed) }).parse(await ask("worktree.list", { workspace_id })).worktrees.map(({ path, branch, is_detached, is_prunable, open_workspace_id: open }) =>
+        ({ path, branch: branch ?? null, ...is_detached && { detached: true as const }, ...is_prunable && { gone: true as const }, ...open && { open } }));
+    },
     async change(change, access) {
+      /** Not one after the other: git may take a while, and herdr answers others meanwhile. */
+      const byGit = async (method: string, params: object): Promise<unknown> => { access?.throwIfAborted(); return await askOne(socket, method, { workspace_id: "workspace" in change && change.workspace, ...params }, GIT_MS); };
       const act = (method: string, params: object): Promise<unknown> => ask(method, params, access);
       switch (change.do) {
         case "new_workspace": return z.object({ root_pane: Made }).parse(await act("workspace.create", { cwd: change.folder, label: change.name })).root_pane.pane_id;
         case "close_workspace": await keepsWorktrees(({ workspace_id }) => workspace_id === change.workspace); await act("workspace.close", { workspace_id: change.workspace }); break;
         case "new_tab": return z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null, label: change.name })).root_pane.pane_id;
+        case "new_worktree": return z.object({ root_pane: Made }).parse(await byGit("worktree.create", { branch: change.branch, base: change.base, label: change.name, focus: false })).root_pane.pane_id;
+        case "open_worktree": return z.object({ root_pane: Made }).parse(await byGit("worktree.open", { path: change.path, focus: false })).root_pane.pane_id;
+        case "delete_worktree": {
+          const { workspaces } = Snapshot.parse(await act("session.snapshot", {})).snapshot, shown = workspaces.find(({ workspace_id }) => workspace_id === change.workspace);
+          if (shown?.worktree?.checkout_path !== change.folder) throw new Error(`${shown?.label ?? "This workspace"} is not on a worktree at ${change.folder} any more`);
+          await byGit("worktree.remove", { force: change.force ?? false });
+          break;
+        }
         case "split": return z.object({ pane: Made }).parse(await act("pane.split", { target_pane_id: change.pane, direction: change.to })).pane.pane_id;
         case "close": await keepsWorktrees(({ pane_id }) => pane_id === change.pane); await act("pane.close", { pane_id: change.pane }); break;
         case "close_tab": await keepsWorktrees(({ tab_id }) => tab_id === change.tab); await act("tab.close", { tab_id: change.tab }); break;

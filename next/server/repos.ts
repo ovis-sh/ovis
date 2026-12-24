@@ -28,7 +28,11 @@ export class Repos {
     await Promise.race([Promise.all(this.#reading.values()), late.promise]);
     clearTimeout(timer);
     // git's word comes before the runtime's, so that one repository has one id
-    return workspaces.map((workspace) => ({ ...workspace, repo: this.#repos.get(workspace.id) ?? workspace.repo, branch: this.#branches.get(workspace.id) }));
+    return workspaces.map(({ worktrees, ...workspace }) => {
+      const repo = this.#repos.get(workspace.id) ?? workspace.repo, can = repo && (repo.linked ? "deletes" : "starts");
+      // the runtime said the most it does there
+      return { ...workspace, repo, branch: this.#branches.get(workspace.id), ...can && worktrees && (can === "starts" || worktrees === "deletes") && { worktrees: can } };
+    });
   }
 
   async #read(id: string, folder: string): Promise<void> {
@@ -44,7 +48,7 @@ export class Repos {
 }
 
 /** The checkout `folder` is in, or null outside of any. */
-async function checkoutOf(folder: string): Promise<Checkout | null> {
+export async function checkoutOf(folder: string): Promise<Checkout | null> {
   // a link into a repository is in that repository, as git sees it
   for (let top = await realpath(folder).catch(() => resolve(folder)); ; top = dirname(top)) {
     // a main checkout has git's folder there; a worktree and a submodule have a file that names it
