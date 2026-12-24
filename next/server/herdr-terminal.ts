@@ -71,6 +71,8 @@ const MARKS = new RegExp(`(${"\x1b"}\\[(?:20[01]~|[A-D]))`);
  * goes back to plain reverse. Which one it is herdr tells when it is asked for the screen: there the cell has no colours.
  */
 const PAINTED = new RegExp(`${"\x1b"}\\[(?:(\\d+);(\\d+)H|(0(?:;[1-9](?::\\d)?)*;)38;2;(\\d+);(\\d+);(\\d+);48;2;(\\d+);(\\d+);(\\d+)m)`, "g");
+/** The rows an update paints. Behind the last place stands only whether the cursor is seen there. */
+const ROWS = new RegExp(`${"\x1b"}\\[(\\d+);\\d+H(?!${"\x1b"}\\[(?:\\?|\\d* q))`, "g");
 /** Two colours as one number, and the same two the other way round. */
 const pairOf = (...parts: readonly string[]): number => parts.reduce((all, part) => all * 256 + Number(part), 0), swapped = (pair: number): number => pair % 2 ** 24 * 2 ** 24 + Math.floor(pair / 2 ** 24);
 /** How many pairs are looked up at once, how often at most, how long what was painted before herdr answered is on its way, and how long an answer holds. */
@@ -159,10 +161,19 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   let reversed: number | null = null, normal: number | null = null;
   /** Where the pairs stand that are still to be looked up, the last ones painted, and those that have been. */
   const asks = new Map<number, { row: number; column: number; behind: string }>(), known = new Set<number>();
-  let knownTill = 0, lookedUp = false;
+  let knownTill = 0, lookedUp = false, normalStands = false;
   const plain = (update: string): string => {
-    if (performance.now() > knownTill) { known.clear(); knownTill = performance.now() + HOLDS_MS; }
-    for (const [pair, { row }] of asks) if (update.includes(`\x1b[${row};`)) asks.delete(pair);
+    if (performance.now() > knownTill) {
+      known.clear();
+      // nor does herdr write it any more where its window has the same colours by now
+      if (!normalStands) normal = null;
+      normalStands = false;
+      knownTill = performance.now() + HOLDS_MS;
+    }
+    if (asks.size > 0) {
+      const rows = new Set(Array.from(update.matchAll(ROWS), ([, row]) => Number(row)));
+      for (const [pair, { row }] of asks) if (rows.has(row)) asks.delete(pair);
+    }
     let row = 1, column = 1, from = 0;
     const all = update.replace(PAINTED, (style: string, toRow: string | undefined, toColumn: string, before: string, r: string, g: string, b: string, r2: string, g2: string, b2: string, at: number) => {
       if (toRow) {
@@ -174,6 +185,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
         if (asks.size === PAIRS) asks.delete(asks.keys().next().value!);
         asks.set(pair, { row, column, behind: update.slice(from, at) });
       }
+      if (pair === normal) normalStands = true;
       return pair === reversed ? `\x1b[${before}7m` : style;
     });
     if (asks.size > 0 && !lookedUp) void lookUp();
@@ -194,8 +206,9 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       const column = spot.column + cells(Bun.stripANSI(Buffer.from(spot.behind, "latin1").toString()));
       let next = 1;
       const cell = line.find(({ char }) => (next += cells(char)) > column);
-      if (cell?.color || cell?.back) continue;
-      if (cell?.inverse) reversed = pair;
+      // some letters have other widths in herdr than here: then it may be behind the end of the line
+      if (!cell || cell.color || cell.back) continue;
+      if (cell.inverse) reversed = pair;
       else normal = pair;
     }
     // among colours a program set for all of its screen, reverse is right as it comes

@@ -529,8 +529,8 @@ for (const [at, { name, here, start }] of [LIVE[0], LIVE_ON_WINDOWS].entries()) 
   const draws = async (letter: string, own: string): Promise<void> => {
     one.type(`clear; printf '\\033[7m${letter}\\033[0;1m\\033[7m${letter}\\033[0;${own}${letter}\\033[${blank}   \\033[0m\\n'\r`);
     await until(() => one.text.includes(`\x1b[0;7m${letter}`) && one.text.includes(`\x1b[0;1;7m${letter}`));
-    // by now it is known what the others are
-    await Bun.sleep(300);
+    // by now it is known what the others are: they are looked up once a second
+    await Bun.sleep(1_300);
     expect(one.text).toContain(`${own}${letter}`);
     expect(one.text).toContain(blank);
   };
@@ -548,7 +548,7 @@ for (const [at, { name, here, start }] of [LIVE[0], LIVE_ON_WINDOWS].entries()) 
   // a program that sets the colours of all of its screen has them, and what is in reverse among them
   one.type("clear; printf '\\033]10;#657b83\\007\\033]11;#fdf6e3\\007\\033[7md\\033[0me\\n'\r");
   await until(() => one.text.includes("38;2;101;123;131;48;2;253;246;227me"));
-  await Bun.sleep(300);
+  await Bun.sleep(1_300);
   expect(one.text).toContain("38;2;253;246;227;48;2;101;123;131md");
   expect(one.text).not.toContain("\x1b[0;7md");
   one.leave();

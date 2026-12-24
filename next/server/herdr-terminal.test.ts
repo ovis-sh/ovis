@@ -98,7 +98,8 @@ it("asks once a second at most what stands for reverse, and not of a cell that h
   stands = "\x1b[7mx";
   await Bun.sleep(10);
   print(cell(2));
-  for (let ink = 3; ink < 200; ink++) print(cell(ink, 2));
+  // herdr ends each with the place of a cursor nobody sees, here on the row that is asked about
+  for (let ink = 3; ink < 90; ink++) print(`${cell(ink, 2)}\x1b[1;1H\x1b[?25l`);
   await Bun.sleep(200);
   expect([asked, painted]).toEqual([1, first]);
   await Bun.sleep(1_000);
@@ -107,6 +108,11 @@ it("asks once a second at most what stands for reverse, and not of a cell that h
   print(cell(1) + whole);
   print(cell(2));
   expect(told).toContain("48;2;9;9;9mx");
+  expect(told).toEndWith("\x1b[1;1H\x1b[0;7mx\x1b[?2026l");
+  // no cell is found there, which tells nothing
+  print("\x1b[2;4H\x1b[0;38;2;9;9;9;48;2;0;0;2m ");
+  await Bun.sleep(1_100);
+  print(cell(2));
   expect(told).toEndWith("\x1b[1;1H\x1b[0;7mx\x1b[?2026l");
 });
 
