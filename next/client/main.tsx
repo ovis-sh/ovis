@@ -1,5 +1,5 @@
 import "./old.ts";
-import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
+import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
@@ -14,7 +14,7 @@ import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { inNeed, ownOf, Pcs, seenWith, waitingAfter } from "./pcs.ts";
+import { inNeed, ownOf, paneOf, Pcs, seenWith, toldBy, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
@@ -26,6 +26,7 @@ import { followTheme, settings } from "./settings.ts";
 import { FIRST_HERE, HOME, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
 import { language, t } from "./words.ts";
 import { worker } from "./worker.ts";
+import { say } from "./writing.ts";
 import { view } from "./workspaces.ts";
 import "./style.css";
 
@@ -64,6 +65,15 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
   const address = at["pc"] ?? "", chosen = at["pane"] === undefined ? undefined : `${address}|${at["pane"]}`;
   useEffect(() => { if (here && chosen !== undefined) view(chosen); });
+  // today's Ovis and its alerts have herdr's own id of a pane that went to another workspace: the address is made that of the pane. Once it has shown a pane it is that one's, also when that is closed
+  const [stood] = useState(() => new Set<string>()), of = pcs.find((pc) => pc.address === address), pane = here && of && at["pane"];
+  useLayoutEffect(() => {
+    if (!pane || !chosen) return;
+    const told = toldBy(of, pane);
+    if (paneOf(of, pane)) stood.add(chosen);
+    // what was kept from an earlier visit may know another one by that id
+    else if (told && of.connection === "live" && !stood.has(chosen)) go(HOME + path.replace(/\/pane\/[^/]+/, `/pane/${encodeURIComponent(told)}`), true);
+  });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
   useEffect(() => { news.look(looked); });
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
@@ -151,8 +161,8 @@ async function start(): Promise<void> {
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); fetchChat(); }
     const waiting = inNeed(pcs);
-    // today's Ovis asks who this is, and leads back here
-    if (FIRST_HERE && ownOf(pcs).connection === "signed_out") unlock();
+    // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
+    if (FIRST_HERE && SERVED && ownOf(pcs).connection === "signed_out") unlock();
     document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
     // the icon of the installed app says the same. Other windows write it too: one that has no list yet does not
     if (waiting !== onIcon && (now || onIcon !== undefined)) {
@@ -161,7 +171,7 @@ async function start(): Promise<void> {
     }
   });
   read.subscribe(() => read.follow(all.views()));
-  document.addEventListener("visibilitychange", () => { if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
+  document.addEventListener("visibilitychange", () => { say(); if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
   window.addEventListener("pagehide", all.keepNow);
   window.addEventListener("online", () => { all.wake(); outbox.wake(); });
 

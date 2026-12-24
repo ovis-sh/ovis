@@ -1222,6 +1222,18 @@ export const TERMINAL_WAYS: Ways = {
     notEqual(terminal.typed, "\x03");
   } },
 
+  "two presses copy a word, and on an empty place leave what was copied before": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { taken.push(text); } } })");
+    pc.terminal("pay").print(`${MOUSE}deploy done\r\n$ `);
+    await open(TERMINAL);
+    await shows(page, "deploy");
+    const [x, y] = await wordAt(page, "deploy");
+    await page.mouse.dblclick(x, y);
+    await page.mouse.dblclick(x, y + 200);
+    await page.mouse.dblclick(...await wordAt(page, "done"));
+    await until(async () => await page.evaluate("taken.at(-1)") === "done");
+    deepEqual(await page.evaluate("taken"), ["deploy", "done"]);
+  } },
   "a file's name in the output is a link": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     pc.files.set("/home/me/shop/src/pay/refund.ts", "\n".repeat(41) + "export const window = 24;\n");

@@ -514,6 +514,30 @@ it("Safari measures a key's still open 229 edit from the caret the input method 
   expect(e.sent).toEqual(["（）", "\x1b[D", "x"]);
 });
 
+it("Safari's syllables after Cmd+A are sent from the first one, also when one was composed before it", () => {
+  const e = fixture({ platform: { platform: "MacIntel", userAgent: "AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15" } });
+  editors.push(e);
+  const { textarea } = e.term;
+  // it puts a syllable in, then each change over the one before, and tells of the key after that
+  const syllable = (...parts: string[]) => parts.forEach((data, at) => {
+    const inputType = at === 0 ? "insertText" : "insertReplacementText", from = at === 0 ? textarea.selectionStart : textarea.selectionStart - 1;
+    dispatch(textarea, "beforeinput", { inputType, data });
+    textarea.value = textarea.value.substring(0, from) + data + textarea.value.substring(textarea.selectionEnd);
+    textarea.selectionStart = textarea.selectionEnd = from + 1;
+    dispatch(textarea, "input", { inputType, data });
+    dispatch(textarea, "keydown", { keyCode: 229 });
+    dispatch(textarea, "keyup", { keyCode: 229 });
+  });
+  syllable("ㅈ", "주", "줄");
+  // what the browser does with a Cmd+A nobody took
+  if (!dispatch(textarea, "keydown", { key: "a", keyCode: 65, metaKey: true }).defaultPrevented) textarea.selectionStart = 0;
+  syllable("ㄱ", "가");
+  syllable("ㄴ", "나");
+  dispatch(textarea, "keydown", { key: "Enter", keyCode: 13 });
+  jest.runAllTimers();
+  expect(e.sent.join("")).toBe("줄가나\r");
+});
+
 it("sends no move for a caret over text no edit put in the textarea", () => {
   const e = pairedEditor();
   // iOS's held-Backspace space, a copy's selection: put there without an edit, never sent

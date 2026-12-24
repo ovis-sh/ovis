@@ -389,6 +389,8 @@ export function createServer(
     restoreLostScreen = on;
     if (typeof on === "boolean") coreRestoreScreen(on).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));
   });
+  // pi asks before its shell commands until a browser turns the shared setting off
+  const asks = (kind: string): boolean => kind !== "pi" || preferences.get().settings.piApprovals !== false;
   // a turn a hook tells of goes to the status of its pane, and a command it ran to the chat's send of it: no hook runs
   // before the core below starts an agent
   const approvals = new ApprovalHub(join(stateDir, "approval hooks"), driverApprovals, {
@@ -396,8 +398,7 @@ export function createServer(
     onCommand: (paneId, kind, command) => noteHookCommand(paneId, kind, command),
     onContext: (paneId, context) => core.hookContextChanged(paneId, context),
     onDelta: (paneId, _kind, delta) => publishConversationDelta(paneId, delta),
-    // pi's approvals stay on until a browser turns the shared setting off
-    wanted: (kind) => kind !== "pi" || preferences.get().settings.piApprovals !== false,
+    wanted: asks,
   });
   const codexServers = new CodexServers(approvals);
   // on herdr-core an agent pinned here is pinned in the Herdr app and its other clients too
@@ -721,8 +722,10 @@ export function createServer(
       here: core.usedTill,
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
       finish: (pane) => core.workers.alertOf(pane),
+      starter: (pane) => core.started.starterOf(pane),
       typed: core.personTyped,
       seen: (pane) => { core.workers.seen(pane); },
+      asks,
       stopped: nextStopped(stoppedSessions),
       ...nextHost(machines),
       alerts: {

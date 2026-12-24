@@ -5,7 +5,7 @@ import { arrange } from "./core.ts";
 import { appLayout as layoutOf, ownLayout } from "./core-layout.ts";
 import { createNext } from "./index.ts";
 import { List } from "./list.ts";
-import type { Found, Reading, Runtime } from "./runtime.ts";
+import { type Found, Homes, type Reading, type Runtime } from "./runtime.ts";
 
 const reading: Reading = {
   version: "1", workspaces: [{ kind: "workspace", id: "w", name: "shop", panes: ["p"], tabs: ["t"] }], tabs: [{ kind: "tab", id: "t", name: null, shape: { pane: "p" }, alone: null }],
@@ -45,6 +45,17 @@ it("tells all that is there once a runtime answers that did not when Ovis was st
   await list.refresh();
   expect(events).toMatchObject([{ type: "all", entities: [{ version: null, usage: true }] }, { type: "all", entities: [{ version: "1" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane" }] }]);
   end();
+});
+
+it("tells who started a pane, by the runtime's word before the host's", async () => {
+  const pane = reading.panes[0]!, panes = [pane, { ...pane, id: "opened" }, { ...pane, id: "both", parent: "opened" }];
+  const list = new List(fake({ reading: { ...reading, panes } }), "desk", 1_000, undefined, undefined, undefined, null, (id) => ({ parent: id === "p" ? undefined : "p" }));
+  await list.refresh();
+  expect(["p", "opened", "both"].map((id) => list.pane(id)?.parent)).toEqual([undefined, "p", "opened"]);
+  // the tab of the first is closed, of which the host hears nothing
+  panes.shift();
+  await list.refresh();
+  expect(["opened", "both"].map((id) => list.pane(id)?.parent)).toEqual([undefined, "opened"]);
 });
 
 it("tells a late word that an agent's work was seen from one about its last work", async () => {
@@ -97,7 +108,7 @@ it("shows a dialog that a message opened, however long the agent worked before, 
 
 it("shows a dialog in which an agent waits that the runtime calls at rest, also one from before anybody listened", async () => {
   const dialog = await Bun.file(join(import.meta.dir, "../agents/agy/recordings/1.5.19-edit-file.txt")).text();
-  let status: "idle" | "working" = "idle", screen: string | null = "Done", looks = 0, up = true;
+  let status: "idle" | "done" | "working" = "idle", screen: string | null = "Done", looks = 0, up = true;
   const panes = (): Reading["panes"] => [{ ...reading.panes[0]!, agent: { id: "agy", name: "Antigravity" }, status }];
   const runtime: Runtime = {
     ...fake({ reading }), read: async () => { if (!up) throw new Error("gone"); return { ...reading, panes: panes() }; }, state: async () => ({ agent: "agy", status, mark: status, since: null }),
@@ -126,9 +137,17 @@ it("shows a dialog in which an agent waits that the runtime calls at rest, also 
   expect(await asks(list)).toBe(false);
   screen = dialog;
   expect(await asks(list)).toBe(true);
+  // whoever looks at the list alone, or counts who waits, has to see it too
+  expect(list.pane("p")).toMatchObject({ status: "blocked", since: expect.any(Number) });
+  // answered: the runtime tells only a moment later that it works, and until then it has not finished
+  [status, screen] = ["done", "Reading"];
+  expect(await asks(list)).toBe(false);
+  expect(list.pane("p")?.status).toBe("working");
+  expect(await asks(list)).toBe(false);
+  expect(list.pane("p")?.status).toBe("done");
   end();
 
-  up = false;
+  [status, screen, up] = ["idle", dialog, false];
   const early = new List(runtime, "desk"), over = await early.listen(() => {});
   up = true;
   expect(await asks(early)).toBe(true);
@@ -193,6 +212,9 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   const names = ({ workspaces }: Omit<Reading, "version">) => workspaces.map(({ id, name, panes }) => `${id} ${name}: ${panes.join(" ")}`);
   const ours = arrange(terminals, null, own);
   expect(names(ours)).toEqual(["b t3: t3 t2", "a Shop: t1 t4", "hc-other Other terminals: t5"]);
+  expect(ours.panes.filter(({ parent }) => parent).map(({ id, parent }) => [id, parent])).toEqual([["t4", "t1"]]);
+  // one that is not here any more, or not of this PC, started nobody
+  expect(arrange([terminal("t1", { parent: "gone" }), terminal("t2", { parent: "vps/t6" }), terminal("t3", { parent: "t3" }), terminal("vps/t6")], null, own).panes.filter(({ parent }) => parent)).toEqual([]);
   // a tab without those that are gone, and one of its own for each terminal that is in none
   expect(ours.tabs[0]).toEqual({ kind: "tab", id: "b:b1", name: "Logs", alone: null, shape: { split: "down", share: 0.3, first: { pane: "t3" }, second: { pane: "t2" } } });
   expect(ours.workspaces.map(({ tabs }) => tabs)).toEqual([["b:b1"], ["a::t1", "a::t4"], ["hc-other::t5"]]);
@@ -248,6 +270,12 @@ it("tells which checkout a herdr-core workspace is on, from its terminals' label
   const terminal = (address: string, labels: Record<string, string>) => ({ address, state: "live", cwd: `/${address}`, labels, records: {}, foreground: { cwd: "/elsewhere" } });
   const { workspaces } = arrange([terminal("t1", { "herdr.space": "a" }), terminal("t2", { "herdr.space": "a", "ovis.worktree": JSON.stringify(checkout) }), terminal("t3", { "herdr.space": "b", "ovis.worktree": "{" }), terminal("t4", {})], null, []);
   expect(workspaces.map(({ id, folder, repo }) => [id, folder, repo])).toEqual([["a", "/trees/retry", { id: "/shop/.git", linked: true }], ["b", "/t3", undefined], ["hc-other", undefined, undefined]]);
+});
+
+it("leaves a herdr-core workspace in its folder when a tab is put before the others, until no terminal of that folder is left", () => {
+  const places = new Homes(), folder = (...order: string[]) => arrange(["t1", "t2"].map((address) => ({ address, state: "live", cwd: `/${address}`, labels: { "herdr.space": "a", "herdr.tab": address }, records: {} })).filter(({ address }) => order.includes(address)),
+    null, ownLayout({ schema: 1, workspaces: [{ id: "a", tabs: order.map((id) => ({ id, root: { leaf: id } })) }] }), undefined, places).workspaces[0]!.folder;
+  expect([folder("t1", "t2"), folder("t2", "t1"), folder("t2")]).toEqual(["/t1", "/t1", "/t2"]);
 });
 
 it("shows a herdr-core turn as finished until somebody looked, on whichever client", () => {
