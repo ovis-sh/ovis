@@ -46,11 +46,11 @@ export class News {
   #back = 0;
   #looked: string | undefined;
 
-  /** What a page that nobody sees showed by itself, until it is over. */
-  #shown: Item[] = [];
+  /** Hears of what comes while nobody sees the page. */
+  unseen: ((item: Item) => void) | undefined;
 
-  /** `say` has a screen reader tell of each once, with where that is: also of short work, and while the alerts are off. `show` and `over`: what comes while nobody sees the page, and that it is over. */
-  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly tells: { say(item: Item, where: string): void; show(item: Item): boolean; over(item: Item): void }) {
+  /** `say` has a screen reader tell of each once, with where that is: also of short work, and while the alerts are off. */
+  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly say?: (item: Item, where: string) => void) {
     pcs.subscribe(this.#follow);
     outbox.subscribe(this.#follow);
     document.addEventListener("visibilitychange", () => {
@@ -76,13 +76,17 @@ export class News {
     const views = this.pcs.views(), looked = views.find(({ address }) => this.#looked === `${address}|${item.pane.id}`);
     return looked?.server !== undefined && isOn(looked) && looked.server === views.find(({ address }) => address === item.address)?.server;
   }
+  /** Whether nothing waits there any more, as far as its PC says: one that is away for a while says nothing of it. */
+  isOver(item: Item): boolean {
+    const view = this.pcs.views().find(({ address }) => address === item.address);
+    return !view || (view.connection === "live" && !pcOf(view)?.problem && !this.#now(item, view, false));
+  }
   drop(key: string): void { this.#set(this.#items.filter((item) => item.key !== key)); }
 
   #follow = (): void => {
     const views = this.pcs.views();
     const now = (item: Item): Item | null => { const view = views.find(({ address }) => address === item.address); return this.#now(item, view, view !== undefined && isAway(views, view)); };
     const items = this.#items.flatMap((item) => now(item) ?? []);
-    this.#shown = this.#shown.filter((item) => now(item) !== null || (this.tells.over(item), false));
     for (const item of views.flatMap((view) => view.twin ? [] : this.#hear(view))) {
       if (this.#sees(item) || !now(item)) continue;
       // who waits for an answer comes before what is done, but never in the place of what somebody reads
@@ -116,11 +120,11 @@ export class News {
       known.set(pane.id, { busy, working, told: tells(news, before?.told), said: tells(aloud, before?.said) });
       if ((!news && !aloud) || first || pane.quiet || silent) continue;
       const key = asked ?? `${address}|${pane.id} ${rest} ${pane.since}`, shown = !document.hidden && `${address}|${pane.id}` === this.#looked;
-      if (aloud && !old && !this.#sees({ key, address, pane, question })) this.tells.say({ key, address, pane, question }, [workspacesOf(view).find(({ panes }) => panes.includes(pane.id))?.name, this.pcs.views().length > 1 && view.name].filter(Boolean).join(" · "));
+      if (aloud && !old && !this.#sees({ key, address, pane, question })) this.say?.({ key, address, pane, question }, [workspacesOf(view).find(({ panes }) => panes.includes(pane.id))?.name, this.pcs.views().length > 1 && view.name].filter(Boolean).join(" · "));
       if (!news) continue;
       if (!shown || document.hasFocus()) void sounds?.then((loaded) => { loaded?.sound(question || pane.failed ? "question" : "done", key, shown, question !== undefined || pane.since !== undefined); });
       if (!old) found.push({ key, address, pane, question });
-      else if (document.hidden && !this.#shown.some((item) => item.key === key) && this.tells.show({ key, address, pane, question })) this.#shown.push({ key, address, pane, question });
+      else this.unseen?.({ key, address, pane, question });
     }
     this.#known.set(address, known);
     return found;

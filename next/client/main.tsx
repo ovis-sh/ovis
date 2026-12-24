@@ -1,7 +1,7 @@
 import "./old.ts";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { alertsMissed, alertTrouble, stayOn, tellHere } from "./alerts.ts";
+import { alertsNow, alertTrouble, stayOn, tellHere, TURNED } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
@@ -241,22 +241,18 @@ async function start(): Promise<void> {
   window.addEventListener("online", () => { all.wake(); outbox.wake(); });
 
   tellHere();
-  const warn = (error: unknown): void => { console.warn(error); }, alone = () => import("./alone.ts");
-  // the bell is not to say that they come where the last one was refused
-  void stayOn().then(alertTrouble).catch(warn);
+  const warn = (error: unknown): void => { console.warn(error); };
 
   const named = new URLSearchParams(location.search).get("ws");
   if (named !== null) void withOld().then(({ follow }) => { follow(all, begun, named); }).catch(warn);
-  const news = new News(all, outbox, {
-    say: (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); },
-    // a push says it better where one comes
-    show: (item) => {
-      if (!alertsMissed()) return false;
-      alone().then(({ show }) => show(item)).catch(warn);
-      return true;
-    },
-    over: (item) => { alone().then(({ over }) => over(item)).catch(warn); },
-  });
+  const news = new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); });
+  const look = (): void => { if (alertsNow() === "page") import("./alone.ts").then(({ begin }) => { begin(news, all); }).catch(warn); };
+  for (const type of ["storage", TURNED]) window.addEventListener(type, look);
+  look();
+  // the bell is not to say that they come where the last one was refused
+  const ask = (): void => { if (SERVED && !document.hidden) alertTrouble().catch(warn); };
+  void stayOn().catch(warn).then(ask);
+  document.addEventListener("visibilitychange", ask);
   root.render(<StrictMode><Held as="page"><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other

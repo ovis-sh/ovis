@@ -129,7 +129,7 @@ export function PaneScreen(props: ScreenProps) {
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
       ...offered,
       ...narrow ? boxes : [],
-      ...!roomy && alerts.can ? [{ icon: alerts.icon, label: t.alerts, hint: t.alertsNow(alerts.on), act: alerts.turn }] : [],
+      ...!roomy && alerts.can ? [{ icon: alerts.icon, label: t.alerts, hint: t.alertsNow(alerts.is), act: alerts.turn }] : [],
       // on a phone both have their buttons in sight, and no keys
       ...narrow ? [] : [
         { icon: other.icon, label: shown ? t.toFace.chat : t.toFace.terminal, keys: written("face"), act: () => { if (toOther) go(toOther, true); }, uses: isOwn(address) && use(...viewed(kind(other.face), "header", pane.agent)) },
