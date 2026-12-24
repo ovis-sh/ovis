@@ -36,7 +36,7 @@ it("takes the part of a path that the address of a page fills in, and no rest of
 });
 
 it("knows a file in code by its look", () => {
-  each(isPath, ["README.md", "a/b.ts#L3", "/tmp/a.log", "main.c", "tool.ts", "~/My Docs/notes v2.md:3", "docs/화면 캡처.png", "C:\\repo\\a.ts", "C:/repo/a.ts", "C:\\repo/src/a.ts", "..\\a\\b.ts", "Main.java", "a/b.length", "user.name:3", "go.mod", ".env", "Makefile", "analysis.R", "IMG_1.JPG", "[id].tsx", "@/lib/utils.ts"],
+  each(isPath, ["README.md", "a/b.ts#L3", "/tmp/a.log", "main.c", "tool.ts", "~/My Docs/notes v2.md:3", "docs/화면 캡처.png", "C:\\repo\\a.ts", "C:/repo/a.ts", "C:\\repo/src/a.ts", "..\\a\\b.ts", "Main.java", "a/b.length", "user.name:3", "go.mod", ".env", "Makefile", "analysis.R", "IMG_1.JPG", "bun.lock", "[id].tsx", "@/lib/utils.ts"],
     ["bun test", "1.2.3", "a/b", "foo()", "process.env", "Math.random", "bun scripts/check.ts", "a.ts b.ts", "my notes.md", "user.name", "items.map", "Math.log", "Node.js", "vercel/next.js", "example.com/a.html", "/api/users.json", ".d.ts", "$HOME/a/b.json"]);
   // words of a program with the end of a file
   each(isPath, [], ["res.json", "self.db", "this.state.db", "np.log", "threading.Lock", "ContentType.JSON", "@mock.patch", "unittest.mock.patch"]);

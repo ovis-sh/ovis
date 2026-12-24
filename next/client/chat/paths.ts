@@ -26,7 +26,7 @@ const AT = /(?::\d+)+(?:-\d+)?$|#L[\d-L]+$/;
 /** Names of code that look like files. One by one: `tool.ts`, `os.py` and `Math.js` are files. */
 const NONE = /^(?:(?:Node|Next|Nuxt|Vue|Three|Express)\.js|process\.(?:env|argv|cwd|exit|platform|std(?:out|err|in))(?:\.\w+)?|Math\.(?:random|floor|ceil|round|max|min|abs|pow|sqrt|trunc|sign|log)|JSON\.(?:parse|stringify)|console\.(?:log|error|warn|info|debug)|Object\.(?:keys|values|entries|assign|freeze)|Array\.(?:from|isArray)|Promise\.(?:all|race|any|allSettled|resolve|reject)|Number\.(?:isFinite|isInteger|parseInt|parseFloat)|tool\.(?:monitor|read|bash|grep|write|edit)|os\.(?:path|environ|getcwd|getenv)|sys\.(?:argv|path|exit|stdout|stderr)|window\.(?:location|history|open)|document\.(?:body|title|cookie))$/;
 /** What a program calls on something of its own: `res.json`, `self.db`, `np.log`. */
-const CALLED = /^(?:(?:self|this|cls)\.[\w.]+|(?:\w+\.)*(?:res|resp|response|req|request|r|self|this|cls|ctx|np|numpy|pd|df|torch|tf|math|mock|threading|asyncio|itertools|axios|router|logger|moment|std|stream|obj|mutex|iterator|bun|effect|x|_))\.(?:json|log|diff|patch|lock|zip|sql|db|html|fig|conf|c|h|ex|exe|iso|dat|ods|doc|csv|pdf)$/i;
+const CALLED = /^(?:(?:self|this|cls)\.[\w.]+|(?:\w+\.)*(?:res|resp|response|req|request|r|self|this|cls|ctx|np|numpy|pd|df|torch|tf|math|mock|threading|asyncio|itertools|axios|router|logger|moment|std|stream|obj|mutex|iterator|effect|x|_))\.(?:json|log|diff|patch|lock|zip|sql|db|html|fig|conf|c|h|ex|exe|iso|dat|ods|doc|csv|pdf)$/i;
 /** A command that has the path of its program: with an option, out of a folder of programs, or `./run a.ts`. */
 const COMMAND = / --?[a-z]|(?:^|\/)\.?s?bin\/[^/ ]+ |^\.{1,2}\/[^ ]+ /i;
 /** `example.com/a.html` is a page, and `/api/users.json` one that a program asks for. On a Mac a program is a folder, `Ovis.app`. */
@@ -38,10 +38,10 @@ const lastOf = (path: string): string => path.replace(AT, "").split(/[\\/]/).at(
 /** `1.0/2.5` is none. */
 const hasWord = (path: string): boolean => ONE.test(lastOf(path)) || /\p{L}/u.test(path.replace(AT, "").replace(/\.[A-Za-z\d]{1,8}$/, ""));
 function endsAsFile(name: string): boolean {
-  const at = name.lastIndexOf("."), end = name.slice(at + 1);
+  const at = name.lastIndexOf("."), before = name.slice(0, at), end = name.slice(at + 1);
   if (at < 1 || !ENDS.has(end.toLowerCase())) return false;
   // `SCAN_1.PDF`, but neither `ContentType.JSON` nor `threading.Lock`
-  return !/[A-Z]/.test(end) || (end === end.toUpperCase() && !/^[^\d_-]*[a-z][^\d_-]*$/.test(name.slice(0, at)));
+  return !/[A-Z]/.test(end) || (end === end.toUpperCase() && (!/[a-z]/.test(before) || /[\d_-]/.test(before)));
 }
 /** Whether it is surely a file, by its end or by a line behind it, and may be shown by its name alone. */
 export const isSure = (path: string): boolean => !/\s/.test(path) && (AT.test(path) || ONE.test(lastOf(path)) || endsAsFile(lastOf(path)));
@@ -71,7 +71,8 @@ const DEEP = /\/.*\/[^/]*\.[a-z][a-z\d]+$/;
  * between them. `goesOn`: what stands right before it belongs to its first word.
  */
 export function pathsIn(text: string, goesOn = false): (string | { path: string })[] {
-  if (!/[/@.]/.test(text)) return [text];
+  // most texts name none, and there are many of them
+  if (!/[/@]|[\p{L}\p{N}]\.[A-Za-z]/u.test(text)) return [text];
   const parts: (string | { path: string })[] = [];
   let start = 0, from = 0;
   for (const run of runs(text)) {
