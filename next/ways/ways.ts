@@ -1049,7 +1049,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.locator(".pane nav a"));
     const at = async (path: string): Promise<void> => { await page.waitForURL(`**${path}`); };
     // in the order of the list, and round again
-    for (const pane of ["refund", "pay", "refund"]) { await page.keyboard.press("ControlOrMeta+Shift+Digit1"); await at(`/pane/${pane}`); }
+    for (const pane of ["refund", "pay", "refund"]) { await page.keyboard.press("ControlOrMeta+Shift+Digit1"); await at(`/pane/${pane}`); await see(page.locator(`.pane nav a[href$="/pane/${pane}"][aria-current]`).first()); }
     await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
     await at("/pane/refund/terminal");
     await page.keyboard.press("ControlOrMeta+Shift+KeyJ");

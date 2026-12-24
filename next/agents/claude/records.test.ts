@@ -48,6 +48,12 @@ it.each([
   expect(await shown(...lines())).toEqual({ notes: [card], background: undefined });
 });
 
+it("leaves the first line of a report set in as it was", async () => {
+  const code = "    const x = 1;\n\nThat is all.", origin = { kind: "peer", senderTaskId: "a1", body: `[Subagent hand-back] The text below is its report.\n${code.replace(/^/gm, "  ")}` };
+  expect((await shown(user(notice('Agent "Look" finished', `\n${code}\n`)))).notes).toMatchObject([{ text: code }]);
+  expect((await shown(user("Another session", { origin }))).notes).toMatchObject([{ text: code }]);
+});
+
 it("tells the reports of two subagents, and of two runs of one, apart", async () => {
   const [first, second] = [notice('Agent "Look" finished', "All is well.", "completed", "t1"), notice('Agent "Look" was stopped', "", "killed", "t2")], other = first.replaceAll("a1", "a2");
   expect((await shown(queued(first), queued(other), user(first), user("wait", { promptSource: "typed", permissionMode: "default" }), user(other), queued(second), user(second))).notes)
