@@ -8,7 +8,7 @@ import { later } from "../later.ts";
 import { change as ask } from "../layout.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
-import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
+import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, paneOf, tabsOf } from "../pcs.ts";
 import { isRead } from "../read.ts";
@@ -48,7 +48,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
     setMade(null);
     if (made.from === screenAt(location.href)) go(linkTo(pc, made.pane, "terminal"), true);
   });
-  useEffect(() => () => setAsked(null), [shown?.id]);
+  useEffect(() => () => setAsked(null), [pc?.address, shown?.id]);
 
   const change = async (what: Change): Promise<boolean | null> => {
     setFailed(null);
@@ -116,6 +116,9 @@ export function Naming({ label, name, onName }: { label: string; name: string; o
   );
 }
 
+/** What a tab is called, by itself after the agent in it. */
+export const nameOfTab = (pc: PcView, tab: Tab, place: number, agent = panesIn(tab.shape).map((id) => paneOf(pc, id)).find((pane) => pane?.agent)): string => tab.name ?? agent?.title ?? t.tab(place + 1);
+
 const PRESSING = ["blocked", "working", "done"] as const;
 
 /** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
@@ -130,7 +133,7 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
         if (!front) return null;
         const states = panes.filter(({ agent }) => agent).map((one) => isRead(seen, `${pc.address}|${one.id}`, one) ? "idle" : one.status);
         const status = PRESSING.find((state) => states.includes(state)) ?? "idle", background = panes.every((one) => one.status !== "working" || one.background);
-        const key = `tab:${tab.id}`, agent = front.agent ? front : panes.find((one) => one.agent), label = tab.name ?? agent?.title ?? t.tab(place + 1);
+        const key = `tab:${tab.id}`, agent = front.agent ? front : panes.find((one) => one.agent), label = nameOfTab(pc, tab, place, agent);
         const choices: Choice[] = [
           ...narrow && panes.length > 1 ? panes.map((one, at): Choice => ({ icon: SquareTerminal, label: one.title, hint: `${at + 1}/${panes.length}`, href: linkTo(pc, one.id), replace: true })) : [],
           ...layout.may ? [
@@ -142,10 +145,12 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
         ];
         return (
           <div key={tab.id} ref={on ? here : undefined} data-on={on || undefined}
-            onContextMenu={narrow ? undefined : (event) => { event.preventDefault(); event.currentTarget.querySelector<HTMLElement>("[aria-haspopup]")?.click(); }}
+            data-menu={layout.may ? key : undefined}
             className="group flex h-11 max-w-56 flex-none items-center text-sm text-dim data-on:bg-tab data-on:font-semibold data-on:text-strong wide:h-7.25 wide:min-w-30 wide:rounded-sm wide:border wide:border-transparent wide:tracking-tight wide:hover:bg-row-hover wide:data-on:border-hair-strong wide:data-on:shadow-edge">
             {layout.naming === key ? <span className="flex w-40 px-1.5"><Naming label={t.renameTab} name={label} onName={(name) => { layout.name(null); if (name) void layout.change({ do: "name_tab", tab: tab.id, name }); }} /></span> : <>
-              <a href={linkTo(pc, front.id)} data-replace aria-current={on ? "page" : undefined} onMouseDown={(event) => event.preventDefault()} onDoubleClick={layout.may ? () => layout.name(key) : undefined} className="flex h-full min-w-0 flex-1 items-center gap-1 pl-2 wide:gap-1.5">
+              <a href={linkTo(pc, front.id)} data-replace aria-current={on ? "page" : undefined} onMouseDown={(event) => { if (event.button !== 1) event.preventDefault(); }} onDoubleClick={layout.may ? () => layout.name(key) : undefined}
+                // the second press of a double one could close the next tab. Linux pastes with this button into what has the focus, which is this link by then
+                onAuxClick={layout.may ? (event) => { if (event.button !== 1) return; event.preventDefault(); if (event.detail < 2) layout.close(tab); } : undefined} className="flex h-full min-w-0 flex-1 items-center gap-1 pl-2 wide:gap-1.5">
                 {agent ? <Mark agent={agent.agent} size={14} /> : !narrow && <Terminal size={14} className="flex-none" aria-hidden />}<span className="truncate">{label}</span>
                 {panes.length > 1 && <small className="flex-none text-xs font-normal text-dim tabular-nums">{ids.indexOf(front.id) + 1}/{ids.length}</small>}
                 <span className="grid flex-none place-items-center empty:hidden wide:ml-auto">{!away && <StatusSign status={status} failed={panes.some((one) => one.failed)} background={background} />}</span>
@@ -161,9 +166,6 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
     </nav>
   );
 }
-
-/** A tool in a row that is not as high as a button. */
-export const SMALL = "relative grid size-6.5 flex-none place-items-center rounded-sm text-dim hover:bg-hover touch:size-11";
 
 export const splits = (pane: string, layout: Layout): Choice[] => [
   { icon: Columns2, label: t.splitRight, act: () => void layout.change({ do: "split", pane, to: "right" }) },

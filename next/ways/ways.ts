@@ -221,7 +221,7 @@ export const WAYS: Ways = {
     // nor does new work begin on any PC
     await page.getByRole("button", { name: "More" }).tap();
     await see(page.getByText("Copy link"));
-    deepEqual([await page.getByText("New tab here").count(), await page.getByText("Close the workspace").count()], [0, 0]);
+    deepEqual([await page.getByText("New tab here").count(), await page.getByText("Close workspace").count()], [0, 0]);
     await open("/next/new");
     await see(page.getByText("This device can only watch."));
     equal(await page.getByRole("button", { name: "Start" }).count(), 0);
@@ -420,6 +420,8 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);
     pc.change("pay", { status: "working" });
+    // the way to stop comes where the other button was, and a double tap on that one is none on this
+    await Bun.sleep(1_000);
     await page.getByRole("button", { name: "Stop" }).tap();
     await until(() => pc.typed.length === 3);
     deepEqual(pc.typed, ["pay gets run the load test", "pay gets look /shop/.ovis/shot.png", "pay stops"]);
@@ -427,6 +429,59 @@ export const WAYS: Ways = {
     // its turn is over, and only what it started goes on
     pc.change("pay", { background: true });
     await gone(page.getByRole("button", { name: "Stop" }));
+  } },
+
+  "a file is found behind @ by a few letters, anywhere in a message": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const rows = page.getByRole("option");
+    await box(page).fill("이 파일@idem");
+    await see(rows.filter({ hasText: "idempotency.ts" }));
+    await rows.filter({ hasText: "idempotency.ts" }).tap();
+    equal(await box(page).inputValue(), "이 파일@src/lib/idempotency.ts ");
+    equal(await rows.count(), 0);
+    await box(page).fill("mail me@idem");
+    await Bun.sleep(300);
+    equal(await rows.count(), 0);
+    await box(page).fill("see @pay");
+    await see(rows.filter({ hasText: "payments.ts" }));
+    await box(page).press("Enter");
+    equal(await box(page).inputValue(), "see @src/routes/payments.ts ");
+    deepEqual(pc.typed, []);
+  } },
+
+  "a long paste comes as a file, Escape stops, and Tab takes the suggestion": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle", suggestion: "run the load test" });
+    await open();
+    const paste = (text: string): Promise<void> => box(page).evaluate((field, text) => {
+      const { DataTransfer, ClipboardEvent } = globalThis as unknown as { DataTransfer: new () => { setData(type: string, text: string): void }; ClipboardEvent: new (type: string, init: object) => unknown };
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      (field as unknown as { dispatchEvent(event: unknown): void }).dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    }, text);
+    await box(page).press("Tab");
+    equal(await box(page).inputValue(), "run the load test");
+    const long = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+    await paste(long);
+    await paste(long);
+    await see(page.getByText("pasted-text-2.txt"));
+    equal(await box(page).inputValue(), "run the load test");
+    await page.getByRole("button", { name: "Paste as text" }).first().tap();
+    await until(async () => await box(page).inputValue() === `run the load test${long}`);
+    equal(await page.getByText("pasted-text.txt").count(), 0);
+    await page.getByRole("button", { name: "Remove pasted-text-2.txt" }).tap();
+    await box(page).fill("x".repeat(19_950));
+    await see(page.getByText("50 characters left"));
+    await box(page).fill("/nosuch");
+    await see(page.getByText("No command matches."));
+    await box(page).fill("wait");
+    pc.change("pay", { status: "working" });
+    await gone(page.getByRole("button", { name: "Stop" }));
+    await box(page).press("Escape");
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay stops"]);
+    equal(await box(page).inputValue(), "wait");
   } },
 
   "what is counted is said before anything is, where somebody can read it, and then only names are told": { async walk({ page, pc, open }) {
@@ -1186,7 +1241,7 @@ export const WAYS: Ways = {
       globalThis.ovisWay = {
         home: "/next/app/#", served: false, fetch: handed, openSocket: () => { throw new Error("none here"); },
         address: async (url, over) => { if (told.push("address " + url) === 1) throw new Error("no way just now"); const made = URL.createObjectURL(await (await handed(url)).blob()); over.addEventListener("abort", () => URL.revokeObjectURL(made)); return made; },
-        openAlone: (url) => { told.push("alone " + url); }, download: (url) => { told.push("download " + url); }, today: (pc = "", pane = "") => "/today" + pc + "/" + pane,
+        openAlone: (url) => { told.push("alone " + url); }, download: async (url) => { told.push("download " + url); return null; }, today: (pc = "", pane = "") => "/today" + pc + "/" + pane,
       };
     }`);
     pc.files.set("/home/me/shop/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>');
@@ -1223,6 +1278,78 @@ export const WAYS: Ways = {
     await see(page.getByRole("link", { name: "README.md" }));
     // what panes and files are called stays behind the hash
     deepEqual([past, asked.filter((path) => /pane|\.svg/.test(path) && !path.includes("/v1/"))], [[], []]);
+  } },
+
+  "a device that reaches several PCs by itself shows each once and by the name it has for it, and asks the one that is meant": { async walk({ page, pc, pcs, open }) {
+    const own = pc.entities.get("pc") as Pc;
+    // the page's PC passes on to the Mac mini as well, and alone to the other
+    pc.put({ ...own, server: "s-own", others: [{ id: "mini", name: "맥미니", server: "s-mini" }, { id: "hatch", name: "호스트해치", server: "s-hatch" }] });
+    // what this device does not know of it yet, it says itself
+    const mini = pcs.get("mini")!;
+    mini.put({ ...mini.entities.get("pc") as Pc, server: "s-mini" });
+    await page.addInitScript(`{
+      const list = (mini) => [{ address: "/pc/own", id: null, name: "Desk", server: "s-own" }, { address: "/pc/mini", id: "phone-mini", name: mini }];
+      let now = list("Kitchen"), changed = [];
+      globalThis.rename = (mini) => { now = list(mini); for (const one of changed) one(); };
+      globalThis.ovisWay = {
+        home: "/next/app/#", served: false, page: null, openSocket: () => { throw new Error("none here"); },
+        // the PC of the page is asked at no address, as an Ovis serves it
+        fetch: async (url, init) => sessionStorage.closed && url.startsWith("/pc/mini/") ? new Response("{}", { status: 503 }) : fetch(url.replace(/^\\/pc\\/own/, ""), init),
+        openAlone: () => {}, today: () => "/today", pcs: { list: () => now, follow: (one) => { changed.push(one); } },
+      };
+    }`);
+    await open("/next/app/");
+    const names = (): Promise<string[]> => page.evaluate<string[]>(`["Desk", "Kitchen", "Attic", "맥미니", "호스트해치", "쓰래드리퍼"].filter((name) => [...document.querySelectorAll("button, h2, h3, span")].some((at) => at.childElementCount === 0 && at.textContent.trim() === name))`);
+    await see(page.getByRole("link", { name: /cli-tools/ }));
+    await see(page.getByRole("link", { name: /landing/ }));
+    await until(async () => (await names()).join() === "Desk,Kitchen,호스트해치");
+    equal(await page.getByRole("link", { name: /cli-tools/ }).count(), 1);
+    await page.evaluate("rename('Attic')");
+    await see(page.getByText("Attic", { exact: true }));
+    await page.getByRole("link", { name: /cli-tools/ }).tap();
+    await write(page, "이어서 해줘");
+    await until(() => pcs.get("mini")!.typed.length === 1);
+    equal(pc.typed.length, 0);
+    // what was kept of it says later on which PC it is
+    await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const [store] = target.result.objectStoreNames, asked = target.result.transaction(store).objectStore(store).getKey("pc:/pc/mini");
+      asked.onsuccess = () => { target.result.close(); done(asked.result !== undefined); };
+    }; })`));
+    // its own way is gone. The list shows it by that all the same, and an address through the page's PC still opens it
+    await page.evaluate("sessionStorage.closed = '1'");
+    pcs.get("mini")!.cut();
+    await open("/next/app/");
+    await see(page.getByText("Kitchen", { exact: true }));
+    await see(page.getByRole("link", { name: /landing/ }));
+    await until(async () => (await names()).join() === "Desk,Kitchen,호스트해치");
+    await open("/next/app/#/pc/own/pc/mini/pane/flag");
+    await write(page, "다른 길로");
+    await until(() => pcs.get("mini")!.typed.length === 2);
+    equal(pc.typed.length, 0);
+  } },
+
+  "on an origin of several PCs, what waits for an agent of one goes to no pane of another that is called the same": { async walk({ page, pc, pcs, open }) {
+    pc.put({ ...pcs.get("hatch")!.entities.get("pane:copy") as Pane, title: "책상의 문구" });
+    await page.addInitScript(`{
+      const list = [{ address: "/pc/own", id: null, name: "Desk" }];
+      globalThis.ovisWay = {
+        home: "/next/app/#", served: false, page: "own", fetch: (url, init) => fetch(url.replace(/^\\/pc\\/own/, ""), init), openSocket: () => { throw new Error("none here"); },
+        openAlone: () => {}, today: () => "/today", pcs: { list: () => list, follow: () => {} },
+      };
+      if (!localStorage.seeded) {
+        localStorage.seeded = "1";
+        for (const [of, comment] of [["copy", "of some page"], ["remote:own:copy", "for the desk"], ["remote:hatch:copy", "for the hatch"]])
+          localStorage["ovis:reply-comments:" + of] = JSON.stringify([{ id: of, quote: "a word", comment }]);
+      }
+    }`);
+    for (const [at, to, said] of [["/pc/own/pc/hatch", pcs.get("hatch")!, "for the hatch"], ["/pc/own", pc, "for the desk"]] as const) {
+      await open("/next/app/");
+      await open(`/next/app/#${at}/pane/copy`);
+      await see(page.getByRole("button", { name: /1 comment / }));
+      await write(page, "이것도");
+      await until(() => to.typed.length === 1);
+      deepEqual(["of some page", "for the desk", "for the hatch"].filter((words) => to.typed[0]!.includes(words)), [said]);
+    }
   } },
 
   "a file the chat names opens beside it on a PC, and on a phone in its place": { async walk({ page, open }) {
@@ -1360,7 +1487,7 @@ export const WAYS: Ways = {
     equal(pc.typed.at(-1), JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4" } }));
 
     await page.getByRole("button", { name: "More" }).tap();
-    await page.getByRole("button", { name: "Close the workspace" }).tap();
+    await page.getByRole("button", { name: "Close workspace" }).tap();
     await see(page.getByText(/All 4 terminals in it end/));
     await page.getByRole("button", { name: "Close", exact: true }).tap();
     await see(page.getByRole("link", { name: /cli-tools/ }));
@@ -1473,7 +1600,7 @@ export const WAYS: Ways = {
   "the question before a workspace is closed goes away with the workspace it asks about": { async walk({ page, pc, open }) {
     await open("/next/pane/pay");
     await page.getByRole("button", { name: "More" }).tap();
-    await page.getByRole("button", { name: "Close the workspace" }).tap();
+    await page.getByRole("button", { name: "Close workspace" }).tap();
     await see(page.getByText(/terminals in it end/));
     // as a tapped alert does
     await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
@@ -1979,6 +2106,27 @@ export const WAYS: Ways = {
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
     await page.waitForURL("**/next/");
     await see(search(page));
+  } },
+
+  "the sizes, the font and the width somebody chose for their chats hold here too": { async walk({ page, open }) {
+    const measure = async (): Promise<{ said: number; app: number; font: string; wide: string }> => {
+      await page.locator(".says").first().waitFor();
+      return page.evaluate(`(() => {
+        const of = (what) => getComputedStyle(document.querySelector(what)), box = of(".composer");
+        return { said: parseFloat(of(".says").fontSize), app: parseFloat(of("body").fontSize), font: box.fontFamily, wide: box.maxWidth };
+      })()`);
+    };
+    await open("/next/pane/pay");
+    const usual = await measure();
+    equal(usual.app, 14);
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize: 21, chatFontSize: 28, chatWidth: "wide", chatFontFamily: "Georgia" }))`);
+    await page.reload();
+    const chosen = await measure();
+    // larger than the largest there is
+    equal(chosen.app, 20);
+    equal(chosen.said, usual.said * 2);
+    ok(chosen.font.startsWith("Georgia, "), chosen.font);
+    ok(chosen.wide !== usual.wide, chosen.wide);
   } },
 
   "a PC that falls silent is told of though nothing closed": { async walk({ page, pcs, open }) {
