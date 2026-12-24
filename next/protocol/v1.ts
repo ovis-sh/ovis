@@ -329,9 +329,14 @@ export type Entry = z.infer<typeof Entry>;
 
 /**
  * What a program runs: the model by the name it takes itself and as a person reads it, and how hard it thinks, null where
- * nothing says so. What is left out is not known or, after `after`, as it was.
+ * nothing says so. `context`: how many tokens the conversation takes of the `window` there is for it, null where
+ * that is not known now. `plans`: it is in plan mode, where it changes nothing. What is left out is not known or, after
+ * `after`, as it was.
  */
-export const Runs = z.object({ model: z.optional(z.object({ id: z.string(), name: z.string() })), effort: z.optional(z.nullable(z.string())) });
+export const Runs = z.object({
+  model: z.optional(z.object({ id: z.string(), name: z.string() })), effort: z.optional(z.nullable(z.string())),
+  context: z.optional(z.nullable(z.object({ used: z.number(), window: z.number() }))), plans: z.optional(z.boolean()),
+});
 export type Runs = z.infer<typeof Runs>;
 
 /**

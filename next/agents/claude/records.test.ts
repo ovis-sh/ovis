@@ -1,5 +1,6 @@
 import { afterAll, expect, it } from "bun:test";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Json } from "../jsonl.ts";
@@ -70,4 +71,22 @@ it("takes a task for ended by its notice, whatever its report quotes", async () 
   expect(await shown(user(notice('Agent "Look" is waiting on its own background work', "")))).toEqual({ notes: [], background: true });
   // it goes on by a message after its end
   expect(await shown(user(notice('Agent "Look" finished', "Seen")), user([{ type: "tool_result", tool_use_id: "t2", content: "Resuming agent look" }], { toolUseResult: { success: true, resumedAgentId: "a1" } }))).toMatchObject({ background: true });
+});
+
+it("says how full its memory is only by the size Claude Code told for this conversation and this model", async () => {
+  const home = process.env["HOME"], project = join(folder, "projects", "p"), kept = join(folder, ".herdr", "statusline-context"), session = crypto.randomUUID(), file = join(project, `${session}.jsonl`);
+  for (const place of [project, kept]) mkdirSync(place, { recursive: true });
+  process.env["HOME"] = folder;
+  try {
+    const answer = (model: string, input: number): Json => line({ type: "assistant", message: { model, content: [{ type: "text", text: "ok" }], usage: { input_tokens: 2, cache_creation_input_tokens: 1_000, cache_read_input_tokens: input, output_tokens: 900 } } });
+    const read = async (...lines: Json[]) => { appendFileSync(file, lines.map((value) => `${JSON.stringify(value)}\n`).join("")); return (await records.read(file))!.runs; };
+    expect(await read(user("go", { permissionMode: "plan" }), answer("claude-opus-5-6", 40_000))).toMatchObject({ context: null, plans: true });
+    writeFileSync(join(kept, `${createHash("sha256").update(realpathSync(folder)).digest("hex").slice(0, 16)}-${session}.json`), JSON.stringify({ session_id: session, model: "claude-opus-5-6", window: 1_000_000 }));
+    expect(await read({ type: "permission-mode", permissionMode: "default" })).toMatchObject({ context: { used: 41_002, window: 1_000_000 }, plans: false });
+    // a subagent has a memory of its own, and another model may have another size
+    expect(await read({ ...answer("claude-opus-5-6", 900_000), isSidechain: true })).toMatchObject({ context: { used: 41_002 } });
+    expect(await read(answer("claude-haiku-4-5", 50_000))).toMatchObject({ context: null });
+    // after it was shortened nobody knows until the next answer
+    expect(await read(answer("claude-opus-5-6", 50_000), line({ type: "system", subtype: "compact_boundary", content: "Conversation compacted" }))).toMatchObject({ context: null });
+  } finally { process.env["HOME"] = home; }
 });

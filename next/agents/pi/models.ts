@@ -9,11 +9,19 @@ const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 export const modelOf = (provider: unknown, id: unknown): Runs["model"] =>
   typeof provider === "string" && typeof id === "string" && provider && id ? { id: `${provider}/${id}`, name: id } : undefined;
 
-/** Its record says all of it, but only once there is an answer. Under its box stands `(stub) stub-large • medium`, or without whom it is from; a model that does not reason has no level. */
+const SIZES: Readonly<Record<string, number>> = { "": 1, k: 1e3, M: 1e6 };
+/**
+ * Its record says the model and the effort, but only once there is an answer. Under its box stands `1.0%/200k (auto)`, with a `?`
+ * for what is used until it knows that, and `(stub) stub-large • medium`, or without whom it is from; a model that does not
+ * reason has no level.
+ */
 export function runs(screen: Screen, recorded: Runs | null): Runs {
-  if (!recorded || (recorded.model && recorded.effort !== undefined)) return recorded ?? {};
-  const [, provider, id, level] = [...Bun.stripANSI(screen).matchAll(/^\S.*%\/\S+ .* {2,}(?:\(([^() ]+)\) )?(\S+)(?: • (?:thinking )?(off|minimal|low|medium|high|xhigh|max))?\s*$/gm)].at(-1) ?? [];
-  return id ? { model: modelOf(provider, id) ?? { id, name: id }, effort: level ?? null, ...recorded } : recorded;
+  const [, used, window, unit, provider, id, level] = [...Bun.stripANSI(screen).matchAll(/^(?:.* )?([\d.]+%|\?)\/([\d.]+)([kM]?) .* {2,}(?:\(([^() ]+)\) )?(\S+)(?: • (?:thinking )?(off|minimal|low|medium|high|xhigh|max))?\s*$/gm)].at(-1) ?? [];
+  if (!id) return recorded ?? {};
+  const size = Number(window) * SIZES[unit!]!, context = used === "?" ? null : { used: Math.round(parseFloat(used!) / 100 * size), window: size };
+  // the record says nothing new of them, or all there is
+  if (!recorded || (recorded.model && recorded.effort !== undefined)) return { ...recorded, context };
+  return { model: modelOf(provider, id) ?? { id, name: id }, effort: level ?? null, ...recorded, context };
 }
 
 /** What pi and the programs made from it are asked, and what they do for it. */

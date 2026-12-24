@@ -1,7 +1,9 @@
-import { readdir, readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { createHash } from "node:crypto";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import * as z from "zod/mini";
 import type { Records } from "../agent.ts";
+import { homedir, readJson } from "../homes.ts";
 import { modelOf, runsAfter } from "./models.ts";
 import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, type Told } from "../jsonl.ts";
 
@@ -144,13 +146,28 @@ function tell(line: Json): Told[] {
       return [{ type: block["type"] === "text" || line["thinkingDisplay"] === "updates" ? "text" : "thinking", at, text }, ...isLast ? [{ type: "over" as const }] : []];
     }), ...ranOn(line)];
     // where a conversation is shortened its summary follows
-    case "system": return line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [] : note(line["content"]);
+    case "system": return line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"]);
     default: return [];
   }
 }
 
-/** What an answer ran at. Claude Code signs what it says itself as `<synthetic>`. */
-const ranOn = (line: Json): Told[] => /^<|^$/.test(line["message"]["model"] ?? "") ? [] : [{ type: "runs", runs: { model: modelOf(line["message"]["model"]), ..."effort" in line && { effort: line["effort"] ?? null } } }];
+/** What an answer ran at, and how much it had to read. Claude Code signs what it says itself as `<synthetic>`. `read` below knows the window. */
+const ranOn = (line: Json): Told[] => {
+  const { model = "", usage = {} }: Json = line["message"], used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].reduce((sum, key) => sum + (Number(usage[key]) || 0), 0);
+  return /^<|^$/.test(model) ? [] : [{ type: "runs", runs: { model: modelOf(model), ..."effort" in line && { effort: line["effort"] ?? null }, ...used > 0 && { context: { used, window: 0 } } } }];
+};
+const planning = ({ permissionMode: mode }: Json): Told[] => typeof mode === "string" ? [{ type: "runs", runs: { plans: mode === "plan" } }] : [];
+
+const Kept = z.object({ session_id: z.string(), model: z.string(), window: z.number() });
+/**
+ * How much the model of this conversation takes. Its record does not say, and of one model there may be two sizes. What
+ * Claude Code gives the status line that Ovis puts in for it does, and that keeps it.
+ */
+async function windowOf(record: string, model: string | undefined): Promise<number | null> {
+  const session = basename(record, ".jsonl"), folder = await realpath(dirname(dirname(dirname(record)))).catch(() => "");
+  const kept = await readJson(join(homedir(), ".herdr", "statusline-context", `${createHash("sha256").update(folder).digest("hex").slice(0, 16)}-${session}.json`), Kept);
+  return kept?.session_id === session && kept.model === model && kept.window > 0 ? kept.window : null;
+}
 
 /** What a tool started that goes on: a command, a watch, a subagent or a workflow; or a subagent that had ended and goes on by a message. */
 const startedBy = (result: Json | undefined): string | undefined =>
@@ -168,7 +185,25 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 const printed = (text: string): string | null =>
   /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
 
+const kept = jsonlRecords({
+  of, tell: (line) => line["isSidechain"] ? [] : [...tell(line), ...planning(line)],
+  about(record, lines) {
+    const resume = basename(record, ".jsonl"), folder = lines.find((line) => typeof line["cwd"] === "string")?.["cwd"] as string | undefined;
+    // a conversation that goes on from another begins with that one's lines, its title too
+    const named = (key: string) => lines.findLast((line) => line[key] && line["sessionId"] === resume)?.[key] as string | undefined;
+    return folder ? { resume, folder, title: named("customTitle") ?? named("aiTitle") } : null;
+  },
+  place: (line) => typeof line["uuid"] !== "string" || line["isSidechain"] ? null
+    : { id: line["uuid"], parent: line["parentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined },
+});
 export const records: Records = {
+  ...kept,
+  async read(record, from) {
+    const stretch = await kept.read(record, from), { context, model } = stretch?.runs ?? {};
+    if (!context) return stretch;
+    const window = await windowOf(record, model?.id);
+    return { ...stretch!, runs: { ...stretch!.runs, context: window === null ? null : { ...context, window } } };
+  },
   async own({ processes }, records) {
     for (const { pid } of processes) {
       const note = await noteOf(pid);
@@ -177,15 +212,4 @@ export const records: Records = {
       return own && !note["parkedJobId"] && await isOf(pid, String(note["procStart"])) ? own : undefined;
     }
   },
-  ...jsonlRecords({
-    of, tell,
-    about(record, lines) {
-      const resume = basename(record, ".jsonl"), folder = lines.find((line) => typeof line["cwd"] === "string")?.["cwd"] as string | undefined;
-      // a conversation that goes on from another begins with that one's lines, its title too
-      const named = (key: string) => lines.findLast((line) => line[key] && line["sessionId"] === resume)?.[key] as string | undefined;
-      return folder ? { resume, folder, title: named("customTitle") ?? named("aiTitle") } : null;
-    },
-    place: (line) => typeof line["uuid"] !== "string" || line["isSidechain"] ? null
-      : { id: line["uuid"], parent: line["parentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined },
-  }),
 };
