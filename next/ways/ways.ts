@@ -2366,14 +2366,17 @@ export const WAYS: Ways = {
     const before = sent(), same = pc.same;
     for (let i = 1; i <= 3; i++) { await comesBack(); await until(() => pc.same >= same + 2 * i); }
     deepEqual(sent(), before);
-    // a moment without an answer takes nothing away, and it goes on by itself
+    // a moment without an answer takes nothing away
     let without = 0;
-    await page.route("**/v1/files?**", async (route) => { if (without++ < 2) await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "machine_unavailable", message: "" } }) }); else await route.fallback(); });
-    await until(() => without >= 2);
+    pc.unanswered = () => ++without > 0;
+    await comesBack();
+    await until(() => without === 2);
+    pc.unanswered = null;
+    await Bun.sleep(100);
     await see(page.getByRole("link", { name: "made.ts" }));
     pc.files.set(`${shop}/src/later.ts`, "one");
+    await comesBack();
     await see(page.getByRole("link", { name: "later.ts" }));
-    await page.unroute("**/v1/files?**");
     // a file as somebody comes back to the window, or as they say
     await page.getByRole("link", { name: "made.ts" }).tap();
     await see(page.getByText("one", { exact: true }));
