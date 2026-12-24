@@ -1827,7 +1827,7 @@ export const WAYS: Ways = {
   } },
 
   "whoever looks at a pane that ends goes to the one beside it, and from the last of a workspace to the list": { async walk({ page, pc, open }) {
-    const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path);
+    const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path), over = page.getByText("This terminal is not open any more.");
     pc.gone("question:q1");
     await open("/next/");
     await page.getByRole("link", { name: /brave-valley/ }).first().tap();
@@ -1837,41 +1837,84 @@ export const WAYS: Ways = {
     // which is there in place of it: a phone's own back does not lead to what has ended
     await page.goBack();
     await stands("/next/");
-    // nor is the list of a phone closed over it
+    // the list of a phone stays open, and has the one beside it behind it
     await open("/next/pane/pay");
     await page.getByRole("link", { name: "Back" }).tap();
     await see(page.getByRole("dialog"));
     pc.ends("pay");
-    await Bun.sleep(300);
+    await see(page.getByRole("heading", { name: "내보내기 버튼", includeHidden: true }));
     await stands("/next/");
     await page.touchscreen.tap(380, 500);
     await stands("/next/pane/export");
+    // or nothing, where nothing is left
     await open("/next/pane/refund");
     await see(page.getByRole("heading", { name: "환불 단추 만들기" }));
     pc.ends("refund");
     await stands("/next/");
     await see(page.getByRole("dialog"));
+    equal(await over.count(), 0);
     // an address of what was not there is not answered with something else
     await open("/next/pane/refund");
-    await see(page.getByText("This terminal is not open any more."));
-    await Bun.sleep(300);
+    await see(over);
     await stands("/next/pane/refund");
   } },
 
-  "who types in a terminal that ends goes on in the one that stood beside it": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
-    pc.gone("question:q1", "tab:export-tab");
-    pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, tabs: ["retry-tab", "pay-tab"] }, { kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: .5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
-    for (const pane of ["pay", "export", "retry"]) pc.terminal(pane).print("$ ");
+  "what lies over a pane that ends goes with it, and leads nobody back to it": { async walk({ page, pc, open }) {
+    const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", path = (): string => new URL(page.url()).pathname;
+    const said = talk({ type: "user", text: "what is on this?", pictures: 1 });
+    pc.pictures.set(`${said[0]!.id}/0`, dot);
+    await open("/next/");
+    await page.getByRole("link", { name: /brave-valley/ }).first().tap();
+    pc.another("count", said);
+    await page.getByRole("log").getByRole("button", { name: "Picture 1 of 1" }).or(page.getByRole("log").getByRole("button", { name: "Picture", exact: true })).tap();
+    await see(page.getByRole("dialog", { name: /^Picture/ }));
+    pc.ends("count");
+    await until(() => path() === "/next/pane/log/terminal");
+    await see(page.getByRole("button", { name: "More" }));
+    pc.put({ ...pc.entities.get("workspace:stock") as Workspace, panes: ["log", "retry"], tabs: ["log-tab", "retry-tab"] }, { ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", "export"], tabs: ["pay-tab", "export-tab"] });
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByText("Find in terminal").tap();
+    await see(page.getByRole("search"));
+    pc.ends("log");
+    await until(() => path() === "/next/pane/retry");
+    await Bun.sleep(300);
+    equal(path(), "/next/pane/retry");
+    await page.goBack();
+    await until(() => path() === "/next/");
+  } },
+
+  "the keyboard goes along with who ended a terminal, and with nobody who types elsewhere": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
+    pc.put({ ...pc.entities.get("workspace:stock") as Workspace, panes: ["count"], tabs: ["count-tab"] }, { ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", "export", "retry", "log"], tabs: ["pay-tab", "log-tab"] }, { kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: .3, first: { pane: "pay" }, second: { split: "right", share: .5, first: { pane: "export" }, second: { pane: "retry" } } }, alone: null });
+    const [pay, , retry] = ["pay", "export", "retry"].map((pane) => { const terminal = pc.terminal(pane); terminal.print("$ "); return terminal; }), at = (pane: string): Promise<void> => until(() => page.url().endsWith(`/pane/${pane}/terminal`));
+    const types = (): Promise<void> => until(() => page.evaluate("document.activeElement?.matches('.terminal textarea') === true"));
     await open("/next/pane/export/terminal");
-    for (const [ends, next] of [["export", "pay"], ["pay", "retry"]] as const) {
-      const words = `${next} hears`;
-      await until(() => page.evaluate("document.activeElement?.matches('textarea') === true"));
-      pc.ends(ends);
-      await until(() => page.url().endsWith(`/pane/${next}/terminal`));
-      await until(() => page.evaluate("document.activeElement?.matches('textarea') === true"));
-      await page.keyboard.type(words);
-      await until(() => pc.terminal(next).typed.includes(words));
-    }
+    await types();
+    await until(() => [pay!, retry!].every(({ opened }) => opened === 1));
+    await page.keyboard.type("exit\n");
+    pc.ends("export");
+    await at("pay");
+    await types();
+    await page.keyboard.type("on");
+    await until(() => pay!.typed === "on");
+    // and the ones beside it have gone on as they were
+    deepEqual([pay!.opened, retry!.opened], [1, 1]);
+    // in the middle of a line that somebody else ends: the rest of it goes nowhere
+    pc.ends("pay");
+    await at("retry");
+    await page.keyboard.type(" and on\n");
+    // nor does it leave the field where somebody searches
+    await page.getByRole("button", { name: "Search" }).first().click();
+    await see(search(page));
+    await page.keyboard.type("lo");
+    pc.terminal("log").print("$ ");
+    pc.ends("retry");
+    await at("log");
+    await until(() => pc.terminal("log").opened === 1);
+    await Bun.sleep(500);
+    await page.keyboard.type("g");
+    equal(await search(page).inputValue(), "log");
+    deepEqual([retry!.typed, pc.terminal("log").typed], ["", ""]);
   } },
 
   "a note on a changed line is there again after a reload, until it goes with the message": { async walk({ page, pc, open }) {

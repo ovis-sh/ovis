@@ -50,31 +50,40 @@ const useSheet = later(() => import("./sheet.tsx"));
 /** The last screen beside the list, on this device: what a phone shows behind its list. */
 const LAST = "ovis:next-last";
 
+/** Whoever ends a terminal by their own hand has pressed this last. */
+let ended = false;
+window.addEventListener("keydown", ({ key, ctrlKey }) => { ended = key === "Enter" || (ctrlKey && key.toLowerCase() === "d"); }, true);
+
 function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
-  const pcs = useSyncExternalStore(all.subscribe, all.views);
+  const views = useSyncExternalStore(all.subscribe, all.views);
   const path = useSyncExternalStore(onNavigate, () => screenAt(location.href).slice(HOME.length));
   const narrow = useNarrow();
   const find = (path: string) => SCREENS.flatMap(([pattern, Screen]) => { const at = match(pattern, path); return at ? [{ Screen, at, path }] : []; })[0];
   const here = find(path);
-  useEffect(() => { if (here) remember(LAST, path); });
   const shown = here ?? (narrow ? find(recall(LAST) ?? "") : undefined);
+
+  // whoever looks at a pane when it ends goes to the one beside it. Until they are there it is drawn as it was, or all that stands around it would be taken away and made anew
+  const stood = useRef<{ key: string; views: readonly PcView[]; pc: PcView; pane: string }>(undefined), [, again] = useState(0);
+  const pane = shown?.Screen === PaneScreen ? shown.at["pane"]! : undefined, key = pane === undefined ? "" : `${shown!.at["pc"]}|${pane}`, pc = views.find(({ address }) => address === shown?.at["pc"]);
+  const gone = stood.current?.key === key && pc?.connection === "live" && !paneOf(pc, pane!) ? stood.current : undefined, pcs = gone && here ? gone.views : views;
+  useLayoutEffect(() => {
+    if (!gone) {
+      // one that is not there when somebody comes to it, as from an old alert, is not answered with another
+      if (pane === undefined || (pc?.connection === "live" && !paneOf(pc, pane))) stood.current = undefined; else if (pc?.connection === "live") stood.current = { key, views, pc, pane };
+      return;
+    }
+    const beside = besideOf(gone.pc, pc!, gone.pane), next = beside === undefined ? "/" : linkTo(pc!, beside).slice(HOME.length);
+    // under the list of a phone it is only another one that waits there
+    if (!here || beside === undefined) remember(LAST, beside === undefined ? null : next);
+    if (here) go(HOME + next, true, !(ended && document.activeElement?.closest(".terminal, .composer"))); else again((n) => n + 1);
+  });
+  useEffect(() => { if (here && !gone) remember(LAST, path); });
   const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here };
   // a pane opened by its address comes first; the list behind it is made ready once it stands
   const [ready, setReady] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
   const address = at["pc"] ?? "", chosen = at["pane"] === undefined ? undefined : `${address}|${at["pane"]}`;
   useEffect(() => { if (here && chosen !== undefined) view(chosen); });
-  // whoever looks at a pane when it ends goes to the one beside it. An address of one that was not there is not answered with another
-  const stood = useRef<{ pc: PcView; pane: string }>(undefined);
-  useLayoutEffect(() => {
-    const pc = pcs.find((pc) => pc.address === address), pane = at["pane"], was = stood.current;
-    if (pc?.connection !== "live" || pane === undefined) return;
-    if (paneOf(pc, pane)) { stood.current = { pc, pane }; return; }
-    if (!here || was?.pane !== pane || was.pc.address !== address) return;
-    const beside = besideOf(was.pc, pc, pane);
-    if (beside === undefined) remember(LAST, null);
-    go(beside === undefined ? `${HOME}/` : linkTo(pc, beside), true);
-  });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
   useEffect(() => { news.look(looked); });
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
