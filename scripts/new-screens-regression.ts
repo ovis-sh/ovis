@@ -128,13 +128,21 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
       for (let i = 0; i < 100 && JSON.stringify(now()) !== JSON.stringify(wanted); i++) await Bun.sleep(100);
       assert.deepEqual(now(), wanted);
     };
-    const alerts = page.getByRole("button", { name: "Alerts on this device" });
+    /** The bell of a phone, in the menu of a pane. */
+    const alerts = async (now: "On" | "Off") => {
+      await page.goto(`${origin}/next/pane/${name}/terminal`);
+      await page.getByRole("button", { name: "More", exact: true }).tap();
+      const bell = page.getByRole("button", { name: `Alerts on this device ${now}` });
+      await bell.waitFor();
+      return bell;
+    };
     // today's, as it was before the update: its alerts are on
     await page.goto(`${origin}/?today=1`);
     await alerted({ today: 1, next: 0 });
     await page.goto(`${origin}/next/`);
     await alerted({ today: 1, next: 1 });
-    assert.equal(await alerts.getAttribute("aria-pressed"), "true");
+    await alerts("On");
+    await page.goto(`${origin}/next/`);
     assert.deepEqual(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map(({ scope }) => new URL(scope).pathname)), ["/"]);
     // who only looks into the settings changes nothing of who tells them
     const [heard] = await Promise.all([page.waitForResponse((answer) => answer.url().endsWith("/api/push/subscribe")), page.getByRole("link", { name: "Settings" }).tap()]);
@@ -143,14 +151,13 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await page.getByRole("button", { name: "Close settings" }).tap();
     await at(page, "/next/");
     // off in one is off in both
-    await alerts.tap();
+    await (await alerts("On")).tap();
     await page.getByText("Alerts are off.").waitFor();
     await page.goto(`${origin}/?today=1`);
     await page.locator(".conn-live").waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem("test:subscription")), null, "today's screens do not turn the alerts on again");
     await alerted({ today: 0, next: 0 });
-    await page.goto(`${origin}/next/`);
-    await alerts.tap();
+    await (await alerts("Off")).tap();
     await page.getByText("Alerts are on.").waitFor();
     // who goes back to an Ovis without these screens has their alerts
     await alerted({ today: 1, next: 1 });

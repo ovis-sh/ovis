@@ -173,7 +173,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
        * what somebody left who looked, and the place is the size to go by: several panes have borders, unless one has all
        * the rows of its place. A pane that shares a border with the one under it has only its upper one.
        */
-      const size = async (): Promise<Grid> => {
+      const size = !windows ? () => sizeOf(shell) : async (): Promise<Grid> => {
         const { scroll, area, rect: { width, height, panes } } = await stands(), rows = scroll?.viewport_rows ?? 0, open = hasWindow(area);
         const near = rows === height - 2 || rows === height - 1, framed = open ? near : panes > 1 && rows !== height;
         // what somebody left who looked at it wider goes no further than its borders
@@ -186,7 +186,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         };
       };
       return await herdrTerminal({
-        hold: (windows ? controlling : attaching)(command, socket, terminal), size: () => windows ? size() : sizeOf(shell),
+        hold: windows ? controlling(command, socket, terminal) : attaching(command, socket, terminal, size), size,
         place: async () => JSON.stringify((await stands()).rect),
       }, wanted, take);
     },
