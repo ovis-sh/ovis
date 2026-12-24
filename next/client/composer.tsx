@@ -6,6 +6,7 @@ import { askedIn, FRESH_MS } from "./card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import { isPicture } from "./chat/rows.ts";
 import type { Drafts } from "./drafts.ts";
+import { cameAlone } from "./go.ts";
 import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, type Sent, stops, uuid } from "./outbox.ts";
@@ -73,7 +74,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   const waiting = (text: string) => asked || !passage ? [] : goWith(draftKey, text), carried = waiting(draft.text), nothing = empty && carried.length === 0;
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
 
-  useEffect(() => { if (front && typing.matches) box.current!.focus(); }, [front]);
+  useEffect(() => { if (front && typing.matches && !cameAlone()) box.current!.focus(); }, [front]);
   const [commands, setCommands] = useState<readonly Command[]>([]);
   const [caret, setCaret] = useState(0), signs = !asked && /(?:^|\s)[/$](?!\d)/.test(draft.text);
   const aside = useAside(!asked && draft.text.trimStart().startsWith("/"));
