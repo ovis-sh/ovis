@@ -7,7 +7,7 @@ import { written } from "./screen.ts";
 export function runs(screen: Screen, recorded: Runs | null): Runs {
   if (!recorded || (recorded.model && recorded.effort !== undefined)) return recorded ?? {};
   const [, id, level] = [...Bun.stripANSI(screen).matchAll(/ • .*%\).* {2,}(\S+?)(?:(?::| • effort )(off|minimal|low|medium|high|xhigh|max)(?: \(\S+\))?)?\s*$/gm)].at(-1) ?? [];
-  return id ? { model: { id, name: id }, ...level && { effort: level }, ...recorded } : recorded;
+  return id ? { model: { id, name: id }, effort: level ?? null, ...recorded } : recorded;
 }
 
 export const models = modelsOf("omo", written);

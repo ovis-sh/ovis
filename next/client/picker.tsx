@@ -51,19 +51,19 @@ function found(rows: readonly Row[], text: string): Row[] {
 interface PickerProps { control: ModelControl; agent: Agent | null; part: Part; button: RefObject<HTMLButtonElement | null> }
 
 export function Picker({ control, agent, part, button }: PickerProps) {
-  const { at, runs, trouble, look, change } = control, narrow = useNarrow(), body = useRef<HTMLDivElement>(null);
-  const list = `${at.slice(0, at.indexOf("/v1/"))}|${agent?.id}`;
+  const { at, runs, program, trouble, look, change } = control, narrow = useNarrow(), body = useRef<HTMLDivElement>(null);
+  const list = `${at}|${program}`;
   const [read, setRead] = useState<Models | null | "failed">(() => { const kept = lists.get(list); return kept && Date.now() - kept.at < FRESH_MS ? kept.models : null; });
   useEffect(() => {
     if (read !== null) return;
     const over = new AbortController();
-    void fetch(at, { signal: within(PATIENCE_MS) }).then(async (answer) => Models.parse(answer.ok ? await answer.json() : null)).catch(() => "failed" as const).then((now) => {
+    void fetch(`${at}?${new URLSearchParams({ program: program! })}`, { signal: within(PATIENCE_MS) }).then(async (answer) => Models.parse(answer.ok ? await answer.json() : null)).catch(() => "failed" as const).then((now) => {
       if (over.signal.aborted) return;
       if (now !== "failed") lists.set(list, { at: Date.now(), models: now });
       setRead(now);
     });
     return () => over.abort();
-  }, [at, list, read]);
+  }, [at, program, list, read]);
   const models = read && read !== "failed" ? read.models : [], runsNow = listedAs(models, runs), efforts = effortsNow(models, runs);
 
   const first = (): HTMLElement | null => body.current?.querySelector<HTMLElement>(part === "effort" ? "[data-part=effort] [tabindex='0']" : narrow || matchMedia("(pointer: coarse)").matches ? "[data-part=model] [role=radio][tabindex='0']" : "input") ?? body.current;

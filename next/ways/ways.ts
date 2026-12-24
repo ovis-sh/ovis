@@ -410,6 +410,8 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     pc.put({ kind: "question", id: "q9", pane: "pay", asked: Date.now(), text: "Switch model?", about: null, options: [{ id: "1", label: "Yes, switch to Sonnet 5.6", detail: null }, { id: "2", label: "No, go back", detail: null }], many: false, write: false });
     await Bun.sleep(300);
     equal(await card(page).count(), 0);
+    // unless it stays: then it is another one
+    await see(card(page));
     pc.gone("question:q9");
     done.resolve();
     await see(pill.getByText("Sonnet 5.6"));

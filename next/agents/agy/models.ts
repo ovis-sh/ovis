@@ -7,7 +7,7 @@ const LEVELS = ["none", "minimal", "extra-low", "low", "medium", "high", "xhigh"
 
 /** The row under its box: `Gemini 4 Carbon · medium`. It writes the name alone, by which the list knows it. */
 export function runs(screen: Screen, recorded: Runs | null): Runs {
-  const [, name, level] = [...Bun.stripANSI(screen).matchAll(/^\S.* {4,}(\S(?:.*\S)?) · ([a-z-]+)\s*$/gm)].at(-1) ?? [];
+  const [, name, level] = /^.*? {4,}(\S(?:(?! {4}).)*) · ([a-z-]+)\s*$/m.exec(Bun.stripANSI(screen).split(/^─{8,}$/m).at(-1)!) ?? [];
   return name && LEVELS.includes(level!) ? { model: { id: name, name }, effort: level! } : recorded ?? {};
 }
 
@@ -30,7 +30,7 @@ export const models: ModelChoice = {
     // signed out it lists nothing
     return listed(rows).length > 0 ? listed(rows) : null;
   }),
-  keeps: true, written,
+  keeps: true, late: true, written,
   // what follows a model's name it would take for a message, so it gets the id. The space closes its list, from which Enter
   // would take an effort of its choice; without one it takes the effort that is the model's own
   change: (to, _, all) => "effort" in to ? { words: `/effort ${to.effort}`, done: new RegExp(`⎿ Effort (?:already )?set to ${to.effort}(?![\\w-])`) }

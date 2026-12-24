@@ -170,8 +170,14 @@ export class Talk {
   async #model(pane: string, to: ModelChange, access?: AbortSignal): Promise<Result> {
     let typed = false;
     try {
-      // of pi and Antigravity herdr knows nothing before their first turn
-      const quiet = ({ state }: Look): boolean => rests(state) || state.status === "unknown";
+      const quiet = ({ state, agent }: Look): boolean => rests(state) || (state.status === "unknown" && agent?.models?.late === true);
+      /** Of one that nobody knows to rest, that nothing moves on its screen for a while. */
+      const stillAs = async (look: Look | null): Promise<Look | null> => {
+        if (look?.state.status !== "unknown") return look;
+        await Bun.sleep(STILL_MS);
+        const now = await this.#look(pane);
+        return now?.screen === look.screen && now.state.mark === look.state.mark ? now : null;
+      };
       const ready = (now: Look | null): boolean => !now || now.question !== null || (quiet(now) && line(now) !== null);
       const agent = (await this.#look(pane))?.agent, models = agent?.models, listed = await models?.list();
       if (!models) return { result: "refused", why: "no_agent" };
@@ -185,28 +191,29 @@ export class Talk {
       // another program may have come in its place since somebody picked this
       if (await this.chats.program(pane) !== to.program) return { result: "refused", why: "conversation" };
       // the last look before it types
-      let look = await this.#look(pane);
-      const earlier = look?.state.status === "unknown" ? look.screen : null;
-      if (earlier !== null) { await Bun.sleep(STILL_MS); look = await this.#look(pane); }
-      const held = look && line(look);
+      const first = await this.#look(pane), look = await stillAs(first), held = look && line(look);
+      if (first && !look) return { result: "refused", why: "working" };
       if (look?.agent !== agent) return { result: "refused", why: "no_agent" };
       if (look.question) return { result: "refused", why: "question" };
       if (held === "draft") return { result: "refused", why: "draft" };
-      if (!quiet(look) || (earlier !== null && earlier !== look.screen)) return { result: "refused", why: "working" };
-      if (held !== "empty") return { result: "refused", why: "no_input" };
+      if (!quiet(look)) return { result: "refused", why: "working" };
+      if (held !== "empty" || models.written(look.screen) === null) return { result: "refused", why: "no_input" };
       access?.throwIfAborted();
       typed = true;
       await this.runtime.type(pane, { text: change.words });
       // Enter only for these words and nothing else in the line of this program, while it still rests
       const still = async (): Promise<boolean> => await this.chats.program(pane) === to.program;
       const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && quiet(now!) && line(now!) === "draft" && squeeze(models.written(now!.screen)) === squeeze(change.words);
-      if (!(await this.#see(pane, stands, 1)).seen || !await still()) return { result: "unclear" };
+      const { seen, look: pasted } = await this.#see(pane, stands, 1);
+      if (!seen || !stands(await stillAs(pasted)) || !await still()) return { result: "unclear" };
       await this.#press(pane, "enter", access);
 
       let last: { press: Press; at: number } | undefined, lost = 0;
       for (let end = Date.now() + CHANGE_MS, read = 0; Date.now() < end; await Bun.sleep(LOOK_MS)) {
         if (Date.now() - read >= TOLD_MS) {
-          if (await told() > before) return { result: await still() ? "delivered" : "unclear" };
+          // pi says it in place of the last time it did, but its record tells whose model it is
+          const other = "model" in to && runs.model?.id !== to.model && (await this.chats.runs(pane)).model?.id === to.model;
+          if (other || await told() > before) return { result: await still() ? "delivered" : "unclear" };
           read = Date.now();
         }
         const now = await this.questions.look(pane), press = now && change.press?.(now.screen);
