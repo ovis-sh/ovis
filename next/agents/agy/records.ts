@@ -29,8 +29,9 @@ function tell(line: Json): Told[] {
     case "PLANNER_RESPONSE": return [
       ...line["thinking"]?.trim() ? [{ type: "thinking" as const, at, text: line["thinking"].trim() }] : [],
       ...words.trim() ? [{ type: "text" as const, at, text: words.trim() }] : [],
-      ...((line["tool_calls"] ?? []) as Json[]).map((call, index): Told => ({ type: "call", at, call: String(step + 1 + index), name: call["name"], input: inputOf(call["args"] ?? {}) })),
+      ...((line["tool_calls"] ?? []) as Json[]).map((call, index): Told => ({ type: "call", at, call: String(step + 1 + index), name: call["name"], input: inputOf(call["args"] ?? {}), ...EDITS.test(call["name"]) && { edits: [call["args"]?.Path] } })),
       ...failed(line["error"]),
+      ...line["tool_calls"]?.length ? [] : [{ type: "over" as const }],
     ];
     // a command that goes on in the background is RUNNING, and has answered all the same
     case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? "") }];
@@ -39,6 +40,7 @@ function tell(line: Json): Told[] {
   }
 }
 
+const EDITS = /^(?:write|edit)_file$/;
 const inputOf = ({ CommandLine, Path, toolSummary, ...rest }: Json): Json => ({
   ...CommandLine === undefined ? {} : { command: CommandLine }, ...Path === undefined ? {} : { path: Path }, ...toolSummary === undefined ? {} : { description: toolSummary }, ...rest,
 });

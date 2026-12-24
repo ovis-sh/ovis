@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { AlertDevice, type AlertKey, Answer, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, type Load, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, type Load, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts } from "./alerts.ts";
@@ -35,6 +35,8 @@ export interface Host {
   usage(): boolean | null;
   /** The ids of accounts whose allowance is not to be read, null for all. */
   hidden(): ReadonlySet<string> | null;
+  /** The same ids in the order somebody put them in. */
+  order(): readonly string[];
   /** Folders with the host's records, beside its own one: nobody reaches into them. */
   kept: readonly string[];
   /** What the owner of a device may do now. */
@@ -68,7 +70,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null) : null, host ? (pane) => host.muted(pane) : undefined)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined)): Next {
   const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const turns = new Turns(), terminals = new Terminals(runtime, turns);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
@@ -124,6 +126,24 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     } catch (error) { return refusal(error); }
   }
 
+  let changing: Promise<unknown> = Promise.resolve();
+  /** A change of the tabs, one after the other: each finds what the last one left. */
+  async function change(request: Request, until: Until | undefined): Promise<Response> {
+    const access = new AbortController(), over = until?.(() => access.abort());
+    try {
+      const wanted = Change.safeParse(await request.json().catch(() => null));
+      if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
+      const done = changing.then(() => { if (access.signal.aborted) throw revoked(); return runtime.change(wanted.data, access.signal); });
+      changing = done.catch(() => {});
+      return Response.json({ pane: await done } satisfies Changed);
+    } catch (error) {
+      return error instanceof Refused ? refusal(error) : failure(409, "not_done", error instanceof Error ? error.message : String(error));
+    } finally {
+      over?.();
+      void list.refresh();
+    }
+  }
+
   async function commands(pane: string): Promise<Response> {
     const known = await Promise.all([runtime.state(pane), runtime.running(pane)]).then(([state, { folder }]) => state && agentOf(state.agent)?.commands?.(folder)).catch(() => null);
     return known ? Response.json({ commands: known } satisfies Commands) : failure(404, "not_found", `Nobody knows the commands of ${pane}`);
@@ -160,6 +180,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         const wanted = searchParams.has("usage");
         return use("GET") ?? events(list, until, { wanted, shown: () => host?.usage() ?? wanted });
       }
+      if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
