@@ -27,6 +27,8 @@ export interface Agent {
    */
   permissions?: Readonly<Record<string, readonly string[]>>;
   efforts?: Readonly<Record<string, readonly string[]>>;
+  /** For one that would run everything without asking: the text of a file that makes it ask, and the words on its command that load it. */
+  asks?: { file: string; source: string; words(path: string): readonly string[] };
   /** The command that signs in, for a terminal of its own. */
   signIn?: readonly string[];
 

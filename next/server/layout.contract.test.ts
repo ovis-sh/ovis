@@ -126,12 +126,15 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens a wor
     const beside = (await begin(runtime, { do: "new_tab", workspace: made.id, name: "Counter", start: { agent: "claude", permission: "more" } }, new Turns(), stays))!;
     await until(() => runtime.history(beside, 50), (text) => /^140$/m.test(text));
     expect((await runtime.read()).tabs.map(({ name }) => name)).toContain("Counter");
+    // the file that makes one ask may lie in a folder with a space
+    const asks = (await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), stays, () => ["length", "it's here", "+"]))!;
+    await until(() => runtime.history(asks, 50), (text) => /^49$/m.test(text));
 
     const said = (wanted: Parameters<typeof begin>[1]) => begin(runtime, wanted, new Turns(), stays).then(() => null, (error: Error) => error.message);
     expect(await said({ do: "new_workspace", folder: join(root, "nowhere") })).toContain("There is no folder");
     expect(await said({ do: "new_tab", workspace: made.id, start: { agent: "nobody" } })).toBe("Nobody knows how to start nobody");
     expect(await said({ do: "new_tab", workspace: made.id, start: { agent: "claude", permission: "toString" } })).toContain("cannot be started with toString");
-    expect((await runtime.read()).workspaces.find(({ id }) => id === made.id)!.panes).toEqual([pane, beside]);
+    expect((await runtime.read()).workspaces.find(({ id }) => id === made.id)!.panes).toEqual([pane, beside, asks]);
     // one that lost its access meanwhile starts nothing any more
     const over = new AbortController(), losing: Runtime = { ...runtime, type: (...typed) => { over.abort(new Error("no access")); return runtime.type(...typed); } };
     expect(await begin(losing, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), over.signal).catch((error: Error) => error.message)).toMatch(/nothing was started.*no access/);
