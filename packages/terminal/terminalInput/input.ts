@@ -406,9 +406,10 @@ export class TerminalInput {
     element.addEventListener("paste", onPaste, { signal });
 
     const rightClick = (ev: MouseEvent) => {
-      moveTextAreaUnderMouseCursor(ev, textarea, screen);
       if (this.host.rightClickSelectsWord ?? this.platform.isMac) this.host.selectWordAt?.(ev);
       this.stage(trimCopiedText(this.host.selectionText?.() ?? ""));
+      // last: an open syllable that was just sent scrolls to the newest line, and the field goes with the cursor
+      moveTextAreaUnderMouseCursor(ev, textarea, screen);
     };
     if (this.platform.isFirefox) {
       element.addEventListener("mousedown", (ev) => { if (ev.button === 2) rightClick(ev); }, { signal });
