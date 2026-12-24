@@ -999,10 +999,11 @@ export const WAYS: Ways = {
     equal(await row("brave-valley").count(), 0);
     const working = row("checkout-api").getByRole("img", { name: "Working" });
     await see(working);
-    const moves = (): Promise<string[]> => working.evaluate((sign) => sign.getAnimations().map(({ playState }) => playState));
-    deepEqual(await moves(), ["running"]);
+    const moves = (): Promise<string[]> => working.evaluate((sign) => sign.getAnimations().map(({ playState, startTime }) => `${playState} ${String(startTime)}`));
+    // all of them in one breath
+    await until(async () => (await moves()).join() === "running 0");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await until(async () => !(await moves()).includes("running"));
+    await until(async () => !(await moves()).join().includes("running"));
     pc.change("count", { status: "blocked" });
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
   } },

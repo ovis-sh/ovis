@@ -105,12 +105,11 @@ export const TERMINAL_WAYS: Ways = {
     await gone(face(page));
   } },
 
-  "who had the terminal open beside the chat has the chat alone": { size: { width: 1400, height: 800 }, async walk({ page, pc, open }) {
+  "who had the terminal open beside the chat has the chat and the other boxes": { size: { width: 1400, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    await page.addInitScript(() => { localStorage.setItem("ovis:next-boxes", JSON.stringify([["|checkout", [{ id: 1, pane: "", at: "face", was: [] }]]])); });
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-boxes", JSON.stringify([["|checkout", [{ id: 1, pane: "", at: "face", was: [] }, { id: 2, pane: "pay", at: "changes", was: [] }]]])); });
     await open();
-    // once a box stands, so would that one
-    await page.getByRole("link", { name: "Changed files 3" }).click();
+    // the other box is still there
     await see(page.locator("[data-box]").getByText("idempotency.ts").first());
     equal(await page.locator("[data-box]").count(), 1);
   } },
@@ -991,6 +990,12 @@ export const TERMINAL_WAYS: Ways = {
     };
     await open(TERMINAL);
     await shows(page, "new harbour");
+    // its key opens the same
+    await canvas(page).click();
+    await page.keyboard.press("Control+Shift+F");
+    await see(page.getByRole("search"));
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("search"));
     const count = await findIn(page, "harbour");
     await until(async () => await count() === "2/2" && await marked(page, "harbour") === "harbour");
     equal(await page.locator(".pane-places i").count(), 2);
