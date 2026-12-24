@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ask } from "./ask.ts";
@@ -24,10 +24,22 @@ export interface Live extends AsyncDisposable {
   kill(): Promise<unknown>;
 }
 
+/** A socket's path has to be short, which the temp folder of a Mac is not. */
+const FOLDERS = process.platform === "win32" ? tmpdir() : "/tmp";
+// what a test left that ran out of time or was stopped: who made it stands in its name
+for (const name of readdirSync(FOLDERS)) {
+  const maker = Number(/^next-(\d+)-/.exec(name)?.[1]);
+  try {
+    if (maker) process.kill(maker, 0);
+  } catch (error) {
+    if ((error as { code?: string }).code !== "ESRCH") continue;
+    try { clear(join(FOLDERS, name)); } catch { /* somebody else's */ }
+  }
+}
+
 function place(): { root: string; env: Record<string, string | undefined> } {
-  // a socket's path has to be short, which the temp folder of a Mac is not
-  const root = realpathSync(mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "next-")));
-  roots.add(root);
+  const root = realpathSync(mkdtempSync(join(FOLDERS, `next-${process.pid}-`)));
+  process.on("exit", () => clear(root));
   for (const folder of ["config", "state", "run"]) mkdirSync(join(root, folder), { mode: 0o700 });
   return { root, env: {
     PATH: process.env["PATH"], HOME: root, SHELL: "/bin/sh", TERM: "xterm-256color", HC_SESSION: "next",
@@ -40,6 +52,7 @@ function place(): { root: string; env: Record<string, string | undefined> } {
  * its daemon, which would write thousands of files there for days: each is known by its home.
  */
 function clear(root: string): void {
+  if (!existsSync(root)) return;
   if (process.platform !== "win32") {
     // one may start another before its turn comes
     for (let left = true, tries = 0; left && tries < 10; tries++) {
@@ -52,11 +65,7 @@ function clear(root: string): void {
     }
   }
   rmSync(root, { recursive: true, force: true, maxRetries: 5 });
-  roots.delete(root);
 }
-const roots = new Set<string>();
-// a test that ran out of time never comes to its end
-process.on("exit", () => roots.forEach(clear));
 
 /** Asks until the answer is as wanted. */
 export async function until<T>(read: () => Promise<T> | T, wanted: (value: T) => boolean = Boolean, ms = 15_000): Promise<T> {
