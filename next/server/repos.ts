@@ -44,7 +44,8 @@ export class Repos {
 
 /** The checkout `folder` is in, or null outside of any. */
 async function checkoutOf(folder: string): Promise<Checkout | null> {
-  for (let top = resolve(folder); ; top = dirname(top)) {
+  // a link into a repository is in that repository, as git sees it
+  for (let top = await realpath(folder).catch(() => resolve(folder)); ; top = dirname(top)) {
     // a main checkout has git's folder there; a worktree and a submodule have a file that names it
     for (const git of [join(top, ".git"), await named(top)]) {
       if (!git || await firstLine(join(git, "HEAD")) === null) continue;
