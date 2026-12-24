@@ -97,7 +97,7 @@ it("shows a dialog that a message opened, however long the agent worked before, 
 
 it("shows a dialog in which an agent waits that the runtime calls at rest, also one from before anybody listened", async () => {
   const dialog = await Bun.file(join(import.meta.dir, "../agents/agy/recordings/1.5.19-edit-file.txt")).text();
-  let status: "idle" | "working" = "idle", screen: string | null = "Done", looks = 0, up = true;
+  let status: "idle" | "done" | "working" = "idle", screen: string | null = "Done", looks = 0, up = true;
   const panes = (): Reading["panes"] => [{ ...reading.panes[0]!, agent: { id: "agy", name: "Antigravity" }, status }];
   const runtime: Runtime = {
     ...fake({ reading }), read: async () => { if (!up) throw new Error("gone"); return { ...reading, panes: panes() }; }, state: async () => ({ agent: "agy", status, mark: status, since: null }),
@@ -128,9 +128,15 @@ it("shows a dialog in which an agent waits that the runtime calls at rest, also 
   expect(await asks(list)).toBe(true);
   // whoever looks at the list alone, or counts who waits, has to see it too
   expect(list.pane("p")).toMatchObject({ status: "blocked", since: expect.any(Number) });
+  // answered: the runtime tells only a moment later that it works, and until then it has not finished
+  [status, screen] = ["done", "Reading"];
+  expect(await asks(list)).toBe(false);
+  expect(list.pane("p")?.status).toBe("working");
+  expect(await asks(list)).toBe(false);
+  expect(list.pane("p")?.status).toBe("done");
   end();
 
-  up = false;
+  [status, screen, up] = ["idle", dialog, false];
   const early = new List(runtime, "desk"), over = await early.listen(() => {});
   up = true;
   expect(await asks(early)).toBe(true);
