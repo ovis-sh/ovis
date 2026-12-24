@@ -31,10 +31,6 @@ const knowsEarlier = ((): boolean => { try { return localStorage.getItem("ovis:l
 const BACK = "ovis:next-back:", ROUNDS = 2;
 /** When the new page was opened, until it shows something. One that does not after so long, as where a file of it is missing, leaves the next start to today's. */
 const OPENED = "ovis:next-opened", OPENS_MS = 10_000;
-/** The PCs as the new page showed them last (next/shown.ts), and as the account named them last (next/pcs.ts). It stands with them before it has read who is signed in, */
-export const SHOWN = "ovis:next-pcs", LISTED = "ovis:next-account-pcs";
-/** so those of an account that somebody signs out of are forgotten at once. */
-export const forgetShown = (): void => { try { for (const key of [SHOWN, LISTED]) localStorage.removeItem(key); } catch { /* nothing was kept */ } };
 const OTHER_PC = "shell-pc-";
 
 /** This page is on its way to the new one, which it is told to more than once while that loads; or it stays, as somebody uses it by now. */
