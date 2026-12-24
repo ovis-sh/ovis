@@ -110,6 +110,16 @@ it("ends the stream with the right to read it", async () => {
   expect(released).toBe(true);
 });
 
+it("tells a device that may only look that it is one", async () => {
+  const told = async (types: boolean): Promise<unknown> => {
+    const reader = (await createNext(fake({ reading })).fetch(new Request("http://pc/v1/events"), undefined, null, types))!.body!.getReader();
+    const { watch } = Event.parse(JSON.parse(new TextDecoder().decode((await reader.read()).value).replace("data: ", ""))) as { watch?: true };
+    await reader.cancel();
+    return watch;
+  };
+  expect([await told(false), await told(true)]).toEqual([true, undefined]);
+});
+
 it("listens to nothing once the right to read ended, even before the first event", async () => {
   let released = false;
   const list = new List(fake({ reading }), "desk");

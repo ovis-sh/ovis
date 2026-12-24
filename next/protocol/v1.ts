@@ -130,13 +130,13 @@ export const keyOf = (entity: Entity): string => entity.kind === "pc" ? "pc" : `
 /**
  * One event. `all` comes first on every connection, and again to a reader too slow for the changes; it replaces
  * everything known, so there is nothing to catch up on. A `change` carries whole entities, never parts, and the keys
- * of those that are gone.
+ * of those that are gone. `watch`: the device that reads may only look, and whatever would type or change something is refused.
  */
 export const Event = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("all"), entities: z.array(z.unknown()) }),
+  z.object({ type: z.literal("all"), entities: z.array(z.unknown()), watch: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("change"), put: z.array(z.unknown()), gone: z.array(z.string()) }),
 ]);
-export type Event = { type: "all"; entities: Entity[] } | { type: "change"; put: Entity[]; gone: string[] };
+export type Event = { type: "all"; entities: Entity[]; watch?: true } | { type: "change"; put: Entity[]; gone: string[] };
 
 /** The items of a list this version knows; the others belong to a newer one. */
 export const known = <Schema extends z.ZodMiniType>(schema: Schema, items: readonly unknown[]): z.infer<Schema>[] =>

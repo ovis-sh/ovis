@@ -31,9 +31,10 @@ export function Chat({ pc, pane, outbox, drafts }: FaceProps) {
   return (
     <BoxAddress.Provider value={box}>
       <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} />
-      {question && <Card key={question.id} question={question} sent={answered} answer={answer} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
+      {question && <Card key={question.id} question={question} sent={answered} answer={answer} watch={pc.watch} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
+      {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
-      {pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} drafts={drafts} draftKey={draftKey} asked={question && { question, answered, answer }}
+      {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} drafts={drafts} draftKey={draftKey} asked={question && { question, answered, answer }}
         send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
     </BoxAddress.Provider>
   );

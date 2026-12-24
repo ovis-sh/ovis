@@ -201,6 +201,29 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual(pc.typed[1], "pay gets the second one");
   } },
 
+  "a device that may only watch is told so once, and has nothing to press that would fail": { async walk({ page, pc, open }) {
+    pc.watch = true;
+    await open();
+    await see(card(page).getByText("git push origin feat/idempotency"));
+    await see(page.getByText("This device can only watch."));
+    equal(await page.getByText("This device can only watch.").count(), 1);
+    equal(await option(page, 1).isEnabled(), false);
+    equal(await box(page).count(), 0);
+    // a note on top has no yes and no either, and what ended is read here alone
+    pc.put({ kind: "question", id: "q9", pane: "retry", asked: Date.now(), text: "Do you want to proceed?", about: "rm -rf build", options: [{ id: "1", label: "Yes", detail: null }, { id: "2", label: "No", detail: null }], many: false, write: false });
+    pc.change("retry", { status: "blocked" });
+    await see(page.locator(".note").getByRole("link", { name: "View", exact: true }));
+    equal(await page.locator(".note").getByRole("button", { name: "Yes", exact: true }).count(), 0);
+    await open("/next/pane/export");
+    await see(page.getByText("This device can only watch."));
+    await Bun.sleep(500);
+    equal(pc.looked, 0);
+    // and it may again
+    pc.watch = false;
+    pc.cut();
+    await see(box(page));
+  } },
+
   "a dialog Ovis cannot read leads to the terminal": { async walk({ page, pc, open }) {
     pc.put({ ...push(), options: [] });
     await open();
