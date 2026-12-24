@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { join } from "node:path";
+import { unpacker } from "../protocol/unpack.ts";
 import type { TerminalQuery, TerminalWord, ViewerWord } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { HERDR, type Live, LIVE, LIVE_ON_WINDOWS, until } from "./live.fixture.ts";
@@ -13,8 +14,8 @@ type Say = Extract<TerminalWord, { type: "screen" }>;
 
 /** Somebody who looks at a terminal, and says so long after each part to have seen it, or `together` with those that came meanwhile: what it is told, and what was printed since its last whole screen began. */
 function look(terminals: Terminals, pane: string, query: Partial<Record<keyof TerminalQuery, string>> = {}, types = true, seesAfterMs = 0, together = false) {
-  let waits = false;
-  const words: TerminalWord[] = [], decoder = new TextDecoder();
+  let waits = false, silent = false;
+  const words: TerminalWord[] = [], decoder = new TextDecoder(), unpack = query.packed ? unpacker() : (bytes: Uint8Array) => bytes;
   const seen = { words, text: "", bytes: 0, frames: Number(query.seen ?? 0), closed: undefined as number | undefined };
   let refuse = (): void => {};
   const wired = terminals.connect(pane, new URLSearchParams({ viewer: crypto.randomUUID(), columns: "90", rows: "30", ...query }), types, (end) => { refuse = end; return () => {}; })!;
@@ -26,10 +27,10 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
       if (word?.type === "here" && !word.goes_on) seen.frames = 0;
       if (word?.type === "screen") seen.text = "";
       if (typeof message !== "string") {
-        seen.text += decoder.decode(message, { stream: true });
+        seen.text += decoder.decode(unpack(message), { stream: true });
         seen.bytes += message.length;
       }
-      if (word && word.type !== "screen" && word.type !== "shown") return;
+      if (word && word.type !== "screen" && word.type !== "shown" || silent) return;
       const frames = ++seen.frames;
       if (together && waits) return;
       waits = true;
@@ -47,6 +48,8 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
     type: (text: string) => wired.message(new TextEncoder().encode(text)),
     /** herdr goes over blank cells instead of printing them. */
     shows: (text: string) => until(() => Bun.stripANSI(seen.text).replace(/\s/g, ""), (shown) => shown.includes(text.replace(/\s/g, ""))),
+    /** Nothing arrives there any more, which nobody here knows. */
+    dies: () => { silent = true; },
     leave: () => wired.close(1000), lose: () => wired.close(), refuse: () => refuse(),
   };
 }
@@ -283,6 +286,46 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     five.leave();
   }, 30_000);
 
+  it("packs what is printed for who can read that, and goes on so on the next connection, which may begin with one letter", async () => {
+    const pane = await shell(), plain = look(terminals, pane), viewer = "phone-2", one = look(terminals, pane, { viewer, packed: "1" });
+    await Promise.all([plain.size(), one.size()]);
+    plain.type("seq 1 3000; echo 가''나''다\r");
+    await Promise.all([plain.shows("가나다"), one.shows("가나다")]);
+    expect(one.bytes).toBeLessThan(plain.bytes / 2);
+    one.lose();
+    const two = look(terminals, pane, { viewer, packed: "1", seen: String(one.frames), mark: one.mark });
+    await until(() => two.words.length, Boolean);
+    expect(two.words[0]).toMatchObject({ goes_on: true, packed: true });
+    plain.type("x");
+    await two.shows("x");
+    for (const viewer of [plain, two]) viewer.leave();
+  }, 30_000);
+
+  it("sends no more ahead than a connection takes, also of what cannot be packed, and so all that was missed when it comes back", async () => {
+    const pane = await shell(), viewer = "phone-2", one = look(terminals, pane, { viewer, packed: "1" });
+    await one.size();
+    one.type("seq 1 3000; echo 가''나''다\r");
+    await one.shows("가나다");
+    one.dies();
+    const before = one.bytes, query = { viewer, packed: "1", seen: String(one.frames), mark: one.mark } as const;
+    one.type("head -c 3000000 /dev/urandom | base64; echo 라''마''바\r");
+    // it waits to hear that somebody has seen it
+    await until(async () => { const now = one.bytes; await Bun.sleep(300); return now > before && now === one.bytes; }, Boolean);
+    expect(one.bytes - before).toBeLessThan(700_000);
+    one.lose();
+    // as the host does it, in the middle of what is sent at once
+    let parts = 0;
+    const cut = terminals.connect(pane, new URLSearchParams({ columns: "90", rows: "30", ...query }), true)!;
+    cut.bind({ send: (message) => { if (typeof message !== "string" && ++parts === 2) cut.close(); }, close: () => {} });
+    await until(() => parts, (parts) => parts > 1);
+    // whoever is told all at once has not seen it while that is still sent
+    const two = look(terminals, pane, query, true, 1);
+    await two.shows("라마바");
+    expect(two.words[0]).toMatchObject({ goes_on: true });
+    expect(parts).toBe(2);
+    two.leave();
+  }, 30_000);
+
   it("does not know what a viewer had typed before it began, also when the viewer misses the first time it is told", async () => {
     const pane = await shell(), viewer = "phone-2", one = look(terminals, pane, { viewer, fit: "always" });
     await one.size();
@@ -363,32 +406,34 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
   }, 30_000);
 });
 
-for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: gives the size back to who had it once this server has begun anew, whoever comes first`, async () => {
+for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: leaves the size with who had it when this server begins anew, whoever comes back first`, async () => {
   await using live = await start();
-  const sizes = join(live.root, "sizes"), pane = await live.open(live.root, ["sh", "-c", `while :; do now=$(stty size); [ "$now" = "$last" ] || echo "$now" >> ${sizes}; last=$now; sleep 0.02; done`]);
-  const all = async (): Promise<string[]> => (await Bun.file(sizes).text()).trim().split("\n");
-  const narrow = { viewer: "narrow", columns: "50", rows: "20" }, wide = { viewer: "wide", columns: "90", rows: "30", fit: "always" } as const;
-  const before = new Terminals(live.runtime, new Turns()), one = look(before, pane, { ...narrow, fit: "always" });
-  await one.size();
-  const two = look(before, pane, wide);
-  await until(all, (sizes) => sizes.at(-1) === "30 90");
-  const { length } = await all();
-  for (const viewer of [one, two]) viewer.leave();
-  // one that wants it whoever looks, and one that does as long as nobody else does
-  const come = async (terminals: Terminals): Promise<ReturnType<typeof look>[]> => {
-    const both = (["always", "alone"] as const).map((fit) => look(terminals, pane, { ...narrow, viewer: fit, fit, mark: one.mark, behind: "1", late: "1" }));
-    await Promise.all(both.map((viewer) => viewer.size()));
-    return both;
-  };
-  const after = new Terminals(live.runtime, new Turns()), back = [...await come(after), look(after, pane, { ...wide, mark: two.mark })];
-  await until(() => back[2]!.words.findLast((word): word is Say => word.type === "screen")?.yours);
-  await until(all, (sizes) => sizes.at(-1) === "30 90");
-  expect((await all()).slice(length)).not.toContain("20 50");
-  for (const viewer of back) viewer.leave();
-  // where it does not come back, one of those who did has it after all
-  const last = await come(new Terminals(live.runtime, new Turns()));
-  await until(all, (sizes) => sizes.at(-1) === "20 50");
-  for (const viewer of last) viewer.leave();
+  const wide = { viewer: "pc", columns: "90", rows: "30", fit: "always" } as const, narrow = { viewer: "phone", columns: "50", rows: "20" };
+  // the last one has it: over a window that somebody is at, and as long as nobody else is there
+  for (const [i, [other, had]] of ([[{ ...narrow, fit: "always" }, wide], [{ ...wide, behind: "1" }, { ...narrow, fit: "alone" }]] as const).entries()) {
+    const sizes = join(live.root, `sizes-${i}`), file = join(live.root, `kept-${i}`), size = `${had.rows} ${had.columns}`;
+    const pane = await live.open(live.root, ["sh", "-c", `while :; do now=$(stty size); [ "$now" = "$last" ] || echo "$now" >> ${sizes}; last=$now; sleep 0.02; done`]);
+    const all = async (): Promise<string[]> => (await Bun.file(sizes).text()).trim().split("\n");
+    const before = new Terminals(live.runtime, new Turns(), undefined, file), one = look(before, pane, other), two = look(before, pane, had);
+    await until(two.size, (now) => now === `${had.columns}x${had.rows}`);
+    await until(all, (sizes) => sizes.at(-1) === size);
+    // as it is on the disk when a server ends with them there
+    const kept = await until(() => Bun.file(file).text(), (kept) => kept.includes("pc") && kept.includes("phone"));
+    for (const viewer of [one, two]) viewer.leave();
+    await Bun.write(`${file}-again`, kept);
+    const { length } = await all(), after = new Terminals(live.runtime, new Turns(), undefined, `${file}-again`);
+    const first = look(after, pane, { ...other, mark: one.mark });
+    await first.size();
+    const last = look(after, pane, { ...had, mark: two.mark });
+    await last.size();
+    await until(all, (sizes) => sizes.at(-1) === size);
+    expect(last.words.findLast((word) => word.type === "screen")).toMatchObject({ yours: true });
+    expect((await all()).slice(length)).not.toContain(`${other.rows} ${other.columns}`);
+    // as when a connection was lost, the other one has it once this one has gone
+    last.leave();
+    await until(all, (sizes) => sizes.at(-1) === `${other.rows} ${other.columns}`);
+    first.leave();
+  }
 }, 30_000);
 
 const core = LIVE[1];

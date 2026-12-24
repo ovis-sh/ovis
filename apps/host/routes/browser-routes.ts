@@ -4,7 +4,7 @@
  * this app's own page. A server that manages no PCs has no panels and none of these routes.
  */
 import {
-  BROWSER_PANEL_ID, BROWSER_PANELS_PATH,
+  BROWSER_PANEL_ID, BROWSER_PANELS_PATH, FOR_PANE_HEADER,
   type BrowserPanelClosed, type BrowserPanelDisplay, type BrowserPanelList, type BrowserPanelOpened,
 } from "../../../packages/protocol/browser-panel.ts";
 import {
@@ -115,6 +115,8 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
     }
     const panel = await panels.open({
       machineId: body["machine_id"] ?? LOCAL_MACHINE, paneId: body["pane_id"], url: body["url"], profile: body["profile"], placement: body["placement"],
+      // an SDK of before names no pane of its own: the page stands beside it then, unless it asked for another place
+      agentPane: fromSdkCaller(request.headers) ? request.headers.get(FOR_PANE_HEADER) ?? body["pane_id"] : undefined,
     });
     return jsonResponse({ panel } satisfies BrowserPanelOpened, 200, NO_STORE);
   }

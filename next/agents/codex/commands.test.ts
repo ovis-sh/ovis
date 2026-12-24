@@ -24,7 +24,7 @@ it("lists its own commands, and with a dollar sign the skills that are on", asyn
   if (process.platform !== "win32") symlinkSync(join(root, "sets/skills/plan/SKILL.md"), join(root, "shop/.agents/skills/alias/SKILL.md"));
   process.env["CODEX_HOME"] = join(root, "home");
   try {
-    const all = await commands(join(root, "shop", "src")), skill = (name: string, own = name) => ({ name, about: `About ${own}`, sign: "$", inside: true });
+    const all = await commands(join(root, "shop", "src"), []), skill = (name: string, own = name) => ({ name, about: `About ${own}`, sign: "$", inside: true });
     expect(all.filter(({ name }) => /hidden|ship-it|deploy|open$|shut|price|plan-it|tax/.test(name))).toEqual([skill("price"), skill("sets:plan-it", "plan-it"), skill("ship-it"), skill("tax"), skill("web:open", "open")] as never);
     expect(all).toContainEqual({ name: "compact", about: expect.any(String) });
   } finally {
