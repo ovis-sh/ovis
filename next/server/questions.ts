@@ -41,16 +41,19 @@ export const alike = (one: Question, other: Question): boolean =>
 
 /** What stands around a dialog and is no word of it: the sides of a box, and a row that is only a line. */
 const SIDES = /^\s*[│┃]|[│┃]\s*$/g, LINE = /^[\s\u2500-\u257f▔▁-]*$/;
-/** What a program draws anew while it waits, though nobody did anything: a sign that turns, and how many tokens went. */
-const TURNS = /[\u2800-\u28ff\u{1f311}-\u{1f318}]|[·*✢✳✶✻✽](?= \S.*…)|[⇣⇡↑↓] ?\d[\d.,]*[kKmM]?/gu;
+/**
+ * What a program draws anew while it waits, though nobody did anything: a sign that turns, also omp's and Claude's before their
+ * time, the dot that blinks before what Codex and Claude do, and how many tokens went. Elsewhere such a sign may mark a chosen row.
+ */
+const TURNS = /[\u2800-\u28ff\u{1f311}-\u{1f318}]|[·*✢✳✶✻✽](?= \S.*… \(\d)|[-/\\|](?= \d+[hms]\b)|[•◦](?= Working \()|(?<=\t)[● ](?= \S.*\n\t +⎿)|[⇣⇡↑↓] ?\d[\d.,]*[kKmM]?/gu;
 /** A time of day, or one that something takes; and it in seconds. */
 const TIME = / *(?<![\w.:])(?:\d+(?::\d\d){1,2}|(?:\d+h ?)?(?:\d+m ?)?\d+(?:\.\d+)? ?s(?:ec(?:ond)?s?)?)\b/g;
 const secondsOf = (time: string): number => time.match(/\d+(?:\.\d+)?/g)!.reduce((sum, part) => sum * 60 + Number(part), 0);
-/** So much more than the time between two looks a clock may have gone on. */
-const CLOCK_S = 2;
+/** So much more than the time between two looks a clock may have gone on, and of a long time only so much counts. */
+const CLOCK_S = 2, LONG_S = 15;
 /** What of a screen counts, as it was at a look: `times` go on by themselves, but by no more than the time that passed. */
 interface Drawn { like: string; times: number[]; at: number }
-const goesOnly = (before: Drawn, now: Drawn): boolean => before.like === now.like && now.times.every((time, i) => Math.abs(time - before.times[i]!) <= (now.at - before.at) / 1000 + CLOCK_S);
+const goesOnly = (before: Drawn, now: Drawn): boolean => before.like === now.like && now.times.every((time, i) => Math.abs(time - before.times[i]!) <= Math.min((now.at - before.at) / 1000, LONG_S) + CLOCK_S);
 /** Neighbours on one background. A blank cell alone is where one writes, and may blink. */
 const runsOf = (row: readonly Cell[]): { ground: string; text: string }[] => row.reduce<{ ground: string; text: string }[]>((runs, { char, inverse, back }, at) => {
   const last = runs.at(-1), ground = inverse ? "inverse" : back, next = row[at + 1];
@@ -70,7 +73,7 @@ function drawn(screen: Screen): Drawn & { text: string } {
     return LINE.test(row) ? "" : row;
   });
   const kept = rows.filter((row, at) => row || rows[at - 1]), indent = Math.min(...kept.filter(Boolean).map((row) => row.search(/\S/))), times: number[] = [];
-  const like = all.map((runs) => runs.map(({ ground, text }) => `${ground}\t${text}`).join("\t").trimEnd().replace(TURNS, "~").replace(TIME, (time) => { times.push(secondsOf(time)); return "~"; }).replace(/ +/g, " ")).join("\n");
+  const like = all.map((runs) => runs.map(({ ground, text }) => `${ground}\t${text}`).join("\t").trimEnd()).join("\n").replace(TURNS, "~").replace(TIME, (time) => { times.push(secondsOf(time)); return "~"; }).replace(/ +/g, " ");
   return { text: kept.map((row) => row.slice(indent)).join("\n").trimEnd(), like, times, at: Date.now() };
 }
 

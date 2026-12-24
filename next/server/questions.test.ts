@@ -179,4 +179,8 @@ it("takes a screen for another one whenever something changed in it, though that
   const clock = await look(waits("     0.9s ⇣30"));
   expect(await look(waits("    2.4s ⇣1.2k"))).toEqual(clock);
   expect((await look(waits("  1m 30s ⇣1.2k"))).id).not.toBe(clock.id);
+  // a dot blinks before what an agent does, but in a menu a star is what is chosen
+  const same = async (one: string, other: string): Promise<boolean> => (await look(one)).id === (await look(other)).id;
+  expect([await same("● Run the tests\n  ⎿  $ make", "  Run the tests\n  ⎿  $ make"), await same("• Working (2s • esc)\n1. Yes", "◦ Working (3s • esc)\n1. Yes"), await same("✢ Baking… (4s · ↓ 9 tokens)\n1. Yes", "✳ Baking… (5s · ↓ 21 tokens)\n1. Yes")]).toEqual([true, true, true]);
+  expect([await same("* Delete all…\n· Cancel…", "· Delete all…\n* Cancel…"), await same("● Cart\n  Search", "  Cart\n● Search")]).toEqual([false, false]);
 });
