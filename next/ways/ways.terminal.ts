@@ -20,7 +20,7 @@ const canvas = (page: Page): Locator => face(page).locator(".pane-canvas");
 const listed = (page: Page, title: string): Locator => page.locator(".agents").getByRole("link", { name: title });
 /** Looks for `text`, and answers how to read which one of them it is at. */
 const findIn = async (page: Page, text: string): Promise<() => Promise<string | null>> => {
-  await page.getByRole("button", { name: "More" }).first().click();
+  await page.getByRole("button", { name: "More", exact: true }).first().click();
   await page.getByText("Find in terminal").click();
   const bar = page.getByRole("search");
   await bar.getByRole("searchbox").fill(text);
@@ -822,7 +822,7 @@ export const TERMINAL_WAYS: Ways = {
     await canvas(page).click();
     await page.keyboard.type("a");
     await until(() => terminal.typed.includes("a"));
-    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("button", { name: "More", exact: true }).click();
     await see(page.getByRole("menuitem", { name: "Copy link" }));
     await page.keyboard.type("x");
     await page.keyboard.press("Escape");
@@ -1221,12 +1221,19 @@ export const TERMINAL_WAYS: Ways = {
 
   "two presses copy a word, and on an empty place leave what was copied before": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { taken.push(text); } } })");
-    pc.terminal("pay").print(`${MOUSE}deploy done\r\n$ `);
+    await page.addInitScript("globalThis.copies = []; addEventListener('copy', ({ clipboardData, defaultPrevented }) => { copies.push([defaultPrevented, ...clipboardData.types]); })");
+    const terminal = pc.terminal("pay");
+    terminal.print(`${MOUSE}deploy done\r\n$ `);
     await open(TERMINAL);
     await shows(page, "deploy");
     const [x, y] = await wordAt(page, "deploy");
     await page.mouse.dblclick(x, y);
     await page.mouse.dblclick(x, y + 200);
+    // and Ctrl+C on it ends no program
+    await page.keyboard.press("Control+C");
+    await until(async () => await page.evaluate("copies.length") === 1);
+    deepEqual(await page.evaluate("copies"), [[true]]);
+    ok(!terminal.typed.includes("\x03"));
     await page.mouse.dblclick(...await wordAt(page, "done"));
     await until(async () => await page.evaluate("taken.at(-1)") === "done");
     deepEqual(await page.evaluate("taken"), ["deploy", "done"]);

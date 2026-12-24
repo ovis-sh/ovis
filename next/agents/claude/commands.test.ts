@@ -17,13 +17,13 @@ it("lists the skills and command files of the person, the project and the plugin
   write("shop/.claude/settings.local.json", JSON.stringify({ skillOverrides: { "not-here": "off" } }));
   write("shop/.claude/skills/not-here/SKILL.md", top("Turned off for this project"));
   write("shop/.claude/skills/deploy/SKILL.md", top("The shop's"));
-  write("shop/.claude/skills/review/SKILL.md", top("Not for people", "user-invocable: false\n"));
+  write("shop/.claude/skills/house-rules/SKILL.md", top("Not for people", "user-invocable: false\n"));
   write("shop/.claude/commands/git/commit.md", "No top, but a name");
   write(".claude/commands/above.md", top("Above the repository"));
   process.env["CLAUDE_CONFIG_DIR"] = join(root, "home");
   try {
     const all = await commands(join(root, "shop"));
-    expect(all.filter(({ name }) => ["deploy", "hidden", "not-here", "review", "git:commit", "above", "hud:setup", "off:setup"].includes(name))).toEqual([
+    expect(all.filter(({ name }) => ["deploy", "hidden", "not-here", "house-rules", "git:commit", "above", "hud:setup", "off:setup"].includes(name))).toEqual([
       { name: "deploy", about: "Mine", inside: true }, { name: "git:commit", about: "", inside: true }, { name: "hud:setup", about: "Set it up", inside: true },
     ]);
     expect(all).toContainEqual({ name: "compact", about: expect.any(String) });
