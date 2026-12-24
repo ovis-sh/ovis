@@ -1845,6 +1845,7 @@ export const WAYS: Ways = {
     await send("count the bolts", []);
     await see(page.getByRole("log").getByText("count the bolts"));
     equal(await asks.count(), 0);
+    await see(page.getByRole("log").getByText("Delivered"));
     // answered and emptied at once, that goes with the conversation it began
     pc.another("count", talk({ type: "user", text: "count the bolts" }, { type: "text", text: "There are 40." }));
     await see(page.getByText("There are 40."));
