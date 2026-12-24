@@ -16,10 +16,10 @@ const TEXT: Record<Tone, string> = { high: "text-blocked", warn: "text-notice", 
 
 interface Shown { chosen: Choice; change: (some: Partial<Choice>) => void; now: number }
 
-/** Every account with all its limits and when they come back, over the button that has the short of it. */
 /** So long the server leaves an account alone after it was read, also where somebody signed in to it since. */
 const QUIET_MS = 31_000;
 
+/** Every account with all its limits and when they come back, over the button that has the short of it. */
 export function Limits({ pcs, services, chosen, change, now, tapped, children }: Shown & { pcs: readonly PcView[]; services: readonly [agent: string, accounts: Account[]][]; tapped: boolean; children: ReactElement }) {
   const [asking, setAsking] = useState(false), shown = sourcesOf(pcs, chosen.source), read = Math.max(0, ...services.flatMap(([, accounts]) => accounts.map((account) => account.read ?? 0)));
   const askAgain = (): void => {
