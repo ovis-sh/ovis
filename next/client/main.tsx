@@ -69,9 +69,11 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
   const note = (here || !narrow) && <Note pcs={pcs} news={news} outbox={outbox} />;
-  if (narrow) return <div className="relative h-full">{shown ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
-    {(ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`/next${shown.path}`); }}>{list}</Over>}{note}</div>;
-  return <Beside {...{ pcs, read, chosen, list }}><div className="relative h-full min-w-0">{screen}{note}</div></Beside>;
+  // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
+  return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative h-full min-w-0">
+    {shown || !narrow ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
+    {narrow && (ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`/next${shown.path}`); }}>{list}</Over>}{note}
+  </div></Beside>;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();

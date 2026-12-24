@@ -117,8 +117,8 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
     return called(byApp, given) ?? folderName(space?.folder || panes.get(members[0]!.address)!.folder);
   };
   /** Where a workspace works. The other terminals have nothing in common. */
-  const placeOf = (id: string, members: readonly Terminal[]): Pick<Workspace, "folder" | "repo"> => {
-    if (id === OTHER) return {};
+  const placeOf = (id: string, members: readonly Terminal[]): Pick<Workspace, "folder" | "repo" | "loose"> => {
+    if (id === OTHER) return { loose: true };
     const checkout = members.map(checkoutOf).find(Boolean);
     if (checkout) return { folder: checkout.checkout_path, repo: { id: checkout.repo_key, linked: checkout.is_linked_worktree } };
     return { folder: app?.find((candidate) => candidate.id === id)?.folder || members[0]!.cwd };

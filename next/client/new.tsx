@@ -1,10 +1,12 @@
 import { ChevronLeft, ExternalLink, Folder as FolderIcon, FolderOpen, History } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { type Agents, type Change, Changed, type Conversations, Failure, type Folder, type Workspace } from "../protocol/v1.ts";
+import { type Agents, type Change, type Conversations, type Folder, type Start, type Workspace } from "../protocol/v1.ts";
 import { nameOf, read } from "./box/files.ts";
 import { ROW } from "./box/frame.tsx";
 import { cameFrom, go } from "./go.ts";
+import { change as ask } from "./layout.ts";
 import type { ScreenProps } from "./main.tsx";
+import { within } from "./outbox.ts";
 import { Mark, TOOL, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { linkTo, paneOf, panesOf, pcOf, workspacesOf } from "./pcs.ts";
@@ -15,6 +17,8 @@ import { viewed } from "./workspaces.ts";
 /** The agent that was started last on this device, by its id; "" for a plain terminal. */
 const AGENT = "ovis:next-agent";
 type Earlier = Conversations["conversations"][number];
+/** How long something is waited for that a PC knows. */
+const PATIENCE_MS = 20_000;
 
 const FIELD = "h-10 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-lg";
 
@@ -50,43 +54,49 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => <
 
 function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Workspace | undefined; covered: boolean; children: ReactNode }) {
   const known = recent(pc);
-  const [folder, setFolder] = useState(workspace ? workFolder(pc, workspace) : known[0] ?? "~"), [browsing, setBrowsing] = useState(false);
-  const agents = useAnswer<Agents>(pc, "/v1/agents")?.agents ?? null, [picked, setPicked] = useState(() => recall(AGENT));
+  const [folder, pickFolder] = useState(workspace ? workFolder(pc, workspace) : known[0] ?? "~"), [browsing, setBrowsing] = useState(false);
+  const agents = useAnswer<Agents>(pc, "/v1/agents")?.agents ?? null, [picked, pickAgent] = useState(() => recall(AGENT));
   // the one that was started last may not be on this PC; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";
-  const [state, setState] = useState<null | "sending" | { pane: string } | { failed: string; unsure?: boolean }>(null);
-  const live = pc.connection === "live", failed = state !== null && typeof state === "object" && "failed" in state ? state : null, starting = state !== null && !failed;
-  const made = state !== null && typeof state === "object" && "pane" in state ? state.pane : null, stands = made !== null && paneOf(pc, made) !== undefined;
-  // the terminal is shown as soon as the PC tells of it, but not to somebody who has left
-  useEffect(() => { if (stands && !covered) go(linkTo(pc, made!), true); });
+  // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
+  const [state, setState] = useState<{ sending?: true; pane?: string; failed?: string; maybe?: Change }>({});
+  const { pane: made = null, failed, maybe } = state, starting = state.sending || made !== null, stands = made !== null && paneOf(pc, made) !== undefined;
+  const live = pc.connection === "live", choose = <T,>(pick: (value: T) => void) => (value: T): void => { pick(value); setState({}); }, setFolder = choose(pickFolder), setPicked = choose(pickAgent);
+  // the terminal is shown as soon as the PC tells of it, but not to somebody who has left: they find it in the list
+  useEffect(() => { if (made !== null && covered) setState({}); else if (stands) go(linkTo(pc, made!), true); });
   // one that ended at once is never told of
   useEffect(() => {
     if (made === null || stands || !live) return;
-    const timer = setTimeout(() => setState({ failed: t.startedAndGone, unsure: true }), 10_000);
+    const timer = setTimeout(() => setState({ failed: t.startedAndGone }), 10_000);
     return () => clearTimeout(timer);
   }, [made, stands, live]);
 
-  const start = async (earlier?: Earlier): Promise<void> => {
-    const chosen = earlier ? { agent: earlier.agent.id, resume: earlier.resume } : agent ? { agent } : undefined;
-    const change: Change = { ...workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...chosen ? { start: chosen } : {} };
-    setState("sending");
-    if (!earlier) remember(AGENT, agent!);
-    try {
-      const answer = await fetch(`${pc.address}/v1/layout`, { method: "POST", body: JSON.stringify(change) }), said: unknown = await answer.json().catch(() => null);
-      if (answer.ok) return setState({ pane: Changed.parse(said).pane ?? "" });
-      const why = Failure.safeParse(said).data?.error.message;
-      if (why !== undefined) return setState({ failed: why });
-      // it is not the PC that says no, but what stands before it that got no answer
-      throw new Error(String(answer.status));
-    } catch { setState({ failed: t.maybeStarted, unsure: true }); }
+  const start = async (change: Change): Promise<void> => {
+    setState({ sending: true });
+    const wanted = resumed(change), path = talksIn(folder);
+    // it may be open by now, where another device went on with it or an agent changed to it
+    const talks = wanted && path ? await get<Conversations>(pc, path).catch(() => null) : { conversations: [] };
+    if (!talks) return setState({ failed: t.noConnection, ...maybe ? { maybe } : {} });
+    const open = talks.conversations.find((one) => one.pane !== null && keyOf(one) === wanted);
+    if (open) return setState({ pane: open.pane! });
+    const outcome = await ask(pc.address, change);
+    setState("unsure" in outcome ? { failed: t.maybeStarted, maybe: change } : "failed" in outcome ? outcome : { pane: outcome.pane ?? "" });
   };
+  const begin = (chosen: Start | undefined): void => void start({ ...workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...chosen ? { start: chosen } : {} });
+  // terminals that are in no workspace have no folder in common
+  const asks = workspace?.folder === undefined;
 
   return (
-    <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); void start(); }}>
+    <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => {
+      event.preventDefault();
+      if (maybe) return void start(maybe);
+      remember(AGENT, agent!);
+      begin(agent ? { agent } : undefined);
+    }}>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <fieldset disabled={starting} className="mx-auto flex max-w-176 min-w-0 flex-col gap-6 px-safe-4 py-5">
           {children}
-          {!workspace && <Field label={t.folder}>
+          {asks && <Field label={t.folder}>
             <div className="flex gap-2">
               <input className={`${FIELD} font-mono text-sm`} value={folder} aria-label={t.folder} required onChange={({ target }) => setFolder(target.value)} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} />
               <button type="button" className={`${CHOICE} flex-none`} aria-pressed={browsing} onClick={() => setBrowsing(!browsing)}><FolderOpen size={16} />{t.browse}</button>
@@ -101,27 +111,34 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
               <button type="button" aria-pressed={agent === ""} className={CHOICE} onClick={() => setPicked("")}><Mark agent={null} /><span className="truncate">{t.onlyTerminal}</span></button>
             </div>
           </Field>
-          {live && <Talks pc={pc} folder={folder} onPick={(earlier) => void start(earlier)} />}
+          {live && <Talks pc={pc} folder={folder} maybe={maybe} onPick={({ agent, resume }) => begin({ agent: agent.id, resume })} />}
         </fieldset>
       </div>
       <footer className="flex-none border-t border-hair bg-chrome pb-safe">
         <div className="mx-auto flex max-w-176 items-center gap-3 px-safe-4 py-2.5">
-          <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? t.starting : failed ? <span className="text-blocked">{failed.failed}</span> : !live && t.noConnection}</p>
-          <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || (!folder && !workspace) || agent === null}>{failed?.unsure ? t.startAnyway : t.start}</button>
+          <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? t.starting : failed ? <span className="text-blocked">{failed}</span> : !live && t.noConnection}</p>
+          <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || (!folder && asks) || agent === null}>{maybe ? t.startAnyway : t.start}</button>
         </div>
       </footer>
     </form>
   );
 }
 
-/** Where a workspace works; "" where neither it nor a terminal in it says so. */
-const workFolder = (pc: PcView, workspace: Workspace): string => workspace.folder ?? panesOf(pc, workspace)[0]?.folder ?? "";
+const looked = (pc: PcView, panes: readonly string[]): number => { const seen = viewed(), at = seen.findIndex((key) => panes.some((pane) => key === `${pc.address}|${pane}`)); return at < 0 ? seen.length : at; };
+/** Where a workspace works, or the terminal in it that was looked at last; "" where neither says so. */
+const workFolder = (pc: PcView, workspace: Workspace): string => workspace.folder ?? panesOf(pc, workspace).sort((a, b) => looked(pc, [a.id]) - looked(pc, [b.id]))[0]?.folder ?? "";
 
 /** The folders that are open on a PC, the one that was looked at last first. */
 function recent(pc: PcView): string[] {
-  const seen = viewed(), rank = (panes: readonly string[]): number => { const at = seen.findIndex((key) => panes.some((pane) => key === `${pc.address}|${pane}`)); return at < 0 ? seen.length : at; };
-  const all = workspacesOf(pc).map((one) => ({ folder: workFolder(pc, one), rank: rank(one.panes) })).sort((a, b) => a.rank - b.rank);
+  const all = workspacesOf(pc).map((one) => ({ folder: workFolder(pc, one), rank: looked(pc, one.panes) })).sort((a, b) => a.rank - b.rank);
   return [...new Set(all.flatMap(({ folder }) => folder ? [folder] : []))];
+}
+
+/** One question to a PC, which is lost rather than waited for without end. */
+async function get<T>(pc: PcView, path: string, left?: AbortSignal): Promise<T | null> {
+  const got = await fetch(pc.address + path, { signal: within(PATIENCE_MS, left) });
+  if (got.status >= 500) throw new Error(String(got.status));
+  return got.ok ? await got.json() as T : null;
 }
 
 /** What a PC answers, and again once it is connected or `fresh` is another; null until then. */
@@ -132,24 +149,29 @@ function useAnswer<T>(pc: PcView, path: string | null, fresh = ""): T | null {
     const stop = new AbortController(), again = (): void => { if (!stop.signal.aborted) timer = setTimeout(() => setLost((times) => times + 1), 3_000); };
     // somebody may still be typing it
     let timer = setTimeout(() => {
-      fetch(pc.address + path, { signal: stop.signal }).then(async (got) => { if (got.ok) setAnswer({ path, value: await got.json() as T }); else if (got.status >= 500) again(); }).catch(again);
+      get<T>(pc, path, stop.signal).then((value) => { if (value) setAnswer({ path, value }); }, again);
     }, answer ? 300 : 0);
     return () => { clearTimeout(timer); stop.abort(); };
   }, [pc.address, path, fresh, live, lost]);
   return answer?.path === path ? answer!.value : null;
 }
 
+const keyOf = ({ agent, resume }: Earlier): string => `${agent.id} ${resume}`;
+/** The earlier conversation a change goes on with. */
+const resumed = (change: Change): string | null => "start" in change && change.start?.resume !== undefined ? `${change.start.agent} ${change.start.resume}` : null;
+const talksIn = (folder: string): string | null => folder ? `/v1/conversations?${new URLSearchParams({ folder })}` : null;
+
 /** What was talked about in this folder before: a tap goes on with it, or to where it is open. */
-function Talks({ pc, folder, onPick }: { pc: PcView; folder: string; onPick: (earlier: Earlier) => void }) {
+function Talks({ pc, folder, maybe, onPick }: { pc: PcView; folder: string; /** What may have been started already. */ maybe: Change | undefined; onPick: (earlier: Earlier) => void }) {
   const now = useNow(60_000), [all, setAll] = useState(false);
   // where one is open changes with the panes
   const panes = [...pc.entities.values()].flatMap((one) => one.kind === "pane" ? [`${one.id} ${one.agent?.id}`] : []).join();
-  const found = useAnswer<Conversations>(pc, folder ? `/v1/conversations?${new URLSearchParams({ folder })}` : null, panes)?.conversations ?? [];
+  const found = useAnswer<Conversations>(pc, talksIn(folder), panes)?.conversations ?? [];
   if (found.length === 0) return null;
   return <Field label={t.goOnWith}><ul className="flex flex-col">
     {(all ? found : found.slice(0, 6)).map((one) => {
       const inside = <><Mark agent={one.agent} tint="text-text" /><span className="min-w-0 flex-1 truncate">{one.title}</span><small className="flex-none text-xs text-dim">{one.pane === null ? age(now - one.at) : t.openNow}</small>{one.pane === null ? <History size={14} className="flex-none text-dim" /> : <ExternalLink size={14} className="flex-none text-dim" />}</>;
-      return <li key={`${one.agent.id} ${one.resume}`}>{one.pane === null ? <button type="button" className={`${ROW} pl-2`} onClick={() => onPick(one)}>{inside}</button> : <a className={`${ROW} pl-2`} href={linkTo(pc, one.pane)} data-replace>{inside}</a>}</li>;
+      return <li key={keyOf(one)}>{one.pane === null ? <button type="button" className={`${ROW} pl-2 disabled:opacity-50`} disabled={maybe && keyOf(one) === resumed(maybe)} onClick={() => onPick(one)}>{inside}</button> : <a className={`${ROW} pl-2`} href={linkTo(pc, one.pane)} data-replace>{inside}</a>}</li>;
     })}
     {!all && found.length > 6 && <li><button type="button" className={`${ROW} pl-2 text-dim`} onClick={() => setAll(true)}>{t.showMore(found.length - 6)}</button></li>}
   </ul></Field>;
@@ -160,8 +182,8 @@ function Browse({ pc, at, onPick }: { pc: PcView; at: string; onPick: (folder: s
   const [{ of, folder }, setFolder] = useState<{ of: string; folder: Folder | null }>({ of: at, folder: null }), [why, setWhy] = useState<string | null>(null), live = pc.connection === "live";
   useEffect(() => {
     const stop = new AbortController(), timer = setTimeout(() => {
-      read(pc.address, null, at || "~", stop.signal).then((opened) => {
-        setWhy(opened.kind === "folder" ? null : opened.kind === "none" ? opened.why : "no_folder");
+      read(pc.address, null, at || "~", within(PATIENCE_MS, stop.signal)).then((opened) => {
+        setWhy(opened.kind === "folder" ? null : opened.kind === "none" ? opened.why : "failed");
         if (opened.kind === "folder") setFolder({ of: at, folder: opened.folder });
       }, () => { if (!stop.signal.aborted) setWhy("connection"); });
     }, folder ? 200 : 0);

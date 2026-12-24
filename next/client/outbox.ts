@@ -157,10 +157,11 @@ export async function act(url: string, body: { request: string; [more: string]: 
   return Receipt.safeParse(answer.said).data ?? { request: body.request, result: "unclear" };
 }
 
-/** Ends a request after so long: `AbortSignal.timeout`, also where a browser does not have it yet (Safari before 16). */
-export function within(ms: number): AbortSignal {
-  const over = new AbortController();
-  setTimeout(() => over.abort(), ms);
+/** Ends a request after so long: `AbortSignal.timeout`, also where a browser does not have it yet (Safari before 16). And once `left` says that nobody waits for it. */
+export function within(ms: number, left?: AbortSignal): AbortSignal {
+  const over = new AbortController(), end = (): void => over.abort();
+  setTimeout(end, ms);
+  left?.addEventListener("abort", end);
   return over.signal;
 }
 

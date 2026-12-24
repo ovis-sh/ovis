@@ -45,6 +45,8 @@ export const Workspace = z.object({
   front: z.optional(id),
   /** The folder it was opened in. */
   folder: z.optional(z.string()),
+  /** Not a workspace, but the terminals that are in none: it is not closed as one. */
+  loose: z.optional(z.literal(true)),
   /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. */
   repo: z.optional(z.object({ id, linked: z.boolean() })),
   /** The branch checked out there; none is told while no branch is. */

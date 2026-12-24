@@ -14,14 +14,14 @@ interface StripProps { pcs: readonly PcView[]; read: ReadMarks; chosen: string |
 
 const FOLDED = "ovis:next-list-folded";
 
-/** The list beside the screen on a PC: as wide as somebody wants it, or folded to a strip of marks. */
+/** The list beside the screen on a PC: as wide as somebody wants it, or folded to a strip of marks. Without a list the screen has all of it. */
 export function Beside({ list, children, ...strip }: StripProps & { list: ReactNode; children: ReactNode }) {
   const [folded, setFolded] = useState(() => recall(FOLDED) === "1");
   const [width, resize] = useSize("ovis:next-list-width", "ovis:sidebar-width");
   const fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };
   return (
     <div className="flex h-full">
-      {folded ? <Strip {...strip} unfold={fold(false)} /> : <>
+      {list && (folded ? <Strip {...strip} unfold={fold(false)} /> : <>
         <div className="flex flex-none flex-col border-r border-hair bg-chrome" style={{ width: `min(${width ?? 320}px, 50vw)` }}>
           <header className="flex h-10.5 flex-none items-center justify-between pr-2 pl-3.5"><Logo height={20} />
             <button type="button" className={`${TOOL} text-dim`} aria-label={t.hideList} title={t.hideList} onClick={fold(true)}><PanelLeft size={16} /></button></header>
@@ -30,7 +30,7 @@ export function Beside({ list, children, ...strip }: StripProps & { list: ReactN
         {/* on the side of the screen: the list's scroll bar ends where it begins */}
         <Edge way="across" label={t.listWidth} size={width} least={240} most={(room) => Math.min(520, room / 2)} resize={resize}
           className="relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-0.5 before:w-2 after:absolute after:inset-y-0 after:-left-px after:w-px hover:after:bg-line-strong focus-visible:after:bg-accent active:after:bg-accent" />
-      </>}
+      </>)}
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
