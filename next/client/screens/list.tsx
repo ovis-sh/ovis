@@ -81,7 +81,7 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
       const status = statusOf(each);
       // work that ended beside it does not hide that what it opens still works
       if (status === "done" && !each.pane.failed && each.workspace === workspace && statusOf(opens) === "working") return 5;
-      return troubleIn(sent, each) ? 0 : status === "blocked" ? 1 : each.pane.failed ? 2 : status === "done" ? 3 : status === "working" ? each.pane.background ? 5 : 4 : openIn(sent, each) ? 6 : 7;
+      return troubleIn(sent, each) ? 0 : status === "blocked" ? 1 : each.pane.failed ? 2 : status === "done" ? 3 : status === "working" ? each.pane.background ? 4.5 : 4 : openIn(sent, each) ? 6 : 7;
     };
     const first = [...own, ...hidden].filter(({ pane }) => pane.agent).sort((a, b) => urgency(a) - urgency(b))[0];
     const note = branchNote(workspace);

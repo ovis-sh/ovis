@@ -14,8 +14,7 @@
    "name": "Bash",
    "summary": "Run the long suite",
    "ok": true,
-   "detail": true,
-   "background": true
+   "detail": true
   },
   {
    "id": "3423.0",

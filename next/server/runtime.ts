@@ -15,6 +15,8 @@ export interface State {
   /** The runtime's word for it. */
   agent: string;
   status: Status;
+  /** As on the pane: its turn is over, though it calls itself at work. */
+  background?: boolean | undefined;
   /** Another one after each change of the status, also where it is blocked again by the time somebody looks. */
   mark: string;
   /** Since when it has this status, where the runtime says so. */

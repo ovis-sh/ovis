@@ -169,7 +169,7 @@ export class Talk {
   async #stop(pane: string, access?: AbortSignal): Promise<Result> {
     let typed = false;
     try {
-      const works = (now: Look | null): boolean => now?.state.status === "working" || now?.state.status === "unknown";
+      const works = (now: Look | null): boolean => (now?.state.status === "working" && !now.state.background) || now?.state.status === "unknown";
       const keys = ({ agent, screen }: Look): string | null =>
         Date.now() < (this.#stopped.get(pane) ?? 0) + AGAIN_MS ? null : agent?.stop ? agent.stop(screen) : "esc";
       let look = await this.#look(pane);

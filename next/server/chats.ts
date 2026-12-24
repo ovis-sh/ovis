@@ -1,6 +1,6 @@
-import type { Records } from "../agents/agent.ts";
+import type { Records, Stretch } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
-import type { Chat, Entry } from "../protocol/v1.ts";
+import type { Chat } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
 import type { Runtime } from "./runtime.ts";
 
@@ -38,7 +38,7 @@ export class Chats {
     const [state, running, terminal] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane), this.runtime.history(pane, LINES)]);
     const agent = state && agentOf(state.agent), records = agent?.records;
     if (!state || !records) return { terminal, chat: null };
-    const pid = running.processes[0]?.pid, { mark, status } = state, busy = status === "working" || status === "blocked";
+    const pid = running.processes[0]?.pid, { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked";
     const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
     const lines = await Promise.all(paths.map((path) => this.#linesOf(records, path)));
@@ -61,10 +61,10 @@ export class Chats {
     return { from: "record", conversation: chat.conversation, fresh: !more, entries, before: ends.before, after: more && from && "before" in from ? null : ends.after };
   }
 
-  /** The newest entries of its record; none where no record agrees with its terminal. */
-  async last(pane: string): Promise<Entry[]> {
+  /** The end of its record; no entries where no record agrees with its terminal, which leaves open what runs in the background. */
+  async last(pane: string): Promise<Pick<Stretch, "entries" | "background">> {
     const { chat } = await this.find(pane);
-    return chat ? (await chat.records.read(chat.record))!.entries : [];
+    return chat ? (await chat.records.read(chat.record))! : { entries: [], background: true };
   }
 
   /** All of one entry; null where the pane is in another conversation by now. */

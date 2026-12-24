@@ -38,10 +38,11 @@ export interface Agent {
   input?(screen: Screen): "empty" | "draft" | null;
   /**
    * What tells that its turn has ended while something it started in it goes on, and wakes it when it ends: `told`, its
-   * words to the runtime beside its status, or where the runtime does not hand those on `shown`, its screen at rest. Of
-   * that the record's `background` says whether this turn started it, or an earlier one, which nobody waits for.
+   * words to the runtime beside its status; or, where the runtime does not hand those on, `shown`, its screen at rest,
+   * null while something covers that. The screen counts what an earlier turn started too, which nobody waits for: a
+   * record's `background` leaves that out.
    */
-  background?: { told(words: string): boolean; shown(screen: Screen): boolean };
+  background?: { told(words: string): boolean; shown(screen: Screen): boolean | null };
   /** The next message it proposes by itself. */
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */
@@ -119,4 +120,6 @@ export interface Stretch {
   before: string | null;
   /** Where to go on: at the oldest call that has no answer yet, else at the end. */
   after: string;
+  /** Something that its last turn started in the background goes on; or may, where these entries do not go back to the turn's beginning. */
+  background?: true;
 }

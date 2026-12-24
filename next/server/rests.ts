@@ -17,7 +17,7 @@ const LOOKS = 10;
 const TOGETHER = 8;
 /** So long the list waits for the first look at one, lest its row changes its words and its place a moment after it came. */
 const WAIT_MS = 500;
-/** So long after its work in the background was seen last an agent still counts as at it: the turn begins only now that the work's end sets off. */
+/** So long after its work in the background is over an agent still counts as at it: the turn begins only now that the end of the work sets off. */
 const WAKES_MS = 10_000;
 /** So long after its turn at most: what goes on may be a server, which no end comes from. */
 const BACKGROUND_MS = 30 * 60_000;
@@ -25,7 +25,7 @@ const BACKGROUND_MS = 30 * 60_000;
 interface Known {
   /** The runtime's mark of it: a change that nobody was there to see counts too. */
   mark: string; agent: string; looks: number; looking: boolean; looked: boolean; more: More;
-  /** When it was first seen like this, and until when what it started in the background counts as going on; 0 where nothing does. */
+  /** When it was first seen like this, and until when what it started in the background counts as going on: for ever while that is seen, 0 where nothing is. */
   from: number; busy: number;
   /** It rested before anybody asked, so its last line is long said: once its record ends with that it is looked at no more. */
   old: boolean;
@@ -88,12 +88,11 @@ export class Rests {
       const known: Known = same ? before! : { mark, agent: pane.agent.id, looks: 0, looking: false, looked: false, more: {}, from: now, busy: 0, old: old && pane.status !== "working", told: new Set(), seen: false };
       all.set(pane.id, known);
       const resting = pane.status === "idle" || pane.status === "done";
-      const wanted = known.busy > now || (known.looks < LOOKS && (resting || (pane.status === "working" && !pane.since && !pane.background)));
+      const wanted = known.busy > 0 || (known.looks < LOOKS && (resting || (pane.status === "working" && !pane.since && !pane.background)));
       if (known.looking || !wanted) continue;
       const { promise, resolve } = Promise.withResolvers<void>();
       due.push({ pane, known, looked: resolve });
-      // of one whose command went on when somebody asked last, a while ago, nothing is told before a look either
-      if (!same || (known.busy > 0 && known.busy <= now)) first.push(promise);
+      if (!same) first.push(promise);
     }
     // who was looked at least comes first
     this.#due = due.sort((a, b) => a.known.looks - b.known.looks);
@@ -102,9 +101,9 @@ export class Rests {
     return panes.map((pane) => {
       const known = pane.agent ? all.get(pane.id) : undefined;
       if (!known) return pane;
-      if (known.busy > Date.now()) return { ...pane, status: "working", background: true };
-      // that it has finished is told only once somebody looked
-      if (pane.status === "done" && !known.looked && !known.old && this.#background(pane)) return { ...pane, status: "working" };
+      if (known.busy > 0) return { ...pane, status: "working", background: true };
+      // that it has finished is told only once somebody looked, unless that takes too long
+      if (pane.status === "done" && !known.looked && !known.old && this.#background(pane) && Date.now() - known.from < WAKES_MS) return { ...pane, status: "working" };
       const told = { ...known.more, ...pane };
       known.told.add(told.since ?? null);
       return this.#wasSeen(pane.id, pane.status, known, told.since) ? { ...told, status: "idle" } : told;
@@ -117,12 +116,13 @@ export class Rests {
       const next = this.#due.shift();
       if (!next) return;
       const { pane, known, looked } = next;
-      const busy = known.busy > Date.now();
-      if (!busy) known.looks += 1;
+      // once its record was read so often, only the screen is looked at for what goes on
+      const read = known.looks < LOOKS;
+      if (read) known.looks += 1;
       known.looking = true;
       this.#looking += 1;
       // of a pane that ends just now nothing can be read
-      void (busy ? this.#watch(pane, known) : this.#read(pane, known)).catch(() => { if (!busy) known.looks -= 1; }).finally(() => { known.looking = false; known.looked = true; this.#looking -= 1; looked(); this.#look(); });
+      void (read ? this.#read(pane, known) : this.#watch(pane, known)).then(() => { known.looked = true; }, () => { if (read) known.looks -= 1; }).finally(() => { known.looking = false; this.#looking -= 1; looked(); this.#look(); });
     }
   }
 
@@ -131,35 +131,33 @@ export class Rests {
     return this.runtime.tellsBackground ? undefined : agentOf(agent!.id)?.background;
   }
 
-  /** While something goes on, only the screen is looked at: it tells the end. */
   async #watch(pane: Pane, known: Known): Promise<void> {
-    if (this.#background(pane)!.shown(await this.runtime.screen(pane.id))) this.#goesOn(known);
+    this.#goesOn(known, this.#background(pane)?.shown(await this.runtime.screen(pane.id)));
   }
 
-  #goesOn(known: Known): void {
+  /** `is`: whether something it started in the background goes on now; null where nobody can tell. */
+  #goesOn(known: Known, is: boolean | null | undefined): void {
     const now = Date.now();
-    if (now - (known.more.since ?? known.from) < BACKGROUND_MS) Object.assign(known, { busy: now + WAKES_MS, looks: 0 });
+    if (is) known.busy = Infinity;
+    else if (is !== null && known.busy === Infinity) known.busy = now + WAKES_MS;
+    if (known.busy <= now || now - (known.more.since ?? known.from) >= BACKGROUND_MS) known.busy = 0;
   }
 
   async #read(pane: Pane, known: Known): Promise<void> {
     const { id, agent, status } = pane, resting = status !== "working", program = agentOf(agent!.id), background = resting ? this.#background(pane) : undefined;
-    const [entries, screen] = await Promise.all([this.chats.last(id), resting && (program?.suggestion || background) ? this.runtime.screen(id) : null]);
+    const [{ entries, background: started = false }, screen] = await Promise.all([this.chats.last(id), resting && (program?.suggestion || background) ? this.runtime.screen(id) : null]);
     const last = entries.findLast(({ type }) => type !== "files"), failed = resting && last?.type === "note" && last.failed === true;
     // for a runtime that does not know since when: an agent works since it was written to, and rests since its last line
     const since = (resting ? last : entries.findLast(({ type }) => type === "user"))?.at;
     const said = resting ? lineOf(failed ? last : entries.findLast(({ type }) => type === "text")) : undefined;
     const suggestion = screen === null ? null : program?.suggestion?.(screen);
-    known.more = { ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {} };
+    // where its record is not found for a moment, what is known stays
+    known.more = { ...entries.length === 0 && known.more, ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {} };
     // its record ends with its own words, so there is no more to come
     if (known.old && (failed || last?.type === "text")) known.looks = LOOKS;
-    if (screen !== null && background?.shown(screen) && startedSome(entries)) this.#goesOn(known);
+    const shown = screen === null ? false : background?.shown(screen);
+    this.#goesOn(known, shown && started);
   }
-}
-
-/** Whether something was started in the background since the last message, or may have been: these entries may not go back that far. */
-function startedSome(entries: readonly Entry[]): boolean {
-  const asked = entries.findLastIndex(({ type }) => type === "user");
-  return asked < 0 || entries.slice(asked).some((entry) => entry.type === "tool" && entry.background);
 }
 
 /** The last line of what was said, without its Markdown. */

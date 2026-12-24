@@ -84,3 +84,15 @@ it("goes back to the beginning, to a message far above, and to one on a way that
   appendFileSync(file, line(said("back again"), left));
   expect(words((await records.read(file))!.entries)).toEqual(["one", "build null", "back again"]);
 });
+
+it("knows what its last turn started in the background and has not ended, and that it may be more where its beginning is too far back", async () => {
+  const starts = (name: string): string[] => [line(call(name)), line({ ...answer(name), background: true })], ended = (name: string): string => line({ type: "ended", call: name }), done = (): string => line(said("done", "text"));
+  const goesOn = async (...lines: string[]): Promise<boolean> => (await records.read(record(...lines)))!.background === true;
+  expect(await goesOn(line(said("go")), ...starts("suite"), done())).toBe(true);
+  expect(await goesOn(line(said("go")), ...starts("suite"), done(), ended("suite"), done())).toBe(false);
+  // a message sent while it worked begins no turn, one sent after it does
+  expect(await goesOn(line(said("go")), ...starts("suite"), line(said("and the docs")), done())).toBe(true);
+  expect(await goesOn(line(said("go")), ...starts("server"), done(), line(said("and the docs")), ...starts("suite"), done(), ended("suite"), done())).toBe(false);
+  const wide = Array.from({ length: 300 }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, "x".repeat(9_000)))]).flat();
+  expect(await goesOn(line(said("go")), ...wide, done())).toBe(true);
+});

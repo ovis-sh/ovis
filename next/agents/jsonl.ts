@@ -11,7 +11,9 @@ type Tool = Extract<Entry, { type: "tool" }>;
 export type Told =
   | Without<Exclude<Entry, Tool>, "id">
   | { type: "call"; call: string; at: number | null; name: string; input: Json }
-  | { type: "answer"; call: string; ok: boolean | null; text: string; background?: boolean };
+  /** `background`: what it started goes on, until it is told as `ended`. */
+  | { type: "answer"; call: string; ok: boolean | null; text: string; background?: boolean }
+  | { type: "ended"; call: string };
 
 /**
  * Where a line stands in its conversation, for programs that go back to an earlier message and on from there in the same
@@ -101,14 +103,19 @@ export const givenOf = (input: Json): string => Object.entries(input).map(([key,
 /** The entries these lines tell. */
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number): Stretch {
   const entries: Entry[] = [], shown: string[] = [];
-  const open = new Map<string, { entry: Tool; line: number }>();
+  const open = new Map<string, { entry: Tool; line: number }>(), background = new Set<string>();
+  let begins = before === null, atWork = false;
   for (const line of lines) {
     for (const [index, item] of tell(line.value).entries()) {
       const id = `${line.at}.${index}`;
       if (item.type === "answer") {
         const asked = open.get(item.call);
-        if (asked) Object.assign(asked.entry, { ok: item.ok }, item.background && { background: true });
+        if (asked) asked.entry.ok = item.ok;
         open.delete(item.call);
+        if (item.background) background.add(item.call);
+        atWork = true;
+      } else if (item.type === "ended") {
+        background.delete(item.call);
       } else if (item.type === "call") {
         const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };
         entries.push(entry);
@@ -117,13 +124,19 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       } else {
         entries.push({ id, ...item });
         if (item.type === "user" || item.type === "text") shown.push(...item.text.split("\n"));
+        if (item.type === "text") atWork = false;
+        if (item.type !== "user") continue;
         // a call that a message follows was given up
-        if (item.type === "user") open.clear();
+        open.clear();
+        // what follows a tool's answer was sent while the agent worked, and begins no turn
+        if (atWork) continue;
+        background.clear();
+        begins = true;
       }
     }
   }
   const waiting = Math.min(end, ...[...open.values()].map(({ line }) => line));
-  return { entries, shown: shown.filter(Boolean), before, after: String(waiting) };
+  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...(background.size > 0 || !begins) && { background: true } };
 }
 
 export function jsonlRecords({ of, tell: told, place: placed = () => null }: {

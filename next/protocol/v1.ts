@@ -182,9 +182,7 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("user"), id, at: z.nullable(time), text: z.string(), files: z.array(z.string()) }),
   z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
-  z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean(),
-    /** What it started went on in the background when it answered. */
-    background: z.optional(z.literal(true)) }),
+  z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean() }),
   z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()) }),
   /** What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. */
   z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)) }),

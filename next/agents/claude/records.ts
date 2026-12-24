@@ -39,7 +39,11 @@ function tell(line: Json): Told[] {
   /** Words in the person's place: theirs, or what Claude Code writes there for itself. */
   const said = (text: string, origin: Json | undefined): Told[] => {
     const tagged = (tag: string): string | undefined => new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`).exec(text)?.[1];
-    if (origin?.["kind"] === "task-notification" || (!origin && text.startsWith("<task-notification>"))) return note(tagged("summary"));
+    if (origin?.["kind"] === "task-notification" || (!origin && text.startsWith("<task-notification>"))) {
+      // a watch also tells what it sees, without a status, and goes on
+      const call = tagged("status") && tagged("tool-use-id");
+      return [...note(tagged("summary")), ...call ? [{ type: "ended" as const, call }] : []];
+    }
     if (origin?.["kind"] === "peer") return note(origin["body"] ?? text);
     if (line["isMeta"]) return [];
     const user = (words: string): Told[] => words.trim() ? [{ type: "user", at, text: words.trim(), files: [] }] : [];
@@ -75,8 +79,8 @@ function tell(line: Json): Told[] {
   }
 }
 
-/** Whether a tool's result is that something was started and goes on: a command, a subagent, a watch. */
-const goesOn = (result: Json | undefined): boolean => result?.["backgroundTaskId"] !== undefined || result?.["isAsync"] === true || result?.["persistent"] !== undefined;
+/** Whether a tool's result is that something was started and goes on: a command, a watch, a subagent or a workflow. */
+const goesOn = (result: Json | undefined): boolean => result?.["backgroundTaskId"] !== undefined || result?.["persistent"] !== undefined || result?.["status"] === "async_launched";
 
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map((block) => block.type === "text" ? block.text : `[${block.type}]`).join("\n") : "";

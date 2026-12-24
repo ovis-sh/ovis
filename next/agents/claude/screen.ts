@@ -206,12 +206,14 @@ export function input(screen: Screen): "empty" | "draft" | null {
   return grey === undefined ? null : grey === null ? "draft" : "empty";
 }
 
-/** "2 shells still running" it says of what its last turn started; under its box it counts all that runs. */
+/** "2 shells still running" it says of what its last turn started; in the line under its box it counts all that runs. */
 export const background = {
   told: (words: string): boolean => /\bstill running$/.test(words),
-  shown(screen: Screen): boolean {
-    const lines = linesOf(screen), box = lines.findLastIndex((line) => openingRule(line) !== null);
-    return box >= 0 && lines.slice(box + 1).some((line) => / · [1-9]\d* (?:shell|monitor|(?:local |background )?(?:agent|task|workflow))s?(?: ·|,|…|$)/.test(line) && !line.includes("esc to interrupt"));
+  shown(screen: Screen): boolean | null {
+    if (!box(screen)) return null;
+    const lines = linesOf(screen);
+    return lines.slice(lines.findLastIndex((line) => openingRule(line) !== null) + 1)
+      .some((line) => /^ *(?:(?:⏵⏵|⏸|\?) .*?· )?[1-9]\d* (?:shell|monitor|(?:[a-z]+ )*(?:agent|task|workflow))s?(?: ·|,|…|$)/.test(line) && !line.includes("esc to interrupt"));
   },
 };
 
