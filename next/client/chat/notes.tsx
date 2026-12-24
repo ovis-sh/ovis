@@ -22,7 +22,7 @@ export function NoteRow({ note }: { note: Note }) {
       <pre className={`${WORDS} ${wraps(text)} px-3 pb-2 pl-9`}>{text}</pre>
     </details>
   );
-  if (of === "output") return <pre className={`${WORDS} ${wraps(text)} ml-auto max-h-[60vh] w-fit max-w-full rounded-md border border-hair bg-code px-3 py-2 wide:max-w-[80%]`} tabIndex={0}><Linked text={text} /></pre>;
+  if (of === "output") return <pre className={`${WORDS} ${wraps(text)} ml-auto max-h-[60vh] w-fit max-w-full rounded-lg bg-code forced-colors:border px-3 py-2 wide:max-w-[80%]`} tabIndex={0}><Linked text={text} /></pre>;
   if (of === "summary" && text) return (
     <details className="group my-2">
       <summary className={`${RULED} cursor-pointer list-none touch:min-h-11`}><span>{t.compacted}{time && <> · {time}</>}</span><span className="flex-none text-text group-open:hidden">{t.showSummary}</span><span className="flex-none text-text not-group-open:hidden">{t.hideSummary}</span></summary>

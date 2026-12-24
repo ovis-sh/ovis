@@ -3,14 +3,14 @@ import { recall, remember } from "../remember.ts";
 import { HOME } from "../way.ts";
 
 /**
- * What a box shows: the end of its address (`file/…`, `changes`, `web/…`), of the pane it was opened from. Behind a `;`
- * stands how a text wrote the name of the file.
+ * What a box shows: the end of its address (`file/…`, `changes`, `web/…`, `helper/…`), of the pane it was opened from.
+ * Behind a `;` stands how a text wrote the name of the file.
  */
 export interface Place { pane: string; at: string }
 /** A box beside a pane, on a PC. `was`: what stood in it before, the last one last. */
 export interface Open extends Place { id: number; pinned?: boolean; was: readonly Place[] }
 
-const BOX = /^((?:\/pc\/[^/]+)*)\/pane\/([^/]+)\/(file\/[^/]+|changes|web\/[^/]+)$/;
+const BOX = /^((?:\/pc\/[^/]+)*)\/pane\/([^/]+)\/(file\/[^/]+|changes|web\/[^/]+|helper\/[^/]+)$/;
 /** The box an address leads to, and the address of its PC. */
 export function placeOf(path: string): Place & { pc: string } | null {
   const [, pc, pane, at] = path.startsWith(HOME) && BOX.exec(path.slice(HOME.length)) || [];

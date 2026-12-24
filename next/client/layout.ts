@@ -1,5 +1,6 @@
-import { type Change, Changed, Failure } from "../protocol/v1.ts";
+import { type Change, Changed } from "../protocol/v1.ts";
 import { within } from "./outbox.ts";
+import { refused } from "./refused.ts";
 import { fetch, isOwn, SERVED } from "./way.ts";
 import { t } from "./words.ts";
 
@@ -20,7 +21,7 @@ export async function change(address: string, wanted: Change): Promise<Outcome> 
     const said: unknown = await answer.json();
     if (answer.ok) return Changed.parse(said);
     // what stands before a PC may have lost it with the change on its way, and a PC the program that makes it
-    const { code, message } = Failure.parse(said).error;
+    const { code, message } = await refused(said);
     // the PC that serves the page knows all that the page asks for
     if (code === "invalid" && !(SERVED && isOwn(address))) return { failed: t.tooOld };
     return answer.status >= 500 && code !== "machine_refused" ? { unsure: true } : { failed: message, code };

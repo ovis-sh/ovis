@@ -8,13 +8,13 @@ import { records } from "./records.ts";
 
 const file = join(mkdtempSync(join(tmpdir(), "opencode-")), "opencode.db"), record = `${file}#ses_1`;
 const store = new Database(file);
-store.run("CREATE TABLE session_v2 (id TEXT, revert TEXT, directory TEXT)");
+store.run("CREATE TABLE session_v2 (id TEXT, revert TEXT, directory TEXT, parent_id TEXT)");
 store.run("CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT)");
 const row = (seq: number, type: string, data: Json): void => { store.run("INSERT INTO session_message VALUES (?, 'ses_1', ?, ?, ?)", [`msg_${seq}`, type, seq, JSON.stringify(data)]); };
 beforeEach(() => {
   store.run("DELETE FROM session_message");
   store.run("DELETE FROM session_v2");
-  store.run("INSERT INTO session_v2 VALUES ('ses_1', NULL, '/shop')");
+  store.run("INSERT INTO session_v2 VALUES ('ses_1', NULL, '/shop', NULL)");
   row(1, "user", { text: "build it" });
 });
 const shell = (status: string, command: string): Json => ({
@@ -81,6 +81,14 @@ it("reads a long conversation page by page", async () => {
     before = page.before;
   }
   expect(seen).toEqual(Array.from({ length: 99 }, (_, at) => `${at + 1}.0`));
+});
+
+it("finds the conversation of a helper by its id, and of nobody else's", async () => {
+  store.run("INSERT INTO session_v2 VALUES ('ses_2', NULL, '/shop', 'ses_1'), ('ses_3', NULL, '/shop', 'ses_2')");
+  store.run("INSERT INTO session_message VALUES ('msg_1', 'ses_2', 'user', 1, ?)", [JSON.stringify({ text: "Read the till" })]);
+  const its = await records.helper!(record, "ses_2");
+  expect((await records.read(its!))!.entries).toMatchObject([{ type: "user", text: "Read the till" }]);
+  expect([await records.helper!(record, "ses_3"), await records.helper!(record, "ses_1"), await records.helper!(record, "sh_1")]).toEqual([null, null, null]);
 });
 
 it("knows a command and a helper that go on after their turn until it is told that each has ended", async () => {

@@ -7,6 +7,7 @@ import { copy } from "./copy.ts";
 import { go } from "./go.ts";
 import { within } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
+import { inWords } from "./refused.ts";
 import { fetch, HOME, ownAddress } from "./way.ts";
 import { t } from "./limits-words.ts";
 
@@ -30,7 +31,7 @@ async function ask(path: string, body?: unknown): Promise<unknown> {
   const said: unknown = answer.status === 204 ? null : await answer.json().catch(() => null);
   if (answer.ok) return said;
   const { data } = Failed.safeParse(said);
-  throw new Refused(data?.error.code === "follow_unsupported" ? t.onlyInTerminal : data?.error.code === "read_only" ? t.onlyWatches : data?.error.message ?? t.signInFailed, answer.status, data?.error.code ?? "");
+  throw new Refused(data?.error.code === "follow_unsupported" ? t.onlyInTerminal : data?.error.code === "read_only" ? t.onlyWatches : data ? await inWords(data.error.message) : t.signInFailed, answer.status, data?.error.code ?? "");
 }
 /** Whether it is over. Also from a page that is being closed: nobody could end it afterwards, and until it ends the account takes no other sign-in. */
 async function end(login: string): Promise<boolean> {

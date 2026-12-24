@@ -121,7 +121,7 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
     </div>
     {draft && <form className="flex max-h-full flex-none flex-col gap-2 overflow-y-auto border-t border-hair bg-chrome px-safe-3 pt-2 pb-[calc(.5rem+env(safe-area-inset-bottom,0px))]" onSubmit={(event) => { event.preventDefault(); add(); }}>
       <p className="flex-none text-xs text-dim [overflow-wrap:anywhere]">{pane.title} · {draft.path} · {t.lineAt[draft.line.what](draft.line.n)}</p>
-      {draft.line.text.trim() && <p className="line-clamp-2 flex-none rounded-sm bg-code px-2 py-1 font-mono text-xs text-text [overflow-wrap:anywhere]">{draft.line.text.trim().slice(0, 400)}</p>}
+      {draft.line.text.trim() && <p className="line-clamp-2 flex-none rounded-sm bg-panel px-2 py-1 font-mono text-xs text-text [overflow-wrap:anywhere]">{draft.line.text.trim().slice(0, 400)}</p>}
       <textarea ref={field} rows={2} className="max-h-40 w-full flex-none resize-none rounded-md border border-line-strong bg-input px-3 py-2 text-sm text-text outline-none focus:border-accent touch:text-lg" aria-label={t.note} placeholder={t.aboutThisLine} value={draft.text}
         onChange={({ target }) => { const written = { ...draft, text: target.value }; setDraft(written); void keep(key, written); }}
         onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); add(); } }} />
