@@ -5,7 +5,7 @@
  */
 :root {
   color-scheme: dark;
-  --bg: #15171b; --chrome: #111316; --panel: #1b1e24; --raised: #22262e; --hover: #2b303a; --box: #22262e; --input: #181b20; --well: #17191e; --frame: #22252a; --line: #2d323d; --line-strong: #404756; --hair: #f4f7fb1a;
+  --bg: #15171b; --chrome: #111316; --panel: #1b1e24; --raised: #22262e; --pop: var(--raised); --hover: #2b303a; --box: #22262e; --input: #181b20; --well: #17191e; --frame: #22252a; --line: #2d323d; --line-strong: #404756; --hair: #f4f7fb1a;
   --hair-strong: #f4f7fb38; --text: #e3e7ee; --dim: #98a1b2; --strong: #f4f7fb; --accent: #5b9cf6; --accent-soft: #5b9cf629; --primary: #eef2f7; --on-primary: #15171b; --working: #7bb4ff; --blocked: #f89299;
   --done: #6fd195; --notice: #e5c07b; --working-soft: #7bb4ff24; --blocked-soft: #f8929924; --done-soft: #6fd19524; --bubble: #25282c; --bubble-line: #555a64; --tab: #27292d; --row: #2b303a; --row-hover: #1e2128;
   --key: #e3e7ee17; --pill: #2b303a94; --scrim: #00000099; --code: #191b20; --code-head: #1f232a; --code-word: #232832; --s-function: #7bb4ff; --s-keyword: #f89299; --s-string: #7ec699; --s-number: #e5c07b;
@@ -14,7 +14,7 @@
 }
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #fbfcfd; --chrome: #e1e6ee; --panel: #f3f5f8; --raised: #eaeef4; --hover: #e1e6ee; --box: #fdfdfe; --input: #ffffff; --well: #eaecef; --frame: #f3f5f8; --line: #d8dee7; --line-strong: #bcc5d3; --hair: #0f13181c;
+  --bg: #fbfcfd; --chrome: #e1e6ee; --panel: #f3f5f8; --raised: #eaeef4; --pop: var(--input); --hover: #e1e6ee; --box: #fdfdfe; --input: #ffffff; --well: #eaecef; --frame: #f3f5f8; --line: #d8dee7; --line-strong: #bcc5d3; --hair: #0f13181c;
   --hair-strong: #0f13183d; --text: #1d2229; --dim: #555f6e; --strong: #0f1318; --accent: #2f6feb; --accent-soft: #2f6feb1a; --primary: #1d2229; --on-primary: #fbfcfd; --working: #154eb8; --blocked: #a71e27;
   --done: #176335; --notice: #855200; --working-soft: #154eb81f; --blocked-soft: #a71e271f; --done-soft: #1763351f; --bubble: #e9ebec; --bubble-line: #afb5bd; --tab: #fdfdfe; --row: #fdfdfe; --row-hover: #0f13180f;
   --key: #1d222917; --pill: #e1e6ee94; --scrim: #1a1c1f59; --code: #f6f8fa; --code-head: #eef1f6; --code-word: #e6ebf4; --s-function: #1d5dd0; --s-keyword: #a71e27; --s-string: #176335; --s-number: #855200;

@@ -5,6 +5,7 @@ import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
+import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
@@ -23,6 +24,14 @@ export interface Next {
   fetch(request: Request, until?: Until): Promise<Response | null>;
   /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. `types`: it may type, not only look. */
   socket(url: URL, types: boolean): Wired | null;
+}
+
+/** What the host knows that next/ does not. Without it no allowance is read. */
+export interface Host {
+  /** The ids of accounts whose allowance is not to be read, null for all. */
+  hidden(): ReadonlySet<string> | null;
+  /** Folders with the host's records, beside its own one: nobody reaches into them. */
+  kept: readonly string[];
 }
 
 const failure = (status: number, code: string, message: string): Response =>
@@ -47,7 +56,8 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json"))), files = new Files(folder ? [folder] : [])): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.hidden()) : null)): Next {
+  const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const turns = new Turns(), terminals = new Terminals(runtime, turns);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
   /** What types: each checks its body, and answers with a receipt. */

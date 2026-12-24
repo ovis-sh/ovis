@@ -39,14 +39,14 @@ export function shop(): Map<string, ScriptedPc> {
     pane("log", null, "unknown", "로그"),
     pane("refund", pi, "working", "환불 단추 만들기", { since: now - 2 * MINUTE }),
     push(),
-    { kind: "limit", id: "l1", agent: "claude", account: "me", read: now, windows: [{ name: "5h", used: .38, resets: null }] },
-    { kind: "limit", id: "l2", agent: "codex", account: "me", read: now, windows: [{ name: "5h", used: .22, resets: null }, { name: "week", used: .82, resets: null }] },
+    { kind: "limit", id: "l1", agent: "claude", account: "me@example.com", plan: null, read: now, extra: null, problem: null, windows: [{ span: "session", of: null, used: .38, resets: null }] },
+    { kind: "limit", id: "l2", agent: "codex", account: "me@example.com", plan: null, read: now, extra: null, problem: null, windows: [{ span: "session", of: null, used: .22, resets: null }, { span: "week", of: null, used: .82, resets: null }] },
   );
   mini.put(
     { kind: "pc", name: "맥미니", runtime: "herdr-core", version: "0.9", problem: null, workspaces: ["cli"] },
     ...workspace("cli", "cli-tools", ["flag"]),
     pane("flag", pi, "working", "--retry 옵션", { since: now - MINUTE }),
-    { kind: "limit", id: "l3", agent: "agy", account: "me", read: now, windows: [{ name: "day", used: .1, resets: null }] },
+    { kind: "limit", id: "l3", agent: "agy", account: "me@example.com", plan: null, read: now, extra: null, problem: null, windows: [{ span: "day", of: null, used: .1, resets: null }] },
   );
   hatch.put(
     { kind: "pc", name: "호스트해치", runtime: "herdr", version: "1.0", problem: null, workspaces: ["landing"] },
