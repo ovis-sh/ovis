@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { AHEAD, type Grid, type Look, type Reader, same, type Terminal } from "./terminal.ts";
 
 /** An update of the screen as herdr writes it. Between two of them stand the modes, and where the cursor is. */
@@ -82,13 +83,14 @@ export function inPieces(text: string): string[] {
 }
 const PASTE = new RegExp(`(${"\x1b"}\\[200~)([^]*?)(${"\x1b"}\\[201~)`, "g");
 /**
- * A longer paste would be thrown away as a whole: each piece is one of its own. Of a long text that is none herdr reads
- * small parts, and throws away what is more than 1,024 of them before the program does. So it goes as a paste too: herdr
- * leaves the brackets out where the program asked for none.
+ * A longer paste would be thrown away as a whole: each piece is one of its own. A text that is none herdr hands on letter
+ * by letter, keeps 1,024 of them for a program that is slow to read, and throws away the rest. So one that may be longer
+ * goes as a paste too: herdr leaves the brackets out where the program asked for none. Not one with an escape in it, which
+ * may be keys, nor one that begins or ends within a letter, which herdr would throw away as a paste.
  */
 function pastes(bytes: Uint8Array): Uint8Array {
-  if (bytes.length < 64_000) return bytes;
-  const text = Buffer.from(bytes).toString("latin1"), all = text.includes("\x1b") ? text : `\x1b[200~${text}\x1b[201~`;
+  if (bytes.length <= 1_024) return bytes;
+  const text = Buffer.from(bytes).toString("latin1"), all = text.includes("\x1b") || !isUtf8(bytes) ? text : `\x1b[200~${text}\x1b[201~`;
   return Buffer.from(all.replace(PASTE, (_, begin: string, text: string, end: string) => inPieces(text).map((piece) => begin + piece + end).join("")), "latin1");
 }
 

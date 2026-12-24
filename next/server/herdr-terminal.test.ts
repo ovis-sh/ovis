@@ -11,6 +11,24 @@ it("cuts a long paste in no letter and at no line's end in two", () => {
   expect(inPieces(none).join("") === none).toBe(true);
 });
 
+it("types a text as a paste where it is longer than what herdr keeps, unless that would lose it", async () => {
+  const got: string[] = [];
+  const terminal = await herdrTerminal({
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "",
+    hold: (_, __, took) => {
+      queueMicrotask(() => took("\x1b[?2026h\x1b[?2026l"));
+      return { over: new Promise(() => {}), type(bytes) { got.push(Buffer.from(bytes).toString("latin1")); }, size() {}, paint() {}, leave() {}, kill() {} };
+    },
+  }, null, false);
+  const typed = async (text: Buffer): Promise<string | undefined> => {
+    await terminal.type(text);
+    return got.pop();
+  };
+  const as = (text: Buffer): string => text.toString("latin1"), long = Buffer.from("가".repeat(400));
+  expect(await typed(long)).toBe(`\x1b[200~${as(long)}\x1b[201~`);
+  for (const text of [long.subarray(3 * 200), long.subarray(1), long.subarray(0, -1), Buffer.concat([long, Buffer.from("\x1b[A")])]) expect(await typed(text)).toBe(as(text));
+});
+
 it("is over for who looks where herdr cannot hold it again, so that they come again", async () => {
   let holds = 0;
   const over = Promise.withResolvers<void>(), ended = Promise.withResolvers<string | undefined>();
