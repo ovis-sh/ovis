@@ -8,7 +8,7 @@ const OWN = {
   redo: "Take the undoing back", review: "Review the changes", undo: "Take the last message back", update: "Update OpenCode",
 };
 /** What came with its second version, which has the skills behind an `@` instead: only its own list can add one of those to a message, so they are not in this one. */
-const SECOND = { cd: "Go to another folder", clear: "Empty the conversation", reload: "Read its settings anew", rename: "Name the conversation", stats: "Show what was used", terminal: "Open a terminal" };
+const SECOND = { cd: "Go to another folder", clear: "Empty the conversation", highlights: "Show what is new", pair: "Connect another device", reload: "Read its settings anew", rename: "Name the conversation", restart: "Start its server anew", stats: "Show what was used", terminal: "Open a terminal" };
 
 /** The commands somebody wrote into its settings. */
 const written = async (folder: string): Promise<Command[]> => (await Promise.all(["opencode.json", "opencode.jsonc"].map((file) => json(join(folder, file))))).flatMap((settings) => Object.entries(Object(settings["command"] ?? settings["commands"]) as Record<string, { description?: unknown } | null>)

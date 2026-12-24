@@ -8,6 +8,7 @@ import { folders, json, listed, own, skills, toml, upwards } from "../commands.t
 const OWN = {
   btw: "Ask something aside while it works", clear: "Start a new chat", compact: "Summarize the conversation to free context", export: "Export the conversation", goal: "Set the goal of a long task",
   init: "Write an AGENTS.md for this project", model: "Choose the model and how much it thinks", plan: "Plan before it changes anything", recap: "Summarize where it stands",
+  daybreak: "Turn Daybreak on or off", exit: "End Codex", ide: "Take along what is open in your editor", quit: "End Codex", raw: "Show the text plain, to copy it",
   rename: "Name the chat", resume: "Go on with an earlier chat", review: "Review the changes for bugs", stop: "Stop what runs in the background",
 };
 const home = (): string => process.env["CODEX_HOME"] || join(homedir(), ".codex");

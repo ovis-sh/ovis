@@ -7,15 +7,20 @@ const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), "
 
 /** Its own, of those that do something without a screen of their own, which only its terminal shows whole. */
 const OWN: Record<string, string> = {
-  "batch": "Carry out a large change in parallel", "branch": "Branch the conversation", "btw": "Ask something aside while it works",
-  "clear": "Start a new conversation", "code-review": "Review the changes for bugs", "compact": "Summarize the conversation to free context",
-  "context": "Show what fills the context", "debug": "Look for a fault with the debug log", "deep-research": "Search the web and write a report",
-  "effort": "Set how much it thinks", "export": "Export the conversation", "fast": "Turn fast mode on or off", "fork": "Go on with a copy in the background",
-  "goal": "Keep working until something is so", "init": "Write a CLAUDE.md for this project", "loop": "Run a prompt again and again",
-  "model": "Choose the model", "plan": "Plan before it changes anything", "recap": "Say in one line where it stands", "release-notes": "Show what is new",
-  "rename": "Name the conversation", "resume": "Go on with an earlier conversation", "run": "Start the app and look at a change",
-  "schedule": "Run something at a time", "security-review": "Review the changes for security", "simplify": "Tidy the changed code",
-  "statusline": "Set up the status line", "verify": "Look whether a change works",
+  "advisor": "Have a stronger model look as well", "artifact-capabilities": "Read up on what an artifact can use", "artifact-diagramming": "Read up on diagrams in artifacts",
+  "autocompact": "Set how full the context gets before it is summarized", "background": "Go on with this conversation in the background", "batch": "Carry out a large change in parallel", "branch": "Branch the conversation",
+  "btw": "Ask something aside while it works", "claude-api": "Read up on the Claude API and Managed Agents", "claude-in-chrome": "Have it do something in your browser", "clear": "Start a new conversation",
+  "code-review": "Review the changes for bugs", "color": "Set the color of its box", "compact": "Summarize the conversation to free context", "context": "Show what fills the context", "dataviz": "Read up on charts and dashboards",
+  "debug": "Look for a fault with the debug log", "deep-research": "Search the web and write a report", "design": "Draft screens and flows", "design-sync": "Send your design system to Claude Design",
+  "doctor": "Check how Claude Code is set up", "effort": "Set how much it thinks", "exit": "End Claude Code", "export": "Export the conversation", "fast": "Turn fast mode on or off",
+  "fewer-permission-prompts": "Allow what it often asks for", "focus": "Turn the focused view on or off", "fork": "Go on with a copy in the background", "goal": "Keep working until something is so",
+  "init": "Write a CLAUDE.md for this project", "insights": "Write a report on how you use it", "list-agents": "List its agents and other sessions", "loop": "Run a prompt again and again", "model": "Choose the model",
+  "output-style": "List or change how it answers", "plan": "Plan before it changes anything", "plugin-authoring": "Read up on writing a mod", "recap": "Say in one line where it stands", "release-notes": "Show what is new",
+  "reload-plugins": "Load changed plugins", "reload-skills": "Look for skills anew", "rename": "Name the conversation", "resume": "Go on with an earlier conversation", "review": "Review the changes, or a pull request",
+  "run": "Start the app and look at a change", "run-skill-generator": "Teach it how your app starts", "schedule": "Run something at a time", "security-review": "Review the changes for security",
+  "simplify": "Tidy the changed code", "slides": "Make a presentation", "statusline": "Set up the status line", "stop": "Stop the background session on the screen",
+  "subtask": "Hand something to an agent that knows the conversation", "team-onboarding": "Write a guide for the others in your team", "tui": "Choose how it draws the terminal",
+  "update-config": "Say what to change in its settings", "verify": "Look whether a change works", "workflow-authoring": "Read up on writing workflows",
 };
 
 async function ofPlugins(enabled: Record<string, unknown>): Promise<Command[]> {
