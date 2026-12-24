@@ -65,9 +65,11 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     assert.equal(await page.evaluate(() => sessionStorage.getItem("ovis:client")), "next");
     // it stood there long enough to be read
     await page.waitForFunction(() => localStorage.getItem("ovis:next-told") === "1");
-    for (const [link, screen] of [[`${old}&view=chat`, `/next/pane/${name}`], [`${old}&view=terminal`, `/next/pane/${name}/terminal`], [`/?pane=${name}`, `/next/pane/${name}`], ["/?sidebar=shown", "/next/"], [`${old}&file=notes%2Fa.md`, `/next/pane/${name}/file/notes%2Fa.md`]]) {
+    for (const [link, screen] of [[`${old}&view=chat`, `/next/pane/${name}`], [`${old}&view=terminal`, `/next/pane/${name}/terminal`], [`/?pane=${name}`, `/next/pane/${name}`], ["/?sidebar=shown", "/next/"], [`${old}&file=notes%2Fa.md`, `/next/pane/${name}/file/`]]) {
       await page.goto(origin + link!);
-      await at(page, screen!);
+      // the file's whole path comes into the address once the PC has told it
+      if (link!.includes("&file=")) await page.waitForURL(({ pathname }) => pathname.startsWith(screen!) && pathname.endsWith("notes%2Fa.md"));
+      else await at(page, screen!);
     }
     assert.equal(await page.getByText("New screens.").count(), 0, "it is said once");
 
@@ -200,6 +202,30 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await page.locator(".settings-dialog").waitFor();
     assert.equal(new URL(page.url()).pathname, "/");
   });
+  // sent here for the guide of the first run: back again where it sees no need, and once it is closed
+  await session.openPage({ settings: false, url: undefined, phone: true, timeoutMs: 15_000, checkErrors: true }, async ({ page }) => {
+    for (const guide of [false, true]) {
+      if (guide) await page.evaluate(() => localStorage.setItem("ovis:setup-guide", '{"status":"open","state":{"step":"setup"}}'));
+      await page.goto(`${origin}/?today=%2F`);
+      if (guide) await page.getByRole("button", { name: "Close setup" }).tap();
+      await at(page, "/next/");
+      await page.getByRole("link", { name: "Settings" }).waitFor();
+    }
+    // a link that is opened there meanwhile stays
+    await page.evaluate(() => { localStorage.removeItem("ovis:setup-guide"); sessionStorage.setItem("ovis:next-stay", "/"); });
+    await page.goto(origin + old);
+    await today(page, pane);
+    await page.waitForLoadState("networkidle");
+    await today(page, pane);
+  });
+  // the PC went back to an Ovis without these screens, which answers with its page: today's at the same pane
+  await phone(session, true, async (page) => {
+    await page.route("**/v1/events*", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+    await page.addInitScript(() => { window.WebSocket = class extends WebSocket { constructor(url: string | URL, of?: string | string[]) { if (String(url).includes("/v1/events")) throw new Error("no such socket"); super(url, of); } }; });
+    await page.goto(`${origin}/next/pane/${name}/terminal`);
+    await today(page, pane);
+    assert.equal(new URL(page.url()).searchParams.get("view"), "terminal");
+  });
   // whoever never saw the earlier screens hears nothing of them
   await phone(session, false, async (page) => {
     await page.goto(`${origin}/`);
@@ -213,6 +239,7 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
 await withLiveBrowser({ tempPrefix: "ovis-new-screens-token-", ensureClient: () => Promise.resolve(client), server: { token: "new-screens-token" } }, async (session) => {
   const { origin, root } = session;
   const { root_pane: { pane_id: pane } } = await session.createWorkspace({ cwd: root, label: "ovis-test-new-screens-token" });
+  const other = await session.createWorkspace({ cwd: root, label: "ovis-test-new-screens-other" });
   const name = encodeURIComponent(pane);
   const letIn = async (page: Page, address: string): Promise<void> => {
     await page.goto(origin + address);
@@ -223,7 +250,10 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-token-", ensureClient: () 
     await page.getByTestId("token-gate").waitFor({ state: "detached" });
   };
   await phone(session, false, async (page) => {
-    await letIn(page, `/?pane=${name}`);
+    // of a link's workspace and pane the workspace counts, as in today's
+    await letIn(page, `/?ws=${other.workspace.workspace_id}-ovis-test-new-screens-other&pane=${name}`);
+    await at(page, `/next/pane/${encodeURIComponent(other.root_pane.pane_id)}/terminal`);
+    await page.goto(`${origin}/?pane=${name}`);
     await at(page, `/next/pane/${name}`);
   });
   // what only today's screens have is there once it is let in

@@ -61,7 +61,7 @@ export function useSettingsDialog(initialLink: AppLink | null) {
   // after its own entries have left the history, which takes the browser a moment
   useEffect(() => {
     if (!left) return;
-    if (settingsStepPending()) return onSettingsStepOver(endVisit);
+    if (settingsStepPending()) return onSettingsStepOver(() => { endVisit(); });
     endVisit();
   }, [left]);
   // The fields typed into while Settings is open are its own, or those of a dialog over it: nothing under a

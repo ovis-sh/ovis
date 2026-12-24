@@ -77,9 +77,18 @@ const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
 export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today, troubled } = way;
 /** The settings, which only today's Ovis has, at one of their pages. Where these screens come first, closing them leads back to the one that is open now. */
 export const settingsAt = (page = "menu"): string => FIRST_HERE ? way.settings?.(backHere(), page) ?? `/?${new URLSearchParams({ settings: page, [TODAY]: backHere() })}` : page === "menu" ? today() : `${today()}${today().includes("?") ? "&" : "?"}settings=${page}`;
-const backHere = (): string => screenAt(location.href).slice(HOME.length) || "/";
-/** Where today's Ovis lets this device in, and then leads back. */
-export const unlock = (): void => location.replace(`/?${new URLSearchParams({ [TODAY]: backHere() })}`);
+const backHere = (): string => (screenAt(location.href).slice(HOME.length) || "/") + location.search;
+const ASKED = "ovis:next-unlock", WHILE_MS = 30_000;
+/** To today's Ovis for something that only it does, which then leads back here. */
+export const visit = (): void => location.replace(`/?${new URLSearchParams({ [TODAY]: backHere() })}`);
+/** Where it lets this device in. Not again at once: where something before the PC refuses these screens alone, it would lead back without end. */
+export function unlock(): void {
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(ASKED)) < WHILE_MS) return;
+    sessionStorage.setItem(ASKED, String(Date.now()));
+  } catch { /* then it is asked for each time */ }
+  visit();
+}
 /** Somebody wants today's screens on this device from now on, and this one of them first. */
 export const leaveFor = (href: string): void => { remember(SCREENS, "today"); location.assign(href); };
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */

@@ -72,13 +72,14 @@ const question = (more: Partial<Question> = {}): Question => ({
 it("calls for a question after ten seconds with a yes and a no, once, and takes that back where the device can when it was answered elsewhere, also over a new start", async () => {
   const ovis = await start(pane("working"));
   expect(listening).toBe(false);
-  const phone = await subscribe(ovis, "phone"), safari = await subscribe(ovis, "safari", { over: undefined, language: "ko" }), none = await subscribe(ovis, "none", { wishes: { questions: false, finished: "off", failed: false } });
+  const phone = await subscribe(ovis, "phone"), safari = await subscribe(ovis, "safari", { over: undefined, language: "ko" }), newer = await subscribe(ovis, "newer", { language: "ja" }), none = await subscribe(ovis, "none", { wishes: { questions: false, finished: "off", failed: false } });
   put(pane("blocked"), question());
   await pass(8);
   expect(phone).toEqual([]);
   await pass(4);
   const call = { kind: "call" as const, language: "en" as const, tag: "p", mark: expect.any(String), pane: "p", title: "Fix the shop", text: "Do you want to proceed?\nbun test", question: "q1", buttons: [{ option: "0", label: "Yes" }, { option: "2", label: "No" }] };
   expect(phone).toEqual([call]);
+  expect(newer).toEqual([{ ...call, language: "ja" }]);
   expect(safari).toMatchObject([{ buttons: [{ label: "예" }, { label: "아니요" }] }]);
   // the same question has another id after a new start of Ovis, and is not told again
   await start(pane("blocked"), question({ id: "q2" }));
