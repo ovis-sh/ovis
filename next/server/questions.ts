@@ -1,6 +1,6 @@
 import type { Agent, Asked, Screen } from "../agents/agent.ts";
 import { agentOf, sameQuestion } from "../agents/index.ts";
-import type { Question } from "../protocol/v1.ts";
+import type { Question, Status } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import type { Runtime, State } from "./runtime.ts";
 
@@ -16,6 +16,15 @@ export interface Look {
 /** For a dialog that only the terminal can show: the person is told that there is one. */
 const UNREADABLE: Asked = { text: "", about: null, options: [], many: false, write: false };
 
+/** herdr does not know every dialog, and calls an agent now one and now the other of these while it waits in one. */
+const OVERLOOKED: ReadonlySet<Status> = new Set(["idle", "unknown"]);
+/** The same question may stand there while the runtime says first `was` and then `now`: herdr calls an agent blocked a moment after its dialog came up. */
+const goesOn = (was: Status, now: Status): boolean => now === "blocked" ? was === "working" || was === "unknown" : OVERLOOKED.has(was) && OVERLOOKED.has(now);
+/** After longer without a look the agent may have worked and asked the like of it again. The list looks each second at one that asks. */
+const UNSEEN_MS = 3_000;
+/** All of a mark but the time of the last change: another terminal, or another turn where the runtime counts them, asks anew. */
+const placeOf = (mark: string): string => mark.slice(0, mark.lastIndexOf("."));
+
 /** Whether two questions read the same: one asked again, or still the same one. */
 export const alike = (one: Question, other: Question): boolean =>
   JSON.stringify([one.text, one.about, one.options]) === JSON.stringify([other.text, other.about, other.options]);
@@ -30,17 +39,16 @@ function keep<T>(map: Map<string, T>, id: string, value: T): void {
 /**
  * The questions on the screens of the agents. A question's id says which time it was asked: it is made of the runtime's
  * mark, which moves on with every change of the status, and of what the dialog says. So the same dialog asked again is
- * another question, and a question keeps its id when Ovis starts again.
+ * another question, and a question keeps its id when Ovis starts again. One seen before the runtime told of it, or that it
+ * overlooks, keeps the mark it was first seen with, as long as somebody looks.
  */
 export class Questions {
   /** How often an answer was handed in to a dialog that looks like this one and has this mark: what stands there then is another question. */
   #answered = new Map<string, number>();
   /** When each was seen here first. */
   #seen = new Map<string, number>();
-  /** By pane, the dialog of the last look. */
-  #last = new Map<string, { mark: string; asked: Asked }>();
-  /** By pane, the dialog that stood there at every look since `mark`, and the mark with which the runtime called the agent blocked for it. */
-  #stands = new Map<string, { says: string; mark: string; blocked: string | undefined }>();
+  /** By pane, the dialog of the last look, how it was first seen, what the runtime said, and until when it is the same one under another mark. */
+  #last = new Map<string, { mark: string; first: Pick<State, "mark" | "since">; asked: Asked; status: Status; until: number }>();
 
   constructor(private readonly runtime: Runtime, private readonly chats: Chats) {}
 
@@ -51,8 +59,9 @@ export class Questions {
       if (!state) return null;
       let screen = await this.runtime.screen(pane);
       const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane);
+      const stands = last && (last.mark === state.mark || (goesOn(last.status, state.status) && Date.now() < last.until && placeOf(last.mark) === placeOf(state.mark)));
       // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
-      const same = shown && last?.mark === state.mark && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? last.asked : shown;
+      const same = shown && stands && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? last.asked : shown;
       let whole: string | null = null;
       if (told && told.cut) {
         whole = await this.chats.whole(pane, told.about ?? "").catch(() => null);
@@ -62,13 +71,15 @@ export class Questions {
       }
       // the status changed meanwhile: this screen may show the question before or after
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
-      if (told) keep(this.#last, pane, { mark: state.mark, asked: told });
+      const first = same ? last.first : { mark: state.mark, since: state.status === "working" ? null : state.since }, kept = this.#last.get(pane);
+      if (told) keep(this.#last, pane, { mark: state.mark, first, asked: told, status: state.status, until: Date.now() + UNSEEN_MS });
+      // what comes after a moment without one may be asked anew; of one that the runtime tells of the dialog may only not be whole yet
+      else if (kept && state.status !== "blocked") kept.until = 0;
       const read = told ?? (state.status === "blocked" ? UNREADABLE : null);
-      if (!read) this.#stands.delete(pane);
       // herdr calls it blocked for a question that it goes on without
       if (!read) return { state: told === false && state.status === "blocked" ? { ...state, status: "working" } : state, agent, screen, question: null };
       // nobody may answer the whole who saw only a part of it, or another whole
-      const { cut, ...asked } = read, question = this.#question(pane, state, cut && whole !== null ? { ...asked, about: whole } : asked);
+      const { cut, ...asked } = read, question = this.#question(pane, { ...state, ...first }, cut && whole !== null ? { ...asked, about: whole } : asked);
       return { state, agent, screen, question: cut && whole === null ? { ...question, ...UNREADABLE } : question };
     }
     throw new Error(`The status of ${pane} does not rest`);
@@ -99,13 +110,8 @@ export class Questions {
     return `${like}~${times}`;
   }
 
-  #question(pane: string, { status, mark, since }: State, asked: Asked): Question {
-    const says = JSON.stringify(asked);
-    let stands = this.#stands.get(pane);
-    // the runtime calls it blocked a moment after the dialog came up, which makes no other question of it
-    if (stands?.says !== says || (stands.blocked ?? mark) !== mark) keep(this.#stands, pane, stands = { says, mark, blocked: undefined });
-    if (status === "blocked") stands.blocked = mark;
-    const like = Bun.hash(JSON.stringify([pane, stands.mark, asked])).toString(36);
+  #question(pane: string, { mark, since }: State, asked: Asked): Question {
+    const like = Bun.hash(JSON.stringify([pane, mark, asked])).toString(36);
     const times = this.#answered.get(like);
     const id = times ? `${like}~${times}` : like;
     if (!this.#seen.has(id)) keep(this.#seen, id, Date.now());

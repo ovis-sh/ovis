@@ -88,7 +88,6 @@ it("tells the words of an agent that says them itself, each in the conversation 
     expect(one.events.at(-1)).toMatchObject({ conversation: "c", after: "1" });
     // the person goes on in another conversation, whose texts are counted anew
     now.conversation = "d";
-    hears.get("c")!(null);
     await until(() => hears.has("d"));
     expect([...hears.keys()]).toEqual(["d"]);
     hears.get("d")!({ part: 1, text: "Another" });
@@ -175,4 +174,5 @@ it("leaves out the signs of a text that nothing closes or follows yet", () => {
   const shown = ["Two **bo", "Two **bold*", "words, `a *", "and [a li", "(https://ex", "\n\n| a | b |\n|--", "2 ** 3", "\n\n1.", "One\n-"].map((end) => settled(all.slice(0, all.indexOf(end) + end.length)));
   expect(shown.map((text) => text.split("\n").at(-1))).toEqual(["Two bo", "Two bold", "Two **bold** words, a *", "Two **bold** words, `a * b` and a li", "Two **bold** words, `a * b` and a link", "", "const a = 2 ** 3", "", ""]);
   expect(settled(all)).toBe(all);
+  expect(["***both*** **of *th", "**of *them***", "3*4 and 2**10", "all *.log files", "**중요**합니다 **다", "**\u26a0 look"].map(settled)).toEqual(["***both*** of th", "**of *them***", "3*4 and 2**10", "all *.log files", "**중요**합니다 다", "\u26a0 look"]);
 });

@@ -19,7 +19,7 @@ it("tells what is written in its conversation, and asks for none that Codex does
         const { id, method, params } = JSON.parse(String(said)) as { id?: number; method: string; params: { threadId?: string } };
         asked.push(method);
         const tell = (method: string, params: object): unknown => socket.send(JSON.stringify({ method, params: { threadId: OPEN, turnId: "t", ...params } }));
-        if (id !== undefined) socket.send(JSON.stringify({ id, result: method === "initialize" ? { userAgent: "codex-tui/0.180.0 (Ubuntu)" } : method === "thread/loaded/list" ? { data: [OPEN] } : {} }));
+        if (id !== undefined) socket.send(JSON.stringify({ id, result: method === "initialize" ? { userAgent: "Codex Desktop/0.180.0 (Ubuntu)" } : method === "thread/loaded/list" ? { data: [OPEN] } : {} }));
         if (method !== "thread/resume") return;
         expect(params.threadId).toBe(OPEN);
         // it begins with all of the text that it is at
