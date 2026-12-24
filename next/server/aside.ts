@@ -15,6 +15,8 @@ const ASKED = "The user asks a side question (/btw) while the main task may stil
 export class Asides {
   /** What ends each that is still asked, and when all of it is over and cleared away. */
   #asked = new Map<AbortController, Promise<unknown>>();
+  /** When there is no more time to clear anything away. */
+  #ended = new AbortController();
   constructor(private readonly chats: Chats) {}
 
   /** The answer, once it is there. `over` ends it, and is told when nobody waits for it any more; `done` hears that it is over. */
@@ -42,11 +44,12 @@ export class Asides {
   /** Ends all that is still asked; over once nothing of it is left. */
   async stop(): Promise<void> {
     for (const over of this.#asked.keys()) over.abort();
+    setTimeout(() => this.#ended.abort(), 3_000).unref();
     await Promise.all(this.#asked.values());
   }
 
   async #answer(pane: string, { conversation, question, before }: AsideQuestion, signal: AbortSignal, say: (answer: AsideAnswer) => void): Promise<void> {
-    const { agent, folder, chat } = await this.chats.find(pane), aside = agent?.aside;
+    const began = Date.now(), { agent, folder, chat } = await this.chats.find(pane), aside = agent?.aside;
     if (!aside) return say({ failed: "unsupported" });
     if (!chat) return say({ failed: "no_conversation" });
     if (chat.conversation !== conversation) return say({ failed: "conversation" });
@@ -57,15 +60,15 @@ export class Asides {
       before.length > 0 ? `Asked beside it before:\n${newest(before.map(({ question, answer }) => `Question: ${question}\nAnswer: ${answer}`))}` : "",
       `Side question: ${question}`,
     ].filter(Boolean).join("\n\n");
-    const { argv, input, folder: at, env = {}, left: keeps } = await aside.run(chat.record, folder, words);
+    const { argv, input, folder: at, env = {}, left: keeps } = await aside.run(chat.record, folder, words, signal);
     let text = "", failed = false, left = keeps;
     try {
-      const end = await runProgram(argv, input, (line) => { const said = aside.read(line); text = said?.text ?? text; failed ||= said?.failed === true; left ??= said?.left; }, { folder: at, env, ms: PATIENCE_MS, signal });
+      const end = await runProgram(argv, input, (line) => { const said = aside.read(line); text = said?.text ?? text; failed ||= said?.failed === true; left ??= said?.left; }, { folder: at, env, ms: PATIENCE_MS - (Date.now() - began), signal });
       text = text.trim();
       // what one said that was ended, or that broke off, is no answer
       say(end === "late" ? { failed: "too_slow" } : end !== "done" || failed || !text ? { failed: "failed" }
         : { answer: text.length > ANSWER_CHARS ? `${text.slice(0, ANSWER_CHARS - 2)}\n…` : text, ...!aside.copies && { retold: true } });
-    } finally { if (left !== undefined) await aside.clear?.(left).catch(() => {}); }
+    } finally { if (left !== undefined) await aside.clear?.(left, this.#ended.signal).catch(() => {}); }
   }
 }
 

@@ -12,11 +12,11 @@ import { more } from "./more-words.ts";
 
 interface Exchange { question: string; said?: AsideAnswer | { failed: "offline" } }
 /** What somebody asks beside a conversation with `/btw`, and goes on asking there. Nothing of it reaches the conversation. */
-interface Side { id: number; at: string; conversation: string; exchanges: readonly Exchange[]; /** The next question, as far as it is written. */ next: string; folded: boolean; stop?: AbortController }
+interface Side { id: number; at: string; conversation: string; exchanges: readonly Exchange[]; /** The next question, as far as it is written. */ next: string; folded: boolean; /** Its words are back in the box: nothing is left to come back to. */ back?: true; stop?: AbortController }
 
 const CARDS = 5, EXCHANGES = 20, LONGEST = 4_000;
-/** A little longer than the PC waits for its agent: then nothing is heard of it any more. */
-const PATIENCE_MS = 165_000;
+/** Longer than the PC takes in all, by what a slow connection needs: then nothing is heard of it any more. */
+const PATIENCE_MS = 180_000;
 const NONE: readonly Side[] = [];
 /** By chat; they live as long as the page. */
 const all = new Map<string, readonly Side[]>(), changed = new Set<() => void>();
@@ -30,16 +30,21 @@ function write(chat: string, change: (sides: readonly Side[]) => readonly Side[]
 const set = (chat: string, id: number, change: (side: Side) => Partial<Side>): void => write(chat, (sides) => sides.map((side) => side.id === id ? { ...side, ...change(side) } : side));
 
 /** Asks `question` on a card of its own, in place of the one that is open, or says why not. `at`: where the PC takes it. */
-export function ask(chat: string, at: string, conversation: string | null, question: string, files: number, drafts: Drafts): string | null {
+export function ask(chat: string, at: string, conversation: string | null, { text, question }: { /** As it was written. */ text: string; question: string }, files: number, drafts: Drafts): string | null {
   if (files > 0 || !question || question.length > LONGEST) return files > 0 ? more.noSideFiles : question ? more.longSide : more.noSide;
   if (conversation === null) return more.asideFailed.no_conversation;
-  const side: Side = { id: ++last, at, conversation, exchanges: [], next: "", folded: false };
-  // one that got no answer has nothing to come back to
-  write(chat, (sides) => [...sides.filter(({ exchanges: [first] }) => !first?.said || "answer" in first.said).map((one) => ({ ...one, folded: true })), side]);
-  for (const { id } of all.get(chat)!.slice(0, -CARDS)) close(chat, id);
-  void go(chat, side, question).then((answered) => {
-    // the words are there again to be sent once more, unless something else is written there by now
-    if (answered === false && !drafts.of(chat).text) drafts.put(chat, { ...drafts.of(chat), text: `/btw ${question}` });
+  const side: Side = { id: ++last, at, conversation, exchanges: [{ question }], next: "", folded: false };
+  write(chat, (sides) => {
+    const kept = sides.filter(({ back }) => !back);
+    // the oldest make room, but none that is still asked or written on
+    const spare = kept.filter(({ exchanges, next }) => exchanges.at(-1)!.said && !next).slice(0, Math.max(0, kept.length + 1 - CARDS));
+    return [...kept.filter((one) => !spare.includes(one)).map((one) => ({ ...one, folded: true })), side];
+  });
+  void go(chat, { ...side, exchanges: [] }, question).then((answered) => {
+    // the words are there again to be sent once more; where something else is written by now they stay on the card
+    if (answered !== false || drafts.of(chat).text) return;
+    drafts.put(chat, { ...drafts.of(chat), text });
+    set(chat, side.id, () => ({ back: true }));
   });
   return null;
 }
@@ -81,7 +86,7 @@ const ACT = "min-h-8.5 rounded-sm px-2 text-xs text-dim hover:bg-hover hover:tex
 function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts }) {
   const { id, exchanges, next } = side, now = exchanges.at(-1)!, answers = exchanges.filter(({ said }) => said && "answer" in said) as { question: string; said: { answer: string; retold?: true } }[];
   const [whole, setWhole] = useState(0), [long, setLong] = useState(false), [copied, setCopied] = useState(0), [refused, setRefused] = useState<string | null>(null);
-  const answer = useRef<HTMLDivElement>(null), narrow = useNarrow(), n = exchanges.length, text = now.said && "answer" in now.said ? now.said.answer : null;
+  const card = useRef<HTMLElement>(null), answer = useRef<HTMLDivElement>(null), narrow = useNarrow(), n = exchanges.length, text = now.said && "answer" in now.said ? now.said.answer : null;
   useLayoutEffect(() => { if (answer.current && whole !== n) setLong(answer.current.scrollHeight > answer.current.clientHeight + 1); }, [text, whole, n]);
   const add = (): void => {
     const words = drafts.of(chat).text, said = answers.map(({ question, said }) => quoted(`/btw ${question}\n${said.answer}`)).join("\n"), text = behind(words, said);
@@ -90,7 +95,7 @@ function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts
     setRefused(why);
     if (why) return;
     drafts.put(chat, { ...drafts.of(chat), text });
-    answer.current?.closest(".composer")?.querySelector("textarea")?.focus({ preventScroll: true });
+    card.current?.closest(".composer")?.querySelector("textarea")?.focus({ preventScroll: true });
   };
   const follow = (event: FormEvent): void => {
     event.preventDefault();
@@ -98,7 +103,7 @@ function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts
     void go(chat, side, next.trim());
   };
   return (
-    <section aria-label={more.side} className="flex max-h-[50dvh] flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-raised px-3 py-2 text-sm text-text shadow-card">
+    <section ref={card} aria-label={more.side} className="flex max-h-[50dvh] flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-raised px-3 py-2 text-sm text-text shadow-card">
       <div className="flex min-h-8.5 items-center gap-2 text-xs text-dim">
         <span className="flex flex-none items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-accent"><CornerDownRight size={12} />{more.side}</span>
         {answers.at(-1)?.said.retold && <span className="truncate" title={more.retoldWhy}>· {more.retold}</span>}
