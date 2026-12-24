@@ -29,5 +29,14 @@ export const SENDING = "ovis:composer-sending:", LEASE_MS = 120_000;
 export function leased(draft: string): number | null {
   try { const { at } = JSON.parse(recall(SENDING + draft) ?? "{}"); return Date.now() - at < LEASE_MS ? at : null; } catch { return null; }
 }
+/** The messages of a pane that it could not send, or does not know to have arrived, as it has written them down under `name`. */
+export function unsentIn(name: "pending" | "queue", raw: string | null): { id?: unknown; text?: unknown; agent_only?: unknown }[] {
+  let kept: { messages?: unknown; dismissed?: unknown } | null = null;
+  try { kept = JSON.parse(raw ?? "null"); } catch { /* as below */ }
+  // from before that had a form it is the message itself
+  if (!Array.isArray(kept?.messages)) return name === "queue" && raw ? [{ text: raw }] : [];
+  const { messages, dismissed } = kept;
+  return messages.map(Object).filter(({ id }) => !Array.isArray(dismissed) || !dismissed.includes(id));
+}
 /** It sends this one, or has sent it and was not told that it arrived: only the old client may send that again, by the number it has kept for it. */
 export const isTaken = (draft: string): boolean => recall(`ovis:composer-command:${draft}`) !== null || leased(draft) !== null;

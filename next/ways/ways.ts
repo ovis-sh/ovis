@@ -2377,7 +2377,7 @@ export const WAYS: Ways = {
       equal(await box(page).inputValue(), "");
       await box(page).fill("and this");
       equal(await old(pane), words);
-      await holds(page, `draft:|${pane}`, "and this");
+      await holds(page, `draft:|${pane}|run first`, "and this");
       await page.reload();
       await until(async () => await box(page).inputValue() === "and this");
     }
@@ -2385,11 +2385,12 @@ export const WAYS: Ways = {
     const other = await page.context().newPage();
     await other.goto(new URL("/next/", page.url()).href);
     await other.evaluate("localStorage.removeItem('ovis:composer-draft:retry'); localStorage.removeItem('ovis:composer-sending:ovis:composer-draft:retry')");
+    await gone(page.getByText("may not have arrived"));
     await until(async () => { await box(page).fill("and this too"); return await old("retry") === "and this too"; });
     await open("/next/pane/pay");
     await box(page).fill("an answer");
     equal(await old("pay"), null);
-    await holds(page, "draft:|pay", "an answer");
+    await holds(page, "draft:|pay|run first", "an answer");
     await page.reload();
     await until(async () => await box(page).inputValue() === "an answer");
     // what is begun there meanwhile waits until that is given
@@ -2401,7 +2402,7 @@ export const WAYS: Ways = {
   } },
 
   "words for terminals of an earlier run leave them, and stand where the old client keeps such": { async walk({ page, pc, open }) {
-    await page.addInitScript(`if (!localStorage.seeded) Object.assign(localStorage, { seeded: "1", "ovis:pane-lifetime:local": "zeroth", "ovis:pane-lifetime:hatch": "first", "ovis:composer-draft:export": "> a quote\\n\\nof before", "ovis:composer-agent-only:export": "1", "ovis:terminal-line:log": "npm test", "ovis:view:export": "terminal", "ovis:composer-draft:remote:hatch:copy": "of the other PC", "ovis:pending:retry": JSON.stringify({ version: 1, messages: [{ id: "a", text: "did it arrive?" }, { id: "b", text: "put away" }], dismissed: ["b"] }) })`);
+    await page.addInitScript(`if (!localStorage.seeded) Object.assign(localStorage, { seeded: "1", "ovis:pane-lifetime:local": "zeroth", "ovis:pane-lifetime:hatch": "first", "ovis:composer-draft:export": "> a quote\\n\\nof before", "ovis:composer-agent-only:export": "1", "ovis:terminal-line:log": "npm test", "ovis:view:export": "terminal", "ovis:composer-draft:remote:hatch:copy": "of the other PC", "ovis:pending:retry": JSON.stringify({ version: 1, messages: [{ id: "a", text: "did it arrive?" }, { id: "b", text: "put away" }], dismissed: ["b"] }), "ovis:queue:log": "a message, as it was kept long ago" })`);
     const kept = async (): Promise<unknown[]> => (await page.evaluate("Object.entries(localStorage).filter(([key]) => key.startsWith('ovis:unsent:')).map(([, text]) => JSON.parse(text))") as { at?: number; text: string }[])
       .map(({ at, ...rest }) => { equal(typeof at, "number"); return rest; }).sort((a, b) => a.text < b.text ? -1 : 1);
     await open("/next/pane/export");
@@ -2410,6 +2411,7 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "");
     const before = [
       { machine_id: "local", pane_id: "export", kind: "message", text: "> a quote\n\nof before", agent_only: true },
+      { machine_id: "local", pane_id: "log", kind: "pending", text: "a message, as it was kept long ago" },
       { machine_id: "local", pane_id: "retry", kind: "pending", text: "did it arrive?", message_id: "a" },
       { machine_id: "local", pane_id: "log", kind: "line", text: "npm test" },
     ];
@@ -2422,7 +2424,7 @@ export const WAYS: Ways = {
     equal(await page.evaluate("localStorage['ovis:composer-draft:export']"), "of now");
     await open("/next/pane/pay");
     await box(page).fill("an answer of now");
-    await holds(page, "draft:|pay", "an answer of now");
+    await holds(page, "draft:|pay|run first", "an answer of now");
     const other = await page.context().newPage();
     await other.goto(page.url());
     await until(async () => await box(other).inputValue() === "an answer of now");
@@ -2432,7 +2434,20 @@ export const WAYS: Ways = {
       await see(tab.getByText(/Recover unsent text/));
       equal(await box(tab).inputValue(), "");
     }
-    deepEqual(await kept(), [before[0], { machine_id: "local", pane_id: "pay", pane_title: "결제 중복 막기", kind: "message", text: "an answer of now" }, before[1], before[2], { machine_id: "local", pane_id: "export", pane_title: "내보내기 버튼", kind: "message", text: "of now" }]);
+    deepEqual(await kept(), [before[0], before[1], { machine_id: "local", pane_id: "pay", pane_title: "결제 중복 막기", kind: "message", text: "an answer of now" }, before[2], before[3], { machine_id: "local", pane_id: "export", pane_title: "내보내기 버튼", kind: "message", text: "of now" }]);
+    // one that nothing can take waits on this device's disk, also beside what is written for the later pane of that name
+    await other.close();
+    await box(page).fill("an answer of the second");
+    await holds(page, "draft:|pay|run second", "an answer of the second");
+    await page.evaluate("{ const set = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { if (key.startsWith('ovis:unsent:')) throw new DOMException('', 'QuotaExceededError'); set.call(this, key, value); }; }");
+    pc.put({ ...pc.entities.get("pc") as Pc, run: "third" });
+    await until(async () => await box(page).inputValue() === "");
+    await box(page).fill("an answer of the third");
+    await holds(page, "draft:|pay|run third", "an answer of the third");
+    await holds(page, "draft:|pay|run second", "an answer of the second");
+    await page.reload();
+    await until(async () => (await kept()).length === 7);
+    equal(await box(page).inputValue(), "an answer of the third");
   } },
 
   "with one PC as well, the title and the icon of the app say how many agents need somebody: that ask, or whose turn failed": { async walk({ page, pc, open }) {

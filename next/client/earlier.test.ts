@@ -10,7 +10,7 @@ it("writes down no line that looks like a key, as its terminal is gone", async (
   try {
     const { settle } = await import("./earlier.ts"), left: string[] = [];
     const line = (text: string) => ({ pane: "w1:p2", text: { kind: "line" as const, text }, left: () => left.push(text) }), key = "curl -H 'Authorization: Bearer sk-ant-REDACTED'";
-    expect(await settle("", "second", [line(key), line("npm test")], () => undefined)).toBe(1);
+    expect(await settle("", "second", [line(key), line("npm test")], () => undefined)).toEqual({ left: 1, all: true });
     expect(left).toEqual([key, "npm test"]);
     expect(kept).toEqual({ "ovis:pane-lifetime:local": "second", "ovis:pane-lifetimes-retired:local": '["first"]', [Object.keys(kept).find((name) => name.startsWith("ovis:unsent:"))!]: expect.stringContaining('"npm test"') });
   } finally { for (const name of ["localStorage", "window"]) Reflect.deleteProperty(globalThis, name); }

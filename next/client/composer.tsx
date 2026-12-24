@@ -11,8 +11,8 @@ import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
 import { shortOf } from "./parts.tsx";
-import { isTaken, oldPane } from "./remember.ts";
-import { saved, settings } from "./settings.ts";
+import { isTaken, oldPane, recall, unsentIn } from "./remember.ts";
+import { settings } from "./settings.ts";
 import { shows, use, used } from "./used.ts";
 import { fetch, isOwn, today } from "./way.ts";
 import { t } from "./chat/words.ts";
@@ -25,7 +25,7 @@ const LONG_SIGNS = 1_500, LONG_LINES = 25, NAMED = /^pasted-text(?:-\d+)?\.txt$/
 const FEW_LEFT = 200;
 
 /** How many messages of this pane the old client could not send, or does not know to have arrived. */
-const leftIn = (chat: string): number => ["pending", "queue"].flatMap((name) => (saved(`ovis:${name}:${oldPane(chat)}`) as { messages?: unknown[] } | null)?.messages ?? []).length + (isTaken(`ovis:composer-draft:${oldPane(chat)}`) ? 1 : 0);
+const leftIn = (chat: string): number => (["pending", "queue"] as const).flatMap((name) => unsentIn(name, recall(`ovis:${name}:${oldPane(chat)}`))).length + (isTaken(`ovis:composer-draft:${oldPane(chat)}`) ? 1 : 0);
 
 /** Where a keyboard is at hand a pane is opened to write to it. */
 const typing = matchMedia("(pointer: fine) and (min-width: 769px)");
@@ -74,7 +74,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   // none goes before somebody could see that it waits
   const waiting = (text: string) => asked || !passage ? [] : goWith(draftKey, text), carried = waiting(draft.text), nothing = empty && carried.length === 0;
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
-  const many = leftIn(draftKey), old = useLeft(many > 0);
+  const many = useSyncExternalStore(drafts.subscribe, () => leftIn(draftKey)), old = useLeft(many > 0);
 
   useEffect(() => { if (front && typing.matches && !cameAlone()) box.current!.focus(); }, [front]);
   const [commands, setCommands] = useState<readonly Command[]>([]);

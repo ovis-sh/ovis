@@ -67,7 +67,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("storage", ({ key, newValue }) => {
     const owner = key?.startsWith(PREFIX) ? key.slice(PREFIX.length) : null;
     // a line that this page could not or may not write down is not what stands there
-    if (owner === null || !memory.has(owner) || memory.get(owner) === (newValue ?? "") || unsaved.has(owner) || keyLifetimes.has(owner)) return;
+    if (owner === null || memory.get(owner) === (newValue ?? "") || unsaved.has(owner) || keyLifetimes.has(owner)) return;
     // what goes out from here took nothing of the new words with it
     const sent = pending.get(owner);
     if (sent) sent.canClear = false;

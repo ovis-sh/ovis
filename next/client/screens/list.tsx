@@ -57,6 +57,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
   /** What is looked for; null while nobody looks for anything. */
   const [wanted, setWanted] = useState<string | null>(null);
   const [isOpen, fold] = useFolds(), menu = useListMenu(false);
+  const isUnfolded = (pc: PcView, { id, repo }: Workspace): boolean => isOpen(`${pc.address}|${id}`, recall(`ovis:worktree-group-collapsed:${oldName(pc.address)}:${repo?.id}`) !== "1");
   /** What the menu of a row is known by. A device that may only watch gets none. */
   const menuOf = (kind: "pc" | "workspace" | "agent", pc: PcView, id = ""): string | undefined => isOn(pc) && canBegin(all, pc) ? `${kind}:${pc.address}|${id}` : undefined;
   const narrow = useNarrow();
@@ -136,7 +137,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
   return (
     <section className="list flex h-full min-h-0 flex-col border-hair bg-chrome max-wide:border-r" aria-label={t.workspaces}>
       {narrow && <Restarted pcs={all} />}
-      {menu && <menu.ListMenu {...{ pcs: all, fold }} chosen={covered ? undefined : chosen} isOpen={word ? undefined : isOpen} />}
+      {menu && <menu.ListMenu {...{ pcs: all, fold }} chosen={covered ? undefined : chosen} isOpen={word ? undefined : isUnfolded} />}
       <div className={`min-h-0 flex-1 px-safe-3 py-2 ${SCROLLS}`} style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
         {(word || !many) && trees.every(({ branches }) => branches.length === 0) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
         {trees.map(({ pc, branches }) => {
@@ -150,7 +151,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
             {pc.id !== null && <Whereabouts pc={pc} away={isAway(all, pc)} watch={own.watch} />}
             {!shut && branches.length === 0 && pc.connection === "live" && <p className="pl-8.5 text-xs text-dim">{t.nothingOpen}</p>}
             {!shut && <ul className={isOn(pc) ? "" : "opacity-60"}>{branches.map(({ workspace, under }) => {
-              const key = `${pc.address}|${workspace.id}`, open = word !== "" || isOpen(key, recall(`ovis:worktree-group-collapsed:${oldName(pc.address)}:${workspace.repo?.id}`) !== "1");
+              const key = `${pc.address}|${workspace.id}`, open = word !== "" || isUnfolded(pc, workspace);
               // the one that is open beside the list stays in sight
               const shown = under.filter((other) => open || other.panes.some((pane) => chosen === `${pc.address}|${pane}`));
               return <li key={workspace.id} ref={joins} className="workspace">
