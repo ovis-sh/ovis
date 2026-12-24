@@ -38,6 +38,8 @@ const ASK_MS = 10_000, SEE_MS = 2_000;
 /** A page put away for so long comes back to a connection that may be dead. */
 const AWAY_MS = 5_000;
 const RETRY_MS = [0, 500, 1_000, 2_000, 4_000];
+/** Somebody looks at this page, and at no other window. */
+export const isHere = (): boolean => !document.hidden && document.hasFocus();
 /** The PC sends 256 KiB ahead of what it was told is shown. */
 const TELL_BYTES = 64 * 1024, TELL_MS = 100;
 
@@ -204,7 +206,7 @@ export class TerminalConnection {
     if (this.#line.state === "live") this.#show({ state: "lost", since: Date.now() });
     const { columns, rows } = this.grid;
     const asked = {
-      viewer: this.#viewer, columns: String(columns), rows: String(rows), history: String(this.history), wish: String(this.#wish), ...this.#fit ? { fit: this.#fit } : {},
+      viewer: this.#viewer, columns: String(columns), rows: String(rows), history: String(this.history), wish: String(this.#wish), ...this.#fit ? { fit: this.#fit } : {}, ...isHere() ? {} : { behind: "1" as const },
       ...this.#mark === undefined ? {} : { mark: this.#mark }, ...this.#blank ? {} : { seen: String(this.#came) }, ...this.#take ? { take: "1" as const } : {},
     } satisfies TerminalQuery;
     const socket = openSocket(`${this.url}?${new URLSearchParams(asked)}`), before = this.#socket;

@@ -200,6 +200,30 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     phone.leave();
   }, 30_000);
 
+  it("gives a window that nobody is at no size that somebody has, until something is typed there or the others have gone", async () => {
+    const pane = await shell(), query = { viewer: crypto.randomUUID(), fit: "always", behind: "1" } as const, first = look(terminals, pane, query);
+    // with nobody else there it has its size at once
+    expect(await first.size()).toBe("90x30");
+    const other = look(terminals, pane, { columns: "50", rows: "20", fit: "always" });
+    expect(await until(other.size, (size) => size === "50x20")).toBe("50x20");
+    // it was away for so long that its place is gone, as after its PC slept
+    first.leave();
+    const back = look(terminals, pane, { ...query, mark: first.mark });
+    expect(await back.size()).toBe("50x20");
+    other.type("stty size\r");
+    await other.shows("20 50");
+    back.type("\r");
+    expect(await until(back.size, (size) => size === "90x30")).toBe("90x30");
+    // the same with nothing typed: it is the next one
+    back.leave();
+    expect(await until(other.size, (size) => size === "50x20")).toBe("50x20");
+    const again = look(terminals, pane, query);
+    expect(await again.size()).toBe("50x20");
+    other.leave();
+    expect(await until(again.size, (size) => size === "90x30")).toBe("90x30");
+    again.leave();
+  }, 30_000);
+
   it("goes on where a lost connection was: types what that sent once, tells how much that is, and shows only what is new", async () => {
     const pane = await shell(), viewer = "phone-1";
     const one = look(terminals, pane, { viewer, fit: "always" });

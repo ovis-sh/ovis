@@ -139,7 +139,7 @@ export class Terminals {
     return viewer;
   }
 
-  #place(pane: string, grid: Grid, { fit, take }: z.output<typeof TerminalQuery>, types: boolean): Place {
+  #place(pane: string, grid: Grid, { fit, take, behind }: z.output<typeof TerminalQuery>, types: boolean): Place {
     const there = this.#rooms.get(pane);
     const room: Room = there ?? { pane, places: new Set(), sizing: [], terminal: Promise.resolve(this.#leaving.get(pane)).then(async () => {
       const free = !place.sizes || fit === "always" || !await this.runtime.watched(pane);
@@ -152,7 +152,9 @@ export class Terminals {
     const place: Place = { room, grid, sizes: types && fit !== undefined, alone: false, waits: false, showing: newShowing() };
     this.#rooms.set(pane, room);
     room.places.add(place);
-    if (there) this.#size(place, place.sizes && fit === "always");
+    // a window behind another one is back by itself: it is the next to have the size, and gets it before with the first key there
+    if (there && behind && fit === "always" && place.sizes && room.sizing.length) room.sizing.unshift(place);
+    else if (there) this.#size(place, place.sizes && fit === "always");
     if (place.sizes && fit === "alone") this.#alone(place);
     else place.waits = types && fit === "alone";
     return place;
