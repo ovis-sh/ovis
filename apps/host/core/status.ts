@@ -163,6 +163,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     canAnswer: (id) => id === null || (id === undefined ? !devices.gated : devices.canDrive(id)),
     lookupPrompt: (paneId, signal) => currentPrompt(paneId, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: options.openCodeState, signal }),
     inUse: () => present.size > 0 || Date.now() < usedUntil,
+    endsShown: () => present.size > 0,
     muted: (machineId, paneId) => paneAlertsMuted(preferences.get().muted_panes, machineId, paneId),
     // another PC says it with its rows, as it says it to the pages
     finishAlert: (machineId, paneId): string | undefined => machineId === LOCAL_MACHINE ? workers?.alertOf(paneId)
