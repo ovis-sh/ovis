@@ -114,13 +114,6 @@ export class Limits {
     return this.now();
   }
 
-  /** The same, once what is being read has come. */
-  async whole(): Promise<Limit[]> {
-    this.now();
-    await this.#reading;
-    return this.now();
-  }
-
   /** Somebody wants to know now, and waits for it. Who was asked a moment ago, or wants to be left alone, is not asked. */
   again(): Promise<void> {
     return this.#asking ??= this.#askAgain().finally(() => { this.#asking = null; });
