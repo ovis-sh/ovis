@@ -15,6 +15,8 @@ export const MOST_EDITED = 1024 * 1024;
 const MOST_TEXT = 2 * 1024 * 1024;
 const MOST_ENTRIES = 2_000;
 const PART = 256 * 1024;
+/** A name is written in two ways at most by programs, and a path has a few such names. */
+const MOST_WAYS = 10;
 
 /** Where programs keep their keys and records, in the person's own folder. */
 const KEYS = [".ssh", ".aws", ".gnupg", ".claude", ".codex"];
@@ -139,6 +141,18 @@ export class Files {
     }
   }
 
+  /**
+   * The files that may be meant by a `path` where nothing is: the same letters as the disk writes them, or else what lies
+   * further below the pane's folder and ends so (`ending`), as an agent leaves out folders. A box asks for every path from
+   * its root, so it cannot say which of them was written so. None that a person may not open.
+   */
+  async meant(path: string, folder: string, ending: (folder: string, end: string) => Promise<string[]>): Promise<string[]> {
+    const named = placeOf(path, folder), found = await inOtherLetters(named, folder);
+    if (found.length === 0 && isAbsolute(folder) && named !== resolve(folder) && inside(resolve(folder), named))
+      found.push(...(await ending(await this.reach(folder, folder), relative(folder, named).split(sep).join("/"))).map((below) => join(folder, below)));
+    return (await Promise.all(found.map((one) => this.reach(one, folder).then(() => one, () => null)))).filter((one) => one !== null);
+  }
+
   /** Where `path` really leads, if a person may go there. */
   async reach(path: string, folder: string): Promise<string> {
     const named = placeOf(path, folder);
@@ -194,6 +208,23 @@ function placeOf(path: string, folder: string): string {
   const written = path === "~" ? homedir() : /^~[\\/]/.test(path) ? join(homedir(), path.slice(2)) : path;
   if (!written || /\p{Cc}/u.test(written) || (!isAbsolute(written) && !isAbsolute(folder))) throw new Refused(400, "invalid", "This is no path");
   return resolve(folder, written);
+}
+
+/** The ways this disk has `path` written, whose letters may each be one or taken apart, as a Mac writes them: none where they are the same in both, or where nothing is. */
+async function inOtherLetters(path: string, folder: string): Promise<string[]> {
+  const { root } = parse(path), other = (name: string): boolean => name.normalize("NFC") !== name.normalize("NFD");
+  if (!other(path)) return [];
+  let found = [root];
+  for (const name of path.slice(root.length).split(sep).filter(Boolean)) {
+    const next = await Promise.all(found.map(async (at) => {
+      const same = join(at, name);
+      if (WINDOWS) await onThisPc(same, folder);
+      if (await lstat(same).catch(() => null)) return [same];
+      return other(name) ? (await readdir(at).catch(() => [])).filter((one) => one.normalize("NFC") === name.normalize("NFC")).map((one) => join(at, one)) : [];
+    }));
+    found = next.flat().slice(0, MOST_WAYS);
+  }
+  return found;
 }
 
 /** What stands at `path`, by the disk's own numbers; null for nothing. */

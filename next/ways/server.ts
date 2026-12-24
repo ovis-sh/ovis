@@ -1,7 +1,7 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
-import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Finds, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
+import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, Find, type Finds, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -299,9 +299,13 @@ export class ScriptedPc {
       return new Response(null, { status: 201, headers: { etag: `"${Bun.hash("")}"` } });
     }
     if (text === undefined) {
+      const end = `/${path.slice(folder.length + 1)}`.normalize("NFC"), all = [...this.files.keys()], letters = all.filter((file) => file.normalize("NFC") === path.normalize("NFC"));
+      const files = letters.length ? letters : path.startsWith(`${folder}/`) ? all.filter((file) => file.startsWith(`${folder}/`) && file.normalize("NFC").endsWith(end)) : [];
       const below = [...this.files.keys()].filter((file) => file.startsWith(`${path}/`)).map((file) => file.slice(path.length + 1));
       const names = [...new Set(below.map((file) => file.split("/")[0]!))], entries = names.map((name) => ({ name, folder: !below.includes(name), size: 1, changed: 0 }));
-      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder, { headers: { allow: "GET, PUT" } }) : none(404, "not_found");
+      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder, { headers: { allow: "GET, PUT" } })
+        : files.length === 1 && query.has("meant") ? await this.#file(request, new URLSearchParams({ pane: query.get("pane") ?? "", path: files[0]! }))
+        : Response.json({ error: { code: "not_found", message: "not_found", files } } satisfies Failure, { status: 404 });
     }
     const tag = (text: string): string => `"${Bun.hash(text)}"`;
     if (request.method === "PUT") {

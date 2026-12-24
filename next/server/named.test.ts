@@ -42,3 +42,16 @@ it("finds the files somebody means, in a repository without what it ignores, and
   named.forget();
   expect(await named.find(folder, "next.md")).toEqual(["next.md"]);
 });
+
+it("finds a file by the end of its path, whole names only, also one that Git ignores and one a Mac has named", async () => {
+  write("app/web/src/pay.ts", "app/api/src/pay.ts", "app/api/src/prepay.ts", "app/web/shots/first run.png", "app/web/shots/결과.png".normalize("NFD"));
+  const folder = join(home, "app"), named = new Named([join(folder, "closed")]);
+  writeFileSync(join(folder, ".gitignore"), "shots\n");
+  write("app/closed/pay.ts");
+  expect(Bun.spawnSync(["git", "-C", folder, "init", "-q"]).exitCode).toBe(0);
+  expect(await Promise.all(["pay.ts", "src/pay.ts", "api/src/pay.ts", "ay.ts", "PAY.ts", "first run.png"].map((end) => named.ending(folder, end))))
+    .toEqual([["api/src/pay.ts", "web/src/pay.ts"], ["api/src/pay.ts", "web/src/pay.ts"], ["api/src/pay.ts"], [], [], ["web/shots/first run.png"]]);
+  expect(await named.ending(folder, "결과.png")).toEqual(["web/shots/결과.png".normalize("NFD")]);
+  // behind @ only what is somebody's own is offered, as before
+  expect(await named.find(folder, "first run")).toEqual([]);
+});

@@ -87,6 +87,7 @@ const failure = (status: number, code: string, message: string): Response =>
 /** So long after a device said that somebody uses Ovis there, nothing calls. It says so again every 30 seconds. */
 const HERE_MS = 45_000;
 
+const MISSING = "There is no such file", isMissing = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 /** Why a file was not given, not written or not compared. */
 function refusal(error: unknown): Response {
   if (error instanceof Refused) {
@@ -95,7 +96,7 @@ function refusal(error: unknown): Response {
     return answer;
   }
   const { code } = error as NodeJS.ErrnoException;
-  if (code === "ENOENT" || code === "ENOTDIR") return failure(404, "not_found", "There is no such file");
+  if (isMissing(error)) return failure(404, "not_found", MISSING);
   if (code === "EACCES" || code === "EPERM" || code === "EROFS") return failure(403, "not_allowed", "This PC does not allow it");
   return failure(500, "failed", "This could not be read or written");
 }
@@ -154,7 +155,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     try {
       const folder = pane === null ? "" : (await runtime.running(pane)).folder;
       if (request.method === "GET") {
-        const answer = await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
+        const read = (path: string): Promise<Response> => files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
+        const answer = await read(path).catch(async (error: unknown) => {
+          if (pane === null || !isMissing(error)) throw error;
+          const found = await files.meant(path, folder, (below, end) => named.ending(below, end));
+          if (found.length === 1 && asked.has("meant")) return await read(found[0]!);
+          return Response.json({ error: { code: "not_found", message: MISSING, files: found } } satisfies Failure, { status: 404 });
+        });
         if (!access.signal.aborted) return answer;
         await answer.body?.cancel();
         throw revoked();

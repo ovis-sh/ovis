@@ -2080,6 +2080,37 @@ export const WAYS: Ways = {
     await see(page.locator("[data-box]").getByText('import { db } from "./db";'));
     await see(named);
   } },
+  "a file that an agent named without its folders opens where it is, and of several somebody chooses": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    for (const path of ["src/orders/refund.ts", "web/total.ts", "api/total.ts", "문서/정산.md".normalize("NFD")]) pc.files.set(`/home/me/shop/${path}`, `// this is ${path.normalize("NFC")}`);
+    pc.files.set("/home/me/shop/web/shots/first.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='30'/>");
+    pc.writes("pay", "It is in `refund.ts:1` and `total.ts`, and the talk in [the notes](문서/정산.md).\n\n![The page](first.svg)");
+    const chat = page.getByRole("log"), box = page.locator(".box"), back = page.getByRole("link", { name: "Back", exact: true });
+    await open("/next/pane/pay/chat");
+    // a picture shows itself
+    await until(() => chat.getByRole("button", { name: "The page" }).locator("img").evaluate((picture) => (picture as unknown as { naturalWidth: number }).naturalWidth === 40));
+    await tap(chat.getByRole("link", { name: "refund.ts" }));
+    await see(box.getByText("// this is src/orders/refund.ts"));
+    await see(box.getByText("src/orders", { exact: true }));
+    // back is the chat, and not the place where nothing was
+    await tap(back);
+    await see(chat);
+    await tap(chat.getByRole("link", { name: "the notes" }));
+    await see(box.getByText("this is 문서/정산.md"));
+    await tap(back);
+    await tap(chat.getByRole("link", { name: "total.ts" }));
+    await see(box.getByText("Several files are named total.ts:"));
+    await tap(box.getByRole("button", { name: "web/total.ts" }));
+    await see(box.getByText("// this is web/total.ts"));
+    // it can be edited there, as any other
+    await see(box.getByRole("button", { name: "Edit" }));
+    await tap(back);
+    await see(chat);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await tap(chat.getByRole("link", { name: "refund.ts" }));
+    await see(page.locator("[data-box]").getByText("// this is src/orders/refund.ts"));
+    await see(chat);
+  } },
   "boxes beside a pane on a PC: the next file takes the place of the last, never that of a pinned one, and all stand there after a reload": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
     const boxes = page.locator("[data-box]"), names = () => page.locator("[data-box] h2 > span").allTextContents(), stand = (...wanted: string[]) => until(async () => String(await names()) === String(wanted));
     using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1>Payments</h1><input aria-label=note>", { headers: { "content-type": "text/html" } }) });
