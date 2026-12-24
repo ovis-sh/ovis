@@ -1321,7 +1321,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     asks(pcs.get("mini")!, "flag");
     await see(note(page).getByText("1 more"));
     await see(note(page).getByText("환불 단추 만들기"));
-    pc.gone("question:q2");
+    pc.gone("question:refund?");
     await see(note(page).getByText("--retry 옵션"));
     pcs.get("mini")!.gone("question:flag?");
     await gone(note(page));
@@ -1334,7 +1334,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   "an answer from a note that came too late says so": { async walk({ page, pc, open }) {
     await elsewhere(page, open);
     asks(pc, "refund");
-    pc.next = (request) => { pc.gone("question:q2"); return { request, result: "gone", now: null }; };
+    pc.next = (request) => { pc.gone("question:refund?"); return { request, result: "gone", now: null }; };
     await tap(note(page).getByRole("button", { name: "Yes" }));
     await see(note(page).getByText("Too late"));
     await tap(note(page).getByRole("button", { name: "Dismiss" }));
