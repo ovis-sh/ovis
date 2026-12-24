@@ -1,14 +1,28 @@
-import { Globe } from "lucide-react";
+import { CircleDot, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Info, Lightbulb, type LucideIcon, MessageSquareWarning, OctagonAlert, TriangleAlert } from "lucide-react";
 import { Marked, type Token, type Tokens } from "marked";
 import cjkFriendly from "marked-cjk-friendly";
 import { createContext, Fragment, memo, type ReactNode, useContext } from "react";
+import { later } from "../later.ts";
 import { withoutPart } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { Code } from "./code.tsx";
 import { Drawing, isDrawing } from "./drawing.tsx";
+import { t } from "../words.ts";
+import { formulas } from "./formula.ts";
 
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
-const reader = new Marked(cjkFriendly());
+const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas });
+
+// what draws comes with the first thing to draw, and until then its text stands there
+const useMaths = later(() => import("./maths.tsx")), useDiagram = later(() => import("./diagram.tsx"));
+function Formula({ tex, block, written }: { tex: string; block: boolean; written: ReactNode }) {
+  const part = useMaths();
+  return part ? <part.Maths {...{ tex, block, written }} /> : <>{written}</>;
+}
+function Diagram({ code, children }: { code: string; children: ReactNode }) {
+  const part = useDiagram();
+  return part ? <part.Diagram code={code}>{children}</part.Diagram> : children;
+}
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   // thousands of quotes in quotes are too deep for the stack; one such answer must not take the chat with it
@@ -22,10 +36,14 @@ const inline = (tokens: readonly Token[] | undefined, text = ""): ReactNode => t
 function block(token: Token): ReactNode {
   switch (token.type) {
     case "space": case "def": case "checkbox": return null;
-    case "code": return <Code code={token["text"]} language={String(token["lang"] ?? "").split(/[\s{,:]/)[0]!.toLowerCase()} />;
+    case "code": { const code = token["text"], { language, title } = fence(String(token["lang"] ?? "")); const plain = <Code {...{ code, language, title }} />;
+      // while it is still being written it is only the beginning of one
+      if (!/^ {0,3}(```+|~~~+)(?![`~])[^]*\n {0,3}\1[`~]*\s*$/.test(token.raw)) return plain;
+      return language === "mermaid" ? <Diagram code={code}>{plain}</Diagram> : language === "math" ? <Formula tex={code} block written={plain} /> : plain; }
+    case "maths": return <p className="whitespace-pre-wrap"><Formula tex={token["text"]} block written={token.raw.trimEnd()} /></p>;
     case "heading": { const Heading = `h${Math.min(6, token["depth"] + 2)}` as "h3"; return <Heading>{inline(token.tokens)}</Heading>; }
     case "hr": return <hr />;
-    case "blockquote": return <blockquote>{blocks(token.tokens ?? [])}</blockquote>;
+    case "blockquote": return quote(token as Tokens.Blockquote);
     case "list": return list(token as Tokens.List);
     case "table": return table(token as Tokens.Table);
     case "paragraph": return isDrawing(token.raw) ? <pre className="overflow-x-auto overscroll-x-contain text-sm/normal"><Drawing text={token.raw.trimEnd()} /></pre> : <p>{inline(token.tokens, token["text"])}</p>;
@@ -33,6 +51,24 @@ function block(token: Token): ReactNode {
     case "text": return inline(token.tokens, token["text"]);
     default: return <p>{token.raw}</p>;
   }
+}
+
+/** What stands behind the fence: a language, and the name of a file by itself or as `title="…"`. */
+function fence(said: string): { language: string; title: string | undefined } {
+  const first = /^(?!(?:title|filename)=)\S*/i.exec(said)?.[0] ?? "", rest = said.slice(first.length).trim();
+  const named = /(?:^|\s)(?:title|filename)=(?:"([^"]*)"|'([^']*)'|(\S+))/i.exec(rest), title = named ? named[1] ?? named[2] ?? named[3] : /[={}]/.test(rest) ? undefined : rest;
+  return { language: first.split(/[{,:]/)[0]!.toLowerCase(), title: title?.trim() || undefined };
+}
+
+/** GitHub's boxes: a quote that begins with `[!NOTE]` and the like. */
+const TOLD: Record<string, [LucideIcon, string, string]> = {
+  note: [Info, "text-accent", "border-accent bg-accent-soft"], tip: [Lightbulb, "text-done", "border-done bg-done-soft"], important: [MessageSquareWarning, "text-strong", "border-line-strong bg-raised"],
+  warning: [TriangleAlert, "text-working", "border-working bg-working-soft"], caution: [OctagonAlert, "text-blocked", "border-blocked bg-blocked-soft"],
+};
+function quote({ text, tokens }: Tokens.Blockquote): ReactNode {
+  const [marker, kind = ""] = /^\[!(note|tip|important|warning|caution)\](?:[ \t]*\n|[ \t]+|$)/i.exec(text) ?? [], [Icon, tint, box] = TOLD[kind.toLowerCase()] ?? [];
+  if (marker === undefined || !Icon) return <blockquote>{blocks(tokens)}</blockquote>;
+  return <div role="note" className={`rounded-r-md border-l-3 px-3 py-2 ${box}`}><p className={`mb-1 flex items-center gap-1.5 text-xs font-semibold ${tint}`}><Icon size={14} className="flex-none" />{t.told[kind.toLowerCase() as "note"]}</p>{blocks(reader.lexer(text.slice(marker.length)))}</div>;
 }
 
 function list({ ordered, start, items }: Tokens.List): ReactNode {
@@ -43,19 +79,28 @@ function list({ ordered, start, items }: Tokens.List): ReactNode {
   return ordered ? <ol start={start === "" ? 1 : start}>{rows}</ol> : <ul>{rows}</ul>;
 }
 
-function table({ header, rows }: Tokens.Table): ReactNode {
-  const cell = (Cell: "th" | "td") => ({ tokens, align }: Tokens.TableCell, i: number) => <Cell key={i} style={align ? { textAlign: align } : undefined}>{inline(tokens)}</Cell>;
+/** Only in the cell of a table, which has no other way to begin a line. */
+export const isBreak = ({ type, raw }: Token): boolean => type === "html" && /^<br\s*\/?>$/i.test(raw);
+const useFoot = later(() => import("./foot.tsx"));
+function Copies({ of }: { of: Tokens.Table }) {
+  const part = useFoot();
+  return <div className="mt-1 flex min-h-6 items-center justify-end gap-1 text-xs text-dim opacity-0 select-none group-focus-within/table:opacity-100 group-hover/table:opacity-100 touch:min-h-11 touch:opacity-100">{part && <part.TableCopies table={of} />}</div>;
+}
+function table(all: Tokens.Table): ReactNode {
+  const { header, rows } = all;
+  const cell = (Cell: "th" | "td") => ({ tokens, align }: Tokens.TableCell, i: number) => <Cell key={i} style={align ? { textAlign: align } : undefined}>{each(tokens, (token) => isBreak(token) ? <br /> : words(token))}</Cell>;
   return (
-    <div className="overflow-x-auto overscroll-x-contain"><table>
+    <div className="group/table"><div className="overflow-x-auto overscroll-x-contain"><table>
       <thead><tr>{header.map(cell("th"))}</tr></thead>
       <tbody>{rows.map((row, i) => <tr key={i}>{row.map(cell("td"))}</tr>)}</tbody>
-    </table></div>
+    </table></div><Copies of={all} /></div>
   );
 }
 
 function words(token: Token): ReactNode {
   switch (token.type) {
     case "text": return inline(token.tokens, token["text"]);
+    case "maths": return <Formula tex={token["text"]} block={false} written={token.raw} />;
     case "escape": return token["text"];
     case "strong": return <strong>{inline(token.tokens)}</strong>;
     case "em": return <em>{inline(token.tokens)}</em>;
@@ -65,17 +110,27 @@ function words(token: Token): ReactNode {
     // the list draws its own
     case "checkbox": return null;
     // a picture elsewhere is a link: loading it would tell its server who reads
-    case "link": case "image": return <Link href={token["href"]}><Within.Provider value>{token["text"] && token.type === "image" ? token["text"] : inline(token.tokens)}</Within.Provider></Link>;
+    case "link": case "image": return <Link href={token["href"]} written={token["text"]}><Within.Provider value>{token["text"] && token.type === "image" ? token["text"] : inline(token.tokens)}</Within.Provider></Link>;
     default: return token.raw;
   }
 }
 
-function Link({ href, children }: { href: string; children: ReactNode }) {
+/** `written`: its words, where they are nothing but words. */
+function Link({ href, written, children }: { href: string; written?: string | undefined; children: ReactNode }) {
   const address = useContext(BoxAddress);
   if (useContext(Within)) return children;
   if (!/^(?:https?:|mailto:)/i.test(href)) return <OfThePc path={href}>{children}</OfThePc>;
   const box = isLocalPage(href) ? address(href) : null;
-  return <a className="web" href={box ?? href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Globe aria-hidden />{children}</a>;
+  const [Sign, tint, name] = placeOf(href), bare = name && href === written;
+  return <a className={`web ${bare ? "chip" : ""}`} title={bare ? href : undefined} href={box ?? href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Sign aria-hidden className={tint} />{bare ? name : children}</a>;
+}
+
+/** What an address on GitHub or GitLab is of, and the short name that stands for the whole of it. */
+function placeOf(href: string): [LucideIcon, string, string?] {
+  const [, hub, pull, id, commit, lab, merge, number] = /^https?:\/\/(?:www\.)?(?:github\.com\/([\w.-]+\/[\w.-]+)\/(?:(?:(pull)|issues|discussions)\/(\d+)|commit\/([\da-f]{7,40}))|gitlab\.com\/([\w./-]+?)\/-\/(?:(merge_requests)|issues)\/(\d+))\/?(?:[?#].*)?$/i.exec(href) ?? [];
+  if (hub) return pull ? [GitPullRequest, "text-done", `${hub}#${id}`] : commit ? [GitCommitHorizontal, "", `${hub}@${commit.slice(0, 7)}`] : [CircleDot, "text-accent", `${hub}#${id}`];
+  if (lab) return merge ? [GitPullRequest, "text-done", `${lab}!${number}`] : [CircleDot, "text-accent", `${lab}#${number}`];
+  return [/^https?:\/\/(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org)(?:[/?#]|$)/i.test(href) ? GitBranch : Globe, ""];
 }
 
 /** The address of the box that shows a file or a local page of the PC, as the text names it; null where it has none. `whole`: all of it is the name of a file, also `notes:12`. */
@@ -99,5 +154,5 @@ function OfThePc({ path, children }: { path: string; children: ReactNode }) {
 }
 
 /** Text with `&lt;` and the like as the signs they stand for, which the browser knows; the pattern lets no tag through. */
-const plain = (text: string): string => text.replace(/&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][a-z\d]{1,31});/gi, (sign) => { field.innerHTML = sign; return field.value; });
+export const plain = (text: string): string => text.replace(/&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][a-z\d]{1,31});/gi, (sign) => { field.innerHTML = sign; return field.value; });
 const field = document.createElement("textarea");

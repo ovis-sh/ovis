@@ -1,5 +1,5 @@
 import { ArrowUp, ChevronsRight, File as FileIcon, Plus, Square, X } from "lucide-react";
-import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Commands, type Pane, type Question } from "../protocol/v1.ts";
 import { askedIn, FRESH_MS } from "./card.tsx";
 import { goWith, useComments, usePassage, went, withComments } from "./chat/comments.ts";
@@ -19,12 +19,16 @@ const typing = matchMedia("(pointer: fine) and (min-width: 769px)");
 
 type Command = Commands["commands"][number];
 
-/** The commands that begin with what was typed after a `/`, those that only contain it after them. */
-function matching(commands: readonly Command[], text: string): Command[] {
-  const typed = /^\/(\S*)$/.exec(text)?.[1]?.toLowerCase();
-  if (typed === undefined) return [];
-  const at = ({ name }: Command): number => name.toLowerCase().indexOf(typed);
-  return [...commands.filter((command) => at(command) === 0), ...commands.filter((command) => at(command) > 0)];
+const written = ({ name, sign }: Command): string => (sign ?? "/") + name;
+/** The word the caret stands in, as far as it is typed, with where it begins and ends, if it may be a command: no price is, and no path one goes back into. */
+function begun(text: string, caret: number): { typed: string; from: number; to: number } | null {
+  const typed = /(?:^|\s)([/$](?!\d)\S*)$/.exec(text.slice(0, caret))?.[1], rest = /^\S*/.exec(text.slice(caret))![0];
+  return typed === undefined || rest.includes("/") || (typed === "$" && /^\d/.test(rest)) ? null : { typed, from: caret - typed.length, to: caret + rest.length };
+}
+/** The commands that begin with that word, and after them, where it begins the message, those that only contain it. */
+function matching(commands: readonly Command[], { typed, from }: { typed: string; from: number }): Command[] {
+  const [sign, name] = [typed[0], typed.slice(1).toLowerCase()], at = (command: Command): number => (command.sign ?? "/") === sign ? command.name.toLowerCase().indexOf(name) : -1;
+  return [...commands.filter((command) => at(command) === 0 && (from === 0 || command.inside)), ...from === 0 ? commands.filter((command) => at(command) > 0) : []];
 }
 
 /** The question above the box, which then takes its answer: a number, or words where the question takes some. */
@@ -41,7 +45,7 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 contrast-more:bg-raised contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, drafts, draftKey, model, asked, conversation, send }: { address: string; pane: Pane; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void> }) {
+export function Composer({ address, pane, front, drafts, draftKey, model, asked, conversation, send }: { address: string; pane: Pane; front: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void> }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
@@ -55,17 +59,18 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
   const waiting = (text: string) => asked || !passage ? [] : goWith(draftKey, text), carried = waiting(draft.text), nothing = empty && carried.length === 0;
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
 
+  useEffect(() => { if (front && typing.matches) box.current!.focus(); }, [front]);
   const [commands, setCommands] = useState<readonly Command[]>([]);
-  const slash = !asked && draft.text.startsWith("/");
+  const [caret, setCaret] = useState(0), signs = !asked && /(?:^|\s)[/$](?!\d)/.test(draft.text);
   const aside = useAside(!asked && draft.text.trimStart().startsWith("/"));
   useEffect(() => {
-    if (!slash) return;
-    let here = true;
+    if (!signs) return;
+    const over = new AbortController();
     // an agent without a list has no menu; the command is typed as before
-    fetch(`${at}/commands`).then(async (answer) => { if (answer.ok && here) setCommands(Commands.parse(await answer.json()).commands); }).catch(() => {});
-    return () => { here = false; setCommands([]); };
-  }, [at, slash, pane.agent?.id]);
-  const menu = useMemo(() => closed === draft.text ? [] : matching(commands, draft.text), [commands, draft.text, closed]);
+    fetch(`${at}/commands`, { signal: over.signal }).then(async (answer) => { if (answer.ok) setCommands(Commands.parse(await answer.json()).commands); }).catch(() => {});
+    return () => { over.abort(); setCommands([]); };
+  }, [at, signs, pane.agent?.id, pane.folder]);
+  const word = signs && closed !== draft.text ? begun(draft.text, caret) : null, menu = word ? matching(commands, word) : [];
   const chosen = Math.min(marked, menu.length - 1);
 
   const composing = useRef(false);
@@ -84,8 +89,12 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
   const write = (text: string, files = drafts.of(draftKey).files): void => { setMarked(0); setClosed(""); setRefused(null); if (model.trouble) model.look(null); drafts.write(draftKey, { text, files, to: empty ? asked?.question.id : draft.to }); };
   // a question takes no files, and they must not go out with the message after it
   const attach = (files: Iterable<File>): void => asked ? setRefused(t.why.question) : write(box.current!.value, [...drafts.of(draftKey).files, ...files]);
-  const put = (text: string): void => { box.current!.value = text; write(text); box.current!.focus(); };
-  const pick = ({ name }: Command): void => { if (isOwn(address)) used("composer_slash"); put(`/${name} `); };
+  const put = (text: string, caret = text.length): void => { box.current!.value = text; write(text); box.current!.focus(); box.current!.setSelectionRange(caret, caret); setCaret(caret); };
+  const choose = (command: Command): void => {
+    if (isOwn(address)) used("composer_slash");
+    const text = box.current!.value, { from, to } = word!, before = text.slice(0, from) + written(command), rest = text.slice(to);
+    put(`${before}${rest.startsWith(" ") ? "" : " "}${rest}`, before.length + 1);
+  };
 
   // as on the card: what was sent just as the question came was not meant for it, nor an answer for what stood here once it went
   const since = useRef(0), before = useRef<string>(undefined), content = asked && askedIn(asked.question);
@@ -163,10 +172,10 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
     // Enter that ends a syllable or picks a Chinese character. Safari says so only by the number
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (menu.length > 0) {
-      const picks = event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && menu[chosen]!.name !== draft.text.slice(1));
+      const picks = event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && written(menu[chosen]!) !== draft.text.slice(word!.from, word!.to));
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
       if (step) setMarked((chosen + step + menu.length) % menu.length);
-      else if (picks) pick(menu[chosen]!);
+      else if (picks) choose(menu[chosen]!);
       else if (event.key === "Escape") setClosed(draft.text);
       if (step || picks || event.key === "Escape") return event.preventDefault();
     }
@@ -193,11 +202,11 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
   const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
   return (
-    <div {...shows("composer")} className={`composer relative mx-auto w-full max-w-211 flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
+    <div className={`composer relative mx-auto w-full max-w-211 flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
       {menu.length > 0 && <ul className="absolute inset-x-3 bottom-full z-10 mb-1 max-h-[40vh] overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-pop p-1 shadow-menu" role="listbox" id="commands">{menu.map((command, i) => (
-        <li key={command.name} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
+        <li key={written(command)} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
           className="flex min-h-8.5 cursor-pointer items-center gap-3 rounded-lg px-3 aria-selected:bg-hover touch:min-h-11"
-          onMouseDown={(event) => event.preventDefault()} onClick={() => pick(command)}><b className="flex-none font-mono text-sm font-medium text-strong">/{command.name}</b><span className="truncate text-xs text-dim">{command.about}</span></li>
+          onMouseDown={(event) => event.preventDefault()} onClick={() => choose(command)}><b className="flex-none font-mono text-sm font-medium text-strong">{written(command)}</b><span className="truncate text-xs text-dim">{command.about}</span></li>
       ))}</ul>}
       {offers && <div className="flex gap-2 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
         {suggestion && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => chip(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
@@ -209,9 +218,9 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
       <form className={`mb-4 rounded-2xl border border-line-strong bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
         {draft.files.length > 0 && <ul className="flex flex-wrap gap-1.5 px-3 pt-3">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs"><FileIcon size={14} className="flex-none text-dim" /><span className="truncate">{file.name}</span>
           <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}</ul>}
-        <textarea ref={box} rows={1} autoFocus={typing.matches} placeholder={hint} aria-label={hint} className="block max-h-[40vh] min-h-11 w-full resize-none bg-transparent px-4 pt-4 pb-1 text-[length:max(var(--chat-size),0.9375rem)]/6 text-strong outline-none [field-sizing:content] touch:px-3 touch:pt-3 touch:pb-0 touch:text-[length:max(16px,var(--chat-size))]"
+        <textarea ref={box} rows={1} placeholder={hint} aria-label={hint} className="block max-h-[40vh] min-h-11 w-full resize-none bg-transparent px-4 pt-4 pb-1 text-[length:max(var(--chat-size),0.9375rem)]/6 text-strong outline-none [field-sizing:content] touch:px-3 touch:pt-3 touch:pb-0 touch:text-[length:max(16px,var(--chat-size))]"
           enterKeyHint={settings.enterSends ? "send" : "enter"} autoCapitalize="sentences" role="combobox" aria-expanded={menu.length > 0} aria-controls="commands"
-          onChange={(event) => write(event.target.value)} onKeyDown={onKeyDown} onPaste={onPaste}
+          onChange={(event) => { write(event.target.value); setCaret(event.target.selectionStart); }} onSelect={(event) => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} onPaste={onPaste}
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} />
         <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-2 touch:px-1 touch:pt-1.5">
           <button type="button" {...use("composer_attach")} className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>

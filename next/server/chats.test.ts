@@ -12,11 +12,11 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     const words = ["Fix the login", "The login works again."];
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
     writeFileSync(join(home, "projects/-shop/a.jsonl"), words.map((text, at) => `${JSON.stringify({ type: at ? "assistant" : "user", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
-    let terminal = "", background = false;
+    let terminal = "", background = false, status: "working" | "unknown" | "idle" = "working", mark = "1";
     const none = (): never => { throw new Error("Only looks"); };
     const runtime: Runtime = {
       kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
-      state: async () => ({ agent: "claude", status: "working", background, mark: "1", since: 1 }),
+      state: async () => ({ agent: "claude", status, background, mark, since: 1 }),
       history: async () => terminal,
       running: async () => ({ folder: "/shop", processes: [], session: null }),
     };
@@ -29,6 +29,23 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
       terminal = "Ask anything…";
       expect([known, over, (await chats.read("p")).from]).toEqual([known, over, from]);
     }
+    // a long answer fills the screen, and herdr does not know for a while what the agent does
+    Object.assign(claude, { staysAtWork: true });
+    background = false;
+    const chats = new Chats(runtime), found: string[] = [];
+    terminal = words.join("\n");
+    await chats.read("p");
+    terminal = "The third paragraph.";
+    for (const says of ["unknown", "working"] as const) {
+      [status, mark] = [says, says];
+      found.push((await chats.read("p")).from);
+    }
+    // so it says of one at rest too, which may go to another conversation
+    for (const [says, shows] of [["idle", words.join("\n")], ["unknown", "Ask anything…"]] as const) {
+      [status, mark, terminal] = [says, says, shows];
+      found.push((await chats.read("p")).from);
+    }
+    expect(found).toEqual(["record", "record", "record", "screen"]);
   } finally {
     Object.assign(claude, { staysAtWork: stays });
     rmSync(home, { recursive: true, force: true });

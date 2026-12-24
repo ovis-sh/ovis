@@ -62,6 +62,9 @@
       "path": "./next/tsconfig.bun.json"
     },
     {
+      "path": "./next/tsconfig.ways.json"
+    },
+    {
       "path": "./next/tsconfig.web.json"
     },
     {
