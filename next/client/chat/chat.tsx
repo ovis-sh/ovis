@@ -1,5 +1,5 @@
 import { ArrowDown, TextSearch } from "lucide-react";
-import { type ClipboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ClipboardEvent, type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import { nameOf as lastOf } from "../box/files.ts";
 import type { Drafts } from "../drafts.ts";
@@ -17,7 +17,7 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { found, GONE_MS, isAbove, isPersons, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { begunAt, found, GONE_MS, isAbove, isAside, isEnd, isPersons, lastTold, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 
@@ -27,6 +27,8 @@ const useSearch = later(() => import("./search.tsx"));
 const EARLY = 400;
 /** So far back it looks by itself for the beginning of a turn, and for what became of a message. */
 const MANY = 400;
+/** An agent whose answer has stood for longer than this and that is at work was woken since. */
+const WOKEN_MS = 10_000;
 const NONE: readonly Entry[] = [];
 /** As high as the line that says that the agent works, with what parts it from the rows. */
 const ROOM = "min-h-11.5 touch:min-h-14";
@@ -44,8 +46,9 @@ const copying = ({ currentTarget }: ClipboardEvent): void => { currentTarget.cla
 /** What has a press of its own. */
 const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]";
 
+export interface Shown { toEnd: () => void }
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
-export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey, front, offer }: Pick<FaceProps, "front" | "offer"> & { reader: ChatReader; pc: PcView; pane: Pane; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
+export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   // what the PC said of the pane still holds for a moment after a cut
   const connected = pc.connection === "live", known = isOn(pc);
   const failed = useSyncExternalStore(reader.subscribe, reader.failed);
@@ -58,6 +61,8 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
   // in the same frame: the browser may tell of the new sizes only after it has drawn them
   useLayoutEffect(() => { settle(); }, [view, settle]);
+  const toNewest = useCallback((): void => { reader.leave(); toEnd(); }, [reader, toEnd]);
+  useImperativeHandle(ref, () => ({ toEnd: toNewest }), [toNewest]);
 
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
@@ -80,11 +85,12 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
     }
   }, [sent, view, act, rested]);
   // cut short on the device, it does not tell what came before
-  const begun = view?.before === null && view.after !== null, end = entries.at(-1);
+  const begun = view?.before === null && view.after !== null, end = entries.findLast((entry) => !isAside(entry));
   // its last answer stands, and what it works on now began after it
-  const over = resting || ((end?.type === "text" || end?.type === "files") && end.at !== null && pane.since !== undefined && pane.since > end.at);
+  const over = resting || (end !== undefined && end.at !== null && pane.since !== undefined && pane.since > end.at && isEnd(lastTold(entries)));
   // what is written now is no answer yet that somebody copies
   const own = useMemo(() => rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: over && !writing && view?.from === "record", thinking: settings.thinking, begun }), [entries, sent, view, resting, over, writing, begun, carded]);
+  const turn = useMemo(() => begunAt(entries, begun, pane.since), [entries, begun, pane.since]);
   // where somebody went to what they had found: its last turn goes on in what is left out
   const apart = view?.apart, rows = useMemo(() => apart ? [...rowsOf(apart.entries, [], { resting: false, thinking: settings.thinking, begun: apart.before === null }), GAP, ...own] : own, [apart, own]);
   const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, newest = rows.findLast(({ kind }) => kind !== "foot");
@@ -97,7 +103,7 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
     read("between", under.current ? reader.fill() : reader.onward());
   }, [reader, read, under]);
   // told by the browser: to measure it at each scroll moves what is read in WebKit
-  const before = apart ? apart.before : view?.before, gap = useRef<HTMLButtonElement>(null), unbegun = entries.length > 0 && entries.length < MANY && !own.some((row) => row.kind === "entry" && (isPersons(row.entry) || row.begins)), more = useRef<HTMLButtonElement>(null);
+  const before = apart ? apart.before : view?.before, gap = useRef<HTMLButtonElement>(null), unbegun = entries.length > 0 && entries.length < MANY && !turn, more = useRef<HTMLButtonElement>(null);
   const isLost = !resting && entries.length < MANY && view !== null && sent.some((item) => isAbove(item, view));
   const lacks = view?.before != null && (unbegun || isLost);
   useEffect(() => {
@@ -145,11 +151,14 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
     setNear(part === near ? null : part);
   };
   let part = "";
+  // an agent that its own background work wakes again and again is told as working for hours: this counts from what it works on now, as its end will say.
+  // Right after it was woken nothing tells yet when that was
+  const said = lastTold(entries), isWoken = said?.type === "text" && said.ends && said.at !== null && Date.now() - said.at > WOKEN_MS;
   // without a word an agent at work would seem to be done. Before the first connection only that one has its line, or another chat would jump
   const { connection } = pc, cut = known || (connection === "connecting" && status !== "working") ? null
     : pc.update === "runs" ? t.updatesOvis : connection === "lost" || connection === "off" ? t.noPc : connection === "update" || connection === "refused" ? `${pc.name} · ${t.connection[connection]}` : t.connection[connection];
   // where the row of its work stands last, that says it, and nothing moves
-  const live: Live = !status ? null : known ? { status, since: pane.since } : cut && rows.at(-1)?.kind === "work" ? { status: "cut", since: undefined, says: cut } : null;
+  const live: Live = !status ? null : known ? { status, since: over ? pane.since : isWoken ? undefined : turn?.at ?? pane.since } : cut && rows.at(-1)?.kind === "work" ? { status: "cut", since: undefined, says: cut } : null;
   // where the line below the rows said last that it works, its room stays when it goes: nobody's words drop while they read them
   const newestRow = rows.at(-1), isTold = live?.status === "working" && newestRow !== undefined && newestRow.kind !== "work", line = isTold ? `${key}|${newestRow.kind}` : null, [told, setTold] = useState<string | null>(null);
   if (live && told !== line) setTold(line);
@@ -175,7 +184,7 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
               // whether the oldest one here begins its part is not known while there are older ones
               if (row.kind === "gap") return <div key="gap" data-gap className="my-4 flex items-center gap-3 before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line"><button ref={gap} type="button" className="min-h-11 text-sm text-accent" disabled={reading === "between"} onClick={readBetween}>{reading === "between" ? t.loading : t.between}</button></div>;
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
-              if (mine || first || i === 0 || rows[i - 1]!.kind === "gap" || (isOutside(rows[i - 1]) && !isOutside(row))) part = nameOf(row);
+              if (mine || first || i === 0 || rows[i - 1]!.kind === "gap" || rows[i - 1]!.kind === "foot" || (isOutside(rows[i - 1]) && !isOutside(row))) part = nameOf(row);
               return <div key={`${conversation}|${nameOf(row)}`} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`row ${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
@@ -188,7 +197,7 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
           </div>
         </div>
       </div>
-      {!atEnd && <button type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={() => { reader.leave(); toEnd(); }}>{news && t.newBelow}<ArrowDown size={18} /></button>}
+      {!atEnd && <button type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={toNewest}>{news && t.newBelow}<ArrowDown size={18} /></button>}
       {searching && search && <search.Search at={reader.at} conversation={conversation} agent={pane.agent} reveal={reveal} onClose={(there) => {
         setSearching(false);
         // whoever only looked goes on where they were

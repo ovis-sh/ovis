@@ -1742,6 +1742,50 @@ export const WAYS: Ways = {
     await until(() => inView(page.getByText("The very last")));
   } },
 
+  "who sends something from further up is with it at the end, and what another window sends moves nobody": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 40 }, (_, i) => ({ type: i === 30 ? "user" as const : "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    await open();
+    await see(page.getByText("Line 39."));
+    const line = page.getByText("Line 10.");
+    await show(line);
+    await rest(line);
+    await page.getByRole("combobox").fill("And from me");
+    await page.getByRole("button", { name: "Send" }).tap();
+    await until(() => inView(page.locator(".mine", { hasText: "And from me" })));
+    await show(line);
+    const mine = await rest(line), other = await page.context().newPage();
+    await other.goto(page.url());
+    await other.getByRole("combobox").fill("From over there");
+    await other.getByRole("button", { name: "Send" }).tap();
+    await page.locator(".mine", { hasText: "From over there" }).waitFor({ state: "attached" });
+    // WebKit draws nothing in a window behind another
+    await page.bringToFront();
+    const still = await rest(line);
+    ok(Math.abs(still - mine) <= 2, `${mine}, and after the other window ${still}`);
+  } },
+
+  "an agent that its own work woke is at it since then, and not since its status is the same": { async walk({ page, pc, open }) {
+    const MINUTE = 60_000, ago = (minutes: number): number => Date.now() - minutes * MINUTE;
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: ago(18 * 60) });
+    pc.chats.set("pay", talk({ type: "user", text: "Watch the build", at: ago(18 * 60) }, { type: "tool", name: "Bash", summary: "bun run build", ok: true, at: ago(18 * 60 - 1) }, { type: "text", text: "I watch it.", ends: true, at: ago(17 * 60) }));
+    await open();
+    // nothing tells yet when the end of a command woke it, nor that it did
+    await see(page.getByText("Working…"));
+    equal(await page.getByText(/^· \d+[hms]/).count(), 0);
+    pc.say("pay", { type: "tool", id: "woken", name: "Bash", summary: "cat log", ok: true, detail: true, at: ago(3.5) }, { type: "tool", id: "then", name: "Bash", summary: "bun test", ok: null, detail: true, at: ago(2) });
+    const working = page.getByText(/^· (?:\d+h ?)?\d+m ?\d*s?$/);
+    await see(working);
+    match(await working.innerText(), /^· 3m/);
+    // the turn before is told by itself
+    await see(page.getByText(/^Worked 1h/));
+    // what was sent just now is not in the record yet, and what stands there is over
+    pc.say("pay", { type: "text", id: "said", at: ago(1), text: "It passed." });
+    pc.change("pay", { status: "working", since: ago(0) });
+    await until(async () => /^· \d+s$/.test(await page.getByText(/^· \d+s$/).innerText().catch(() => "")));
+  } },
+
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const code = "// see https://example.com/guide에서\nconst at = 'https://example.com/a?b=1';\nopen(`https://${host}/`);";
