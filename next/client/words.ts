@@ -5,8 +5,14 @@ const en = {
   noConnection: "No connection", connecting: "Connecting…", lastSeen: (when: string) => `Last seen ${when}`,
   signIn: "Sign in to this PC first.", openOvis: "Open Ovis", runtimeSilent: (what: string) => `${what} does not answer. Trying again.`,
   workspaces: "Workspaces", worktreesOf: (name: string) => `Worktrees of ${name}`, agents: "Agents", hideList: "Hide workspace list", showList: "Show workspace list", listWidth: "Width of the list. Drag it, or double-click to put it back", agentsHeight: "Height of the agents. Drag it, or double-click to put it back", ready: (n: number) => `+${n} ready`, nothingOpen: "Nothing is open on this PC.",
-  nothingFound: "Nothing found.", search: "Search", settings: "Settings", left: "Left", back: "Back", backWaiting: (n: number) => `Back, ${n} waiting elsewhere`,
+  nothingFound: "Nothing found.", search: "Search", settings: "Settings", back: "Back", backWaiting: (n: number) => `Back, ${n} waiting elsewhere`,
   question: "Question", done: "Done", stopped: "Stopped on an error", terminal: "Terminal", chat: "Chat", notHandedOver: "Not delivered", unsent: "Not sent yet",
+  usage: "Subscription usage", counts: { left: "Remaining", used: "Used" }, counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, readAgain: "Refresh",
+  sortAccounts: "Sort accounts", sorts: { manual: "Saved order", remaining: "Most left", used: "Most used" }, readFrom: "Read usage from", allPcs: "All PCs", noAccounts: "No accounts yet.",
+  spans: { session: "Session", day: "Daily", week: "Weekly", month: "Monthly" }, resetsIn: (time: string) => `Resets in ${time}`, resetSince: "Reset since last read", modelLimits: "Model limits", noLimits: "No limits reported",
+  extraUse: "Usage credits", credits: "Credits", creditsLeft: (n: string) => `${n} credits`, available: "Available", unlimited: "Unlimited", spent: (sum: string) => `${sum} spent`, readOn: (pc: string, when: string) => `Read on ${pc}, ${when}`,
+  usageProblem: { signed_out: (name: string) => `Sign-in expired. Open ${name} to renew it.`, locked: () => "The server cannot open the keychain holding this sign-in.", failed: (name: string) => `Could not read ${name}'s usage.` },
+  justNow: "just now", ago: (time: string) => `${time} ago`,
   minutes: (n: number) => `${n}m`, hours: (n: number) => `${n}h`, days: (n: number) => `${n}d`, yesterday: "yesterday",
   working: "Working",
   gone: "This terminal is not open any more.", pick: "Pick an agent on the left.",
@@ -48,8 +54,14 @@ const ko: Words = {
   noConnection: "연결 안 됨", connecting: "연결하는 중…", lastSeen: (when) => `${when}에 마지막으로 봄`,
   signIn: "먼저 이 PC에 로그인하세요.", openOvis: "Ovis 열기", runtimeSilent: (what) => `${what}가 대답하지 않아요. 다시 해 보는 중이에요.`,
   workspaces: "워크스페이스", worktreesOf: (name) => `${name}의 워크트리`, agents: "에이전트", hideList: "워크스페이스 목록 숨기기", showList: "워크스페이스 목록 보이기", listWidth: "목록 너비. 끌어서 바꾸고, 두 번 누르면 처음대로", agentsHeight: "에이전트 칸 높이. 끌어서 바꾸고, 두 번 누르면 처음대로", ready: (n) => `+${n} 준비됨`, nothingOpen: "이 PC에 열린 것이 없어요.",
-  nothingFound: "찾은 것이 없어요.", search: "찾기", settings: "설정", left: "남은 한도", back: "뒤로", backWaiting: (n) => `뒤로, 다른 곳에서 ${n}개가 기다려요`,
+  nothingFound: "찾은 것이 없어요.", search: "찾기", settings: "설정", back: "뒤로", backWaiting: (n) => `뒤로, 다른 곳에서 ${n}개가 기다려요`,
   question: "질문", done: "끝남", stopped: "오류로 멈춤", terminal: "터미널", chat: "채팅", notHandedOver: "전달 안 됨", unsent: "아직 안 보냄",
+  usage: "구독 사용량", counts: { left: "남은 양", used: "사용량" }, counted: (percent, count) => count === "left" ? `${percent} 남음` : percent, readAgain: "새로 고침",
+  sortAccounts: "계정 정렬", sorts: { manual: "기본 순서", remaining: "여유 순", used: "사용량 순" }, readFrom: "사용량 출처 PC", allPcs: "모든 PC", noAccounts: "아직 계정이 없어요.",
+  spans: { session: "세션", day: "일간", week: "주간", month: "월간" }, resetsIn: (time) => `${time} 후 초기화`, resetSince: "마지막 확인 뒤 초기화됨", modelLimits: "모델별 한도", noLimits: "보고된 한도 없음",
+  extraUse: "사용 크레딧", credits: "크레딧", creditsLeft: (n) => `${n} 크레딧`, available: "사용 가능", unlimited: "무제한", spent: (sum) => `${sum} 사용`, readOn: (pc, when) => `${pc}에서 읽음, ${when}`,
+  usageProblem: { signed_out: (name) => `로그인이 만료되었습니다. 갱신하려면 ${name}에서 다시 로그인하세요.`, locked: () => "서버가 이 로그인 정보가 든 키체인을 열 수 없습니다.", failed: (name) => `${name} 사용량을 읽지 못했습니다.` },
+  justNow: "방금", ago: (time) => `${time} 전`,
   minutes: (n) => `${n}분`, hours: (n) => `${n}시간`, days: (n) => `${n}일`, yesterday: "어제",
   working: "일하는 중",
   gone: "이 터미널은 이제 없어요.", pick: "왼쪽에서 에이전트를 고르세요.",
@@ -91,6 +103,19 @@ export const lasted = (ms: number): string | null =>
   ms < MINUTE ? null : ms < HOUR ? t.minutes(Math.floor(ms / MINUTE)) : ms < DAY ? t.hours(Math.floor(ms / HOUR)) : t.days(Math.floor(ms / DAY));
 /** The same as the list has room for it. */
 export const age = (ms: number): string => ms < MINUTE ? "<1m" : ms < HOUR ? `${Math.floor(ms / MINUTE)}m` : ms < DAY ? `${Math.floor(ms / HOUR)}h` : `${Math.floor(ms / DAY)}d`;
+/** How long ago something was read, which is good for two minutes. */
+export const since = (at: number, now: number): string => now - at < 2 * MINUTE ? t.justNow : t.ago(lasted(now - at)!);
+/** How long until then, in two steps: `2h 5m`, `3d 4h`. */
+export function until(at: number, now: number): string {
+  const minutes = Math.ceil((at - now) / MINUTE), hours = Math.floor(minutes / 60);
+  return minutes < 60 ? t.minutes(minutes) : hours < 24 ? `${t.hours(hours)} ${t.minutes(minutes % 60)}` : `${t.days(Math.floor(hours / 24))} ${t.hours(hours % 24)}`;
+}
+/** Under one percent the first place after the point counts: it is not nothing. */
+export const percent = (value: number): string => `${value > 0 && value < 1 ? value.toFixed(1) : Math.round(value)}%`;
+/** Money, or credits of a service's own. */
+export function amount(sum: number, currency: string | null): string {
+  try { return new Intl.NumberFormat(language, currency ? { style: "currency", currency } : { maximumFractionDigits: 0 }).format(sum); } catch { return `${sum} ${currency}`; }
+}
 /** The clock's time today, with the day before that. */
 export const clock = (at: number): string => new Intl.DateTimeFormat(language,
   Date.now() - at < DAY / 2 ? { hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at);
