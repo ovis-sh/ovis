@@ -349,7 +349,7 @@ export function App() {
   const drawerHead = !wideScreen && drawerOpen;
 
 
-  useEffect(() => { heardLocked(locked); }, [locked]);
+  useEffect(() => { heardLocked(locked, auth?.authenticated === true); }, [locked, auth]);
   const unlock = useCallback(() => {
     setLocked(false);
     void loadHealth();
@@ -522,7 +522,7 @@ export function App() {
     selectPane, snapshotRef, selectedPaneId, selectedMachineId, selectedPane, reorderCoordinator, load, afterTabCreate, settings, updateSettings, resolvedTheme, setView, view,
     terminalPeek, endPeek, setDrawerOpen, setSidebarCollapsed, openSidebarFilter, paneControls, paneActionsRef, setNewSessionMachineId, setNewTab, setNewSessionOpen,
     setSessionHistory, setWorktreeFor, tabStripMounted, appLayout, requestRename, requestCloseTab, selectionRef, movingPanes, selectTarget, selectTargetRef, picks,
-    machinesRef, shownMachinesRef, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, auth, canSignOut, lock, bell, enableNotifications, revealFiles, canReopenPanel, reopenClosedPanel, openWebPage, selectedSearchable,
+    machinesRef, shownMachinesRef, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, closeSettings, auth, canSignOut, lock, bell, enableNotifications, revealFiles, canReopenPanel, reopenClosedPanel, openWebPage, selectedSearchable,
     requestSearch, split, soloSlot, guideShown, paneLocked
   });
   // an agent a restart stopped that starts fresh: its last conversation is resumed through Earlier sessions, for its pane

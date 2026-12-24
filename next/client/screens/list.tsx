@@ -23,9 +23,10 @@ import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.t
 
 const useNewHere = later(() => import("../new-here.tsx"));
 /** Whoever knows the earlier screens is told once that these are new. */
-// who has seen no pane in the earlier screens does not know them
-if (FIRST_HERE && recall("ovis:last-viewed-pane") === null) remember("ovis:next-told", "1");
-const NEW_HERE = FIRST_HERE && recall("ovis:next-told") === null;
+// who has seen no pane in the earlier screens does not know them; a browser that keeps nothing cannot say, and would be told at every load
+const KNOWS_EARLIER = recall("ovis:last-viewed-pane") !== null;
+if (FIRST_HERE && !KNOWS_EARLIER) remember("ovis:next-told", "1");
+const NEW_HERE = FIRST_HERE && KNOWS_EARLIER && recall("ovis:next-told") === null;
 
 /** A pane where it stands. */
 interface Place { pc: PcView; workspace: Workspace; pane: Pane }

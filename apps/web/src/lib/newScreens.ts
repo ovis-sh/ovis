@@ -81,12 +81,13 @@ export function endVisit(): void {
 }
 
 const opened = "location" in globalThis ? new URL(location.href) : null;
-/** What this page was opened for, beside letting a device in, only these screens have. */
-const holds = opened !== null && ONLY_HERE.some((name) => name !== "pair" && opened.searchParams.get(name)) || opened?.searchParams.has("file") === true && !opened.searchParams.get("pane");
 /** Whether this page was opened to let a device in, or had to do that first. */
 let lets = opened?.hash.startsWith("#auth=") === true;
-/** Called with every word of whether this device is let in: once it is, that was all this page was for. */
-export function heardLocked(locked: boolean | null): void {
+if (opened !== null) { opened.searchParams.delete("pair"); if (lets) opened.hash = ""; }
+/** What this page was opened for, beside letting a device in, only these screens can show. */
+const holds = opened !== null && newAddress(opened) === null;
+/** Called with every word of whether this device is let in, and whether that word is the PC's (`confirmed`): once it is, that was all this page was for. */
+export function heardLocked(locked: boolean | null, confirmed: boolean): void {
   if (locked) lets = true;
-  else if (locked === false && lets) { lets = false; if (!holds) endVisit(); }
+  else if (locked === false && confirmed && lets) { lets = false; if (!holds && (visit() === null || visiting())) endVisit(); }
 }

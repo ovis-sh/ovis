@@ -83,6 +83,7 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     // a reload in them closes them, and the setup guide is opened from them in today's
     await page.getByRole("link", { name: "Settings" }).tap();
     await page.getByRole("tab", { name: "Appearance" }).waitFor();
+    await page.waitForFunction(() => (history.state as Record<string, unknown> | null)?.["ovis:settings"] !== undefined);
     await page.reload();
     await at(page, "/next/");
     await page.getByRole("link", { name: "Settings" }).tap();
@@ -133,23 +134,28 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-token-", ensureClient: () 
   const { origin, root } = session;
   const { root_pane: { pane_id: pane } } = await session.createWorkspace({ cwd: root, label: "ovis-test-new-screens-token" });
   const name = encodeURIComponent(pane);
-  await phone(session, false, async (page) => {
-    await page.goto(`${origin}/?pane=${name}`);
+  const letIn = async (page: Page, address: string): Promise<void> => {
+    await page.goto(origin + address);
     await page.getByTestId("token-gate").waitFor();
     await page.getByText("Have an access token instead?").tap();
     await page.getByLabel("Access token").fill("new-screens-token");
     await page.getByLabel("Access token").press("Enter");
+    await page.getByTestId("token-gate").waitFor({ state: "detached" });
+  };
+  await phone(session, false, async (page) => {
+    await letIn(page, `/?pane=${name}`);
     await at(page, `/next/pane/${name}`);
   });
   // what only today's screens have is there once it is let in
   await phone(session, false, async (page) => {
-    await page.goto(`${origin}/?settings=alerts`);
-    await page.getByTestId("token-gate").waitFor();
-    await page.getByText("Have an access token instead?").tap();
-    await page.getByLabel("Access token").fill("new-screens-token");
-    await page.getByLabel("Access token").press("Enter");
+    await letIn(page, "/?settings=alerts");
     await page.locator(".settings-dialog").waitFor();
     assert.equal(new URL(page.url()).pathname, "/");
+  });
+  // and so is what somebody opened in them
+  await phone(session, false, async (page) => {
+    await letIn(page, `/?today=1&pane=${name}`);
+    await today(page, pane);
   });
   await phone(session, false, async (page) => {
     await page.goto(`${origin}/#auth=new-screens-token`);
