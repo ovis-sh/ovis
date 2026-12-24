@@ -13,7 +13,7 @@ function made(): { root: string; git: (folder: string, ...args: string[]) => voi
   };
   return { root, git, [Symbol.dispose]: () => rmSync(root, { recursive: true, force: true }) };
 }
-const workspace = (id: string, folder: string, more: Partial<Workspace> = {}): Workspace => ({ kind: "workspace", id, name: id, panes: [], folder, ...more });
+const workspace = (id: string, folder: string, more: Partial<Workspace> = {}): Workspace => ({ kind: "workspace", id, name: id, panes: [], tabs: [], folder, ...more });
 const told = (workspaces: Workspace[]) => workspaces.map(({ id, repo, branch }) => [id, repo, branch]);
 
 it("knows a repository's worktrees, their branches as they change, and what is in none", async () => {
