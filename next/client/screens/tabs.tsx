@@ -8,7 +8,7 @@ import { later } from "../later.ts";
 import { change as ask } from "../layout.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
-import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
+import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, paneOf, tabsOf } from "../pcs.ts";
 import { isRead } from "../read.ts";
@@ -161,9 +161,6 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
     </nav>
   );
 }
-
-/** A tool in a row that is not as high as a button. */
-export const SMALL = "relative grid size-6.5 flex-none place-items-center rounded-sm text-dim hover:bg-hover touch:size-11";
 
 export const splits = (pane: string, layout: Layout): Choice[] => [
   { icon: Columns2, label: t.splitRight, act: () => void layout.change({ do: "split", pane, to: "right" }) },

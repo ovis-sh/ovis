@@ -1,14 +1,13 @@
-import { Ellipsis, Maximize2, Minimize2, Pencil, X } from "lucide-react";
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { fair, panesIn, shareAt } from "../../protocol/shape.ts";
-import type { Pane, Shape, Tab } from "../../protocol/v1.ts";
+import type { Pane, Shape, Tab, Workspace } from "../../protocol/v1.ts";
 import { go } from "../go.ts";
-import { More } from "../more.tsx";
-import { useNarrow } from "../parts.tsx";
+import { CARD, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, paneOf } from "../pcs.ts";
 import { t } from "../words.ts";
-import { type Layout, Naming, SMALL, splits } from "./tabs.tsx";
+import { Head } from "./head.tsx";
+import type { Layout } from "./tabs.tsx";
 
 /** A part of a tab, each number a share of the whole. */
 interface Area { left: number; top: number; width: number; height: number }
@@ -36,9 +35,10 @@ const css = ({ left, top, width, height }: Area) => ({ left: `${left * 100}%`, t
 
 /**
  * The panes of a tab as they stand in it, each with its head; one that has the tab for itself, and any on a phone,
- * alone. `face` draws what is in a pane, and `shown` is the one the address names.
+ * has none. `face` draws what is in a pane, `faces` what goes from one face of it to the other, and `shown` is the one
+ * the address names.
  */
-export function Panes({ pc, tab, shown, layout, face }: { pc: PcView; tab: Tab | undefined; shown: Pane; layout: Layout; face: (pane: Pane) => ReactNode }) {
+export function Panes({ pc, workspace, tab, shown, status, layout, face, faces }: { pc: PcView; workspace: Workspace | undefined; tab: Tab | undefined; shown: Pane; status: (pane: Pane) => Pane["status"] | null; layout: Layout; face: (pane: Pane) => ReactNode; faces: (pane: Pane) => ReactNode }) {
   const narrow = useNarrow(), canvas = useRef<HTMLDivElement>(null);
   // a line that was drawn aside stays there until the PC says where it is now
   const [drawn, setDrawn] = useState<{ of: Shape; path: boolean[]; share: number } | null>(null);
@@ -53,10 +53,10 @@ export function Panes({ pc, tab, shown, layout, face }: { pc: PcView; tab: Tab |
     if (!await layout.change({ do: "share", tab: tab!.id, path, share })) setDrawn((now) => now === mine ? null : now);
   };
   return (
-    <div ref={canvas} className="relative min-h-0 flex-1 overflow-hidden">
+    <div ref={canvas} className="relative min-h-0 flex-1">
       {panes.flatMap(({ id, area }) => {
         const pane = paneOf(pc, id);
-        return pane ? [<Frame key={id} pc={pc} pane={pane} on={pane === shown} area={area} head={several && <Head pc={pc} tab={tab} pane={pane} on={pane === shown} layout={layout} />}>{face(pane)}</Frame>] : [];
+        return pane ? [<Frame key={id} pc={pc} pane={pane} on={pane === shown} area={area} head={several && workspace && <Head pc={pc} workspace={workspace} tab={tab} pane={pane} on={pane === shown} status={status(pane)} faces={faces(pane)} layout={layout} />}>{face(pane)}</Frame>] : [];
       })}
       {layout.may && !tab?.fixed && dividers.map((divider) => <Handle key={`${divider.path.map(Number).join("")} ${divider.between}`} {...divider} canvas={canvas} onDraw={(to) => setDrawn(to === null ? null : { of: tab!.shape, path: divider.path, share: to })} onDone={(to) => void share(divider.path, to)} />)}
     </div>
@@ -67,28 +67,9 @@ export function Panes({ pc, tab, shown, layout, face }: { pc: PcView; tab: Tab |
 function Frame({ pc, pane, on, area, head, children }: { pc: PcView; pane: Pane; on: boolean; area: Area; head: ReactNode; children: ReactNode }) {
   const choose = (): void => { if (!on) go(linkTo(pc, pane.id), true); };
   return (
-    <section style={css(area)} aria-label={pane.title} onPointerDownCapture={choose} onFocusCapture={choose}
-      className={`absolute flex flex-col overflow-hidden ${head ? `rounded-md border ${on ? "border-accent/45" : "border-hair"}` : ""}`}>
-      {head}{children}
+    <section style={css(area)} aria-label={pane.title} onPointerDownCapture={choose} onFocusCapture={choose} className="absolute flex flex-col wide:p-0.75">
+      <div data-on={(head && on) || undefined} className={CARD}>{head}{children}</div>
     </section>
-  );
-}
-
-function Head({ pc, tab, pane, on, layout }: { pc: PcView; tab: Tab; pane: Pane; on: boolean; layout: Layout }) {
-  const key = `pane:${pane.id}`, whole = tab.alone !== null, zoom = whole ? t.unzoomPane : t.zoomPane;
-  return (
-    // a press on it takes the focus from nobody who types
-    <header className={`group flex h-7 flex-none items-center border-b border-hair pr-1 pl-2.5 font-mono text-xs ${on ? "bg-tab font-semibold text-strong" : "bg-chrome text-dim"}`} onMouseDown={(event) => { if (!(event.target as Element).closest("input")) event.preventDefault(); }}>
-      {on && <i className="mr-1.5 size-1.5 flex-none rounded-full bg-accent" />}
-      {layout.naming === key ? <Naming label={t.renamePane} name={pane.title} onName={(name) => { layout.name(null); if (name !== null) void layout.change({ do: "name", pane: pane.id, name }); }} />
-        : <a href={linkTo(pc, pane.id)} data-replace className="min-w-0 flex-1 truncate" onDoubleClick={layout.may ? () => layout.name(key) : undefined}>{pane.title}</a>}
-      {layout.may && <><span className="flex-none opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-aria-expanded:opacity-100 touch:opacity-100">
-        <More label={t.paneActions(pane.title)} look={SMALL} trigger={<Ellipsis size={14} />} choices={[
-          { icon: Pencil, label: t.renamePane, act: () => layout.name(key) }, ...tab.fixed ? [] : splits(pane.id, layout), { icon: X, label: t.closePane, act: () => layout.close(tab, pane.id) },
-        ]} /></span>
-      {!tab.fixed && <button type="button" className={SMALL} aria-label={zoom} title={zoom} onClick={() => void layout.change({ do: "alone", pane: pane.id, on: !whole })}>{whole ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>}
-      <button type="button" className={SMALL} aria-label={t.closePane} title={t.closePane} onClick={(event) => { if (event.detail < 2) layout.close(tab, pane.id); }}><X size={14} /></button></>}
-    </header>
   );
 }
 

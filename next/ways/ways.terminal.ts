@@ -867,6 +867,31 @@ export const TERMINAL_WAYS: Ways = {
     await see(right);
   } },
 
+  "each pane of a tab goes between chat and terminal in its own head, and one alone has no head": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    for (const pane of ["pay", "export"]) pc.terminal(pane).print(`$ ${pane}`);
+    await open("/next/pane/pay/chat");
+    const left = page.getByRole("region", { name: "결제 중복 막기", exact: true }), right = page.getByRole("region", { name: "내보내기 버튼", exact: true });
+    const switches = page.getByRole("link", { name: "Terminal", exact: true });
+    await see(left.getByRole("combobox"));
+    equal(await switches.count(), 2);
+    await right.getByRole("link", { name: "Terminal", exact: true }).click();
+    await see(right.locator("section.terminal"));
+    ok(page.url().endsWith("/pane/export/terminal"), page.url());
+    await see(left.getByRole("combobox"));
+    // the buttons ask the PC for the pane they stand over
+    await left.getByRole("button", { name: "Split down" }).click();
+    await until(() => pc.layouts.length > 0);
+    deepEqual(pc.layouts.map((change) => "pane" in change && [change.do, change.pane]), [["split", "pay"]]);
+    await page.getByRole("link", { name: "재시도 테스트" }).first().click();
+    await until(() => page.url().includes("/pane/retry"));
+    await see(switches);
+    equal(await switches.count(), 1);
+    equal(await page.getByRole("region").getByRole("button", { name: "Close pane" }).count(), 0);
+  } },
+
   "a chat stays in sight beside the pane one goes to, a drag is the last word on a split, and a close nobody can vouch for leads to nothing gone": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
