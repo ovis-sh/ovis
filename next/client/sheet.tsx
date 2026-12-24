@@ -1,8 +1,29 @@
 import { Drawer } from "@base-ui/react/drawer";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
+import type { Choice } from "./more.tsx";
 import { UNDER } from "./parts.tsx";
+import { t } from "./words.ts";
 
 const EASE = "duration-300 ease-[cubic-bezier(.32,.72,0,1)] data-swiping:duration-0";
+
+/** A panel that comes in over the page from below. It goes with a swipe, a tap beside it, Escape. */
+function Sheet({ label, trigger, tapped, children }: { tapped: boolean; label: string; trigger: ReactElement; children: ReactNode }) {
+  return (
+    <Drawer.Root swipeDirection="down" defaultOpen={tapped}>
+      <Drawer.Trigger render={trigger} />
+      <Drawer.Portal>
+        <Drawer.Backdrop className={`fixed inset-0 bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${EASE}`} />
+        <Drawer.Viewport className="fixed inset-0 flex items-end">
+          <Drawer.Popup className={`w-full rounded-t-2xl border-t border-hair-strong bg-panel pb-safe shadow-drawer outline-none transition-transform [transform:translateY(var(--drawer-swipe-movement-y))] data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] ${EASE}`}>
+            <i className="mx-auto mt-2 mb-1 block h-1 w-9 rounded-full bg-line-strong" />
+            <Drawer.Title className="sr-only">{label}</Drawer.Title>
+            {children}
+          </Drawer.Popup>
+        </Drawer.Viewport>
+      </Drawer.Portal>
+    </Drawer.Root>
+  );
+}
 
 /** The list of a phone: it comes in from the left under the header, over what it was opened from. It stays as it was left. */
 export function Side({ label, open, onClose, children }: { label: string; open: boolean; onClose: () => void; children: ReactNode }) {
@@ -18,5 +39,18 @@ export function Side({ label, open, onClose, children }: { label: string; open: 
         </Drawer.Viewport>
       </Drawer.Portal>
     </Drawer.Root>
+  );
+}
+
+/** The menu of `More` on a phone. */
+export function PhoneMenu({ label, head, button, choices, row, inside, tapped }: { tapped: boolean; label: string; head: string | undefined; button: ReactElement; choices: readonly Choice[]; row: string; inside: (choice: Choice) => ReactNode }) {
+  return (
+    <Sheet label={label} trigger={button} tapped={tapped}>
+      <div className="px-2 pb-3">
+        {head && <p className="truncate px-3 py-2 font-mono text-xs text-dim">{head}</p>}
+        {choices.map((choice) => <Drawer.Close key={choice.label} className={`${row} min-h-12`} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Drawer.Close>)}
+        <Drawer.Close className="mt-2 min-h-11 w-full rounded-md border border-line bg-raised font-medium">{t.cancel}</Drawer.Close>
+      </div>
+    </Sheet>
   );
 }

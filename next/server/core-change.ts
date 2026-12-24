@@ -1,13 +1,11 @@
 import { panesIn, shareAt } from "../protocol/shape.ts";
-import type { Change, Pane, Tab, Workspace } from "../protocol/v1.ts";
+import type { Change, Tab } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
 import { isOwn, type Kept, OTHER, ownDocument, splitAt, withPanes } from "./core-layout.ts";
+import type { Reading } from "./runtime.ts";
 
 /** herdr-core as it was read last, with what a change of its tabs has to know. */
-export interface Seen {
-  workspaces: Workspace[];
-  tabs: Tab[];
-  panes: Pane[];
+export interface Seen extends Omit<Reading, "version"> {
   terminals: readonly { address: string; labels: Record<string, string> }[];
   /** The Herdr app arranges this core: its document says what stands where, and only the app writes that. */
   byApp: boolean;
@@ -16,7 +14,7 @@ export interface Seen {
 }
 
 /** Whether Ovis may change how the panes of this tab stand: labels make it one, so that it can take another pane, and nobody else arranges it. */
-export const isOurs = ({ terminals, byApp, document }: Omit<Seen, "workspaces" | "tabs" | "panes">, { id, shape }: Tab): boolean => {
+export const isOurs = ({ terminals, byApp, document }: Omit<Seen, keyof Reading>, { id, shape }: Tab): boolean => {
   const [first] = panesIn(shape);
   return !byApp && isOwn(document.value) && terminals.find(({ address }) => address === first)?.labels["herdr.tab"] === id;
 };

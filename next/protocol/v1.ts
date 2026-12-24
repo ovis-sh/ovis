@@ -269,7 +269,8 @@ export type Changed = z.infer<typeof Changed>;
  *
  *   viewer         an id this viewer makes up and keeps while it shows the terminal, over every connection it needs for that
  *   seen           how many frames of the screen it has shown so far: the binary ones, `screen` and `shown`. It comes back
- *   columns, rows  what it has room for. `fit`: the terminal is to have that size, "always", or only where nobody else looks
+ *   columns, rows  what it has room for. `fit`: the terminal is to have that size, "always", or "alone": where nobody
+ *                  else looks when it is opened, and as long as nobody does on the PC itself
  *   history        so many lines of what is above the screen, where the runtime has them
  *   take           from whoever has the terminal open, where the runtime gives it to one only (`end`, "taken")
  */
@@ -321,14 +322,43 @@ export const ViewerWord = z.discriminatedUnion("type", [
 export type ViewerWord = z.infer<typeof ViewerWord>;
 
 /**
- * GET /v1/files?path=: a folder's entries as this, a file as its bytes with its `ETag`. PUT writes a file only with the
- * `If-Match` it was opened with; 412 says that it changed since, and with what `ETag`.
+ * GET /v1/files?path=&pane=: a folder's entries as this in JSON, a file as its bytes with its `ETag`, no file as JSON; a
+ * path that begins nowhere is from the folder of the pane. `Allow` names PUT where the file may be edited from this pane.
+ * `Range` asks for a part, as it must of a text too long to show (413), and `&download` for a file to keep.
+ *
+ * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
+ * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written.
  */
 export const Folder = z.object({
+  /** Where it really is. */
   path: z.string(),
+  /** Folders first, each by name; `cut`: there are more. */
   entries: z.array(z.object({ name: z.string(), folder: z.boolean(), size: z.number(), changed: time })),
+  cut: z.boolean(),
 });
 export type Folder = z.infer<typeof Folder>;
+
+/**
+ * GET /v1/panes/:pane/changes: the files of the pane's Git repository that are not as in its last commit, or with
+ * `?of=branch` as where its branch left the main one; what is not committed counts in both.
+ *
+ * With `?from=&path=`, and `&was=` for a renamed one, what changed in one of them since the commit `from`, as Git writes
+ * it, in plain text. One that is `new` has no such text: all of the file is.
+ */
+export const Changes = z.object({
+  /** The repository's folder, which every `path` begins in. */
+  root: z.string(),
+  /** null where no branch is checked out. */
+  branch: z.nullable(z.string()),
+  /** What the branch is compared with; null for the last commit. */
+  main: z.nullable(z.string()),
+  from: z.string(),
+  /** By path. `new`: Git does not know the file yet. The lines `added` and `removed`, null where Git does not count them. */
+  files: z.array(z.object({ path: z.string(), was: z.nullable(z.string()), what: z.enum(["new", "added", "changed", "renamed", "deleted", "conflict"]), added: z.nullable(z.number()), removed: z.nullable(z.number()) })),
+  /** There are more. */
+  cut: z.boolean(),
+});
+export type Changes = z.infer<typeof Changes>;
 
 /** Every refusal of a request, with an HTTP status that fits. `message` is for a person, in English. */
 export const Failure = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
