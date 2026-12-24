@@ -71,7 +71,7 @@ export function shop(): Map<string, ScriptedPc> {
   const now = Date.now();
   const desk = new ScriptedPc(), mini = new ScriptedPc(), hatch = new ScriptedPc();
   desk.put(
-    { kind: "pc", name: "쓰래드리퍼", runtime: "herdr", version: "1.0", problem: null, workspaces: ["checkout", "stock", "refund"], others: [{ id: "mini", name: "맥미니" }, { id: "hatch", name: "호스트해치" }] },
+    { kind: "pc", name: "쓰래드리퍼", runtime: "herdr", version: "1.0", problem: null, workspaces: ["checkout", "stock", "refund"], others: [{ id: "mini", name: "맥미니", way: "address" }, { id: "hatch", name: "호스트해치", way: "address" }], usage: true },
     ...workspace("checkout", "checkout-api", ["pay", "export", "retry"], { repo: { id: "/home/me/shop/.git", linked: false }, branch: "main" }),
     ...workspace("stock", "worktree-brave-valley-7fc6", ["count", "log"], { front: "count", repo: { id: "/home/me/shop/.git", linked: true }, branch: "worktree/brave-valley-7fc6" }),
     ...workspace("refund", "환불 화면", ["refund"], { repo: { id: "/home/me/shop/.git", linked: true }, branch: "feat/refund-page", pull: { number: 482, url: "https://github.com/me/shop/pull/482", state: "failing" } }),

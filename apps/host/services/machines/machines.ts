@@ -385,6 +385,7 @@ export class MachineManager {
   }
   /** how a PC of this server's is reached, without reading the roster; undefined for none of them (this PC included) */
   kindOf(id: string): Machine["kind"] | undefined { return this.machines.get(id)?.machine.kind; }
+  stateOf(id: string): Machine["state"] | undefined { return this.machines.get(id)?.machine.state; }
   trackTerminal(id: string, close: () => void): () => void {
     const runtime = this.machines.get(id);
     runtime?.terminals.add(close);
