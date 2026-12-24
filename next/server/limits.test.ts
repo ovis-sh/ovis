@@ -52,6 +52,7 @@ there("reads each account that is signed in here, not a hidden one, and not agai
   const all = ["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05", "claude|three@example.com|, signed_out", "codex|me@example.com|shop, session 0.4, week 0.1"];
   expect(await read(limits)).toEqual(all);
   expect(asked.map((ask) => ask.split(" ")[0]!).sort()).toEqual(["key-one", codex].sort());
+  expect(limits.now().flatMap(({ renew }) => renew ?? [])).toEqual(["claude:three"]);
   expect(limits.now().find(({ agent }) => agent === "codex")).toMatchObject({ plan: "pro", windows: [{ resets: 1_800_000_000_000 }, { resets: null }] });
 
   asked = [];
@@ -151,7 +152,7 @@ there("where nobody turned it on or off for all devices, tells a device that sho
   let on: boolean | null = null;
   const said: string[] = [], log = spyOn(console, "warn").mockImplementation((text: string) => { said.push(text); });
   const none = (): never => { throw new Error("only the list is read"); };
-  const runtime: Runtime = { kind: "herdr", read: async () => ({ version: "1", workspaces: [], panes: [], marks: new Map() }), state: none, screen: none, history: none, type: none, running: none, open: none, watched: none, seen: none };
+  const runtime: Runtime = { kind: "herdr", read: async () => ({ version: "1", workspaces: [], tabs: [], panes: [], marks: new Map() }), state: none, screen: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none };
   const next = createNext(runtime, state, { usage: () => on, hidden: () => new Set(["claude:two", "claude:three", "codex:me__shop"]), order: () => [], kept: [], access: () => null, muted: () => false });
   /** The accounts that are told within `ms`. */
   const told = async (path: string, ms: number): Promise<string[]> => {

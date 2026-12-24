@@ -1,10 +1,13 @@
+/** `kind`: herdr-core's own word for why, as `conflict`. */
+export class Refusal extends Error { constructor(message: string, readonly kind?: string) { super(message); } }
+
 /**
  * Asks herdr or herdr-core one thing over its socket (on Windows, its pipe): one connection, one line of JSON each way.
  * Both read the same line, herdr passing over the `jsonrpc` it does not need.
  */
 export function ask(socket: string, method: string, params: object = {}, ms = 10_000): Promise<unknown> {
   const { promise, resolve, reject } = Promise.withResolvers<unknown>();
-  const fail = (why: string): void => reject(new Error(`${method}: ${why}`));
+  const fail = (why: string, kind?: string): void => reject(new Refusal(`${method}: ${why}`, kind));
   const timer = setTimeout(() => fail(`no answer in ${ms} ms`), ms);
   let left = Buffer.from(`${JSON.stringify({ jsonrpc: "2.0", id: "1", method, params })}\n`);
   const parts: Buffer[] = [];
@@ -19,8 +22,8 @@ export function ask(socket: string, method: string, params: object = {}, ms = 10
       parts.push(end < 0 ? part : part.subarray(0, end));
       if (end < 0) return;
       try {
-        const answer = JSON.parse(Buffer.concat(parts).toString()) as { result?: unknown; error?: { message: string } };
-        if (answer.error) fail(answer.error.message);
+        const answer = JSON.parse(Buffer.concat(parts).toString()) as { result?: unknown; error?: { message: string; data?: { kind?: string } } };
+        if (answer.error) fail(answer.error.message, answer.error.data?.kind);
         else resolve(answer.result);
       } catch { fail("the answer is no JSON"); }
     },
