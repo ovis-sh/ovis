@@ -32,7 +32,7 @@ export function Sheet({ label, trigger, tapped, open, onClose, focus, children }
 }
 
 /** The list of a phone: it comes in from the left under the header, over what it was opened from, also under a finger that goes to the right. It stays as it was left. */
-export function Side({ label, open, onClose, children }: { label: string; open: boolean; onClose: () => void; children: ReactNode }) {
+export function Side({ label, open, width, onClose, children }: { label: string; open: boolean; width: string; onClose: () => void; children: ReactNode }) {
   const list = useRef<HTMLDivElement>(null), shade = useRef<HTMLDivElement>(null), parts = () => ({ list: list.current, shade: shade.current });
   /** A finger draws it out, and it stands in no address yet. */
   const [drawn, setDrawn] = useState(false);
@@ -57,7 +57,7 @@ export function Side({ label, open, onClose, children }: { label: string; open: 
         <Drawer.Backdrop ref={shade} className={`fixed inset-0 ${UNDER} bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${EASE}`} />
         <Drawer.Viewport className={`fixed inset-0 ${UNDER} flex`}>
           {/* opened by the key of the search, it has its field already */}
-          <Drawer.Popup ref={list} initialFocus={() => document.querySelector<HTMLElement>(".list input[data-sought]") ?? document.querySelector<HTMLElement>(".list") ?? true} className={`h-full w-75 max-w-[85vw] shadow-drawer outline-none transition-transform [transform:translateX(var(--drawer-swipe-movement-x))] data-starting-style:[transform:translateX(-100%)] data-ending-style:[transform:translateX(-100%)] ${EASE}`}>
+          <Drawer.Popup ref={list} initialFocus={() => document.querySelector<HTMLElement>(".list input[data-sought]") ?? document.querySelector<HTMLElement>(".list") ?? true} className={`h-full ${width} shadow-drawer outline-none transition-transform [transform:translateX(var(--drawer-swipe-movement-x))] data-starting-style:[transform:translateX(-100%)] data-ending-style:[transform:translateX(-100%)] ${EASE}`}>
             <Drawer.Title className="sr-only">{label}</Drawer.Title>
             {children}
           </Drawer.Popup>

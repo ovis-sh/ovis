@@ -15,6 +15,7 @@ import { join } from "node:path";
 import type { ClientMessage } from "../../../../packages/protocol/protocol.ts";
 import { errorCode, JsonlFile, writePrivateFile } from "../../platform/jsonl-file.ts";
 import type { Access } from "./access.ts";
+import { nextAction } from "./next-audit.ts";
 
 export const AUDIT_FILE = "remote-actions.jsonl";
 const ERROR_FILE = "remote-actions.error.json";
@@ -78,6 +79,8 @@ export function auditActor(facts: {
   }
 }
 
+/** A long path without its middle: its end says which file it was. */
+const ends = (path: string, most: number): string => path.length <= most ? path : `${path.slice(0, 255)}…${path.slice(256 - most)}`;
 /** `text` without its control characters, so a value never breaks a line or a terminal that shows it. */
 const printable = (text: string): string => Array.from(text).filter((char) => { const code = char.codePointAt(0)!; return code >= 0x20 && code !== 0x7f; }).join("");
 
@@ -148,7 +151,7 @@ function targetOf(fields: Record<string, unknown>, into: Record<string, string>)
   for (const [field, key] of Object.entries(TARGET_FIELDS)) {
     const value = fields[field];
     if (typeof value === "string" && value.trim() !== "" && into[key] === undefined) {
-      into[key] = printable(value).slice(0, key === "path" || key === "cwd" ? 1024 : 256);
+      into[key] = key === "path" || key === "cwd" ? ends(printable(value), 1024) : printable(value).slice(0, 256);
     }
   }
   // the option an approval chose, by its index or id: never the text typed with it (custom_text, comment)
@@ -235,7 +238,8 @@ function peekBody(body: ReadableStream<Uint8Array>): { readonly text: Promise<st
     try {
       for (;;) {
         const { done, value } = await reader.read();
-        if (done) return Buffer.concat(chunks).toString("utf8");
+        // without the mark that may stand before it, which the route does not mind
+        if (done) return new TextDecoder().decode(Buffer.concat(chunks));
         size += value.byteLength;
         if (size > BODY_BYTES) return null;
         chunks.push(value);
@@ -275,6 +279,8 @@ export class AuditLog {
   /** a write succeeded since the start or since the last failure, so no error file stands */
   private healthy = false;
   private closed = false;
+  /** when each file or change was read last from the new screens */
+  readonly #readAt = new Map<string, number>();
 
   constructor(private readonly stateDir: string, options: { fileBytes?: number; files?: number; now?: () => number } = {}) {
     this.path = join(stateDir, AUDIT_FILE);
@@ -318,27 +324,31 @@ export class AuditLog {
 
   /**
    * The line an admitted HTTP request leaves once answered (`end`), or null when it leaves none: the owner's own, a read
-   * of no file, the client's own bookkeeping. A JSON body's target fields come from a copy read alongside the route, at
-   * most BODY_BYTES of it (peekBody); the answer never waits for the line, and nothing here changes it.
+   * of no file, the client's own bookkeeping. What the new Ovis is asked for is told in its own words (next-audit.ts).
+   * A JSON body's target fields come from a copy read alongside the route, at most BODY_BYTES of it (peekBody); the
+   * answer never waits for the line, and nothing here changes it.
    */
   beginRequest(actor: AuditActor | null, request: Request, url: URL): { end(route: string, status: number): Promise<void> } | null {
-    if (actor === null || QUIET.has(url.pathname)) return null;
-    const { method } = request;
-    if (!MUTATING.has(method) && !READS.has(url.pathname)) return null;
+    const { method } = request, next = nextAction(method, url);
+    if (actor === null || next === null || QUIET.has(url.pathname)) return null;
+    if (!next && !MUTATING.has(method) && !READS.has(url.pathname)) return null;
     const type = request.headers.get("content-type") ?? "";
-    const copy = MUTATING.has(method) && request.body !== null && (type === "" || /json|text\/plain/i.test(type)) ? request.clone().body : null;
+    const copy = MUTATING.has(method) && request.body !== null && (next?.says ?? (type === "" || /json|text\/plain/i.test(type))) ? request.clone().body : null;
     const peek = copy === null ? null : peekBody(copy);
     const line = (route: string, status: number, body: Record<string, unknown> | null) => {
-      const target: Record<string, string> = {};
-      targetOf(Object.fromEntries(url.searchParams), target);
+      const target: Record<string, string> = {}, said = next?.line(body);
+      targetOf(said?.fields ?? Object.fromEntries(url.searchParams), target);
       const panel = BROWSER_PANEL.exec(url.pathname)?.[1];
       if (panel !== undefined) target["browser"] = segment(panel);
-      if (body !== null) targetOf(body, target);
-      this.write({
-        ...actor, what: `${method} ${route === "unmatched" ? printable(url.pathname).slice(0, 256) : route}`,
+      if (body !== null && !said) targetOf(body, target);
+      const entry = {
+        ...actor, what: `${method} ${said?.what ?? (route === "unmatched" ? printable(url.pathname).slice(0, 256) : route)}`,
         ...(Object.keys(target).length === 0 ? {} : { target }),
-        outcome: status < 400 ? "ok" : status < 500 ? "refused" : "failed", status,
-      });
+        outcome: status < 400 ? said?.outcome ?? "ok" : status < 500 ? "refused" : "failed", status,
+      } as const;
+      // the new screens read a change that is open again by themselves, every few seconds
+      if (next && !MUTATING.has(method) && this.#again(`${JSON.stringify(entry)} ${url.search}`)) return;
+      this.write(entry);
     };
     return {
       end: (route, status) => {
@@ -351,6 +361,13 @@ export class AuditLog {
         return peek.text.then((text) => line(route, status, jsonObject(text)));
       },
     };
+  }
+
+  /** Whether the same was read less than a pause ago. */
+  #again(what: string): boolean {
+    const last = this.#readAt.get(what), now = this.now();
+    remember(this.#readAt, what, now, TYPING_PANES);
+    return last !== undefined && now - last < TYPING_GAP_MS;
   }
 
   /**
@@ -385,7 +402,7 @@ export class AuditLog {
   }
 }
 
-type FrameRecorder = (message: ClientMessage, failed: boolean, observing?: boolean) => void;
+export type FrameRecorder = (message: ClientMessage, failed: boolean, observing?: boolean) => void;
 
 const withoutTool = ({ tool: _tool, ...actor }: AuditActor): AuditActor => actor;
 /** The recorder of each terminal connection another party opened, by the data object its upgrade passed. */
