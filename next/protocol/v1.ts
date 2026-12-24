@@ -378,7 +378,8 @@ export type Task = z.infer<typeof Task>;
 
 /**
  * GET /v1/panes/:pane/chat, the newest entries. With `?conversation=` of the last answer and its `&after=`, what came
- * since; with its `&before=`, a page of older ones. An entry with a known id replaces that one.
+ * since; with its `&before=`, a page of older ones. An entry with a known id replaces that one. With `?once` nobody
+ * looks on, and the list does not tell of what comes after it.
  */
 export const Chat = z.object({
   /** Whether the entries are the agent's own record or, where none agrees with the screen, the terminal's text. */
