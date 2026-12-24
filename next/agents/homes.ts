@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import * as os from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import * as z from "zod/mini";
 import type { Account } from "./agent.ts";
 
@@ -49,8 +49,8 @@ async function askShell(): Promise<string> {
 
 /** Where a program of the person's is, and the surroundings that let it find what it needs itself; null where it is not on this PC. */
 export async function locate(program: string, ms = 5_000): Promise<{ path: string; env: Record<string, string | undefined> } | null> {
-  // also where it is found without: a script needs its `node`
-  const PATH = [process.env["PATH"], join(homedir(), ".local", "bin"), await Promise.race([ofShell(), Bun.sleep(ms).then(() => "")])].filter(Boolean).join(delimiter), path = Bun.which(program, { PATH });
+  // also where it is found without: a script needs its `node`. A place like `node_modules/.bin` is another one in each folder
+  const PATH = [process.env["PATH"], join(homedir(), ".local", "bin"), await Promise.race([ofShell(), Bun.sleep(ms).then(() => "")])].flatMap((all) => all?.split(delimiter) ?? []).filter((place) => isAbsolute(place)).join(delimiter), path = Bun.which(program, { PATH });
   return path ? { path, env: { ...process.env, PATH } } : null;
 }
 
@@ -60,20 +60,24 @@ const SECRET = /(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS)(?:_|$)
 /**
  * What a program says; null where it is not there, fails or takes too long. It is given no key of the surroundings: that may be another maker's.
  */
-export async function run([program, ...rest]: string[], ms = 5_000): Promise<string | null> {
+export async function run([program, ...rest]: string[], ms = 5_000, { cwd, signal }: { cwd?: string; signal?: AbortSignal } = {}): Promise<string | null> {
   const found = await locate(program!, ms);
-  if (!found) return null;
-  let end: Timer | undefined;
+  if (!found || signal?.aborted) return null;
+  let end: Timer | undefined, kill = (): void => {};
   try {
-    const child = Bun.spawn([found.path, ...rest], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms, detached: process.platform !== "win32", env: Object.fromEntries(Object.entries(found.env).filter(([name]) => !SECRET.test(name))) }), said = new Response(child.stdout).text();
+    const child = Bun.spawn([found.path, ...rest], { ...cwd !== undefined && { cwd }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms, detached: process.platform !== "win32", env: Object.fromEntries(Object.entries(found.env).filter(([name]) => !SECRET.test(name))) }), said = new Response(child.stdout).text();
     // one that does not listen is ended all the same, with what it started: that may hold its output open
-    const late = new Promise<null>((resolve) => { end = setTimeout(() => {
-      try { if (process.platform === "win32") child.kill("SIGKILL"); else process.kill(-child.pid, "SIGKILL"); } catch { /* it has ended by itself */ }
-      resolve(null);
-    }, ms + 1_000); });
+    const late = new Promise<null>((resolve) => {
+      kill = () => {
+        try { if (process.platform === "win32") child.kill("SIGKILL"); else process.kill(-child.pid, "SIGKILL"); } catch { /* it has ended by itself */ }
+        resolve(null);
+      };
+      end = setTimeout(kill, ms + 1_000);
+      signal?.addEventListener("abort", kill);
+    });
     const text = await Promise.race([Promise.all([said, child.exited]).then(([text]) => text), late]);
     return child.exitCode === 0 ? text?.trim() ?? null : null;
-  } catch { return null; } finally { clearTimeout(end); }
+  } catch { return null; } finally { clearTimeout(end); signal?.removeEventListener("abort", kill); }
 }
 
 /** The folders a program keeps an account in: its usual one, where `set` points, and `~/.claude-work` and the like, by which people have a second one. */

@@ -59,14 +59,22 @@ export class Outbox {
     return () => { this.#changed.delete(changed); };
   };
 
-  /** It is over once the message is written down, or cannot be. */
+  /** It is over once the message cannot go with this page any more: it is written down, or where it cannot be, settled. */
   send(address: string, pane: string, what: Sent["what"]): Promise<void> {
     const sent: Sent = { request: uuid(), address, pane, made: Date.now(), what, state: "sending" };
     this.#items = [...this.#items, sent];
     this.#tell();
     // on its way only once it is written down, or a page that dies now would forget it
     this.#writing.add(sent.request);
-    return keep(`sent:${sent.request}`, sent).then(() => { this.#writing.delete(sent.request); this.#work(); });
+    return keep(`sent:${sent.request}`, sent).then((kept) => { this.#writing.delete(sent.request); this.#work(); if (!kept) return this.#settled(sent.request); });
+  }
+
+  #settled(request: string): Promise<void> {
+    return new Promise((resolve) => {
+      const look = (): void => { if (!this.#items.some((sent) => sent.request === request && isOpen(sent))) { this.#changed.delete(look); resolve(); } };
+      this.#changed.add(look);
+      look();
+    });
   }
 
   forget(request: string): void {
@@ -161,10 +169,11 @@ export async function act(url: string, body: { request: string; [more: string]: 
   return Receipt.safeParse(answer.said).data ?? { request: body.request, result: "unclear" };
 }
 
-/** Ends a request after so long: `AbortSignal.timeout`, also where a browser does not have it yet (Safari before 16). */
-export function within(ms: number): AbortSignal {
-  const over = new AbortController();
-  setTimeout(() => over.abort(), ms);
+/** Ends a request after so long: `AbortSignal.timeout`, also where a browser does not have it yet (Safari before 16). And once `left` says that nobody waits for it. */
+export function within(ms: number, left?: AbortSignal): AbortSignal {
+  const over = new AbortController(), end = (): void => over.abort();
+  setTimeout(end, ms);
+  left?.addEventListener("abort", end);
   return over.signal;
 }
 

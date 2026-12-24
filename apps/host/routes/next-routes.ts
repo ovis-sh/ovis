@@ -1,3 +1,5 @@
+import type { AlertDevice } from "../../../next/protocol/v1.ts";
+import type { AlertPrefs } from "../../../packages/protocol/notify-policy.ts";
 import { jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { connectionData } from "../core/index.ts";
 import { nextPath } from "../services/access/auth.ts";
@@ -9,6 +11,11 @@ import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.t
 
 /** Who has no device of their own here: let in because nothing on this PC is locked. */
 const OPEN = "open";
+/** The owner of an alert, as the devices of this PC and its own alerts name it. */
+export const deviceOf = (owner: string | null): string | null | undefined => owner === OPEN ? undefined : owner;
+/** What a device wishes to hear of, as today's alerts and as the new ones name it. */
+export const choicesOf = ({ wishes: { questions, permissions = questions, finished, failed, workers = false, off = [] }, language }: AlertDevice): AlertPrefs => ({ input: questions, permission: permissions, done: finished, error: failed, workers, pcs_off: off, language });
+export const wishesOf = ({ input, permission = input, done, error = true, workers = false, pcs_off: off = [] }: AlertPrefs): AlertDevice["wishes"] => ({ questions: input, permissions: permission, finished: done, failed: error, workers, off });
 
 /** What the owner of an alert may do now, for next/server: a device paired to watch gets the alert, never its buttons. While a removal could not be written nobody knows whose it was, and only this PC itself is let in. */
 export const alertAccess = (devices: Pick<DeviceStore, "gated" | "failsClosed" | "has" | "canDrive">) => (owner: string | null): "all" | "watch" | null =>
@@ -33,7 +40,7 @@ export function nextRoutes({ request, url, pathname, ctx, permissions, loopback,
   ctx.timeout(request, 60);
   if (pc !== null) {
     // a device of this PC is called by this PC, about every PC of the list: another one does not know whom to stop calling, who is here, nor what it counts
-    if (path === "/v1/alerts" || path === "/v1/here" || path === "/v1/counts" || path === "/v1/alerts/opened" || !machines) return failure(404, "not_found", "Only this PC itself has that");
+    if (path === "/v1/alerts" || path === "/v1/here" || path === "/v1/look" || path === "/v1/counts" || path === "/v1/alerts/opened" || !machines) return failure(404, "not_found", "Only this PC itself has that");
     return passOn(machines, pc, path + url.search, request, permissions.readOnly, until);
   }
   if (path === "/v1/counts") {

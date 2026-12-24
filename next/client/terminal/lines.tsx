@@ -1,0 +1,121 @@
+import { ArrowUp, Ellipsis, LockKeyhole } from "lucide-react";
+import { type Ref, type RefObject, useEffect, useImperativeHandle, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { looksLikeKey } from "../../../packages/terminal/index.ts";
+import type { Drafts } from "../drafts.ts";
+import { shows } from "../used.ts";
+import { t } from "../words.ts";
+import { keepKeyboard, useKeyboardHeld, useKeyboardUp } from "./keyboard.ts";
+
+const FIELD = "min-h-11 min-w-0 flex-1 rounded-2xl border border-line-strong bg-raised px-3 py-2 text-[max(16px,var(--chat-size))]/6 text-strong outline-none focus:border-accent";
+const SEND = "grid size-11 flex-none place-items-center";
+const FACE = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
+/** The keys, where they stand behind a button of the line. */
+export interface Folded { open: boolean; turn: () => void }
+
+/** What others do with the line. */
+export interface Line { field: HTMLTextAreaElement; put(text: string): void }
+
+/** A keyboard that is asked for the word it composes has given it by then. */
+const WORD_MS = 300;
+
+/** Where a line is written before it goes to the terminal: a phone's keyboard then completes and corrects as everywhere. `send`: null while nobody would get it. */
+export function InputLine({ line, drafts, draftKey, send, folded }: { line: Ref<Line>; drafts: Drafts; draftKey: string; send: ((line: string) => void) | null; folded: Folded | null }) {
+  const given = useSyncExternalStore(drafts.subscribe, drafts.given), held = useKeyboardHeld(), up = useKeyboardUp();
+  const field = useRef<HTMLTextAreaElement>(null), composing = useRef(false), waits = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // what looks like a key to something is on no disk
+  const keep = (text: string): void => drafts.write(draftKey, { text, files: [] }, !looksLikeKey(text));
+  // the words in the box belong to the browser: only what came from elsewhere is put there, and not under what a keyboard composes
+  useLayoutEffect(() => {
+    const box = field.current!, { text } = drafts.of(draftKey);
+    if (!composing.current && box.value !== text) box.value = text;
+  }, [given, drafts, draftKey]);
+  useImperativeHandle(line, () => ({ field: field.current!, put(text) {
+    const box = field.current!;
+    box.setRangeText(text, box.selectionStart, box.selectionEnd, "end");
+    keep(box.value);
+  } }));
+
+  const submit = (): void => {
+    const box = field.current!;
+    clearTimeout(waits.current);
+    waits.current = undefined;
+    if (!send) return;
+    if (composing.current) {
+      // the word goes into the box first, or the keyboard would write it into the emptied one. Where it does not come, the next tap sends
+      waits.current = setTimeout(() => { waits.current = undefined; composing.current = false; }, WORD_MS);
+      box.blur();
+      box.focus();
+      return;
+    }
+    send(box.value);
+    box.value = "";
+    keep("");
+  };
+  const now = useRef(submit);
+  now.current = submit;
+  useEffect(() => {
+    const box = field.current!;
+    let shift = false;
+    // An iPhone's keyboard does not name the key, and with some Enter ends a syllable too: a new line is what it means
+    const key = (event: globalThis.KeyboardEvent): void => { shift = event.shiftKey; };
+    const line = (event: InputEvent): void => {
+      if (shift || (event.inputType !== "insertLineBreak" && event.inputType !== "insertParagraph")) return;
+      event.preventDefault();
+      now.current();
+    };
+    box.addEventListener("keydown", key);
+    box.addEventListener("beforeinput", line);
+    return () => {
+      clearTimeout(waits.current);
+      box.removeEventListener("keydown", key);
+      box.removeEventListener("beforeinput", line);
+    };
+  }, []);
+  return (
+    <form className={`flex flex-none items-end gap-1 border-t border-hair bg-panel px-safe-2 pt-1.5 ${folded && !folded.open && !up ? "pb-[max(.375rem,env(safe-area-inset-bottom,0px))]" : "pb-1.5"}`} onSubmit={(event) => { event.preventDefault(); submit(); }}>
+      {folded && <button type="button" className={SEND} aria-label={t.terminalKeys} title={t.terminalKeys} aria-pressed={folded.open} onPointerDown={(event) => { event.preventDefault(); keepKeyboard(event.pointerId); }} onMouseDown={(event) => event.preventDefault()} onClick={folded.turn}><i className={`grid size-8 place-items-center rounded-full ${folded.open ? "bg-accent-soft text-strong" : "text-dim"}`}><Ellipsis size={18} /></i></button>}
+      <textarea ref={field} rows={1} inputMode={held ? "none" : undefined} className={`${FIELD} max-h-28 resize-none [field-sizing:content]`} placeholder={t.typeLine} aria-label={t.inputLine} enterKeyHint="send" autoCapitalize="none"
+        onInput={({ currentTarget }) => keep(currentTarget.value)} onCompositionStart={() => { composing.current = true; }}
+        onCompositionEnd={() => {
+          composing.current = false;
+          if (!waits.current) return;
+          clearTimeout(waits.current);
+          // a keyboard may take its word back, and an Enter alone was not meant
+          waits.current = setTimeout(() => { waits.current = undefined; if (field.current!.value) now.current(); });
+        }} />
+      <Send off={!send} />
+    </form>
+  );
+}
+
+const Send = ({ off }: { off: boolean }) =>
+  <button type="submit" className={`${SEND} disabled:opacity-40`} aria-label={t.send} disabled={off} onMouseDown={(event) => event.preventDefault()}><i className={FACE}><ArrowUp size={16} /></i></button>;
+
+/**
+ * The answer to `question`, which the terminal does not show. It goes to the terminal alone, and nothing here keeps it. It
+ * lies over the last lines: a program that asks is not made to draw anew. `send`: null without a connection, as another
+ * one may have answered until there is one.
+ */
+export function HiddenLine({ field, question, send }: { field: RefObject<HTMLInputElement | null>; question: string; send: ((answer: string) => void) | null }) {
+  useEffect(() => {
+    const input = field.current!, clear = (): void => { if (document.hidden) input.value = ""; };
+    document.addEventListener("visibilitychange", clear);
+    return () => { document.removeEventListener("visibilitychange", clear); input.value = ""; };
+  // what was typed for one question answers no other
+  }, [field, question]);
+  const submit = (): void => {
+    if (!send) return;
+    const { value } = field.current!;
+    field.current!.value = "";
+    send(value);
+  };
+  return (
+    <form {...shows("terminal_password_field")} className="absolute inset-x-0 bottom-0 z-10 border-t border-hair bg-panel px-safe-2 pt-2 pb-1.5" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+      <p className="flex items-center gap-2 px-2 pb-1.5 text-sm"><LockKeyhole size={14} className="flex-none text-dim" /><span className="min-w-0 truncate">{question}</span><small className="ml-auto flex-none text-xs text-dim">{t.neverKept}</small></p>
+      <div className="flex items-center gap-1">
+        <input ref={field} type="password" className={FIELD} aria-label={t.password} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={4096} onKeyDown={(event) => { if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />
+        <Send off={!send} />
+      </div>
+    </form>
+  );
+}

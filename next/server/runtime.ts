@@ -1,4 +1,4 @@
-import type { Change, Pane, Pc, Status, Tab, Workspace } from "../protocol/v1.ts";
+import type { Change, Find, Found as Place, Pane, Pc, Status, Tab, Workspace } from "../protocol/v1.ts";
 import type { Grid, Terminal } from "./terminal.ts";
 
 /**
@@ -31,8 +31,8 @@ export interface State {
   since: number | null;
 }
 
-/** What is typed: text as one paste, or one key by its name (`enter`, `down`, `esc`, `s`). */
-export type Input = { text: string } | { key: string };
+/** What is typed: text as one paste, or one key by its name (`enter`, `down`, `esc`, `s`), or a command for a shell, with Enter. */
+export type Input = { text: string } | { key: string } | { command: string };
 
 /** What a runtime knows of the program in front of a pane. */
 export interface Running {
@@ -57,8 +57,8 @@ export interface Runtime {
   screen(pane: string): Promise<string>;
   /** The last lines a pane printed, those above its screen too, wrapped ones joined, without colours. Of a program on the alternate screen, its screen. */
   history(pane: string, lines: number): Promise<string>;
-  /** Types at once. When it fails, nobody knows whether the input arrived. */
-  type(pane: string, input: Input): Promise<void>;
+  /** Types at once. When it fails, nobody knows whether the input arrived. `access`: as for a change, nothing is typed once it has ended. */
+  type(pane: string, input: Input, access?: AbortSignal): Promise<void>;
   running(pane: string): Promise<Running>;
   /** Opens its terminal, in the size wanted or the one it has. `take`: from whoever has it open, where the runtime gives it to one only. */
   open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
@@ -66,6 +66,8 @@ export interface Runtime {
   change(change: Change, access?: AbortSignal): Promise<string | null>;
   /** Whether somebody looks at it who is not here, as far as the runtime tells. */
   watched(pane: string): Promise<boolean>;
+  /** Finds a text in all lines of a pane and brings it into view, where a viewer does not have them itself. */
+  find?(pane: string, asked: Find, access?: AbortSignal): Promise<Place>;
   /** Tells everybody on the runtime that the work which ended at `since` was read; false where it keeps no word of that. */
   seen(pane: string, since: number | null): Promise<boolean>;
 }
@@ -73,6 +75,16 @@ export interface Runtime {
 /** Text as a terminal hands on a paste: in its marks, a CR for each line break, and no control character that could end the paste or be a key. */
 export const pasted = (text: string): string =>
   `\x1b[200~${text.replace(/\r\n?|\n/g, "\r").replace(/[^\P{Cc}\t\r]/gu, "")}\x1b[201~`;
+
+/** The folder each workspace works in: that of its first terminal, for as long as one of them has it. A tab that is put before the others is no move to another folder. */
+export class Homes {
+  #kept = new Map<string, string>();
+  of(workspace: string, folders: readonly string[]): string {
+    const kept = this.#kept.get(workspace), folder = kept !== undefined && folders.includes(kept) ? kept : folders[0] ?? "";
+    this.#kept.set(workspace, folder);
+    return folder;
+  }
+}
 
 /** A path's last part, a Windows path's too. */
 export const folderName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;

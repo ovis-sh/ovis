@@ -47,7 +47,7 @@ export async function passOn(machines: Pick<MachineManager, "endpoint" | "kindOf
   const headers = pick(request.headers, ASKED);
   headers.set("authorization", `Bearer ${there.token}`);
   // a stream of events and a file go on as long as somebody reads them
-  const lasts = request.method === "GET" && /^\/v1\/(?:events|files)(?:\?|$)/.test(path);
+  const lasts = request.method === "GET" && /^\/v1\/(?:events|files|panes\/[^/]+\/writing)(?:\?|$)/.test(path);
   const access = new AbortController(), over = until?.(() => access.abort()) ?? (() => {});
   try {
     const answer = await fetch(there.url + path, {

@@ -1,12 +1,26 @@
-import { type ReactNode, useSyncExternalStore } from "react";
-import { Check, SquareTerminal, TriangleAlert } from "lucide-react";
+import { type AnimationEvent, type ReactNode, useSyncExternalStore } from "react";
+import { Check, Settings, SquareTerminal, TriangleAlert } from "lucide-react";
 import type { Status } from "../protocol/v1.ts";
 import logoDark from "./logo-dark.png";
 import logoLight from "./logo-light.png";
+import { later } from "./later.ts";
+import { marksOf } from "./marks-of.ts";
+import { use } from "./used.ts";
+import { FIRST_HERE, settingsAt } from "./way.ts";
 import { t } from "./words.ts";
 
 /** A button that is only its icon: 44px under a finger, less with a mouse. */
 export const TOOL = "relative grid size-8.5 flex-none place-items-center rounded-sm hover:bg-hover touch:size-11";
+
+/** A tool in a row that is not as high as a button. */
+export const SMALL = "relative grid size-6.5 flex-none place-items-center rounded-sm text-dim hover:bg-hover hover:text-strong touch:size-11";
+
+/** On a PC each pane, and each box beside them, is a card. */
+export const CARD = "flex min-h-0 flex-1 flex-col border-hair bg-panel wide:overflow-hidden wide:rounded-md wide:border data-on:border-accent/60";
+
+/** To the settings. Where they lead back here they take this screen's place in the history, so that Back does not open them once more. */
+export const SettingsLink = ({ size }: { size: number }) => <a className={`${TOOL} text-dim`} href={settingsAt()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}
+  onClick={(event) => { if (!FIRST_HERE || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); location.replace(event.currentTarget.href); }}><Settings size={size} /></a>;
 
 /** Where a phone's header ends. */
 export const UNDER = "top-[calc(3.25rem+env(safe-area-inset-top,0px))]";
@@ -14,15 +28,16 @@ export const UNDER = "top-[calc(3.25rem+env(safe-area-inset-top,0px))]";
 /** The name of the app, for dark and for light. */
 export const Logo = ({ height }: { height: number }) => <>{[["for-dark", logoDark], ["for-light", logoLight]].map(([kind, src]) => <img key={kind} className={`${kind} flex-none`} style={{ height }} src={src} alt="Ovis" />)}</>;
 
-/** The marks of the agents: a new one is its file, named by the agent's id. */
-const MARKS = new Map(Object.entries(import.meta.glob<string>("./marks/*.svg", { query: "?raw", import: "default", eager: true }))
-  .map(([path, svg]) => [path.slice("./marks/".length, -".svg".length), svg]));
+/** The marks of the agents most people have. The others come with the first of them. */
+const MARKS = marksOf(import.meta.glob<string>("./marks/{claude,codex,agy,pi,opencode,omp,grok,copilot,cursor,amp}.svg", { query: "?raw", import: "default", eager: true }));
+const useMarks = later(() => import("./marks.ts"));
 
 /** The agent's mark; an unknown one has its first letter in a circle, a plain terminal its icon. */
 export function Mark({ agent, size = 18, tint = "" }: { agent: { id: string; name: string } | null; size?: number; tint?: string }) {
-  const svg = agent && MARKS.get(agent.id);
+  const usual = agent && MARKS.get(agent.id), others = useMarks(agent !== null && !usual), svg = usual || (agent && others?.MARKS.get(agent.id));
   const given = { className: `mark grid flex-none place-items-center overflow-hidden not-italic ${tint}`, style: { width: size, height: size }, "aria-hidden": true };
   if (svg) return <i {...given} dangerouslySetInnerHTML={{ __html: svg }} />;
+  if (agent && !others) return <i {...given} />;
   return <i {...given}>{agent ? <b className="grid size-full place-items-center rounded-full border border-current bg-raised text-2xs" style={{ color: `oklch(0.65 0.13 ${hueOf(agent.id)})` }}>{agent.name.slice(0, 1).toUpperCase()}</b> : <SquareTerminal size={size} />}</i>;
 }
 /** Always the same colour for one name, and mostly another for another. */
@@ -32,12 +47,15 @@ const hueOf = (name: string): number => Array.from(name).reduce((hash, char) => 
 export function StatusSign({ status, failed = false, background = false }: { status: Status; failed?: boolean | undefined; background?: boolean | undefined }): ReactNode {
   if (failed) return <TriangleAlert size={14} className="flex-none text-blocked" role="img" aria-label={t.stopped} />;
   switch (status) {
-    case "working": return background ? <i className="mx-px block size-2 flex-none rounded-full border-2 border-working" role="img" aria-label={t.background} /> : <i className="mx-px block size-2 flex-none rounded-full bg-working" role="img" aria-label={t.working} />;
+    case "working": return background ? <i className="mx-px block size-2 flex-none rounded-full border-2 border-working" role="img" aria-label={t.background} /> : <i className="mx-px block size-2 flex-none animate-breathe rounded-full bg-working" onAnimationStart={inStep} role="img" aria-label={t.working} />;
     case "blocked": return <i className="w-2.5 flex-none text-center text-sm/none font-semibold text-blocked not-italic" role="img" aria-label={t.question}>?</i>;
     case "done": return <Check size={12} strokeWidth={2.5} className="flex-none text-done" role="img" aria-label={t.done} />;
     case "idle": case "unknown": return null;
   }
 }
+
+/** All that works breathes as one, whenever it was shown or moved: each of its animations counts from the beginning of the page. */
+const inStep = ({ currentTarget }: AnimationEvent): void => { for (const breath of currentTarget.getAnimations()) breath.startTime = 0; };
 
 /** Whether the window has the one narrow layout, a phone's: one box at a time. */
 const narrow = matchMedia("(max-width: 768px)");

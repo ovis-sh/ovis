@@ -17,8 +17,10 @@ function reached(answer: (target: string) => Response, version = "0.6.0") {
     close: () => {},
   };
   const pc = new PhonePc({ server_id: "a".repeat(32) } as OtherPcCandidate, () => { tolds += 1; }, () => async () => transport as unknown as OtherPcTransport);
-  return { pc, asked, told: () => tolds, route: (route: "relay" | undefined) => { transport.route = route; for (const look of looks) look(); } };
+  return { pc, asked, waits: () => looks.length, told: () => tolds, route: (route: "relay" | undefined) => { transport.route = route; for (const look of looks) look(); } };
 }
+/** All that waits for nothing but its turn has gone on. */
+const turn = (): Promise<void> => new Promise((done) => { setImmediate(done); });
 const stream = (): Response => new Response("data: {}\n\n", { headers: { "content-type": "text/event-stream" } });
 
 it("lets what only listens wait for the connection, and says of all else at once that the PC has not heard of it", async () => {
@@ -34,11 +36,11 @@ it("lets what only listens wait for the connection, and says of all else at once
 });
 
 it("opens a socket once the connection is back, and closes one to a PC that is off", async () => {
-  const { pc, asked, route } = reached(stream), later = (open: Promise<WebSocket>): Promise<string> => new Promise((resolve) => { const socket = new LateSocket(() => open); socket.onopen = () => { resolve("open"); }; socket.onclose = () => { resolve("closed"); }; });
+  const { pc, asked, waits, route } = reached(stream), later = (open: Promise<WebSocket>): Promise<string> => new Promise((resolve) => { const socket = new LateSocket(() => open); socket.onopen = () => { resolve("open"); }; socket.onclose = () => { resolve("closed"); }; });
   await pc.connected();
   route(undefined);
   const opened = pc.openSocket("/v1/panes/p1/terminal"), told = later(opened);
-  await Bun.sleep(1);
+  while (!waits()) await turn();
   expect(asked).toEqual([]);
   route("relay");
   (await opened).dispatchEvent(new Event("open"));
@@ -51,7 +53,7 @@ it("says at once that the PC is off once the relay says so, and answers when it 
   const pc = new PhonePc({ server_id: "a".repeat(32) } as OtherPcCandidate, () => {}, (away) => async () => { away(true); return await transport.promise; });
   expect((await pc.fetch("/v1/events")).status).toBe(503);
   transport.resolve({ route: "relay", server: { version: "0.6.0" }, fetch: async () => stream() } as unknown as OtherPcTransport);
-  while ((await pc.fetch("/v1/events")).status !== 200) await Bun.sleep(1);
+  while ((await pc.fetch("/v1/events")).status !== 200) await turn();
 });
 
 it("knows an Ovis from before the new screens, by its version or by the page it answers with", async () => {
@@ -65,11 +67,11 @@ it("knows an Ovis from before the new screens, by its version or by the page it 
 });
 
 it("tells who waits for the connection once there will be none, and opens nothing after it was closed", async () => {
-  const { pc, asked, route } = reached(stream);
+  const { pc, asked, waits, route } = reached(stream);
   await pc.connected();
   route(undefined);
   const events = pc.fetch("/v1/events"), socket = pc.openSocket("/v1/panes/p1/terminal").then(() => "open", () => "none");
-  await Bun.sleep(1);
+  while (waits() < 2) await turn();
   pc.close();
   expect([(await events).status, await socket]).toEqual([503, "none"]);
   expect((await pc.fetch("/v1/events")).status).toBe(503);

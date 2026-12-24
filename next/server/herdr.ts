@@ -2,9 +2,10 @@ import * as z from "zod/mini";
 import { AGENTS, agentNamed } from "../agents/index.ts";
 import { type Shape, Status } from "../protocol/v1.ts";
 import { ask as askOne } from "./ask.ts";
+import { find } from "./herdr-find.ts";
 import { attaching, controlling, sizeOf } from "./herdr-holds.ts";
 import { herdrTerminal } from "./herdr-terminal.ts";
-import { pasted, type Runtime } from "./runtime.ts";
+import { Homes, pasted, type Runtime } from "./runtime.ts";
 import type { Grid } from "./terminal.ts";
 
 const text = z.nullish(z.string());
@@ -27,6 +28,7 @@ const Snapshot = z.object({
     panes: z.array(z.object({
       pane_id: z.string(), workspace_id: z.string(), tab_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"),
       label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text,
+      scroll: z.nullish(z.object({ max_offset_from_bottom: z.number() })),
     })),
     agents: z._default(z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), state_change_seq: z._default(z.number(), 0), agent_session: Session })), []),
   }),
@@ -88,7 +90,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     return others.find(({ builtOn }) => builtOn!.runs(own?.argv ?? []))?.id ?? told;
   };
   /** The last pane of a repository's only own workspace takes the workspaces of its worktrees with it, in a herdr that was set to ask nothing. */
-  const keepsWorktrees = async (closes: (pane: { pane_id: string; tab_id: string }) => boolean): Promise<void> => {
+  const keepsWorktrees = async (closes: (pane: { pane_id: string; tab_id: string; workspace_id: string }) => boolean): Promise<void> => {
     const { workspaces, panes } = Snapshot.parse(await ask("session.snapshot")).snapshot, workspace = panes.find(closes)?.workspace_id;
     // herdr itself still knows a pane by the id it had in another workspace
     if (!workspace) throw new Error("There is no such pane any more");
@@ -98,6 +100,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       throw new Error("The workspaces of its worktrees would close with it. Close those first");
     }
   };
+  const places = new Homes();
   const layout = async (pane_id: string) => Layout.parse(await ask("pane.layout", { pane_id })).layout;
   return {
     kind: "herdr",
@@ -113,7 +116,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
             tabs: tabs.filter((tab) => tab.workspace_id === id).map((tab) => tab.tab_id),
             front: layouts.find(({ tab_id }) => tab_id === active_tab_id)?.focused_pane_id ?? undefined,
             // herdr knows the checkouts it opened as such. Of the others the shell's folder counts: a program may have gone into another one
-            folder: worktree?.checkout_path ?? (own[0]?.cwd || undefined),
+            folder: worktree?.checkout_path ?? (places.of(id, own.map(({ cwd }) => cwd || "")) || undefined),
             repo: worktree ? { id: worktree.repo_key, linked: worktree.is_linked_worktree } : undefined,
           };
         }),
@@ -127,7 +130,8 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           const folder = pane.foreground_cwd || pane.cwd || "", runs = agents.find(({ pane_id }) => pane_id === pane.pane_id);
           return {
             kind: "pane", id: pane.pane_id, agent, status: pane.agent_status, folder,
-            given: pane.label || null, titled: pane.title || pane.terminal_title || null, terminal: `${runs?.terminal_id}.${runs?.agent_session?.value}`,
+            given: pane.label || null, ...pane.label ? { named: true as const } : {}, titled: pane.title || pane.terminal_title || null, terminal: `${runs?.terminal_id}.${runs?.agent_session?.value}`,
+            ...agent && pane.scroll?.max_offset_from_bottom === 0 ? { whole: true } : {},
           };
         })),
       };
@@ -143,9 +147,9 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     // asked for its colours, herdr leaves a program's wheel alone: for the bare text it turns the wheel of an idle agent, in front of whoever looks
     history: async (pane, lines) => Bun.stripANSI(await text(pane, { source: "recent_unwrapped", format: "ansi", strip_ansi: false, lines })),
-    async type(pane_id, input) {
-      if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] });
-      else await ask("pane.send_text", { pane_id, text: pasted(input.text) });
+    async type(pane_id, input, access) {
+      if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] }, access);
+      else await ask("pane.send_text", { pane_id, text: "command" in input ? `${input.command}\r` : pasted(input.text) }, access);
     },
     async running(pane) {
       const [{ foreground_cwd, cwd, agent_session }, { running }] = await Promise.all([info(pane), processes(pane)]);
@@ -189,12 +193,23 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     async change(change, access) {
       const act = (method: string, params: object): Promise<unknown> => ask(method, params, access);
       switch (change.do) {
+        case "new_workspace": return z.object({ root_pane: Made }).parse(await act("workspace.create", { cwd: change.folder })).root_pane.pane_id;
+        case "close_workspace": await keepsWorktrees(({ workspace_id }) => workspace_id === change.workspace); await act("workspace.close", { workspace_id: change.workspace }); break;
         case "new_tab": return z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null })).root_pane.pane_id;
         case "split": return z.object({ pane: Made }).parse(await act("pane.split", { target_pane_id: change.pane, direction: change.to })).pane.pane_id;
         case "close": await keepsWorktrees(({ pane_id }) => pane_id === change.pane); await act("pane.close", { pane_id: change.pane }); break;
         case "close_tab": await keepsWorktrees(({ tab_id }) => tab_id === change.tab); await act("tab.close", { tab_id: change.tab }); break;
         case "name": await act("pane.rename", { pane_id: change.pane, label: change.name || null }); break;
         case "name_tab": await act("tab.rename", { tab_id: change.tab, label: change.name }); break;
+        case "name_workspace": await act("workspace.rename", { workspace_id: change.workspace, label: change.name }); break;
+        case "place_tab": {
+          const { tabs } = Snapshot.parse(await ask("session.snapshot")).snapshot, own = tabs.find(({ tab_id }) => tab_id === change.tab)?.workspace_id;
+          const order = tabs.filter(({ workspace_id }) => workspace_id === own).map(({ tab_id }) => tab_id), at = change.before === null ? order.length : order.indexOf(change.before);
+          if (!own || at < 0) throw new Error("There is no such tab any more");
+          // herdr counts the places between the tabs as they stand before this one leaves its own
+          await act("tab.move", { tab_id: change.tab, insert_index: at });
+          break;
+        }
         case "share": await act("layout.set_split_ratio", { tab_id: change.tab, path: change.path, ratio: change.share }); break;
         case "alone": await act("pane.zoom", { pane_id: change.pane, mode: change.on ? "on" : "off" }); break;
       }
@@ -203,5 +218,6 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     watched: async (pane) => hasWindow((await layout(pane)).area),
     // only a look in its own window counts for herdr
     seen: async () => false,
+    find: (pane, asked, access) => find((method, params) => ask(method, params, access), pane, asked),
   };
 }

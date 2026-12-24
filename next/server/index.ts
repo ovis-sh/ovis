@@ -1,15 +1,18 @@
-import { hostname } from "node:os";
-import { join } from "node:path";
-import { AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Counting, type Detail, type Event, type Failure, type Load, Message, ModelChange, type Models, type OtherPc, type Receipt, Seen, Stop, Tapped, Told, type Uploaded } from "../protocol/v1.ts";
+import { homedir, hostname } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, Tapped, Told, type Uploaded, type Writing as Written } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
+import { Asides } from "./aside.ts";
+import { Refusal } from "./ask.ts";
 import { Chats } from "./chats.ts";
 import { type Begins, BY_CHANGE, type Counts, delivered, isPressed } from "./counts.ts";
 import { Far } from "./far.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
+import { Named } from "./named.ts";
 import { load } from "./load.ts";
 import { type Access, Push } from "./push.ts";
 import { Questions } from "./questions.ts";
@@ -20,6 +23,8 @@ import { Talk } from "./talk.ts";
 import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 import { keep } from "./upload.ts";
+import { change as begin, conversations, installed } from "./work.ts";
+import { FarWriting, type Source as Writes, telling, Writing } from "./writing.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
 export type Until = (end: () => void) => () => void;
@@ -29,6 +34,10 @@ export interface Next {
   fetch(request: Request, until?: Until, owner?: string | null, types?: boolean): Promise<Response | null>;
   /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. */
   socket(url: URL, types: boolean, until?: Until): Wired | null;
+  /** The devices this one tells of what waits. The host has alerts of its own for the earlier screens (`Host.alerts`), which leave to these what they tell (`Alerts.tells`), and take a device back with `drop`. */
+  alerts: { tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean; wish(endpoint: string, wishes: AlertDevice["wishes"]): void; drop(endpoint: string): void };
+  /** Ends what it started beside the terminals; over once nothing of it is left. */
+  stop(): Promise<void>;
 }
 
 /** What the host knows that next/ does not. Without it no allowance is read and nobody is alerted. */
@@ -45,12 +54,20 @@ export interface Host {
   access(owner: string | null): Access;
   /** Nobody wants to hear of this pane, on this PC or on another one. */
   muted(pane: string, pc?: string): boolean;
+  /** Somebody uses Ovis on a device, `until` then at least: the host's own alerts wait as well. */
+  here?(until: number): void;
+  /** Whose the finish of a pane of this PC is, and that a person typed into one or read it, which may change that. */
+  finish(pane: string): Pane["finish"];
+  typed(pane: string): void;
+  seen(pane: string): void;
   /** What this PC is by itself, and the other ones it passes requests on to, in the order they are listed. */
   server(): string | undefined;
   others(): OtherPc[];
   /** Asks one of them for `path` of its /v1. `waits`: somebody waits for it, so one that is off is tried again now. */
   ask(pc: string, path: string, signal: AbortSignal, waits: boolean): Promise<Response>;
   counts?: Counts;
+  /** The alerts of the earlier screens. They know every device, and tell it what these do not know of. `told`: one was told there of the question that the pane asks now; `tell`: it was here. `busy`: somebody uses those screens. */
+  alerts?: { subscribed(device: AlertDevice, owner: string | null): void; unsubscribed(endpoint: string): void; told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void; busy(): boolean };
 }
 
 const failure = (status: number, code: string, message: string): Response =>
@@ -74,16 +91,18 @@ function refusal(error: unknown): Response {
 
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|commands|changes|model)|chat(?:\/([^/]+))?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined, host ? () => ({ server: host.server(), others: host.others(), usage: host.usage() }) : undefined)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane) }) : undefined, host ? () => ({ server: host.server(), others: host.others(), usage: host.usage() }) : undefined)): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
-  const turns = new Turns(), terminals = new Terminals(runtime, turns);
-  const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
+  const writing = new Writing(runtime, chats, list);
+  const asides = new Asides(chats), named = new Named();
+  const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane));
+  const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns, (pane) => host?.typed(pane));
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request) => Promise<Receipt> | null> = {
     answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access, answered(pane)) : null; },
@@ -141,27 +160,43 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   let changing: Promise<unknown> = Promise.resolve();
-  /** A change of the tabs, one after the other: each finds what the last one left. */
+  /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts. */
+  const inOrder: Runtime = { ...runtime, change(wanted, access) {
+    const done = changing.then(() => { if (access?.aborted) throw revoked(); return runtime.change(wanted, access); });
+    changing = done.catch(() => {});
+    return done;
+  } };
   async function change(request: Request, until: Until | undefined): Promise<Response> {
     const access = new AbortController(), over = until?.(() => access.abort());
+    // the workspace or the tab is there, also where no agent could be started in it
+    const counted: Runtime = { ...inOrder, async change(wanted, signal) { const pane = await inOrder.change(wanted, signal), use = BY_CHANGE[wanted.do]; if (use) counts?.used(request, [use]); return pane; } };
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
-      const done = changing.then(() => { if (access.signal.aborted) throw revoked(); return runtime.change(wanted.data, access.signal); });
-      changing = done.catch(() => {});
-      const pane = await done, use = BY_CHANGE[wanted.data.do];
-      if (use) counts?.used(request, [use]);
+      const pane = await begin(counted, wanted.data, turns, access.signal);
+      if ("start" in wanted.data && wanted.data.start?.resume) counts?.used(request, ["session_resume"]);
       return Response.json({ pane } satisfies Changed);
     } catch (error) {
-      return error instanceof Refused ? refusal(error) : failure(409, "not_done", error instanceof Error ? error.message : String(error));
+      if (error instanceof Refused) return refusal(error);
+      return error instanceof Refusal && error.kind === "unsure" ? failure(504, "unsure", error.message) : failure(409, "not_done", error instanceof Error ? error.message : String(error));
     } finally {
       over?.();
       void list.refresh();
     }
   }
 
+  /** Scrolls the pane for everybody, and so ends with the right to that. */
+  async function find(pane: string, request: Request, until: Until | undefined): Promise<Response> {
+    if (!runtime.find) return failure(404, "not_found", "Whoever looks at a terminal of this runtime has its old lines, and finds it there");
+    const access = new AbortController(), over = until?.(() => access.abort());
+    try {
+      const asked = Find.safeParse(await request.json().catch(() => null));
+      return asked.success ? Response.json(await runtime.find(pane, asked.data, AbortSignal.any([access.signal, request.signal])) satisfies Found) : failure(400, "invalid", "This is nothing to find");
+    } catch { return access.signal.aborted ? refusal(revoked()) : failure(409, "not_done", `${pane} could not be searched now`); } finally { over?.(); }
+  }
+
   async function commands(pane: string): Promise<Response> {
-    const known = await Promise.all([runtime.state(pane), runtime.running(pane)]).then(([state, { folder }]) => state && agentOf(state.agent)?.commands?.(folder)).catch(() => null);
+    const known = await Promise.all([runtime.state(pane), runtime.running(pane)]).then(([state, { folder }]) => state && agentOf(state.agent)?.commands?.(isAbsolute(folder) ? folder : homedir())).catch(() => null);
     return known ? Response.json({ commands: known } satisfies Commands) : failure(404, "not_found", `Nobody knows the commands of ${pane}`);
   }
 
@@ -181,21 +216,41 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return known;
   };
 
+  /** What the agents of the other PCs write. */
+  const farWriting = new Map<string, FarWriting>();
+  const writes = (pc?: string): Writes => {
+    if (pc === undefined) return writing;
+    const known = farWriting.get(pc) ?? new FarWriting((path, signal) => host!.ask(pc, path, signal, false));
+    farWriting.set(pc, known);
+    return known;
+  };
+  /** By who asked for a stream and its name, what tells it which chats its page shows. */
+  const readers = new Map<string, (panes: Look["panes"]) => void>();
+  async function look(request: Request, owner: string | null): Promise<Response> {
+    const given = Look.safeParse(await request.json().catch(() => null)), reader = given.success && readers.get(`${owner} ${given.data.reader}`);
+    if (!given.success) return failure(400, "invalid", "This is no look at chats");
+    if (!reader) return failure(404, "not_found", "There is no such stream any more");
+    const others = host?.others() ?? [];
+    reader(given.data.panes.filter(({ pc }) => pc === undefined || others.some(({ id }) => id === pc)));
+    return new Response(null, { status: 204 });
+  }
+
   let here = -Infinity;
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
   const calling = (): Source[] => [{ id: null, name: hostname(), server: host!.server(), listen: (listener) => list.listen(listener) },
     ...host!.others().map((pc): Source => ({ ...pc, listen: (listener) => far(pc.id, "").listen(listener) }))];
-  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), calling, () => Date.now() - here < HERE_MS, counts);
+  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), calling, () => Date.now() - here < HERE_MS || host!.alerts?.busy() === true, counts, host!.alerts);
   alerts?.follow();
 
   async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
     if (!push || !alerts) return failure(404, "not_found", "This PC sends no alerts");
     if (request.method === "GET") return Response.json({ key: push.key() } satisfies AlertKey);
-    if (request.method === "DELETE") push.unsubscribe(endpoint ?? "", owner);
+    if (request.method === "DELETE") { if (push.unsubscribe(endpoint ?? "", owner)) host!.alerts?.unsubscribed(endpoint!); }
     else if (request.method === "PUT") {
       const given = AlertDevice.safeParse(await request.json().catch(() => null));
       const result = given.success ? push.subscribe(given.data, owner) : "invalid";
       if (result !== "taken") return result === "gone" ? failure(410, "gone", "The push service has given this address up") : failure(400, "invalid", "This is no device for alerts");
+      host!.alerts?.subscribed(given.data!, owner);
     } else return failure(405, "method_not_allowed", "Use GET, PUT or DELETE");
     alerts.follow();
     return new Response(null, { status: 204 });
@@ -219,6 +274,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   return {
+    alerts: { tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
+    stop() { alerts?.end(); return asides.stop(); },
     socket({ pathname, searchParams }, types, until) {
       const [, pane, what] = PANE.exec(pathname) ?? [];
       return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types, until) : null;
@@ -230,12 +287,23 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/events") {
         const wanted = searchParams.has("usage");
         const others = (shown: boolean): Far[] => searchParams.has("others") ? host?.others().map(({ id }) => far(id, shown ? "?usage" : "")) ?? [] : [];
-        return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted }, others);
+        return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted }, others, writes, (look) => {
+          const reader = searchParams.has("reader") && `${owner} ${searchParams.get("reader")}`;
+          // a page that lost its stream begins another one, and the old one may not know yet
+          if (reader) { readers.get(reader)?.([]); readers.set(reader, look); }
+          return () => { if (reader && readers.get(reader) === look) readers.delete(reader); };
+        });
       }
+      if (pathname === "/v1/look") return use("POST") ?? look(request, owner);
       if (runtime.elsewhere && DISK.test(pathname)) return failure(404, "elsewhere", "The files of that machine are not on this PC");
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
+      if (pathname === "/v1/agents") return use("GET") ?? Response.json(await installed(runtime) satisfies Agents);
+      if (pathname === "/v1/conversations") {
+        const of = searchParams.get("folder");
+        return use("GET") ?? (of ? Response.json(await conversations(runtime, chats, of) satisfies Conversations) : failure(400, "invalid", "Say of which folder"));
+      }
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
       if (pathname === "/v1/alerts/opened") {
@@ -246,7 +314,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/alerts") return alert(request, searchParams.get("endpoint"), owner);
       if (pathname === "/v1/here") {
         const refused = use("POST");
-        if (!refused) here = Date.now();
+        if (!refused) { here = Date.now(); host?.here?.(here + HERE_MS); }
         return refused ?? new Response(null, { status: 204 });
       }
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
@@ -256,7 +324,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
+      if (what === "writing") return use("GET") ?? streamed(until, ({ tell, atEnd }) => atEnd(follow(writing, pane, undefined, tell)));
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
+      if (what === "files" && request.method === "GET") {
+        const files = await runtime.running(pane).then(({ folder }) => isAbsolute(folder) ? named.find(folder, searchParams.get("named") ?? "") : []).catch(() => null);
+        return files ? Response.json({ files } satisfies NamedFiles) : failure(404, "not_found", `Nobody knows the files of ${pane}`);
+      }
       const refused = use("POST");
       if (refused) return refused;
       if (what === "files") {
@@ -267,14 +340,24 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (what === "seen") {
         const given = Seen.safeParse(await request.json().catch(() => null));
         if (!given.success) return failure(400, "invalid", "This is no seen");
-        try { await list.seen(pane, given.data.since); } catch { return failure(500, "failed", "Nobody could be told that it was seen"); }
+        try { if (await list.seen(pane, given.data.since)) host?.seen(pane); } catch { return failure(500, "failed", "Nobody could be told that it was seen"); }
         return new Response(null, { status: 204 });
       }
+      if (what === "find") return find(pane, request, until);
       const access = new AbortController(), done = until?.(() => access.abort());
+      if (what === "aside") {
+        const given = AsideQuestion.safeParse(await request.json().catch(() => null));
+        if (given.success) return asides.ask(pane, given.data, access, done);
+        done?.();
+        return failure(400, "invalid", "This is no question");
+      }
+      // it may answer before the receipt is there
+      writing.expect(pane);
       try {
         const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request);
         if (!receipt) return failure(400, "invalid", `This is no ${what}`);
         if (what === "message" && receipt.result !== "refused") list.expect(pane);
+        writing.expect(pane);
         void list.refresh();
         return Response.json(receipt);
       } finally { done?.(); }
@@ -285,16 +368,24 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 /** A line that says nothing: no proxy takes a quiet stream for a dead one, and a phone soon knows that a PC fell silent. */
 const PULSE_MS = 3_000;
 
+interface Reader {
+  /** Has `text` written next, in place of what waits to be told `about` the same. */
+  tell: (about: string, text: () => string) => void;
+  /** Whether something does. */
+  waits: (about: string) => boolean;
+  forget: (about: string) => void;
+  /** Undone at the end, or at once where the end came first. */
+  atEnd: (stop: () => void) => void;
+}
+
 /**
- * The list, as it changes, and those of the `others`. Nothing is kept for a reader: what is told is written when it reads,
- * and who was slower than the changes of a PC is told everything of it afresh. So a reader that stops reading costs nothing,
- * however long the lists are, and no PC waits for another one. One that is off is tried again soon only for a reader who `types`.
+ * A stream of events. Nothing is kept for a reader: what is told is written when it reads. So a reader that stops reading
+ * costs nothing, however much there is, and one that reads slowly hears of the last of what it missed.
  */
-function events(list: List, until: Until | undefined, types: boolean, limits: { wanted: boolean; shown: () => boolean }, others: (limits: boolean) => readonly Far[]): Response {
-  const encoder = new TextEncoder();
-  const ends: (() => void)[] = [];
+function streamed(until: Until | undefined, begin: (reader: Reader) => void): Response {
+  const encoder = new TextEncoder(), ends: (() => void)[] = [];
   let open = true;
-  /** By PC, what is told of it next, the one that has waited longest first. */
+  /** What is told next, the one that has waited longest first. */
   const due = new Map<string, () => string>();
   let wake = (): void => {};
   const end = (): void => {
@@ -303,45 +394,27 @@ function events(list: List, until: Until | undefined, types: boolean, limits: { 
     wake();
     for (const stop of ends.splice(0)) stop();
   };
-  let shown = limits.shown(), began = false;
-  // asked again for each: who reads slowly is not told of accounts that were turned off meanwhile
-  const say = (event: Event): string => {
-    const told = limits.shown() ? event : without(event);
-    return line(told.type === "all" && !types ? { ...told, watch: true } : told);
-  };
-  /** Undone at the end, or at once where the end came first. */
-  const atEnd = (stop: () => void): void => { if (open) ends.push(stop); else stop(); };
-  const tell = (pc: string, text: () => string): void => {
-    if (!open) return;
-    due.set(pc, text);
-    wake();
-  };
-  const far = new Map<Far, () => void>();
-  const follow = (): void => {
-    const now = others(shown);
-    for (const [pc, leave] of far) if (!now.includes(pc)) { leave(); far.delete(pc); due.delete(pc.id); }
-    for (const pc of now) if (!far.has(pc)) far.set(pc, pc.listen((event) => tell(pc.id, due.has(pc.id) ? () => say(pc.all()!) : () => say(event)), types));
+  const reader: Reader = {
+    tell: (about, text) => {
+      if (!open) return;
+      due.set(about, text);
+      wake();
+    },
+    waits: (about) => due.has(about),
+    forget: (about) => { due.delete(about); },
+    atEnd: (stop) => { if (open) ends.push(stop); else stop(); },
   };
   const body = new ReadableStream<Uint8Array>({
     start(stream) {
-      const pulse = setInterval(() => {
-        // somebody turned it on or off for all: nothing of that is news of the list
-        if (shown !== (shown = limits.shown())) tell("", () => say(list.all()));
-        if (!began) tell("", () => say(list.late()));
-        follow();
-        if (!due.size) tell("", () => ":\n\n");
-      }, PULSE_MS);
-      atEnd(() => clearInterval(pulse));
-      if (until) atEnd(until(() => { if (open) stream.close(); end(); }));
-      atEnd(() => { for (const leave of far.values()) leave(); });
-      if (open) follow();
-      // nothing is read before this has ended: it does not wait for this PC's runtime, which may be slow, and the others are there
-      void list.listen((event) => { began = true; tell("", due.has("") ? () => say(list.all()) : () => say(event)); }, limits.wanted).then(atEnd);
+      if (until) reader.atEnd(until(() => { if (open) stream.close(); end(); }));
+      begin(reader);
+      const pulse = setInterval(() => { if (!due.size) reader.tell(":", () => ":\n\n"); }, PULSE_MS);
+      reader.atEnd(() => clearInterval(pulse));
     },
     async pull(stream) {
       while (open && !due.size) await new Promise<void>((resolve) => { wake = resolve; });
-      for (const [pc, text] of due) {
-        due.delete(pc);
+      for (const [about, text] of due) {
+        due.delete(about);
         return stream.enqueue(encoder.encode(text()));
       }
     },
@@ -350,10 +423,59 @@ function events(list: List, until: Until | undefined, types: boolean, limits: { 
   return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
 }
 
+/** Tells what the agent of a pane writes, at once and as it changes, until the function it answers is called. */
+function follow(source: Writes, pane: string, pc: string | undefined, tell: Reader["tell"], about = `writing ${pc ?? ""} ${pane}`): () => void {
+  const said = telling(source, pane, pc), changed = (): void => tell(about, () => line(said()));
+  const leave = source.follow(pane, changed);
+  changed();
+  return leave;
+}
+
+/**
+ * The list, as it changes, those of the `others`, and what the agents write in the chats that the reader shows, which
+ * `looks` hands on. Who was slower than the changes of a PC is told everything of it afresh, and no PC waits for another
+ * one. One that is off is tried again soon only for a reader who `types`.
+ */
+function events(list: List, until: Until | undefined, types: boolean, limits: { wanted: boolean; shown: () => boolean }, others: (limits: boolean) => readonly Far[], writes: (pc?: string) => Writes, looks: (look: (panes: Look["panes"]) => void) => () => void): Response {
+  return streamed(until, ({ tell, waits, forget, atEnd }) => {
+    let shown = limits.shown(), began = false;
+    // asked again for each: who reads slowly is not told of accounts that were turned off meanwhile
+    const say = (event: Event): string => {
+      const told = limits.shown() ? event : without(event);
+      return line(told.type === "all" && !types ? { ...told, watch: true } : told);
+    };
+    const far = new Map<Far, () => void>();
+    const followAll = (): void => {
+      const now = others(shown);
+      for (const [pc, leave] of far) if (!now.includes(pc)) { leave(); far.delete(pc); forget(pc.id); }
+      for (const pc of now) if (!far.has(pc)) far.set(pc, pc.listen((event) => tell(pc.id, waits(pc.id) ? () => say(pc.all()!) : () => say(event)), types));
+    };
+    const pulse = setInterval(() => {
+      // somebody turned it on or off for all: nothing of that is news of the list
+      if (shown !== (shown = limits.shown())) tell("", () => say(list.all()));
+      if (!began) tell("", () => say(list.late()));
+      followAll();
+    }, PULSE_MS);
+    atEnd(() => clearInterval(pulse));
+    followAll();
+    atEnd(() => { for (const leave of far.values()) leave(); });
+    /** By the pane and its PC. */
+    const seen = new Map<string, () => void>();
+    atEnd(looks((panes) => {
+      const now = new Map(panes.map(({ pc, pane }) => [`writing ${pc ?? ""} ${pane}`, { pc, pane }]));
+      for (const [about, leave] of seen) if (!now.has(about)) { leave(); seen.delete(about); forget(about); }
+      for (const [about, { pc, pane }] of now) if (!seen.has(about)) seen.set(about, follow(writes(pc), pane, pc, tell, about));
+    }));
+    atEnd(() => { for (const leave of seen.values()) leave(); });
+    // nothing is read before this has ended: it does not wait for this PC's runtime, which may be slow, and the others are there
+    void list.listen((event) => { began = true; tell("", waits("") ? () => say(list.all()) : () => say(event)); }, limits.wanted).then(atEnd);
+  });
+}
+
 /** The same without the accounts. */
 function without(event: Event): Event {
   if (event.type === "away") return event;
   return event.type === "all" ? { ...event, entities: event.entities.filter(({ kind }) => kind !== "limit") } : { ...event, put: event.put.filter(({ kind }) => kind !== "limit"), gone: event.gone.filter((key) => !key.startsWith("limit:")) };
 }
 
-const line = (event: Event): string => `data: ${JSON.stringify(event)}\n\n`;
+const line = (event: Event | Written): string => `data: ${JSON.stringify(event)}\n\n`;

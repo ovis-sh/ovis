@@ -1,15 +1,18 @@
-import { Check, ChevronRight, Cloud, FileDiff, FileText, FilePenLine, type LucideIcon, Search, SquareTerminal, Wrench, X } from "lucide-react";
-import { memo, useContext, useEffect, useState } from "react";
+import { Brain, Check, ChevronRight, FileDiff, FileText, FilePenLine, LoaderCircle, type LucideIcon, Search, SquareTerminal, Wrench, X } from "lucide-react";
+import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Entry } from "../../protocol/v1.ts";
 import { nameOf, SIGNS } from "../box/files.ts";
 import { answerOf, saidOf } from "../card.tsx";
+import { later } from "../later.ts";
 import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { useNow } from "../parts.tsx";
+import { settings } from "../settings.ts";
 import { spent, t } from "../words.ts";
-import { Drawing, isDrawing } from "./drawing.tsx";
+import { Drawing } from "./drawing.tsx";
 import { BoxAddress, Markdown } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
 import { type Kind, kindOf, type Row } from "./rows.ts";
+import { upTo } from "./scroll.ts";
 
 type Work = Extract<Row, { kind: "work" }>;
 type Tool = Extract<Entry, { type: "tool" }>;
@@ -17,41 +20,72 @@ type Tool = Extract<Entry, { type: "tool" }>;
 /** What the agent does now, for the row that says so: since when it works, or that it waits for an answer. */
 export type Live = { status: "working" | "blocked"; since: number | undefined } | null;
 
-const BUBBLE = "me ml-auto w-fit max-w-[92%] rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-4 py-3 text-chat/[1.65] whitespace-pre-wrap text-strong wide:max-w-[80%]";
+const BUBBLE = "me ml-auto w-fit max-w-[92%] rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-4 py-3 text-chat/[1.65] text-strong wide:max-w-[80%]";
 const LINE = "flex min-h-8.5 w-full items-center gap-2 rounded-md px-1 text-left text-sm text-dim touch:min-h-11";
 
 /** One row of the chat. It is drawn again only when something in it changed, however long the chat is. */
 export const RowView = memo(function RowView({ row, live = null, detail, act }: { row: Row; live?: Live; detail: (entry: string) => Promise<string>; act: Acts }) {
   if (row.kind === "work") return <WorkRow work={row} live={live} detail={detail} />;
+  if (row.kind === "foot") return <Foot text={row.text} at={row.at} />;
   if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} act={act} />;
   const { entry } = row;
   switch (entry.type) {
-    case "user": return <div className={BUBBLE}><Said text={entry.text} /><Files names={entry.files} /></div>;
+    case "user": return <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
+      <div className={`${BUBBLE} m-0 min-w-0`}><Said text={entry.text} /><Files names={entry.files} /></div><Foot text={entry.text} at={entry.at} own />
+    </div>;
     case "text": return <div className="says"><Markdown text={entry.text} /></div>;
     case "note": return <NoteRow note={entry} />;
     case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
   }
 }, (a, b) => a.detail === b.detail && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && same(a.row, b.row));
 
-/** A person's words as they were written; only what stands between backticks is set as code. */
-const Said = ({ text }: { text: string }) => isDrawing(text) ? <pre className="overflow-x-auto text-sm/normal"><Drawing text={text} /></pre>
-  : <>{text.split(/`([^`\n]+)`/).map((part, i) => i % 2 ? <code key={i}>{part}</code> : part)}</>;
+const useFoot = later(() => import("./foot.tsx"));
+/** When it was said, and copies of it. With a mouse its room is there before it. */
+function Foot(what: { text: string; at: number | null; own?: boolean }) {
+  const part = useFoot();
+  return <div className={`foot flex flex-none items-center text-xs text-dim ${what.own ? "min-h-5 gap-1" : "mt-2 min-h-6 gap-2 touch:gap-0"}`}>{part && <part.Foot {...what} />}</div>;
+}
+
+/** So long a message of one's own is shown by its beginning. */
+const LONG_LINES = 12, LONG_SIGNS = 900;
+/** A person's words, read as an agent's are. */
+function Said({ text }: { text: string }) {
+  const plain = text.replace(/!?\[([^\]\n]*)\]\([^\s)]*\)/g, "$1").trim(), long = plain.length > LONG_SIGNS || plain.split("\n").length > LONG_LINES;
+  const [open, setOpen] = useState(false), [cut, setCut] = useState(false), words = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = words.current;
+    if (!long || open || !box) return;
+    const measure = (): void => setCut(box.scrollHeight > box.clientHeight + 1), sizes = new ResizeObserver(measure);
+    measure();
+    sizes.observe(box);
+    return () => sizes.disconnect();
+  }, [long, open, text]);
+  const fold = (): void => { setOpen(!open); if (open) upTo(words.current!); };
+  return <>
+    <div ref={words} className={`says ${long && !open ? `-ml-4 max-h-[calc(12*1.65*var(--chat-size))] overflow-hidden pl-4 ${cut ? "[-webkit-mask-image:linear-gradient(#000_calc(100%-1.65*var(--chat-size)),transparent)] [mask-image:linear-gradient(#000_calc(100%-1.65*var(--chat-size)),transparent)]" : ""}` : ""}`}><Markdown text={text} /></div>
+    {(open || (long && cut)) && <button type="button" className="-mr-1 mt-1 ml-auto block min-h-5 rounded-sm px-1 text-xs text-dim hover:bg-hover hover:text-strong touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : t.wholeMessage}</button>}
+  </>;
+}
 
 /** Rows are made anew at each reading, from entries that stay the same objects. */
 function same(a: Row, b: Row): boolean {
   if (a.kind === "entry" && b.kind === "entry") return a.entry === b.entry;
   if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent;
-  return a.kind === "work" && b.kind === "work" && a.until === b.until && a.since === b.since && a.entries.length === b.entries.length && a.entries.every((entry, i) => entry === b.entries[i]);
+  if (a.kind === "foot" && b.kind === "foot") return a.text === b.text && a.at === b.at;
+  return a.kind === "work" && b.kind === "work" && a.took === b.took && a.entries.length === b.entries.length && a.entries.every((entry, i) => entry === b.entries[i]);
 }
 
+/** So many files stand on their line; a press shows the others. */
+const FEW = 3;
 /** Files by their names, or their whole paths; with `open` a press on one shows it. */
 function Files({ names, of = {}, open = false }: { names: readonly string[]; of?: { added?: string[] | undefined; deleted?: string[] | undefined }; open?: boolean }) {
+  const [all, setAll] = useState(false), more = open && !all ? names.length - FEW : 0;
   const address = useContext(BoxAddress), look = "max-w-52 truncate rounded-sm bg-raised px-2 py-px font-mono text-xs/4.5 text-text";
-  return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{names.map((name, i) => {
+  return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{(more > 0 ? names.slice(0, FEW) : names).map((name, i) => {
     const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [];
     const said = <>{letter && <b className={`mr-1 font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}{nameOf(name)}</>;
     return file !== null ? <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={file} title={name}>{said}</a> : <span key={i} className={look} title={open ? name : undefined}>{said}</span>;
-  })}</span>;
+  })}{more > 0 && <button type="button" className={`${look} hover:bg-hover hover:text-strong touch:py-2`} aria-label={t.showMore} aria-expanded={false} onClick={() => setAll(true)}>+{more}</button>}</span>;
 }
 
 /** A tool in the words of a person: what it did or, while the agent is at it, does, where that is plain from its name. One that waits for a yes did nothing yet: it has only its name. */
@@ -72,12 +106,27 @@ function Given({ tool }: { tool: Tool }) {
 /** How long the agent has been at it, by the second. */
 const Elapsed = ({ since }: { since: number }) => <span className="flex-none tabular-nums">· {spent(useNow(1000) - since)}</span>;
 
+const Drawn = ({ children }: { children: ReactNode }) => <svg viewBox="0 0 24 24" fill="currentColor" className="absolute inset-0 size-full">{children}</svg>;
+const PUFFS = [[6.4, 14.6, 3.9], [9.6, 10.2, 4.3], [14.8, 10.5, 4.2], [17.8, 14.5, 3.7]] as const;
+const LEVELS = ["translateY(2.08%) scale(.86)", "translateY(-1.88%) scale(1.01)", "translateY(-5.83%) scale(1.16)", "translateY(-1.88%) scale(1.01)"];
+/** Each puff is a quarter of the way ahead of the one before it, and they end together: the page is told of every end. */
+const from = (level: number): Record<string, string> => Object.fromEntries(LEVELS.map((_, i) => [`--at-${i}`, LEVELS[(level + i) % LEVELS.length]!]));
+/** A cloud whose puffs rise and fall one after another. Each is a box with its own drawing: a browser moves a box without the page's work, and no part of a drawing. */
+const Billowing = () => (
+  <span className="relative size-4 flex-none text-accent" aria-hidden>
+    <Drawn><circle cx="12" cy="14.2" r="4.4" /><rect x="6.4" y="13.8" width="11.4" height="4.8" rx="2.4" /></Drawn>
+    {PUFFS.map(([x, y, r], i) => <i key={i} className="absolute inset-0 animate-billow" style={{ transformOrigin: `${x / .24}% ${y / .24}%`, ...from(i) }}><Drawn><circle cx={x} cy={y} r={r} /></Drawn></i>)}
+  </span>
+);
+/** In the place of its sign while a tool runs, which may be for minutes: a turn in eight steps. */
+const Turning = () => <i className="flex-none animate-[spin_1.6s_steps(8)_infinite] text-working" aria-hidden><LoaderCircle size={13} /></i>;
+
 /** The one line that says that the agent works, and at what. */
 export function Working({ since, tool, counts }: { since: number | undefined; tool?: Tool | undefined; counts?: string }) {
   const step = tool && told(tool, true);
   return <>
-    <Cloud size={16} fill="currentColor" className="flex-none animate-pulse text-accent" /><b className="flex-none font-medium text-text">{t.workingNow}</b>
-    {step && <span className="flex min-w-0 items-center gap-1.5 text-xs text-text">· <step.icon size={13} className={`flex-none ${step.tint}`} /><span className="truncate">{step.words} <Given tool={tool} /></span></span>}
+    <Billowing /><b className="shines flex-none font-medium text-text">{t.workingNow}</b>
+    {step && <span className="flex min-w-0 items-center gap-1.5 text-xs text-text">· {tool.ok === null ? <Turning /> : <step.icon size={13} className={`flex-none ${step.tint}`} />}<span className="truncate">{step.words} <Given tool={tool} /></span></span>}
     {since !== undefined && <Elapsed since={since} />}
     {counts && <span className="truncate max-wide:hidden">· {counts}</span>}
   </>;
@@ -87,7 +136,7 @@ function WorkRow({ work, live, detail }: { work: Work; live: Live; detail: (entr
   const [open, setOpen] = useState(false);
   const tools = work.entries.filter((entry): entry is Tool => entry.type === "tool");
   const count = (kind: Kind): number => tools.filter(({ name }) => kindOf(name) === kind).length;
-  const time = work.since !== null && work.until !== null && work.until > work.since ? t.workedFor(spent(work.until - work.since)) : null;
+  const failed = tools.filter(({ ok }) => ok === false).length, time = work.took === null ? t.worked : t.workedFor(spent(work.took));
   const counts = ([["edit", t.edits], ["read", t.reads], ["command", t.commands], ["other", t.tools]] as const).flatMap(([kind, say]) => count(kind) > 0 ? [say(count(kind))] : []);
   return (
     <div className="work">
@@ -95,13 +144,20 @@ function WorkRow({ work, live, detail }: { work: Work; live: Live; detail: (entr
         <ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />
         {live?.status === "working" ? <Working since={live.since} tool={tools.findLast(({ ok }) => ok === null) ?? tools.at(-1)} counts={counts.join(" · ")} /> : <>
           {live && <i className="size-1.75 flex-none rounded-full bg-blocked" />}
-          <span className="truncate">{[live ? t.needsYou : time, ...counts].filter(Boolean).join(" · ") || t.thought}</span>
+          <span className="truncate">{[live ? t.needsYou : tools.length > 0 ? time : t.thought, ...counts].join(" · ")}</span>
         </>}
+        {/* never cut, as the counts before it may be */}
+        {failed > 0 && <span className="flex-none">· {t.failedOnes(failed)}</span>}
       </button>
-      {open && <ul className="mt-1 ml-2.5 border-l border-line pl-3">{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} working={live?.status === "working"} detail={detail} /> : <div className="says py-1 text-dim [--chat-size:.8125rem]"><Markdown text={entry.text} /></div>}</li>)}</ul>}
+      {open && <ul className="mt-1 ml-2.5 border-l border-line pl-3">{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} working={live?.status === "working"} detail={detail} /> : <Thought text={entry.text} />}</li>)}</ul>}
     </div>
   );
 }
+
+const Thought = ({ text }: { text: string }) => <details className="group" open={settings.thoughtsOpen}>
+  <summary className={`${LINE} cursor-pointer list-none hover:bg-row-hover`}><Brain size={13} className="flex-none" /><span className="flex-1">{t.thinking}</span><ChevronRight size={13} className="flex-none opacity-50 group-open:rotate-90" /></summary>
+  <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
+</details>;
 
 function ToolRow({ tool, working, detail }: { tool: Tool; working: boolean; detail: (entry: string) => Promise<string> }) {
   const [more, setMore] = useState<string | null>(null);
@@ -115,7 +171,7 @@ function ToolRow({ tool, working, detail }: { tool: Tool; working: boolean; deta
     return () => { over = true; };
   }, [open, detail, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);
-  const line = <><Icon size={13} className={`flex-none ${tint}`} /><span className="min-w-0 flex-1 truncate">{words} <Given tool={tool} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}</>;
+  const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<span className="min-w-0 flex-1 truncate">{words} <Given tool={tool} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}</>;
   return tool.detail
     ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
       {open && <pre className="mb-2 max-h-[50vh] overflow-auto overscroll-x-contain rounded-md border border-hair bg-code px-3 py-2 text-xs/normal">{more === null ? "…" : <Drawing text={more} />}</pre>}</>

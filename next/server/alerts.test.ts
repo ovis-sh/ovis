@@ -26,12 +26,12 @@ function browser(name: string, more: Partial<AlertDevice> = {}) {
 }
 
 let folder: string, service: Mock<typeof fetch>, status: number, posts: { to: string; headers: Record<string, string> }[], browsers: ReturnType<typeof browser>[];
-let access: (owner: string | null) => Access, busy: boolean, tell: (event: Event) => void, listening: boolean, others: Source[];
+let access: (owner: string | null) => Access, busy: boolean, toldBefore: string[], tell: (event: Event) => void, listening: boolean, others: Source[];
 
 beforeEach(() => {
   jest.useFakeTimers();
   folder = mkdtempSync(join(tmpdir(), "next-alerts-"));
-  [status, posts, browsers, access, busy, listening, others] = [201, [], [], () => "all", false, false, []];
+  [status, posts, browsers, access, busy, listening, others, toldBefore] = [201, [], [], () => "all", false, false, [], []];
   service = spyOn(globalThis, "fetch").mockImplementation((async (to: string, init: { headers: Record<string, string>; body: Uint8Array }) => {
     posts.push({ to, headers: init.headers });
     if (status === 201) { const one = browsers.find(({ device }) => device.endpoint === to)!; one.heard.push(one.read(Buffer.from(init.body))); }
@@ -46,7 +46,7 @@ async function start(...entities: Entity[]) {
   const alerts = new Alerts(push, join(folder, "next-called.json"), () => [{
     id: null, name: "desk", server: "a0",
     listen: async (listener) => { listening = true; tell = listener; listener({ type: "all", entities }); return () => { listening = false; }; },
-  }, ...others], () => busy);
+  }, ...others], () => busy, undefined, { told: (endpoint, pane, pc) => toldBefore.includes(`${endpoint} ${pc} ${pane}`), tell: (endpoint, pane, pc) => { toldBefore.push(`${endpoint} ${pc} ${pane}`); } });
   alerts.follow();
   return { push, alerts };
 }
@@ -149,6 +149,30 @@ it("calls for the end of a long turn and for an error, not for what was there be
   put(pane("working", { id: "new" }));
   await pass(120);
   expect(phone).toHaveLength(2);
+});
+
+it("leaves the end of handed over work to the agent that gave it, and calls for it after all where that one tells none", async () => {
+  const ovis = await start(pane("working"), pane("working", { id: "left" }), pane("working", { id: "boss" })), phone = await subscribe(ovis, "phone"), every = await subscribe(ovis, "every", { wishes: { questions: true, finished: "long", failed: true, workers: true } });
+  await pass(70);
+  const since = Date.now(), left = { id: "left", since };
+  put(pane("done", { since, finish: "held" }), pane("done", { ...left, finish: "held" }));
+  await pass(65);
+  expect([phone, every.length]).toEqual([[], 2]);
+  // whoever gave it the work has told of the whole: this one is no news any more, whoever gives it work next
+  put(pane("done", { since, finish: "told" }), pane("done", { id: "boss" }));
+  await pass(65);
+  put(pane("done", { since }));
+  await pass(2);
+  expect(phone).toMatchObject([{ pane: "boss" }]);
+  put(pane("done", left));
+  await pass(2);
+  expect(phone.slice(1)).toMatchObject([{ pane: "left" }]);
+  // its own turn was short, and stands for a long one
+  put(pane("working", { id: "boss" }));
+  await pass(5);
+  put(pane("done", { id: "boss", finish: "long" }));
+  await pass(65);
+  expect(phone.slice(2)).toMatchObject([{ pane: "boss" }]);
 });
 
 it("calls once for the end of a turn, also where a little later it is told better when that was, and again for the next one that nobody saw begin", async () => {
@@ -259,4 +283,39 @@ it("tries again while the push service is busy, and lets go of a device that is 
   expect(ovis.push.subscribe(browsers[0]!.device, null)).toBe("gone");
   // the way into the PC's own network
   for (const endpoint of ["http://push.example/x", "https://192.168.0.1/admin", "https://[::1]/", "https://2130706433/", "https://router/", "https://printer.local/"]) expect(ovis.push.subscribe({ ...browser("x").device, endpoint }, null)).toBe("invalid");
+});
+
+it("tells a device that changed over once of each question, whichever screens it was told by, and nothing once those have it again", async () => {
+  // its own question was told by the earlier screens, the one of the other pane was still to be told
+  toldBefore = ["https://push.example/first null p"];
+  const ovis = await start(pane("blocked"), question(), pane("blocked", { id: "late" }), question({ id: "q2", pane: "late", about: "bun lint" }));
+  const first = await subscribe(ovis, "first"), tells = (name: string, asks = true): boolean[] => ["p", "other"].map((pane) => ovis.alerts.tells(`https://push.example/${name}`, null, pane, asks));
+  await pass(11);
+  expect([first.map(({ tag }) => tag), toldBefore[1], tells("first"), tells("nobody"), ovis.alerts.tells("https://push.example/first", "b", "p", true)]).toEqual([["late"], "https://push.example/first null late", [true, false], [false, false], false]);
+  // another question in the same pane is news, whatever they had told
+  put(question({ about: "pwd" }));
+  await pass(11);
+  expect(first).toHaveLength(2);
+  // a finish that somebody saw here calls for nothing, and is no business of theirs; a question that is not seen here is
+  tell({ type: "change", put: [pane("idle", { id: "late" })], gone: ["question:q2"] });
+  expect([ovis.alerts.tells("https://push.example/first", null, "late", false), ovis.alerts.tells("https://push.example/first", null, "late", true)]).toEqual([true, false]);
+  // what it wishes for is changed in the earlier screens, and then it is back with those
+  ovis.push.wish("https://push.example/first", { questions: false, finished: "off", failed: false, off: [] });
+  put(question({ about: "bun lint" }));
+  await pass(11);
+  const heard = first.filter(({ kind }) => kind === "call").length;
+  ovis.push.drop("https://push.example/first");
+  ovis.push.drop("https://push.example/nobody");
+  expect([heard, tells("first")]).toEqual([2, [false, false]]);
+});
+
+it("asks for a permission or for a word, as each device wishes", async () => {
+  const wishes = { finished: "off" as const, failed: false, off: [] }, ovis = await start(pane("working"));
+  const both = await subscribe(ovis, "both", { wishes: { ...wishes, questions: true } }), words = await subscribe(ovis, "words", { wishes: { ...wishes, questions: true, permissions: false } });
+  put(pane("blocked"), question());
+  await pass(11);
+  put(question({ text: "Which colour?", about: null, options: [{ id: "0", label: "Red", detail: null }] }));
+  await pass(11);
+  const texts = (heard: Alert[]): number => heard.filter(({ kind }) => kind === "call").length;
+  expect([texts(both), texts(words)]).toEqual([2, 1]);
 });

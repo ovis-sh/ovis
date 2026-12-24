@@ -20,7 +20,7 @@ export class ScriptedTerminal {
   typed = "";
   /** The size it has, which somebody on a PC gave it. */
   grid = { columns: 100, rows: 30 };
-  /** The sizes somebody wanted, and `own` where one gave it back. */
+  /** The sizes somebody wanted, `own` where one gave it back, and `alone` where it is for the PC once somebody looks there. */
   readonly sizes: string[] = [];
   /** What it typed it does not say. */
   quiet = false;
@@ -48,6 +48,9 @@ export class ScriptedTerminal {
   redraw(): void {
     for (const wire of this.#wires) for (const message of [JSON.stringify({ type: "screen", ...this.grid, yours: false } satisfies TerminalWord), bytes(this.#printed), JSON.stringify({ type: "shown" } satisfies TerminalWord)]) wire.send(message);
   }
+
+  /** Its program is over. */
+  end(): void { for (const wire of this.#wires) wire.send(JSON.stringify({ type: "end", why: "exited" } satisfies TerminalWord)); }
 
   /** It knows nobody any more who was here, as after its Ovis has begun anew. */
   forget(): void { this.#viewers.clear(); }
@@ -78,6 +81,10 @@ export class ScriptedTerminal {
     if (!now) return;
     if (typeof message === "string") {
       const word = ViewerWord.parse(JSON.parse(message));
+      if (word.type === "alone") {
+        this.sizes.push("alone");
+        now.wish = word.wish;
+      }
       if (word.type === "size" || word.type === "own") {
         if (word.wish !== undefined || this.#sizer === viewer) this.#wants(viewer, word.type === "size" ? { columns: word.columns, rows: word.rows } : null);
         now.wish = word.wish ?? now.wish;

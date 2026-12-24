@@ -1,4 +1,6 @@
+import { FIRST, SCREENS, TODAY } from "../protocol/first.ts";
 import type { Entity } from "../protocol/v1.ts";
+import { remember } from "./remember.ts";
 
 /** A PC this device reaches by itself. `id` is what today's Ovis keeps of it on this device under; null for the one the page belongs to. `name` is what somebody called it on this device or for their account; empty: as it calls itself. */
 export interface Reached { readonly address: string; readonly id: string | null; readonly name: string; readonly server?: string }
@@ -17,6 +19,8 @@ export interface Way {
    * files are called is not theirs to read. What is kept on the device is kept by the address of its PC, and not by this.
    */
   readonly home: string;
+  /** The app this client stands in, as the counts name its screens (`ios-app`). A browser's page has none, and tells itself what it is. */
+  readonly app?: string;
   /** A PC hands out this page: its worker brings the alerts, and a page that a program there serves is under the same name. */
   readonly served: boolean;
   /** The PC the page belongs to, by the name today's Ovis adds to what it keeps on this device for that page alone; null where each PC has an origin of its own. */
@@ -34,9 +38,16 @@ export interface Way {
   shows?: (pcs: readonly { readonly address: string; readonly connection: string; readonly entities: ReadonlyMap<string, Entity> }[]) => void;
   /** Shows a file in a tab of its own. Without it that is not offered. */
   openAlone?: (url: string) => void;
-  /** The address of a pane in today's Ovis; without one, of today's Ovis itself, which shows the PC where it can. */
+  /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
   today: (pc?: string, pane?: string, view?: string) => string;
 }
+
+/** A way of its own, or what makes one of the browser's, on a page that a PC has served. */
+export type Handed = Way | ((browsers: Way) => Way);
+const handed = (globalThis as { readonly ovisWay?: Handed }).ovisWay;
+/** The PC that has served this page opens these screens before today's. Today's are then somebody's choice, or opened for a moment for what only those have, and an address of them has to say so. */
+export const FIRST_HERE = typeof handed !== "object" && typeof document !== "undefined" && document.querySelector(`meta[name="${FIRST}"]`) !== null;
+const stay = FIRST_HERE ? { [TODAY]: "1" } : {};
 
 const browsers: Way = {
   home: "/next",
@@ -45,14 +56,26 @@ const browsers: Way = {
   fetch: (url, init) => globalThis.fetch(url, init),
   openSocket: (url) => new WebSocket(location.origin.replace("http", "ws") + url),
   openAlone: (url) => { window.open(url, "_blank", "noopener"); },
-  today: (pc = "", pane, view = "") => pane === undefined ? "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", pane, view })}`,
+  // with the workspace of the pane, today's Ovis has somewhere to go if the pane is closed; without it, it shows nothing
+  today: (pc = "", pane, view = "") => pc === "" && pane === undefined ? FIRST_HERE ? `/?${TODAY}=1` : "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", ...pane === undefined ? { sidebar: "shown" } : { ws: pane.split(":")[0]!, pane, view }, ...stay })}`,
 };
 
-export type Handed = Way | ((browsers: Way) => Way);
-const handed = (globalThis as { readonly ovisWay?: Handed }).ovisWay ?? browsers, way = typeof handed === "function" ? handed(browsers) : handed;
-export const { home: HOME, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
+const way = typeof handed === "function" ? handed(browsers) : handed ?? browsers;
+export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
+/** The settings, which only today's Ovis has. Where these screens come first, closing them leads back to the one that is open now. */
+export const settingsAt = (): string => FIRST_HERE ? `/?${new URLSearchParams({ settings: "menu", ...backHere() })}` : today();
+const backHere = () => ({ [TODAY]: screenAt(location.href).slice(HOME.length) || "/" });
+/** Where today's Ovis lets this device in, and then leads back. */
+export const unlock = (): void => location.replace(`/?${new URLSearchParams(backHere())}`);
+/** Somebody wants today's screens on this device from now on, and this one of them first. */
+export const leaveFor = (href: string): void => { remember(SCREENS, "today"); location.assign(href); };
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
-export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init);
+export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
+/** Whether whoever handed out this page, a PC or app.ovis.sh, still does. */
+export const pageIsThere = (): Promise<boolean> => globalThis.fetch(location.pathname).then(({ ok }) => ok, () => false);
+/** What is done is counted by how wide the window is (`Told` in next/protocol/v1.ts), and as today's client measures it. */
+export const NARROW = "(max-width: 640px)";
+export const width = (): "narrow" | "wide" => matchMedia(NARROW).matches ? "narrow" : "wide";
 
 /** The address of the screen that `href` leads to, which begins with HOME; `location.href` has that of the one shown. */
 export function screenAt(href: string): string {
@@ -62,6 +85,8 @@ export function screenAt(href: string): string {
 
 /** Where the PC stands that the page belongs to. */
 export const ownAddress = (): string => reached?.list()[0]?.address ?? "";
+/** Whether the PC at `address` is that one: it alone hears what is used here (count.tsx). */
+export const isOwn = (address: string): boolean => address === ownAddress();
 /** Whether this device reaches the PC at `address` by itself. */
 export const isReached = (address: string): boolean => reached?.list().some((pc) => pc.address === address) ?? address === "";
 /** Whether the PC at `address` stands behind one that is not asked for others here: the page of that one shows it, and what is kept of it is not forgotten here. */

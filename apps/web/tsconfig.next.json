@@ -12,7 +12,7 @@
     "outDir": "../../.tsbuild/web-next",
     "tsBuildInfoFile": "../../.tsbuild/web-next.tsbuildinfo"
   },
-  "references": [{ "path": "tsconfig.web.json" }, { "path": "../../next/tsconfig.web.json" }, { "path": "../../packages/account/tsconfig.web.json" }],
+  "references": [{ "path": "./tsconfig.web.json" }, { "path": "../../next/tsconfig.web.json" }, { "path": "../../packages/account/tsconfig.web.json" }],
   "include": ["src/next"],
   "exclude": ["src/next/**/*.test.ts"]
 }

@@ -102,7 +102,7 @@ import { defaultCodexHome } from "./agents/codex/codex-home.ts";
 import { holdOpenCodeNative } from "./panes/opencode-native.ts";
 import { holdCommandHistory } from "./agents/claude/claude-command-history.ts";
 import { holdFilePool } from "./platform/file-pool.ts";
-import { alertAccess } from "./routes/next-routes.ts";
+import { alertAccess, choicesOf, deviceOf, wishesOf } from "./routes/next-routes.ts";
 import { handleRequest, type RequestServices, type ServerContext } from "./routes/dispatch.ts";
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
@@ -597,6 +597,8 @@ export function createServer(
     services,
   });
   const listeners: Bun.Server<SocketData>[] = [];
+  // a listen that fails stops the host before there is one
+  let next: ReturnType<typeof nextOvis> | undefined;
   async function stopHost(stopBridges?: () => void): Promise<void> {
     accountMove?.stop();
     accountMailbox.stop();
@@ -617,7 +619,7 @@ export function createServer(
     approvals.stop();
     agentDetector.close();
     for (const listener of listeners) void listener.stop(true);
-    await Promise.all([seen.close(), stoppingMachines]);
+    await Promise.all([seen.close(), stoppingMachines, next?.stop()]);
   }
 
   let server: Bun.Server<SocketData>;
@@ -700,7 +702,7 @@ export function createServer(
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
   const services: RequestServices = {
-    next: nextOvis(stateDir, {
+    next: next = nextOvis(stateDir, {
       usage() {
         const { showUsage } = preferences.get().settings;
         return typeof showUsage === "boolean" ? showUsage : null;
@@ -715,8 +717,19 @@ export function createServer(
       },
       access: alertAccess(devices),
       muted: (pane, pc = LOCAL_MACHINE) => paneAlertsMuted(preferences.get().muted_panes, pc, pane),
+      here: core.usedTill,
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
+      finish: (pane) => core.workers.alertOf(pane),
+      typed: core.personTyped,
+      seen: (pane) => { core.workers.seen(pane); },
       ...nextHost(machines),
+      alerts: {
+        subscribed(device, owner) { const known = push.parse({ endpoint: device.endpoint, keys: device.keys }); if (known) push.subscribe(known, choicesOf(device), deviceOf(owner)); },
+        unsubscribed: (endpoint) => { push.unsubscribe(endpoint); },
+        told: (endpoint, pane, pc) => push.told(endpoint, pc ?? LOCAL_MACHINE, pane),
+        tell: (endpoint, pane, pc) => { push.tell(endpoint, pc ?? LOCAL_MACHINE, pane); },
+        busy: core.inUse,
+      },
     }),
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({
@@ -740,6 +753,12 @@ export function createServer(
     browserControls,
     tailscaleBinary: options.tailscaleBinary,
   };
+  const { alerts: newAlerts } = services.next;
+  push.besideNew({
+    tells: (endpoint, machine, pane, asks) => newAlerts.tells(endpoint, machine === LOCAL_MACHINE ? null : machine, pane, asks),
+    wish: (endpoint, alerts) => { newAlerts.wish(endpoint, wishesOf(alerts)); },
+    drop: (endpoint) => { newAlerts.drop(endpoint); },
+  });
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
   accountMove?.resume();
   accountMailbox.start();

@@ -5,6 +5,7 @@ import type { ChatReader } from "./chat/reader.ts";
 import { later } from "./later.ts";
 import { act, uuid } from "./outbox.ts";
 import { Mark } from "./parts.tsx";
+import { shows } from "./used.ts";
 import { t } from "./words.ts";
 
 const usePicker = later(() => import("./picker.tsx"));
@@ -95,9 +96,9 @@ export function ModelPill({ control, pane }: { control: ModelControl; pane: Pane
   if (!program) return <span className={shape} aria-label={t.modelAndEffort}>{inside}</span>;
   const says = changing ? t.changing[changing] : trouble;
   return <>
-    <button ref={button} type="button" className={`${shape} relative touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-1.25 aria-disabled:cursor-progress`} aria-haspopup="dialog" aria-expanded={open !== null} aria-disabled={changing !== null} title={says ?? t.changeModel} onClick={() => { if (!changing) look(open ? null : "model"); }}>
+    <button ref={button} type="button" {...shows("model_picker")} className={`${shape} relative touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-1.25 aria-disabled:cursor-progress`} aria-haspopup="dialog" aria-expanded={open !== null} aria-disabled={changing !== null} title={says ?? t.changeModel} onClick={() => { if (!changing) look(open ? null : "model"); }}>
       {inside}
-      {changing && slow ? <LoaderCircle size={12} className="flex-none animate-spin motion-reduce:animate-none" /> : trouble ? <TriangleAlert size={12} className="flex-none text-blocked" /> : <ChevronDown size={12} className="flex-none" />}
+      {changing && slow ? <LoaderCircle size={12} className="flex-none animate-spin" /> : trouble ? <TriangleAlert size={12} className="flex-none text-blocked" /> : <ChevronDown size={12} className="flex-none" />}
       <span className="sr-only" role="status">{changing && says}</span>
     </button>
     {open && !changing && picker && <picker.Picker key={program} control={control} agent={pane.agent} part={open} button={button} />}

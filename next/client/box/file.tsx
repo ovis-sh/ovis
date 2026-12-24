@@ -1,15 +1,15 @@
 import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, WrapText } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { copy } from "../chat/code.tsx";
+import { copy } from "../copy.ts";
 import { BoxAddress, Markdown } from "../chat/markdown.tsx";
 import { keep, kept } from "../kept.ts";
 import { type Choice, More } from "../more.tsx";
-import { TOOL, useNarrow } from "../parts.tsx";
+import { useNarrow } from "../parts.tsx";
 import { address, download, openAlone } from "../way.ts";
 import { t } from "../words.ts";
 import { addressOf, folderOf, nameOf, type Opened, placed, placeIn, read, save, urlOf, wholePath } from "./files.ts";
 import { FolderBox } from "./folder.tsx";
-import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
+import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch, TOOL } from "./frame.tsx";
 import { Source } from "./source.tsx";
 
 type Text = Extract<Opened, { kind: "text" }>;
@@ -84,7 +84,7 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
 interface Given extends BoxProps { path: string }
 
 function Tools({ pane, path, whole, choices }: Omit<Given, "ends" | "pc"> & { whole: ReturnType<typeof useDownload>["whole"]; choices: readonly Choice[] }) {
-  return <More label={t.more} head={path} trigger={<Ellipsis size={18} />} choices={[
+  return <More label={t.more} head={path} look={TOOL} trigger={<Ellipsis size={18} />} choices={[
     ...choices, { icon: Link, label: t.copyPath, act: () => void copy(wholePath(pane, path)) }, { icon: Download, label: t.download, ...whole },
   ]} />;
 }

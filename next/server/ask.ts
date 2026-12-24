@@ -1,4 +1,4 @@
-/** `kind`: herdr-core's own word for why, as `conflict`. */
+/** `kind`: herdr-core's own word for why, as `conflict`, and `unsure` where it was asked and nobody knows whether it was done. */
 export class Refusal extends Error { constructor(message: string, readonly kind?: string) { super(message); } }
 
 /**
@@ -8,14 +8,15 @@ export class Refusal extends Error { constructor(message: string, readonly kind?
 export function ask(socket: string, method: string, params: object = {}, ms = 10_000): Promise<unknown> {
   const { promise, resolve, reject } = Promise.withResolvers<unknown>();
   const fail = (why: string, kind?: string): void => reject(new Refusal(`${method}: ${why}`, kind));
-  const timer = setTimeout(() => fail(`no answer in ${ms} ms`), ms);
+  const timer = setTimeout(() => fail(`no answer in ${ms} ms`, "unsure"), ms);
   let left = Buffer.from(`${JSON.stringify({ jsonrpc: "2.0", id: "1", method, params })}\n`);
   const parts: Buffer[] = [];
   /** A socket may take only the first part, and asks for the rest with `drain`. */
   const send = (connection: Bun.Socket): void => { left = left.subarray(Math.max(0, connection.write(left))); };
   // herdr reads a connection as soon as it is there, and one without a word yet only 100 ms later. So the line goes out
-  // from `open` itself: from the "connect" of node:net it came too late 9 times out of 10
-  const connecting = Bun.connect({ unix: socket, socket: {
+  // from `open` itself: from the "connect" of node:net it came too late 9 times out of 10. And it connects in a turn of its
+  // own, as `open` comes only after all that whoever got the answer before still does with it
+  const connecting = new Promise((resolve) => setImmediate(resolve)).then(() => Bun.connect({ unix: socket, socket: {
     open: send, drain: send,
     data(_, part) {
       const end = part.indexOf("\n");
@@ -25,11 +26,11 @@ export function ask(socket: string, method: string, params: object = {}, ms = 10
         const answer = JSON.parse(Buffer.concat(parts).toString()) as { result?: unknown; error?: { message: string; data?: { kind?: string } } };
         if (answer.error) fail(answer.error.message, answer.error.data?.kind);
         else resolve(answer.result);
-      } catch { fail("the answer is no JSON"); }
+      } catch { fail("the answer is no JSON", "unsure"); }
     },
-    error: (_, error) => fail(error.message),
-    close: () => fail("closed without an answer"),
-  } });
+    error: (_, error) => fail(error.message, "unsure"),
+    close: () => fail("closed without an answer", "unsure"),
+  } }));
   connecting.catch((error: Error) => fail(error.message));
   return promise.finally(() => {
     clearTimeout(timer);

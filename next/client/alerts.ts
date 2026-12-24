@@ -1,21 +1,23 @@
 import type { AlertDevice, AlertKey } from "../protocol/v1.ts";
 import { within } from "./outbox.ts";
 import { recall, remember } from "./remember.ts";
-import { settings } from "./settings.ts";
+import { alertsOf, alertsOff, setAlerts, settings } from "./settings.ts";
 import { fetch, SERVED } from "./way.ts";
 import { language } from "./words.ts";
+import { worker } from "./worker.ts";
 
-/** Whether somebody turned the alerts on, on this device. */
-const ON = "ovis:next-alerts";
-export const alertsOn = (): boolean => recall(ON) === "on" && canAlert() && Notification.permission === "granted";
+/** They could not be turned on when somebody last wanted that. */
+const FAILED = "ovis:next-alerts";
+/** On is what this browser allows and nobody turned off, here or in the old client: the two have one switch and one address at the push service, and the PC alerts for the one that was opened last. */
+const wanted = (): boolean => canAlert() && Notification.permission === "granted" && !alertsOff();
+export const alertsOn = (): boolean => wanted() && recall(FAILED) !== "failed";
 /** An iPhone can only as an app on the home screen, and a page without https nowhere. */
 export const canAlert = (): boolean => SERVED && "Notification" in window && "PushManager" in window && "serviceWorker" in navigator && "locks" in navigator;
 
 /** Only Chrome and what is built from it, on Android and on a PC, may show less after a push than before. */
 const TAKES_BACK = "userAgentData" in navigator;
 
-/** What to be told of. Who had them off in the old client and turns them on here gets the usual ones. */
-const WISHES: AlertDevice["wishes"] = { off: settings.silentPcs, ...settings.alerts ? { questions: settings.alerts.question || settings.alerts.permission, finished: settings.alerts.done, failed: settings.alerts.error } : { questions: true, finished: "long", failed: true } };
+const WISHES: AlertDevice["wishes"] = { off: settings.silentPcs, questions: alertsOf.question, permissions: alertsOf.permission, finished: alertsOf.done, failed: alertsOf.error, workers: alertsOf.workers };
 
 /** What the PC was told, for the worker, in the cache it has: a browser may give the device a new address while no page is open. */
 const kept = (): Promise<Cache> => caches.open("ovis-next");
@@ -27,19 +29,15 @@ const where = (endpoint = ""): string => `/v1/alerts${endpoint && `?endpoint=${e
 const inTurn = <T>(turn: () => Promise<T>) => navigator.locks.request("ovis-next-alerts", turn);
 
 /** At each start, as the browser and the PC may both have forgotten this device. */
-export const stayOn = async (): Promise<void> => { if (alertsOn()) await inTurn(async () => alertsOn() && subscribe()); };
+export const stayOn = async (): Promise<void> => { if (wanted()) await inTurn(async () => wanted() && subscribe()); };
 
 /** Asks the browser and tells the PC; false where the person or the browser says no. */
 export async function turnOn(): Promise<boolean> {
   // before any wait: Safari and Firefox ask only on a press
-  return canAlert() && await Notification.requestPermission() === "granted" && inTurn(subscribe);
-}
-
-/** This client's own worker once it runs. `ready` would hand out that of the old client on a page at `/next`, with the old client's alerts. */
-async function worker(): Promise<ServiceWorkerRegistration> {
-  const own = await navigator.serviceWorker.register("/next/sw.js"), next = own.installing ?? own.waiting;
-  if (!own.active && next) await new Promise<void>((resolve) => { next.addEventListener("statechange", () => { if (next.state === "activated") resolve(); }); });
-  return own;
+  if (!canAlert() || await Notification.requestPermission() !== "granted") return false;
+  setAlerts(true);
+  remember(FAILED, "failed");
+  return inTurn(subscribe);
 }
 
 async function subscribe(): Promise<boolean> {
@@ -57,7 +55,7 @@ async function subscribe(): Promise<boolean> {
     const device = { endpoint: endpoint!, keys: { p256dh: keys!["p256dh"]!, auth: keys!["auth"]! }, language, wishes: WISHES, ...TAKES_BACK ? { over: true } : {} } satisfies AlertDevice;
     const { ok, status } = await fetch(where(), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(device), signal: within(READY_MS) });
     if (ok) {
-      remember(ON, "on");
+      remember(FAILED, null);
       // without it only a new address waits for the next page
       await kept().then((all) => all.put(where(), new Response(JSON.stringify(device)))).catch((error: unknown) => { console.warn(error); });
       return true;
@@ -70,9 +68,9 @@ async function subscribe(): Promise<boolean> {
 }
 
 export const turnOff = (): Promise<void> => inTurn(async () => {
-  remember(ON, "off");
+  setAlerts(false);
   await kept().then((all) => all.delete(where())).catch((error: unknown) => { console.warn(error); });
-  const own = await navigator.serviceWorker.getRegistration("/next/"), subscription = own?.scope.endsWith("/next/") ? await own.pushManager.getSubscription() : null;
+  const subscription = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
   if (!subscription) return;
   // a PC that is off finds the address gone when it uses it next
   void fetch(where(subscription.endpoint), { method: "DELETE", keepalive: true }).catch(() => {});

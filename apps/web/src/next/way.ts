@@ -3,6 +3,7 @@ import { nextHome } from "../lib/nextShell.ts";
 import type { Saved } from "./files.ts";
 import type { PhonePc, PhonePcs } from "./pcs.ts";
 import { inNativeApp } from "../lib/nativeApp.ts";
+import { currentSurface } from "../lib/telemetrySurface.ts";
 import { reserveTab } from "../lib/externalLink.ts";
 import { ITSELF, ready, says, type Shown, until } from "./shown.ts";
 import { LateSocket } from "./socket.ts";
@@ -13,7 +14,9 @@ const HELD_MS = 60_000;
 /** The page of today's Ovis for the PC at `address`, or for that of `page`, and the pane there. `how`: "today", and it does not lead on to the new screens again. */
 export function todays(page: string, address = "", pane?: string, view?: string, how?: "today"): string {
   const [, id = page, behind = "local"] = /^\/pc\/([0-9a-f]{32})(?:\/pc\/([^/]+))?$/.exec(address) ?? [];
-  const place = new URLSearchParams({ ...how && { [how]: "" }, ...behind === "local" ? {} : { machine: decodeURIComponent(behind) }, ...pane === undefined ? {} : { pane }, ...view ? { view } : {} }).toString();
+  // with it today's page opens another pane there where this one is closed by now
+  const workspace = /^(.+):/.exec(pane ?? "")?.[1];
+  const place = new URLSearchParams({ ...how && { [how]: "" }, ...behind === "local" ? {} : { machine: decodeURIComponent(behind) }, ...pane === undefined ? how && address ? { sidebar: "shown" } : {} : { ...workspace && { ws: workspace }, pane }, ...view ? { view } : {} }).toString();
   return `/s/${id}/${place && `#${place}`}`;
 }
 
@@ -63,6 +66,7 @@ export function nextWay(shown: Shown, load: Promise<PhonePcs>): Way {
   return {
     ...reach(load, shown.page),
     home: nextHome(shown.page),
+    ...inNativeApp() ? { app: currentSurface() } : {},
     served: false,
     page: shown.page,
     pcs: shown,

@@ -54,10 +54,11 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
 // herdr-core is there with OVIS_TEST_HC_BIN
 for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(!here)(name, () => {
   let live: Live, turns: Turns, terminals: Terminals;
+  const typedInto: string[] = [];
   beforeAll(async () => {
     live = await start();
     turns = new Turns();
-    terminals = new Terminals(live.runtime, turns);
+    terminals = new Terminals(live.runtime, turns, (pane) => { typedInto.push(pane); });
   });
   afterAll(() => live[Symbol.asyncDispose]());
   const shell = (): Promise<string> => live.open(live.root, ["sh"]);
@@ -68,9 +69,11 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     const one = look(terminals, pane, { fit: "always" });
     expect(await one.size()).toBe("90x30");
     expect(one.words.slice(0, 3)).toEqual([{ type: "here", mark: one.mark, typed: null, goes_on: false, types: true }, { type: "screen", columns: 90, rows: 30, yours: true }, { type: "shown" }]);
+    expect(typedInto).not.toContain(pane);
     const start = "stty size; stty raw -echo; printf '\\033[?2004h'; exec cat -v\r";
     one.type(start);
     await one.shows("30 90 ");
+    expect(typedInto).toContain(pane);
     await Bun.sleep(200);
     // ctrl+b is herdr's own key, and `q` after it would leave
     for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "\x1b[200~c\x02d\x1b[201~\x02", ...KEYS, "!"]) one.type(part);
@@ -143,6 +146,15 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     const again = look(terminals, pane, wish);
     expect(await again.size()).not.toBe("50x20");
     again.leave();
+    // a mouse on its way over one window takes the size from no other. A press does
+    const left = look(terminals, pane, { columns: "80", rows: "20", fit: "always" }), right = look(terminals, pane, { columns: "100", rows: "25", fit: "always" });
+    await until(left.size, (size) => size === "100x25");
+    left.type("\x1b[<35;2;2M");
+    await until(() => left.typed(), Boolean);
+    expect(await right.size()).toBe("100x25");
+    left.type("\x1b[<0;2;2M");
+    await until(right.size, (size) => size === "80x20");
+    for (const one of [left, right]) one.leave();
   }, 30_000);
 
   it("goes on where a lost connection was: types what that sent once, tells how much that is, and shows only what is new", async () => {
@@ -290,9 +302,7 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
 
 for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: types into a program that stops in the middle of an update of the screen, and as much as anybody types at once`, async () => {
   await using live = await start();
-  // an attach reads what is no paste in small parts, and herdr throws away what is more than 1,024 of those before the program reads
-  const plain = name === "herdr" ? 300_000 : 1_100_000;
-  const pane = await live.open(live.root, ["sh", "-c", `stty raw -echo; printf '\\033[?2026h'; head -c 6; printf '\\033[?2026l'; head -c ${1_200_004 + plain} | tr -d x; exec cat`]);
+  const pane = await live.open(live.root, ["sh", "-c", "stty raw -echo; printf '\\033[?2026h'; head -c 6; printf '\\033[?2026l'; head -c 2300004 | tr -d x; exec cat"]);
   await Bun.sleep(300);
   // another size would end the update
   const one = look(new Terminals(live.runtime, new Turns()), pane);
@@ -303,7 +313,7 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   expect(Date.now() - from).toBeLessThan(12_000);
   // herdr itself takes no more than 1 MiB at once
   one.type(`\x1b[200~${"x".repeat(1_200_000)}가\x1b[201~`);
-  one.type(`${"x".repeat(plain)}!`);
+  one.type(`${"x".repeat(1_100_000)}!`);
   await one.shows("abcdef가!");
   one.leave();
 }, 30_000);
@@ -515,6 +525,11 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   await until(phone.size, (size) => Number(size?.split("x")[0]) > 100);
   expect(phone.words.findLast((word) => word.type === "screen")).toMatchObject({ yours: false });
   expect(await wants.size()).toBe("50x20");
+  // who uses it here has it again, and the window once nobody does
+  phone.say({ type: "size", columns: 45, rows: 22, wish: 1 });
+  await until(phone.size, (size) => size === "45x22");
+  phone.say({ type: "alone", wish: 2 });
+  await until(phone.size, (size) => Number(size?.split("x")[0]) > 100);
   // one who takes it away and wants no size gets that of the window, and not what the other made of it
   const taken = look(new Terminals(live.runtime, new Turns()), second, { take: "1" });
   await until(taken.size, (size) => size?.split("x").every((cells) => Number(cells) > 40) ?? false);

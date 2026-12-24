@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Alert, AlertWishes, Entity, Event, OtherPc, Pane, Question } from "../protocol/v1.ts";
 import { keyOf } from "../protocol/v1.ts";
-import { plain } from "../protocol/plain.ts";
+import { asksToAllow, plain } from "../protocol/plain.ts";
 import type { Counts } from "./counts.ts";
 import { writePrivate } from "./private.ts";
 import type { Listener, Push } from "./push.ts";
@@ -18,7 +18,7 @@ const MENDED_MS = 10_000;
 const MOST_LINES = 4, MOST_TEXT = 300;
 
 /** What a pane calls for: `mark` stays the same as long as it is the same thing, also when Ovis was started anew meanwhile. */
-interface Call { mark: string; kind: "question" | "finished" | "failed"; pane: Pane; question?: Question; due: number; to: string[]; /** It worked long enough that somebody has gone away. */ long: boolean }
+interface Call { mark: string; kind: "question" | "finished" | "failed"; pane: Pane; question?: Question; due: number; to: string[]; /** It worked long enough that somebody has gone away. */ long: boolean; /** The agent that gave it the work has finished too, which was told. */ told: boolean; /** It was there as its PC was first heard. */ first: boolean; /** Whom the earlier screens had told of it. */ passed: string[] }
 
 /** A PC whose panes may call: this one, whose `id` is null, or another one of its list. */
 export interface Source extends Omit<OtherPc, "id"> { id: string | null; listen(listener: (event: Event) => void): (() => void) | Promise<() => void> }
@@ -40,6 +40,9 @@ class Caller {
 
   /** `over`: this waits no more. */
   constructor(private readonly over: (call: Call) => void) {}
+
+  /** Whether an agent runs in the pane, as far as was heard. */
+  knows(pane: string): boolean { return !this.away && this.#panes.has(pane); }
 
   /** Nothing waits there any more, as far as anybody here can know. */
   end(): void { for (const call of [...this.calls.values()]) this.#end(call); }
@@ -85,12 +88,12 @@ class Caller {
     if (status === "blocked" && !question && before?.kind === "question") return;
     const ended = status === "done" ? pane.failed ? "failed" : "finished" : null;
     const kind = question ? "question" : ended, mark = question ? markOf(question) : ended;
-    if (before && before.mark === mark && (question || (pane.since ?? 0) - (before.pane.since ?? 0) < MENDED_MS)) { Object.assign(before, { pane, question }); return; }
+    if (before && before.mark === mark && (question || (pane.since ?? 0) - (before.pane.since ?? 0) < MENDED_MS)) { Object.assign(before, { pane, question, told: before.told || pane.finish === "told" }); return; }
     if (before) this.#end(before);
     if (!kind || !mark) return;
     // a finish that stood there already when Ovis was started is old news; a question is not
     const worked = kind === "finished" && began !== undefined ? now - began : 0, old = kind !== "question" && now < this.begun;
-    this.calls.set(id, { mark, kind, pane, ...question ? { question } : {}, due: old ? Infinity : now + (kind === "finished" ? LONG_MS : SHORT_MS), to: [], long: worked >= LONG_MS });
+    this.calls.set(id, { mark, kind, pane, ...question ? { question } : {}, due: old ? Infinity : now + (kind === "finished" ? LONG_MS : SHORT_MS), to: [], long: worked >= LONG_MS, told: pane.finish === "told", first: now < this.begun, passed: [] });
   }
 }
 
@@ -107,27 +110,48 @@ export class Alerts {
   /** What was told before Ovis was started anew, of the PCs that have not said yet whether it still waits. */
   #before: Told[] | undefined;
   #timer: ReturnType<typeof setInterval> | undefined;
+  #again: ReturnType<typeof setTimeout> | undefined;
+  #ended = false;
 
   /**
-   * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now. `counts` hears of each call that a device was sent.
+   * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now. `counts` hears of each call that a device was sent. `before`: whether the
+   * earlier screens told the device of the question that the pane asks now, and that it was told here.
    */
-  constructor(private readonly push: Push, private readonly file: string, private readonly sources: () => Source[], private readonly busy: () => boolean, private readonly counts?: Pick<Counts, "alert" | "now">) {}
+  constructor(private readonly push: Push, private readonly file: string, private readonly sources: () => Source[], private readonly busy: () => boolean, private readonly counts?: Pick<Counts, "alert" | "now">, private readonly before?: { told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void }) {}
+
+  /** Whether the device is told here of the pane: it subscribed here, and that PC is heard. Of a question (`asks`) only where it is seen here too. */
+  tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean {
+    const caller = this.#callers.get(pc ?? "")?.caller;
+    return caller?.knows(pane) === true && (!asks || caller.calls.get(pane)?.kind === "question") && this.push.has(endpoint);
+  }
 
   /** The lists are listened to while a device wants alerts, and never otherwise. To be called when that may have changed. */
   follow(): void {
+    if (this.#ended) return;
     const wanted = this.push.devices().length > 0;
     if (wanted && this.#before === undefined) {
       try { this.#before = JSON.parse(readFileSync(this.file, "utf8")) as Told[]; } catch { this.#before = []; /* the first start, or what waits is told once more */ }
       this.#timer = setInterval(() => this.#tell(), 1_000);
-    } else if (!wanted && this.#before) {
-      clearInterval(this.#timer);
-      this.#before = undefined;
-      for (const { leave } of this.#callers.values()) leave();
-      this.#callers.clear();
-    }
+    } else if (!wanted) this.#stop();
     if (wanted) this.#listen(this.sources());
     // nobody says when one that is kept out now is let in again
-    if (!wanted && this.push.known()) setTimeout(() => this.follow(), 60_000).unref();
+    clearTimeout(this.#again);
+    if (!wanted && this.push.known()) (this.#again = setTimeout(() => this.follow(), 60_000)).unref();
+  }
+
+  /** Ovis ends. */
+  end(): void {
+    this.#ended = true;
+    clearTimeout(this.#again);
+    this.#stop();
+  }
+
+  /** Listens to no list any more. */
+  #stop(): void {
+    clearInterval(this.#timer);
+    this.#before = undefined;
+    for (const { leave } of this.#callers.values()) leave();
+    this.#callers.clear();
   }
 
   /** Begins with the PCs that are new in the list, and ends with those that are gone from it. */
@@ -157,17 +181,28 @@ export class Alerts {
     for (const { of, caller } of this.#callers.values()) for (const call of caller.away ? [] : caller.calls.values()) {
       if (call.pane.quiet || (busy && now < call.due + HELD_MS)) continue;
       // one that says nothing of other PCs is an older client, which would answer on this one
-      const wants = ({ finished, questions, failed, off = of.id === null ? [] : undefined }: AlertWishes): boolean => off?.every((pc) => pc !== of.server && pc !== of.name) === true
-        && (call.kind === "question" ? questions : call.kind === "failed" ? failed : finished === "always" || (finished === "long" && call.long));
+      const wants = ({ finished, questions, permissions = questions, failed, workers, off = of.id === null ? [] : undefined }: AlertWishes): boolean => {
+        const { finish } = call.pane;
+        if (off?.every((pc) => pc !== of.server && pc !== of.name) !== true) return false;
+        if (call.kind !== "finished") return call.question ? asksToAllow(call.question) ? permissions : questions : failed;
+        // one that is held is due later: the agent that heard of it tells its own finish, or never will
+        return (workers || !(call.told || finish === "held")) && (finished === "always" || (finished === "long" && (call.long || finish === "long")));
+      };
       const since = this.counts?.now().since ?? undefined;
       // between two tries it may have been answered, muted, or no more wished for
       const alertFor = ({ wishes, language, answers }: Listener): Alert | null => caller.calls.get(call.pane.id) === call && !call.pane.quiet && wants(wishes) ? alertOf(of, call, { language, answers: answers && !caller.watch }, since) : null;
       for (const device of devices) {
-        const early = call.kind === "finished" && device.wishes.finished === "always" ? LONG_MS - SHORT_MS : 0;
-        if (call.to.includes(device.endpoint) || !wants(device.wishes) || now < call.due - early) continue;
-        call.to.push(device.endpoint);
+        const due = call.due - (call.kind === "finished" && device.wishes.finished === "always" ? LONG_MS - SHORT_MS : 0);
+        // what was over before it subscribed is no news to it
+        const { endpoint, since: joined } = device, asks = call.kind === "question";
+        if (call.to.includes(endpoint) || call.passed.includes(endpoint) || !wants(device.wishes) || now < due || (!asks && due < joined)) continue;
+        if (asks && (call.first || call.due - SHORT_MS < joined) && this.before?.told(endpoint, call.pane.id, of.id)) { call.passed.push(endpoint); continue; }
+        call.to.push(endpoint);
         this.#keep();
-        void this.push.send(device.endpoint, alertFor, call.kind !== "finished").then((taken) => { if (taken && since !== undefined) this.counts!.alert("delivered", since); });
+        void this.push.send(endpoint, alertFor, call.kind !== "finished").then((taken) => {
+          if (taken && asks) this.before?.tell(endpoint, call.pane.id, of.id);
+          if (taken && since !== undefined) this.counts!.alert("delivered", since);
+        });
       }
     }
   }

@@ -1,19 +1,28 @@
-/** Opens the new Ovis while its PC is off or far: keeps the newest page and the page's own files, and nothing of /v1. */
-const PAGE = "/next/";
+/**
+ * What these screens have in the one service worker of this Ovis: `/sw.js` is that of the earlier screens with this behind
+ * it (scripts/service-worker-build.ts), so names of the two never meet. It leaves their pages and their alerts alone.
+ *
+ * It opens the page while its PC is off or far: keeps the newest one and its own files, and nothing of /v1.
+ */
+const PAGE = "/next/", OURS = /^\/next(?:\/|$)/;
 /** So long the PC may take before the kept page is shown instead. */
 const PATIENCE_MS = 1_500;
 const cache = caches.open("ovis-next");
 /** Under this name it has what the PC was told of this device for its alerts (next/client/alerts.ts). */
 const DEVICE = "/v1/alerts";
 
-// the page that installs this one came past it, so it is read once more: here, for while it activates every page waits
-self.addEventListener("install", (event) => { event.waitUntil(fetch(PAGE).then(keep).catch(() => {}).then(() => self.skipWaiting())); });
+self.addEventListener("install", () => { self.skipWaiting(); });
 self.addEventListener("activate", (event) => { event.waitUntil(self.clients.claim()); });
+// the first page came past this one and says so: it is read once more. Whoever never opens it is spared that
+self.addEventListener("message", (event) => {
+  if (event.data?.keep === PAGE) event.waitUntil(cache.then((all) => all.match(PAGE)).then((kept) => kept ? undefined : fetch(PAGE).then(keep)).catch(() => {}));
+});
 
 self.addEventListener("fetch", (event) => {
   const { request } = event, { origin, pathname } = new URL(request.url);
   if (request.method !== "GET" || origin !== location.origin) return;
-  if (request.mode === "navigate") event.respondWith(page(event));
+  // a file that is opened alone or drawn in a frame is a page of its own, and so is the way back from a sign-in
+  if (request.mode === "navigate") { if (OURS.test(pathname)) event.respondWith(page(event)); }
   else if (pathname.startsWith("/next/assets/")) event.respondWith(file(request));
 });
 
@@ -39,6 +48,9 @@ async function file(request) {
   return answer;
 }
 
+/** What draws diagrams, formulas and pictures is larger than all else together: it is kept once there was one to draw. */
+const LARGE = /\/(?:diagram|maths|katex|picture)-/;
+
 /** One page after the other: each lets go of the files that are not its own. */
 let keeping = Promise.resolve();
 const keep = (answer) => keeping = keeping.then(() => keepPage(answer)).catch(() => {});
@@ -55,7 +67,7 @@ async function keepPage(answer) {
   const code = await Promise.all(files.map(async (path) => (await all.match(path)).text()));
   const named = new Set([...code.join().matchAll(/(?:assets|[`"']\.)\/([\w.-]+\.(?:png|js|css))/g)].map(([, name]) => `/next/assets/${name}`));
   // one that is not to be had takes no other with it: it is asked for again when it is needed
-  await Promise.all([...named].map((path) => all.add(path).catch(() => {})));
+  await Promise.all([...named].filter((path) => !LARGE.test(path)).map((path) => all.add(path).catch(() => {})));
   await all.put(PAGE, answer);
   // letters stay: they are many files, and the same in the next page
   for (const { url } of await all.keys()) if (!url.endsWith(".woff2") && ![PAGE, DEVICE, ...files, ...named].includes(new URL(url).pathname)) await all.delete(url);
@@ -72,11 +84,18 @@ const OVER_MS = 8_000;
 const LOOKS = { icon: "/icons/icon-192.png?v=sheep2", badge: "/icons/badge-96.png?v=sheep2" };
 const quiet = (alert, body) => self.registration.showNotification(alert.title ?? "Ovis", { ...LOOKS, body, tag: alert.tag, silent: true, renotify: false, data: { ...alert, buttons: [] } });
 
-self.addEventListener("push", (event) => { event.waitUntil(event.data.json().kind === "over" ? takeBack(event.data.json()) : call(event.data.json())); });
+/** Those of the earlier screens have no mark. */
+const ours = (alert) => typeof alert?.mark === "string";
+
+self.addEventListener("push", (event) => {
+  const alert = event.data?.json();
+  if (ours(alert)) event.waitUntil(alert.kind === "over" ? takeBack(alert) : call(alert));
+});
 self.addEventListener("notificationclick", (event) => {
   const { data } = event.notification, option = event.action;
+  if (!ours(data)) return;
   event.notification.close();
-  event.waitUntil(option ? answer(data, option) : open(data));
+  event.waitUntil(option ? answer(data, option) : Promise.all([open(data), tapped(data)]));
 });
 
 /** The browser gave this device a new address, perhaps while no page is open: the PC is told as the page told it (next/client/alerts.ts). */
@@ -151,6 +170,9 @@ async function unanswered(alert, body) {
   // what the pane calls for now says more
   if ((await self.registration.getNotifications({ tag: alert.tag })).length === 0) await quiet(alert, body);
 }
+
+/** That it was tapped is for the anonymous counts, and told only where the PC counted as it sent this. */
+const tapped = async ({ since }) => since !== undefined && fetch("/v1/alerts/opened", { method: "POST", body: JSON.stringify({ since }) }).catch(() => {});
 
 /** Of two taps the last one counts, whichever window comes to the front first. */
 let taps = 0;

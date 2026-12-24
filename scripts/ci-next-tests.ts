@@ -29,7 +29,7 @@ export const NOT: readonly string[] = [
   "apps/host/socket-handlers.conventions.test.ts", "apps/web/src/conventions.test.ts", "apps/web/src/lib/i18n.test.ts",
   "packages/mux/relay-e2ee.spike.test.ts", "scripts/app-shell.test.ts", "scripts/bench/bench.test.ts", "scripts/build-cache.test.ts",
   "scripts/check-report.test.ts", "scripts/check.test.ts", "scripts/guards/lint-declarations.test.ts", "scripts/image-text-scan.test.ts",
-  "scripts/native-matrix.test.ts", "scripts/ovis-site.test.ts", "scripts/plugin-stop-forms.test.ts", "scripts/pty-sidecar.test.ts",
+  "scripts/native-matrix.test.ts", "scripts/ovis-site.test.ts", "scripts/pty-sidecar.test.ts",
   "scripts/ratchets/growth.test.ts", "scripts/ratchets/moves.test.ts", "scripts/ratchets/tighten.test.ts", "scripts/release-guards.test.ts",
   "scripts/release-upload.test.ts", "scripts/self-hosted-runner.test.ts", "scripts/size-budgets.test.ts", "scripts/source-scan.test.ts",
   "scripts/source-upgrade-probe.test.ts", "scripts/status-lifetime.test.ts", "scripts/unit-batch.test.ts", "scripts/verify-attach-join.test.ts",

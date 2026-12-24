@@ -1,9 +1,15 @@
 import { expect, it } from "bun:test";
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { agentOf } from "../agents/index.ts";
 import { panesIn } from "../protocol/shape.ts";
 import type { Change, Shape } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { LIVE, until } from "./live.fixture.ts";
+import type { Runtime } from "./runtime.ts";
+import { Turns } from "./turns.ts";
+import { change as begin } from "./work.ts";
 
 // herdr-core is there with OVIS_TEST_HC_BIN
 for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs, splits, names, shares out and closes them, and the list shows each`, async () => {
@@ -53,7 +59,21 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
   expect(await change({ do: "name_tab", tab: (await shown()).tabs[1]!.id, name: "Logs" })).toBe("(a|60(b/30c)) Logsd");
   expect((await runtime.read()).panes.map(({ folder }) => folder)).toEqual([root, root, root, root]);
 
-  const given = async () => (await runtime.read()).panes.find(({ id }) => id === first)!.given;
+  // a tab goes before another one, or behind them all
+  const tabs = (await shown()).tabs.map(({ id }) => id);
+  expect(await change({ do: "place_tab", tab: tabs[1]!, before: tabs[0]! })).toBe("Logsd (a|60(b/30c))");
+  expect(await change({ do: "place_tab", tab: tabs[1]!, before: null })).toBe("(a|60(b/30c)) Logsd");
+  expect(await runtime.change({ do: "place_tab", tab: tabs[1]!, before: "gone" }).then(() => null, (error: Error) => error.message)).not.toBeNull();
+  // the workspace works where it did, whichever tab is its first now
+  const elsewhere = await runtime.change({ do: "new_tab", workspace, folder: tmpdir() }), folder = async () => (await runtime.read()).workspaces[0]!.folder, before = await folder();
+  const own = (await runtime.read()).tabs.find(({ shape }) => panesIn(shape).includes(elsewhere!))!.id;
+  await runtime.change({ do: "place_tab", tab: own, before: tabs[0]! });
+  expect([(await runtime.read()).workspaces[0]!.tabs[0], await folder()]).toEqual([own, before]);
+  await runtime.change({ do: "close_tab", tab: own });
+  await change({ do: "name_workspace", workspace, name: "Till" });
+  expect((await runtime.read()).workspaces[0]!.name).toBe("Till");
+
+  const given = async () => { const pane = (await runtime.read()).panes.find(({ id }) => id === first)!; expect(pane.named === true).toBe(pane.given === "Main"); return pane.given; };
   await change({ do: "name", pane: first, name: "Main" });
   expect(await given()).toBe("Main");
   await change({ do: "name", pane: first, name: "" });
@@ -98,10 +118,47 @@ it.skipIf(!LIVE[0].here)("herdr 1: the last pane of a repository does not take t
   const pane = await live.open(shop, ["sh"]), id = (await runtime.read()).workspaces[0]!.id;
   await ask(socket, "worktree.create", { workspace_id: id, branch: "retry", path: join(root, "retry"), trust_repository: true });
   const { workspaces } = await until(() => runtime.read(), ({ workspaces }) => workspaces.length === 2);
-  for (const closes of [{ do: "close", pane }, { do: "close_tab", tab: workspaces[0]!.tabs[0]! }] as const) expect(await runtime.change(closes).catch((error: Error) => error.message)).toMatch(/worktrees/);
+  for (const closes of [{ do: "close", pane }, { do: "close_tab", tab: workspaces[0]!.tabs[0]! }, { do: "close_workspace", workspace: id }] as const) expect(await runtime.change(closes).catch((error: Error) => error.message)).toMatch(/worktrees/);
   expect((await runtime.read()).workspaces.length).toBe(2);
   // one of them alone may close, and then the repository's own
   await runtime.change({ do: "close", pane: workspaces[1]!.panes[0]! });
   await runtime.change({ do: "close", pane });
   expect((await runtime.read()).workspaces).toEqual([]);
+}, 60_000);
+
+for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens a workspace in a folder, starts an agent in it, and closes all of it`, async () => {
+  await using live = await start();
+  const { runtime, root } = live, claude = agentOf("claude")!, own = { ...claude }, stays = new AbortController().signal;
+  const shop = join(root, "shop");
+  mkdirSync(shop);
+  // what a shell works out itself was typed as a command, and nothing around it
+  Object.assign(claude, { start: ({ resume }: { resume?: string }) => ["expr", "40", "+", resume ?? "0"] });
+  try {
+    const pane = (await begin(runtime, { do: "new_workspace", folder: shop, start: { agent: "claude", resume: "2" } }, new Turns(), stays))!;
+    await until(() => runtime.history(pane, 50), (text) => /^42$/m.test(text));
+    const { workspaces, panes } = await runtime.read(), made = workspaces.find((workspace) => workspace.panes.includes(pane))!;
+    expect([made.name, made.folder, panes.find(({ id }) => id === pane)?.folder]).toEqual(["shop", shop, shop]);
+    const beside = (await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), stays))!;
+    await until(() => runtime.history(beside, 50), (text) => /^40$/m.test(text));
+
+    const said = (wanted: Parameters<typeof begin>[1]) => begin(runtime, wanted, new Turns(), stays).then(() => null, (error: Error) => error.message);
+    expect(await said({ do: "new_workspace", folder: join(root, "nowhere") })).toContain("There is no folder");
+    expect(await said({ do: "new_tab", workspace: made.id, start: { agent: "nobody" } })).toBe("Nobody knows how to start nobody");
+    expect((await runtime.read()).workspaces.find(({ id }) => id === made.id)!.panes).toEqual([pane, beside]);
+    // one that lost its access meanwhile starts nothing any more
+    const over = new AbortController(), losing: Runtime = { ...runtime, type: (...typed) => { over.abort(new Error("no access")); return runtime.type(...typed); } };
+    expect(await begin(losing, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), over.signal).catch((error: Error) => error.message)).toMatch(/nothing was started.*no access/);
+    const { workspaces: [now] } = await runtime.read(), lost = now!.panes.at(-1)!;
+    await Bun.sleep(300);
+    expect(await runtime.history(lost, 50)).not.toMatch(/40/);
+    // what a start-up file runs would take the command
+    if (process.platform === "linux") {
+      await Bun.write(join(root, ".bashrc"), "echo ready; cat\n");
+      const held: Runtime = { ...runtime, change: () => live.open(shop, ["bash"]) };
+      expect(await begin(held, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), stays).catch((error: Error) => error.message)).toMatch(/shows no prompt/);
+    }
+
+    await begin(runtime, { do: "close_workspace", workspace: made.id }, new Turns(), stays);
+    await until(async () => (await runtime.read()).workspaces.every(({ id }) => id !== made.id));
+  } finally { Object.assign(claude, own); }
 }, 60_000);

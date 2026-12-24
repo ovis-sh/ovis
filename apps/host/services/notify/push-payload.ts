@@ -306,6 +306,14 @@ export interface PushService {
   onTerminalsLost(machineId?: string): Promise<void>;
   onFailed(paneId: string, machineId?: string, failedBeforeQueuedTurn?: true): Promise<void>;
   mutesChanged(): void;
+  /** The alerts of the new screens (next/server), which come to the same subscription. A device is told by the ones it subscribed with last, and by these of what those do not know of (`tells`); its choices hold for both. */
+  besideNew(alerts: { tells(endpoint: string, machineId: string, paneId: string, asks: boolean): boolean; wish(endpoint: string, alerts: AlertPrefs): void; drop(endpoint: string): void }): void;
+  /** The device is told by these alone from now on. */
+  takeOver(endpoint: string): void;
+  /** Whether the device was told here of the question that the pane asks now. */
+  told(endpoint: string, machineId: string, paneId: string): boolean;
+  /** It was told of it by the new screens. */
+  tell(endpoint: string, machineId: string, paneId: string): void;
   settled(): Promise<void>;
 }
 
@@ -327,6 +335,8 @@ export interface PushServiceOptions {
   clock?: AlertClock;
   canDeliver?: (deviceId: string | null | undefined) => boolean;
   inUse?: () => boolean;
+  /** Whether a window in use tells by itself of a terminal that ended; the pages of the new client do not. Left out: it does. */
+  endsShown?: () => boolean;
   muted?: (machineId: string, paneId: string) => boolean;
   /** how a finish of the pane is alerted, where that is not as anybody's (HerdrPane `finish_alert`) */
   finishAlert?: (machineId: string, paneId: string) => string | undefined;

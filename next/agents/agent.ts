@@ -50,6 +50,18 @@ export interface Agent {
    * title only tells what it does now. Without this function all of the title is the name.
    */
   topic?(title: string): string | null | undefined;
+  /**
+   * Reads the answer it is writing from its screen, handed one look after the other: an answer longer than the screen is
+   * put together. null where the screen shows none, or it is not certain that these are the agent's words.
+   */
+  writes?(): (screen: Screen) => Written | null;
+  /**
+   * The same from the program itself, where a server of its own tells it to whoever listens: calls `hear` with what it
+   * writes in the conversation of `record`, null for nothing, until the function it gives back is called. No screen is
+   * read for it, and the text is Markdown as the agent writes it, whose end may have signs that are not closed yet.
+   * Without a `record` it is not known yet which one it will be: for a server that does not repeat what was before.
+   */
+  tells?(record: string | null, hear: (written: Written | null) => void): () => void;
   /** The next message it proposes by itself. */
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */
@@ -66,6 +78,9 @@ export interface Agent {
   runs?(screen: Screen, recorded: Runs | null): Runs;
   models?: ModelChoice;
 
+  /** How it is asked something beside its conversation. */
+  aside?: Aside;
+
   /** What it does for a message that starts with `/` and one of these names, in `folder`. */
   commands?(folder: string): Promise<Command[]>;
 
@@ -78,6 +93,19 @@ export interface Agent {
   staysAtWork?: true;
   /** What is left of its accounts' allowance. */
   limits?: Limits;
+}
+
+interface Run { argv: readonly string[]; input: string; folder: string; env?: Readonly<Record<string, string>>; /** What it keeps all the same, where that is known before. */ left?: string }
+/** A run of its own command without a terminal, that may only read, starts nothing of the person's own that it can do without, answers once and leaves nothing behind: neither in the conversation nor beside it. */
+export interface Aside {
+  /** The run has the whole conversation. Without this it is told the end of it in words. */
+  copies?: true;
+  /** `record` is the conversation, `folder` where its pane works. What `words` says goes to the standard input as `input`: everybody on this PC can read the arguments of a command. */
+  run(record: string, folder: string, words: string, signal: AbortSignal): Run | Promise<Run>;
+  /** What one line of its output says: the last `text` is the answer, unless it `failed` or the run did not end well. `left` names what the run keeps all the same. */
+  read(line: string): { text?: string; failed?: true; left?: string } | undefined;
+  /** Takes that away; `signal` when there is no more time for it. */
+  clear?(left: string, signal: AbortSignal): Promise<unknown>;
 }
 
 export interface Limits {
@@ -112,6 +140,9 @@ export type Ask = (url: string, headers?: Record<string, string>, body?: unknown
 
 export type Command = Commands["commands"][number];
 
+/** The words an agent has written since its last call of a tool, as Markdown; `part` is another number for others. `over`: it writes no more of them, and its record has them soon, if it does not yet. */
+export interface Written { part: number; text: string; over?: boolean }
+
 /** What a terminal shows, a line per row, with its colours (SGR) as far as the runtime gives them. */
 export type Screen = string;
 
@@ -143,6 +174,21 @@ export interface Records {
   detail(record: string, entry: string): Promise<string | null>;
   /** Another one whenever the record has changed: cheap enough to ask of every candidate, every second. */
   mark(record: string): Promise<string>;
+  /** What a person knows the conversation by who wants to go on with it; null for one nobody said anything in, or a helper's. */
+  about(record: string): Promise<About | null>;
+  /** A conversation may be open in another folder than the one it is looked for in. */
+  anywhere?: true;
+}
+
+export interface About {
+  /** What `start` goes on with it by. */
+  resume: string;
+  /** The folder it was in, and the others it worked in too. */
+  folder: string;
+  others?: string[];
+  title: string;
+  /** When something was last said in it. */
+  at: number;
 }
 
 /** What the runtime knows of the program in a pane. */
@@ -152,6 +198,8 @@ export interface Running {
   processes: readonly { pid: number; argv: readonly string[] }[];
   /** The conversation herdr reports for it: an id, or a file. */
   session: string | null;
+  /** No program: somebody looks for the earlier conversations of the folder, of which there may be many. */
+  past?: true;
 }
 
 export interface Stretch {
@@ -167,6 +215,8 @@ export interface Stretch {
   background?: true | "unknown";
   /** When it goes on by itself, as its last turn set. */
   wakes?: number;
+  /** What commands printed that were to open a pull request: its address often stands nowhere else. */
+  opened?: { at: number | null; text: string }[];
   /** The model and the effort as these lines say them last. */
   runs?: Runs;
 }
