@@ -23,7 +23,7 @@ export function Maths({ tex, block, written }: { tex: string; block: boolean; wr
     try {
       const html = tooMuch(tex) ? null : katex.renderToString(tex, { displayMode: block, strict: "ignore", maxSize: 30, maxExpand: 500 });
       // it has no bound for what is moved the other way
-      return html && /:-?\d{3,}(?:\.\d+)?em/.test(html) ? null : html;
+      return html && /:-?(?:\d{3,}(?:\.\d+)?|[\d.]+e\+?\d+)em/.test(html) ? null : html;
     } catch { return null; }
   }, [tex, block]);
   if (html === null) return <>{written}</>;
