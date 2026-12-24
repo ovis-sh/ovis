@@ -58,8 +58,8 @@ export interface NativeScroller {
   reset(): void;
   sync(state: NativeScrollSync): void;
   redrawSelection(selection: RowSelection): void;
-  /** paints the mounted rows of these kept lines again from the engine (what was drawn over them goes) */
-  redrawLines(lines: Iterable<number>): void;
+  /** paints the mounted rows of these kept lines again from the engine (what was drawn over them goes), or all of them */
+  redrawLines(lines?: Iterable<number>): void;
   dispose(): void;
 }
 
@@ -523,7 +523,7 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
         }
       }
     },
-    redrawLines(lines) {
+    redrawLines(lines = byLine.keys()) {
       if (!active || disposed) return;
       for (const line of lines) {
         const entry = byLine.get(line);

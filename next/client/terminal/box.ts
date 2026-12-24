@@ -5,6 +5,7 @@ import { t } from "./words.ts";
 import { type Grid, isHere, TerminalConnection } from "./connection.ts";
 import { type Count, Finder } from "./finder.ts";
 import { keyboardIsUp, keyboardTakes } from "./keyboard.ts";
+import { addKorean } from "./korean.ts";
 import { colorsNow, keepSize, keepWrap, SIZES, smallScreen, terminalSettings as settings } from "./settings.ts";
 import { attachTouch } from "./touch.ts";
 
@@ -74,7 +75,7 @@ const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.colu
 let here = false;
 const fonts = (): Promise<void> => Promise.all(["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))).then(() => { here = true; }, () => {});
 /** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
-export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
+export const fontsReady = (): Promise<unknown> => Promise.race([Promise.all([fonts(), addKorean()]), new Promise((done) => setTimeout(done, 1_500))]);
 
 /** One terminal on the page: the engine that draws it, its connection, the fingers on it, and how it fits the room there is. */
 export class TerminalBox {
