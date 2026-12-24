@@ -30,7 +30,7 @@ const font = all["terminalFontFamily"];
 /** What somebody could choose to keep of the old lines. */
 const HISTORY_MB = [2, 5, 10, 20, 50];
 const speed = within(all["terminalWheelSpeed"], 1, 10);
-const MODE_KEY = "ovis:terminal-display-mode", SIDEWAYS_KEY = "ovis:mirror-wrap";
+const MODE_KEY = "ovis:terminal-display-mode", SIDEWAYS_KEY = "ovis:mirror-wrap", LINE_KEY = "ovis:next-terminal-input";
 const mode = saved(MODE_KEY);
 const custom = saved("ovis:key-bar-custom-style");
 const items: readonly KeyBarItem[] = storedKeyBar(saved, recordedKeyBar(all), Array.isArray(all["keyBarItems"]) || Array.isArray(all["keyBarExtras"])).keyBarItems;
@@ -54,7 +54,7 @@ export const terminalSettings = {
    */
   wide: mode === "original" || mode === "wrap" ? mode : !touch ? "fit" : saved(SIDEWAYS_KEY) === false ? "original" : "wrap",
   /** What is typed goes into a line of its own first, and to the terminal once it is whole. */
-  line: all["terminalInputMode"] === "line",
+  line: (all["terminalInputMode"] ?? saved(LINE_KEY)) === "line",
   /** An answer the screen does not show, as a password, is typed into a field of its own. */
   hiddenField: chosen("ovis:terminal-password-field", touch),
   /** A tap on the terminal leaves the keyboard down; its button brings it. */
@@ -68,12 +68,12 @@ export const terminalSettings = {
   floats: keyBarFloats(items, custom === "lean" ? "lean" : "full"),
 };
 
-/** Keeps what the line's button was last pressed for in the record the old client keeps, where there is one. */
+/** Keeps what the line's button was last pressed for in the record the old client keeps, where there is one: a part of it would be a choice of all the rest. */
 export function keepLine(line: boolean): void {
   terminalSettings.line = line;
-  const now = saved("ovis:settings");
-  if (typeof now !== "object" || now === null) return;
-  remember("ovis:settings", JSON.stringify({ ...now, terminalInputMode: line ? "line" : "direct" }));
+  const now = saved("ovis:settings"), mode = line ? "line" : "direct";
+  if (typeof now === "object" && now !== null) remember("ovis:settings", JSON.stringify({ ...now, terminalInputMode: mode }));
+  else remember(LINE_KEY, JSON.stringify(mode));
 }
 
 /** Keeps whether the lines of a wider terminal are broken here, for the old client too. */

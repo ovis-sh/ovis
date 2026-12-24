@@ -125,12 +125,11 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   term.textarea?.setAttribute("autocomplete", "off");
   /** the person moved the view: it stays until they type or ask for the end */
   let moved = false;
-  /** Back to the cursor, as far to the left as it still shows. */
+  /** Back to the cursor, as far to the left as it still shows, with room for what is typed next. */
   const back = (): void => {
-    if (!moved) return;
     moved = false;
     const width = grid.offsetWidth / term.cols, at = grid.offsetLeft + text.cursorX * width;
-    if (!fold.active && (at < host.scrollLeft || at + width > host.scrollLeft + host.clientWidth)) host.scrollLeft = at + width - host.clientWidth;
+    if (!fold.active && (at < host.scrollLeft || at + 2 * width > host.scrollLeft + host.clientWidth)) host.scrollLeft = at + 8 * width - host.clientWidth;
   };
   // a prompt that was printed and not read yet counts for the key that is typed now
   const isSecret = (): boolean => { reads.now(); return secret !== null; };
@@ -140,6 +139,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     options.typed(bytes, mouse);
   } });
   off.push(typing.detach);
+  // what a keyboard composes stands at the cursor before any of it is typed
+  on(host, "compositionstart", back, { capture: true });
   const grid = term.element!.querySelector<HTMLElement>(".xterm-screen")!;
 
   // ── The part of a grid larger than its box that shows ──

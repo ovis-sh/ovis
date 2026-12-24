@@ -26,6 +26,8 @@ export const useKeyboardHeld = (): boolean => useSyncExternalStore((changed) => 
 /** How tall the window is without a keyboard, by its width: an iPhone's takes a part of what shows, and Android's makes the page itself shorter. */
 const whole = new Map<number, number>();
 let wasUp = false, takes = 0;
+/** Turned with the keyboard up, how tall the window is without it is not known: the least that showed since. */
+let least = Infinity;
 /** How much of the window's height the keyboard takes. */
 export const keyboardTakes = (): number => takes;
 const measure = (): void => {
@@ -33,9 +35,12 @@ const measure = (): void => {
   const { innerWidth: width, innerHeight: height } = window, before = whole.get(width);
   // it goes a moment after its field has lost the focus, and stays when the phone is turned
   const types = document.activeElement?.matches("input, textarea, [contenteditable]"), hidden = types || wasUp ? Math.max(before ?? 0, height) - view.height : 0;
-  const up = hidden > LEAST_PX || (wasUp && types === true && before === undefined);
+  const turned = wasUp && types === true && before === undefined;
+  least = turned ? Math.min(least, view.height) : Infinity;
+  const up = hidden > LEAST_PX || (turned && view.height < least + LEAST_PX);
   takes = up ? hidden : 0;
-  if (!up) whole.set(width, height);
+  // one that comes up slowly makes the page a little shorter many times
+  if (!up && !(types && before !== undefined && height < before)) whole.set(width, height);
   keyboard.measure(up);
   // the engine reads it there
   document.documentElement.toggleAttribute("data-keyboard", up);

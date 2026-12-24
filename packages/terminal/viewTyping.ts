@@ -41,7 +41,6 @@ export function keyBytes(key: string, held: StickyModifiers, { arrows, otherKeys
 /** Letters that come as close together as this an agent takes for a paste, and an Enter after them for one more line of it. In brackets they are what they are. */
 const PASTE_MS: Readonly<Record<string, number>> = { codex: 8 };
 const BURST = /^[\p{L}\p{M}\p{N} ]{2,64}$/u;
-const mouse = (data: string): boolean => data.startsWith("\x1b[<") || data.startsWith("\x1b[M");
 const KOREAN = /\p{Script=Hangul}/u;
 const HANGUL = /^[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]$/u;
 
@@ -51,8 +50,7 @@ const ENTER_AFTER_MS = 150;
 export interface TypingOptions {
   touch: boolean;
   agent: () => string | null;
-  /** what the person typed, pasted or clicked, as the program is to read it */
-  /** `mouse`: it is a report of the mouse */
+  /** what the person typed, pasted or clicked, as the program is to read it. `mouse`: it is a report of the mouse */
   typed: (bytes: Uint8Array<ArrayBuffer>, mouse: boolean) => void;
   /** a key pressed on the terminal: false keeps it from the program */
   key: (event: KeyboardEvent) => boolean;
@@ -112,7 +110,7 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     byPerson = false;
     const typed = said(data);
     if (typed === null) return;
-    if (!mouse(typed)) noteTyped(options.pc, options.pane, typed, secret(), (line) => echoed(beforeCursor(text.active()), line));
+    if (!byMouse) noteTyped(options.pc, options.pane, typed, secret(), (line) => echoed(beforeCursor(text.active()), line));
     options.typed(utf8.encode(typed), byMouse);
   });
   // a mouse report in the old encoding: one byte a character
@@ -158,11 +156,13 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     event.preventDefault();
     type(to);
   });
-  on("paste", () => {
-    // a word whose end is still to come would be lost with what stands in the field
-    commit();
-    pasting = true;
-    queueMicrotask(() => { pasting = false; });
+  // the engine's own way with it does not know that it is a paste and no key, for which Ctrl may be held
+  on("paste", (event) => {
+    const pasted = event.clipboardData?.getData("text/plain");
+    if (!pasted) return;
+    event.preventDefault();
+    event.stopPropagation();
+    paste(pasted);
   }, true);
 
   // the engine empties its field when the focus goes, and would lose the last word of a keyboard that composes
@@ -218,6 +218,7 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     try { term.input(bytes); } finally { raw = false; }
   };
   const paste = (pasted: string): void => {
+    // a word whose end is still to come would be lost with what stands in the field
     commit();
     pasting = true;
     try { term.paste(pasted); } finally { pasting = false; }

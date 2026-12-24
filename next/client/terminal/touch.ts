@@ -33,8 +33,8 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
   /** what a swipe is ahead of the last step of the wheel */
   let rest = 0;
   let marked: Range | null = null, ended: number | null = null;
-  /** `off`: how far the finger is from the letter it moves the mark by. */
-  let mark: { anchor: Range | Cell; at: At; off: At; edge?: ReturnType<typeof setTimeout> | undefined } | null = null;
+  /** `off`: how far the finger is from the letter it moves the mark by. `goes`: it has moved since, and may take the old lines along at an edge. */
+  let mark: { anchor: Range | Cell; at: At; off: At; goes: boolean; edge?: ReturnType<typeof setTimeout> | undefined } | null = null;
 
   const turn = (steps: number, at: At): void => {
     const into = view.swipesIn;
@@ -53,9 +53,9 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
   const stop = (): void => { fling.cancel(); pacer.cancel(); };
 
   // ── Marking ──
-  /** Where that place is now: as the oldest lines go, all rows go up, and what is marked with them. */
+  /** Where that place is now: as the oldest lines go, all rows go up, and what is marked with them. What was in one of those begins with the first that is left. */
   const now = <T extends Range | Cell>(place: T): T => {
-    const by = ended === null ? 0 : (view.markEnds ?? ended) - ended, up = (cell: Cell): Cell => ({ ...cell, row: Math.max(0, cell.row + by) });
+    const by = ended === null ? 0 : (view.markEnds ?? ended) - ended, up = (cell: Cell): Cell => cell.row + by < 0 ? { row: 0, col: 0 } : { ...cell, row: cell.row + by };
     return ("row" in place ? up(place) : { start: up(place.start), end: up(place.end) }) as T;
   };
   const follow = (): void => {
@@ -76,10 +76,10 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
     }, EDGE_MS);
   };
   /** How far the old lines are to move, as the finger is at an edge. */
-  const beyond = (): number => mark ? edgeScrollDelta(mark.at.clientY, box.getBoundingClientRect(), view.cell[1] / devicePixelRatio) : 0;
-  const begin = (anchor: Range | Cell, at: At, off: At = { clientX: 0, clientY: 0 }): void => {
+  const beyond = (): number => mark?.goes ? edgeScrollDelta(mark.at.clientY, box.getBoundingClientRect(), view.cell[1] / devicePixelRatio) : 0;
+  const begin = (anchor: Range | Cell, at: At, off?: At): void => {
     stop();
-    mark = { anchor, at, off };
+    mark = { anchor, at, off: off ?? { clientX: 0, clientY: 0 }, goes: off !== undefined };
     does.marks(true);
     follow();
   };
@@ -88,10 +88,11 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
     mark = null;
     does.marks(false);
   };
-  /** The handle at one side of what is marked: the other side stays, wherever this one goes, and this one goes as far as the finger does. */
-  const handle = (side: "start" | "end", { clientX, clientY }: At): Stroke["grabbed"] => {
-    const at = view.handles(box)?.[side], { left, top } = box.getBoundingClientRect();
-    if (!marked || !at) return undefined;
+  /** The nearer end of what is marked, as both lie over each other where that is one letter: the other end stays, wherever this one goes, and this one goes as far as the finger does. */
+  const handle = ({ clientX, clientY }: At): Stroke["grabbed"] => {
+    const ends = view.handles(box), { left, top } = box.getBoundingClientRect();
+    if (!marked || !ends) return undefined;
+    const far = ({ x, y }: { x: number; y: number }): number => Math.hypot(clientX - left - x, clientY - top - y), side = far(ends.start) <= far(ends.end) ? "start" : "end", at = ends[side];
     marked = now(marked);
     ended = view.markEnds;
     return { anchor: side === "start" ? marked.end : marked.start, off: { clientX: clientX - left - at.x + (side === "start" ? -1 : 1), clientY: clientY - top - at.y + at.height / 2 } };
@@ -138,10 +139,9 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
     speed.add(event.timeStamp, 0);
     rest = 0;
     stroke = { id, x: clientX, y: clientY, at, into: view.swipesIn, way: "none", caught };
-    const side = target.closest<HTMLElement>("[data-mark]")?.dataset["mark"];
-    if (side) {
+    if (target.closest("[data-mark]")) {
       take(event);
-      const grabbed = handle(side === "start" ? "start" : "end", at);
+      const grabbed = handle(at);
       if (grabbed) stroke.grabbed = grabbed;
       else stroke = null;
       return;
@@ -178,7 +178,11 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
     if (stroke.way === "native") return;
     take(event);
     stroke.at = at;
-    if (mark) { mark.at = at; return follow(); }
+    if (mark) {
+      mark.at = at;
+      mark.goes ||= Math.hypot(across, down) >= FLING_SLOP_PX;
+      return follow();
+    }
     if (stroke.way === "across") { view.pan(before.clientX - clientX, 0); return; }
     // what was swiped in one program is not for the next one
     if (stroke.into !== view.swipesIn) {
@@ -186,6 +190,7 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
       rest = 0;
       pacer.cancel();
       speed.reset();
+      return;
     }
     speed.add(event.timeStamp, down);
     move(clientY - before.clientY, at);
