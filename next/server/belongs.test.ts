@@ -67,6 +67,34 @@ it("takes no row that anybody may have for a conversation where its newest line 
   expect(belongs(shown(...others), [others, login], 0).thin).toBe(false);
 });
 
+it("knows a conversation by the rest of a long line that began above the terminal", () => {
+  const letter = (of: string): string => Array.from({ length: 90 }, (_, at) => `${of} number ${at}`).join(", "), rest = (line: string): string => line.slice(-900).match(/.{1,60}/g)!.join("\n");
+  const [one, two] = [letter("The shop"), letter("The blog")], exchange = ["Now run the tests", "They pass."], short = ["hi", ...exchange];
+  // where nothing else has room, and where others had the same words since, the known one or not
+  expect(belongs(rest(one), [[...login, two], [...login, one]], 1)).toMatchObject({ at: 1, ahead: false });
+  expect(belongs(shown(rest(one), "• Done."), [short, [...login, one, "Done."]]).at).toBe(1);
+  for (const known of [-1, 0, 1, 2]) expect(belongs(shown(rest(one), ...exchange), [[...invoice, two, ...exchange], short, [...invoice, one, ...exchange]], known).at).toBe(2);
+  // also below what a program keeps in the first row
+  expect(belongs(shown("› Write the letter", rest(one)), [short, [...login, one]], -1, false, "", 1).at).toBe(1);
+  // but not one that only ends like it
+  expect(belongs(shown(rest(one), "Done."), [[...login, `Another letter, and all the shops, up to ${one.slice(-100)}`, "Done."]]).at).toBe(-1);
+});
+
+it("takes the one that is named where two agree alike, and only there", () => {
+  const steps = ["Fix it", "I look at it.", "Go on", "It is fixed."], drawn = ["│ a diagram that no record has │", "› Go on", "• It is fixed."], other = ["Go on", "It is fixed."];
+  const of = (terminal: readonly string[], records: readonly (readonly string[])[], known: number, named: number): number => belongs(shown(...terminal), records, known, false, "", named).at;
+  expect([of(drawn, [other, steps], -1, -1), of(drawn, [other, steps], -1, 1), of(drawn, [other, steps], 1, 1), of(other, [other, other], -1, 1)]).toEqual([0, 1, 1, 1]);
+  // what is named is the one before for a while, or for good after a fork: the screen knows better
+  const before = ["Build the shop", "The shop stands."];
+  expect([of(steps, [before, steps], -1, 0), of([...before, ...other], [before, [...before, ...other]], -1, 0), of(drawn, [[...steps, "And the door", "It is shut."], steps], -1, 0)]).toEqual([1, 1, 1]);
+  expect([of(drawn, [before], -1, 0), of(drawn, [before], 0, 0)]).toEqual([-1, -1]);
+  // the known one counts for as much: of a fork the one it began from stays named
+  expect([of(drawn, [[...before, ...steps], steps, other], 1, 0)]).toEqual([1]);
+  // its long last line is enough, as it is of the known one
+  const long = "All ten steps are done, checked and written down in the plan.", many = [...Array.from({ length: 10 }, (_, at) => `Step ${at + 1} is done and checked.`), long];
+  expect([of([long], [login, many], -1, -1), of([long], [login, many], -1, 1)]).toEqual([-1, 1]);
+});
+
 it("knows the call that a dialog shows a part of", () => {
   const whole = "command: cd shop &&\ntouch part-40 && \\\ntouch part-41\ndescription: Create the parts";
   expect(holds(whole, "touch part-40 && \\\ntouch part-41\n\nCreate the parts")).toBe(true);

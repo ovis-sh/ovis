@@ -8,6 +8,8 @@ const NEWEST = 12, LOWEST = 3;
  * as a row of its own.
  */
 const LONG = 12, HEAD = 40;
+/** In one of so many first rows a terminal goes on with what began above it: Codex keeps the start of one's last message there. */
+const KEPT = 4;
 
 /**
  * Which of these records a terminal shows, by the lines each says it would show, oldest first; `at` -1 for none. The lowest
@@ -15,9 +17,10 @@ const LONG = 12, HEAD = 40;
  * of two records begin alike, a place is only that one's which goes on there as the terminal does. `known` is the one
  * that agreed last, `just` when that was only a moment ago. `ahead`: it is `known`, though a fork of it has more of what is
  * there. `thin`: so little speaks for it that the program itself knows better, where it tells. `said` stands in the line for
- * messages and is no evidence: any conversation may have had the same words.
+ * messages and is no evidence: any conversation may have had the same words. `named` is the one that herdr names, which may
+ * be the one before: some agents tell of another only once something is said in it.
  */
-export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = ""): { at: number; ahead: boolean; thin: boolean } {
+export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = "", named = -1): { at: number; ahead: boolean; thin: boolean } {
   const rows = terminal.split("\n").map(bare).filter(Boolean), text = rows.join("");
   let length = 0;
   const starts = rows.map((row) => (length += row.length) - row.length);
@@ -32,7 +35,10 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
       if (much === line.length) much += LONG;
       if (much > most) { best = at; most = much; }
     }
-    return [best, most];
+    if (best >= 0 || line.length <= HEAD) return [best, most];
+    // it may begin above the terminal, which then begins with the rest of it, below what a program keeps in the first rows
+    const rest = text.lastIndexOf(line.slice(-HEAD)), end = rest + HEAD, from = rest < 0 ? undefined : starts.slice(0, KEPT).find((at) => at <= rest && line.endsWith(text.slice(at, end)));
+    return from === undefined ? [-1, 0] : [from, end - from];
   };
   const top = new Map<number, number>(), unsent = said.split("\n").map(bare);
   const found = records.map((lines) => {
@@ -50,17 +56,18 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
   const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST);
   /** Where the newest lines are the same, as of two agents that gave the same long answer: in how many places they stand with those before them. */
   const older = (index: number, least = 1): number => new Set([...new Set(records[index]!.map(bare))].flatMap((line) => line.length >= least && !unsent.includes(line) ? place(line)[0] : []).filter((at) => at >= 0)).size;
-  let best = -1, most = [0, 0, 0], agrees = false;
+  let best = -1, most = [0, 0, 0, 0], agrees = false;
   for (const [index, { all, fit, ends, last, places }] of found.entries()) {
     // a third of them, where two or more have room. Or the very last one with another, or alone where it is a long one of the
-    // known record: a diagram is drawn as no record has it, and may push the rest away
+    // known record or the named one: a diagram is drawn as no record has it, and may push the rest away
     const some = places.size >= (index === known ? 1 : Math.min(all, 2));
-    if (!(some && places.size * 3 >= (fit > 1 ? fit : all)) && !(ends && ((index === known && last >= HEAD) || places.size > 1 || older(index, LONG) > (last < LONG ? 0 : 1)))) continue;
+    if (!(some && places.size * 3 >= (fit > 1 ? fit : all)) && !(ends && (([known, named].includes(index) && last >= HEAD) || places.size > 1 || older(index, LONG) > (last < LONG ? 0 : 1)))) continue;
     const own = [...places].flatMap(([at, much]) => much === top.get(at) ? [at] : []);
     if (own.length === 0) continue;
     if (index === known) agrees = true;
-    // then how many there are, and how few are missing. Of two that say the same it is the known one, then the likelier, which comes first
-    const here = [lowest.filter((at) => own.includes(at)).length, own.length, own.length / all];
+    // then how many there are, then whether it is named and ends there, or is known where one is named, then how few are
+    // missing. Of two that say the same it is the known one, then the likelier, which comes first
+    const here = [lowest.filter((at) => own.includes(at)).length, own.length, Number(ends && named >= 0 && [known, named].includes(index)), own.length / all];
     const differs = here.findIndex((value, at) => value !== most[at]);
     if (differs < 0 ? older(index) + (index === known ? 0.5 : 0) > older(best) : here[differs]! > most[differs]!) { best = index; most = here; }
   }
