@@ -35,6 +35,8 @@ export class ScriptedPc {
   saving: Promise<void> = Promise.resolve();
   /** The same for a new file or folder, and how many were asked for. */
   making: Promise<void> = Promise.resolve();
+  /** Folders in which it makes nothing. */
+  readonly locked = new Set<string>();
   made = 0;
   changes: Changes | null = null;
   agents: Agents["agents"] = [];
@@ -296,7 +298,7 @@ export class ScriptedPc {
     if (text === undefined) {
       const below = [...this.files.keys()].filter((file) => file.startsWith(`${path}/`)).map((file) => file.slice(path.length + 1));
       const names = [...new Set(below.map((file) => file.split("/")[0]!))], entries = names.map((name) => ({ name, folder: !below.includes(name), size: 1, changed: 0 }));
-      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder, { headers: { allow: "GET, PUT" } }) : none(404, "not_found");
+      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder, { headers: { allow: this.locked.has(path) ? "GET" : "GET, PUT" } }) : none(404, "not_found");
     }
     const tag = (text: string): string => `"${Bun.hash(text)}"`;
     if (request.method === "PUT") {

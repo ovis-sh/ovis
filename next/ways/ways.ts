@@ -2156,6 +2156,7 @@ export const WAYS: Ways = {
   "new work: a new project gets its folder from a phone, a hidden folder is found, and so is every recent one": { async walk({ page, pc, open }) {
     pc.files.set("/home/me/.config/app/a.md", "");
     pc.files.set("/home/me/shop/old/a.md", "");
+    pc.locked.add("/home/me");
     await open("/next/");
     // today's Ovis keeps them too
     await page.evaluate("localStorage.setItem('ovis:recent-directories:local', JSON.stringify(Array.from({ length: 9 }, (_, n) => `/srv/work${n}`)))");
@@ -2172,6 +2173,8 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Folder above" }).tap();
     await see(page.getByRole("button", { name: "shop", exact: true }));
     ok(!await page.getByRole("button", { name: ".config" }).isVisible());
+    // this one takes nothing
+    equal(await page.getByRole("button", { name: "New folder" }).count(), 0);
     await page.getByRole("button", { name: "Show hidden files" }).tap();
     await see(page.getByRole("button", { name: ".config" }));
     await page.getByRole("button", { name: "shop", exact: true }).tap();
@@ -2197,12 +2200,17 @@ export const WAYS: Ways = {
       await gone(name);
     }
     ok(await begin.isEnabled());
-    answer();
-    await until(() => pc.made === 4);
-    await page.waitForTimeout(100);
-    equal(await folder.inputValue(), "/home/me/shop");
     await page.getByRole("button", { name: "Browse" }).tap();
     await page.getByRole("button", { name: "New folder" }).tap();
+    await name.fill("left4");
+    await page.getByRole("button", { name: "Make", exact: true }).tap();
+    await until(() => pc.made === 5);
+    await page.getByRole("button", { name: "old", exact: true }).tap();
+    answer();
+    await page.waitForTimeout(300);
+    equal(await folder.inputValue(), "/home/me/shop/old");
+    await page.getByRole("button", { name: "Folder above" }).tap();
+    await see(page.getByRole("button", { name: "left4", exact: true }));
     // Enter there begins nothing, and what was made is the folder that is meant
     await name.fill("새 가게/api");
     await name.press("Enter");

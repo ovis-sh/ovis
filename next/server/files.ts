@@ -118,10 +118,12 @@ export class Files {
     let above = dirname(named);
     for (; dirname(above) !== above && !await lstat(above).catch(() => null); above = dirname(above)) missing.unshift(basename(above));
     const real = join(await this.reach(above, folder ?? ""), ...missing), parent = dirname(real);
-    if (isSecret(named) || (await namesOf(real)).some(isSecret) || await this.#isKept([named, real])) throw secret();
+    const names = [named, ...await namesOf(real)];
+    if (names.some(isSecret) || await this.#isKept(names)) throw secret();
     // Windows writes some names as others, and some of them are devices
     if (WINDOWS && missing.some((name) => /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name))) throw new Refused(400, "invalid", "Windows has no such name");
-    if ((folder === null && what === "file") || !await this.#takes(real, folder)) throw new Refused(403, "outside", "Only below the pane's folder something can be made");
+    // Git's own folder may lie elsewhere, and only its link have that name
+    if ((folder === null && what === "file") || parts(named).includes(".git") || !await this.#takes(real, folder)) throw new Refused(403, "outside", "Only below the pane's folder something can be made");
     if (access?.aborted) throw revoked();
     try {
       if (missing.length > 1) await mkdir(parent, { recursive: true });

@@ -107,6 +107,12 @@ it("makes a folder for new work without a pane, also in one's own folder, and no
   // folders of keys are closed also while they are not there, by any way to write them
   symlinkSync(home, join(root, "way"));
   for (const path of [".aws", ".AWS/x", ".codex/more"]) for (const from of [home, "~", join(root, "way")]) expect([path, from, await why(files.make(`${from}/${path}`, null, "folder"))]).toEqual([path, from, "secret"]);
+  at.mockReturnValue(join(root, "way"));
+  expect(await why(files.make(join(home, ".aws"), null, "folder"))).toBe("secret");
+  at.mockReturnValue(home);
+  mkdirSync(join(root, "gitdir"));
+  symlinkSync(join(root, "gitdir"), join(home, "new/.git"));
+  expect(await why(files.make(join(home, "new/.git/hooks"), null, "folder"))).toBe("outside");
   expect(await Promise.all([home, join(shop, ".git"), join(root, "way/new")].map(async (path) => (await files.read(path, null)).headers.get("allow")))).toEqual(["GET, PUT", "GET", "GET, PUT"]);
   for (const [path, what, code] of [[join(home, "new"), "folder", "exists"], [join(home, "a.md"), "file", "outside"], ["app", "folder", "invalid"], [join(home, ".ssh/more"), "folder", "secret"], [join(shop, ".git/more"), "folder", "outside"]] as const) {
     expect([path, await why(files.make(path, null, what))]).toEqual([path, code]);

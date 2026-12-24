@@ -77,7 +77,7 @@ function Form({ pc, workspace, covered, earlier, tree: wants, setTree, children 
   const known = recent(pc);
   const [folder, pickFolder] = useState(workspace ? workFolder(pc, workspace) : known[0] ?? "~"), [browsing, setBrowsing] = useState(false), [every, showEvery] = useState(false), [pressed, setPressed] = useState(false), [meant, setMeant] = useState<string | null>(null);
   // work begun now would begin beside the folder somebody just gives a name
-  const [naming, setNaming] = useState<Naming>(null), making = useRef<AbortController>(null), unmade = asksName(naming);
+  const [naming, setNaming] = useState<Naming>(null), making = useRef<AbortController>(null);
   /** Whoever goes elsewhere meanwhile, or thinks better of it, is not led into it. */
   const unname = (then: (naming: Naming) => Naming): void => { making.current?.abort(); setNaming(then); };
   const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, draft = `${pc.address}|${workspace?.id ?? ""}`, [planned, setPlanned] = useState(() => drafts.get(draft) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT));
@@ -110,7 +110,7 @@ function Form({ pc, workspace, covered, earlier, tree: wants, setTree, children 
   const tree = workspace || from || meant !== null ? wants : null;
   const plan = (tree: Tree): void => { drafts.set(draft, tree); setPlanned(tree); };
   // terminals that are in no workspace have no folder in common, but a worktree has its own
-  const asks = workspace?.folder === undefined && !(workspace && tree);
+  const asks = workspace?.folder === undefined && !(workspace && tree), unmade = asks && naming !== null && naming.name.trim() !== "";
   const start = async (change: Change): Promise<void> => {
     unname(() => null);
     setState({ sending: true });
@@ -254,7 +254,6 @@ function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: stri
 
 /** The name of a folder that is to be made, while it is written and until it is there. */
 type Naming = { name: string; making?: true; why?: string } | null;
-const asksName = (naming: Naming): boolean => naming !== null && naming.name.trim() !== "";
 
 /** The folders in a folder: a tap goes into one, which is then the one that is meant. A new one is made in it. */
 function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcView; at: string; naming: Naming; setNaming: (naming: Naming) => void; making: RefObject<AbortController | null>; unname: (then: (naming: Naming) => Naming) => void; onPick: (folder: string) => void }) {
@@ -303,7 +302,7 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
           if (event.key === "Enter") { event.preventDefault(); void store(); }
           if (event.key === "Escape") { event.stopPropagation(); unname(() => null); }
         }} />
-      {asksName(naming) && <button type="button" className={`${TOOL} text-accent disabled:opacity-50`} disabled={naming.making} aria-label={files.make} title={files.make} onClick={() => void store()}><Check size={16} /></button>}
+      {naming.name.trim() && <button type="button" className={`${TOOL} text-accent disabled:opacity-50`} disabled={naming.making} aria-label={files.make} title={files.make} onClick={() => void store()}><Check size={16} /></button>}
       <button type="button" className={TOOL} aria-label={t.cancel} title={t.cancel} onClick={() => unname(() => null)}><X size={16} /></button></div>}
     {naming?.why && <p role="alert" className="flex-none py-1 pl-8 text-sm text-blocked">{t.noFile[naming.why as keyof typeof t.noFile] ?? files.notMade}</p>}
     <div className="min-h-0 overflow-y-auto overscroll-contain">
