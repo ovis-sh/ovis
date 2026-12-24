@@ -1,4 +1,4 @@
-import type { Change, Find, Found as Place, Pane, Pc, Status, Tab, Workspace } from "../protocol/v1.ts";
+import type { Change, Find, Found as Place, Pane, Pc, Status, Tab, Workspace, Worktree } from "../protocol/v1.ts";
 import type { Grid, Terminal } from "./terminal.ts";
 
 /**
@@ -66,6 +66,8 @@ export interface Runtime {
   open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
   /** Changes the tabs, and answers the pane it made. When it fails, the error says why, for a person. `access` ends when whoever wants it may not any more. */
   change(change: Change, access?: AbortSignal): Promise<string | null>;
+  /** The checkouts of the repository a workspace is in. */
+  worktrees?(workspace: string): Promise<Worktree[]>;
   /** The id it has for a pane itself, where that is not the one it tells. */
   own?(pane: string): string;
   /** Whether somebody looks at it who is not here, as far as the runtime tells. */
