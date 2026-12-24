@@ -17,7 +17,6 @@ import { oldName, recall, remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
 import { lastOpen, saved } from "../settings.ts";
 import sheep from "../sheep.svg?no-inline";
-import { Usage } from "../usage.tsx";
 import { use, used } from "../used.ts";
 import { fetch, FIRST_HERE, HOME, isOwn, PAGE, settingsAt, today } from "../way.ts";
 import { clock, t } from "../words.ts";
@@ -25,7 +24,7 @@ import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.t
 import { Agents } from "./agents.tsx";
 import { Behind, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, TREE, troubleIn } from "./rows.tsx";
 
-const useNewHere = later(() => import("../new-here.tsx"));
+const useNewHere = later(() => import("../new-here.tsx")), useUsage = later(() => import("../usage.tsx"));
 /** Whoever knows the earlier screens is told once that these are new. */
 // who has seen no pane in the earlier screens does not know them; a browser that keeps nothing cannot say, and would be told at every load
 const KNOWS_EARLIER = recall("ovis:last-viewed-pane") !== null;
@@ -47,7 +46,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   const seen = useSyncExternalStore(read.subscribe, read.panes);
   /** What is looked for; null while nobody looks for anything. */
   const [wanted, setWanted] = useState<string | null>(null);
-  const [isOpen, fold] = useFolds(), menu = useListMenu(false);
+  const [isOpen, fold] = useFolds(), menu = useListMenu(false), usage = useUsage();
   /** Whether the worktrees of a workspace show: until somebody folds them here, as they did on the old client's list. */
   const isUnfolded = (pc: PcView, { id, repo }: Workspace): boolean => isOpen(`${pc.address}|${id}`, recall(`ovis:worktree-group-collapsed:${oldName(pc.address)}:${repo?.id}`) !== "1");
   /** What the menu of a row is known by. A device that may only watch gets none, but to hide a PC. */
@@ -111,7 +110,8 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
 
   const on = pcAt(all, chosen) ?? own, keys = written("search")?.replaceAll("+", " ").replace("Shift", "⇧");
   const plus = isOn(on) && canBegin(all, on) && <a className={`${BUTTON} text-dim`} href={`${HOME}${on.address}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
-  if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></section>;
+  const folds = hide && <button type="button" {...use("sidebar_by_button")} className={`${BUTTON} text-dim`} aria-label={t.hideList} title={t.hideList} onClick={hide}><PanelLeft size={16} /></button>;
+  if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-2">{folds && <div className="flex justify-end">{folds}</div>}<p className="p-6">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></p></section>;
   return (
     <section tabIndex={-1} className="list flex h-full min-h-0 flex-col border-hair bg-chrome pl-safe text-sm outline-none max-wide:border-r touch:text-base" aria-label={t.workspaces}>
       {narrow && <Restarted pcs={all} />}
@@ -130,7 +130,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
           {keys && !wanted && <kbd aria-hidden className={`flex-none font-sans touch:hidden ${SMALL}`}>{keys}</kbd>}
         </label>
         {plus}
-        {hide && <button type="button" {...use("sidebar_by_button")} className={`${BUTTON} text-dim`} aria-label={t.hideList} title={t.hideList} onClick={hide}><PanelLeft size={16} /></button>}
+        {folds}
       </div>
       <div className="flex min-h-0 flex-1 basis-0 flex-col" style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
         <div className="scrolls min-h-0 flex-1 pb-2 pl-2">
@@ -174,7 +174,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">
           <SettingsLink size={16} on={all.some(({ connection }) => connection === "live")} />
           <PcButton {...{ all, pcs, on, own }} backAt={(pc) => lastOf(workspacesOf(pc).flatMap((workspace) => allOf(pc, workspace)))} />
-          <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} /><Usage pcs={all.filter(({ twin }) => !twin)} /></div>
+          <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} />{usage && <usage.Usage pcs={all.filter(({ twin }) => !twin)} />}</div>
         </div>
       </footer>
     </section>
