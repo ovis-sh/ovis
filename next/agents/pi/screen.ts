@@ -8,10 +8,13 @@ const PICK = /^↑↓ navigate enter (?:select|save) esc(?:ape)?\/ctrl\+c cancel
 const WRITE = /^enter submit esc(?:ape)?\/ctrl\+c cancel$/;
 const LIST = /^Enter to select · \S+ to set as default · \S+ to cancel$/i;
 
-/** What stands between the two last rules, where pi has its input line or, instead of it, a dialog. */
-function slot(lines: readonly string[]): { inner: string[]; end: number; columns: number } | null {
+/**
+ * What stands between the two last rules, where pi has its input line or, instead of it, a dialog. A dialog has the same
+ * rule over and under it, all the way across: a shorter one stands in the command it asks about, which must be told whole.
+ */
+function slot(lines: readonly string[], dialog = false): { inner: string[]; end: number; columns: number } | null {
   const end = lines.findLastIndex((line) => RULE.test(line));
-  const start = lines.findLastIndex((line, at) => at < end && RULE.test(line));
+  const start = lines.findLastIndex((line, at) => at < end && (dialog ? line === lines[end] : RULE.test(line)));
   // under it are the folder, the counts and what extensions say
   return start < 0 ? null : { inner: lines.slice(start + 1, end), end, columns: Bun.stringWidth(lines[end]!) };
 }
@@ -21,7 +24,7 @@ function slot(lines: readonly string[]): { inner: string[]; end: number; columns
  * `→` at one of them or a line to write on, and the keys. `/model` and `/thinking` add a line to search by.
  */
 function dialogOn(screen: Screen): Dialog | null {
-  const found = slot(linesOf(screen));
+  const found = slot(linesOf(screen), true);
   if (!found) return null;
   const { inner, columns } = found, parts = paragraphs(inner);
   const keys = joined(parts.pop() ?? []).replace(/ +/g, " ");
@@ -35,8 +38,8 @@ function dialogOn(screen: Screen): Dialog | null {
   }
   if (!PICK.test(keys) && !WRITE.test(keys)) return null;
   const answers = parts.pop() ?? [];
-  // the seconds that are left count down at the end of the words
-  const words = parts.map((part) => unwrapped(part, columns - 2).join("\n")).join("\n\n").replace(/\s*\(\d+s\)$/, "");
+  // the seconds that are left count down at the end of the words, but not of a command that is asked about
+  const words = parts.map((part) => unwrapped(part, columns - 2).join("\n")).join("\n\n").replace(/^(?!Permission required: )([^]*?)\s*\(\d+s\)$/, "$1");
   const [text, ...more] = words.split("\n");
   if (!text) return null;
   const about = more.join("\n").trim() || null;
