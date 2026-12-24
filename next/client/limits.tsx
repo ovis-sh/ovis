@@ -21,7 +21,7 @@ interface Shown { chosen: Choice; change: (some: Partial<Choice>) => void; now: 
 const QUIET_MS = 31_000;
 
 /** Every account with all its limits and when they come back, over the button that has the short of it. */
-export function Limits({ pcs, services, chosen, change, now, tapped, children }: Shown & { pcs: readonly PcView[]; services: readonly [agent: string, accounts: Account[]][]; tapped: boolean; children: ReactElement }) {
+export function Limits({ pcs, services, chosen, change, now, children }: Shown & { pcs: readonly PcView[]; services: readonly [agent: string, accounts: Account[]][]; children: ReactElement }) {
   const [asking, setAsking] = useState(false), shown = sourcesOf(pcs, chosen.source), read = Math.max(0, ...services.flatMap(([, accounts]) => accounts.map((account) => account.read ?? 0)));
   const askAgain = (): void => {
     setAsking(true);
@@ -32,11 +32,9 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
   useEffect(() => { again.current = askAgain; });
   /** The account that somebody signs in to again. */
   const [renewed, renew] = useState<Account | null>(null);
-  // it takes the place of the button that was pressed while this was loading
   const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => { if (tapped) button.current?.focus({ preventScroll: true }); }, []);
   return <>
-    <Popover.Root defaultOpen={tapped}>
+    <Popover.Root>
       <Popover.Trigger ref={button} render={children} />
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={6} collisionPadding={12} className="z-10">
