@@ -74,7 +74,7 @@ const en = {
   reading: "Read", source: "Source", noWrap: "Do not wrap lines", copyAll: "Copy all of it", copyPath: "Copy path", download: "Download", openAlone: "Open in a tab of its own", notShown: "Ovis cannot show this file.",
   changedFiles: (n: number) => `Changed files ${n}`, unchanged: (n: number) => `${n} unchanged ${n === 1 ? "line" : "lines"}`, sideBySide: "Chat and terminal side by side",
   // a note on a changed line
-  lineAt: { added: (n: number) => `Added line ${n}`, removed: (n: number) => `Removed line ${n}`, unchanged: (n: number) => `Unchanged line ${n}` }, pickLine: "Pick a line to add a note.", addNote: "Add a note", note: "Note",
+  lineAt: { added: (n: number) => `Added line ${n}`, removed: (n: number) => `Removed line ${n}`, unchanged: (n: number) => `Unchanged line ${n}` }, pickLine: "Pick a line to add a note.", pickByKeys: "Arrow keys pick one, Enter writes.", addNote: "Add a note", note: "Note",
   aboutThisLine: "What should the agent know about this line?", addToMessage: "Add to next message", noteAdded: (chat: string) => `Note added. It goes first in your next message to “${chat}”.`, noteNotKept: "This note could not be saved on this device.",
   close: "Close", pin: "Keep it here", unpin: "Do not keep it here", widthOfBoxes: "Width of the boxes. Drag it, or double-click to put it back",
   webPage: "Web page", reload: "Load again", whichPage: "Address on this PC", onlyLocalPages: "Only a page this PC serves opens here, such as localhost:5173.", notFramed: "This page comes over http, and a browser does not show it inside Ovis, which came over https.", onOtherPc: (name: string) => `Only ${name} itself reaches this page.`,
@@ -155,7 +155,7 @@ const ko: Words = {
   notCommitted: "커밋 전", wholeBranch: "브랜치 전체", nothingChanged: "바뀐 것이 없어요.", what: { new: "새 파일", added: "추가됨", changed: "바뀜", renamed: "이름 바뀜", deleted: "지워짐", conflict: "충돌" },
   reading: "읽기", source: "원문", noWrap: "줄 바꿈 끄기", copyAll: "전체 복사", copyPath: "경로 복사", download: "내려받기", openAlone: "새 탭에서 열기", notShown: "Ovis가 보여 줄 수 없는 파일이에요.",
   changedFiles: (n) => `바뀐 파일 ${n}`, unchanged: (n) => `그대로인 줄 ${n}개`, sideBySide: "채팅과 터미널 나란히",
-  lineAt: { added: (n) => `추가된 줄 ${n}`, removed: (n) => `삭제된 줄 ${n}`, unchanged: (n) => `변경 없는 줄 ${n}` }, pickLine: "메모할 줄을 선택하세요.", addNote: "메모 추가", note: "메모",
+  lineAt: { added: (n) => `추가된 줄 ${n}`, removed: (n) => `삭제된 줄 ${n}`, unchanged: (n) => `변경 없는 줄 ${n}` }, pickLine: "메모할 줄을 선택하세요.", pickByKeys: "화살표 키로 고르고 Enter로 씁니다.", addNote: "메모 추가", note: "메모",
   aboutThisLine: "이 줄에 대해 에이전트가 알아야 할 점은?", addToMessage: "다음 메시지에 추가", noteAdded: (chat) => `메모를 추가했습니다. “${chat}”에 보내는 다음 메시지 맨 앞에 들어갑니다.`, noteNotKept: "이 기기에 메모를 저장할 수 없습니다.",
   close: "닫기", pin: "여기에 고정", unpin: "고정 풀기", widthOfBoxes: "상자 너비. 끌어서 바꾸고, 두 번 누르면 처음대로",
   webPage: "웹 페이지", reload: "다시 불러오기", whichPage: "이 PC에서의 주소", onlyLocalPages: "이 PC가 띄운 페이지만 여기서 열려요. 예: localhost:5173", notFramed: "http로 오는 페이지라서, https로 연 Ovis 안에는 브라우저가 보여 주지 않아요.", onOtherPc: (name) => `${name}에서만 열리는 페이지예요.`,

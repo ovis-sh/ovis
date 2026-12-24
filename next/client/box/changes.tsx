@@ -40,7 +40,7 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
   return <Frame icon={GitCompare} name={files?.length ? t.changedFiles(files.length) : t.changes} place={files?.length ? <Counts added={count("added")} removed={count("removed")} /> : undefined} {...ends}
     tools={<Switch label={t.changes}>{[false, true].map((of) => <button key={String(of)} type="button" className={PART_OF_SWITCH} aria-pressed={branch === of} onClick={() => setBranch(of)}>{of ? t.wholeBranch : t.notCommitted}</button>)}</Switch>}>
     {/* without an agent nobody would read a note */}
-    {pane.agent && !pc.watch ? <LineNotes key={pane.id} pc={pc} pane={pane} ends={ends} changes={changes && "files" in changes ? changes : null} path={file?.path}>{all}</LineNotes> : all}
+    {pane.agent && !pc.watch ? <LineNotes key={pane.id} pc={pc} pane={pane} ends={ends} changes={changes && "files" in changes ? changes : null} path={file?.path} was={file?.was}>{all}</LineNotes> : all}
   </Frame>;
 }
 

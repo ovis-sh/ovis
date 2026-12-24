@@ -3,10 +3,9 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 
 import { flushSync } from "react-dom";
 import type { Changes } from "../../protocol/v1.ts";
 import { addComment } from "../chat/comments.ts";
-import { keep, kept } from "../kept.ts";
+import { keep, kept, onKept } from "../kept.ts";
 import { pcOf } from "../pcs.ts";
 import { t } from "../words.ts";
-import { nameOf } from "./files.ts";
 import type { BoxProps } from "./frame.tsx";
 
 /** A line as somebody picked it, and what the agent is told of it. */
@@ -17,10 +16,16 @@ interface Picked { line: Line; path: string; quote: string }
 interface Draft extends Picked { text: string }
 
 const lineOf = (row: HTMLElement): Line => ({ n: Number(row.dataset["n"]), what: row.dataset["s"] === "+" ? "added" : row.dataset["s"] === "-" ? "removed" : "unchanged", text: row.textContent.replace(/\n$/, "") });
-const isAt = (line: Line, row: HTMLElement): boolean => row.dataset["n"] === String(line.n) && lineOf(row).what === line.what;
+/** The same line, and not only one at the same place: the agent may write above it meanwhile. */
+const isAt = (line: Line, row: HTMLElement): boolean => { if (row.dataset["n"] !== String(line.n)) return false; const { what, text } = lineOf(row); return what === line.what && text === line.text; };
+/** Git's name for no files at all, which a repository without a commit is compared with. */
+const NOTHING = /^(?:4b825dc642cb6eb9a060e54bf8d69288fbee4904|6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321)$/;
+/** A longer line, of a file that no person wrote, is told by how it begins. */
+const MOST = 2_000;
 
 /** What stands before the note in the message, in the words of today's Ovis. A name is a JSON string, so that it is one line whatever it holds. */
-export function quoteOf({ n, what, text }: Line, path: string, pc: string, { root, main, from }: Changes): string {
+export function quoteOf({ n, what, text: all }: Line, path: string, pc: string, { root, main, from }: Pick<Changes, "root" | "main" | "from">): string {
+  const text = all.slice(0, MOST);
   const named = (name: string): string => JSON.stringify(name).replace(/[\u2028\u2029\u0085]/g, (sign) => `\\u${sign.charCodeAt(0).toString(16).padStart(4, "0")}`);
   // longer than any run of them in the line, which so cannot end it
   let longest = 2;
@@ -29,8 +34,9 @@ export function quoteOf({ n, what, text }: Line, path: string, pc: string, { roo
   return [
     `Diff note on ${named(path)}, ${what === "removed" ? "deletions" : "additions"} side, line ${n} (${what})`,
     `PC ${named(pc)}, repository ${named(root)}`,
-    `Compared as captured: working tree ${main === null ? `on HEAD ${from}` : `since ${from}, where the branch left ${named(main)}`}`,
+    `Compared as captured: working tree ${NOTHING.test(from) ? "before the first commit" : main === null ? `on HEAD ${from}` : `since ${from}, where the branch left ${named(main)}`}`,
     ...blank ? ["The line holds only whitespace, written below as a JSON string."] : [],
+    ...all.length > MOST ? [`Only the first ${MOST} of its ${all.length} characters follow.`] : [],
     fence, blank ? named(text) : text, fence,
   ].join("\n");
 }
@@ -39,25 +45,42 @@ export function quoteOf({ n, what, text }: Line, path: string, pc: string, { roo
  * Lets somebody pick one of the lines in it, and write to the pane's agent about it: the note goes with their next
  * message. What is being written stays here also when its file is no longer among those that changed.
  */
-export function LineNotes({ pc, pane, ends, changes, path, children }: BoxProps & { changes: Changes | null; path: string | undefined; children: ReactNode }) {
+export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxProps & { changes: Changes | null; path: string | undefined; /** Its name before. */ was: string | null | undefined; children: ReactNode }) {
   const key = `note:${pc.address}|${pane.id}`, box = useRef<HTMLDivElement>(null), field = useRef<HTMLTextAreaElement>(null), marked = useRef<Element>(null);
   const [picked, setPicked] = useState<Picked | null>(null), [said, setSaid] = useState("");
   /** Undefined until the device has told what it kept: nothing is written over that unseen. */
   const [draft, setDraft] = useState<Draft | null>();
-  useEffect(() => { void kept<Draft>(key).catch(() => undefined).then((before) => setDraft(before ?? null)); }, [key]);
+  useEffect(() => {
+    const look = (): void => { void kept<Draft>(key).catch(() => undefined).then((before) => setDraft(before ?? null)); };
+    look();
+    // written, added or dropped in another tab, it is so in this one
+    return onKept((changed) => { if (changed === key) look(); });
+  }, [key]);
   const { editing } = ends, writes = !!draft;
   useEffect(() => { if (!writes) return; editing?.(true); return () => editing?.(false); }, [writes, editing]);
 
-  const pickedAt = (line: Line): Picked | null => changes && path !== undefined ? { line, path, quote: quoteOf(line, path, pcOf(pc)?.name ?? "", changes) } : null;
+  const pickedAt = (line: Line): Picked | null => changes && path !== undefined ? { line, path, quote: quoteOf(line, line.what === "removed" && was || path, pcOf(pc)?.name ?? "", changes) } : null;
   // of another file, or of one that was compared with something else, no line is picked
   const shown = (one: Picked | null | undefined): Picked | null => one && pickedAt(one.line)?.quote === one.quote ? one : null;
   const now = shown(picked), at = shown(draft) ?? (draft ? null : now), mark = at?.quote;
-  // the lines are drawn without knowing of this
+  // the lines are drawn without knowing of this, and anew whenever the agent has written
   useEffect(() => {
-    marked.current?.removeAttribute("data-picked");
-    marked.current = at && [...box.current!.querySelectorAll<HTMLElement>(`[data-n="${at.line.n}"]`)].find((row) => isAt(at.line, row)) || null;
-    marked.current?.setAttribute("data-picked", "");
-  }, [mark, children]);
+    if (!at) return;
+    const show = (): void => {
+      const row = [...box.current!.querySelectorAll<HTMLElement>(`[data-n="${at.line.n}"]`)].find((row) => isAt(at.line, row)) ?? null;
+      if (row !== marked.current) {
+        marked.current?.removeAttribute("data-picked");
+        row?.setAttribute("data-picked", "");
+        // it is no longer there: nobody would see any more what they write about
+        if (!row && marked.current && !writes) setPicked(null);
+      }
+      marked.current = row;
+    };
+    show();
+    const drawn = new MutationObserver(show);
+    drawn.observe(box.current!, { subtree: true, childList: true, characterData: true, attributeFilter: ["data-n", "data-s"] });
+    return () => { drawn.disconnect(); marked.current?.removeAttribute("data-picked"); marked.current = null; };
+  }, [mark, writes]);
 
   const pick = (row: HTMLElement): void => { if (!draft) { setPicked(pickedAt(lineOf(row))); setSaid(""); } };
   const begin = (): void => {
@@ -68,11 +91,13 @@ export function LineNotes({ pc, pane, ends, changes, path, children }: BoxProps 
   };
   /** Only what stands here: another tab may have gone on with it. */
   const clear = ({ quote, text }: Draft): void => { setDraft(null); void keep(key, undefined, (now) => (now as Draft | undefined)?.quote === quote && (now as Draft).text === text); };
+  /** Whoever has a keyboard goes on from the line they wrote about. */
+  const back = (): void => { if (draft) setPicked(draft); if (!matchMedia("(pointer: coarse)").matches) requestAnimationFrame(() => box.current?.querySelector<HTMLElement>(".lines")?.focus({ preventScroll: true })); };
   const add = (): void => {
     if (!draft?.text.trim()) return;
     if (!addComment(`${pc.address}|${pane.id}`, { quote: draft.quote, comment: draft.text.trim(), source: "diff" })) return setSaid(t.noteNotKept);
     clear(draft);
-    setPicked(null);
+    back();
     setSaid(t.noteAdded(pane.title));
   };
   const step = (event: KeyboardEvent): void => {
@@ -81,27 +106,30 @@ export function LineNotes({ pc, pane, ends, changes, path, children }: BoxProps 
     const by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (!by) return;
     event.preventDefault();
-    const rows = [...box.current!.querySelectorAll<HTMLElement>("[data-n]")], from = now ? rows.findIndex((row) => isAt(now.line, row)) : -1, next = rows[from < 0 ? 0 : Math.min(Math.max(from + by, 0), rows.length - 1)];
+    const rows = [...box.current!.querySelectorAll<HTMLElement>("[data-n]")], from = now ? rows.findIndex((row) => isAt(now.line, row)) : -1, next = from < 0 ? rows.find((row) => row.getBoundingClientRect().bottom > row.closest(".lines")!.getBoundingClientRect().top + 8) : rows[Math.min(Math.max(from + by, 0), rows.length - 1)];
     if (next) { pick(next); next.scrollIntoView({ block: "nearest" }); }
   };
 
-  const lines = path !== undefined;
+  const bar = !draft && (path !== undefined || said !== "");
   return <>
-    <div ref={box} className="flex min-h-0 flex-1 flex-col [&_[data-picked]]:shadow-[inset_3px_0_0_var(--accent)]" onKeyDown={step}
+    <div ref={box} className="flex min-h-0 flex-1 flex-col" onKeyDown={step}
       onClick={({ target }) => { const row = (target as Element).closest<HTMLElement>("[data-n]"); if (row && getSelection()?.type !== "Range") pick(row); }}>{children}</div>
-    {draft ? <form className="flex max-h-full flex-none flex-col gap-2 overflow-y-auto border-t border-hair bg-chrome px-safe-3 pt-2 pb-[calc(.5rem+env(safe-area-inset-bottom,0px))]" onSubmit={(event) => { event.preventDefault(); add(); }}>
-      <p className="flex-none truncate text-xs text-dim">{pane.title} · {nameOf(draft.path)} · {t.lineAt[draft.line.what](draft.line.n)} <code className="ml-1 font-mono text-text">{draft.line.text.trim()}</code></p>
+    <div className={`flex flex-none items-center gap-3 text-sm ${bar ? "border-t border-hair bg-chrome px-safe-3 pt-1 pb-[calc(.25rem+env(safe-area-inset-bottom,0px))]" : ""}`}>
+      {/* always there, or a screen reader says nothing of what comes into it */}
+      <p role="status" className={`min-w-0 flex-1 text-dim ${said ? "" : "truncate"}`}>{!bar ? "" : said || (now ? <>{t.lineAt[now.line.what](now.line.n)} <code className="ml-1 font-mono text-xs text-text">{now.line.text.trim().slice(0, 200)}</code></> : <>{t.pickLine}<span className="touch:hidden"> {t.pickByKeys}</span></>)}</p>
+      {bar && <button type="button" className="flex h-8.5 flex-none items-center gap-1.5 rounded-md border border-line px-3 text-text hover:bg-hover disabled:opacity-50 touch:h-11" disabled={!now || draft === undefined} onClick={begin}><MessageSquarePlus size={14} />{t.addNote}</button>}
+    </div>
+    {draft && <form className="flex max-h-full flex-none flex-col gap-2 overflow-y-auto border-t border-hair bg-chrome px-safe-3 pt-2 pb-[calc(.5rem+env(safe-area-inset-bottom,0px))]" onSubmit={(event) => { event.preventDefault(); add(); }}>
+      <p className="flex-none text-xs text-dim [overflow-wrap:anywhere]">{pane.title} · {draft.path} · {t.lineAt[draft.line.what](draft.line.n)}</p>
+      {draft.line.text.trim() && <p className="line-clamp-2 flex-none rounded-sm bg-code px-2 py-1 font-mono text-xs text-text [overflow-wrap:anywhere]">{draft.line.text.trim().slice(0, 400)}</p>}
       <textarea ref={field} rows={2} className="max-h-40 w-full flex-none resize-none rounded-md border border-line-strong bg-input px-3 py-2 text-sm text-text outline-none focus:border-accent touch:text-lg" aria-label={t.note} placeholder={t.aboutThisLine} value={draft.text}
         onChange={({ target }) => { const written = { ...draft, text: target.value }; setDraft(written); void keep(key, written); }}
         onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); add(); } }} />
       <div className="flex flex-none items-center justify-end gap-2">
         <p role="alert" className="min-w-0 flex-1 text-sm text-blocked">{said}</p>
-        <button type="button" className="h-8.5 rounded-md px-3 text-sm text-dim hover:bg-hover touch:h-11" onClick={() => { clear(draft); setSaid(""); }}>{t.cancel}</button>
+        <button type="button" className="h-8.5 rounded-md px-3 text-sm text-dim hover:bg-hover touch:h-11" onClick={() => { clear(draft); setSaid(""); back(); }}>{t.cancel}</button>
         <button type="submit" className="h-8.5 rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={!draft.text.trim()}>{t.addToMessage}</button>
       </div>
-    </form> : (lines || said) && <div className="flex flex-none items-center gap-3 border-t border-hair bg-chrome px-safe-3 pt-1 pb-[calc(.25rem+env(safe-area-inset-bottom,0px))] text-sm">
-      <p role="status" className="min-w-0 flex-1 text-dim">{said || (now ? t.lineAt[now.line.what](now.line.n) : t.pickLine)}</p>
-      <button type="button" className="flex h-8.5 flex-none items-center gap-1.5 rounded-md border border-line px-3 text-text hover:bg-hover disabled:opacity-50 touch:h-11" disabled={!now || draft === undefined} onClick={begin}><MessageSquarePlus size={14} />{t.addNote}</button>
-    </div>}
+    </form>}
   </>;
 }
