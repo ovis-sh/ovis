@@ -4,7 +4,7 @@ import type { Find } from "../../protocol/v1.ts";
 import { composes } from "../keys.ts";
 import { TOOL } from "../parts.tsx";
 import { touch } from "../settings.ts";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { useBack } from "./back.ts";
 import type { TerminalBox } from "./box.ts";
 

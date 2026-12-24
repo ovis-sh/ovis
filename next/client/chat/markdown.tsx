@@ -7,7 +7,7 @@ import { withoutPart } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { Code } from "./code.tsx";
 import { Drawing, isDrawing } from "./drawing.tsx";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { formulas } from "./formula.ts";
 
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */

@@ -13,7 +13,7 @@ import { shortOf } from "./parts.tsx";
 import { settings } from "./settings.ts";
 import { shows, use, used } from "./used.ts";
 import { fetch, isOwn } from "./way.ts";
-import { t } from "./words.ts";
+import { t } from "./chat/words.ts";
 
 const useAside = later(() => import("./chat/aside.tsx")), useShots = later(() => import("./chat/shots.tsx"));
 
