@@ -110,7 +110,9 @@ it("lets who may only watch look at a terminal there, and neither type, size nor
     const passed = passOnSocket(machines, "b", "/v1/panes/p/terminal?viewer=v&columns=80&rows=24&fit=always&take=1", watches)!;
     passed.bind({ send: (message) => told.push(typeof message === "string" ? message : [...message]), close: () => {} });
     // sent before the other end is there, and still told in their order
-    for (const message of [Buffer.from("ls"), '{"type":"seen","frames":1}', '{"type":"size","columns":10,"rows":10}']) passed.message(message);
+    const typed = Buffer.from("ls");
+    for (const message of [typed, '{"type":"seen","frames":1}', '{"type":"size","columns":10,"rows":10}']) passed.message(message);
+    typed.fill("x");
     const far = await bounded(socket);
     far.send("word");
     far.send(new Uint8Array([1, 2]));

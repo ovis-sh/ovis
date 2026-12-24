@@ -115,8 +115,8 @@ export function passOnSocket(machines: Pick<MachineManager, "endpoint">, id: str
     },
     message(message) {
       if (watches && !seen(message)) return;
-      // the connection it came on writes its next message over this one
-      const own = typeof message === "string" ? message : message.slice();
+      // the connection it came on may write its next message over this one; `slice` of a Buffer is no copy
+      const own = typeof message === "string" ? message : new Uint8Array(message);
       if (far?.readyState === WebSocket.CONNECTING) early.push(own);
       else if (far?.readyState === WebSocket.OPEN) far.send(own);
     },
