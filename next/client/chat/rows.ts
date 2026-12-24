@@ -4,7 +4,7 @@ import type { ChatView } from "./reader.ts";
 
 /** What stands in the chat, from top to bottom: an entry, a stretch of work folded to one line, what can be done with an answer, or something sent from here. */
 export type Row =
-  | { kind: "entry"; id: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean }
+  | { kind: "entry"; id: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean }
   | { kind: "work"; id: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; /** How long the whole turn took, with its last stretch. */ took: number | null }
   | { kind: "foot"; id: string; text: string; at: number | null }
   | { kind: "sent"; id: string; sent: Sent };
@@ -21,10 +21,11 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   let part: Entry[] = [], whole = begun, since: number | null = null, timed = begun, work: Extract<Row, { kind: "work" }> | undefined;
   const told = (): void => {
     const said = part.flatMap((entry) => entry.type === "text" && !entry.update ? [entry] : []), last = said.at(-1);
-    if (whole && last) rows.push({ kind: "foot", id: `foot:${part[0]!.id}`, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
+    // what its program noted since stands below that
+    if (whole && last) rows.splice(rows.findLastIndex((row) => row.kind !== "entry" || !isAside(row.entry)) + 1, 0, { kind: "foot", id: `foot:${part[0]!.id}`, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
   };
   const over = (): void => {
-    const end = part.at(-1)?.at, start = since ?? part[0]?.at;
+    const end = (part.findLast(isDone) ?? part.at(-1))?.at, start = since ?? part[0]?.at;
     if (timed && work && start && end && end > start) work.took = end - start;
     told();
     timed = true;
@@ -36,7 +37,7 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
     if (how) { part = []; whole = true; }
     if (!how || how === "woken") part.push(entry);
     const last = rows.at(-1);
-    if (entry.type !== "tool" && entry.type !== "thinking") rows.push({ kind: "entry", id: entry.id, entry, begins: how === "begins" && !isPersons(entry) });
+    if (entry.type !== "tool" && entry.type !== "thinking") rows.push({ kind: "entry", id: entry.id, entry, begins: how === "begins" && !isPersons(entry), during: how === "during" });
     else if (entry.type === "thinking" && !thinking) continue;
     else if (last?.kind === "work") last.entries.push(entry);
     else rows.push(work = { kind: "work", id: entry.id, entries: [entry], took: null });
@@ -55,14 +56,15 @@ type How = "begins" | "during" | "woken" | null;
 
 /** The entries, each with what it is to the turns. `begun`: nothing comes before the first of them. */
 function* heard(entries: readonly Entry[], begun: boolean): Generator<[Entry, How]> {
-  let word: Entry | null = null, during = false, since: Entry[] = [];
+  // the last the agent did since somebody last said something, whether that is here, and whether it was said while the agent worked
+  let did: Entry | null = null, whole = begun, goes = false;
   for (const entry of entries) {
-    let how: How = null;
-    const last: Entry | null = since.at(-1) ?? word, isCut: boolean = last !== null && isCutBefore(last, entry);
-    if (isPersons(entry)) how = !isCut && (since.length > 0 ? !isOver(since) : during) ? "during" : "begins";
-    else if (entry.type === "note") { if ((entry.of === "session" || entry.of === "task") && (last === null ? begun : since.length > 0 ? isOver(since) : isCut || (!during && isOver([last])))) how = "begins"; }
-    else if (entry.type !== "files") { const done = since.findLast(({ type }) => type !== "files" && type !== "note"); if (done?.type === "text" && done.ends) how = "woken"; }
-    if (how) [word, during, since] = how === "woken" ? [null, false, [entry]] : [entry, how === "during", []]; else since.push(entry);
+    const own = isPersons(entry), rested: boolean = did ? isOver(did) : !goes;
+    const how: How = own ? rested || (did && isCut(did, entry)) ? "begins" : "during"
+      : entry.type === "note" && (entry.of === "session" || entry.of === "task") ? rested && (did || whole) ? "begins" : null
+      : did?.type === "text" && did.ends && isDone(entry) && entry.type !== "note" ? "woken" : null;
+    if (how) { whole = true; goes = how === "during"; }
+    if (isDone(entry)) did = entry; else if (how) did = null;
     yield [entry, how];
   }
 }
@@ -80,16 +82,22 @@ export function begunAt(entries: readonly Entry[], begun: boolean, since?: numbe
   return from;
 }
 
-/** Whether an agent had nothing more to do: it answered, was stopped, or failed, or a person ran something themselves. What it changed is told after its last words. */
-export function isOver(part: readonly Entry[]): boolean {
-  const last = part.findLast(({ type }) => type !== "files");
-  return !last || (last.type === "text" && !last.update) || (last.type === "note" && (last.of === "stop" || last.of === "output" || last.failed === true));
-}
+/** The last of them that tells how the agent stands: not what its program notes beside it, nor what changed, which is told after its last words. */
+export const lastTold = (entries: readonly Entry[]): Entry | undefined => entries.findLast((entry) => entry.type !== "files" && !isAside(entry));
+/** Whether nothing is to be done after it: an answer, a stop, an error, or what a command of the person's own printed. */
+export const isEnd = (last: Entry | undefined): boolean => last !== undefined && (last.type === "note" && last.of === "output" || (isDone(last) && isOver(last)));
+
+/** What its program notes beside a turn, as what was done while nobody looked. */
+export const isAside = (entry: Entry): boolean => entry.type === "note" && !entry.failed && (entry.of === undefined || entry.of === "summary");
+/** Whether the agent did or said it, or was kept from it. */
+const isDone = (entry: Entry): boolean => entry.type === "tool" || entry.type === "thinking" || entry.type === "text" || (entry.type === "note" && (entry.of === "stop" || entry.failed === true));
+/** Whether an agent whose last deed this is had nothing more to do: it answered, was stopped, or failed. */
+const isOver = (last: Entry): boolean => (last.type === "text" && !last.update) || last.type === "note";
 
 /** After so long without a word the agent was not at it any more: its program was closed, and somebody took the conversation up again. */
 const SILENT_MS = 30 * 60_000;
 /** Whether its work had been cut off after `last`, though nothing says so, when somebody said this. */
-const isCutBefore = (last: Entry, { at }: Entry): boolean => (last.type === "tool" && last.ok === null) || (at !== null && last.at !== null && at - last.at > SILENT_MS);
+const isCut = (last: Entry, { at }: Entry): boolean => (last.type === "tool" && last.ok === null) || (at !== null && last.at !== null && at - last.at > SILENT_MS);
 
 /** Whether a person said it, or ran it. */
 export const isPersons = (entry: Entry): boolean => entry.type === "user" || (entry.type === "note" && entry.of === "output");
