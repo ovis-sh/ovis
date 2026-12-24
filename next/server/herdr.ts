@@ -193,9 +193,9 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     async change(change, access) {
       const act = (method: string, params: object): Promise<unknown> => ask(method, params, access);
       switch (change.do) {
-        case "new_workspace": return z.object({ root_pane: Made }).parse(await act("workspace.create", { cwd: change.folder })).root_pane.pane_id;
+        case "new_workspace": return z.object({ root_pane: Made }).parse(await act("workspace.create", { cwd: change.folder, label: change.name })).root_pane.pane_id;
         case "close_workspace": await keepsWorktrees(({ workspace_id }) => workspace_id === change.workspace); await act("workspace.close", { workspace_id: change.workspace }); break;
-        case "new_tab": return z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null })).root_pane.pane_id;
+        case "new_tab": return z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null, label: change.name })).root_pane.pane_id;
         case "split": return z.object({ pane: Made }).parse(await act("pane.split", { target_pane_id: change.pane, direction: change.to })).pane.pane_id;
         case "close": await keepsWorktrees(({ pane_id }) => pane_id === change.pane); await act("pane.close", { pane_id: change.pane }); break;
         case "close_tab": await keepsWorktrees(({ tab_id }) => tab_id === change.tab); await act("tab.close", { tab_id: change.tab }); break;

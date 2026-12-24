@@ -390,13 +390,17 @@ export type Detail = z.infer<typeof Detail>;
  */
 /** It is typed into a shell: no letter in it means anything there. */
 const Resume = z.string().check(z.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/));
-/** An agent to start in the new terminal, or to go on with an earlier conversation: `resume` of one of `Conversations`. */
-export const Start = z.object({ agent: id, resume: z.optional(Resume) });
+/** One word that is no option; of what a shell reads only `[…]`, which is typed so that it does not. */
+export const LaunchModel = z.string().check(z.regex(/^[A-Za-z0-9][\w.:/-]{0,199}(?:\[[A-Za-z0-9]+\])?$/));
+/** An agent to start in the new terminal, with a `permission` and an `effort` that `Agents` has for it, or to go on with an earlier conversation: `resume` of one of `Conversations`. */
+export const Start = z.object({ agent: id, resume: z.optional(Resume), permission: z.optional(id), model: z.optional(LaunchModel), effort: z.optional(id) });
 export type Start = z.infer<typeof Start>;
+/** Of the new workspace or tab, where somebody gave it one. */
+const GivenName = z.optional(z.string().check(z.trim(), z.minLength(1), z.maxLength(80)));
 export const Change = z.discriminatedUnion("do", [
-  z.object({ do: z.literal("new_workspace"), folder: z.string().check(z.minLength(1)), start: z.optional(Start) }),
+  z.object({ do: z.literal("new_workspace"), folder: z.string().check(z.minLength(1)), name: GivenName, start: z.optional(Start) }),
   z.object({ do: z.literal("close_workspace"), workspace: id }),
-  z.object({ do: z.literal("new_tab"), workspace: id, folder: z.optional(z.string()), start: z.optional(Start) }),
+  z.object({ do: z.literal("new_tab"), workspace: id, folder: z.optional(z.string()), name: GivenName, start: z.optional(Start) }),
   z.object({ do: z.literal("split"), pane: id, to: z.enum(["right", "down"]) }),
   z.object({ do: z.literal("close"), pane: id }),
   z.object({ do: z.literal("close_tab"), tab: id }),
@@ -412,8 +416,8 @@ export type Change = z.infer<typeof Change>;
 export const Changed = z.object({ pane: z.nullable(id) });
 export type Changed = z.infer<typeof Changed>;
 
-/** `GET /v1/agents`: the agents a shell on this PC finds. */
-export const Agents = z.object({ agents: z.array(z.object({ id, name: z.string() })) });
+/** `GET /v1/agents`: the agents a shell on this PC finds, and what each can be started with. `takes`: also a `name` and a `model`, which an older PC leaves out without a word. */
+export const Agents = z.object({ takes: z.optional(z.literal(true)), agents: z.array(z.object({ id, name: z.string(), permissions: z.optional(z.array(id)), efforts: z.optional(z.array(id)) })) });
 export type Agents = z.infer<typeof Agents>;
 
 /** `GET /v1/conversations?folder=`: the earlier conversations of a folder, the newest first. `pane`: where it is open now. */

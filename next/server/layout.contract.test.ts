@@ -132,18 +132,20 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens a wor
   const shop = join(root, "shop");
   mkdirSync(shop);
   // what a shell works out itself was typed as a command, and nothing around it
-  Object.assign(claude, { start: ({ resume }: { resume?: string }) => ["expr", "40", "+", resume ?? "0"] });
+  Object.assign(claude, { start: ({ resume }: { resume?: string }) => ["expr", "40", "+", resume ?? "0"], permissions: { more: ["100", "+"] } });
   try {
-    const pane = (await begin(runtime, { do: "new_workspace", folder: shop, start: { agent: "claude", resume: "2" } }, new Turns(), stays))!;
+    const pane = (await begin(runtime, { do: "new_workspace", folder: shop, name: "Till", start: { agent: "claude", resume: "2" } }, new Turns(), stays))!;
     await until(() => runtime.history(pane, 50), (text) => /^42$/m.test(text));
     const { workspaces, panes } = await runtime.read(), made = workspaces.find((workspace) => workspace.panes.includes(pane))!;
-    expect([made.name, made.folder, panes.find(({ id }) => id === pane)?.folder]).toEqual(["shop", shop, shop]);
-    const beside = (await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), stays))!;
-    await until(() => runtime.history(beside, 50), (text) => /^40$/m.test(text));
+    expect([made.name, made.folder, panes.find(({ id }) => id === pane)?.folder]).toEqual(["Till", shop, shop]);
+    const beside = (await begin(runtime, { do: "new_tab", workspace: made.id, name: "Counter", start: { agent: "claude", permission: "more" } }, new Turns(), stays))!;
+    await until(() => runtime.history(beside, 50), (text) => /^140$/m.test(text));
+    expect((await runtime.read()).tabs.map(({ name }) => name)).toContain("Counter");
 
     const said = (wanted: Parameters<typeof begin>[1]) => begin(runtime, wanted, new Turns(), stays).then(() => null, (error: Error) => error.message);
     expect(await said({ do: "new_workspace", folder: join(root, "nowhere") })).toContain("There is no folder");
     expect(await said({ do: "new_tab", workspace: made.id, start: { agent: "nobody" } })).toBe("Nobody knows how to start nobody");
+    expect(await said({ do: "new_tab", workspace: made.id, start: { agent: "claude", permission: "toString" } })).toContain("cannot be started with toString");
     expect((await runtime.read()).workspaces.find(({ id }) => id === made.id)!.panes).toEqual([pane, beside]);
     // one that lost its access meanwhile starts nothing any more
     const over = new AbortController(), losing: Runtime = { ...runtime, type: (...typed) => { over.abort(new Error("no access")); return runtime.type(...typed); } };
