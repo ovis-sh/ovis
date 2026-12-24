@@ -67,7 +67,8 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
 
   it("keeps the size of who is there when somebody else looks or types, and gives it back when who wanted another leaves", async () => {
     const pane = await shell();
-    const pc = look(terminals, pane, { columns: "120", rows: "40", fit: "alone" });
+    const own = { viewer: "pc", columns: "120", rows: "40", fit: "alone" } as const, before = look(terminals, pane, own);
+    let pc = before;
     expect(await pc.size()).toBe("120x40");
     const phone = look(terminals, pane, { columns: "50", rows: "20", fit: "alone" });
     expect(await phone.size()).toBe("120x40");
@@ -78,6 +79,12 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     phone.say({ type: "size", columns: 50, rows: 20 });
     await until(phone.size, (size) => size === "50x20");
     await until(pc.size, (size) => size === "50x20");
+    phone.type("clear; stty size\r");
+    await pc.shows("20 50");
+    // who comes back to a whole new screen has the turn it had
+    before.lose();
+    pc = look(terminals, pane, own);
+    expect(await pc.size()).toBe("50x20");
     phone.type("clear; stty size\r");
     await pc.shows("20 50");
     phone.leave();
@@ -176,8 +183,12 @@ it.skipIf(!here)("herdr: gives a pane back its size when a window of herdr is op
   await using live = await start();
   const terminals = new Terminals(live.runtime, new Turns()), query = { columns: "50", rows: "20", fit: "alone" } as const;
   const [first, second] = [await live.open(live.root, ["sh"]), await live.open(live.root, ["sh"])];
-  const [phone, wants] = [look(terminals, first, query), look(terminals, second, query)];
-  expect(await Promise.all([phone.size(), wants.size()])).toEqual(["50x20", "50x20"]);
+  const [before, wants] = [look(terminals, first, { ...query, viewer: "phone" }), look(terminals, second, query)];
+  expect(await Promise.all([before.size(), wants.size()])).toEqual(["50x20", "50x20"]);
+  // also after it came back to a whole new screen
+  before.lose();
+  const phone = look(terminals, first, { ...query, viewer: "phone" });
+  expect(await phone.size()).toBe("50x20");
   wants.say({ type: "size", columns: 50, rows: 20 });
   const window = Bun.spawn([HERDR!, "--session", "next"], { env: live.env, terminal: { cols: 160, rows: 50 } });
   await until(phone.size, (size) => Number(size?.split("x")[0]) > 100);

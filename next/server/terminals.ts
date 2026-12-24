@@ -86,8 +86,7 @@ export class Terminals {
       place.grid = grid;
       if (place.room.sizing.at(-1) === place) this.#size(place, true);
     } else {
-      viewer.place = this.#place(pane, grid, query, types);
-      if (place?.room === viewer.place.room && place.room.sizing.includes(place)) this.#size(viewer.place, true);
+      viewer.place = this.#place(pane, grid, query, types, place);
       this.#giveUp(viewer, place);
       void this.#look(viewer, viewer.place, query.history);
     }
@@ -101,7 +100,8 @@ export class Terminals {
     return viewer;
   }
 
-  #place(pane: string, grid: Grid, { fit, take }: z.output<typeof TerminalQuery>, types: boolean): Place {
+  /** `before`: where the viewer was until now. Its turn among those who want a size is kept, and until when it wants one. */
+  #place(pane: string, grid: Grid, { fit, take }: z.output<typeof TerminalQuery>, types: boolean, before: Place | null): Place {
     const there = this.#rooms.get(pane);
     const room: Room = there ?? { pane, places: new Set(), sizing: [], terminal: Promise.resolve(this.#leaving.get(pane)).then(async () => {
       const free = !place.sizes || fit === "always" || !await this.runtime.watched(pane);
@@ -112,9 +112,14 @@ export class Terminals {
     const place: Place = { room, grid, sizes: types && fit !== undefined, told: [], seen: 0 }, first = !room.places.size;
     this.#rooms.set(pane, room);
     room.places.add(place);
-    if (there) this.#size(place, place.sizes && (fit === "always" || first));
+    const turn = before && before.room === there ? room.sizing.indexOf(before) : -1;
+    if (turn >= 0) {
+      place.sizes = true;
+      room.sizing[turn] = place;
+      if (room.sizing.at(-1) === place) this.#resize(room);
+    } else if (there) this.#size(place, place.sizes && (fit === "always" || first));
     // herdr-core gives the size to whoever types. A window of herdr 1 would show the pane as small as it is here
-    if (place.sizes && fit === "alone" && this.runtime.kind === "herdr") place.alone = setInterval(() => {
+    if (place.sizes && (turn >= 0 ? before!.alone : fit === "alone") && this.runtime.kind === "herdr") place.alone = setInterval(() => {
       if (room.sizing.at(-1) === place) void this.runtime.watched(pane).then((watched) => { if (watched && place.alone) this.#size(place, false); }, () => {});
     }, WATCH_MS);
     return place;
@@ -199,7 +204,11 @@ export class Terminals {
     place.sizes = sizes;
     if (!sizes) stopWatching(place);
     room.sizing = [...room.sizing.filter((other) => other !== place), ...sizes ? [place] : []];
-    if ((sizes || sized) && room.places.size) void room.terminal.then((terminal) => terminal.size(room.sizing.at(-1)?.grid ?? null), () => {});
+    if (sizes || sized) this.#resize(room);
+  }
+
+  #resize(room: Room): void {
+    if (room.places.size) void room.terminal.then((terminal) => terminal.size(room.sizing.at(-1)?.grid ?? null), () => {});
   }
 
   #leave(viewer: Viewer, lost: boolean): void {
