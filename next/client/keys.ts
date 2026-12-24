@@ -3,7 +3,7 @@ import { settings } from "./settings.ts";
 import { used } from "./used.ts";
 
 /** Everything a key does, wherever one types, with the old client's name for it. The one for who waits is new; no browser takes it for itself. */
-const KEYS = { waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"] } as const;
+const KEYS = { waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"], quote: ["9", "quote-chat"] } as const;
 export type Key = keyof typeof KEYS;
 
 const MAC = /Mac|iP/.test(navigator.platform);
