@@ -60,10 +60,10 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     const fit = Math.min(rows.length, newest.filter((line) => (room -= line.length) >= 0).length);
     return { all: newest.length, fit, places, ends: stand[0] !== undefined && stand[0][0] >= 0, last: newest[0]?.length ?? 0 };
   });
-  const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST);
+  const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST), alone = found.filter(({ places }) => places.has(lowest[0]!)).length === 1;
   /** Where the newest lines are the same, as of two agents that gave the same long answer: in how many places they stand with those before them. */
   const older = (index: number, least = 1): number => new Set([...new Set(records[index]!.map(bare))].flatMap((line) => line.length >= least && !unsent.includes(line) ? place(line)[0] : []).filter((at) => at >= 0)).size;
-  let best = -1, most = [0, 0, 0, 0], agrees = false;
+  let best = -1, most = [0, 0, 0, 0, 0], agrees = false;
   for (const [index, { all, fit, ends, last, places }] of found.entries()) {
     // a third of them, where two or more have room. Or the very last one with another, or alone where it is a long one of the
     // known record: a diagram is drawn as no record has it, and may push the rest away
@@ -72,9 +72,10 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     const own = [...places].flatMap(([at, much]) => much === top.get(at) ? [at] : []);
     if (own.length === 0) continue;
     if (index === known) agrees = true;
-    // then how many there are, then whether it is the known one that is named too and ends there, with nothing of others below,
-    // then how few are missing. Of two that say the same it is the known one, then the likelier, which comes first
-    const here = [lowest.filter((at) => own.includes(at)).length, own.length, Number(named && index === 0 && index === known && ends && own.includes(lowest[0]!)), own.length / all];
+    // then whether it alone ends with the lowest, as a fork does in which the last words were said again. Then how many there are,
+    // then whether it ends there and is known and named, then how few are missing. Of two that say the same it is the known one,
+    // then the likelier, which comes first
+    const here = [lowest.filter((at) => own.includes(at)).length, Number(alone && ends && own.includes(lowest[0]!)), own.length, Number(ends && named && index === 0 && index === known), own.length / all];
     const differs = here.findIndex((value, at) => value !== most[at]);
     if (differs < 0 ? older(index) + (index === known ? 0.5 : 0) > older(best) : here[differs]! > most[differs]!) { best = index; most = here; }
   }

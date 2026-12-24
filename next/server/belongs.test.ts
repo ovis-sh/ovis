@@ -83,6 +83,12 @@ it("knows the conversation it is in, or that is named, by the rest of a long lin
   for (const named of [true, false]) expect(where(shown(rest(one), ...exchange), [[one, ...exchange, "Go on", "The next part is written too."], [one, ...exchange]], 0, named)).toBe(1);
 });
 
+it("follows into a fork in which the last words are said again", () => {
+  const long = Array.from({ length: 90 }, (_, at) => `rule ${at} of the shop`).join(", "), fork = ["Go on", "Step three is done."];
+  for (const before of [["Build the shop", "The door is done."], ["Build the shop", long]]) for (const just of [true, false])
+    expect(belongs(shown(...before[1] === long ? [long.slice(-600)] : before, "Go on", "Step two is done.", ...fork), [[...before, "Go on", "Step two is done."], fork], 0, just, "", true).at).toBe(1);
+});
+
 it("takes the known one where it is named too and another agrees alike, and none for its name alone", () => {
   const steps = ["Fix it", "I look at it.", "Go on", "It is fixed."], drawn = ["│ a diagram that no record has │", "› Go on", "• It is fixed."], other = ["Go on", "It is fixed."];
   const of = (terminal: readonly string[], records: readonly (readonly string[])[], known: number, named: boolean): number => belongs(shown(...terminal), records, known, false, "", named).at;
