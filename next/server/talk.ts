@@ -225,6 +225,8 @@ export class Talk {
   async #free(pane: string, look: Look, { stop, over }: Pick<Message, "stop" | "over">, access?: AbortSignal): Promise<Look | null> {
     const draft = look.question ? undefined : draftIn(look), put = this.#put.get(pane);
     if (draft === undefined || ![put?.stop === stop ? put?.line : undefined, over].some((words) => words !== undefined && bare(words) === bare(draft))) return look;
+    // only this once: the same words later are somebody's
+    this.#put.delete(pane);
     const rows = look.agent!.written!(look.screen)!.split("\n").length;
     // to an empty line both do nothing, and to a dialog neither
     for (const key of ["ctrl+u", "ctrl+k"]) for (let at = 0; at < 2 * rows; at++) await this.#press(pane, key, access);

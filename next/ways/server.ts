@@ -86,7 +86,7 @@ export class ScriptedPc {
   /** By pane, what stands in the line of its terminal; and what a stop gives back. */
   readonly lines = new Map<string, string>();
   back: { request: string; text: string }[] = [];
-  #put = "";
+  #put = { stop: "", line: "" };
   /** Every change asked of its tabs, and what happens then: the pane it made. */
   readonly layouts: Change[] = [];
   onChange: ((change: Change) => string | null) | null = null;
@@ -347,7 +347,7 @@ export class ScriptedPc {
       const message = Message.parse(body);
       if (message.conversation && message.conversation !== this.#conversationOf(pane)) return { request, result: "refused", why: "conversation" };
       const held = this.lines.get(pane);
-      if (held !== undefined && held !== message.over && message.stop !== this.#put) return { request, result: "refused", why: "draft", draft: held };
+      if (held !== undefined && held !== message.over && (message.stop !== this.#put.stop || held !== this.#put.line)) return { request, result: "refused", why: "draft", draft: held };
       if (this.lines.delete(pane)) this.typed.push(`${pane} clears ${held}`);
       this.typed.push(`${pane} gets ${[message.text, ...message.files].join(" ")}`);
       this.onMessage(pane, message);
@@ -361,8 +361,8 @@ export class ScriptedPc {
       this.typed.push(`${pane} stops`);
       this.change(pane, { status: "idle" });
       if (this.back.length > 0) {
-        this.#put = request;
-        this.lines.set(pane, this.back.map(({ text }) => text).join(" "));
+        this.#put = { stop: request, line: this.back.map(({ text }) => text).join(" ") };
+        this.lines.set(pane, this.#put.line);
         return { request, result: "delivered", back: this.back.splice(0) };
       }
     }
