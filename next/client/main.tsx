@@ -130,5 +130,8 @@ async function start(): Promise<void> {
 void start();
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come
-setTimeout(() => { import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {}); }, navigator.serviceWorker?.controller ? 0 : 3_000);
+setTimeout(() => {
+  import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
+  import("./count.tsx").catch(() => {});
+}, navigator.serviceWorker?.controller ? 0 : 3_000);
 if (import.meta.env.PROD && SERVED) void navigator.serviceWorker?.register("/next/sw.js").catch((error: unknown) => { console.warn(error); });

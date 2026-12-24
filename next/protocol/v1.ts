@@ -59,8 +59,8 @@ export const Workspace = z.object({
   repo: z.optional(z.object({ id, linked: z.boolean() })),
   /** The branch checked out there; none is told while no branch is. */
   branch: z.optional(z.string()),
-  /** The branch's pull request. Of an open one the state tells what it waits for: `failing` checks, `changes` that were asked for, `pending` checks, or nothing. */
-  pull: z.optional(z.object({ number: z.number(), url: z.string(), state: z.enum(["failing", "changes", "pending", "open", "draft", "merged", "closed"]) })),
+  /** Its branch's pull requests and those its agents spoke of last, the one that most needs somebody first. Of an open one the state tells what it waits for: `failing` checks, `changes` that were asked for, `pending` checks, or nothing. */
+  pulls: z.optional(z.array(z.object({ number: z.number(), url: z.string(), title: z.string(), state: z.enum(["failing", "changes", "pending", "open", "draft", "merged", "closed"]) }))),
 });
 export type Workspace = z.infer<typeof Workspace>;
 
@@ -333,8 +333,15 @@ export type Detail = z.infer<typeof Detail>;
  *   share      another share for one split of a tab. `path` leads to it: false for `first`, true for `second`
  *   alone      a pane gets all of its tab, or the others are shown again
  */
+/** It is typed into a shell: no letter in it means anything there. */
+const Resume = z.string().check(z.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/));
+/** An agent to start in the new terminal, or to go on with an earlier conversation: `resume` of one of `Conversations`. */
+export const Start = z.object({ agent: id, resume: z.optional(Resume) });
+export type Start = z.infer<typeof Start>;
 export const Change = z.discriminatedUnion("do", [
-  z.object({ do: z.literal("new_tab"), workspace: id, folder: z.optional(z.string()) }),
+  z.object({ do: z.literal("new_workspace"), folder: z.string().check(z.minLength(1)), start: z.optional(Start) }),
+  z.object({ do: z.literal("close_workspace"), workspace: id }),
+  z.object({ do: z.literal("new_tab"), workspace: id, folder: z.optional(z.string()), start: z.optional(Start) }),
   z.object({ do: z.literal("split"), pane: id, to: z.enum(["right", "down"]) }),
   z.object({ do: z.literal("close"), pane: id }),
   z.object({ do: z.literal("close_tab"), tab: id }),
@@ -344,9 +351,18 @@ export const Change = z.discriminatedUnion("do", [
   z.object({ do: z.literal("alone"), pane: id, on: z.boolean() }),
 ]);
 export type Change = z.infer<typeof Change>;
-/** What it answers: the pane it made. When it was not done, a `Failure` says why. */
+/** What it answers: the pane it made. When it was not done, a `Failure` says why; with a status from 500 on, that nobody knows whether it was. */
 export const Changed = z.object({ pane: z.nullable(id) });
 export type Changed = z.infer<typeof Changed>;
+
+/** `GET /v1/agents`: the agents a shell on this PC finds. */
+export const Agents = z.object({ agents: z.array(z.object({ id, name: z.string() })) });
+export type Agents = z.infer<typeof Agents>;
+
+/** `GET /v1/conversations?folder=`: the earlier conversations of a folder, the newest first. `pane`: where it is open now. */
+export const Conversation = z.object({ agent: z.object({ id, name: z.string() }), resume: Resume, title: z.string(), at: z.number(), pane: z.nullable(id) });
+export const Conversations = z.object({ conversations: z.array(Conversation) });
+export type Conversations = z.infer<typeof Conversations>;
 
 /**
  * What opens the WebSocket /v1/panes/:pane/terminal, in its address. Binary frames on it are the terminal's own bytes:
@@ -397,6 +413,30 @@ export const TerminalWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("end"), why: z.enum(["exited", "gone", "taken"]) }),
 ]);
 export type TerminalWord = z.infer<typeof TerminalWord>;
+
+/**
+ * POST /v1/panes/:pane/find: where the old lines of a terminal are kept by the runtime alone, it is asked for the next place
+ * of a text in them, and brings that into view for everybody who looks. Without a capital in the text, capitals do not
+ * count. A viewer that has the old lines itself (herdr-core) finds it there.
+ *
+ *   text      null: back to the newest line
+ *   from      the place before, as it was told. null: from what shows
+ *   columns   the width of the terminal, as its viewers were told
+ */
+export const Find = z.object({
+  text: z.nullable(z.string().check(z.minLength(1), z.maxLength(1024))), to: z.enum(["up", "down"]), columns: cells,
+  from: z.nullable(z.object({ line: z.number(), index: z.number() })),
+});
+export type Find = z.infer<typeof Find>;
+const cell = z.object({ row: z.number(), col: z.number() });
+export const Found = z.object({
+  total: z.number(),
+  /** null where the text is nowhere. `number`: which one it is, from 1, the oldest. `start`, `end`: where its first and its last letter begin, in rows from the first one that shows. */
+  at: z.nullable(z.object({ number: z.number(), line: z.number(), index: z.number(), start: cell, end: cell })),
+  /** So many rows are further down. */
+  behind: z.number(),
+});
+export type Found = z.infer<typeof Found>;
 
 /**
  * What a viewer says there.

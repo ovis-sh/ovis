@@ -1,9 +1,10 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Counting, type Detail, type Event, type Failure, type Load, Message, ModelChange, type Models, type OtherPc, type Receipt, Seen, Stop, Tapped, Told, type Uploaded } from "../protocol/v1.ts";
+import { type Agents, AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Message, ModelChange, type Models, type OtherPc, type Receipt, Seen, Stop, Tapped, Told, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
+import { Refusal } from "./ask.ts";
 import { Chats } from "./chats.ts";
 import { type Begins, BY_CHANGE, type Counts, delivered, isPressed } from "./counts.ts";
 import { Far } from "./far.ts";
@@ -20,6 +21,7 @@ import { Talk } from "./talk.ts";
 import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 import { keep } from "./upload.ts";
+import { change as begin, conversations, installed } from "./work.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
 export type Until = (end: () => void) => () => void;
@@ -74,7 +76,7 @@ function refusal(error: unknown): Response {
 
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|commands|changes|model)|chat(?:\/([^/]+))?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -141,23 +143,37 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   let changing: Promise<unknown> = Promise.resolve();
-  /** A change of the tabs, one after the other: each finds what the last one left. */
+  /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts. */
+  const inOrder: Runtime = { ...runtime, change(wanted, access) {
+    const done = changing.then(() => { if (access?.aborted) throw revoked(); return runtime.change(wanted, access); });
+    changing = done.catch(() => {});
+    return done;
+  } };
   async function change(request: Request, until: Until | undefined): Promise<Response> {
     const access = new AbortController(), over = until?.(() => access.abort());
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
-      const done = changing.then(() => { if (access.signal.aborted) throw revoked(); return runtime.change(wanted.data, access.signal); });
-      changing = done.catch(() => {});
-      const pane = await done, use = BY_CHANGE[wanted.data.do];
+      const pane = await begin(inOrder, wanted.data, turns, access.signal), use = BY_CHANGE[wanted.data.do];
       if (use) counts?.used(request, [use]);
       return Response.json({ pane } satisfies Changed);
     } catch (error) {
-      return error instanceof Refused ? refusal(error) : failure(409, "not_done", error instanceof Error ? error.message : String(error));
+      if (error instanceof Refused) return refusal(error);
+      return error instanceof Refusal && error.kind === "unsure" ? failure(504, "unsure", error.message) : failure(409, "not_done", error instanceof Error ? error.message : String(error));
     } finally {
       over?.();
       void list.refresh();
     }
+  }
+
+  /** Scrolls the pane for everybody, and so ends with the right to that. */
+  async function find(pane: string, request: Request, until: Until | undefined): Promise<Response> {
+    if (!runtime.find) return failure(404, "not_found", "Whoever looks at a terminal of this runtime has its old lines, and finds it there");
+    const access = new AbortController(), over = until?.(() => access.abort());
+    try {
+      const asked = Find.safeParse(await request.json().catch(() => null));
+      return asked.success ? Response.json(await runtime.find(pane, asked.data, AbortSignal.any([access.signal, request.signal])) satisfies Found) : failure(400, "invalid", "This is nothing to find");
+    } catch { return access.signal.aborted ? refusal(revoked()) : failure(409, "not_done", `${pane} could not be searched now`); } finally { over?.(); }
   }
 
   async function commands(pane: string): Promise<Response> {
@@ -236,6 +252,11 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
+      if (pathname === "/v1/agents") return use("GET") ?? Response.json(await installed(runtime) satisfies Agents);
+      if (pathname === "/v1/conversations") {
+        const of = searchParams.get("folder");
+        return use("GET") ?? (of ? Response.json(await conversations(runtime, chats, of) satisfies Conversations) : failure(400, "invalid", "Say of which folder"));
+      }
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
       if (pathname === "/v1/alerts/opened") {
@@ -270,6 +291,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         try { await list.seen(pane, given.data.since); } catch { return failure(500, "failed", "Nobody could be told that it was seen"); }
         return new Response(null, { status: 204 });
       }
+      if (what === "find") return find(pane, request, until);
       const access = new AbortController(), done = until?.(() => access.abort());
       try {
         const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request);

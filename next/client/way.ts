@@ -17,6 +17,8 @@ export interface Way {
    * files are called is not theirs to read. What is kept on the device is kept by the address of its PC, and not by this.
    */
   readonly home: string;
+  /** The app this client stands in, as the counts name its screens (`ios-app`). A browser's page has none, and tells itself what it is. */
+  readonly app?: string;
   /** A PC hands out this page: its worker brings the alerts, and a page that a program there serves is under the same name. */
   readonly served: boolean;
   /** The PC the page belongs to, by the name today's Ovis adds to what it keeps on this device for that page alone; null where each PC has an origin of its own. */
@@ -49,9 +51,11 @@ const browsers: Way = {
 };
 
 const way = (globalThis as { readonly ovisWay?: Way }).ovisWay ?? browsers;
-export const { home: HOME, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
+export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
-export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init);
+export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
+/** What is done is counted by how wide the window is (`Told` in next/protocol/v1.ts), and as today's client measures it. */
+export const width = (): "narrow" | "wide" => matchMedia("(max-width: 640px)").matches ? "narrow" : "wide";
 
 /** The address of the screen that `href` leads to, which begins with HOME; `location.href` has that of the one shown. */
 export function screenAt(href: string): string {
@@ -61,6 +65,8 @@ export function screenAt(href: string): string {
 
 /** Where the PC stands that the page belongs to. */
 export const ownAddress = (): string => reached?.list()[0]?.address ?? "";
+/** Whether the PC at `address` is that one: it alone hears what is used here (count.tsx). */
+export const isOwn = (address: string): boolean => address === ownAddress();
 /** Whether this device reaches the PC at `address` by itself. */
 export const isReached = (address: string): boolean => reached?.list().some((pc) => pc.address === address) ?? address === "";
 /** Whether the PC at `address` stands behind one that is not asked for others here: the page of that one shows it, and what is kept of it is not forgotten here. */

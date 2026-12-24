@@ -143,6 +143,21 @@ export interface Records {
   detail(record: string, entry: string): Promise<string | null>;
   /** Another one whenever the record has changed: cheap enough to ask of every candidate, every second. */
   mark(record: string): Promise<string>;
+  /** What a person knows the conversation by who wants to go on with it; null for one nobody said anything in, or a helper's. */
+  about(record: string): Promise<About | null>;
+  /** A conversation may be open in another folder than the one it is looked for in. */
+  anywhere?: true;
+}
+
+export interface About {
+  /** What `start` goes on with it by. */
+  resume: string;
+  /** The folder it was in, and the others it worked in too. */
+  folder: string;
+  others?: string[];
+  title: string;
+  /** When something was last said in it. */
+  at: number;
 }
 
 /** What the runtime knows of the program in a pane. */
@@ -152,6 +167,8 @@ export interface Running {
   processes: readonly { pid: number; argv: readonly string[] }[];
   /** The conversation herdr reports for it: an id, or a file. */
   session: string | null;
+  /** No program: somebody looks for the earlier conversations of the folder, of which there may be many. */
+  past?: true;
 }
 
 export interface Stretch {
@@ -167,6 +184,8 @@ export interface Stretch {
   background?: true | "unknown";
   /** When it goes on by itself, as its last turn set. */
   wakes?: number;
+  /** What commands printed that were to open a pull request: its address often stands nowhere else. */
+  opened?: { at: number | null; text: string }[];
   /** The model and the effort as these lines say them last. */
   runs?: Runs;
 }
