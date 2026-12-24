@@ -4,7 +4,7 @@ import { settings } from "./settings.ts";
 const en = {
   noConnection: "No connection", connecting: "Connecting…", lastSeen: (when: string) => `Last seen ${when}`,
   signIn: "Sign in to this PC first.", openOvis: "Open Ovis", runtimeSilent: (what: string) => `${what} does not answer. Trying again.`,
-  workspaces: "Workspaces", worktreesOf: (name: string) => `Worktrees of ${name}`, agents: "Agents", ready: (n: number) => `+${n} ready`, nothingOpen: "Nothing is open on this PC.",
+  workspaces: "Workspaces", worktreesOf: (name: string) => `Worktrees of ${name}`, agents: "Agents", hideList: "Hide the list", showList: "Show the list", listWidth: "Width of the list. Drag it, or double-click to put it back", agentsHeight: "Height of the agents. Drag it, or double-click to put it back", ready: (n: number) => `+${n} ready`, nothingOpen: "Nothing is open on this PC.",
   nothingFound: "Nothing found.", search: "Search", settings: "Settings", back: "Back", backWaiting: (n: number) => `Back, ${n} waiting elsewhere`,
   question: "Question", done: "Done", stopped: "Stopped on an error", terminal: "Terminal", chat: "Chat", notHandedOver: "Not delivered", unsent: "Not sent yet",
   usage: "Subscription usage", counts: { left: "Remaining", used: "Used" }, counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, readAgain: "Refresh",
@@ -52,7 +52,7 @@ export type Words = typeof en;
 const ko: Words = {
   noConnection: "연결 안 됨", connecting: "연결하는 중…", lastSeen: (when) => `${when}에 마지막으로 봄`,
   signIn: "먼저 이 PC에 로그인하세요.", openOvis: "Ovis 열기", runtimeSilent: (what) => `${what}가 대답하지 않아요. 다시 해 보는 중이에요.`,
-  workspaces: "워크스페이스", worktreesOf: (name) => `${name}의 워크트리`, agents: "에이전트", ready: (n) => `+${n} 준비됨`, nothingOpen: "이 PC에 열린 것이 없어요.",
+  workspaces: "워크스페이스", worktreesOf: (name) => `${name}의 워크트리`, agents: "에이전트", hideList: "목록 접기", showList: "목록 펴기", listWidth: "목록 너비. 끌어서 바꾸고, 두 번 누르면 처음대로", agentsHeight: "에이전트 칸 높이. 끌어서 바꾸고, 두 번 누르면 처음대로", ready: (n) => `+${n} 준비됨`, nothingOpen: "이 PC에 열린 것이 없어요.",
   nothingFound: "찾은 것이 없어요.", search: "찾기", settings: "설정", back: "뒤로", backWaiting: (n) => `뒤로, 다른 곳에서 ${n}개가 기다려요`,
   question: "질문", done: "끝남", stopped: "오류로 멈춤", terminal: "터미널", chat: "채팅", notHandedOver: "전달 안 됨", unsent: "아직 안 보냄",
   usage: "구독 사용량", counts: { left: "남은 양", used: "사용량" }, counted: (percent, count) => count === "left" ? `${percent} 남음` : percent, readAgain: "새로 고침",

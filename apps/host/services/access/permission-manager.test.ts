@@ -29,6 +29,17 @@ it("applies the same watch policy to this host, its local alias and a different 
   }
 });
 
+it("shows a watching device the new Ovis's list and chats, and nothing else of the PC", () => {
+  for (const path of ["events", "limits", "panes/p/chat", "panes/p/chat/e1", "panes/p/terminal"]) expect([path, refusal(watch, `/v1/${path}`)]).toEqual([path, undefined]);
+  for (const path of ["files", "panes/p/commands", "chat", "whatever/comes/next"]) expect([path, refusal(watch, `/v1/${path}`)]).toEqual([path, "read_only"]);
+  expect(refusal(watch, "/v1/panes/p/answer", "POST")).toBe("read_only");
+});
+
+it("lets a window nobody signed in to read files of the new Ovis and not write them", () => {
+  const open: Access = { level: "full", role: "drive", via: "open" };
+  expect([refusal(open, "/v1/files"), refusal(open, "/v1/files", "PUT")]).toEqual([undefined, "drive_only"]);
+});
+
 it("keeps narrow watch exceptions tied to their own verb, principal and route", () => {
   const relay: Access = { ...watch, via: "relay" };
   expect(refusal(relay, "/api/account/link", "POST", { provisional: true })).toBeUndefined();

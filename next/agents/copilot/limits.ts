@@ -28,14 +28,19 @@ async function ofGh(): Promise<string[]> {
 
 export const limits: Limits = {
   async accounts() {
-    const files = ["apps.json", "hosts.json"].map((name) => join(configs(), "github-copilot", name));
-    const editors = (await Promise.all(files.map(async (file) => Object.entries(await readJson(file, Editors) ?? {}).filter(([host]) => host.startsWith("github.com")).map(([host, { user }]): Account => ({
-      ids: [user ? `copilot:${user.toLowerCase()}` : placeOf("copilot", `${file}#${host}`)], name: user ?? "GitHub", workspace: user ? null : host, ...user ? {} : { here: true },
-      async key() {
-        const now = (await readJson(file, Editors))?.[host];
-        return now && now.user === user ? { key: now.oauth_token, as: "token" } : { none: "signed_out" };
-      },
-    }))))).flat();
+    const files = ["apps.json", "hosts.json"].map((name) => join(configs(), "github-copilot", name)), known = new Set<string>();
+    const kept = (await Promise.all(files.map(async (file) => Object.entries(await readJson(file, Editors) ?? {}).map(([host, signIn]) => ({ file, host, ...signIn }))))).flat();
+    let unnamed = 0;
+    const editors = kept.filter(({ host, oauth_token: key }) => host.startsWith("github.com") && !known.has(key) && known.add(key)).map(({ file, host, user }): Account => {
+      const nth = user ? 0 : ++unnamed;
+      return {
+        ids: [user ? `copilot:${user.toLowerCase()}` : placeOf("copilot", `github#${nth}`)], name: user ?? "GitHub", workspace: user ? null : `${nth}`, ...user ? {} : { here: true },
+        async key() {
+          const now = (await readJson(file, Editors))?.[host];
+          return now && now.user === user ? { key: now.oauth_token, as: "token" } : { none: "signed_out" };
+        },
+      };
+    });
     inEditors = new Set(editors.map(({ name }) => name.toLowerCase()));
     return [...editors, ...(await ofGh()).map((user): Account => ({
       ids: [`copilot:${user.toLowerCase()}`], name: user, workspace: null,
@@ -49,7 +54,12 @@ export const limits: Limits = {
   async read(ask, { name }) {
     const told = await ask("https://api.github.com/copilot_internal/user", {
       "user-agent": "GitHubCopilotChat/0.26.7", "editor-version": "vscode/1.96.2", "editor-plugin-version": "copilot-chat/0.26.7", "x-github-api-version": "2025-04-01",
-    }).catch((error: { status?: number }) => { if (error.status === 404) return null; throw error; });
+    }).catch((error: { status?: number }) => {
+      // no Copilot there; and one that GitHub's program was signed in to once is no account of it either
+      const { status } = error;
+      if (status === 404 || (status === 401 || status === 403) && !inEditors.has(name.toLowerCase())) return null;
+      throw error;
+    });
     if (told === null) return null;
     const usage = Usage.parse(told), plan = usage.access_type_sku?.includes("free") ? "free" : usage.copilot_plan ?? null;
     if (plan === "free" && !inEditors.has(name.toLowerCase())) return null;

@@ -23,8 +23,8 @@ const HubHidden = z.object({ hub: z.nullish(z.string()), accounts: z.record(z.st
 
 /** Why an account is not read now, and for how long not to ask again. */
 class Fault extends Error {
-  /** `status`: what the maker said. With 429 it wants to hear no more of this account for now, whoever asks. */
-  constructor(readonly problem: NonNullable<Limit["problem"]>, readonly waitMs = FRESH_MS, readonly status = 0) { super(problem); }
+  /** `quiet`: so long the maker wants to hear no more of this account, whoever asks. `status`: what it said, or would have said of a key that is none. */
+  constructor(readonly problem: NonNullable<Limit["problem"]>, readonly wait = FRESH_MS, readonly quiet = 0, readonly status = 0) { super(problem); }
 }
 const problemOf = (status: number): NonNullable<Limit["problem"]> => status === 401 || status === 403 ? "signed_out" : status === 429 ? "slow_down" : status >= 500 ? "down" : "failed";
 
@@ -78,13 +78,19 @@ export class Limits {
     return [...this.#known].sort(([a], [b]) => this.#order.indexOf(a) - this.#order.indexOf(b)).flatMap(([, { limit, names }]) => limit && !this.#isHidden(names) ? [limit] : []);
   }
 
+  /** The same, once what is being read has come. */
+  async whole(): Promise<Limit[]> {
+    this.now();
+    await this.#reading;
+    return this.now();
+  }
+
   /** Somebody wants to know now, and waits for it. Who was asked a moment ago, or wants to be left alone, is not asked. */
   async again(): Promise<void> {
     await this.#reading;
     for (const known of this.#known.values()) if (known.soonest <= Date.now()) known.next = 0;
     this.#looked = 0;
-    this.now();
-    await this.#reading;
+    await this.whole();
   }
 
   /** Asked anew before every use of a key: a person may hide an account while it is read. */
@@ -104,7 +110,7 @@ export class Limits {
     for (const [id, known] of this.#known) {
       if (accounts.has(id)) continue;
       if (hub || !known.hub) this.#known.delete(id);
-      else this.#known.set(id, { ...known, limit: known.limit && { ...known.limit, problem: "hub" }, problem: "hub", next: 0 });
+      else this.#known.set(id, { ...known, limit: known.limit && { ...known.limit, problem: "hub" }, problem: "hub", next: known.soonest });
     }
     this.#order = [...new Set([...accounts.keys(), ...this.#known.keys()])];
     await Promise.all([...accounts].map(async ([id, sources]) => {
@@ -115,7 +121,7 @@ export class Limits {
         return;
       }
       const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.limit, problem: null };
-      let problem: Limit["problem"] = null, wait = 0, refused = false;
+      let problem: Limit["problem"] = null, wait = 0, quiet = SOON_MS;
       for (const source of sources) {
         try {
           const left = await agentOf(agent)!.limits!.read(async (url, headers = {}, body) => {
@@ -124,7 +130,8 @@ export class Limits {
               throw error instanceof Fault ? error : new Fault(source.hub ? "hub" : error.name === "TimeoutError" ? "timeout" : "offline", LOOK_MS);
             });
             if (answer.ok) return await answer.json();
-            throw new Fault(problemOf(answer.status), Math.max(FRESH_MS, waitOf(answer.headers.get("retry-after"))), answer.status);
+            const said = waitOf(answer.headers.get("retry-after"));
+            throw new Fault(problemOf(answer.status), Math.max(FRESH_MS, said), said || (answer.status === 429 ? FRESH_MS : 0), answer.status);
           }, { ...source.account, ids: source.names });
           const { name, ...numbers } = left ?? {};
           this.#known.set(id, {
@@ -135,12 +142,13 @@ export class Limits {
         } catch (error) {
           const fault = error instanceof Fault ? error : new Fault("unreadable");
           problem = fault.problem;
-          wait = Math.max(wait, fault.waitMs);
-          refused = fault.status === 429;
-          if (refused) break;
+          wait = Math.max(wait, fault.wait);
+          quiet = Math.max(quiet, fault.quiet);
+          // the account has had enough, by whichever key
+          if (fault.status === 429) break;
         }
       }
-      this.#known.set(id, { ...from, limit: await standIn(sources, limit, problem!), problem, next: Date.now() + wait, soonest: Date.now() + (refused ? wait : SOON_MS) });
+      this.#known.set(id, { ...from, limit: await standIn(sources, limit, problem!), problem, next: Date.now() + wait, soonest: Date.now() + quiet });
     }));
   }
 
@@ -152,7 +160,7 @@ export class Limits {
       async get(url, headers, body) {
         const key = await account.key();
         // nobody was asked: as soon as somebody signs in again, it is read
-        if ("none" in key) throw new Fault(key.none, LOOK_MS);
+        if ("none" in key) throw new Fault(key.none, LOOK_MS, 0, key.none === "signed_out" ? 401 : 0);
         if (hidden(account.ids)) throw new Fault("failed");
         this.plan = key.plan ?? null;
         return await fetch(url, {

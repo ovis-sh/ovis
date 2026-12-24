@@ -64,6 +64,12 @@ there("GitHub Copilot: who uses it in an editor, and who only has GitHub's progr
   const paid = { copilot_plan: "business", quota_reset_date: "2027-01-01", quota_snapshots: { premium_interactions: { entitlement: 300, percent_remaining: 25 }, chat: { unlimited: true, entitlement: 0, percent_remaining: 100 } } };
   expect((await told(copilot, paid))[2]).toMatchObject(["copilot:other", "other", {}, { plan: "business", windows: [{ span: "month", of: "Premium", used: .75, resets: RESETS }] }]);
   expect((await told(copilot, ago)).map((account) => (account as unknown[])[3])).toEqual([null, null, null]);
+  // GitHub's program keeps names that are signed in no more
+  await write(".config/github-copilot/apps.json", {});
+  expect((await told(copilot, refused)).map((account) => (account as unknown[])[3])).toEqual([null, null]);
+  await write(".config/github-copilot/apps.json", { "github.com:Iv1": { oauth_token: "one" }, "github.com:Iv2": { oauth_token: "two" } });
+  await write(".config/github-copilot/hosts.json", { "github.com": { oauth_token: "one" } });
+  expect((await copilot.accounts()).slice(0, -2).map(({ ids }) => ids[0])).toEqual([placeOf("copilot", "github#1"), placeOf("copilot", "github#2")]);
 });
 
 there("Grok: each sign-in, one without a name by its place, and nothing used where it names only the time", async () => {
@@ -108,7 +114,7 @@ there("OpenCode: the key and the console's sign-in it uses, not one of before no
 });
 
 it("Codex: how often its limit may be started anew, also where it does not say until when", async () => {
-  const usage = { plan_type: "pro", rate_limit_reset_credits: { available_count: 2 }, credits: { unlimited: true } }, ask = (more: () => unknown): Ask => async (url) => await Promise.resolve(url.endsWith("/usage") ? usage : more());
+  const usage = { plan_type: "pro", rate_limit_reset_credits: { available_count: "2" }, credits: { unlimited: true } }, ask = (more: () => unknown): Ask => async (url) => await Promise.resolve(url.endsWith("/usage") ? usage : more());
   const account = { ids: [], name: "me", workspace: null };
   expect(await codex.read(ask(() => ({ credits: [{ status: "available", expires_at: "2027-02-01T00:00:00Z" }, { status: "used", expires_at: "2026-01-01T00:00:00Z" }, { status: "available", expires_at: "2027-01-01T00:00:00Z" }] })), account))
     .toMatchObject({ spare: { count: 2, ends: RESETS }, extra: { unlimited: true } });

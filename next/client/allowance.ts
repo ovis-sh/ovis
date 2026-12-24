@@ -47,25 +47,32 @@ export function foldable(windows: readonly Window[], now: number): [open: Window
   return windows.some(({ of }) => of === null) ? [windows.filter(isOpen), windows.filter((window) => !isOpen(window))] : [[...windows], []];
 }
 
-/** The PCs whose accounts are shown. One that is not in the list any more is no choice. */
-export const sourcesOf = (pcs: readonly PcView[], source: string): readonly PcView[] => {
-  const one = pcs.filter(({ address }) => address === (source && `/pc/${encodeURIComponent(source)}`));
-  return source === "*" || one.length === 0 ? pcs : one;
-};
+/** The old client knew a PC by its id alone, and before that with a word before it. */
+const bare = (id: string): string => id.replace(/^(?:account|shell-pc)-(?=[0-9a-f]{32}$)/, "");
+
+/** The PCs whose accounts are shown. In place of one that is not in the list any more it is this one. */
+export function sourcesOf(pcs: readonly PcView[], source: string): readonly PcView[] {
+  if (source === "*") return pcs;
+  const one = pcs.find(({ address }) => source !== "" && address !== "" && bare(decodeURIComponent(address.slice("/pc/".length))) === bare(source));
+  return one ? [one] : pcs.slice(0, 1);
+}
 
 /** Each account once, by its service, in the order somebody wants. */
 export function accountsOf(pcs: readonly PcView[], sort: Choice["sort"], glance: "session" | "week", now: number): [agent: string, accounts: Account[]][] {
-  const best = new Map<string, Account>(), here = new Set<string>();
-  // a newer reading is better, and one that went wrong is worse than any that did not
-  const worth = ({ problem, read, off }: Account): number => (read === null ? 0 : read) + (problem ? 0 : 1e15) + (off ? 0 : 1);
+  const read = new Map<string, Account[]>();
+  // a newer reading is better, and one that went wrong or has no numbers is worse than any other
+  const worth = ({ problem, read, off, windows }: Account): number => (read ?? 0) + (problem ? 0 : 2e15) + (windows.length > 0 ? 1e15 : 0) + (off ? 0 : 1);
   for (const pc of pcs) for (const entity of pc.entities.values()) {
     if (entity.kind !== "limit") continue;
-    if (pc.address === "") here.add(entity.id);
-    const account = { ...entity, pc: pc.address === "" ? null : pcOf(pc)?.name ?? null, off: pc.connection !== "live" && !pc.brief }, before = best.get(entity.id);
-    best.set(entity.id, before && worth(before) >= worth(account) ? before : account);
+    read.set(entity.id, [...read.get(entity.id) ?? [], { ...entity, pc: pc.address === "" ? null : pcOf(pc)?.name ?? "PC", off: pc.connection !== "live" && !pc.brief }]);
   }
   const services = new Map<string, Account[]>();
-  for (const account of best.values()) services.set(account.agent, [...services.get(account.agent) ?? [], here.has(account.id) && !account.off ? { ...account, pc: null } : account]);
+  for (const readings of read.values()) {
+    const [best, ...others] = [...readings].sort((a, b) => worth(b) - worth(a)) as [Account, ...Account[]], windows = [...best.windows];
+    // what only an older reading has, a week say, holds until it starts anew
+    for (const window of others.flatMap(({ windows }) => windows)) if (window.resets !== null && !isOver(window, now) && !windows.some(({ span, of }) => span === window.span && of === window.of)) windows.push(window);
+    services.set(best.agent, [...services.get(best.agent) ?? [], { ...best, windows, pc: !best.off && readings.some(({ pc }) => pc === null) ? null : best.pc }]);
+  }
   if (sort === "manual") return [...services];
   const usedOf = (window: Window | undefined): number => !window || isOver(window, now) ? 0 : window.used;
   // by the window that is shown at a glance, then by the fullest; what cannot be read now comes last

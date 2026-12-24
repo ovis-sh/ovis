@@ -26,9 +26,7 @@ const claude = async (folder: string, id: string, email: string, key: string, ex
 };
 /** What is known after the makers have answered. */
 async function read(limits: Limits): Promise<string[]> {
-  limits.now();
-  await Bun.sleep(150);
-  return limits.now().map(({ id, windows, problem }) => [id, ...windows.map(({ span, of, used }) => [span, of, used].filter((part) => part !== null).join(" ")), ...problem ? [problem] : []].join(", ")).sort();
+  return (await limits.whole()).map(({ id, windows, problem }) => [id, ...windows.map(({ span, of, used }) => [span, of, used].filter((part) => part !== null).join(" ")), ...problem ? [problem] : []].join(", ")).sort();
 }
 
 beforeAll(() => { mkdirSync(state); process.env["HOME"] = process.env["USERPROFILE"] = home; for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete process.env[name]; });
@@ -92,15 +90,23 @@ there("asks at once for somebody who wants to know now, but not whom it asked a 
   expect(asked).toHaveLength(1);
   later = 31_000;
   answers = () => new Response("", { status: 429, headers: { "retry-after": "600" } });
-  await limits.again();
+  // two people at once are one question
+  await Promise.all([limits.again(), limits.again()]);
   expect(asked).toHaveLength(2);
   later = 5 * 60_000;
   await limits.again();
   expect(asked).toHaveLength(2);
+  // one that has trouble itself may say how long as well
   later = 11 * 60_000;
-  answers = () => Response.json(USAGE);
+  answers = () => new Response("", { status: 503, headers: { "retry-after": "600" } });
+  await limits.again();
+  later = 16 * 60_000;
   await limits.again();
   expect(asked).toHaveLength(3);
+  later = 22 * 60_000;
+  answers = () => Response.json(USAGE);
+  await limits.again();
+  expect(asked).toHaveLength(4);
   expect(limits.now()).toMatchObject([{ problem: null }]);
 });
 

@@ -141,6 +141,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     const strip = page.getByRole("button", { name: /^Subscription usage/ }), usage = page.getByRole("dialog", { name: "Subscription usage" }), list = page.getByRole("dialog", { name: "Workspaces" });
     await see(strip.getByText("62%"));
     await strip.tap();
+    await until(async () => await usage.getByRole("listitem").count() === 5);
     // an account that two PCs have is there once, with what was read last
     deepEqual(await usage.getByRole("listitem").evaluateAll((cards) => cards.map((card) => card.getAttribute("aria-label"))), ["Claude · sam@example.com", "Codex · sam@work.example", "Codex · sam@example.com", "Cursor · sam@example.com", "Antigravity · sam@example.com"]);
     const claude = usage.getByRole("listitem", { name: "Claude" }), agy = usage.getByRole("listitem", { name: "Antigravity" });
@@ -214,6 +215,41 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     // the line at the bottom leads to the one that waits
     await page.getByRole("link", { name: "1 needs you" }).click();
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+  } },
+
+  "the list beside the chat keeps the sizes it was drawn to, and folds to a strip": { size: { width: 1280, height: 700 }, async walk({ page, open }) {
+    await page.addInitScript(() => { localStorage.setItem("ovis:sidebar-width", "400"); });
+    await open("/next/pane/pay");
+    const width = async (): Promise<number> => Math.round((await page.locator(".list").boundingBox())!.width) + 1, edge = page.getByRole("separator", { name: /^Width/ });
+    equal(await width(), 400);
+    const drag = async (by: number): Promise<void> => {
+      const at = await width() + 2;
+      await page.mouse.move(at, 300);
+      await page.mouse.down();
+      await page.mouse.move(at + by, 300, { steps: 4 });
+      await page.mouse.up();
+    };
+    await drag(-80);
+    equal(await width(), 320);
+    await drag(-300);
+    equal(await width(), 240);
+    await edge.press("ArrowRight");
+    const height = async (): Promise<number> => Math.round((await page.locator(".agents").boundingBox())!.height), low = await height();
+    await page.getByRole("separator", { name: /^Height/ }).press("ArrowUp");
+    await page.reload();
+    await see(page.locator(".list"));
+    equal(await width(), 256);
+    equal(await height(), low + 16);
+    await page.getByRole("button", { name: "Hide the list" }).click();
+    await until(async () => await page.locator(".list").count() === 0);
+    await page.reload();
+    await page.getByRole("link", { name: /^내보내기 버튼/ }).click();
+    await see(page.getByRole("heading", { name: "내보내기 버튼" }));
+    // who waits elsewhere is said once, at the foot
+    await see(page.locator("footer").getByRole("link", { name: /1/ }));
+    equal(await page.getByRole("button", { name: "More" }).locator("b").count(), 0);
+    await page.getByRole("button", { name: "Show the list" }).click();
+    equal(await width(), 256);
   } },
 
   "a PC that falls silent is told of though nothing closed": { async walk({ page, pcs, open }) {

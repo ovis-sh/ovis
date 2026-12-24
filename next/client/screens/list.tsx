@@ -1,9 +1,10 @@
 import { ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Search, Settings } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
+import { Edge, useSize } from "../edge.tsx";
 import type { ScreenProps } from "../main.tsx";
 import { isTrouble, type Sent } from "../outbox.ts";
-import { Logo, Mark, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
+import { Mark, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, panesOf, pcOf, workspacesOf } from "../pcs.ts";
 import { isRead } from "../read.ts";
@@ -23,6 +24,9 @@ const OPENS = `${ROW} text-dim hover:bg-row-hover aria-[current]:bg-row aria-[cu
 /** The lines from a folder to its worktrees: one down along the rows, one across to each. */
 const TREE = "relative before:absolute before:top-0 before:bottom-0 before:left-4.25 before:w-px before:bg-hair-strong last:before:bottom-1/2 after:absolute after:top-1/2 after:left-4.25 after:h-px after:w-3 after:bg-hair-strong";
 
+/** The place of the scroll bar is kept free, so that no row grows narrower when it comes. */
+const SCROLLS = "overflow-y-auto overscroll-contain [scrollbar-gutter:stable] [scrollbar-width:thin]";
+
 /** The folders and their worktrees in the order each PC has them, and below them every agent. `chosen` is the pane shown beside it. */
 export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: string | undefined }) {
   const now = useNow();
@@ -32,6 +36,8 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
   const [wanted, setWanted] = useState<string | null>(null);
   const [isOpen, fold] = useFolds();
   const narrow = useNarrow();
+  /** How high the folders are above the agents, once somebody moved the edge between them. */
+  const [height, resize] = useSize("ovis:next-folders-height", "ovis:sidebar-split");
   const many = pcs.length > 1;
 
   const word = wanted?.trim().toLowerCase() ?? "";
@@ -96,9 +102,8 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
 
   if (pcs[0]!.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href="/">{t.openOvis}</a></section>;
   return (
-    <section className="list flex h-full min-h-0 flex-col border-r border-hair bg-chrome" aria-label={t.workspaces}>
-      {!narrow && <header className="flex h-10.5 flex-none items-center border-b border-hair px-3.5"><Logo height={20} /></header>}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-3 py-2">
+    <section className="list flex h-full min-h-0 flex-col border-hair bg-chrome max-wide:border-r" aria-label={t.workspaces}>
+      <div className={`min-h-0 flex-1 px-safe-3 py-2 ${SCROLLS}`} style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
         {trees.every(({ branches }) => branches.length === 0) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
         {trees.map(({ pc, branches }) => {
           const shut = many && !word && !isOpen(`pc:${pc.address}`);
@@ -121,15 +126,17 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
           </section>;
         })}
       </div>
-      {everyone.length > 0 && <section className="agents max-h-2/5 flex-none overflow-y-auto overscroll-contain px-safe-3 before:mb-2 before:block before:border-t before:border-hair-strong" onPointerEnter={hold} onPointerLeave={({ pointerType }) => { if (pointerType !== "touch") letGo(0); }} onTouchEnd={() => letGo(1_000)} onTouchCancel={() => letGo(1_000)}>
+      {everyone.length > 0 && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen("agents", !narrow)) fold("agents"); }}
+        className="relative mx-3 h-6 flex-none cursor-row-resize touch:h-11 outline-none before:absolute before:inset-x-0 before:top-1/2 before:h-px before:bg-line hover:before:bg-line-strong focus-visible:before:bg-accent active:before:bg-accent touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
+      {everyone.length > 0 && <section className={`agents px-safe-3 pt-2 ${SCROLLS} ${height && agents ? "min-h-22.5 flex-1" : "max-h-2/5 flex-none"}`} onPointerEnter={hold} onPointerLeave={({ pointerType }) => { if (pointerType !== "touch") letGo(0); }} onTouchEnd={() => letGo(1_000)} onTouchCancel={() => letGo(1_000)}>
         {/* folded, it still says at once that somebody asks, whose row may be far down the list */}
         <h2><Fold open={agents} onClick={() => fold("agents")}>{t.agents}{!agents && asking.length > 0 && <b className="ml-auto min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg" role="img" aria-label={t.needYou(asking.length)}>{asking.length}</b>}</Fold></h2>
         {agents && <ul>{busy.map(agent)}</ul>}
-        {agents && ready.length > 0 && <Fold open={rest} onClick={() => fold("ready")}>{t.ready(ready.length)}</Fold>}
+        {agents && ready.length > 0 && <div className="pt-2"><Fold open={rest} onClick={() => fold("ready")}>{t.ready(ready.length)}</Fold></div>}
         {agents && <ul>{ready.filter(isShown).map(agent)}</ul>}
       </section>}
       <footer className="flex-none px-safe-3 pb-safe">
-        <div className="flex h-12.5 items-center gap-1 touch:h-15">
+        <div className="flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
           <a className={`${TOOL} text-dim`} href="/" aria-label={t.settings} title={t.settings}><Settings size={18} /></a>
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
           {wanted !== null ? <input autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={(event) => setWanted(event.target.value)} />
@@ -142,7 +149,7 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
 
 /** A head that folds what stands under it. */
 const Fold = ({ open, onClick, children }: { open: boolean; onClick: () => void; children: ReactNode }) => (
-  <button type="button" className={`${HEAD} hover:bg-row-hover`} aria-expanded={open} onClick={onClick}>{open ? <ChevronDown size={14} className="flex-none" /> : <ChevronRight size={14} className="flex-none" />}{children}</button>
+  <button type="button" className={`${HEAD} hover:bg-row-hover`} aria-expanded={open} onClick={onClick}>{open ? <ChevronDown size={16} className="mx-px flex-none" /> : <ChevronRight size={16} className="mx-px flex-none" />}{children}</button>
 );
 
 const FOLDS = "ovis:next-folds";

@@ -3,6 +3,7 @@ import { Popover } from "@base-ui/react/popover";
 import { Check, ChevronDown, ChevronRight, Clock, Layers, Monitor, RefreshCw, RotateCw } from "lucide-react";
 import { type ReactElement, type ReactNode, useState } from "react";
 import { type Account, type Choice, foldable, isOver, percentOf, serviceOf, SORTS, sourcesOf, type Tone, toneOf, type Window } from "./allowance.ts";
+import { within } from "./outbox.ts";
 import { Mark } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { pcOf } from "./pcs.ts";
@@ -20,7 +21,7 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
   const askAgain = (): void => {
     if (asking) return;
     setAsking(true);
-    void Promise.allSettled(shown.filter(({ connection }) => connection === "live").map(({ address }) => fetch(`${address}/v1/limits`, { method: "POST", signal: AbortSignal.timeout(45_000) }))).then(() => setAsking(false));
+    void Promise.allSettled(shown.filter(({ connection }) => connection === "live").map(({ address }) => fetch(`${address}/v1/limits`, { cache: "no-store", signal: within(45_000) }))).then(() => setAsking(false));
   };
   return (
     <Popover.Root defaultOpen={tapped}>
@@ -58,7 +59,7 @@ function Source({ pcs, source, change }: { pcs: readonly PcView[]; source: strin
   const all = [{ address: "*", name: t.allPcs, icon: Layers }, ...pcs.map((pc) => ({ address: pc.address, name: pcOf(pc)?.name ?? "PC", icon: Monitor }))], { name, icon: Icon } = all.find(({ address }) => address === source)!;
   return (
     <Menu.Root>
-      <Menu.Trigger className={`${SMALL} min-w-0 max-w-34 gap-1 border border-hair px-2`} aria-label={`${t.readFrom}: ${name}`}><Icon size={11} className="flex-none" /><span className="truncate">{name}</span><ChevronDown size={10} className="flex-none" /></Menu.Trigger>
+      <Menu.Trigger className={`${SMALL} min-w-0 max-w-34 shrink gap-1 border border-hair px-2`} aria-label={`${t.readFrom}: ${name}`}><Icon size={11} className="flex-none" /><span className="truncate">{name}</span><ChevronDown size={10} className="flex-none" /></Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner align="end" sideOffset={4} className="z-20">
           <Menu.Popup className="min-w-45 rounded-lg border border-hair-strong bg-raised p-1 shadow-menu outline-none">
@@ -111,7 +112,7 @@ const Badge = ({ children }: { children: ReactNode }) => <span className="flex h
 
 function Extra({ extra: { currency, used, most, left, unlimited }, count, old }: { extra: NonNullable<Account["extra"]>; count: Choice["count"]; old: boolean }) {
   if (currency === null) return <Row label={t.credits} value={unlimited ? t.unlimited : left === null ? t.available : t.creditsLeft(amount(left, null))} tone="ok" old={old} />;
-  const part = most ? (used ?? 0) / most : null, spent = used === null ? "—" : amount(used, currency);
+  const part = most && used !== null ? used / most : null, spent = used === null ? "—" : amount(used, currency);
   return <Row label={t.extraUse} value={most !== null ? `${spent} / ${amount(most, currency)}` : used === null ? t.unlimited : t.spent(spent)} tone={part === null ? "ok" : toneOf(part)} old={old} {...part === null ? {} : { part: percentOf(part, count) }} />;
 }
 

@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react";
-import { accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isOver, percentOf, serviceOf, sourcesOf, toneOf } from "./allowance.ts";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isOver, percentOf, serviceOf, sourcesOf, toneOf, type Window } from "./allowance.ts";
 import { later } from "./later.ts";
 import { Mark, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
@@ -16,20 +16,26 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
   const change = (some: Partial<Choice>): void => { choose(some); setChosen({ ...chosen, ...some }); };
 
   // the ones without room go to a second line, which is not seen
-  const [hidden, setHidden] = useState(0), ids = services.map(([agent, accounts]) => `${agent} ${accounts.length > 1}`).join();
-  // entries that are others are counted anew
-  const strip = useCallback((line: HTMLSpanElement) => {
-    const count = (): void => { const entries = [...line.children] as HTMLElement[]; setHidden(entries.filter(({ offsetTop }) => offsetTop > entries[0]!.offsetTop).length); };
+  const [hidden, setHidden] = useState(0), line = useRef<HTMLSpanElement>(null);
+  const count = useCallback(() => {
+    const entries = [...line.current?.children ?? []] as HTMLElement[];
+    setHidden(entries.filter(({ offsetTop }) => offsetTop > entries[0]!.offsetTop).length);
+  }, []);
+  // a longer number may leave no room for the last one, and the line stays as wide as it was
+  useLayoutEffect(count);
+  const strip = useCallback((span: HTMLSpanElement) => {
+    line.current = span;
     const watch = new ResizeObserver(count);
-    watch.observe(line);
-    return () => watch.disconnect();
-  }, [ids]);
+    watch.observe(span);
+    return () => { line.current = null; watch.disconnect(); };
+  }, [count]);
 
   // a PC that was chosen has its choice, though it tells of no account
   if (services.length === 0 && !pcs.some(({ entities }) => [...entities.values()].some(({ kind }) => kind === "limit"))) return null;
   const said = services.flatMap(([agent, accounts]) => accounts.map((account) => {
-    const window = glanceOf(account, glance);
-    return `${serviceOf(agent)} · ${account.account} ${window && !isOver(window, now) ? t.counted(percent(percentOf(window.used, chosen.count)), chosen.count) : "—"}`;
+    const window = glanceOf(account, glance), short = account.windows.find((other) => other !== window && !isOver(other, now) && toneOf(other.used) === "high");
+    const say = ({ used }: Window): string => t.counted(percent(percentOf(used, chosen.count)), chosen.count);
+    return `${serviceOf(agent)} · ${account.account} ${window && !isOver(window, now) ? say(window) : "—"}${short ? ` (${[t.spans[short.span], short.of].filter(Boolean).join(" · ")} ${say(short)})` : ""}`;
   })).join(", ");
   const button = <button type="button" aria-label={said ? `${t.usage}: ${said}` : t.usage} title={said || t.usage} aria-busy={tapped && !limits} onClick={limits ? undefined : () => setTapped(true)}
     className="usage flex h-8.5 min-w-0 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-row-hover aria-expanded:bg-hover touch:h-11">

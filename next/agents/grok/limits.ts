@@ -17,7 +17,7 @@ export const limits: Limits = {
     const id = idOf(signIn);
     return {
       // one that does not say whose it is, is known by its place
-      ids: id ? [`grok:${id}`] : [placeOf("grok", slot), `grok:${slot}`], name: signIn.email ?? id ?? slot, workspace: null, ...id ? {} : { here: true },
+      ids: id ? [`grok:${id}`] : [placeOf("grok", slot), `grok:${slot}`], name: signIn.email ?? id ?? slot, workspace: signIn.email ? id : null, ...id ? {} : { here: true },
       async key() {
         const now = (await signIns()).find(([other]) => other === slot)?.[1];
         return now && idOf(now) === id && (momentOf(now.expires_at ?? now.expires) ?? Infinity) > Date.now() ? { key: now.key } : { none: "signed_out" };

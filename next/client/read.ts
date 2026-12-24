@@ -1,5 +1,6 @@
 import type { Pane } from "../protocol/v1.ts";
 import { keep, keptUnder, onKept } from "./kept.ts";
+import { within } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { paneOf } from "./pcs.ts";
 
@@ -48,7 +49,7 @@ export class ReadMarks {
     if (this.#told.get(key) === since) return;
     this.#told.set(key, since);
     const at = key.indexOf("|");
-    const arrived = await fetch(`${key.slice(0, at)}/v1/panes/${encodeURIComponent(key.slice(at + 1))}/seen`, { method: "POST", body: JSON.stringify({ since }), signal: AbortSignal.timeout(PATIENCE_MS) }).then(({ status }) => status < 500, () => false);
+    const arrived = await fetch(`${key.slice(0, at)}/v1/panes/${encodeURIComponent(key.slice(at + 1))}/seen`, { method: "POST", body: JSON.stringify({ since }), signal: within(PATIENCE_MS) }).then(({ status }) => status < 500, () => false);
     if (arrived || this.#told.get(key) !== since) return;
     this.#told.delete(key);
     // who listens has the marks followed again
