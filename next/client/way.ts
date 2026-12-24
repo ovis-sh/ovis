@@ -1,5 +1,6 @@
 import { FIRST, SCREENS, TODAY } from "../protocol/first.ts";
 import type { Entity } from "../protocol/v1.ts";
+import { overSocket } from "./over-socket.ts";
 import { remember } from "./remember.ts";
 
 /** A PC this device reaches by itself. `id` is what today's Ovis keeps of it on this device under; null for the one the page belongs to. `name` is what somebody called it on this device or for their account; empty: as it calls itself. */
@@ -51,11 +52,18 @@ const handed = (globalThis as { readonly ovisWay?: Handed }).ovisWay, app = type
 export const FIRST_HERE = app ? app.settings !== undefined : typeof document !== "undefined" && document.querySelector(`meta[name="${FIRST}"]`) !== null;
 const stay = FIRST_HERE ? { [TODAY]: "1" } : {};
 
+/**
+ * Over HTTP/1.1, which is all there is without https, a browser opens six connections to one address for all its windows
+ * together. The news of a PC keeps one for as long as its window is open, and with six windows nothing else went out of
+ * any of them. WebSockets are counted apart. Over https the news stays on the one connection that carries everything.
+ */
+const areFew = (): boolean => location.protocol === "http:" || (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.nextHopProtocol === "http/1.1";
+
 const browsers: Way = {
   home: "/next",
   served: true,
   page: null,
-  fetch: (url, init) => globalThis.fetch(url, init),
+  fetch: async (url, init) => init?.signal && url.startsWith("/v1/events?") && areFew() && await overSocket(() => browsers.openSocket(url), init.signal) || globalThis.fetch(url, init),
   openSocket: (url) => new WebSocket(location.origin.replace("http", "ws") + url),
   openAlone: (url) => { window.open(url, "_blank", "noopener"); },
   // with the workspace of the pane, today's Ovis has somewhere to go if the pane is closed; without it, it shows nothing

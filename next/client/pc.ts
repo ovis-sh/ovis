@@ -55,7 +55,8 @@ export class PcConnection {
     this.#writings = new Writings(of.address);
     // of the PCs this device reaches by itself only the first is asked for others: the same ones may stand behind each
     const asked = `${of.id === null ? "others&" : ""}${usage ? "usage&" : ""}`;
-    this.#stream = new Stream((signal) => fetch(`${of.address}/v1/events?${asked}${this.#writings.begins()}`, { signal }), {
+    // without `no-store` Firefox lets one that asks for the same wait until the first has ended, which this never does
+    this.#stream = new Stream((signal) => fetch(`${of.address}/v1/events?${asked}${this.#writings.begins()}`, { signal, cache: "no-store" }), {
       word: () => { for (const view of this.#known.values()) if (view.connection === "live") view.seen = Date.now(); },
       event: (said) => { this.#writings.opened(); this.#hear(said); },
       end: (answer) => {

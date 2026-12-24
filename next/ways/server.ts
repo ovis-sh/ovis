@@ -2,6 +2,8 @@ import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
+import { carried } from "../server/carried.ts";
+import type { Wired } from "../server/terminals.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -74,6 +76,8 @@ export class ScriptedPc {
   updates = 0;
   /** Hung: nothing is answered or said, and nothing closes either. */
   hung = false;
+  /** Its news comes over a request alone, as through a proxy that knows no WebSockets. */
+  requests = false;
   /** Loses the next so many: the answer to one that types or opens something, after it was carried out, or the word that a pane was looked at. */
   loseNext = 0;
   /** Before every answer. */
@@ -188,7 +192,7 @@ export class ScriptedPc {
   async fetch(request: Request, path: string, query: URLSearchParams, behind: ReadonlyMap<string, ScriptedPc>): Promise<Response> {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
-    if (path === "/v1/events") return this.#events(query.has("others") ? behind : new Map(), query.get("reader") ?? "");
+    if (path === "/v1/events") return this.events(query, behind);
     if (path === "/v1/look") {
       const { reader, panes } = Look.parse(await request.json());
       this.seen = panes.map(({ pc = "", pane }) => `${pc}|${pane}`);
@@ -374,7 +378,8 @@ export class ScriptedPc {
   }
 
   /** What it tells, and what each PC `behind` it does. */
-  #events(behind: ReadonlyMap<string, ScriptedPc>, page: string): Response {
+  events(query: URLSearchParams, all: ReadonlyMap<string, ScriptedPc>): Response {
+    const behind = query.has("others") ? all : new Map<string, ScriptedPc>(), page = query.get("reader") ?? "";
     const encoder = new TextEncoder(), ends: (() => void)[] = [];
     let end = (): void => {};
     return new Response(new ReadableStream<Uint8Array>({
@@ -425,13 +430,15 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
     // as a PC serves it (apps/host/routes/static.ts): one that opens the new screens first says so in it, and no script that stands in the page itself runs
     return new Response(first ? (await file.text()).replace("</title>", `</title><meta name="${FIRST}" content="1" />`) : file, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } });
   };
-  return Bun.serve<Viewing>({
+  return Bun.serve<Viewing | Wired>({
     port, hostname: "127.0.0.1", idleTimeout: 0,
     async fetch(request, server) {
       const { pathname, searchParams } = new URL(request.url);
       const [, other, path] = /^(?:\/pc\/([^/]+))?(\/v1\/.*)$/.exec(pathname) ?? [];
       const looksAt = /^\/v1\/panes\/([^/]+)\/terminal$/.exec(path ?? "")?.[1], pc = looksAt && pcs().get(other ?? "");
       if (pc) return !pc.off && server.upgrade(request, { data: { terminal: pc.terminal(decodeURIComponent(looksAt)), query: searchParams } }) ? undefined : new Response(null, { status: 502 });
+      const news = path === "/v1/events" && request.headers.has("upgrade") ? pcs().get(other ?? "") : undefined;
+      if (news && !news.hung) return !news.off && !news.requests && server.upgrade(request, { data: carried(() => news.events(searchParams, pcs())) }) ? undefined : new Response(null, { status: 502 });
       if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams, pcs()) ?? new Response(null, { status: 502 });
       // the first one hands out the page too
       if (pcs().get("")!.off) return new Response(null, { status: 502 });
@@ -444,9 +451,11 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       return pathname.startsWith("/next") ? await page() : new Response(null, { status: 404 });
     },
     websocket: {
-      open: (wire) => wire.data.terminal.open(wire),
-      message: (wire, message) => wire.data.terminal.message(wire, message),
-      close: (wire) => wire.data.terminal.close(wire),
+      open: (wire) => { if (isLook(wire)) wire.data.terminal.open(wire); else (wire.data as Wired).bind(wire); },
+      message: (wire, message) => { if (isLook(wire)) wire.data.terminal.message(wire, message); else (wire.data as Wired).message(message); },
+      close: (wire, code) => { if (isLook(wire)) wire.data.terminal.close(wire); else (wire.data as Wired).close(code); },
     },
   });
 }
+
+const isLook = (wire: Bun.ServerWebSocket<Viewing | Wired>): wire is Bun.ServerWebSocket<Viewing> => "terminal" in wire.data;

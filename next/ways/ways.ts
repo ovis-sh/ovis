@@ -361,7 +361,7 @@ export const WAYS: Ways = {
     // Safari before 16 has none
     await page.addInitScript(() => { Reflect.deleteProperty(AbortSignal, "timeout"); });
     const asked: string[] = [];
-    page.on("request", (request) => { asked.push(new URL(request.url()).pathname); });
+    for (const what of ["request", "websocket"] as const) page.on(what as "request", (asks: { url(): string }) => { asked.push(new URL(asks.url()).pathname); });
     await open();
     await see(card(page));
     await see(page.locator(".chat .row"));
@@ -2339,7 +2339,7 @@ export const WAYS: Ways = {
 
   "one connection tells of every PC, also why one is away, and an old Ovis there is updated from here": { async walk({ page, pc, pcs, first, open }) {
     const asked: string[] = [], hatch = pcs.get("hatch")!, desk = pc.entities.get("pc") as Pc;
-    page.on("request", (request) => { if (request.url().includes("/v1/events")) asked.push(request.url()); });
+    page.on("websocket", (socket) => { if (socket.url().includes("/v1/events")) asked.push(socket.url()); });
     hatch.old = true;
     const others = (update: "offered" | "runs"): void => pc.put({ ...desk, others: desk.others!.map((other) => other.id === "hatch" ? { ...other, update } : other) });
     others("offered");
@@ -2684,6 +2684,35 @@ export const WAYS: Ways = {
     await page.setViewportSize({ width: 390, height: 844 });
     await see(note(page));
     equal(await over(card(page)), false);
+  } },
+
+  "seven windows of one browser are all told and all send, though it opens six connections to a PC without https": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const windows = [page, ...await Promise.all(Array.from({ length: 6 }, async () => {
+      const next = await page.context().newPage();
+      await next.goto(page.url(), { waitUntil: "commit" });
+      return next;
+    }))];
+    for (const [i, one] of windows.entries()) await write(one, `from ${i}`);
+    await until(() => windows.every((_, i) => pc.typed.includes(`pay gets from ${i}`)));
+    pc.change("pay", { status: "blocked" });
+    await until(async () => (await Promise.all(windows.map((one) => one.title()))).every((title) => title === "(1) Ovis"));
+  } },
+
+  "where no WebSocket opens, what a PC tells comes over a request": { async walk({ page, pc, open }) {
+    pc.requests = true;
+    await open();
+    await see(card(page));
+    pc.cut();
+    pc.gone("question:q1");
+    await gone(card(page));
+    pc.writes("pay", "Words as they come.");
+    await see(page.getByText("Words as they come."));
+    // nor where the browser allows none
+    await page.addInitScript("globalThis.WebSocket = class { constructor() { throw new Error('SecurityError'); } }");
+    await page.reload();
+    await see(page.getByText("Words as they come."));
   } },
 
   "of two windows one sounds, also where nobody looks, and none where somebody has the pane open": { async walk({ page, pc, pcs, open }) {

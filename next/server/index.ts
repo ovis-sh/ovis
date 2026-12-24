@@ -1,6 +1,7 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
+import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
@@ -32,8 +33,8 @@ export type Until = (end: () => void) => () => void;
 export interface Next {
   /** Answers a request that was already let in, or null when its path is none of these. `owner`: who asks, as the host knows them; null for the person at this PC. `types`: it may type, not only look, which it is told; what it asks for is let in or refused before. */
   fetch(request: Request, until?: Until, owner?: string | null, types?: boolean): Promise<Response | null>;
-  /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. */
-  socket(url: URL, types: boolean, until?: Until): Wired | null;
+  /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. `owner`: as for `fetch`. */
+  socket(url: URL, types: boolean, until?: Until, owner?: string | null): Wired | null;
   /** The devices this one tells of what waits. The host has alerts of its own for the earlier screens (`Host.alerts`), which leave to these what they tell (`Alerts.tells`), and take a device back with `drop`. */
   alerts: { tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean; wish(endpoint: string, wishes: AlertDevice["wishes"]): void; drop(endpoint: string): void };
   /** Ends what it started beside the terminals; over once nothing of it is left. */
@@ -317,10 +318,26 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return Response.json({ untold: untold && drives, since: drives ? now : null } satisfies Counting);
   }
 
+  /** What is open, as it changes: over a request, or `carried` over a WebSocket. */
+  function news(asked: URLSearchParams, until: Until | undefined, owner: string | null, types: boolean): Response {
+    const wanted = asked.has("usage");
+    const others = (shown: boolean): Far[] => asked.has("others") ? host?.others().map(({ id }) => far(id, shown ? "?usage" : "")) ?? [] : [];
+    return events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted }, others, writes, (look) => {
+      const named = (as: string): string => `${owner} ${asked.get(as)}`, reader = named("reader"), before = named("before");
+      // it lost that one, which may not know it yet
+      readers.get(before)?.([]);
+      readers.delete(before);
+      if (asked.has("reader")) readers.set(reader, look);
+      // the page may have come again by that name before this one was known to be over
+      return () => { if (readers.get(reader) === look) readers.delete(reader); };
+    });
+  }
+
   return {
     alerts: { tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
     stop() { alerts?.end(); return asides.stop(); },
-    socket({ pathname, searchParams }, types, until) {
+    socket({ pathname, searchParams }, types, until, owner = null) {
+      if (pathname === "/v1/events") return carried(() => news(searchParams, until, owner, types));
       const [, pane, what] = PANE.exec(pathname) ?? [];
       return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types, until) : null;
     },
@@ -328,18 +345,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const { pathname, searchParams } = new URL(request.url);
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
-      if (pathname === "/v1/events") {
-        const wanted = searchParams.has("usage");
-        const others = (shown: boolean): Far[] => searchParams.has("others") ? host?.others().map(({ id }) => far(id, shown ? "?usage" : "")) ?? [] : [];
-        return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted }, others, writes, (look) => {
-          const named = (as: string): string => `${owner} ${searchParams.get(as)}`, reader = named("reader"), before = named("before");
-          // it lost that one, which may not know it yet
-          readers.get(before)?.([]);
-          readers.delete(before);
-          if (searchParams.has("reader")) readers.set(reader, look);
-          return () => { readers.delete(reader); };
-        });
-      }
+      if (pathname === "/v1/events") return use("GET") ?? news(searchParams, until, owner, types);
       if (pathname === "/v1/look") return use("POST") ?? look(request, owner);
       if (runtime.elsewhere && DISK.test(pathname)) return failure(404, "elsewhere", "The files of that machine are not on this PC");
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);

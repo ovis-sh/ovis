@@ -13,7 +13,7 @@ const time = z.number();
 /** Columns or rows of a terminal, also as an address says them. */
 const cells = z.coerce.number().check(z.int(), z.gte(1), z.lte(1_000));
 
-// ── What a PC tells by itself: GET /v1/events ────────────────────────────────────────────────────────────────────────
+// ── What a PC tells by itself: GET /v1/events, or a WebSocket there ──────────────────────────────────────────────────
 
 /** herdr's five words. `done` is finished and not looked at yet; `blocked` waits for an answer. */
 export const Status = z.enum(["working", "blocked", "done", "idle", "unknown"]);
