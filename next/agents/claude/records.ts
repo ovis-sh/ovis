@@ -130,7 +130,7 @@ function tell(line: Json): Told[] {
   switch (line["type"]) {
     case "user":
       // a picture without a word is a message too
-      if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) return said("", line["origin"], picturesOf(blocks));
+      if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) { const held = picturesOf(blocks); return said(held.pictures ? "" : textOf(blocks), line["origin"], held); }
       return blocks.flatMap((block, i): Told[] => {
         // they stand with the first of its words
         if (block["type"] !== "tool_result") return isText(block) ? said(block["text"], line["origin"], blocks.findIndex(isText) === i ? picturesOf(blocks) : {}) : [];
@@ -162,9 +162,9 @@ function tell(line: Json): Told[] {
 /** What an answer ran at. Claude Code signs what it says itself as `<synthetic>`. */
 const ranOn = (line: Json): Told[] => /^<|^$/.test(line["message"]["model"] ?? "") ? [] : [{ type: "runs", runs: { model: modelOf(line["message"]["model"]), ..."effort" in line && { effort: line["effort"] ?? null } } }];
 
-/** What a tool started that goes on: a command, a watch, a subagent or a workflow. */
+/** What a tool started that goes on: a command, a watch, a subagent or a workflow; or a subagent that had ended and goes on by a message. */
 const startedBy = (result: Json | undefined): string | undefined =>
-  result?.["backgroundTaskId"] ?? (result?.["persistent"] !== undefined || result?.["status"] === "async_launched" ? result["taskId"] ?? result["agentId"] : undefined);
+  result?.["backgroundTaskId"] ?? result?.["resumedAgentId"] ?? (result?.["persistent"] !== undefined || result?.["status"] === "async_launched" ? result["taskId"] ?? result["agentId"] : undefined);
 const editedBy = (result: Json | undefined): unknown[] | undefined => result?.["structuredPatch"] ? [result["type"] === "create" ? { added: result["filePath"] } : result["filePath"]] : result?.["updated_file"] ? [result["notebook_path"]] : undefined;
 const over = (background: unknown): Told[] => typeof background === "string" ? [{ type: "ended", background }] : [];
 /** What a tool stopped, or when it lets Claude go on by itself: 0 where no more. */

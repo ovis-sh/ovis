@@ -71,15 +71,45 @@ function tell(line: Json): Told[] {
     case "PLANNER_RESPONSE": return [
       ...line["thinking"]?.trim() ? [{ type: "thinking" as const, at, text: line["thinking"].trim() }] : [],
       ...words.trim() ? [{ type: "text" as const, at, text: words.trim() }] : [],
-      ...((line["tool_calls"] ?? []) as Json[]).map((call, index): Told => ({ type: "call", at, call: String(step + 1 + index), name: call["name"], input: inputOf(call["args"] ?? {}), ...EDITS.test(call["name"]) && { edits: [call["args"]?.Path] } })),
+      ...((line["tool_calls"] ?? []) as Json[]).map((call, index): Told => ({ type: "call", at, call: String(step + 1 + index), name: call["name"], input: inputOf(call["args"] ?? {}), ...startsBy(call["name"], call["args"] ?? {}, at), ...EDITS.test(call["name"]) && { edits: [call["args"]?.Path] } })),
       ...failed(line["error"]),
       ...line["tool_calls"]?.length ? [] : [{ type: "over" as const }],
+      ...((line["tool_calls"] ?? []) as Json[]).flatMap(({ name, args }) => name !== "manage_subagents" ? [] : args?.Action === "kill_all" ? over(null) : args?.Action === "kill" ? (args.ConversationIds as string[]).flatMap(over) : []),
+      // whatever it waited for, it goes on by now
+      ...over(SWARM),
     ];
     // a command that goes on in the background is RUNNING, and has answered all the same
-    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? ""), ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }];
+    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? ""), background: startedBy(line["status"], words), ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }, ...over(stoppedBy(words))];
+    case "SYSTEM_MESSAGE": return over(endedBy(words));
     case "ERROR_MESSAGE": return failed(line["error"]);
     default: return [];
   }
+}
+
+const over = (background: string | null | undefined): Told[] => background === undefined ? [] : [{ type: "ended", background }];
+/**
+ * What a call says of what it starts. Nobody waits for a daemon, as a server is one and whatever comes back every few
+ * minutes. A timer that waits for something else too is over without a word once that has come.
+ */
+const startsBy = (name: string, { IsDaemon, CronExpression, DurationSeconds }: Json, at: number | null): Pick<Extract<Told, { type: "call" }>, "apart" | "until"> => ({
+  ...(IsDaemon === true || CronExpression) && { apart: true }, ...name === "schedule" && at !== null && DurationSeconds > 0 && { until: at + (Number(DurationSeconds) + 10) * 1_000 },
+});
+/** The word of the others in its swarm, which it stops for: not a task of its own, but no end of its work either. */
+const SWARM = "swarm";
+/** A command or a timer, or a helper, also one that goes on by a message: only its first words say so, a file it read may hold the same. */
+const startedBy = (status: string, words: string): string | undefined => /^Waiting for a message that calls on you\b/.test(timeless(words)) ? SWARM
+  : (status === "RUNNING" ? /^Tool is running as a background task with task id: (\S+\/task-\d+)/ : /^(?:Created the following subagent:\s*\{[^]*?"conversationId"\s*:\s*|Message sent to )"([\da-f-]{36})"/).exec(timeless(words))?.[1];
+/** What it stopped itself, or asked after and found ended. */
+const stoppedBy = (words: string): string | undefined => { const [, one, other] = /^(?:Task "(\S+\/task-\d+)" cancell?ed|Task: (\S+\/task-\d+)\s+Status: (?!RUNNING))/.exec(timeless(words)) ?? []; return one ?? other; };
+const timeless = (words: string): string => words.replace(/^(?:(?:Created|Completed) At:.*\n)+/, "");
+/** What a message of its own to the model says has ended: null for all of it, as after a new start. */
+function endedBy(words: string): string | null | undefined {
+  const [, sender, text = ""] = /\[Message\][ \t]+(?:timestamp=\S+[ \t]+)?sender=(\S+)[ \t]+(?:priority=\S+[ \t]+)?content=([^]*)/.exec(words) ?? [];
+  if (sender === "system") return /^\[Notice\] All your (?:subagents and )?background tasks have been stopped/.test(text) ? null
+    : /^Subagent "?([\da-f-]{36})"? (?:has gone idle|(?:was |has been )?(?:explicitly )?(?:killed|terminated|cancell?ed|failed|errored))\b/.exec(text)?.[1] ?? /^The subagent .{0,200}? with id "([\da-f-]{36})" encountered an error\b/.exec(text)?.[1];
+  // a helper reports with a message of its own, and ends with that: of 57 real ones 51 did
+  if (sender && /^[\da-f-]{36}$/.test(sender)) return sender;
+  return sender && /\/task-\d+$/.test(sender) && !/^Background command is still running after \d+s\b/.test(text) ? sender : undefined;
 }
 
 const EDITS = /^(?:write|edit)_file$/;
@@ -88,7 +118,7 @@ const inputOf = ({ CommandLine, Path, toolSummary, ...rest }: Json): Json => ({
 });
 
 export const records: Records = { ...jsonlRecords({
-  of, tell, about,
+  of, tell, about, steers: true,
   // going back to an earlier message counts on from its step
   place: (line) => ({ id: String(line["step_index"]), parent: line["step_index"] > 0 ? String(line["step_index"] - 1) : null, prompt: line["type"] === "USER_INPUT" }),
 }), anywhere: true };

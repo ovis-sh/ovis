@@ -1,9 +1,10 @@
 import type { Agent, Picture, Records } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
 import type { GoesOn } from "../agents/work.ts";
-import type { Chat, Detail, Entry, Runs } from "../protocol/v1.ts";
+import type { Chat, Detail, Entry, Finds, Runs } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
 import type { Running, Runtime } from "./runtime.ts";
+import { search } from "./search.ts";
 
 /**
  * A pane's terminal, and the record that agrees with it, where one does; `sure` unless it only did a
@@ -112,6 +113,12 @@ export class Chats {
   async picture(pane: string, conversation: string, entry: string, n: number): Promise<Picture | null> {
     const { chat } = await this.find(pane);
     return chat?.conversation === conversation ? await chat.records.picture?.(chat.record, entry, n) ?? null : null;
+  }
+
+  /** What of its conversation holds these words; null where the pane is in another one by now, or in none that is written down. */
+  async search(pane: string, words: string, conversation: string | undefined, before: string | undefined): Promise<Finds | null> {
+    const { chat } = await this.find(pane);
+    return chat && (conversation ?? chat.conversation) === chat.conversation ? { conversation: chat.conversation, ...await search(chat.records, chat.record, words, before) } : null;
   }
 
   /** By pane, what changes with its chat, for those of `panes` whose chat was read last; what is known of others is dropped. */
