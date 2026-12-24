@@ -2584,6 +2584,37 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await stand("README.md", `localhost:${served.port}`);
   } },
 
+  "a page the agent opened is told in one line over the message, which a press opens, and not again once somebody knows of it": { size: { width: 1400, height: 800 }, async walk({ page, pc, open }) {
+    using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1>Payments</h1>", { headers: { "content-type": "text/html" } }) });
+    const url = `http://localhost:${served.port}/shop`, line = page.getByText("Opened a page"), link = page.getByRole("link", { name: `localhost:${served.port}/shop`, exact: true }), opens = (page: string): void => pc.change("export", { page: { url: page, at: Date.now() } });
+    await open("/next/pane/export");
+    await see(box(page));
+    equal(await line.count(), 0);
+    opens(url);
+    await see(line);
+    await link.click();
+    await see(page.frameLocator("iframe").getByRole("heading", { name: "Payments" }));
+    await until(async () => await line.count() === 0);
+    await page.reload();
+    await see(page.frameLocator("iframe").getByRole("heading", { name: "Payments" }));
+    equal(await line.count(), 0);
+    // it opened that page once more: a site goes to this device's own browser, and the line can be put away
+    opens(url);
+    await see(line);
+    opens("https://example.com/docs");
+    const site = page.getByRole("link", { name: "example.com/docs", exact: true });
+    await see(site);
+    deepEqual([await site.getAttribute("href"), await site.getAttribute("target"), await line.count()], ["https://example.com/docs", "_blank", 1]);
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    await until(async () => await line.count() === 0);
+    await page.context().route("https://example.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<h1>Docs</h1>" }));
+    opens("https://example.com/docs");
+    const [tab] = await Promise.all([page.waitForEvent("popup"), site.click()]);
+    await see(tab.getByRole("heading", { name: "Docs" }));
+    await until(async () => await line.count() === 0);
+    pc.change("export", { page: undefined });
+  } },
+
   "what is left of the accounts: the short of it below the list, all of it on a press": { async walk({ page, pc, open }) {
     await open("/next/");
     const strip = page.getByRole("button", { name: /^Subscription usage/ }), usage = page.getByRole("dialog", { name: "Subscription usage" }), list = page.getByRole("dialog", { name: "Workspaces" });
