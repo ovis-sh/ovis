@@ -1,7 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Pane } from "../../protocol/v1.ts";
-import { stands } from "../moves.ts";
 import { CARD, SMALL } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 
@@ -21,7 +20,7 @@ export interface BoxProps { pc: PcView; pane: Pane; ends: Ends }
 
 /** A box that hangs on a pane: what it shows, by name and place, and its tools. */
 export const Frame = ({ icon: Icon, name, place, tools, before, after, children }: Pick<Ends, "before" | "after"> & { icon: LucideIcon; name: string; place?: ReactNode; tools?: ReactNode; children: ReactNode }) => (
-  <section ref={stands} className={`box h-full min-w-0 ${CARD}`} aria-label={name}>
+  <section className={`box h-full min-w-0 ${CARD}`} aria-label={name}>
     <header className="flex-none border-b border-hair bg-chrome pt-safe wide:pt-0">
       <div className="flex h-12.75 items-center gap-1 px-safe-3 wide:h-8 wide:pr-0.75 wide:pl-2.5 wide:text-xs wide:touch:h-11">
         {before || <Icon size={16} className="mr-1 flex-none text-dim wide:size-3.5" />}

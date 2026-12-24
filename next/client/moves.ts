@@ -12,9 +12,12 @@ const placeOf = (card: HTMLElement): Place => { const { x, y, width, height } = 
 const same = (a: Place, b: Place): boolean => SIDES.every((side) => Math.abs(a[side] - b[side]) < 1);
 const between = (a: Place, b: Place, part: number): Place => Object.fromEntries(SIDES.map((side) => [side, a[side] + (b[side] - a[side]) * part])) as unknown as Place;
 
+/** How much of the window both cover. */
+const shared = (a: Place, b: Place): number => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+
 /** A new card comes from the edge where the one that stood there gives it room; where none stood that is left, it is there at once. */
 function comesFrom(to: Place, others: readonly { from: Place; to: Place }[]): Place | undefined {
-  const x = to.x + to.width / 2, y = to.y + to.height / 2, other = others.find(({ from }) => from.x <= x && x < from.x + from.width && from.y <= y && y < from.y + from.height);
+  const other = others.filter(({ from }) => shared(from, to) > 1).sort((a, b) => shared(b.from, to) - shared(a.from, to))[0];
   if (!other) return undefined;
   const { from: was, to: is } = other;
   if (is.x + is.width <= to.x) return { ...to, x: was.x + was.width, width: 0 };
@@ -24,17 +27,21 @@ function comesFrom(to: Place, others: readonly { from: Place; to: Place }[]): Pl
 
 /**
  * Shows a card on its way. It has its last size from the start, and so has what is in it: a terminal is told of one
- * change. Only `transform` and `clip-path` move, which a browser does beside what the page computes; what it had more
- * of before is given to its edge, without a word to what is in it.
+ * change. Only `transform` and `clip-path` move, for which nothing is laid out again; what it had more of before is
+ * given to its edge, without a word to what is in it.
  */
 function start(card: HTMLElement, from: Place, to: Place): void {
-  const right = Math.max(0, from.width - to.width), down = Math.max(0, from.height - to.height), { style } = card, round = getComputedStyle(card).borderRadius;
+  const right = Math.max(0, from.width - to.width), down = Math.max(0, from.height - to.height), { style } = card, { borderRadius: round, paddingRight, paddingBottom } = getComputedStyle(card);
+  // a column that scrolls would cut what comes from beside it, and take what goes in it for more to scroll
+  const room = card.parentElement!;
+  if (getComputedStyle(room).overflowY === "auto" && room.scrollHeight <= room.clientHeight) room.style.overflow = "visible";
   style.zIndex = right > 0 || down > 0 ? "1" : "";
   style.margin = `0 ${-right}px ${-down}px 0`;
-  style.padding = `0 ${right}px ${down}px 0`;
+  style.paddingRight = `calc(${paddingRight} + ${right}px)`;
+  style.paddingBottom = `calc(${paddingBottom} + ${down}px)`;
   const cut = ({ width, height }: Place): string => `inset(0 ${to.width + right - width}px ${to.height + down - height}px 0 round ${round})`;
   const shown = card.animate([{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)`, clipPath: cut(from) }, { transform: "none", clipPath: cut(to) }], TIMING);
-  const end = (): void => { shown.cancel(); style.margin = style.padding = style.zIndex = ""; moves.delete(card); };
+  const end = (): void => { shown.cancel(); style.margin = style.padding = style.zIndex = room.style.overflow = ""; moves.delete(card); };
   shown.onfinish = end;
   moves.set(card, { from, to, size: { width: to.width + right, height: to.height + down }, shown, end });
 }

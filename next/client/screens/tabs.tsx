@@ -49,7 +49,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
     setMade(null);
     if (made.from === screenAt(location.href)) go(linkTo(pc, made.pane, "terminal"), true);
   });
-  useEffect(() => () => setAsked(null), [shown?.id]);
+  useEffect(() => () => setAsked(null), [pc?.address, shown?.id]);
 
   const change = async (what: Change): Promise<boolean | null> => {
     setFailed(null);
@@ -117,6 +117,9 @@ export function Naming({ label, name, onName }: { label: string; name: string; o
   );
 }
 
+/** What a tab is called, by itself after the agent in it. */
+export const nameOfTab = (pc: PcView, tab: Tab, place: number, agent = panesIn(tab.shape).map((id) => paneOf(pc, id)).find((pane) => pane?.agent)): string => tab.name ?? agent?.title ?? t.tab(place + 1);
+
 const PRESSING = ["blocked", "working", "done"] as const;
 
 /** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
@@ -131,7 +134,7 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
         if (!front) return null;
         const states = panes.filter(({ agent }) => agent).map((one) => isRead(seen, `${pc.address}|${one.id}`, one) ? "idle" : one.status);
         const status = PRESSING.find((state) => states.includes(state)) ?? "idle", background = panes.every((one) => one.status !== "working" || one.background);
-        const key = `tab:${tab.id}`, agent = front.agent ? front : panes.find((one) => one.agent), label = tab.name ?? agent?.title ?? t.tab(place + 1);
+        const key = `tab:${tab.id}`, agent = front.agent ? front : panes.find((one) => one.agent), label = nameOfTab(pc, tab, place, agent);
         const choices: Choice[] = [
           ...narrow && panes.length > 1 ? panes.map((one, at): Choice => ({ icon: SquareTerminal, label: one.title, hint: `${at + 1}/${panes.length}`, href: linkTo(pc, one.id), replace: true })) : [],
           ...layout.may ? [
@@ -143,7 +146,7 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
         ];
         return (
           <div key={tab.id} ref={joins} data-on={on || undefined}
-            onContextMenu={narrow ? undefined : (event) => { event.preventDefault(); event.currentTarget.querySelector<HTMLElement>("[aria-haspopup]")?.click(); }}
+            data-menu={layout.may ? key : undefined}
             className="group flex h-11 max-w-56 flex-none items-center text-sm text-dim data-on:bg-tab data-on:font-semibold data-on:text-strong wide:h-7.25 wide:min-w-30 wide:rounded-sm wide:border wide:border-transparent wide:tracking-tight wide:hover:bg-row-hover wide:data-on:border-hair-strong wide:data-on:shadow-edge">
             {layout.naming === key ? <span className="flex w-40 px-1.5"><Naming label={t.renameTab} name={label} onName={(name) => { layout.name(null); if (name) void layout.change({ do: "name_tab", tab: tab.id, name }); }} /></span> : <>
               <a href={linkTo(pc, front.id)} data-replace aria-current={on ? "page" : undefined} onMouseDown={(event) => event.preventDefault()} onDoubleClick={layout.may ? () => layout.name(key) : undefined} className="flex h-full min-w-0 flex-1 items-center gap-1 pl-2 wide:gap-1.5">
