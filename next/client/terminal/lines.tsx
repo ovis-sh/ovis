@@ -2,6 +2,7 @@ import { ArrowUp, Ellipsis, LockKeyhole } from "lucide-react";
 import { type Ref, type RefObject, useEffect, useImperativeHandle, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { looksLikeKey } from "../../../packages/terminal/index.ts";
 import type { Drafts } from "../drafts.ts";
+import { shows } from "../used.ts";
 import { t } from "../words.ts";
 import { keepKeyboard, useKeyboardHeld, useKeyboardUp } from "./keyboard.ts";
 
@@ -109,7 +110,7 @@ export function HiddenLine({ field, question, send }: { field: RefObject<HTMLInp
     send(value);
   };
   return (
-    <form className="absolute inset-x-0 bottom-0 z-10 border-t border-hair bg-panel px-safe-2 pt-2 pb-1.5" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+    <form {...shows("terminal_password_field")} className="absolute inset-x-0 bottom-0 z-10 border-t border-hair bg-panel px-safe-2 pt-2 pb-1.5" onSubmit={(event) => { event.preventDefault(); submit(); }}>
       <p className="flex items-center gap-2 px-2 pb-1.5 text-sm"><LockKeyhole size={14} className="flex-none text-dim" /><span className="min-w-0 truncate">{question}</span><small className="ml-auto flex-none text-xs text-dim">{t.neverKept}</small></p>
       <div className="flex items-center gap-1">
         <input ref={field} type="password" className={FIELD} aria-label={t.password} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={4096} onKeyDown={(event) => { if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />

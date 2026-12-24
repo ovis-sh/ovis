@@ -9,6 +9,7 @@ import { press, useKey, written } from "../keys.ts";
 import { pcOf } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
+import { type Use, used } from "../used.ts";
 import { fetch } from "../way.ts";
 import { t } from "../words.ts";
 import { KeyBar, NoKeys } from "./bar.tsx";
@@ -234,6 +235,9 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
     // as it is by now, and not before the browser had asked for its permission
     put.current(text, to);
   };
+  /** Of a pane of this PC. */
+  const count = (name: Use): void => { if (!room.current!.closest("[data-away]")) used(name); };
+  useEffect(() => { if (box) box.pastes = () => { if (!types) return; count("terminal_double_tap_paste"); void paste(); }; });
   /** It was opened for one line that was asked for, and goes with that. */
   const once = useRef(line && !settings.line);
   const toWrite = (text: string): void => {
@@ -276,7 +280,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
     {box && shown.marks?.at && createPortal(<Marks box={box} marks={shown.marks} room={room} into={types ? { answer: t.password, line: t.inputLine, screen: t.terminal }[where] : null} paste={() => void paste()} read={() => setPlain(box.view.plain())} />, room.current!)}
     {box && plain !== null && createPortal(<PlainText text={plain} box={box} close={() => setPlain(null)} />, room.current!.parentElement!)}
     {!types && <p className="border-t border-hair bg-panel px-safe-3 pt-2 pb-[max(.5rem,env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
-    {types && hidden !== null && <div className="relative"><HiddenLine field={answer} question={hidden} send={over || state !== "live" || !caught ? null : (text) => { if (box.view.asks()) box.view.send(text); }} /></div>}
+    {types && hidden !== null && <div className="relative"><HiddenLine field={answer} question={hidden} send={over || state !== "live" || !caught ? null : (text) => { if (!box.view.asks()) return; box.view.send(text); count("terminal_password_field"); }} /></div>}
     {types && open && <InputLine line={typed} drafts={drafts} draftKey={draftKey} send={over ? null : send} folded={folds ? { open: unfolded, turn: () => unfold(!unfolded) } : null} />}
     {types && bar && (box ? <KeyBar box={box} shown={shown} pc={pc} does={{
       line: open, answer: hidden === null ? null : () => answer.current!.form!.requestSubmit(), toWrite, paste: () => void paste(), attach: () => picker.current!.click(),

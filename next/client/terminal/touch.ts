@@ -4,6 +4,8 @@ import { SIZES } from "./settings.ts";
 
 /** A finger held so long marks. */
 const HOLD_MS = 450;
+/** So soon after the first, and so near to it, a second tap makes two of one. */
+const TWICE_MS = 300, TWICE_PX = 24;
 /** How often the old lines move while a mark is held at the edge. */
 const EDGE_MS = 60;
 
@@ -15,12 +17,15 @@ export interface TouchDoes {
   marks: (active: boolean) => void;
   /** whether the tap was for this alone, and no click for the program */
   tapped: () => boolean;
+  /** two taps, one right after the other; null: those are two like any others */
+  twice: (() => void) | null;
 }
 
 interface At { clientX: number; clientY: number }
+interface Tap extends At { time: number }
 
-/** One finger: where it was put down and is now, and what it does. `caught`: it stopped a glide, and is no tap. `into`: what a swipe goes to there now. */
-interface Stroke { id: number; x: number; y: number; at: At; into: string; way: "none" | "down" | "across" | "native"; hold?: ReturnType<typeof setTimeout>; caught: boolean; grabbed?: { anchor: Cell; off: At } }
+/** One finger: where it was put down and is now, and what it does. `caught`: it stopped a glide, and is no tap. `into`: what a swipe goes to there now. `before`: the tap right before it. */
+interface Stroke { id: number; x: number; y: number; at: At; into: string; way: "none" | "down" | "across" | "native"; hold?: ReturnType<typeof setTimeout>; caught: boolean; before: Tap | null; grabbed?: { anchor: Cell; off: At } }
 
 /**
  * Fingers on a terminal: a swipe moves the old lines and what does not fit, one held marks words, two change the size.
@@ -29,6 +34,8 @@ interface Stroke { id: number; x: number; y: number; at: At; into: string; way: 
 export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoes) {
   const speed = createVelocityTracker(), fling = createTouchFling(), pacer = createTouchWheelPacer();
   let stroke: Stroke | null = null;
+  /** The last thing fingers did, where that was a tap. */
+  let tap: Tap | null = null;
   let pinch: { ids: [number, number]; apart: number; size: number; now: number } | null = null;
   /** what a swipe is ahead of the last step of the wheel */
   let rest = 0;
@@ -123,7 +130,8 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
     const target = event.target as Element, { touches } = event;
     if (!isOurs(target)) return;
     // a finger put down stops what glides, and does nothing more. Said at once: Android brings the keyboard back when it is said at the end
-    const caught = fling.active;
+    const caught = fling.active, before = tap;
+    tap = null;
     if (caught) take(event);
     cancel();
     followOn(target);
@@ -138,7 +146,7 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
     speed.reset();
     speed.add(event.timeStamp, 0);
     rest = 0;
-    stroke = { id, x: clientX, y: clientY, at, into: view.swipesIn, way: "none", caught };
+    stroke = { id, x: clientX, y: clientY, at, into: view.swipesIn, way: "none", caught, before };
     if (target.closest("[data-mark]")) {
       take(event);
       const grabbed = handle(at);
@@ -206,11 +214,19 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
       pinch = null;
     }
     if (stroke && gone(stroke.id)) {
-      const { way, at, hold, caught, grabbed, into } = stroke;
+      const { way, at, hold, caught, before, grabbed, into } = stroke, time = event.timeStamp;
       clearTimeout(hold);
       stroke = null;
       if (mark) { take(event); letGo(); }
-      else if (way === "none" && !caught && !grabbed) { if (does.tapped()) take(event); }
+      else if (way === "none" && !caught && !grabbed) {
+        if (does.twice && before && time - before.time <= TWICE_MS && Math.hypot(at.clientX - before.clientX, at.clientY - before.clientY) <= TWICE_PX) {
+          take(event);
+          does.twice();
+        } else {
+          tap = { ...at, time };
+          if (does.tapped()) take(event);
+        }
+      }
       else if (way === "down" && view.swipesIn === into) throwOn(speed.release(event.timeStamp), at);
     }
     if (![...event.touches].some(({ target }) => followed.has(target))) followOn(null);
