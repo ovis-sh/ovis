@@ -1,6 +1,6 @@
 import { expect, it, setSystemTime } from "bun:test";
 import { join } from "node:path";
-import { Event } from "../protocol/v1.ts";
+import { Event, type Pane } from "../protocol/v1.ts";
 import { arrange } from "./core.ts";
 import { appLayout, ownLayout } from "./core-layout.ts";
 import { createNext } from "./index.ts";
@@ -181,6 +181,9 @@ it("calls a herdr-core tab by the name somebody gave it, not by the agent's, whi
   expect(name("Claude Code", "claude-code", { where: "Work / Claude Code" })).toEqual(["Work", null]);
   expect(name("Oh-My-Pi", "omp", {})).toEqual(["shop", null]);
   expect(name("Codex", "claude-code", {})).toEqual(["shop", "Codex"]);
+  // of two agents it takes the one that stands first
+  const two = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", name: "Codex", root: { type: "row", children: ["t2", "t1"].map((terminal) => ({ content: { terminal } })) } }] }] });
+  expect(arrange(["claude-code", "codex"].map((agent, i) => ({ address: `t${i + 1}`, state: "live", cwd: "/shop", labels: {}, records: {}, status: { app: agent, state: "idle" } })), two, []).tabs[0]!.name).toBeNull();
   // the app writes it on the terminals too, and a tab without one by its number
   expect(name("", "claude-code", { where: "Work / Logs", "ovis.workspace": "Web", "ovis.tab": "Tail" })).toEqual(["Work", "Logs"]);
   expect(name("", "claude-code", { where: "Work / 3", "ovis.tab": "Tail" })).toEqual(["Work", "Tail"]);
@@ -199,6 +202,15 @@ it("shows a herdr-core turn as finished until somebody looked, on whichever clie
   const status = (turn: number, labels: Record<string, string>) =>
     arrange([{ address: "t1", state: "live", cwd: "/", turn, labels, status: { app: "claude", state: "idle" }, records: {} }], null, [], new Map([["t1", 1]])).panes[0]!.status;
   expect([status(1, {}), status(2, {}), status(2, { "herdr.seen": "2" }), status(3, { "herdr.seen": "2" }), status(2, { "herdr.seen": "2x" })]).toEqual(["idle", "done", "idle", "done", "done"]);
+});
+
+it("takes an agent that says its commands still run as one at work in the background, and the same words of another as nothing", () => {
+  const read = (app: string, msg?: string): unknown => {
+    const [{ status, background, since }] = arrange([{ address: "t1", state: "live", cwd: "/", labels: {}, status: { app, state: "working", msg }, status_ms: 5, records: {} }], null, []).panes as [Pane];
+    return { status, background, since };
+  };
+  expect(read("claude-code", "2 shells still running")).toEqual({ status: "working", background: true });
+  for (const said of [read("claude-code"), read("claude-code", "Fixing the login"), read("codex", "2 shells still running")]) expect(said).toEqual({ status: "working", since: 5 });
 });
 
 it("calls an agent by what it works on, and by its folder while only its shell has named the terminal", () => {

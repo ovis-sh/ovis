@@ -30,6 +30,11 @@ it("stops an agent also where the runtime does not know what it does, and does n
   expect(typed).toEqual([{ key: "esc" }]);
 }, 10_000);
 
+it("presses no key to stop an agent whose turn is over while its command goes on", async () => {
+  const { stop, typed } = pane("claude", () => "", () => ({ status: "working", background: true }));
+  expect([await stop(), typed]).toEqual(["delivered", []]);
+});
+
 it("lets 2 s pass before it presses again what stops an agent, as twice quits Hermes", async () => {
   // it works until a key comes, and again after what the test puts in
   const { stop, typed } = pane("claude", () => "", (after) => ({ status: after % 2 ? "idle" : "working" }));

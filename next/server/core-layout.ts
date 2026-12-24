@@ -1,3 +1,4 @@
+import * as z from "zod/mini";
 import { fair } from "../protocol/shape.ts";
 import type { Shape } from "../protocol/v1.ts";
 
@@ -8,6 +9,12 @@ export interface Kept { id: string; name: string | null; folder: string | null; 
 export const tabId = (workspace: string, tab: string, alone = ""): string => [workspace, tab, ...alone ? [alone] : []].map(encodeURIComponent).join(":");
 /** What the labels and the document call it. */
 export const ownId = (id: string): string => decodeURIComponent(id.split(":")[1]!);
+
+/** The checkout Ovis opened a workspace on, which it writes on the workspace's terminals. */
+const Checkout = z.object({ repo_key: z.string(), checkout_path: z.string(), is_linked_worktree: z.boolean() });
+export function checkoutOf({ labels }: { labels: Record<string, string> }): z.infer<typeof Checkout> | undefined {
+  try { return Checkout.parse(JSON.parse(labels["ovis.worktree"] ?? "")); } catch { return undefined; }
+}
 
 /** The workspace of the terminals no workspace names. The old Ovis has this id for it too. */
 export const OTHER = "hc-other";

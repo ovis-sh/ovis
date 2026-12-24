@@ -80,6 +80,8 @@ export const Pane = z.object({
   /** The agent that runs in it; null for a plain terminal. */
   agent: z.nullable(z.object({ id, name: z.string() })),
   status: Status,
+  /** Told with `working`: its turn has ended, and what it started in the background goes on, which wakes it when it ends. It has not finished before that. */
+  background: z.optional(z.boolean()),
   title: z.string(),
   folder: z.string(),
   /** Another one whenever its chat has something new: read on from there. Told for the panes whose chat was read last. */
@@ -185,7 +187,7 @@ export type Message = z.infer<typeof Message>;
 export const Uploaded = z.object({ path: z.string() });
 export type Uploaded = z.infer<typeof Uploaded>;
 
-/** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: it is at rest. */
+/** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: its turn is over; what it started in the background goes on. */
 export const Stop = z.object({ request });
 export type Stop = z.infer<typeof Stop>;
 
@@ -255,9 +257,10 @@ export type Detail = z.infer<typeof Detail>;
  * POST /v1/layout: a change to the tabs and to how their panes stand, for everybody who looks at this PC. The list then
  * tells what it made. It is not to be sent again when no answer came: the list says whether it was done.
  *
- *   new_tab    a shell in a tab of its own, in that folder or in the one the workspace works in
- *   split      a shell right of or under a pane, in the folder of that one. Each gets half. Where herdr 1 was set to
- *              start its shells somewhere else (`terminal.new_cwd`), both of these start there
+ *   new_tab    a shell in a tab of its own, in that folder. Without one, herdr 1 starts it where it was set to
+ *              (`terminal.new_cwd`: as a rule where the pane in front works), and herdr-core where the workspace works
+ *   split      a shell right of or under a pane, on herdr 1 again where that was set to, on herdr-core and as a rule in
+ *              the folder of that pane. Each gets half
  *   close      ends the program in a pane, close_tab all those in a tab. Not done where others would end with them
  *   name       what a pane is called; "" gives it back the name it had by itself
  *   share      another share for one split of a tab. `path` leads to it: false for `first`, true for `second`
