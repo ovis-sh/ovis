@@ -23,7 +23,7 @@ import { Talk } from "./talk.ts";
 import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 import { keep } from "./upload.ts";
-import { change as begin, conversations, installed } from "./work.ts";
+import { asking, change as begin, conversations, installed } from "./work.ts";
 import { FarWriting, type Source as Writes, telling, Writing } from "./writing.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
@@ -66,6 +66,8 @@ export interface Host {
   /** Asks one of them for `path` of its /v1. `waits`: somebody waits for it, so one that is off is tried again now. */
   ask(pc: string, path: string, signal: AbortSignal, waits: boolean): Promise<Response>;
   counts?: Counts;
+  /** Whether this agent, which does everything without asking by itself, is to ask. Where nobody says so it is. */
+  asks?(agent: string): boolean;
   /** The agents a restart ended. Today's Ovis keeps that record, and which of them were started again since: both offer the same ones, and none is started twice. */
   stopped?: { offers(): Stopped | undefined; again(asked: Again): Promise<Begun> };
   /** The alerts of the earlier screens. They know every device, and tell it what these do not know of. `told`: one was told there of the question that the pane asks now; `tell`: it was here. `busy`: somebody uses those screens. */
@@ -198,7 +200,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
-      const pane = await begin(counted, wanted.data, turns, access.signal);
+      const pane = await begin(counted, wanted.data, turns, access.signal, asking(folder, (agent) => host?.asks?.(agent) ?? true));
       if ("start" in wanted.data && wanted.data.start?.resume) counts?.used(request, ["session_resume"]);
       return Response.json({ pane } satisfies Changed);
     } catch (error) {

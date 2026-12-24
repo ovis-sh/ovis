@@ -52,10 +52,13 @@ export class Chats {
     const { at: shown, ahead } = belongs(terminal, lines, paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS, said);
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same
     const agrees = paths[shown], stays = busy && agent?.staysAtWork === true, sameStatus = stays && status !== "unknown" && last?.mark === mark;
-    const record = agrees ?? (sameStatus || (stays && last?.busy && at - last.at < CLOSE_MS) ? known : undefined);
+    const held = agrees ?? (sameStatus ? known : undefined);
+    // such an answer can take minutes, and after a start of ours no look came before it: then the program itself may tell
+    const own = held === undefined && agent.staysAtWork && (busy || status === "unknown") ? await records.own?.(running, paths) : undefined;
+    const record = held ?? own ?? (stays && last?.busy && at - last.at < CLOSE_MS ? known : undefined);
     // one that looked later may be done before this one: what it saw stays
-    if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || !last ? mark : last.mark, busy, at });
-    return { terminal, folder: running.folder, agent, program, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, agrees: agrees !== undefined && !ahead, sure: (agrees !== undefined && !ahead) || sameStatus } : null };
+    if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || own || !last ? mark : last.mark, busy, at });
+    return { terminal, folder: running.folder, agent, program, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, agrees: agrees !== undefined && !ahead, sure: (agrees !== undefined && !ahead) || sameStatus || own !== undefined } : null };
   }
 
   async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {
