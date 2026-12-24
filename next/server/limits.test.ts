@@ -81,6 +81,29 @@ there("keeps the last numbers when the maker does not answer, and waits as long 
   expect(asked).toHaveLength(1);
 });
 
+there("asks at once for somebody who wants to know now, but not whom it asked a moment ago or who wants to hear no more", async () => {
+  await claude(".claude", "one", "one@example.com", "key-one");
+  answers = () => Response.json(USAGE);
+  const limits = new Limits(state, () => new Set(["claude:two", "claude:three", "codex:me__shop"]));
+  // it waits for what the maker says
+  await limits.again();
+  expect(limits.now()).toMatchObject([{ account: "one@example.com", problem: null }]);
+  await limits.again();
+  expect(asked).toHaveLength(1);
+  later = 31_000;
+  answers = () => new Response("", { status: 429, headers: { "retry-after": "600" } });
+  await limits.again();
+  expect(asked).toHaveLength(2);
+  later = 5 * 60_000;
+  await limits.again();
+  expect(asked).toHaveLength(2);
+  later = 11 * 60_000;
+  answers = () => Response.json(USAGE);
+  await limits.again();
+  expect(asked).toHaveLength(3);
+  expect(limits.now()).toMatchObject([{ problem: null }]);
+});
+
 there("has the hub ask where this PC cannot, one account once, and stops at a refused key", async () => {
   for (const name of [".claude", ".claude-work", ".claude-old", ".codex"]) rmSync(join(home, name), { recursive: true, force: true });
   await claude(".claude", "one", "One@example.com", "key-one", Date.now() - 1);
