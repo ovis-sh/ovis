@@ -63,6 +63,9 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
       terminal = "Ask anything…";
       expect([known, over, (await chats.read("p")).from]).toEqual([known, over, from]);
     }
+    // only of a chat that somebody looks at the list tells what is new
+    const looks = new Chats(runtime), marked = async (once: boolean): Promise<string[]> => { await looks.read("p", { once }); return [...(await looks.marks(["p"])).keys()]; };
+    expect([await marked(true), await marked(false)]).toEqual([[], ["p"]]);
     // a long answer fills the screen, and herdr does not know for a while what the agent does
     Object.assign(claude, { staysAtWork: true });
     background = false;
