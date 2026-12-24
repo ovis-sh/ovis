@@ -18,17 +18,23 @@ const MOST_READ = 300_000;
 /** What somebody wrote over the text with `tag` and has not saved. It is kept on the device until they save it or drop it. */
 interface Edit { tag: string; text: string }
 
-/** A file that the browser shows by itself, once it has an address for it. */
-function Media({ kind, url, name }: { kind: "image" | "video" | "audio" | "pdf"; url: string; name: string }) {
-  const [made, setMade] = useState<{ url: string; src: string | null }>();
+/** Where the browser finds the file at `url` by itself: undefined until that is known, null where there is no way to it. */
+function useAddress(url: string): string | null | undefined {
+  const [made, setMade] = useState<string | null>();
   useEffect(() => {
-    const stop = new AbortController(), show = (src: string | null): void => { if (!stop.signal.aborted) setMade({ url, src }); };
-    void Promise.resolve(address(url, stop.signal)).then(show, () => show(null));
-    return () => stop.abort();
+    if (!address) return;
+    const over = new AbortController(), show = (found: string | null): void => { if (!over.signal.aborted) setMade(found); };
+    address(url, over.signal).then(show, () => show(null));
+    return () => { over.abort(); setMade(undefined); };
   }, [url]);
-  const src = made?.url === url ? made.src : undefined;
-  if (!src) return <Note>{src === null ? t.noFile.connection : t.opening}</Note>;
-  return kind === "image" ? <div className="grid min-h-0 flex-1 place-items-center overflow-auto p-4"><img className="max-h-full max-w-full object-contain" src={src} alt={name} /></div>
+  return address ? made : url;
+}
+
+/** A file that the browser shows by itself. */
+function Media({ kind, url, name }: { kind: "image" | "video" | "audio" | "pdf"; url: string; name: string }) {
+  const src = useAddress(url);
+  return !src ? <Note>{src === null ? t.noFile.connection : t.opening}</Note>
+    : kind === "image" ? <div className="grid min-h-0 flex-1 place-items-center overflow-auto p-4"><img className="max-h-full max-w-full object-contain" src={src} alt={name} /></div>
     : kind === "video" ? <video className="min-h-0 w-full flex-1" src={src} controls playsInline />
     : kind === "audio" ? <audio className="m-auto w-4/5" src={src} controls />
     : <iframe className="min-h-0 w-full flex-1 bg-[#fff]" src={src} title={name} />;
@@ -58,7 +64,7 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
   const name = nameOf(path), shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
-  const fetched = <button type="button" className="text-accent" onClick={() => download(url({ download: "" }))}>{t.download}</button>;
+  const whole = url({ download: "" }), fetched = <a className="text-accent" href={whole} download onClick={(event) => { if (!download) return; event.preventDefault(); download(whole); }}>{t.download}</a>;
   return <Frame icon={FileText} name={name} place={placeIn(pane, path)} {...ends} tools={shown !== null && <Tools {...given} choices={opened?.kind === "other" ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone(shown) }]} />}>
     {!opened || opened.kind === "text" ? <Note>{t.opening}</Note>
       : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}{opened.why === "too_large" && <><br />{fetched}</>}</Note>
@@ -70,8 +76,9 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
 interface Given extends BoxProps { path: string }
 
 function Tools({ pc, pane, path, choices }: Omit<Given, "ends"> & { choices: readonly Choice[] }) {
+  const whole = urlOf(pc.address, pane.id, path, { download: "" });
   return <More label={t.more} head={path} trigger={<Ellipsis size={18} />} choices={[
-    ...choices, { icon: Link, label: t.copyPath, act: () => void copy(wholePath(pane, path)) }, { icon: Download, label: t.download, act: () => download(urlOf(pc.address, pane.id, path, { download: "" })) },
+    ...choices, { icon: Link, label: t.copyPath, act: () => void copy(wholePath(pane, path)) }, { icon: Download, label: t.download, ...download ? { act: () => download?.(whole) } : { href: whole } },
   ]} />;
 }
 

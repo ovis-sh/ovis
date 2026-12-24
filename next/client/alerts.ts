@@ -2,14 +2,14 @@ import type { AlertDevice, AlertKey } from "../protocol/v1.ts";
 import { within } from "./outbox.ts";
 import { recall, remember } from "./remember.ts";
 import { settings } from "./settings.ts";
-import { fetch } from "./way.ts";
+import { fetch, SERVED } from "./way.ts";
 import { language } from "./words.ts";
 
 /** Whether somebody turned the alerts on, on this device. */
 const ON = "ovis:next-alerts";
 export const alertsOn = (): boolean => recall(ON) === "on" && canAlert() && Notification.permission === "granted";
 /** An iPhone can only as an app on the home screen, and a page without https nowhere. */
-export const canAlert = (): boolean => "Notification" in window && "PushManager" in window && "serviceWorker" in navigator && "locks" in navigator;
+export const canAlert = (): boolean => SERVED && "Notification" in window && "PushManager" in window && "serviceWorker" in navigator && "locks" in navigator;
 
 /** Only Chrome and what is built from it, on Android and on a PC, may show less after a push than before. */
 const TAKES_BACK = "userAgentData" in navigator;

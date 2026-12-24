@@ -711,34 +711,47 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   } },
 
   "in an app that reaches the PC its own way, all that is asked of a PC and every screen goes that way": { async walk({ page, pc, pcs, open }) {
-    const past: string[] = [];
-    page.on("request", (request) => { if (/\/v1\//.test(request.url()) && !request.url().includes("handed")) past.push(request.url()); });
+    const past: string[] = [], asked: string[] = [];
+    page.on("request", (request) => {
+      const { pathname, search } = new URL(request.url());
+      asked.push(pathname);
+      if (/\/(?:v1|api)\/|sw\.js/.test(pathname) && !search.includes("handed")) past.push(pathname);
+    });
     await page.addInitScript(`{
-      const handed = (url, init) => fetch(url + (url.includes("?") ? "&" : "?") + "handed", init);
+      const handed = (url, init) => fetch(url + (url.includes("?") ? "&" : "?") + "handed", init), told = globalThis.told = [];
       globalThis.ovisWay = {
-        home: "/next/in/an/app", fetch: handed, openSocket: () => { throw new Error("none here"); },
-        address: async (url) => URL.createObjectURL(await (await handed(url)).blob()),
-        openAlone: () => {}, download: () => {}, today: (pc = "", pane = "") => "/today" + pc + "/" + pane,
+        home: "/next/app/#", served: false, fetch: handed, openSocket: () => { throw new Error("none here"); },
+        address: async (url, over) => { const made = URL.createObjectURL(await (await handed(url)).blob()); over.addEventListener("abort", () => URL.revokeObjectURL(made)); return made; },
+        openAlone: (url) => { told.push("alone " + url); }, download: (url) => { told.push("download " + url); }, today: (pc = "", pane = "") => "/today" + pc + "/" + pane,
       };
     }`);
     pc.files.set("/home/me/shop/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>');
-    await open("/next/in/an/app/");
+    await open("/next/app/");
     await page.getByRole("link", { name: /landing/ }).tap();
     await write(page, "이어서 해줘");
     // that folder is on another PC
     await until(() => [...pcs.values()].some((other) => other !== pc && other.typed.length === 1));
-    await open("/next/in/an/app/pane/pay");
+    await open("/next/app/#/pane/pay");
+    await page.reload();
     await tap(option(page, 1));
     await gone(card(page));
     equal(pc.typed.length, 1);
     const links = await page.evaluate<string[]>(`[...document.querySelectorAll("a[href^='/']")].map((link) => link.getAttribute("href"))`);
-    deepEqual(links.filter((link) => !/^\/(?:next\/in\/an\/app|today)\//.test(link)), []);
+    deepEqual(links.filter((link) => !/^\/(?:next\/app\/#|today)\//.test(link)), []);
     await page.getByRole("button", { name: "More" }).tap();
     await page.getByText("Files", { exact: true }).tap();
     await page.getByRole("link", { name: "logo.svg" }).tap();
     await until(() => page.evaluate<boolean>(`document.querySelector("img[alt='logo.svg']")?.naturalWidth === 40`));
-    ok(page.url().includes("/next/in/an/app/pane/pay/"));
-    deepEqual(past, []);
+    for (const name of ["Open in a tab of its own", "Download"]) {
+      await page.getByRole("button", { name: "More" }).tap();
+      await page.getByText(name, { exact: true }).tap();
+    }
+    await until(() => page.evaluate<boolean>("told.length === 2"));
+    // the way back leads out of the file and not past it
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByRole("link", { name: "README.md" }));
+    // what panes and files are called stays behind the hash
+    deepEqual([past, asked.filter((path) => /pane|\.svg/.test(path) && !path.includes("/v1/"))], [[], []]);
   } },
 
   "a file the chat names opens beside it on a PC, and on a phone in its place": { async walk({ page, open }) {
