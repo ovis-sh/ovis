@@ -125,7 +125,7 @@ export class Talk {
         before = await this.#look(pane);
       }
       if (!before) return { result: "refused", why: "no_agent" };
-      if (before.question) return { result: "refused", why: "question" };
+      if (before.question || before.early) return { result: "refused", why: "question" };
       const { state, agent } = before, held = line(before);
       if (held === "draft") return { result: "refused", why: "draft" };
       if (held === null || !said) return { result: "refused", why: held === null ? "no_input" : "failed" };
@@ -147,7 +147,7 @@ export class Talk {
         return holds === null ? tail(words) !== "" && squeezed(now.screen).endsWith(tail(words)) : held === undefined;
       };
       if (held === undefined) await Bun.sleep(PASTE_MS);
-      if (!(await this.#see(pane, (now) => now !== null && !now.question && stands(now), 1)).seen) return { result: "unclear" };
+      if (!(await this.#see(pane, (now) => now !== null && !now.question && !now.early && stands(now), 1)).seen) return { result: "unclear" };
       // with words in the line nobody goes to another conversation, so one that came up while they went in shows by now
       if (conversation && !await this.#isIn(pane, conversation, words)) return { result: "unclear" };
       await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access);
@@ -265,7 +265,7 @@ export class Talk {
       if (look && !look.question && works(look) && !keys(look)) look = (await this.#see(pane, (now) => !now || now.question !== null || !works(now) || keys(now) !== null, 1)).look;
       if (!look) return { result: "refused", why: "no_agent" };
       // there the same key says no
-      if (look.question) return { result: "refused", why: "question" };
+      if (look.question || look.early) return { result: "refused", why: "question" };
       if (!works(look)) return { result: "delivered" };
       const key = keys(look);
       if (!key) return { result: "refused", why: "failed" };
@@ -299,7 +299,8 @@ export class Talk {
 
   /** What is there now. A dialog that was answered just now is gone a moment before the status says so. */
   async #look(pane: string): Promise<Look | null> {
-    const look = await this.questions.look(pane);
+    let look = await this.questions.look(pane);
+    if (look?.early) ({ look } = await this.#see(pane, (now) => !now?.early, 1));
     return look?.question?.options.length === 0 ? await this.questions.settled(pane) : look;
   }
 

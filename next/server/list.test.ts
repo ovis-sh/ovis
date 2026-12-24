@@ -6,7 +6,7 @@ import { appLayout as layoutOf, ownLayout } from "./core-layout.ts";
 import { createNext } from "./index.ts";
 import { List } from "./list.ts";
 import type { Rests } from "./rests.ts";
-import type { Found, Reading, Runtime } from "./runtime.ts";
+import type { Found, Reading, Runtime, State } from "./runtime.ts";
 
 const reading: Reading = {
   version: "1", workspaces: [{ kind: "workspace", id: "w", name: "shop", panes: ["p"], tabs: ["t"] }], tabs: [{ kind: "tab", id: "t", name: null, shape: { pane: "p" }, alone: null }],
@@ -78,17 +78,21 @@ it("tells an agent as working that the runtime calls blocked for a question it g
   expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane", status: "working" }] });
 });
 
-it("asks nobody anything for an agent that the runtime calls blocked and whose line for messages is there: it works, or has to be signed in", async () => {
+it("asks nobody anything for an agent that the runtime calls blocked and whose line for messages is there, but not for long where nothing says why", async () => {
   const screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings/2.1.354-input-draft.ansi")).text();
-  const status = async (otherwise?: "done"): Promise<unknown> => {
-    const runtime: Runtime = { ...fake({ reading: { ...reading, panes: [{ ...reading.panes[0]!, status: "blocked", since: 5 }] } }), running: async () => ({ folder: "/", session: null, processes: [] }), history: async () => "", state: async () => ({ agent: "claude", status: "blocked", mark: "1", since: 5, ...otherwise ? { otherwise } : {} }), screen: async () => screen };
+  const told = async (now: Partial<State>, later = 0): Promise<unknown> => {
+    const runtime: Runtime = { ...fake({ reading: { ...reading, panes: [{ ...reading.panes[0]!, status: "blocked", since: 5 }] } }), running: async () => ({ folder: "/", session: null, processes: [] }), history: async () => "", state: async () => ({ agent: "claude", status: "blocked", mark: "1", since: 5, ...now }), screen: async () => screen };
     const list = new List(runtime, "desk", 1_000, undefined, undefined, { of: async (panes: Pane[]) => panes } as unknown as Rests);
     await list.refresh();
+    if (later) try { setSystemTime(Date.now() + later); await list.refresh(); } finally { setSystemTime(); }
     const [, , , pane, ...more] = (list.all() as Extract<Event, { type: "all" }>).entities;
-    expect(more).toEqual([]);
-    return (pane as Pane).status;
+    return [(pane as Pane).status, more.length];
   };
-  expect([await status(), await status("done")]).toEqual(["working", "done"]);
+  expect(await told({})).toEqual(["working", 0]);
+  expect(await told({}, 4_000)).toEqual(["blocked", 1]);
+  expect(await told({ otherwise: "done" }, 4_000)).toEqual(["done", 0]);
+  // it is read a moment later: what it is by then the next reading tells
+  expect(await told({ status: "done" })).toEqual(["blocked", 0]);
 });
 
 it("shows a dialog that a message opened, however long the agent worked before, also when nobody listened meanwhile", async () => {
@@ -276,12 +280,12 @@ it("shows a herdr-core turn as finished until somebody looked, on whichever clie
   const status = (turn: number, labels: Record<string, string>, state = "idle") =>
     arrange([{ address: "t1", state: "live", cwd: "/", turn, labels, status: { app: "claude", state }, records: {} }], null, [], new Map([["t1", 1]])).panes[0]!.status;
   expect([status(1, {}), status(2, {}), status(2, { "herdr.seen": "2" }), status(3, { "herdr.seen": "2" }), status(2, { "herdr.seen": "2x" })]).toEqual(["idle", "done", "idle", "done", "done"]);
-  // an error ended it
-  expect([status(2, {}, "error"), status(2, { "herdr.seen": "2" }, "error")]).toEqual(["done", "idle"]);
+  // an error ended it, or was there before it did anything
+  expect([status(2, {}, "error"), status(2, { "herdr.seen": "2" }, "error"), status(1, {}, "error")]).toEqual(["done", "idle", "idle"]);
 });
 
 it("knows a herdr-core agent called blocked that still takes a message: one that is to be signed in, and Antigravity whose turn ended on a plan", () => {
-  const otherwise = (app: string, kind: string, msg: string, seen: Record<string, string> = {}) => stateOf({ address: "t1", state: "live", cwd: "/", turn: 2, labels: seen, status: { app, state: "blocked", kind, msg }, records: {} }, new Map())?.otherwise;
+  const otherwise = (app: string, kind: string, msg: string, seen: Record<string, string> = {}) => stateOf({ address: "t1", state: "live", cwd: "/", turn: 2, labels: seen, status: { app, state: "blocked", kind, msg }, records: {} }, new Map([["t1", 1]]))?.otherwise;
   expect([otherwise("claude-code", "auth", "Not logged in"), otherwise("claude-code", "auth", "Not logged in", { "herdr.seen": "2" }), otherwise("antigravity", "permission", "Approve plan")]).toEqual(["done", "idle", "done"]);
   expect([otherwise("claude-code", "permission", "Bash"), otherwise("antigravity", "permission", "Run: make"), otherwise("antigravity", "question", "Approve plan")]).toEqual([undefined, undefined, undefined]);
 });

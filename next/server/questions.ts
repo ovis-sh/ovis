@@ -9,7 +9,7 @@ export interface Look {
   state: State;
   agent: Agent | undefined;
   screen: Screen;
-  /** The runtime calls it blocked, and nothing asks there. */
+  /** The runtime calls it blocked, and its dialog may be drawn at any moment, or has just gone: nothing is typed now. */
   early?: boolean;
   /** What it asks; without options and `write` where only its terminal shows that. */
   question: Question | null;
@@ -22,6 +22,8 @@ const UNREADABLE: Asked = { text: "", about: null, options: [], many: false, wri
 const OVERLOOKED: ReadonlySet<Status> = new Set(["idle", "unknown"]);
 /** After longer without a look the agent may have worked and asked the like of it again. The list looks each second at one that asks. */
 const UNSEEN_MS = 3_000;
+/** So long an agent may be called blocked though no dialog is drawn yet, or none any more. */
+const EARLY_MS = 3_000;
 /** All of a mark but the time of the last change: another terminal, or another turn where the runtime counts them, asks anew. */
 const placeOf = (mark: string): string => mark.slice(0, mark.lastIndexOf("."));
 /**
@@ -57,6 +59,9 @@ export class Questions {
   /** By pane, the dialog of the last look, how it was first seen, what the runtime said, and until when it is the same one under another mark. */
   #last = new Map<string, { mark: string; first: Pick<State, "mark" | "since">; asked: Asked; status: Status; until: number }>();
 
+  /** By pane, the mark with which it is called blocked while its line for messages is there, and since when. */
+  #bare = new Map<string, { mark: string; at: number }>();
+
   constructor(private readonly runtime: Runtime, private readonly chats: Chats) {}
 
   /** null for a pane without an agent. Fails where the status never rests long enough to read a screen. */
@@ -82,10 +87,11 @@ export class Questions {
       if (told) keep(this.#last, pane, { mark: state.mark, first, asked: told, status: state.status, until: Date.now() + UNSEEN_MS });
       // what comes after a moment without one may be asked anew
       else if (kept) kept.until = 0;
-      // no dialog leaves the line for messages there
-      const read = told ?? (state.status === "blocked" && !agent?.input?.(screen) ? UNREADABLE : null);
-      // blocked is one also for a question that it goes on without, some moments before and after one that it waits for, and until it is signed in
-      if (!read) return { state: state.status === "blocked" ? { ...state, status: state.otherwise ?? "working" } : state, agent, screen, early: state.status === "blocked", question: null };
+      // no dialog that is drawn leaves the line for messages there
+      const blocked = state.status === "blocked", line = blocked && !told && Boolean(agent?.input?.(screen)), early = this.#isEarly(pane, line && !state.otherwise ? state.mark : null);
+      const read = told ?? (blocked && !early && !(line && state.otherwise) ? UNREADABLE : null);
+      // it is called blocked also for a question that it goes on without
+      if (!read) return { state: blocked ? { ...state, status: state.otherwise ?? "working" } : state, agent, screen, early, question: null };
       // nobody may answer the whole who saw only a part of it, or another whole
       const { cut, ...asked } = read, question = this.#question(pane, { ...state, ...first }, cut && whole !== null ? { ...asked, about: whole } : asked);
       return { state, agent, screen, question: cut && whole === null ? { ...question, ...UNREADABLE } : question };
@@ -119,6 +125,13 @@ export class Questions {
     const times = (this.#answered.get(like) ?? 0) + 1;
     keep(this.#answered, like, times);
     return `${like}~${times}`;
+  }
+
+  /** `mark`: that of an agent called blocked while its line for messages is there. */
+  #isEarly(pane: string, mark: string | null): boolean {
+    if (mark === null) return this.#bare.delete(pane), false;
+    if (this.#bare.get(pane)?.mark !== mark) keep(this.#bare, pane, { mark, at: Date.now() });
+    return Date.now() - this.#bare.get(pane)!.at < EARLY_MS;
   }
 
   #question(pane: string, { mark, since }: State, asked: Asked): Question {

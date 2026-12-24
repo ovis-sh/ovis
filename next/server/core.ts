@@ -41,11 +41,11 @@ type FirstTurns = Map<string, number>;
 /**
  * hc's word, but that `herdr.seen` decides between finished and at rest: the last turn somebody looked at, which every
  * Herdr client writes. Where nobody has yet, a turn that ended since the terminal was first read is finished. One that
- * an error ended is finished too: its record tells of that.
+ * an error ended is no other.
  */
 function statusOf({ address, turn, labels }: Terminal, said: string | null | undefined, first: FirstTurns): Status {
   if (said === "working" || said === "blocked") return said;
-  const state = said === "error" ? "done" : said;
+  const state = said === "error" ? "idle" : said;
   if (state !== "done" && state !== "idle") return "unknown";
   const seen = labels["herdr.seen"] ?? "";
   const now = turn ?? 0;
@@ -63,14 +63,14 @@ function paneOf(terminal: Terminal, first: FirstTurns): Found {
   const background = agent && report?.state === "working" && agentOf(agent.id)?.background?.told(report.msg ?? "");
   // Antigravity leaves its terminal the shell's title and names its conversation in its reports. Where it is known what an agent's title says, that counts
   const titled = agent && !agentOf(agent.id)?.topic && report?.title || title;
-  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, given: labels["ovis.pane"] || name || null, ...labels["ovis.pane"] ? { named: true as const } : {}, titled: titled || null, terminal: `${id}.${foreground?.pid}`, ...background ? { background } : since ? { since } : {} };
+  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, given: labels["ovis.pane"] || name || null, ...labels["ovis.pane"] ? { named: true as const } : {}, titled: titled || null, terminal: `${id}.${foreground?.pid}`, ...background ? { background } : since ? { since } : {}, ...agent && report?.state === "error" ? { failed: true as const } : {} };
 }
 
 /** null for a terminal without an agent. */
 export function stateOf(terminal: Terminal, first: FirstTurns): State | null {
   const { agent, status, background } = paneOf(terminal, first);
   if (!agent || terminal.state !== "live") return null;
-  return { agent: agent.id, status, background, mark: markOf(terminal), since: sinceOf(terminal), ...terminal.status && takesWords(terminal.status) ? { otherwise: statusOf(terminal, "done", first) } : {} };
+  return { agent: agent.id, status, background, mark: markOf(terminal), since: sinceOf(terminal), ...terminal.status && takesWords(terminal.status) ? { otherwise: statusOf(terminal, "idle", first) } : {} };
 }
 
 /** What the Herdr app writes on a terminal: `<workspace> / <tab>`, a tab without a name by its number among the app's own. */

@@ -142,7 +142,7 @@ export class List {
       const before = this.#asking.get(id);
       // of a pane that ends just now nothing can be read
       const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id, this.#instead.has(id))).catch(() => void failed.add(id));
-      const now = look === undefined ? this.#instead.get(id) : look?.question ? undefined : look?.state.status;
+      const now = look === undefined ? this.#instead.get(id) : look && !look.question && (look.state.otherwise || look.state.status === "working") ? look.state.status : undefined;
       if (status === "blocked" && now) instead.set(id, now);
       return [id, look === undefined ? before : look?.question] as const;
     });

@@ -124,6 +124,14 @@ it("takes a command to one that is to be signed in, which the runtime calls bloc
   expect(typed).toEqual([{ text: "/login" }, { key: "enter" }]);
 });
 
+it("types nothing into an agent called blocked whose dialog is not drawn yet, and a message once that word is taken back", async () => {
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), dialog = await recorded("claude/recordings/2.1.356-trust.txt"), line = (words: string): string => draft.replace("leftover 글", words);
+  const drawn = Date.now() + 300, asks = pane("claude", () => Date.now() < drawn ? line("") : dialog, () => ({ status: "blocked" }));
+  const over = Date.now() + 300, went = pane("claude", (after) => line(after === 1 ? "Go on" : ""), (after) => after === 0 && Date.now() < over ? { status: "blocked" } : { status: after > 1 ? "working" : "idle", mark: `${after}` });
+  expect(await Promise.all([asks.message("Go on"), went.message("Go on")])).toEqual(["refused", "delivered"]);
+  expect([asks.typed, went.typed]).toEqual([[], [{ text: "Go on" }, { key: "enter" }]]);
+});
+
 it("counts what was done, once for a request that is made again, and not what was refused", async () => {
   const used: string[] = [], request = new Request("http://pc/v1/panes/p/stop"), counts = { used: (_, names) => { used.push(...names); } } as Partial<Counts> as Counts;
   const { talk } = pane("claude", () => "", (after) => ({ status: after ? "idle" : "working" })), again = crypto.randomUUID();
