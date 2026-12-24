@@ -71,7 +71,7 @@ it("goes on while it waits for a word of its swarm, which is no task", async () 
   const file = join(folder, crypto.randomUUID()), at = Date.parse("2026-12-24T03:00:00Z");
   writeFileSync(file, waits.map((line) => `${JSON.stringify({ ...line, created_at: new Date(at).toISOString() })}\n`).join(""));
   const work = await records.work!(file);
-  expect([work.goesOn(at - 1).background, work.goesOn(at + 1).background]).toEqual([true, "unknown"]);
+  expect([work.goesOn(at - 1).background, work.goesOn(at + 1).background]).toEqual([true, undefined]);
 });
 
 it("keeps what a turn has started when a message gets in on its way, and not when the next turn begins", async () => {
