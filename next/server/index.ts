@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Counting, type Detail, type Event, type Failure, type Load, Message, ModelChange, type Models, type Receipt, Seen, Stop, Told, type Uploaded } from "../protocol/v1.ts";
+import { AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Counting, type Detail, type Event, type Failure, type Load, Message, ModelChange, type Models, type Receipt, Seen, Stop, Tapped, Told, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts } from "./alerts.ts";
@@ -169,7 +169,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   let here = -Infinity;
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
-  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS, () => counts?.alert("delivered"));
+  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS, counts);
   void alerts?.follow();
 
   async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
@@ -192,13 +192,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     const { used = [], shown, since, seen, off, opened } = told.data;
     // the word of a page that has not heard yet that somebody turned the counts off: the answer says so, and it is told again
     const stale = since !== undefined && since !== counts?.now().since;
+    if (off && !drives) return failure(403, "read_only", "This device can only watch");
     if (drives) {
       // what comes with the word that the notice was seen is from before it
       if (off) counts?.off(); else if (seen !== undefined) counts?.told(seen); else if (since !== undefined && !stale) counts?.used(request, used.filter(isPressed), shown);
     }
     if (opened !== undefined && !stale) counts?.opened(request, opened);
     const { untold, since: now } = counts?.now() ?? { untold: false, since: null };
-    return Response.json({ untold: untold && drives, since: now } satisfies Counting);
+    return Response.json({ untold: untold && drives, since: drives ? now : null } satisfies Counting);
   }
 
   return {
@@ -220,8 +221,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
       if (pathname === "/v1/alerts/opened") {
-        const refused = use("POST");
-        if (!refused) counts?.alert("opened");
+        const refused = use("POST"), tapped = refused ? null : Tapped.safeParse(await request.json().catch(() => null));
+        if (tapped?.success && tapped.data.since === counts?.now().since) counts.alert("opened");
         return refused ?? new Response(null, { status: 204 });
       }
       if (pathname === "/v1/alerts") return alert(request, searchParams.get("endpoint"), owner);
