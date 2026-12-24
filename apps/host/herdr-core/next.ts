@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { core } from "../../../next/server/core.ts";
 import { herdr } from "../../../next/server/herdr.ts";
 import { createNext, type Host, type Next } from "../../../next/server/index.ts";
+import type { Runtime } from "../../../next/server/runtime.ts";
 import { herdrSocketPath } from "../herdr/client.ts";
 import { dialAddress } from "../herdr/runtime-select.ts";
 import { stateDirNames } from "../platform/update-state.ts";
@@ -13,8 +14,20 @@ export function nextOvis(stateDir: string, given: Omit<Host, "kept">): Next {
   const machine = hcMachine(), host: Host = { ...given, kept: Object.values(stateDirNames(process.env)) };
   // the accounts signed in to here are not that machine's
   if (machine) return createNext(core(coreSocketPath(), undefined, machine), stateDir, { ...host, usage: () => false });
-  const own = runtime() === "herdr-core" ? core(coreSocketPath(), openingEnv) : herdr(dialAddress(herdrSocketPath()), undefined, undefined, join(stateDir, "next-moved.json"));
+  const own = runtime() === "herdr-core" ? core(coreSocketPath(), openingEnv) : herdr(dialAddress(herdrSocketPath()), undefined, undefined, join(stateDir, "next-moved.json"), join(stateDir, "next-ended.json"));
   // today's Ovis knows a pane that went to another workspace by the id herdr gave it there
-  const now = (pane: string): string => own.own?.(pane) ?? pane, { counts } = host;
-  return createNext(own, stateDir, { ...host, muted: (pane, pc) => host.muted(pc === undefined ? now(pane) : pane, pc), finish: (pane) => host.finish(now(pane)), typed: (pane) => host.typed(now(pane)), seen: (pane) => host.seen(now(pane)), ...counts && { counts: { ...counts, answering: (pane) => counts.answering(now(pane)) } } });
+  const now = (pane: string): string => own.own?.(pane) ?? pane, { counts, stopped } = host;
+  return createNext(own, stateDir, { ...host, muted: (pane, pc) => host.muted(pc === undefined ? now(pane) : pane, pc), finish: (pane) => host.finish(now(pane)), typed: (pane) => host.typed(now(pane)), seen: (pane) => host.seen(now(pane)), ...host.starter && { starter: (pane) => { const by = host.starter?.(now(pane)); return by === undefined || !own.told ? by : own.told(by); } }, ...counts && { counts: { ...counts, answering: (pane) => counts.answering(now(pane)) } }, ...stopped && { stopped: stoppedAs(stopped, own) } });
 }
+
+/** What a restart stopped, where the panes are told by other ids than the runtime has: one that went to another workspace. */
+export const stoppedAs = (stopped: NonNullable<Host["stopped"]>, runtime: Pick<Runtime, "own" | "told">): NonNullable<Host["stopped"]> => ({
+  offers() {
+    const all = stopped.offers();
+    return all && { ...all, panes: all.panes.flatMap((one) => { const pane = runtime.told ? runtime.told(one.pane) : one.pane; return pane === undefined ? [] : [{ ...one, pane }]; }) };
+  },
+  async again(asked) {
+    const ids = new Map(asked.panes.map((pane) => [runtime.own?.(pane) ?? pane, pane])), done = await stopped.again({ ...asked, panes: [...ids.keys()] });
+    return { panes: done.panes.map((one) => ({ ...one, pane: ids.get(one.pane) ?? one.pane })) };
+  },
+});
