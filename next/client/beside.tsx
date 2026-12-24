@@ -8,6 +8,7 @@ import type { PcView } from "./pc.ts";
 import { isAway, isOn, linkTo, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { isRead, type ReadMarks } from "./read.ts";
 import { recall, remember } from "./remember.ts";
+import { use } from "./used.ts";
 import { today } from "./way.ts";
 import { t } from "./words.ts";
 
@@ -25,7 +26,7 @@ export function Beside({ list, children, ...strip }: StripProps & { list: ReactN
       {folded ? <Strip {...strip} unfold={fold(false)} /> : <>
         <div className="flex flex-none flex-col border-r border-hair bg-chrome" style={{ width: `min(${width ?? 320}px, 50vw)` }}>
           <header className="flex h-10.5 flex-none items-center justify-between pr-2 pl-3.5"><Logo height={20} />
-            <button type="button" className={`${TOOL} text-dim`} aria-label={t.hideList} title={t.hideList} onClick={fold(true)}><PanelLeft size={16} /></button></header>
+            <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.hideList} title={t.hideList} onClick={fold(true)}><PanelLeft size={16} /></button></header>
           <div className="min-h-0 flex-1">{list}</div>
         </div>
         {/* on the side of the screen: the list's scroll bar ends where it begins */}
@@ -46,7 +47,7 @@ function Strip({ pcs, read, chosen, unfold }: StripProps & { unfold: () => void 
   const line = <hr className="my-1 h-px w-5 flex-none border-0 bg-hair" />;
   return (
     <nav className="flex w-11 flex-none flex-col items-center gap-1 border-r border-hair bg-chrome py-2 touch:w-13" aria-label={t.workspaces}>
-      <button type="button" className={`${TOOL} text-dim`} aria-label={t.showList} title={t.showList} onClick={unfold}><PanelLeftOpen size={16} /></button>
+      <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={t.showList} onClick={unfold}><PanelLeftOpen size={16} /></button>
       {line}
       <ul className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]">
         {shownOf(pcs).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace).map((pane) => {
@@ -59,7 +60,7 @@ function Strip({ pcs, read, chosen, unfold }: StripProps & { unfold: () => void 
       </ul>
       {line}
       <button type="button" className={`${TOOL} text-dim`} aria-label={t.search} title={[t.search, written("search")].filter(Boolean).join(" ")} onClick={find}><Search size={16} /></button>
-      <a className={`${TOOL} text-dim`} href={today()} aria-label={t.settings} title={t.settings}><Settings size={16} /></a>
+      <a className={`${TOOL} text-dim`} href={today()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}><Settings size={16} /></a>
     </nav>
   );
 }

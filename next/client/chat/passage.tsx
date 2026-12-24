@@ -81,6 +81,8 @@ export function Passage({ chat, scroller, drafts }: { chat: string; scroller: Re
     const scrolled = ({ target }: Event): void => { if (target === scroller.current) place(); };
     const heard = [["pointerdown", down], ["pointerup", up], ["selectionchange", place], ["scroll", scrolled]] as const;
     for (const [name, listener] of heard) document.addEventListener(name, listener as EventListener, true);
+    // selected before this part was here
+    place();
     return () => { for (const [name, listener] of heard) document.removeEventListener(name, listener as EventListener, true); };
   }, [scroller, place]);
 
