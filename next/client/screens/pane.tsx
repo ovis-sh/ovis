@@ -1,4 +1,4 @@
-import { CircleHelp, Ellipsis, ExternalLink, Link, type LucideIcon, Menu, MessageCircle, Monitor, SquareTerminal } from "lucide-react";
+import { CircleHelp, Ellipsis, ExternalLink, Link, type LucideIcon, Menu, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
 import { type ComponentType, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
 import { Card } from "../card.tsx";
@@ -6,13 +6,15 @@ import { ChatBox } from "../chat/chat.tsx";
 import type { Acts } from "../chat/entries.tsx";
 import { ChatReader } from "../chat/reader.ts";
 import { copy } from "../chat/code.tsx";
+import { go } from "../go.ts";
+import { press, useKey, written } from "../keys.ts";
 import type { ScreenProps } from "../main.tsx";
 import { More } from "../more.tsx";
 import type { Sent } from "../outbox.ts";
 import icon from "../icon.png";
 import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, paneOf, panesOf, pcOf, questionIn, workspacesOf } from "../pcs.ts";
+import { linkTo, paneOf, panesOf, pcOf, questionIn, waitingAfter, workspacesOf } from "../pcs.ts";
 import { isRead } from "../read.ts";
 import { t } from "../words.ts";
 
@@ -46,15 +48,22 @@ export function PaneScreen(props: ScreenProps) {
     return () => document.removeEventListener("visibilitychange", look);
   });
 
-  const elsewhere = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).filter((other) => other.agent && other.status === "blocked" && other !== pane).map((pane) => linkTo(pc, pane.id)));
+  const elsewhere = waitingAfter(pcs, `${address}|${at["pane"]}`);
   const waiting = elsewhere.length + (pane?.agent && pane.status === "blocked" ? 1 : 0);
   // the open list and the foot of a wide window say it themselves
   const count = narrow && !covered ? elsewhere.length : 0;
   const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id));
   const strip = pc && pane && workspace && <Strip pc={pc} workspace={workspace} pane={pane} face={shown} read={read} />;
+  const other = FACES.find(({ face }) => face !== shown)!, toOther = pc && pane && linkTo(pc, pane.id, other.face);
+  useKey("face", toOther && !covered ? () => go(toOther, true) : undefined);
   const more = pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
-      ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), href: elsewhere[0] }] : [],
+      ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
+      // on a phone both have their buttons in sight, and no keys
+      ...narrow ? [] : [
+        { icon: other.icon, label: shown ? t.toFace.chat : t.toFace.terminal, keys: written("face"), act: () => press("face") },
+        { icon: Search, label: t.search, keys: written("search"), act: () => press("search") },
+      ],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
       { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
     ]} />;
