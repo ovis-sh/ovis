@@ -2,13 +2,26 @@ import { Globe } from "lucide-react";
 import { Marked, type Token, type Tokens } from "marked";
 import cjkFriendly from "marked-cjk-friendly";
 import { createContext, Fragment, memo, type ReactNode, useContext } from "react";
+import { later } from "../later.ts";
 import { withoutPart } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { Code } from "./code.tsx";
 import { Drawing, isDrawing } from "./drawing.tsx";
+import { formulas } from "./formula.ts";
 
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
-const reader = new Marked(cjkFriendly());
+const reader = new Marked(cjkFriendly(), { extensions: formulas });
+
+// what draws comes with the first thing to draw, and until then its text stands there
+const useMaths = later(() => import("./maths.tsx")), useDiagram = later(() => import("./diagram.tsx"));
+function Formula({ tex, block, written }: { tex: string; block: boolean; written: ReactNode }) {
+  const part = useMaths();
+  return part ? <part.Maths {...{ tex, block, written }} /> : <>{written}</>;
+}
+function Diagram({ code }: { code: string }) {
+  const part = useDiagram(), plain = <Code code={code} language="mermaid" />;
+  return part ? <part.Diagram code={code}>{plain}</part.Diagram> : plain;
+}
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   // thousands of quotes in quotes are too deep for the stack; one such answer must not take the chat with it
@@ -22,7 +35,9 @@ const inline = (tokens: readonly Token[] | undefined, text = ""): ReactNode => t
 function block(token: Token): ReactNode {
   switch (token.type) {
     case "space": case "def": case "checkbox": return null;
-    case "code": return <Code code={token["text"]} language={String(token["lang"] ?? "").split(/[\s{,:]/)[0]!.toLowerCase()} />;
+    case "code": { const code = token["text"], language = String(token["lang"] ?? "").split(/[\s{,:]/)[0]!.toLowerCase(); const plain = <Code code={code} language={language} />;
+      return language === "mermaid" ? <Diagram code={code} /> : language === "math" ? <Formula tex={code} block written={plain} /> : plain; }
+    case "maths": return <p className="whitespace-pre-wrap"><Formula tex={token["text"]} block written={token.raw.trimEnd()} /></p>;
     case "heading": { const Heading = `h${Math.min(6, token["depth"] + 2)}` as "h3"; return <Heading>{inline(token.tokens)}</Heading>; }
     case "hr": return <hr />;
     case "blockquote": return <blockquote>{blocks(token.tokens ?? [])}</blockquote>;
@@ -56,6 +71,7 @@ function table({ header, rows }: Tokens.Table): ReactNode {
 function words(token: Token): ReactNode {
   switch (token.type) {
     case "text": return inline(token.tokens, token["text"]);
+    case "maths": return <Formula tex={token["text"]} block={false} written={token.raw} />;
     case "escape": return token["text"];
     case "strong": return <strong>{inline(token.tokens)}</strong>;
     case "em": return <em>{inline(token.tokens)}</em>;

@@ -1,0 +1,95 @@
+import { Dialog } from "@base-ui/react/dialog";
+import { Maximize2, Minus, Plus, Scan, X } from "lucide-react";
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useRef, useState } from "react";
+import { TOOL } from "../parts.tsx";
+import { t } from "../words.ts";
+import { more } from "./more-words.ts";
+
+interface Point { x: number; y: number }
+/** Where the picture lies in the window: its corner, and how large one of its points is. */
+interface View extends Point { scale: number }
+
+/** A drawing in a reply, no wider than that; a press shows it over the whole window. */
+export function Picture({ src, label }: { src: string; label: string | null }) {
+  const [at, setAt] = useState<Point | null>(null), name = label ?? more.diagram;
+  const press = ({ clientX, clientY, currentTarget }: MouseEvent): void => {
+    const { left, top, width, height } = currentTarget.getBoundingClientRect();
+    setAt({ x: (clientX - left) / width, y: (clientY - top) / height });
+  };
+  return (
+    <div className="group relative">
+      <img src={src} alt={name} draggable={false} className="mx-auto h-auto max-h-96! cursor-zoom-in" onClick={press} />
+      <button type="button" className={`${TOOL} absolute! top-0 right-0 bg-panel/80 text-dim`} aria-label={more.enlarge} title={more.enlarge} onClick={() => setAt({ x: .5, y: 0 })}><Maximize2 size={14} /></button>
+      {at && <Viewer src={src} name={name} at={at} close={() => setAt(null)} />}
+    </div>
+  );
+}
+
+const STEP = 1.5, EDGE = 16, PAN = 80;
+
+/** Moved and made larger with two fingers or one, the mouse and its wheel, or the keys. `at`: the part of it that was pressed. */
+function Viewer({ src, name, at, close }: { src: string; name: string; at: Point; close: () => void }) {
+  const stage = useRef<HTMLDivElement>(null), image = useRef<HTMLImageElement>(null), fingers = useRef(new Map<number, Point>());
+  const [view, setView] = useState<View | null>(null);
+  const fitted = useCallback((): View => {
+    const { clientWidth: width, clientHeight: height } = stage.current!, { naturalWidth: w, naturalHeight: h } = image.current!, scale = Math.min((width - 2 * EDGE) / w, (height - 2 * EDGE) / h, 2);
+    return { scale, x: (width - w * scale) / 2, y: (height - h * scale) / 2 };
+  }, []);
+  /** One whose words could not be read as it fits opens at its own size, where it was pressed. */
+  const begin = (): void => {
+    const fit = fitted(), { clientWidth: width, clientHeight: height } = stage.current!, { naturalWidth: w, naturalHeight: h } = image.current!;
+    const place = (room: number, size: number, part: number): number => size <= room ? (room - size) / 2 : Math.max(room - size - EDGE, Math.min(EDGE, room / 2 - size * part));
+    setView(fit.scale >= .7 ? fit : { scale: 1, x: place(width, w, at.x), y: place(height, h, at.y) });
+  };
+  const zoom = (by: number, { x, y }: Point): void => {
+    const least = fitted().scale / 2;
+    setView((view) => { if (!view) return view; const scale = Math.max(least, Math.min(8, view.scale * by)), real = scale / view.scale; return { scale, x: x - (x - view.x) * real, y: y - (y - view.y) * real }; });
+  };
+  const middle = (): Point => ({ x: stage.current!.clientWidth / 2, y: stage.current!.clientHeight / 2 }), move = (x: number, y: number): void => setView((view) => view && { ...view, x: view.x + x, y: view.y + y });
+  const onPointerMove = ({ pointerId, clientX: x, clientY: y }: PointerEvent): void => {
+    const all = fingers.current, before = all.get(pointerId), other = [...all].find(([id]) => id !== pointerId)?.[1];
+    if (!before) return;
+    all.set(pointerId, { x, y });
+    if (!other) return move(x - before.x, y - before.y);
+    const apart = (one: Point): number => Math.max(1, Math.hypot(one.x - other.x, one.y - other.y));
+    zoom(apart({ x, y }) / apart(before), { x: (x + other.x) / 2, y: (y + other.y) / 2 });
+    move((x - before.x) / 2, (y - before.y) / 2);
+  };
+  const up = ({ pointerId }: PointerEvent): void => { fingers.current.delete(pointerId); };
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    switch (event.key) {
+      case "+": case "=": zoom(STEP, middle()); break;
+      case "-": zoom(1 / STEP, middle()); break;
+      case "0": setView(fitted()); break;
+      case "ArrowLeft": move(PAN, 0); break;
+      case "ArrowRight": move(-PAN, 0); break;
+      case "ArrowUp": move(0, PAN); break;
+      case "ArrowDown": move(0, -PAN); break;
+      default: return;
+    }
+    event.preventDefault();
+  };
+  return (
+    <Dialog.Root open onOpenChange={(open) => { if (!open) close(); }}>
+      <Dialog.Portal>
+        <Dialog.Popup className="fixed inset-0 z-30 bg-bg text-text outline-none" onKeyDown={onKeyDown}>
+          <Dialog.Title className="sr-only">{name}</Dialog.Title>
+          <div ref={stage} className="absolute inset-0 cursor-grab touch-none overflow-hidden select-none active:cursor-grabbing" onPointerMove={onPointerMove} onPointerUp={up} onPointerCancel={up}
+            onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY }); }}
+            onDoubleClick={({ clientX: x, clientY: y }) => { if (view && view.scale > fitted().scale * 1.01) setView(fitted()); else zoom(2, { x, y }); }}
+            onWheel={({ clientX: x, clientY: y, deltaY }) => zoom(Math.exp(-Math.max(-100, Math.min(100, deltaY)) / 300), { x, y })}>
+            <img ref={image} src={src} alt={name} draggable={false} onLoad={begin} className="absolute top-0 left-0 max-w-none" style={view ? { width: image.current!.naturalWidth * view.scale, transform: `translate(${view.x}px, ${view.y}px)` } : { visibility: "hidden" }} />
+          </div>
+          <div className="absolute top-[calc(.75rem+env(safe-area-inset-top,0px))] right-safe-3 flex items-center rounded-lg border border-hair-strong bg-pop p-1 shadow-menu">
+            <button type="button" className={TOOL} aria-label={more.smaller} onClick={() => zoom(1 / STEP, middle())}><Minus size={16} /></button>
+            <span className="min-w-12 text-center font-mono text-xs text-dim">{Math.round((view?.scale ?? 1) * 100)}%</span>
+            <button type="button" className={TOOL} aria-label={more.larger} onClick={() => zoom(STEP, middle())}><Plus size={16} /></button>
+            <button type="button" className={TOOL} aria-label={more.fit} title={more.fit} onClick={() => setView(fitted())}><Scan size={16} /></button>
+            <Dialog.Close className={TOOL} aria-label={t.close}><X size={16} /></Dialog.Close>
+          </div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
