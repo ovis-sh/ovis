@@ -39,7 +39,8 @@ interface Turn {
   read: ((screen: Screen) => Words | null) | undefined;
   stop: (() => void) | undefined;
   screen: Screen;
-  asks: boolean;
+  /** What it asks, as text. */
+  asks: string;
   words: Words | null;
   /** Its record, when it is looked for again, and for which part it was. */
   chat: Pick<Telling, "conversation" | "records" | "record"> | null;
@@ -105,7 +106,7 @@ export class Writing implements Source {
       // one that tells its words itself is listened to all the while, so that the first of them is not missed
       const works = Date.now() <= watched.until, wanted = works || agent?.tells !== undefined;
       if (turn && (turn.agent !== agent || !wanted)) { turn.stop?.(); turn = undefined; }
-      if (agent && wanted) turn ??= { agent, read: agent.tells ? undefined : agent.writes?.(), stop: agent.tells?.(null, () => {}), screen: "", asks: false, words: null, chat: null, next: 0, sought: undefined, mark: "", news: 0, telling: null };
+      if (agent && wanted) turn ??= { agent, read: agent.tells ? undefined : agent.writes?.(), stop: agent.tells?.(null, () => {}), screen: "", asks: "null", words: null, chat: null, next: 0, sought: undefined, mark: "", news: 0, telling: null };
       // a pane that ends just now, or a record that is written anew: the next look tells. After a while nobody knows what it writes
       const told = turn && (works || !turn.next) ? await this.#look(pane, turn, watched).catch(() => Date.now() - seen > HOLD_MS ? { ...watched.told, text: "" } : null) : { ...watched.told, text: "" };
       if (told) seen = Date.now();
@@ -122,9 +123,9 @@ export class Writing implements Source {
     const { agent } = turn, screen = await this.runtime.screen(pane), now = Date.now();
     if (screen !== turn.screen) {
       if (this.list.pane(pane)?.status === "unknown") this.expect(pane);
-      const asks = Boolean(agent.question?.(screen));
-      // the list looks once a second, and only where the runtime says that somebody has to answer. A dialog may be drawn in parts
-      if (asks || turn.asks) {
+      const asks = JSON.stringify(agent.question?.(screen) || null);
+      // the list looks once a second, and only where the runtime says that somebody has to answer
+      if (asks !== turn.asks) {
         this.list.expect(pane);
         void this.list.news();
       }
