@@ -1142,7 +1142,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (local && shown && present.size > 0) workers?.seen(finish.pane);
     push.finishRead(finish.pane, { shown, marked: local && capabilities().seen === "label" }, finish.pc);
   }
-  return { push, finishRead, usedTill: (time: number): void => { usedUntil = time; }, atWork, finishAlertChanged, askChanged,
+  return { push, finishRead, inUse: (): boolean => present.size > 0, usedTill: (time: number): void => { usedUntil = time; }, atWork, finishAlertChanged, askChanged,
     get omo() { return omo; },
     get letta() { return letta; },
     get claudeAgents() { return claudeAgents; },
