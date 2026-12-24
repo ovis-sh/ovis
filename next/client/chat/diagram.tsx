@@ -50,7 +50,7 @@ function draw(code: string, key: string, now: string): Promise<string | null> {
   const done = turn.then(async () => {
     if (drawn.has(key)) return drawn.get(key)!;
     // what an agent wrote sets no rules: `strict` lets no HTML and no click through, and `secure` names what its first lines may not change
-    if (coloured !== now) mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", themeVariables: colours(), themeCSS: ".node rect { rx: 8px; ry: 8px; } .edgeLabel { font-size: 12px; }", secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "theme", "themeVariables", "themeCSS", "fontFamily", "altFontFamily", "dompurifyConfig"] });
+    if (coloured !== now) mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", themeVariables: colours(), themeCSS: ".node rect { rx: 8px; ry: 8px; } .edgeLabel { font-size: 12px; } foreignObject { overflow: visible; }", secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "theme", "themeVariables", "themeCSS", "fontFamily", "altFontFamily", "dompurifyConfig"] });
     coloured = now;
     const desk = document.createElement("div");
     desk.style.cssText = `max-width:${WIDTH}px`;
@@ -62,7 +62,7 @@ function draw(code: string, key: string, now: string): Promise<string | null> {
       image.setAttribute("height", height!);
       // shown as a picture: whatever got through, a picture runs nothing, fetches nothing and has no way to the page
       picture = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(image))}`;
-    } catch (e) { console.error(String(e)); /* it stays code */ } finally { desk.remove(); }
+    } catch { /* it stays code */ } finally { desk.remove(); }
     if (drawn.size >= KEPT) drawn.delete(drawn.keys().next().value!);
     // a Gantt chart has a line for today
     if (!/^\s*gantt\b/m.test(code)) drawn.set(key, picture);

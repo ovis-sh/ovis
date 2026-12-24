@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { later } from "../later.ts";
-import { recall, remember } from "../remember.ts";
+import { oldName, recall, remember } from "../remember.ts";
 
 /** What selects, writes and shows them. */
 export const usePassage = later(() => import("./passage.tsx"));
@@ -12,8 +12,8 @@ export interface Comment { id: string; quote: string; comment: string; source?: 
 const KEPT = "ovis:reply-comments:", SENDING = "ovis:composer-sending:", DRAFT = "ovis:composer-draft:", LEASE_MS = 120_000;
 /** `chat` names a pane as its draft does: the address of its PC, `|`, its id. */
 export function keyOf(chat: string): string {
-  const [, pc, pane] = /^(?:\/pc\/([^/|]+))?\|(.*)$/s.exec(chat)!;
-  return KEPT + (pc ? `remote:${pc}:${encodeURIComponent(pane!)}` : pane);
+  const [, address, pane] = /^([^|]*)\|(.*)$/s.exec(chat)!;
+  return KEPT + (address ? `remote:${encodeURIComponent(oldName(address))}:${encodeURIComponent(pane!)}` : pane);
 }
 
 const NONE: readonly Comment[] = [];
@@ -47,6 +47,8 @@ function write(chat: string, comments: readonly Comment[]): boolean {
   return recall(keyOf(chat)) === raw;
 }
 
+/** `words` behind a draft, as a paragraph of their own. */
+export const behind = (draft: string, words: string): string => `${draft}${!draft || draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n"}${words}`;
 /** As many characters as the old client lets a message have. */
 export const MOST = 20_000;
 

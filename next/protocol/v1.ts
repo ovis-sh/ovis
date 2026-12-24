@@ -299,13 +299,13 @@ export type ModelChange = z.infer<typeof ModelChange>;
  * answered there before. The answer takes as long as the agent thinks: blanks come ahead of it, and who hangs up ends it.
  */
 const asked = z.string().check(z.regex(/\S/), z.maxLength(4_000));
-export const AsideQuestion = z.object({ conversation: z.nullable(id), question: asked, before: z.array(z.object({ question: asked, answer: z.string().check(z.maxLength(32_000)) })).check(z.maxLength(20)) });
+export const AsideQuestion = z.object({ conversation: id, question: asked, before: z.array(z.object({ question: asked, answer: z.string().check(z.maxLength(32_000)) })).check(z.maxLength(20)) });
 export type AsideQuestion = z.infer<typeof AsideQuestion>;
 /**
  * `retold`: by one that was only told how the conversation ends. `failed`: this agent has no way for it; no conversation of
- * the pane is known; the pane is in another one by now; too many are asked at once; it took too long; it gave no answer.
+ * the pane is known; the pane is in another one by now; nobody can tell for certain which one it is in; too many are asked at once; it took too long; it gave no answer.
  */
-export const AsideAnswer = z.union([z.object({ answer: z.string(), retold: z.optional(z.literal(true)) }), z.object({ failed: z.enum(["unsupported", "no_conversation", "conversation", "busy", "too_slow", "failed"]) })]);
+export const AsideAnswer = z.union([z.object({ answer: z.string(), retold: z.optional(z.literal(true)) }), z.object({ failed: z.enum(["unsupported", "no_conversation", "conversation", "unsure", "busy", "too_slow", "failed"]) })]);
 export type AsideAnswer = z.infer<typeof AsideAnswer>;
 
 /** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/` and one of these names. */

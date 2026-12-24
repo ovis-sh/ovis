@@ -55,7 +55,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
 
   const [commands, setCommands] = useState<readonly Command[]>([]);
   const slash = !asked && draft.text.startsWith("/");
-  const aside = useAside(slash);
+  const aside = useAside(!asked && draft.text.trimStart().startsWith("/"));
   useEffect(() => {
     if (!slash) return;
     let here = true;
@@ -114,24 +114,29 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
     if (asked) return reply(asked);
     const { files, to } = drafts.of(draftKey);
     if (!field.value.trim() && files.length === 0 && carried.length === 0) return;
+    // an answer whose question is gone: said once, and then it is a message for whoever sends it again
+    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); return setRefused(t.answerGone); }
     // the choice opens here in place of the program's own; a change that still goes on is no message either
     const part = model.program && files.length === 0 && /^\/(model|effort)$/i.exec(field.value.trim())?.[1]!.toLowerCase();
     if (part) {
       if (model.changing) return;
-      model.look(part as Part);
       field.value = "";
-      return write("");
+      write("");
+      return model.look(part as Part);
     }
     // asked beside the conversation; Oh My Pi does so itself in its terminal
     const side = pane.agent?.id !== "omp" && /^\/btw(?:\s+(.*))?$/s.exec(field.value.trim());
     if (side) {
-      const why = aside ? aside.ask(draftKey, `${at}/aside`, conversation(), side[1] ?? "", files.length) : t.noConnection;
-      if (why) return setRefused(why);
-      field.value = "";
-      return write("");
+      const text = field.value, ask = (part: NonNullable<typeof aside>): void => {
+        if (field.value !== text) return;
+        const why = part.ask(draftKey, `${at}/aside`, conversation(), side[1] ?? "", files.length, drafts);
+        if (why) return setRefused(why);
+        field.value = "";
+        write("");
+      };
+      // sent as soon as it was pasted, it waits for the part that asks
+      return aside ? ask(aside) : void import("./chat/aside.tsx").then(ask, () => setRefused(t.noConnection));
     }
-    // an answer whose question is gone: said once, and then it is a message for whoever sends it again
-    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); return setRefused(t.answerGone); }
     say(field.value, files);
     field.value = "";
     write("", []);

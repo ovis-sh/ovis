@@ -8,7 +8,7 @@ const en = {
   side: "Side question", openSide: (question: string) => `Open side question: ${question}`, asking: "Asking the agent…", retold: "Asked with a summary", retoldWhy: "This agent cannot make a copy of its conversation, so a new one was asked that knows how this one ends.",
   addToMessage: "Add to message", fold: "Fold", close: "Close", moreActs: "More actions", followUp: "Ask a follow-up…", sendFollowUp: "Send follow-up", sideTooLong: "The side conversation does not fit in the box.",
   noSideFiles: "A side question can't carry files.", noSide: "Write your question after /btw.", longSide: "Too long for a side question: 4,000 characters at most.",
-  asideFailed: { unsupported: "This agent can't take side questions.", no_conversation: "There's no saved conversation to ask about yet.", conversation: "The agent is in another conversation now. Ask again with /btw.", busy: "Too many side questions at once. Try again in a moment.", too_slow: "No answer came in time.", failed: "The agent could not answer.", offline: "Couldn't reach this PC." },
+  asideFailed: { unsupported: "This agent can't take side questions.", no_conversation: "There's no saved conversation to ask about yet.", conversation: "The agent is in another conversation now. Ask again with /btw.", unsure: "It is not certain which conversation the agent is in right now. Try again in a moment.", busy: "Too many side questions at once. Try again in a moment.", too_slow: "No answer came in time.", failed: "The agent could not answer.", offline: "Couldn't reach this PC." },
   diagram: "Diagram", enlarge: "Enlarge diagram", larger: "Zoom in", smaller: "Zoom out", fit: "Fit to screen",
   goLater: "They go with your next message, not with this one", goFirst: "They go first in your next message, each as a quote", removeComments: "Remove all comments", removeComment: "Remove comment",
 };
@@ -21,8 +21,8 @@ const ko: Words = {
   side: "곁가지 질문", openSide: (question) => `곁가지 질문 열기: ${question}`, asking: "에이전트에게 묻는 중…", retold: "요약으로 물음", retoldWhy: "이 에이전트는 대화를 복사할 수 없어서, 이 대화의 끝부분을 담은 새 대화에 물었습니다.",
   addToMessage: "본 대화에 붙이기", fold: "접기", close: "닫기", moreActs: "다른 동작", followUp: "이어서 묻기…", sendFollowUp: "이어서 묻기 보내기", sideTooLong: "곁가지 대화가 길어 입력창에 다 들어가지 않습니다.",
   noSideFiles: "곁가지 질문에는 파일을 붙일 수 없습니다.", noSide: "/btw 뒤에 질문을 쓰세요.", longSide: "곁가지 질문은 4,000자까지 쓸 수 있습니다.",
-  asideFailed: { unsupported: "이 에이전트는 곁가지 질문을 지원하지 않습니다.", no_conversation: "아직 물어볼 저장된 대화가 없습니다.", conversation: "에이전트가 이제 다른 대화를 하고 있습니다. /btw로 다시 물어보세요.", busy: "곁가지 질문이 한꺼번에 너무 많습니다. 잠시 뒤 다시 하세요.", too_slow: "제시간에 답이 오지 않았습니다.", failed: "에이전트가 답하지 못했습니다.", offline: "이 PC에 연결하지 못했습니다." },
-  diagram: "다이어그램", enlarge: "다이어그램 크게 보기", larger: "확대", smaller: "축소", fit: "화면에 맞추기",
+  asideFailed: { unsupported: "이 에이전트는 곁가지 질문을 지원하지 않습니다.", no_conversation: "아직 물어볼 저장된 대화가 없습니다.", conversation: "에이전트가 이제 다른 대화를 하고 있습니다. /btw로 다시 물어보세요.", unsure: "에이전트가 지금 어느 대화를 하는지 확실하지 않습니다. 잠시 뒤 다시 하세요.", busy: "곁가지 질문이 한꺼번에 너무 많습니다. 잠시 뒤 다시 하세요.", too_slow: "제시간에 답이 오지 않았습니다.", failed: "에이전트가 답하지 못했습니다.", offline: "이 PC에 연결하지 못했습니다." },
+  diagram: "다이어그램", enlarge: "다이어그램 확대", larger: "확대", smaller: "축소", fit: "화면에 맞추기",
   goLater: "이 메시지가 아니라 다음 메시지와 함께 보냅니다", goFirst: "다음 메시지 앞에 각각 인용으로 붙여 보냅니다", removeComments: "코멘트 모두 삭제", removeComment: "코멘트 삭제",
 };
 

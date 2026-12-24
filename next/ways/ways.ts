@@ -548,12 +548,16 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.keyboard.press("Enter");
     await see(card.getByText("설정 파일에."));
     deepEqual(pc.asides.map(({ question, before }) => [question, before.map(({ question }) => question)]), [["재시도는 몇 번?", []], ["어디에 있어?", ["재시도는 몇 번?"]]]);
-    // another one folds it, and what found no answer says why
+    await card.getByRole("textbox", { name: "Ask a follow-up…" }).fill("그리고");
+    // another one folds it, and what found no answer says why and gives the words back
     pc.aside = { failed: "no_conversation" };
     await write(page, "/btw 또?");
     await see(card.getByText("There's no saved conversation to ask about yet."));
+    equal(await box(page).inputValue(), "/btw 또?");
+    await box(page).fill("");
     await card.getByRole("button", { name: "Close" }).tap();
     await page.getByRole("button", { name: "Open side question: 재시도는 몇 번?" }).tap();
+    equal(await card.getByRole("textbox", { name: "Ask a follow-up…" }).inputValue(), "그리고");
     await card.getByRole("button", { name: "More actions" }).tap();
     await page.getByRole("menuitem", { name: "Add to message" }).or(page.getByRole("button", { name: "Add to message" })).tap();
     equal(await box(page).inputValue(), "> /btw 재시도는 몇 번?\n> 세 번, **5초**마다.\n>\n> 그 뒤에는 멈춥니다.\n> /btw 어디에 있어?\n> 설정 파일에.");

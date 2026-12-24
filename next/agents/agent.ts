@@ -83,14 +83,14 @@ export interface Agent {
   limits?: Limits;
 }
 
-interface Run { argv: readonly string[]; input?: string; folder: string; env?: Readonly<Record<string, string>>; /** What it keeps all the same, where that is known before. */ left?: string }
-/** A run of its own command without a terminal, that may only read, answers once and leaves nothing behind: neither in the conversation nor beside it. */
+interface Run { argv: readonly string[]; input: string; folder: string; env?: Readonly<Record<string, string>>; /** What it keeps all the same, where that is known before. */ left?: string }
+/** A run of its own command without a terminal, that may only read, starts nothing of the person's own that it can do without, answers once and leaves nothing behind: neither in the conversation nor beside it. */
 export interface Aside {
   /** The run has the whole conversation. Without this it is told the end of it in words. */
   copies?: true;
-  /** `record` is the conversation, `folder` where its pane works. What `words` says goes to the standard input as `input`, where the command reads one. */
+  /** `record` is the conversation, `folder` where its pane works. What `words` says goes to the standard input as `input`: everybody on this PC can read the arguments of a command. */
   run(record: string, folder: string, words: string): Run | Promise<Run>;
-  /** What one line of its output says: the last `text` is the answer, unless it `failed`. `left` names what the run keeps all the same. */
+  /** What one line of its output says: the last `text` is the answer, unless it `failed` or the run did not end well. `left` names what the run keeps all the same. */
   read(line: string): { text?: string; failed?: true; left?: string } | undefined;
   /** Takes that away. */
   clear?(left: string): Promise<unknown>;
