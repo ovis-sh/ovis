@@ -6,6 +6,7 @@ import { input, press, question, queued } from "./screen.ts";
 export const opencode: Agent = {
   id: "opencode", name: "OpenCode",
   start: ({ model, resume }) => ["opencode", ...model ? ["--model", model] : [], ...resume ? ["--session", resume] : []],
+  permissions: { on: ["--auto"] },
   question, press, input, queueKey: "ctrl+x enter", queued, stop: () => "esc esc", records, limits,
   topic: (title) => title.replace(/^OC \| /, ""),
 };

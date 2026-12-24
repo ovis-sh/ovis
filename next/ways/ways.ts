@@ -1199,6 +1199,34 @@ export const WAYS: Ways = {
     equal(await page.getByRole("link", { name: /checkout-api/ }).count(), 0);
   } },
 
+  "an agent starts as the settings of today's client say, unless somebody chooses otherwise this once": { async walk({ page, pc, open }) {
+    const folder = "/home/me/notes", begins = async (more: object) => { await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder, ...more })); };
+    await page.addInitScript(`localStorage.setItem("ovis:settings", '{"claudeLaunchMode":"bypassPermissions","claudeLaunchModel":"opus[1m]","claudeLaunchEffort":"high","codexLaunchMode":"fullAccess"}'); localStorage.setItem("ovis:recent-directories:local", '["${folder}","/tmp/once"]')`);
+    await open("/next/new");
+    await page.getByRole("button", { name: "notes", exact: true }).tap();
+    equal(await page.getByRole("button", { name: "once" }).count(), 0);
+    await see(page.getByText("Starts with opus[1m] · high, as in your settings."));
+    const may = page.getByRole("combobox", { name: "Permissions" }), start = page.getByRole("button", { name: "Start", exact: true });
+    equal(await may.inputValue(), "bypassPermissions");
+    await start.tap();
+    await begins({ start: { agent: "claude", permission: "bypassPermissions", model: "opus[1m]", effort: "high" } });
+
+    await open("/next/new");
+    await page.getByRole("button", { name: "notes", exact: true }).tap();
+    await may.selectOption("Agent default");
+    await page.getByRole("textbox", { name: "Workspace name (optional)" }).fill("Diary");
+    await start.tap();
+    await begins({ name: "Diary", start: { agent: "claude", model: "opus[1m]", effort: "high" } });
+
+    // nothing goes along that this PC does not know of it
+    await open("/next/new");
+    await page.getByRole("button", { name: "notes", exact: true }).tap();
+    await page.getByRole("button", { name: "Codex" }).tap();
+    equal(await may.count(), 0);
+    await start.tap();
+    await begins({ start: { agent: "codex" } });
+  } },
+
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {
     await open("/next/");
     await page.getByRole("link", { name: "New work" }).tap();

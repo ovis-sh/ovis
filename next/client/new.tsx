@@ -1,6 +1,6 @@
 import { ChevronLeft, ExternalLink, Folder as FolderIcon, FolderOpen, History } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { type Agents, type Change, type Conversations, type Folder, type Start, type Workspace } from "../protocol/v1.ts";
+import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Start, type Workspace } from "../protocol/v1.ts";
 import { nameOf, read } from "./box/files.ts";
 import { ROW } from "./box/frame.tsx";
 import { cameFrom, go } from "./go.ts";
@@ -10,13 +10,20 @@ import { within } from "./outbox.ts";
 import { Mark, TOOL, useNow } from "./parts.tsx";
 import { isSaid, type PcView } from "./pc.ts";
 import { linkTo, ownOf, paneOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
-import { recall, remember } from "./remember.ts";
+import { oldName, recall, remember } from "./remember.ts";
+import { saved, startsWith } from "./settings.ts";
 import { fetch, HOME } from "./way.ts";
-import { age, t } from "./words.ts";
+import { age, language, t } from "./words.ts";
 import { viewed } from "./workspaces.ts";
 
 /** The agent that was started last on this device, by its id; "" for a plain terminal. */
 const AGENT = "ovis:next-agent";
+const WORDS = {
+  en: { permissions: "Permissions", usual: "Agent default", once: "This launch only", startsWith: (how: string) => `Starts with ${how}, as in your settings.`, workspaceName: "Workspace name (optional)", tabName: "Tab name (optional)",
+    may: { on: "Run without asking", acceptEdits: "Accept edits", auto: "Auto", plan: "Plan", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions", readOnly: "Read only", fullAccess: "Full access" } },
+  ko: { permissions: "권한", usual: "에이전트 기본값", once: "이번 실행에만", startsWith: (how: string) => `설정해 둔 대로 ${how}로 시작해요.`, workspaceName: "워크스페이스 이름 (선택)", tabName: "탭 이름 (선택)",
+    may: { on: "묻지 않고 실행", acceptEdits: "편집 자동 허용", auto: "자동", plan: "계획", dontAsk: "묻지 않기", bypassPermissions: "권한 확인 건너뛰기", readOnly: "읽기 전용", fullAccess: "전체 권한" } },
+}[language];
 type Earlier = Conversations["conversations"][number];
 /** How long something is waited for that a PC knows. */
 const PATIENCE_MS = 20_000;
@@ -61,12 +68,18 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
   const known = recent(pc);
   const [folder, pickFolder] = useState(workspace ? workFolder(pc, workspace) : known[0] ?? "~"), [browsing, setBrowsing] = useState(false);
   const agents = useAnswer<Agents>(pc, "/v1/agents")?.agents ?? null, [picked, pickAgent] = useState(() => recall(AGENT));
+  const [name, setName] = useState(""), [may, setMay] = useState<{ agent: string; permission: string } | null>(null);
   // the one that was started last may not be on this PC; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
   const [state, setState] = useState<{ sending?: true; pane?: string; failed?: string; maybe?: Change }>({});
   const { pane: made = null, failed, maybe } = state, starting = state.sending || (made !== null && pc.connection === "live"), stands = made !== null && paneOf(pc, made) !== undefined;
   const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, pickFolder), setPicked = choose(agent, pickAgent);
+  /** What an agent is started with: as in the settings, but for what was chosen here, and only what this PC knows of it. */
+  const kept = startsWith(agent ?? ""), one = agents?.find(({ id }) => id === agent), permission = may?.agent === agent ? may!.permission : kept.permission;
+  const withIt = (id: string): Pick<Start, "permission"> => { const wanted = id === agent ? permission : startsWith(id).permission; return agents?.find((other) => other.id === id)?.permissions?.includes(wanted) ? { permission: wanted } : {}; };
+  // a conversation that is gone on with keeps its own two
+  const runs = { ...LaunchModel.safeParse(kept.model).success && { model: kept.model }, ...one?.efforts?.includes(kept.effort) && { effort: kept.effort } };
   // the terminal is shown as soon as the PC tells of it, but not to somebody who has left: they find it in the list
   useEffect(() => { if (made !== null && covered) setState({}); else if (stands) go(linkTo(pc, made!), true); });
   // one that ended at once is never told of
@@ -86,9 +99,10 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
     const open = talks.conversations.find((one) => one.pane !== null && keyOf(one) === wanted);
     if (open) return setState({ pane: open.pane! });
     const outcome = await ask(pc.address, change);
+    if (!("failed" in outcome) && change.do === "new_workspace") rememberFolder(pc, change.folder);
     setState("unsure" in outcome ? { failed: t.maybeStarted, maybe: change } : "failed" in outcome ? { ...outcome, ...again } : { pane: outcome.pane ?? "" });
   };
-  const begin = (chosen: Start | undefined): void => void start({ ...workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...chosen ? { start: chosen } : {} });
+  const begin = (chosen: Start | undefined): void => void start({ ...workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...name.trim() ? { name: name.trim() } : {}, ...chosen ? { start: chosen } : {} });
   // terminals that are in no workspace have no folder in common
   const asks = workspace?.folder === undefined;
 
@@ -97,7 +111,7 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
       event.preventDefault();
       if (maybe) return void start(maybe);
       remember(AGENT, agent!);
-      begin(agent ? { agent } : undefined);
+      begin(agent ? { agent, ...withIt(agent), ...runs } : undefined);
     }}>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <fieldset disabled={starting} className="mx-auto flex max-w-176 min-w-0 flex-col gap-6 px-safe-4 py-5">
@@ -116,8 +130,16 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
               {agents?.map((one) => <button key={one.id} type="button" aria-pressed={one.id === agent} className={CHOICE} onClick={() => setPicked(one.id)}><Mark agent={one} tint="text-text" /><span className="truncate">{one.name}</span></button>)}
               <button type="button" aria-pressed={agent === ""} className={CHOICE} onClick={() => setPicked("")}><Mark agent={null} /><span className="truncate">{t.onlyTerminal}</span></button>
             </div>
+            {one && Object.keys(runs).length > 0 && <p className="text-sm text-dim">{WORDS.startsWith([runs.model, runs.effort].filter(Boolean).join(" · "))}</p>}
           </Field>
-          {live && <Talks pc={pc} folder={folder} maybe={maybe} onPick={({ agent, resume }) => begin({ agent: agent.id, resume })} />}
+          {one?.permissions && <Field label={WORDS.permissions}>
+            <select className={FIELD} aria-label={WORDS.permissions} value={withIt(one.id).permission ?? ""} onChange={({ target }) => { setMay({ agent: one.id, permission: target.value }); setState({}); }}>
+              <option value="">{WORDS.usual}</option>{one.permissions.map((each) => <option key={each} value={each}>{(WORDS.may as Record<string, string>)[each] ?? each}</option>)}
+            </select>
+            <p className="text-sm text-dim">{WORDS.once}</p>
+          </Field>}
+          {live && <Talks pc={pc} folder={folder} maybe={maybe} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...withIt(agent.id) })} />}
+          <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={200} placeholder={workspace ? undefined : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); setState({}); }} autoComplete="off" /></Field>
         </fieldset>
       </div>
       <footer className="flex-none border-t border-hair bg-chrome pb-safe">
@@ -134,10 +156,19 @@ const looked = (pc: PcView, panes: readonly string[]): number => { const seen = 
 /** Where a workspace works, or the terminal in it that was looked at last; "" where neither says so. */
 const workFolder = (pc: PcView, workspace: Workspace): string => workspace.folder ?? panesOf(pc, workspace).sort((a, b) => looked(pc, [a.id]) - looked(pc, [b.id]))[0]?.folder ?? "";
 
-/** The folders that are open on a PC, the one that was looked at last first. */
+/** Where today's client keeps the folders of a PC that work was begun in on this device, the last one first. */
+const foldersOf = (pc: PcView): string => `ovis:recent-directories:${oldName(pc.address)}`;
+const begunIn = (pc: PcView): string[] => { const kept = saved(foldersOf(pc)); return Array.isArray(kept) ? kept.filter((one) => typeof one === "string") : []; };
+function rememberFolder(pc: PcView, folder: string): void {
+  if (/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(folder)) remember(foldersOf(pc), JSON.stringify([folder, ...begunIn(pc).filter((one) => one !== folder)]));
+}
+/** A folder nobody begins new work in: a worktree herdr made, or one that is only there for a while. */
+const PASSING = /[\\/]\.herdr[\\/]worktrees[\\/]|^(?:\/private)?\/(?:tmp|var\/tmp|var\/folders)\/|[\\/]AppData[\\/]Local[\\/]Temp[\\/]/i;
+
+/** The folders that are open on a PC, the one that was looked at last first, and then those that work was begun in before. */
 function recent(pc: PcView): string[] {
   const all = workspacesOf(pc).map((one) => ({ folder: workFolder(pc, one), rank: looked(pc, one.panes) })).sort((a, b) => a.rank - b.rank);
-  return [...new Set(all.flatMap(({ folder }) => folder ? [folder] : []))];
+  return [...new Set([...all.flatMap(({ folder }) => folder ? [folder] : []), ...begunIn(pc).filter((folder) => !PASSING.test(folder))])];
 }
 
 /** One question to a PC, which is lost rather than waited for without end. */

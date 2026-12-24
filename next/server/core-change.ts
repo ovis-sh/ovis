@@ -90,7 +90,7 @@ export async function changeCore(
   switch (change.do) {
     case "new_workspace":
       mayChange(seen);
-      return await run(change.folder, { "ovis.workspace": folderName(change.folder), "herdr.space": `ovis-${crypto.randomUUID()}`, "herdr.tab": `ovis-${crypto.randomUUID()}` });
+      return await run(change.folder, { "ovis.workspace": change.name ?? folderName(change.folder), "herdr.space": `ovis-${crypto.randomUUID()}`, "herdr.tab": `ovis-${crypto.randomUUID()}` });
     case "close_workspace":
       if (change.workspace === OTHER) throw new Error("These terminals belong to no workspace, and may have nothing to do with each other: close them one by one");
       await end(spaceOf(change.workspace).panes);
@@ -99,7 +99,7 @@ export async function changeCore(
       mayChange(seen);
       const workspace = spaceOf(change.workspace), [beside] = workspace.panes, folder = change.folder ?? workspace.folder ?? seen.panes.find(({ id }) => id === beside)!.folder;
       return await run(folder, workspace.id === OTHER ? {} : {
-        ...shared(workspace), "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}`,
+        ...shared(workspace), ...change.name ? { "ovis.tab": change.name } : {}, "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}`,
       });
     }
     case "split": {

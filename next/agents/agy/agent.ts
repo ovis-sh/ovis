@@ -1,4 +1,4 @@
-import type { Agent } from "../agent.ts";
+import { type Agent, option } from "../agent.ts";
 import { aside } from "./aside.ts";
 import { limits } from "./limits.ts";
 import { models, runs } from "./models.ts";
@@ -8,5 +8,7 @@ import { input, press, question } from "./screen.ts";
 export const agy: Agent = {
   id: "agy", name: "Antigravity", reportedAs: ["antigravity"],
   start: ({ model, resume }) => ["agy", ...model ? ["--model", model] : [], ...resume ? ["--conversation", resume] : []],
+  permissions: { on: ["--dangerously-skip-permissions"] },
+  efforts: option("--effort", "low", "medium", "high", "xhigh", "max"),
   question, press, input, aside, records, limits, models, runs,
 };

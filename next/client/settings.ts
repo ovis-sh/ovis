@@ -54,6 +54,16 @@ export const settings = {
   chatFontSize: typeof size === "number" && size >= 9 && size <= 40 ? size : null,
 };
 
+/** How somebody has an agent started: what it may do without asking, its model, and how hard it thinks; "" where they chose nothing. */
+export function startsWith(agent: string): Record<"permission" | "model" | "effort", string> {
+  const text = (value: unknown): string => typeof value === "string" ? value : "";
+  // the two that today's client knew first have keys of their own
+  if (agent === "claude" || agent === "codex") return { permission: text(all[`${agent}LaunchMode`]), model: text(all[`${agent}LaunchModel`]), effort: text(all[`${agent}LaunchEffort`]) };
+  const of = (key: string): unknown => { const kept = all[key]; return typeof kept === "object" && kept !== null && Object.hasOwn(kept, agent) ? (kept as Record<string, unknown>)[agent] : undefined; };
+  const own = of("agentModels") as Record<string, unknown> | null | undefined;
+  return { permission: text(of("agentPermissions")), model: text(own?.["model"]), effort: text(own?.["effort"]) };
+}
+
 /** The pane of the PC `id` that somebody had open last in the old client, on this device. */
 export function lastOpen(id: string): string | undefined {
   const kept = saved("ovis:last-viewed-pane");
