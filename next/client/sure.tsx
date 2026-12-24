@@ -10,7 +10,7 @@ export function Sure({ title, text, yes, busy = false, act, onClose }: { title: 
       <AlertDialog.Portal>
         <AlertDialog.Backdrop className="fixed inset-0 bg-scrim" />
         {/* what had the focus before may end with it: then that is for whatever is shown next */}
-        <AlertDialog.Popup finalFocus={() => !sure.current} className="fixed top-1/2 left-1/2 w-96 max-w-[calc(100vw-2rem)] [transform:translate(-50%,-50%)] rounded-xl border border-hair-strong bg-raised p-5 shadow-menu outline-none">
+        <AlertDialog.Popup finalFocus={() => !sure.current} className="fixed top-1/2 left-1/2 w-96 max-w-[calc(100vw-2rem)] [transform:translate(-50%,-50%)] [--transform-origin:0_0] rounded-xl border border-hair-strong bg-raised p-5 shadow-menu outline-none">
           <AlertDialog.Title className="font-semibold text-strong">{title}</AlertDialog.Title>
           <AlertDialog.Description className="mt-1 text-sm text-dim">{text}</AlertDialog.Description>
           <div className="mt-5 flex justify-end gap-2">

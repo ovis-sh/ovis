@@ -46,6 +46,8 @@ function start(card: HTMLElement, from: Place, to: Place): void {
   moves.set(card, { from, to, size: { width: to.width + right, height: to.height + down }, shown, end });
 }
 
+const still = (): boolean => document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 /** How much lower `inside` is seen than it stands, while the card it is in is on its way: by the same look as where it is seen, as WebKit's clock runs ahead of what it shows. */
 export function offBy(inside: Element): number {
   for (const [card, { to }] of moves) if (card.contains(inside)) return card.getBoundingClientRect().y - to.y;
@@ -59,7 +61,7 @@ function move(): void {
   const seen = new Map([...cards].map(([card, place]) => { const it = moves.get(card); return [card, it ? between(it.from, it.to, it.shown.effect?.getComputedTiming().progress ?? 1) : place]; }));
   for (const { end } of [...moves.values()]) end();
   look();
-  if (document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (still()) return;
   const stayed = [...cards].flatMap(([card, to]) => { const from = seen.get(card); return from ? [{ card, from, to: to! }] : []; });
   const came = [...cards].flatMap(([card, to]) => { const from = seen.get(card) ? undefined : comesFrom(to!, stayed); return from ? [{ card, from, to: to! }] : []; });
   for (const { card, from, to } of [...stayed, ...came]) if (!same(from, to)) start(card, from, to);
@@ -83,4 +85,12 @@ export function stands(card: HTMLElement | null): (() => void) | undefined {
   sizes.observe(card);
   later();
   return () => { moves.get(card)?.end(); cards.delete(card); sizes.unobserve(card); later(); };
+}
+
+const there = new WeakSet<Element>();
+/** The `ref` of a tab or of a line in a list: one that comes to others is not there from one moment to the next. All of them at once are. */
+export function joins(one: HTMLElement | null): void {
+  if (!one) return;
+  if ([...one.parentElement!.children].some((other) => there.has(other)) && !still()) one.animate([{ opacity: 0 }, {}], { duration: 120, easing: "ease-out" });
+  queueMicrotask(() => there.add(one));
 }
