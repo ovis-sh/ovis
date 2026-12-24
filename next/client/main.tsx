@@ -14,7 +14,7 @@ import { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { besideOf, inNeed, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, toldBy, waitingAfter } from "./pcs.ts";
+import { besideOf, inNeed, linkTo, ownOf, paneOf, Pcs, seenWith, toldBy, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
@@ -22,7 +22,7 @@ import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useChat, usePaneMenu } from "./screens/pane.tsx";
 import { recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
-import { followTheme, settings, take } from "./settings.ts";
+import { followTheme, settings } from "./settings.ts";
 import { FIRST_HERE, HOME, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
 import { language, t } from "./words.ts";
 import { worker } from "./worker.ts";
@@ -193,8 +193,7 @@ async function start(): Promise<void> {
 
   let live = "", onIcon: number | undefined;
   all.subscribe(() => {
-    const pcs = all.views(), own = ownOf(pcs);
-    if (own.connection === "live") take(pcOf(own)?.settings);
+    const pcs = all.views();
     read.follow(pcs);
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();

@@ -3,9 +3,8 @@ import { recall, remember } from "./remember.ts";
 import { PAGE } from "./way.ts";
 
 /**
- * The settings a person made in the old client, read where it keeps them. Nothing is written but whether alerts are on,
- * and what was chosen on another device (`take`): the window for them is still being designed. What is missing or broken
- * there is the old client's default.
+ * The settings a person made in the old client, read where it keeps them. Nothing but whether alerts are on is written:
+ * the window for them is still being designed. What is missing or broken there is the old client's default.
  */
 export function saved(key: string): unknown {
   try { return JSON.parse(recall(key) ?? "null"); } catch { return null; }
@@ -72,49 +71,33 @@ export const settings = {
   chatWidth: oneOf("chatWidth", ["narrow", "wide", "full"]),
 };
 
-type Settings = Pc["settings"];
 /** What `all` says of how an agent is started; nothing of what stands nowhere in it. */
 function startIn(all: Record<string, unknown>, agent: string): Partial<Record<"permission" | "model" | "effort", string>> {
   const of = (key: string): unknown => { const kept = fields(all[key]); return Object.hasOwn(kept, agent) ? kept[agent] : undefined; };
-  // the two that today's client knew first have keys of their own
-  const own = agent === "claude" || agent === "codex", { model, effort } = own ? { model: all[`${agent}LaunchModel`], effort: all[`${agent}LaunchEffort`] } : fields(of("agentModels"));
-  const permission = own ? all[`${agent}LaunchMode`] : of("agentPermissions");
-  return Object.fromEntries(Object.entries({ permission: permission === "default" ? "" : permission, model, effort }).filter(([, word]) => typeof word === "string"));
+  // the two that today's client knew first have keys of their own, and a word for no choice
+  const first = agent === "claude" || agent === "codex", { model, effort } = first ? { model: all[`${agent}LaunchModel`], effort: all[`${agent}LaunchEffort`] } : fields(of("agentModels"));
+  const mode = all[`${agent}LaunchMode`], permission = !first ? of("agentPermissions") : mode === "default" ? "" : mode;
+  return Object.fromEntries(Object.entries({ permission, model, effort }).filter(([, word]) => typeof word === "string"));
 }
 /**
  * How somebody has an agent started: what it may do without asking, its model, and how hard it thinks; "" where they chose
- * nothing. As it is now on this device, which has it from its `own` PC (`take`), whose settings are the ones that open here.
- * What nobody chose in them is as the PC `there` was told, on which the agent runs.
+ * nothing. The settings of the page's `own` PC are the ones that open here, and lie over what this device kept of them, as in
+ * today's client. What nobody chose in either is as the PC `there` was told, on which the agent runs.
  */
-export function startsWith(agent: string, own: Settings, there: Settings): Record<"permission" | "model" | "effort", string> {
-  const said = startIn(own ?? {}, agent), here = startIn({ ...own, ...fields(saved("ovis:settings")) }, agent), far = startIn(there ?? {}, agent);
+export function startsWith(agent: string, own: Pc["settings"], there: Pc["settings"]): Record<"permission" | "model" | "effort", string> {
+  const said = startIn(own ?? {}, agent), kept = startIn({ ...fields(saved("ovis:settings")), ...own }, agent), far = startIn(there ?? {}, agent);
   // an effort is one of its model, and not mixed with another one
-  const { model = "", effort = "" } = here.model || here.effort || said.model !== undefined || said.effort !== undefined ? here : far;
-  return { permission: here.permission || (said.permission === undefined ? far.permission : "") || "", model, effort };
+  const { model = "", effort = "" } = said.model !== undefined || said.effort !== undefined ? said : kept.model || kept.effort ? kept : far;
+  return { permission: said.permission ?? (kept.permission || far.permission || ""), model, effort };
 }
 
 /** Whether somebody turned the alerts of this device off, in either client and in whichever window. */
 export const alertsOff = (): boolean => fields(saved("ovis:settings"))["alertsOn"] === false;
 
-/** For both clients. The old one takes a record without a theme for one from before there were any, and paints its own colours then. */
-function change(settings: Record<string, unknown>): void {
+/** One switch for both clients. The old one takes a record without a theme for one from before there were any, and paints its own colours then. */
+export function setAlerts(on: boolean): void {
   const kept = saved("ovis:settings");
-  remember("ovis:settings", JSON.stringify({ ...kept === null ? { darkTheme: "codex", lightTheme: "codex" } : fields(kept), ...settings }));
-}
-export function setAlerts(on: boolean): void { if (on === alertsOff()) change({ alertsOn: on }); }
-
-/** What the PC of this page told last. */
-const TOLD = "ovis:next-settings";
-/**
- * Takes over what the PC of this page says was chosen for all devices, and keeps it where the old client does. Only what
- * it did not say the last time: where anything else stands here somebody changed it on this device since, and the PC may
- * not have heard of it yet.
- */
-export function take(told: Settings): void {
-  const before = fields(saved(TOLD)), news = Object.entries(told ?? {}).filter(([name, value]) => JSON.stringify(value) !== JSON.stringify(before[name]));
-  if (news.length === 0) return;
-  change(Object.fromEntries(news));
-  remember(TOLD, JSON.stringify(told));
+  if (on === alertsOff()) remember("ovis:settings", JSON.stringify({ ...kept === null ? { darkTheme: "codex", lightTheme: "codex" } : fields(kept), alertsOn: on }));
 }
 
 /** The pane of the PC `id` that somebody had open last in the old client, on this device. */
