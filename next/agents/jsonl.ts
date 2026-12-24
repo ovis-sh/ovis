@@ -28,6 +28,8 @@ export interface Line { at: number; end: number; value: Json }
 
 /** A page is made of whole windows of the file, the first of this size, until it has so many entries. */
 const WINDOW = 256 * 1024;
+/** So far back at most the beginning of the last turn is looked for. */
+const TURN = 16 * WINDOW;
 export const PAGE = 40;
 
 /** The whole lines that begin between two bytes. The last line may still be being written: it is no line yet. */
@@ -140,7 +142,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
     }
   }
   const waiting = Math.min(end, ...[...open.values()].map(({ line }) => line));
-  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...(background.size > 0 || !begins) && { background: true }, ...wakes > 0 && { wakes } };
+  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes } };
 }
 
 export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
@@ -174,7 +176,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
         const first = start === 0 ? 0 : closed(lines, tell);
         const before = start === 0 ? null : String(first > 0 ? lines[first - 1]!.end : lines[0]?.at ?? start);
         const read = stretch(lines.slice(first), tell, before, all.at(-1)?.end ?? start);
-        if (start === 0 || read.entries.length >= PAGE) return read;
+        if (start === 0 || (read.entries.length >= PAGE && !(from.turn && read.background === "unknown" && window < TURN))) return read;
       }
     }),
     detail: (record, entry) => reading(record, async (file, size) => {

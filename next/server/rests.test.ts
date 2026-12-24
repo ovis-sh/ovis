@@ -53,7 +53,7 @@ it("tells the new last words of an agent that worked while nobody was there, and
 describe("an agent that ends its turn while a command it started goes on", () => {
   const start = Date.now(), running = "2.1.357-background-119.ansi", over = "2.1.311-suggestion-119.ansi", dialog = "2.1.354-model.ansi", typing = "2.1.354-input-bash.ansi";
   /** What the list tells `seconds` after the turn's end, with this on the screen; the record is as it says. */
-  function follow(record: { background?: boolean; wakes?: number; entries?: Entry[] }, broken = () => false): (seconds: number, recording: string, status?: Pane["status"], mark?: string) => Promise<Pane> {
+  function follow(record: { background?: boolean | "unknown"; wakes?: number; entries?: Entry[] }, broken = () => false): (seconds: number, recording: string, status?: Pane["status"], mark?: string) => Promise<Pane> {
     let screen = "";
     const entries = [{ ...asked, at: start }, { ...said, at: start }];
     const rests = new Rests({ screen: async () => { if (broken()) throw new Error("Not now"); return screen; } } as unknown as Runtime, { last: async () => ({ entries, ...record }) } as unknown as Chats);
@@ -81,11 +81,11 @@ describe("an agent that ends its turn while a command it started goes on", () =>
   });
 
   it("has not finished while it is to go on by itself at a time it set", async () => {
-    const record: { wakes: number; entries?: Entry[] } = { wakes: start + 1_200_000 }, after = follow(record);
+    const record: Parameters<typeof follow>[0] = { wakes: start + 1_200_000 }, after = follow(record);
     await after(-5, over, "working", "1");
     for (const second of [0, 5]) expect((await after(second, over)).background).toBe(true);
     // its record is not found for a while
-    Object.assign(record, { wakes: 0, entries: [] });
+    Object.assign(record, { wakes: 0, entries: [], background: "unknown" });
     for (const second of [10, 100, 1_200, 1_209]) expect((await after(second, dialog)).background).toBe(true);
     expect((await after(1_210, over)).status).toBe("done");
   });

@@ -62,9 +62,9 @@ export class Chats {
   }
 
   /** The end of its record; no entries where no record agrees with its terminal, which leaves open what runs in the background. */
-  async last(pane: string): Promise<Pick<Stretch, "entries" | "background" | "wakes">> {
+  async last(pane: string, turn: boolean): Promise<Pick<Stretch, "entries" | "background" | "wakes">> {
     const { chat } = await this.find(pane);
-    return chat ? (await chat.records.read(chat.record))! : { entries: [], background: true };
+    return chat ? (await chat.records.read(chat.record, { turn }))! : { entries: [], background: "unknown" };
   }
 
   /** All of one entry; null where the pane is in another conversation by now. */

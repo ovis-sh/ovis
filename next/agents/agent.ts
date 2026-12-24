@@ -113,9 +113,10 @@ export interface Records {
   of(running: Running): Promise<string[]>;
   /**
    * A stretch of a record: the newest entries, those before `before`, or what came after `after`. null when what stood
-   * before `after` is not so any more, as somebody went back to an earlier message: read the newest again.
+   * before `after` is not so any more, as somebody went back to an earlier message: read the newest again. With `turn` the
+   * newest go back to where the last turn began, if that is not too far.
    */
-  read(record: string, from?: { before?: string } | { after: string }): Promise<Stretch | null>;
+  read(record: string, from?: { before?: string; turn?: boolean } | { after: string }): Promise<Stretch | null>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<string | null>;
   /** Another one whenever the record has changed: cheap enough to ask of every candidate, every second. */
@@ -140,8 +141,8 @@ export interface Stretch {
   before: string | null;
   /** Where to go on: at the oldest call that has no answer yet, else at the end. */
   after: string;
-  /** Something that its last turn started in the background goes on; or may, where these entries do not go back to the turn's beginning. */
-  background?: true;
+  /** Something that its last turn started in the background goes on; "unknown" where none is seen that does, and these entries do not go back to the turn's beginning. */
+  background?: true | "unknown";
   /** When it goes on by itself, as its last turn set. */
   wakes?: number;
 }
