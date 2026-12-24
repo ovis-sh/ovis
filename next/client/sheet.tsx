@@ -50,7 +50,7 @@ export function PhoneMenu({ label, head, button, onClose, onClickCapture, choice
       <div onClickCapture={onClickCapture} className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-5">
         {head && <p className="truncate px-2 pt-2 pb-2.5 font-mono text-xs">{head}</p>}
         {partsOf(choices).map((those, at) => <div key={at} {...those[0].part && { role: "group", "aria-label": those[0].part }} className={at > 0 ? "mt-1 border-t border-hair" : ""}>
-          {those[0].part !== undefined && <p aria-hidden className="px-2 pt-2 text-xs text-dim">{those[0].part}</p>}
+          {those[0].part && <p aria-hidden className="px-2 pt-2 text-xs text-dim">{those[0].part}</p>}
           {those.map((choice, index) => {
             const key = `${index} ${choice.label}`, look = { className: `${row} min-h-12 gap-3`, children: inside(choice), onClick: choice.act };
             // what leads to others to choose from leaves it open

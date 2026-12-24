@@ -12,8 +12,8 @@ test("helpers stand under who started them, whoever is left stands alone, and no
   expect(families("abc")).toEqual(["abc"]);
   expect(families("cab")).toEqual(["acb"]);
   expect(families("cbd")).toEqual(["bc", "d"]);
-  // two that name each other, and a third under them
-  expect(families("xyz").join("").split("").sort().join("")).toBe("xyz");
+  // two that name each other, and a third that one of them started
+  expect(families("xyz")).toEqual(["xz", "y"]);
 });
 
 test("agents stand as somebody chose, and those of whom something is unknown last", () => {
