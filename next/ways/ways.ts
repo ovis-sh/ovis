@@ -1360,7 +1360,8 @@ export const WAYS: Ways = {
   "a page that breaks as a whole says so, and is loaded anew": { async walk({ page, pc, open }) {
     await open();
     await see(box(page).or(card(page)));
-    await page.evaluate("globalThis.URL = class { constructor() { throw new Error('no address'); } }");
+    // only what is drawn breaks: whatever fetches the other parts, three seconds after the page has come, makes addresses too
+    await page.evaluate("{ const Whole = URL; globalThis.URL = function (of, by) { if (of === location.href) throw new Error('no address'); return new Whole(of, by); }; }");
     pc.change("pay", { status: "working" });
     await see(page.getByText("Ovis stopped on a mistake of its own."));
     await see(page.getByRole("link", { name: "Open in the old Ovis" }));
