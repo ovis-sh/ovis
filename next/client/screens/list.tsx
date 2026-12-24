@@ -1,4 +1,4 @@
-import { Bell, BellRing, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Search, Settings } from "lucide-react";
+import { Bell, BellRing, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Plus, Search, Settings } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
 import { alertsOn, canAlert, turnOff, turnOn } from "../alerts.ts";
@@ -16,6 +16,7 @@ import { recall, remember } from "../remember.ts";
 import { saved } from "../settings.ts";
 import { Usage } from "../usage.tsx";
 import { fetch, HOME, today } from "../way.ts";
+import { use, used } from "../used.ts";
 import { age, clock, t } from "../words.ts";
 import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
 
@@ -125,7 +126,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
         {trees.map(({ pc, branches }) => {
           // as it was folded in the old client, until somebody turns it here
           const shut = many && !word && !isOpen(`pc:${pc.address}`, recall(`ovis:pc-collapsed:${pc.id ?? "local"}`) !== "1");
-          return (branches.length > 0 || (many && !word)) && <section key={pc.address} className={`pc pb-2 ${many ? "-mx-3 border-hair px-3 not-first:border-t" : ""}`} aria-label={many ? pc.name : undefined}>
+          return (branches.length > 0 || (many && !word)) && <section key={pc.address} data-away={pc.address ? "" : undefined} className={`pc pb-2 ${many ? "-mx-3 border-hair px-3 not-first:border-t" : ""}`} aria-label={many ? pc.name : undefined}>
             {many && <h2><button type="button" className={`${ROW} pl-2 text-xs hover:bg-row-hover ${chosen?.startsWith(`${pc.address}|`) ? "font-semibold text-strong" : "text-dim"} ${isAway(all, pc) ? "opacity-60" : ""}`} aria-expanded={!shut} onClick={() => fold(`pc:${pc.address}`)}><Monitor size={18} className="flex-none text-dim" /><span className="truncate">{pc.name}</span>
               {(pc.id === null || t.ways[pc.way ?? ""]) && <small className="flex-none text-xs font-normal text-dim">{pc.id === null ? t.host : t.ways[pc.way!]}</small>}
               {pc.connection === "connecting" && isOn(own) && <small className="ml-auto truncate text-xs font-normal">{t.connection.connecting}</small>}</button></h2>}
@@ -158,10 +159,11 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
       </section>}
       <footer className="flex-none px-safe-3 pb-safe">
         <div className="relative flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
-          <a className={`${TOOL} text-dim`} href={today()} aria-label={t.settings} title={t.settings}><Settings size={18} /></a>
+          <a className={`${TOOL} text-dim`} href={today()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}><Settings size={18} /></a>
+          {!own.watch && <a className={`${TOOL} text-dim`} href={`${HOME}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={18} /></a>}
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
           <AlertSwitch />
-          {wanted !== null ? <input ref={field} autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={(event) => setWanted(event.target.value)}
+          {wanted !== null ? <input ref={field} autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={({ target: { value } }) => { if (wanted === "" && value !== "") used("sidebar_filter"); setWanted(value); }}
             onKeyDown={({ key, nativeEvent }) => {
               if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
               const found = everyone[0] ?? places[0], opens = key === "Enter" && word !== "" && found;

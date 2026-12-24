@@ -6,10 +6,20 @@ export const cameFrom = (): string | undefined => (history.state as { from?: str
 let leaving = false;
 let changed = (): void => {};
 
+/** How many things lie over the screen that a phone's back closes first (`useBack`). */
+export const overlays = (): number => (history.state as { over?: number } | null)?.over ?? 0;
+
 /** Goes to a screen; with `replace` it is another face of the same place. */
 export function go(href: string, replace = false): void {
   const screen = screenAt(href), here = screenAt(location.href);
   if (leaving || screen === here) return;
+  // what lies over this screen goes first, and its places in the history with it
+  const over = overlays();
+  if (over) {
+    leaving = true;
+    addEventListener("popstate", () => go(href, replace), { once: true });
+    return history.go(-over);
+  }
   if (screen === cameFrom()) { leaving = true; return history.back(); }
   if (replace) history.replaceState(history.state, "", href); else history.pushState({ from: here }, "", href);
   changed();

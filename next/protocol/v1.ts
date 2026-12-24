@@ -55,6 +55,8 @@ export const Workspace = z.object({
   front: z.optional(id),
   /** The folder it was opened in. */
   folder: z.optional(z.string()),
+  /** Not a workspace, but the terminals that are in none: it is not closed as one. */
+  loose: z.optional(z.literal(true)),
   /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. */
   repo: z.optional(z.object({ id, linked: z.boolean() })),
   /** The branch checked out there; none is told while no branch is. */
@@ -109,6 +111,12 @@ export const Pane = z.object({
   suggestion: z.optional(z.string()),
   /** The person wants no alerts of it, on any device. */
   quiet: z.optional(z.boolean()),
+  /**
+   * Whose its finish is, where another agent has part in it. `held`: that one gave it the work and has its report, and is
+   * to finish later. `told`: it has finished too, so nobody need hear of this one. `long`: this one finishes for those it
+   * gave work to, as after a long turn however short it was.
+   */
+  finish: z.optional(z.enum(["held", "told", "long"])),
 });
 export type Pane = z.infer<typeof Pane>;
 
@@ -529,8 +537,8 @@ export type Load = z.infer<typeof Load>;
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
 const language = z.enum(["en", "ko"]);
-/** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. `off`: the PCs it wants to hear nothing of, each by its `server` or its name; one that leaves this out hears of the PC alone that it asks. */
-export const AlertWishes = z.object({ questions: z.boolean(), finished: z.enum(["off", "long", "always"]), failed: z.boolean(), off: z.optional(z.array(z.string())) });
+/** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. `workers`: also of an agent whose finish another agent has heard of (`Pane.finish`). `off`: the PCs it wants to hear nothing of, each by its `server` or its name; one that leaves this out hears of the PC alone that it asks. */
+export const AlertWishes = z.object({ questions: z.boolean(), finished: z.enum(["off", "long", "always"]), failed: z.boolean(), workers: z.optional(z.boolean()), off: z.optional(z.array(z.string())) });
 export type AlertWishes = z.infer<typeof AlertWishes>;
 
 /**
