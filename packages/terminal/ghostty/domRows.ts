@@ -47,6 +47,8 @@ export function createDomRows(
   edge: HTMLElement,
   currentStyle: () => RendererStyle,
   palette: () => GhosttyColors,
+  /** a font came after rows were drawn that it has letters of: those drawn with `buildRowHtml` do not fit any more */
+  faceArrived: () => void,
 ): DomRows {
   let rowCount = 0;
   let cellW = 0;
@@ -118,6 +120,7 @@ export function createDomRows(
     widths.clear();
     lineBoxPx = null;
     redrawRows();
+    faceArrived();
   });
   const fitBox = (cell: GhosttyRun["cells"][number], flags: number): ReturnType<typeof glyphBox> => {
     const { text: glyph, wide } = cell;
