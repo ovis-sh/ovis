@@ -146,7 +146,10 @@ export function PaneScreen(props: ScreenProps) {
           {narrow && !covered && <a className={`back ${TOOL}`} href={`${HOME}/`} aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
           {narrow && covered && <><span className="grid size-11 flex-none place-items-center"><img className="rounded-sm" width={22} height={22} src={icon} alt="Ovis" /></span>{pc && <span className="min-w-0 flex-1 truncate font-semibold tracking-tight text-strong">{pc.name}{workspace && <small className="ml-2 text-xs font-normal text-dim">{workspace.name}</small>}</span>}</>}
           {narrow && !covered && pane && <Mark agent={pane.agent} />}
-          <h1 className={narrow && !covered ? "min-w-0 flex-1 truncate font-semibold tracking-tight text-strong" : "sr-only"}>{pane?.title ?? "Ovis"}{narrow && workspace && <small className="ml-2 text-xs font-normal text-dim max-[600px]:hidden" aria-hidden>{workspace.name}</small>}</h1>
+          <div className={narrow && !covered ? "min-w-0 flex-1" : "sr-only"}>
+            <h1 className="truncate leading-tight font-semibold tracking-tight text-strong">{pane?.title ?? "Ovis"}</h1>
+            {/* two agents may have one name */ narrow && !covered && pc && workspace && <p className="flex truncate text-xs/tight text-dim">{pcs.length > 1 && <><span className="max-w-1/2 flex-none truncate">{pc.name}</span><span aria-hidden className="mx-1">›</span></>}<span className="truncate">{workspace.name}</span></p>}
+          </div>
           {!narrow && <div className="min-w-0 flex-1">{strip}</div>}
           {pc && pane && (narrow
             ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)

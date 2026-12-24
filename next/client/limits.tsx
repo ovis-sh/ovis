@@ -3,6 +3,7 @@ import { Popover } from "@base-ui/react/popover";
 import { Check, ChevronDown, ChevronRight, Clock, Layers, Monitor, RefreshCw, RotateCw } from "lucide-react";
 import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Account, type Choice, foldable, isOver, percentOf, serviceOf, SORTS, sourcesOf, type Tone, toneOf, type Window } from "./allowance.ts";
+import { handy, useBack } from "./back.ts";
 import { within } from "./outbox.ts";
 import { SignIn } from "./signin.tsx";
 import { Mark } from "./parts.tsx";
@@ -35,8 +36,10 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
   // it takes the place of the button that was pressed while this was loading
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (tapped) button.current?.focus({ preventScroll: true }); }, []);
+  const [open, setOpen] = useState(tapped);
+  useBack(() => setOpen(false), open && handy());
   return <>
-    <Popover.Root defaultOpen={tapped}>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger ref={button} render={children} />
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={6} collisionPadding={12} className="z-10">

@@ -1,15 +1,21 @@
 import { Drawer } from "@base-ui/react/drawer";
-import type { MouseEvent, ReactElement, ReactNode } from "react";
+import { type MouseEvent, type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
+import { useBack } from "./back.ts";
+import { go } from "./go.ts";
 import { type Choice, partsOf } from "./more.tsx";
 import { UNDER } from "./parts.tsx";
+import { drawsOut, letGo } from "./swipe.ts";
+import { HOME } from "./way.ts";
 import { t } from "./words.ts";
 
 const EASE = "duration-200 ease-[cubic-bezier(.32,.72,0,1)] data-swiping:duration-0";
 
-/** A panel that comes in over the page from below. It goes with a swipe, a tap beside it, Escape. */
+/** A panel that comes in over the page from below. It goes with a swipe, a tap beside it, Escape, and a phone's back. */
 export function Sheet({ label, trigger, tapped, open, onClose, focus, children }: { label: string; children: ReactNode } & ({ trigger: ReactElement; tapped: boolean; open?: never; onClose?: never; focus?: never } | { trigger?: never; tapped?: never; open: true; onClose: () => void; focus: () => HTMLElement | null })) {
+  const [own, setOwn] = useState(tapped === true), shown = open ?? own, show = (now: boolean): void => { if (!open) setOwn(now); else if (!now) onClose(); };
+  useBack(() => show(false), shown);
   return (
-    <Drawer.Root swipeDirection="down" {...open ? { open, onOpenChange: (now: boolean) => { if (!now) onClose(); } } : { defaultOpen: tapped }}>
+    <Drawer.Root swipeDirection="down" open={shown} onOpenChange={show}>
       {trigger && <Drawer.Trigger render={trigger} />}
       <Drawer.Portal>
         <Drawer.Backdrop className={`fixed inset-0 bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${EASE}`} />
@@ -25,15 +31,22 @@ export function Sheet({ label, trigger, tapped, open, onClose, focus, children }
   );
 }
 
-/** The list of a phone: it comes in from the left under the header, over what it was opened from. It stays as it was left. */
+/** The list of a phone: it comes in from the left under the header, over what it was opened from, also under a finger that goes to the right. It stays as it was left. */
 export function Side({ label, open, onClose, children }: { label: string; open: boolean; onClose: () => void; children: ReactNode }) {
+  const list = useRef<HTMLDivElement>(null), shade = useRef<HTMLDivElement>(null), parts = () => ({ list: list.current, shade: shade.current });
+  /** A finger draws it out, and it stands in no address yet. */
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => open ? setDrawn(false) : drawsOut(parts, () => setDrawn(true), (stays) => {
+    letGo(parts(), stays ? "out" : "back");
+    if (stays) go(`${HOME}/`); else setDrawn(false);
+  }), [open]);
   return (
-    <Drawer.Root swipeDirection="left" open={open} onOpenChange={(now) => { if (!now) onClose(); }}>
+    <Drawer.Root swipeDirection="left" open={open || drawn} onOpenChange={(now) => { if (!now) { setDrawn(false); onClose(); } }} onOpenChangeComplete={(now) => { if (!now) letGo(parts(), "gone"); }}>
       <Drawer.Portal keepMounted>
-        <Drawer.Backdrop className={`fixed inset-0 ${UNDER} bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${EASE}`} />
+        <Drawer.Backdrop ref={shade} className={`fixed inset-0 ${UNDER} bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${EASE}`} />
         <Drawer.Viewport className={`fixed inset-0 ${UNDER} flex`}>
           {/* opened by the key of the search, it has its field already */}
-          <Drawer.Popup initialFocus={() => document.querySelector<HTMLElement>(".list input[data-sought]") ?? document.querySelector<HTMLElement>(".list") ?? true} className={`h-full w-75 max-w-[85vw] shadow-drawer outline-none transition-transform [transform:translateX(var(--drawer-swipe-movement-x))] data-starting-style:[transform:translateX(-100%)] data-ending-style:[transform:translateX(-100%)] ${EASE}`}>
+          <Drawer.Popup ref={list} initialFocus={() => document.querySelector<HTMLElement>(".list input[data-sought]") ?? document.querySelector<HTMLElement>(".list") ?? true} className={`h-full w-75 max-w-[85vw] shadow-drawer outline-none transition-transform [transform:translateX(var(--drawer-swipe-movement-x))] data-starting-style:[transform:translateX(-100%)] data-ending-style:[transform:translateX(-100%)] ${EASE}`}>
             <Drawer.Title className="sr-only">{label}</Drawer.Title>
             {children}
           </Drawer.Popup>

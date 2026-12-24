@@ -1,5 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import { Fragment, type MouseEvent, type ReactElement, type ReactNode, useState } from "react";
+import { handy, useBack } from "./back.ts";
 import { type Choice, partsOf } from "./more.tsx";
 
 const POPUP = "max-h-(--available-height) max-w-96 min-w-52 overflow-y-auto rounded-lg border border-hair-strong bg-pop p-1 shadow-menu outline-none";
@@ -22,6 +23,7 @@ const first = (menu: HTMLElement | null): void => { requestAnimationFrame(() => 
 /** The menu of a right click, with its corner where the pointer is. Asked for by a key, it stands on its first entry. */
 export function PointMenu({ x, y, title, place, keys, onClose, onClickCapture, ...rows }: Rows & { onClickCapture: (event: MouseEvent) => void; x: number; y: number; title: string; place: ReactNode; keys: boolean; onClose: () => void }) {
   const [anchor] = useState(() => ({ getBoundingClientRect: () => new DOMRect(x, y) }));
+  useBack(onClose, handy());
   return (
     <Menu.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
       <Menu.Portal>
@@ -38,8 +40,10 @@ export function PointMenu({ x, y, title, place, keys, onClose, onClickCapture, .
 
 /** The menu of `More` at its button, for a mouse. */
 export function PcMenu({ button, tapped, align = "end", ...rows }: Rows & { tapped: boolean; align?: "start" | "end" | undefined; button: ReactElement }) {
+  const [open, setOpen] = useState(tapped);
+  useBack(() => setOpen(false), open && handy());
   return (
-    <Menu.Root defaultOpen={tapped}>
+    <Menu.Root open={open} onOpenChange={setOpen}>
       <Menu.Trigger render={button} />
       <Menu.Portal>
         <Menu.Positioner align={align} sideOffset={1}>
