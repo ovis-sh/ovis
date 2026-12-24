@@ -31,7 +31,7 @@ it("says how far the files are only until the words go, which nobody can take ba
     return Response.json({ there, ...there === size && { path: "/kept" } });
   } });
   const file = new File([new Uint8Array(100_000)], "a.png");
-  await outbox.send(server.url.origin, "p", { kind: "message", text: "look", conversation: null, files: [{ name: file.name, file }] });
+  await outbox.send(server.url.origin, "p", { kind: "message", text: "look", conversation: null, after: null, files: [{ name: file.name, file }] });
   expect(then).toMatchObject({ state: "sending", far: undefined });
   expect(far).toContain(65);
   expect(outbox.items()[0]).toMatchObject({ state: "delivered" });
