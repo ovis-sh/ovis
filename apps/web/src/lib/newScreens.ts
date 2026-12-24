@@ -1,10 +1,14 @@
 /**
  * The way from these screens to the new ones (next/client, at /next), on a page that a PC serves. That PC says in its
  * page whether it opens the new ones first (next/protocol/first.ts); where it does not, nothing here does anything.
+ * In the hosted shell and the phone apps nextShell.ts leads there, for each PC that has them; the way back, and that of
+ * whoever came for something only today's have, are the same.
  *
  * Which of the two a device opens is kept on that device and not on the PC: it is a matter of the screen and of the hands
  * in front of it, and whoever goes back to today's on a desk has not asked for that on their phone.
  */
+import { newHere, nextAddress, nextHome } from "./nextShell.ts";
+
 /** As the new screens name them (next/protocol/first.ts). */
 export const NAMES = { FIRST: "ovis-new-first", SCREENS: "ovis:screens", VISIT: "ovis:next-stay", TODAY: "today" } as const;
 const { FIRST, SCREENS, VISIT, TODAY } = NAMES;
@@ -13,7 +17,10 @@ const HOME = "/next";
 /** What only these screens have: a file in a tab of its own, a setting, a form that is filled in, a pairing. */
 const ONLY_HERE = ["read", "settings", "new", "pair"];
 
-export const newFirst = (): boolean => document.querySelector(`meta[name="${FIRST}"]`) !== null;
+const served = (): boolean => document.querySelector(`meta[name="${FIRST}"]`) !== null;
+export const newFirst = (): boolean => served() || newHere() !== null;
+const home = (): string => { const id = newHere(); return id === null ? HOME : nextHome(id); };
+const there = (): string => (newHere() === null ? newAddress(location) : nextAddress(location.href, () => true)) ?? `${home()}/`;
 const kept = (storage: () => Storage, key: string): string | null => { try { return storage().getItem(key); } catch { return null; } };
 const keep = (storage: () => Storage, key: string, value: string | null): void => {
   try { if (value === null) storage().removeItem(key); else storage().setItem(key, value); } catch { /* until the page is closed */ }
@@ -49,7 +56,7 @@ export function goOn(): boolean {
     const rest = want.toString();
     history.replaceState(history.state, "", `${location.pathname}${rest && `?${rest}`}${location.hash}`);
   }
-  if (!newFirst() || chosen() || visit() !== null) return false;
+  if (!served() || chosen() || visit() !== null) return false;
   const next = newAddress(location);
   if (next === null) return false;
   // nobody changed over by a press, which is what is counted (lib/otherClient.ts)
@@ -62,7 +69,7 @@ export function goOn(): boolean {
 export function openNew(): void {
   keep(device, SCREENS, null);
   setVisit(null);
-  location.assign(newAddress(location) ?? `${HOME}/`);
+  location.assign(there());
 }
 
 /** Whether somebody came from one of the new screens for something, and goes back to it when that is done. */
@@ -73,7 +80,7 @@ export function stayHere(): void { if (visiting()) setVisit("1"); }
 /** What this page was opened for is done: back to the new screens, to the one it was opened from. Where somebody chose today's, only whoever came from a new one. */
 export function endVisit(): void {
   if (!newFirst() || (chosen() && !visiting())) return;
-  const to = visiting() ? HOME + visit() : newAddress(location) ?? `${HOME}/`;
+  const to = visiting() ? home() + visit() : there();
   setVisit(null);
   // as in `goOn`
   keep(tab, "ovis:client", null);

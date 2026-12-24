@@ -8,6 +8,7 @@
  * to have it, or that does not let this device in, comes back here.
  */
 import { SERVER_ID_PATTERN } from "../../../../packages/protocol/relay-id.ts";
+import { serverIdOfPath } from "./shellMode.ts";
 import { firstTabVisit, markTabVisited } from "./relay/shellRoute.ts";
 import type { Transport } from "./transport.ts";
 import { workerAnswers } from "./workerAnswers.ts";
@@ -19,8 +20,8 @@ export const NEXT_META = "ovis-next";
  * for these, and under another sign-in not yet.
  */
 const READY = "ovis:next-ready";
-/** Somebody asked for today's Ovis: this tab stays there until it is closed. */
-const STAY = "ovis:next-stay";
+/** Somebody asked for today's Ovis: in this tab, until it is closed or they are done with what it was for, or on this device from then on ("today"). Both are read and written in newScreens.ts too. */
+const STAY = "ovis:next-stay", SCREENS = "ovis:screens";
 /** How often the new page of a PC led back to today's in this tab, by the PC, since it last reached that: more than twice, and the two would go round for ever. */
 const BACK = "ovis:next-back:", ROUNDS = 2;
 /** When the new page was opened, until it shows something. One that does not after so long, as where a file of it is missing, leaves the next start to today's. */
@@ -104,14 +105,20 @@ export function nextAddress(url: string, isReady: (serverId: string) => boolean)
   return nextHome(id) + (pane ? nextPane(id, want.get("machine") ?? "local", pane, want.get("view")) : "/");
 }
 
-const stays = (): boolean => { try { return sessionStorage.getItem(STAY) !== null; } catch { return false; } };
+const stays = (): boolean => { try { return sessionStorage.getItem(STAY) !== null || localStorage.getItem(SCREENS) === "today"; } catch { return false; } };
+
+/** The PC of this page of today's, where the new screens open at once for it. */
+export function newHere(): string | null {
+  const id = "location" in globalThis ? serverIdOfPath(location.pathname) : null;
+  return id !== null && inBuild() && ready().some(([known]) => known === id) ? id : null;
+}
 
 /** For the first script of today's page: goes on to the new one before anything else of today's is loaded. */
 export function openNext(): void {
   if (!inBuild()) return;
   const today = new URLSearchParams(location.hash.slice(1));
   if (today.has("today")) {
-    try { sessionStorage.setItem(STAY, "1"); } catch { /* it goes on at the next load */ }
+    try { sessionStorage.setItem(STAY, today.get("today") || "1"); } catch { /* it goes on at the next load */ }
     today.delete("today");
     const rest = today.toString();
     history.replaceState(history.state, "", location.pathname + (rest && `#${rest}`));

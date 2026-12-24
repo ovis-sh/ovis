@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
+import { SCREENS } from "../../../../next/protocol/first.ts";
+import { endVisit, newFirst, openNew, visiting } from "./newScreens.ts";
 import { countBack, goOnToNext, nextAddress, nextPane, nextShows, setReady } from "./nextShell.ts";
 
 const PC = "a".repeat(32), OTHER = "b".repeat(32), at = `https://app.test/s/${PC}/`;
@@ -18,19 +20,21 @@ it("leaves today's page what only that can do, and the PCs without the new scree
   expect(leads("https://app.test/#my-pcs")).toBeNull();
 });
 
-const had = new Map(["window", "location", "document", "localStorage", "sessionStorage", "navigator"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+const had = new Map(["window", "history", "location", "document", "localStorage", "sessionStorage", "navigator"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
 const stand = (name: string, value: unknown): void => { Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); };
 /** Today's page at `hash`. It says where that went. */
 function todays(hash = "", id = PC): string[] {
   const went: string[] = [];
-  stand("location", { href: `https://app.test/s/${id}/${hash}`, origin: "https://app.test", pathname: `/s/${id}/`, search: "", hash, replace: (url: string) => { went.push(url); } });
+  const go = (url: string): void => { went.push(url); };
+  stand("location", { href: `https://app.test/s/${id}/${hash}`, origin: "https://app.test", pathname: `/s/${id}/`, search: "", hash, replace: go, assign: go });
   return went;
 }
 const has = { fetch: async () => new Response("", { headers: { "content-type": "text/event-stream" } }) };
 beforeEach(() => {
   const storage = (): object => { const kept = new Map<string, string>(); return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); }, removeItem: (key: string) => { kept.delete(key); } }; };
-  stand("window", Object.assign(new EventTarget(), { history: { state: null, replaceState: () => {} } }));
-  stand("document", { querySelector: () => ({}) });
+  stand("history", { state: null, replaceState: () => {} });
+  stand("window", Object.assign(new EventTarget(), { history }));
+  stand("document", { querySelector: (what: string) => what.includes(`"ovis-next"`) ? {} : null, documentElement: { dataset: {} } });
   stand("localStorage", storage());
   stand("sessionStorage", storage());
 });
@@ -89,4 +93,28 @@ it("opens today's page once after a start at which the new one showed nothing", 
   nextShows();
   (await load()).openNext();
   expect(went.length).toBe(3);
+});
+
+it("leads back from the settings to the new screen they were opened from, and nowhere from today's page that is to stay", async () => {
+  setReady(PC, "");
+  const from = `/pc/${PC}/pane/w1%3Ap2`, went = todays(`#${new URLSearchParams({ settings: "menu", today: from }).toString()}`);
+  (await load()).openNext();
+  expect([went, visiting()]).toEqual([[], true]);
+  endVisit();
+  expect(went).toEqual([`/s/${PC}/next/#${from}`]);
+  todays("#today=");
+  (await load()).openNext();
+  expect(visiting()).toBe(false);
+});
+
+it("opens today's page at each start where somebody chose that on this device, until they want the new one again", async () => {
+  setReady(PC, "");
+  localStorage.setItem(SCREENS, "today");
+  const went = todays("#machine=local&pane=w1%3Ap2"), page = await load();
+  page.openNext();
+  await page.goOnToNext(PC, has, "");
+  expect([went, newFirst()]).toEqual([[], true]);
+  openNew();
+  (await load()).openNext();
+  expect(went).toEqual(Array(2).fill(`/s/${PC}/next/#/pc/${PC}/pane/w1%3Ap2`));
 });
