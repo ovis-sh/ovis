@@ -43,7 +43,7 @@ export class Pcs {
     for (const { address, entities, seen, watch } of views) {
       if (seen === null || seen === this.#written.get(address)) continue;
       this.#written.set(address, seen);
-      void keep(`pc:${address}`, { entities: [...entities.values()], seen, watch } satisfies PcKept);
+      void keep(`pc:${address}`, { entities: [...entities.values()].map((entity) => entity.kind === "question" ? { ...entity, screen: undefined } : entity), seen, watch } satisfies PcKept);
     }
     for (const address of this.#written.keys()) if (!views.some((view) => view.address === address)) {
       this.#written.delete(address);
