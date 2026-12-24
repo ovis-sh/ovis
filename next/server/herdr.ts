@@ -174,6 +174,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     async open(pane_id, wanted, take) {
       const [{ terminal_id: terminal }, shell] = await Promise.all([info(pane_id), windows ? null : processes(pane_id).then(({ shell }) => shell)]);
+      const screen = (): Promise<string> => text(pane_id, { source: "visible", format: "ansi", strip_ansi: false });
       const stands = async () => {
         for (let tries = 1; ; tries++) {
           const { pane_id: own, scroll } = await info(pane_id), { zoomed, focused_pane_id, area, panes } = await layout(pane_id);
@@ -195,7 +196,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         // what somebody left who looked at it wider goes no further than its borders
         const most = width - (framed && !open ? 2 : 0);
         // a full screen has no scrollbar, which nobody tells: it is as wide as what stands there
-        const shown = (await text(pane_id, { source: "visible", format: "ansi", strip_ansi: false })).split("\n").map((line) => Bun.stringWidth(line));
+        const shown = (await screen()).split("\n").map((line) => Bun.stringWidth(line));
         return {
           columns: Math.min(most, Math.max(width - (framed ? 3 : 1), ...shown)),
           rows: rows && (open || (framed && near)) ? rows : height - (framed ? 2 : 0),
@@ -203,7 +204,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       };
       return await herdrTerminal({
         hold: windows ? controlling(command, socket, terminal) : attaching(command, socket, terminal, size), size,
-        place: async () => JSON.stringify((await stands()).rect),
+        place: async () => JSON.stringify((await stands()).rect), screen,
         arrow: async (key) => { await ask("pane.scroll", { pane_id, offset_from_bottom: 0 }); await ask("pane.send_keys", { pane_id, keys: [key] }); },
       }, wanted, take);
     },

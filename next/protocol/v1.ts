@@ -488,7 +488,8 @@ export type Begun = z.infer<typeof Begun>;
  *   seen           how many frames of the screen it has shown so far: the binary ones, `screen` and `shown`. It comes back
  *   mark           and what it was told with the last `here`: only then do both count the same
  *   columns, rows  what it has room for. `fit`: the terminal is to have that size, "always", or "alone": where nobody
- *                  else looks when it is opened, and as long as nobody does on the PC itself. Without it no size is wanted.
+ *                  else looks when it is opened, or once the last who had it on the same terms has gone, and as long as nobody
+ *                  does on the PC itself. Without it no size is wanted.
  *                  `wish`: how often it has said another word on that (ViewerWord), as the last one may be lost with its
  *                  connection
  *   history        so many lines of what is above the screen, where whoever looks keeps them (herdr-core). herdr 1 keeps them

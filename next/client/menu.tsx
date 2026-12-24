@@ -11,7 +11,7 @@ const Items = ({ choices, row, inside }: Rows) => partsOf(choices).map((those, a
     {at > 0 && <Menu.Separator className="-mx-1 my-1 h-px bg-hair" />}
     <Part>
       {name && <Menu.GroupLabel className="px-2 pt-1.5 pb-1 text-xs text-dim">{name}</Menu.GroupLabel>}
-      {those.map((choice, index) => <Menu.Item key={`${index} ${choice.label}`} closeOnClick={!choice.into} className={`${row} min-h-8.5 touch:min-h-11 gap-2 text-sm data-highlighted:bg-hover`} {...choice.uses} {...choice.href ? { nativeButton: false, render: <a href={choice.href} data-replace={choice.replace} /> } : { onClick: choice.act }}>{inside(choice)}</Menu.Item>)}
+      {those.map((choice, index) => <Menu.Item key={`${index} ${choice.label}`} disabled={choice.off} closeOnClick={!choice.into} className={`${row} min-h-8.5 touch:min-h-11 gap-2 text-sm data-highlighted:bg-hover data-disabled:opacity-50`} {...choice.uses} {...choice.href ? { nativeButton: false, render: <a href={choice.href} data-replace={choice.replace} /> } : { onClick: choice.act }}>{inside(choice)}</Menu.Item>)}
     </Part>
   </Fragment>;
 });
