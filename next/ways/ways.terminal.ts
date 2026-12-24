@@ -482,6 +482,49 @@ export const TERMINAL_WAYS: Ways = {
     await gone(line);
   } },
 
+  "a picture that was copied is pasted as the file it is put into, and as text where there is some": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { keyBarItems: [{ type: "control", control: "paste" }] } });
+    const terminal = pc.terminal("pay"), paste = page.getByRole("button", { name: "Paste" });
+    // of all that a browser gives for what was copied, as one of a page has an address beside it
+    const copied = (...all: Record<string, string>[]): Promise<void> => page.evaluate((all) => {
+      const read = async (): Promise<unknown[]> => all.map((one) => ({ types: Object.keys(one), getType: async (type: string) => new Blob([one[type]!], { type }) }));
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read } });
+    }, all);
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await copied({ "image/png": "a picture" });
+    await tap(paste);
+    await until(() => terminal.typed === "'/shop/.ovis/image.png' ");
+    await copied({ "text/html": "<img src=x>", "text/plain": "https://example.com/a.png", "image/png": "a picture" });
+    await tap(paste);
+    await until(() => terminal.typed === "'/shop/.ovis/image.png' https://example.com/a.png");
+    // several at once, and none that the browser could not read
+    terminal.typed = "";
+    await copied({ "image/svg+xml": "<svg/>", "image/png": "one" }, { "image/jpeg": "two" }, { "image/png": "" });
+    await tap(paste);
+    await until(() => terminal.typed === "'/shop/.ovis/image.png' '/shop/.ovis/image.jpeg' ");
+    await copied({ "application/pdf": "a file" });
+    await tap(paste);
+    await see(page.getByText("Nothing to paste"));
+    // one on its way as the terminal begins to ask is no answer to that
+    const sent = pc.uploads.length;
+    terminal.typed = "";
+    pc.delayMs = 1_500;
+    await copied({ "image/png": "a picture" });
+    await tap(paste);
+    await see(page.getByText("Uploading"));
+    terminal.print("\r\nPassword: ");
+    await see(page.getByLabel("Password or PIN"));
+    await see(page.getByText("Not typed: the terminal asks for a password"));
+    pc.delayMs = 0;
+    equal(await page.getByLabel("Password or PIN").inputValue(), "");
+    // and with a question there none is sent
+    await tap(paste);
+    await Bun.sleep(300);
+    deepEqual([pc.uploads.length - sent, terminal.typed], [1, ""]);
+  } },
+
   "a line waits for who comes back to it, and none that looks like a key": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     await chosen(page, { settings: { terminalInputMode: "line" } });
     const terminal = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" });

@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Entry, Limit, Pane, Pc, Question, Shape, Workspace } from "../protocol/v1.ts";
+import type { Entry, Limit, Pane, Pc, Question, Shape, Tab, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -721,8 +721,12 @@ export const WAYS: Ways = {
     pc.change("pay", { status: "idle" });
     await open();
     const pill = page.locator(".composer").getByRole("button", { name: /Opus|Sonnet/ }), choice = page.getByRole("dialog", { name: "Model and reasoning" });
+    await see(pill.getByText("high", { exact: true }));
     await pill.getByText("Opus 5.6").click();
     equal(await choice.getByRole("radio", { name: "Opus 5.6" }).getAttribute("aria-checked"), "true");
+    // how hard it thinks is a word, here and there, with no bars beside it
+    equal(await page.locator(".composer [aria-haspopup=dialog] [title$=high]").innerHTML(), "high");
+    deepEqual(await choice.locator("[data-part=effort] [role=radio] > :first-child").allTextContents(), ["low", "medium", "high", "xhigh", "max"]);
     await see(choice.getByText("Claude Code may also keep what you pick as its default for new sessions."));
     // the program asks whether to switch, which its PC answers: nobody here has to
     const done = Promise.withResolvers<void>();
@@ -1719,13 +1723,43 @@ export const WAYS: Ways = {
     equal(await row("brave-valley").count(), 0);
     const working = row("checkout-api").getByRole("img", { name: "Working" });
     await see(working);
-    const moves = (): Promise<string[]> => working.evaluate((sign) => sign.getAnimations().map(({ playState, startTime }) => `${playState} ${String(startTime)}`));
-    // all of them in one breath
-    await until(async () => (await moves()).join() === "running 0");
+    // bright and dim, and all of them in one breath
+    const shades = (): Promise<string[]> => page.getByRole("img", { name: "Working" }).evaluateAll((signs) => [...new Set(signs.map((sign) => sign.hasAttribute("data-out") ? "dim" : "bright"))]);
+    for (const shade of ["dim", "bright", "dim"]) await until(async () => (await shades()).join() === shade);
+    const colour = (): Promise<string> => working.evaluate((sign) => getComputedStyle(sign).backgroundColor);
+    const bright = await colour();
+    await until(async () => await colour() !== bright);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await until(async () => !(await moves()).join().includes("running"));
+    await until(async () => (await shades()).join() === "bright");
+    const still = await colour();
+    await until(async () => (await shades()).join() === "dim");
+    equal(await colour(), still);
     pc.change("count", { status: "blocked" });
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
+  } },
+
+  "however many agents work, the browser has no more layers to put together for each frame": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    const cdp = await page.context().newCDPSession(page), working = page.getByRole("img", { name: "Working" });
+    let layers = 0;
+    cdp.on("LayerTree.layerTreeDidChange", ({ layers: now }) => { layers = now?.filter(({ drawsContent }) => drawsContent).length ?? layers; });
+    await cdp.send("LayerTree.enable");
+    const ids = Array.from({ length: 12 }, (_, i) => `w${i}`), all = (status: Pane["status"]): void => { for (const id of ids) pc.change(id, { status }); };
+    pc.put({ ...pc.entities.get("pc") as Pc, workspaces: [...(pc.entities.get("pc") as Pc).workspaces, "many"] }, { kind: "workspace", id: "many", name: "many", panes: ids, tabs: ids },
+      ...ids.map((id): Pane => ({ kind: "pane", id, agent: { id: "claude", name: "Claude Code" }, status: "done", title: id, folder: "/home/me/shop" })), ...ids.map((id): Tab => ({ kind: "tab", id, name: null, shape: { pane: id }, alone: null })));
+    await see(page.getByText("w11").first());
+    await see(page.getByRole("combobox"));
+    await see(page.getByText("원인은 재시도였습니다."));
+    const before = await working.count();
+    await until(async () => { const had = layers; await Bun.sleep(500); return had > 0 && layers === had; });
+    const quiet = layers;
+    all("working");
+    await until(async () => await working.count() >= before + ids.length);
+    // over one whole breath
+    let most = 0;
+    for (let i = 0; i < 10; i += 1) { await Bun.sleep(200); most = Math.max(most, layers); }
+    ok(most <= quiet + 2, `${most} layers, and ${quiet} while they rested`);
   } },
 
   "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pc, pcs, open }) {
@@ -2403,6 +2437,76 @@ export const WAYS: Ways = {
     await open("/next/new/checkout");
     const talks = page.getByRole("button", { name: /환불 메일 문구/ }), goesOn = async (more: object) => { await talks.tap(); await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4", ...more } })); };
     await goesOn({});
+  } },
+
+  "new work: a new project gets its folder from a phone, a hidden folder is found, and so is every recent one": { async walk({ page, pc, open }) {
+    pc.files.set("/home/me/.config/app/a.md", "");
+    pc.files.set("/home/me/shop/old/a.md", "");
+    pc.locked.add("/home/me");
+    await open("/next/");
+    // today's Ovis keeps them too
+    await page.evaluate("localStorage.setItem('ovis:recent-directories:local', JSON.stringify(Array.from({ length: 9 }, (_, n) => `/srv/work${n}`)))");
+    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    const folder = page.getByRole("textbox", { name: "Folder", exact: true }), recent = page.getByRole("list", { name: "Recent folders" }).getByRole("button"), name = page.getByRole("textbox", { name: "New folder" });
+    await see(recent);
+    const shown = await recent.count();
+    await page.getByRole("button", { name: /^Show more \+/ }).tap();
+    await page.getByRole("button", { name: "work8" }).tap();
+    equal(await folder.inputValue(), "/srv/work8");
+    ok(await recent.count() > shown);
+    await folder.fill("/home/me/shop");
+    await page.getByRole("button", { name: "Browse" }).tap();
+    await page.getByRole("button", { name: "Folder above" }).tap();
+    await see(page.getByRole("button", { name: "shop", exact: true }));
+    ok(!await page.getByRole("button", { name: ".config" }).isVisible());
+    // this one takes nothing
+    equal(await page.getByRole("button", { name: "New folder" }).count(), 0);
+    await page.getByRole("button", { name: "Show hidden files" }).tap();
+    await see(page.getByRole("button", { name: ".config" }));
+    await page.getByRole("button", { name: "shop", exact: true }).tap();
+    await see(page.getByRole("button", { name: "old", exact: true }));
+    await page.getByRole("button", { name: "New folder" }).tap();
+    await name.fill("old");
+    await name.press("Enter");
+    await see(page.getByText("Something of this name is there already."));
+    // nothing begins beside a folder that has only its name yet
+    const begin = page.getByRole("button", { name: "Start", exact: true });
+    ok(await begin.isDisabled());
+    await see(page.getByText("Make the new folder first, or cancel it."));
+    // whoever thinks better of it while it is made stays where they are, and so does who goes elsewhere
+    const { promise: slow, resolve: answer } = Promise.withResolvers<void>();
+    pc.making = slow;
+    for (const leave of [() => name.press("Escape"), () => page.getByRole("button", { name: "Cancel" }).tap(), () => page.getByRole("button", { name: "Browse" }).tap()]) {
+      if (await name.count() === 0) await page.getByRole("button", { name: "New folder" }).tap();
+      await name.fill(`left${pc.made}`);
+      await page.getByRole("button", { name: "Make", exact: true }).tap();
+      await until(() => page.getByRole("button", { name: "Make", exact: true }).isDisabled());
+      ok(await begin.isDisabled());
+      await leave();
+      await gone(name);
+    }
+    ok(await begin.isEnabled());
+    await page.getByRole("button", { name: "Browse" }).tap();
+    await page.getByRole("button", { name: "New folder" }).tap();
+    await name.fill("left4");
+    await page.getByRole("button", { name: "Make", exact: true }).tap();
+    await until(() => pc.made === 5);
+    await page.getByRole("button", { name: "old", exact: true }).tap();
+    answer();
+    await page.waitForTimeout(300);
+    equal(await folder.inputValue(), "/home/me/shop/old");
+    await page.getByRole("button", { name: "Folder above" }).tap();
+    await see(page.getByRole("button", { name: "left4", exact: true }));
+    // Enter there begins nothing, and what was made is the folder that is meant
+    await name.fill("새 가게/api");
+    await name.press("Enter");
+    await until(async () => await folder.inputValue() === "/home/me/shop/새 가게/api");
+    ok(pc.files.has("/home/me/shop/새 가게/api/.made"));
+    await see(page.getByText("No folders here."));
+    equal(pc.layouts.length, 0);
+    await page.getByRole("button", { name: "Codex" }).tap();
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder: "/home/me/shop/새 가게/api", start: { agent: "codex" } }));
   } },
 
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {
