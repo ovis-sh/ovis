@@ -123,6 +123,9 @@ function placeOf({ after }: Message, { entries }: Of): number | null | undefined
   return after === null || after === SCREEN ? undefined : entries.findIndex(({ id }) => id === after) + 1 || null;
 }
 
+/** What `Sent.entry` calls an entry. */
+const nameIn = ({ conversation }: Of) => ({ id }: Entry): string => `${conversation} ${id}`;
+
 /** Whether this entry is the message, by its words. Files follow them as paths, or as whatever the agent makes of them. */
 function isSaid(entry: Entry, { text, files }: Message): boolean {
   if (entry.type !== "user") return false;
@@ -136,13 +139,13 @@ function isSaid(entry: Entry, { text, files }: Message): boolean {
  * which nobody knows whether it arrived. Of one whose place is not here nothing is said: the same words may be another's.
  */
 export function found(sent: readonly Sent[], view: Of): Map<string, string> {
-  const all = new Map<string, string>(), taken = new Set(sent.map(({ entry }) => entry)), nameOf = ({ id }: Entry): string => `${view.conversation} ${id}`;
+  const all = new Map<string, string>(), taken = new Set(sent.map(({ entry }) => entry)), nameOf = nameIn(view);
   const open = sent.flatMap((item) => {
     const { what, state, unsure, entry } = item;
     // what never left is not there, though somebody may have written the same elsewhere
     if (what.kind !== "message" || entry !== undefined || isElsewhere(what, view) || state === "refused" || (state === "waiting" && !unsure)) return [];
     const place = placeOf(what, view);
-    return place === null ? [] : [{ item, what, place, rank: place === undefined ? 3 : state === "delivered" ? 0 : state === "unclear" ? 2 : 1 }];
+    return place === null ? [] : [{ item, what, place, rank: place === undefined ? 3 : state === "delivered" ? 0 : state === "unclear" || state === "missing" ? 2 : 1 }];
   });
   for (const { item, what, place } of open.sort((a, b) => a.rank - b.rank || (a.rank === 3 ? b.item.made - a.item.made : 0))) {
     const entry = view.entries.slice(place).find((entry) => isSaid(entry, what) && !taken.has(nameOf(entry)) && (place !== undefined || (entry.at ?? Infinity) > item.made - CLOCKS_MS));
@@ -153,23 +156,45 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string> {
   return all;
 }
 
+/** What agents take without a word of it in their record: a command, but not a path, code for Python, a block of context, and "." or "c", that let Oh My Pi go on. */
+const UNWRITTEN = /^\s*(?:\/[^\s/]*(?:\s|$)|[!<]|\$\$?\s|[.c]\s*$)/;
+
+/**
+ * Whether the agent took a message and its record goes on without it: from where that was written, all that somebody said
+ * is another message from here. Where that place is not here, or this one may have been joined to another, nobody can tell,
+ * nor in a conversation without a word: it may be the one after that.
+ */
+export function isMissing({ request, what, state, entry }: Sent, view: ChatView, sent: readonly Sent[], has: ReadonlyMap<string, string>): boolean {
+  if (what.kind !== "message" || state !== "delivered" || entry !== undefined || has.has(request) || UNWRITTEN.test(what.text) || view.from !== "record" || what.conversation !== view.conversation) return false;
+  const place = placeOf(what, view) ?? null, mine = words(what.text), nameOf = nameIn(view);
+  const others = new Map(sent.flatMap((one) => one.what.kind === "message" ? [[one.entry ?? has.get(one.request), words(one.what.text)] as const] : []));
+  const holds = (said: string): boolean => mine ? ` ${said} `.includes(` ${mine} `) : what.files.some(({ name, path }) => said.includes(words(path ?? name)));
+  return place !== null && view.entries.slice(place).every((said) => {
+    const other = others.get(nameOf(said));
+    return said.type !== "user" || (other !== undefined && (words(said.text) === other || !holds(words(said.text))));
+  });
+}
+
 /**
  * What was delivered and is over, though the record never had it, as `/model`: the agent has rested since, or has no
- * record, and no view that it opened may be there still. A command also where the agent came to something that was sent
- * after it.
+ * record; not one that `isMissing`, or may stand further up, or opened a view that may be there still. A command also
+ * where the agent came to something that was sent after it.
  */
 export function spent(sent: readonly Sent[], view: ChatView, resting: boolean, now = Date.now()): Set<string> {
   const has = found(sent, view), opened = openedIn(sent, now), last = sent.findLastIndex(({ request, entry }) => entry !== undefined || has.has(request));
-  return new Set(sent.flatMap(({ request, what, state, entry, settled }, i) => what.kind === "message" && state === "delivered" && entry === undefined && !has.has(request)
-    && (((resting || view.from !== "record") && now - settled! > GONE_MS && request !== opened?.request) || (i < last && /^\s*[/!]/.test(what.text))) ? [request] : []));
+  const isOver = (item: Sent, at: number): boolean => item.what.kind === "message" && item.state === "delivered" && item.entry === undefined && !has.has(item.request)
+    && (((resting || view.from !== "record") && now - item.settled! > GONE_MS && item !== opened && !isAbove(item, view) && !isMissing(item, view, sent, has)) || (at < last && UNWRITTEN.test(item.what.text)));
+  return new Set(sent.filter(isOver).map(({ request }) => request));
 }
 
 const sinceOf = (entries: readonly Entry[]): number => entries.find(({ at }) => at !== null)?.at ?? Infinity;
 /** The clocks of two devices differ by less. */
 const CLOCKS_MS = 10 * 60_000;
+/** So many entries are read by themselves for the beginning of a turn, or for what was sent further up. */
+export const MANY = 400;
 /** Whether it was written further up in this conversation than what is here, so that only older entries tell what became of it. */
-export const isAbove = (item: Sent, view: ChatView): boolean => item.what.kind === "message" && item.entry === undefined && (item.state === "delivered" || item.state === "unclear")
-  && view.from === "record" && view.before !== null && !isElsewhere(item.what, view) && placeOf(item.what, view) === null && sinceOf(view.entries) > item.made - CLOCKS_MS;
+export const isAbove = (item: Sent, view: ChatView): boolean => item.what.kind === "message" && item.entry === undefined && (item.state === "delivered" || item.state === "unclear" || item.state === "missing")
+  && !UNWRITTEN.test(item.what.text) && view.entries.length < MANY && view.from === "record" && view.before !== null && !isElsewhere(item.what, view) && placeOf(item.what, view) === null && sinceOf(view.entries) > item.made - CLOCKS_MS;
 
 /**
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
