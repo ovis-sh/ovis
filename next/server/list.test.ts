@@ -149,7 +149,7 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   expect(names(ours)).toEqual(["b t3: t3 t2", "a Shop: t1 t4", "hc-other Other terminals: t5"]);
   // a tab without those that are gone, and one of its own for each terminal that is in none
   expect(ours.tabs[0]).toEqual({ kind: "tab", id: "b:b1", name: "Logs", alone: null, shape: { split: "down", share: 0.3, first: { pane: "t3" }, second: { pane: "t2" } } });
-  expect(ours.workspaces.map(({ tabs }) => tabs)).toEqual([["b:b1"], ["a:t1", "a:t4"], ["hc-other:t5"]]);
+  expect(ours.workspaces.map(({ tabs }) => tabs)).toEqual([["b:b1"], ["a::t1", "a::t4"], ["hc-other::t5"]]);
   // where the Herdr app arranges the core, its document says what is where
   const app = appLayout({ spaces: [{ id: "x", name: "Mine", tabs: [{ id: "x1", name: "Notes", root: { content: { terminal: "t5" } } }] }] });
   expect(names(arrange(terminals, app, own))).toEqual(["x Mine: t5", "a Shop: t1 t4", "b t2: t2 t3"]);
@@ -158,7 +158,7 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
     terminal("t1", { labels: { "herdr.space": "a" } }), terminal("t2", { labels: { "herdr.space": "a", "herdr.tab": "a2", "ovis.tab": "Claude Code" }, status: { app: "claude", state: "idle" } }),
     terminal("t3", { parent: "t1" }), terminal("t4", { parent: "t3" }),
   ], null, []);
-  expect(started.tabs.map(({ id, name }) => [id, name])).toEqual([["a:t1", null], ["a:t3", null], ["a:t4", null], ["a:a2", "Claude Code"]]);
+  expect(started.tabs.map(({ id, name }) => [id, name])).toEqual([["a::t1", null], ["a::t3", null], ["a::t4", null], ["a:a2", "Claude Code"]]);
   // a height in pixels is one of about a window's, and the rest is shared by weight
   const beside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "column", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { size: { weight: 1 }, content: { terminal: "t2" } }] } }] }] });
   expect(beside![0]!.tabs[0]!.shape).toEqual({ split: "down", share: 0.3, first: { pane: "t1" }, second: { pane: "t2" } });

@@ -5,7 +5,7 @@ import type { Pane, Status, Workspace } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
 import { changeCore, isOurs, type Seen } from "./core-change.ts";
-import { appLayout, type Kept, OTHER, ownLayout, withPanes } from "./core-layout.ts";
+import { appLayout, type Kept, OTHER, ownLayout, tabId, withPanes } from "./core-layout.ts";
 import { coreTerminal } from "./core-terminal.ts";
 import { folderName, pasted, type Reading, type Runtime, titleOf } from "./runtime.ts";
 
@@ -75,12 +75,11 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
   };
   const kept = app ?? own;
   type Home = { workspace: string; tab: Kept["tabs"][number]; members: Terminal[]; starter?: string | null | undefined };
-  // a tab's id has its workspace in it: two of them may have a tab 1 each
-  const homes = new Map(kept.flatMap(({ id: workspace, tabs }) => tabs.map((tab) => ({ ...tab, id: `${workspace}:${tab.id}` })).map((tab): [string, Home] => [tab.id, { workspace, tab, members: [] }]))), homeOf = new Map<string, Home>();
+  const homes = new Map(kept.flatMap(({ id: workspace, tabs }) => tabs.map((tab) => ({ ...tab, id: tabId(workspace, tab.id) })).map((tab): [string, Home] => [tab.id, { workspace, tab, members: [] }]))), homeOf = new Map<string, Home>();
   for (const terminal of live.values()) {
     const { address, labels, parent } = terminal, workspace = workspaceOf(terminal);
     const named = placed.get(address)?.tab ?? (labels["herdr.space"] === workspace ? labels["herdr.tab"] : undefined);
-    const id = `${workspace}:${named ?? address}`;
+    const id = named ? tabId(workspace, named) : tabId(workspace, "", address);
     const home = homes.get(id) ?? { workspace, tab: { id, name: null, shape: null, alone: null }, members: [], starter: labels["herdr.space"] ? null : parent };
     homes.set(id, home);
     homeOf.set(address, home);
@@ -155,7 +154,7 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
       const [{ workspaces, tabs, panes, marks }, status] = await Promise.all([look(), ask(socket, "server.status")]);
       return { version: (status as { version: string }).version, workspaces, tabs, panes, marks };
     },
-    change: (change) => changeCore((method, params) => ask(socket, method, params), look, env, change),
+    change: (change, access) => changeCore((method, params) => { access?.throwIfAborted(); return ask(socket, method, params); }, look, env, change),
     async state(pane) {
       const terminal = await single(pane);
       const { agent, status } = paneOf(terminal, first);

@@ -128,7 +128,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
-      const done = changing.then(() => { if (access.signal.aborted) throw revoked(); return runtime.change(wanted.data); });
+      const done = changing.then(() => { if (access.signal.aborted) throw revoked(); return runtime.change(wanted.data, access.signal); });
       changing = done.catch(() => {});
       return Response.json({ pane: await done } satisfies Changed);
     } catch (error) {

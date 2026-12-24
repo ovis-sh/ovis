@@ -49,8 +49,8 @@ export interface Runtime {
   running(pane: string): Promise<Running>;
   /** Opens its terminal, in the size wanted or the one it has. `take`: from whoever has it open, where the runtime gives it to one only. */
   open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
-  /** Changes the tabs, and answers the pane it made. When it fails, the error says why, for a person. */
-  change(change: Change): Promise<string | null>;
+  /** Changes the tabs, and answers the pane it made. When it fails, the error says why, for a person. `access` ends when whoever wants it may not any more. */
+  change(change: Change, access?: AbortSignal): Promise<string | null>;
   /** Whether somebody looks at it who is not here, as far as the runtime tells. */
   watched(pane: string): Promise<boolean>;
   /** Tells everybody on the runtime that the work which ended at `since` was read; false where it keeps no word of that. */

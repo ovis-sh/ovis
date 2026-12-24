@@ -56,8 +56,10 @@ describe("the list of a real runtime", () => {
     expect(marks.get(id)).toBe((await live.runtime.state(id))!.mark);
 
     await goOn("working");
-    const change = await until(() => events[1], (event) => event !== undefined);
-    expect(change).toMatchObject({ type: "change", put: [{ kind: "pane", status: "working", title: "Stop double payments" }], gone: [expect.stringMatching(/^question:/)] });
+    // herdr may tell a moment later than the screen
+    const changes = () => events.flatMap((event) => event.type === "change" ? [event] : []);
+    await until(() => changes().flatMap(({ gone }) => gone), (gone) => gone.some((id) => id.startsWith("question:")));
+    await until(() => changes().flatMap(({ put }) => put).at(-1), (last) => last?.kind === "pane" && last.status === "working" && last.title === "Stop double payments");
 
     await live.kill();
     const lost = await until(() => events.at(-1), (event) => event?.type === "change" && event.put[0]?.kind === "pc");

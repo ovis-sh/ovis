@@ -35,6 +35,8 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
 
   expect(await change({ do: "split", pane: first, to: "right" })).toBe("(a|b)");
   expect((await runtime.read()).tabs.map(({ fixed }) => fixed)).toEqual([undefined]);
+  // who else made the tab may have kept no layout of it
+  if (runtime.kind === "herdr-core") await ask(socket, "doc.set", { name: "ovis-layout", value: { schema: 1, workspaces: [] }, version: (await ask(socket, "doc.get", { name: "ovis-layout" }) as { version: number }).version });
   expect(await change({ do: "split", pane: made[1]!, to: "down" })).toBe("(a|(b/c))");
   const { workspace, tabs: [tab] } = await shown();
   expect(await change({ do: "share", tab: tab!.id, path: [true], share: 0.3 })).toBe("(a|(b/30c))");
