@@ -2840,6 +2840,13 @@ export const WAYS: Ways = {
     await see(page.locator(".workspace a[aria-current=page]", { hasText: "checkout-api" }));
     // also in a low one
     ok(await inView(box(page)));
+    // whoever gives up looking for something goes on where they typed
+    await box(page).fill("한 번");
+    await page.keyboard.press("ControlOrMeta+Shift+KeyK");
+    await search(page).fill("landing");
+    await page.keyboard.press("Escape");
+    await page.keyboard.type(" 더");
+    equal(await box(page).inputValue(), "한 번 더");
     // the line at the bottom leads to the one that waits
     await page.getByRole("link", { name: "1 needs you" }).click();
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));

@@ -56,6 +56,8 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   const [height, resize] = useSize("ovis:next-folders-height", "ovis:sidebar-split");
   /** One that stands alone needs no name, but for another one than the PC the page came from. */
   const many = pcs.length > 1 || pcs[0]!.id !== null;
+  /** What the keyboard was at when it came to the search, which gives it back. */
+  const before = useRef<HTMLElement | null>(null);
   const field = useRef<HTMLInputElement>(null), list = useOpenInSight(pcs.some(({ connection }) => connection === "connecting"));
   // a phone's list has to come first
   useKey("search", () => { if (narrow) go(`${HOME}/`); setWanted(wanted ?? ""); field.current?.focus(); field.current?.select(); });
@@ -124,12 +126,14 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
         <label className="flex h-7.5 min-w-0 flex-1 cursor-text items-center gap-2 rounded-md bg-row-hover px-2 text-faint outline-accent has-[input:focus]:outline-1 touch:h-11">
           <img src={sheep} alt="" width={16} height={16} className="flex-none" />
           <input ref={field} type="search" data-sought={wanted === null ? undefined : ""} className="h-full min-w-0 flex-1 bg-transparent text-text outline-none placeholder:text-faint touch:text-lg" value={wanted ?? ""} placeholder={t.searchOvis} aria-label={t.search}
-            onFocus={() => setWanted(wanted ?? "")} onBlur={() => { if (wanted === "") setWanted(null); }} onChange={({ target: { value } }) => { if (!wanted && value !== "") used("sidebar_filter"); setWanted(value); }}
+            onFocus={({ relatedTarget }) => { if (relatedTarget) before.current = relatedTarget as HTMLElement; setWanted(wanted ?? ""); }} onBlur={() => { if (wanted === "") setWanted(null); }} onChange={({ target: { value } }) => { if (!wanted && value !== "") used("sidebar_filter"); setWanted(value); }}
             onKeyDown={({ key, nativeEvent, currentTarget }) => {
               if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
               const found = everyone[0] ?? places[0], opens = key === "Enter" && word !== "" && found;
               if (opens) go(linkTo(found.pc, found.pane.id));
               if (opens || key === "Escape") { setWanted(null); currentTarget.blur(); }
+              // the list of a phone lies over it
+              if (key === "Escape" && !narrow) before.current?.focus();
             }} />
           {keys && !wanted && <kbd aria-hidden className={`flex-none font-sans touch:hidden ${SMALL}`}>{keys}</kbd>}
         </label>
