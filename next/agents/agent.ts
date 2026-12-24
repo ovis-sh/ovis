@@ -1,5 +1,6 @@
 import type { Answer, Commands, Detail, Entry, Limit, Question, Runs } from "../protocol/v1.ts";
 import type { ModelChoice } from "./models.ts";
+import type { GoesOn } from "./work.ts";
 
 /** What one option of a command takes, each with its words. */
 export const option = (name: string, ...values: string[]): Readonly<Record<string, readonly string[]>> => Object.fromEntries(values.map((value) => [value, [name, value]]));
@@ -52,8 +53,8 @@ export interface Agent {
   /**
    * What tells that its turn has ended while something it started in it goes on, and wakes it when it ends: `told`, its
    * words to the runtime beside its status; or, where the runtime does not hand those on, `shown`, its screen at rest,
-   * null while something covers that. The screen counts what an earlier turn started too, which nobody waits for: a
-   * record's `background` leaves that out.
+   * null while something covers that. The screen counts what an earlier turn started too, which nobody waits for: the
+   * `work` of a record leaves that out.
    */
   background?: { told(words: string): boolean; shown(screen: Screen): boolean | null };
   /**
@@ -181,11 +182,12 @@ export interface Records {
   own?(running: Running, records: readonly string[]): Promise<string | undefined>;
   /**
    * A stretch of a record: the newest entries, those before `before`, or what came after `after`. null when what stood
-   * before `after` is not so any more, as somebody went back to an earlier message: read the newest again. With `turn` the
-   * newest go back to where the last turn began, if that is not too far. With `files` a turn that ends tells what it
-   * changed, for which more of the record is read.
+   * before `after` is not so any more, as somebody went back to an earlier message: read the newest again. With `files` a
+   * turn that ends tells what it changed, for which more of the record is read.
    */
-  read(record: string, from?: ({ before?: string; turn?: boolean } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
+  read(record: string, from?: ({ before?: string } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
+  /** What goes on after its last turn. It may be asked every few seconds: who is asked again reads only what is new. */
+  work?(record: string): Promise<GoesOn>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<Detail | null>;
   /** The picture `n` of an entry that has `pictures`, which only such records tell. */
@@ -229,10 +231,6 @@ export interface Stretch {
   before: string | null;
   /** Where to go on: at the oldest call that has no answer yet, else at the end. */
   after: string;
-  /** Something that its last turn started in the background goes on; "unknown" where none is seen that does, and these entries do not go back to the turn's beginning. */
-  background?: true | "unknown";
-  /** When it goes on by itself, as its last turn set. */
-  wakes?: number;
   /** What commands printed that were to open a pull request: its address often stands nowhere else. */
   opened?: { at: number | null; text: string }[];
   /** The model and the effort as these lines say them last. */
