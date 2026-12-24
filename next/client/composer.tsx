@@ -13,7 +13,7 @@ import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, PASTED, type Sent, stops, uuid } from "./outbox.ts";
 import { shortOf, TOOL } from "./parts.tsx";
 import { isTaken, oldPane, recall, unsentIn } from "./remember.ts";
-import { fitting, isPhoto, numberedPictures } from "./photo.ts";
+import { fitting, isHeic, numberedPictures } from "./photo.ts";
 import { settings } from "./settings.ts";
 import { shows, use, used } from "./used.ts";
 import { fetch, isOwn, today } from "./way.ts";
@@ -81,7 +81,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   /** Why what was typed to a question went nowhere. */
   const [refused, setRefused] = useState<string | null>(null);
   const empty = !draft.text.trim() && draft.files.length === 0;
-  const comments = useComments(draftKey), passage = usePassage(), shots = useShots(draft.files.some((file) => isPicture(file) || isPhoto(file))), going = useGoing(pane.agent !== null);
+  const comments = useComments(draftKey), passage = usePassage(), shots = useShots(draft.files.some((file) => isPicture(file) || isHeic(file))), going = useGoing(pane.agent !== null);
   // none goes before somebody could see that it waits
   const waiting = (text: string) => asked || !passage ? [] : goWith(draftKey, text), carried = waiting(draft.text), nothing = empty && carried.length === 0;
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;

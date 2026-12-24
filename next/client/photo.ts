@@ -1,12 +1,11 @@
 import { MOST_BYTES } from "../protocol/v1.ts";
+import { PICTURE } from "./chat/attached.ts";
 
 /** Those of `files` that can be sent, and the others with how large they are, in words; "" where there is none. */
 export function fitting(files: readonly File[]): { fit: File[]; large: string } {
   const fits = ({ size }: File): boolean => size <= MOST_BYTES;
   return { fit: files.filter(fits), large: files.filter((file) => !fits(file)).map(({ name, size }) => `${name} (${Math.ceil(size / 2 ** 20)} MB)`).join(", ") };
 }
-
-const PICTURE = /\.(?:png|jpe?g|jfif|gif|webp|avif|bmp|tiff?|hei[cf]|ico|svg)$/i;
 
 /** By `names`, the number of each picture where there are several, else null: the box shows it and the agent is told it, so both know the second one. */
 export function numberedPictures(names: readonly string[]): (number | null)[] {
@@ -15,7 +14,8 @@ export function numberedPictures(names: readonly string[]): (number | null)[] {
   return names.map((name) => pictures > 1 && PICTURE.test(name) ? n += 1 : null);
 }
 
-export const isPhoto = ({ type, name }: File): boolean => /^image\/(?:jpeg|hei[cf])$/.test(type) || /\.hei[cf]$/i.test(name);
+/** What an iPhone takes. Safari alone can draw it. */
+export const isHeic = ({ type, name }: File): boolean => /^image\/hei[cf]$/.test(type) || /\.hei[cf]$/i.test(name);
 /** A photo is no longer than this: an agent sees no more, and a phone sends one in a moment. But a long one, as a page that was scrolled, stays wide enough to read. */
 const LONG = 2048, WIDE = 1024;
 const drawn = new WeakMap<File, Promise<File>>();
@@ -27,7 +27,7 @@ let last: Promise<File | void> = Promise.resolve();
  * would not all fit into a phone's memory.
  */
 export function photo(file: File): Promise<File> {
-  if (!isPhoto(file)) return Promise.resolve(file);
+  if (file.type !== "image/jpeg" && !isHeic(file)) return Promise.resolve(file);
   const known = drawn.get(file);
   if (known) return known;
   const now = last.then(() => draw(file));

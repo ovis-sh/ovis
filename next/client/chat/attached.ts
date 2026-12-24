@@ -1,5 +1,12 @@
-/** A file that went with a message stands after its words, on a line of its own (next/server/talk.ts), several pictures with their numbers: the whole path, by the name it was put there with (next/server/upload.ts). Only a number tells it from a path somebody wrote themselves where it is not in the folder of Ovis. */
-const LINE = /^(?:Image \d+: |(?=.*[\\/]\.ovis[\\/][^\\/]+$))((?:[A-Za-z]:)?[\\/](?:.*[\\/])?[\da-f]{8}-[^\\/]+)$/;
+/** What browsers show as a picture by its name, though not each of them all: Safari alone has HEIC and TIFF. */
+export const PICTURE = /\.(?:png|jpe?g|jfif|gif|webp|avif|bmp|tiff?|hei[cf]|ico|svg)$/i;
+
+/**
+ * A file that went with a message stands after its words, on a line of its own (next/server/talk.ts), several pictures with
+ * their numbers: the whole path, by the name it was put there with (next/server/upload.ts). With anything else on the line,
+ * before the path or behind it, these are somebody's words. A folder may have blanks in its name, and that name has none.
+ */
+const LINE = /^(?:Image \d+: )?(?!.*[\s"'][\\/])((?:[A-Za-z]:)?[\\/](?:.*[\\/])?\.ovis[\\/][\da-f]{8}-[\p{L}\p{N}._-]+)$/u;
 
 /** What somebody wrote, and the files they sent along. */
 export function attachedIn(text: string): { words: string; files: string[] } {

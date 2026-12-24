@@ -11,14 +11,14 @@ import { useNow } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { spent } from "../words.ts";
 import { t } from "./words.ts";
-import { attachedIn, sentAs } from "./attached.ts";
+import { attachedIn, PICTURE, sentAs } from "./attached.ts";
 import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
 import { Markdown, Own, PictureAddress } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
 import { isPath, sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
-import { isPicture, type Kind, kindOf, type Row } from "./rows.ts";
+import { type Kind, kindOf, type Row } from "./rows.ts";
 import { upTo } from "./scroll.ts";
 
 type Work = Extract<Row, { kind: "work" }>;
@@ -61,7 +61,7 @@ function Mine({ entry, reader }: { entry: Extract<Entry, { type: "user" }>; read
   const { words, files } = attachedIn(entry.text), address = useContext(PictureAddress), pictures = files.filter((file) => address(file)), others = files.filter((file) => !address(file)), shots = useShots(pictures.length > 0);
   return <>
     <Pictures of={entry} reader={reader} look="justify-end" />
-    {pictures.length > 0 && <div className={`${SHOTS} justify-end`}>{shots ? <shots.Shots urls={pictures.map((file) => address(file)!)} names={pictures.map(sentAs)} tiles /> : pictures.length > 1 && pictures.map((file) => <i key={file} className="size-36" />)}</div>}
+    {pictures.length > 0 && <div className={`${SHOTS} justify-end`}>{shots ? <shots.Shots urls={pictures.map((file) => address(file)!)} names={pictures.map(sentAs)} paths={pictures} /> : pictures.length > 1 && pictures.map((file) => <i key={file} className="size-36" />)}</div>}
     {(words !== "" || others.length > 0 || !(entry.pictures || pictures.length > 0)) && <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
       <div className={`${BUBBLE} m-0 min-w-0`}><Said text={words} /><Files names={entry.files} /><Files names={others} called={sentAs} open /></div><Foot text={words} at={entry.at} own />
     </div>}
@@ -117,7 +117,7 @@ function same(a: Row, b: Row): boolean {
 const FEW = 3;
 /** Files by their names, or their whole paths; with `open` a press on one shows it, and `called` tells another name of it. What each is, new or gone, stands before it. */
 function Files({ names, of = {}, open = false, called }: { names: readonly string[]; of?: { added?: string[] | undefined; deleted?: string[] | undefined }; open?: boolean; called?: (path: string) => string }) {
-  const [all, setAll] = useState(false), more = open && !all ? names.length - FEW : 0;
+  const [all, setAll] = useState(false), more = open && !called && !all ? names.length - FEW : 0;
   const address = useContext(BoxAddress), shared = useMemo(() => sharedEnds(names, true), [names]), look = "max-w-64 truncate text-xs/4.5 touch:py-3";
   return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 touch:gap-y-0">{(more > 0 ? names.slice(0, FEW) : names).map((name, i) => {
     const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [], said = <span className="file"><FileName path={name} shared={shared} sure words={called?.(name)} /></span>;
@@ -256,7 +256,7 @@ function Went({ sent, act }: { sent: Sent; act: Acts }) {
   </p>;
 }
 function MessageRow({ sent, act }: { sent: Sent; act: Acts }) {
-  const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ file }) => !isPicture(file)), pictures = useMemo(() => files.filter(({ file }) => isPicture(file)), [files]), shots = useShots(pictures.length > 0);
+  const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ name }) => !PICTURE.test(name)), pictures = useMemo(() => files.filter(({ name }) => PICTURE.test(name)), [files]), shots = useShots(pictures.length > 0);
   if (sent.what.kind !== "message") return null;
   return (
     <div className="mine">

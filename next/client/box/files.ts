@@ -1,6 +1,7 @@
 import type { Changes, Failure, NamedFiles, Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 import { linkTo } from "../pcs.ts";
+import { PICTURE } from "../chat/attached.ts";
 import { fetch } from "../way.ts";
 import { isLocalPage } from "./pages.ts";
 
@@ -27,7 +28,7 @@ export function addressOf(pc: PcView, pane: string, named: string, folder = ""):
 
 /** Where the picture is that a text of the pane shows, from `folder`, or below the pane's as with a file; null where its name is none of a picture. */
 export const pictureOf = (pc: string, pane: string, named: string, folder = ""): string | null =>
-  /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(named) ? urlOf(pc, pane, from(folder, named), { meant: "", ...!WHOLE.test(named) && { named } }) : null;
+  PICTURE.test(named) ? urlOf(pc, pane, from(folder, named), { meant: "", ...!WHOLE.test(named) && { named } }) : null;
 
 /** `a.ts:12`, `a.ts:12:5`, `a.ts:12-20` and `a.ts#L12` are a file and the line in it. */
 export function placed(at: string): { path: string; line: number | null } {

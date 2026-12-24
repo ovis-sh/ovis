@@ -1,13 +1,15 @@
 import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { isPhoto, photo } from "../photo.ts";
+import { isHeic, photo } from "../photo.ts";
 import { address } from "../way.ts";
+import { BoxAddress } from "./linked.tsx";
 import { Live } from "./markdown.tsx";
 import { more } from "./more-words.ts";
 import { type Point, Viewer } from "./picture.tsx";
+import { t } from "./words.ts";
 
 const isHere = (url: string): boolean => /^(?:data|blob):/.test(url);
-/** Where the browser finds the picture at `url`; null until that is known. One that did not come is asked for again with the next connection. */
-function useSource(url: string, live: boolean): string | null {
+/** Where the browser finds the picture at `url`; undefined until that is known, and null where it did not come. One that did not come is asked for again with the next connection. */
+function useSource(url: string, live: boolean): string | null | undefined {
   const [made, setMade] = useState<{ url: string; src: string | null } | null>(null), failed = useRef(false), connected = useRef(live);
   const [again, setAgain] = useState(0);
   useEffect(() => { connected.current = live; if (live && failed.current) setAgain((n) => n + 1); }, [live]);
@@ -23,29 +25,33 @@ function useSource(url: string, live: boolean): string | null {
     address(url, over.signal).then(show, () => show(null));
     return () => { over.abort(); failed.current = false; setMade(null); };
   }, [url, again]);
-  return address && !isHere(url) ? made?.url === url ? made.src : null : url;
+  return address && !isHere(url) ? made?.url === url ? made.src : undefined : url;
 }
 
-/** One picture; a press shows it over the whole window. `children` stand there where the browser cannot draw it. */
-export function Shot({ url, label, look, room = "", children }: { url: string; label: string; look: string; room?: string; children?: ReactNode }) {
+/** One picture; a press shows it over the whole window. `children` stand there where it did not come or the browser cannot draw it, and `sign` upon it. */
+export function Shot({ url, label, look, room = "", sign, children }: { url: string; label: string; look: string; room?: string; sign?: ReactNode; children?: ReactNode }) {
   const [at, setAt] = useState<Point | null>(null), [broken, setBroken] = useState(""), live = useContext(Live), src = useSource(url, live);
   useEffect(() => { if (live) setBroken(""); }, [live]);
-  if (broken === url) return <>{children}</>;
+  if (broken === url || src === null) return <>{children}</>;
   return <>
-    <button type="button" aria-label={label || more.picture} className={`${room} max-w-full min-w-11 cursor-zoom-in overflow-hidden rounded-md border border-hair-strong bg-raised align-top hover:border-line-strong`}
+    <button type="button" aria-label={label || more.picture} className={`${room} relative max-w-full min-w-11 cursor-zoom-in overflow-hidden rounded-md border border-hair-strong bg-raised align-top hover:border-line-strong`}
       onClick={({ clientX, clientY, currentTarget }) => { const { left, top, width, height } = currentTarget.getBoundingClientRect(); setAt(clientX ? { x: (clientX - left) / width, y: (clientY - top) / height } : { x: .5, y: 0 }); }}>
-      {src && <img loading="lazy" src={src} alt="" draggable={false} className={look} onError={() => setBroken(url)} />}
+      {src && <img loading="lazy" src={src} alt="" draggable={false} className={look} onError={() => setBroken(url)} />}{sign}
     </button>
     {at && src && <Viewer src={src} name={label || more.picture} at={at} close={setAt} />}
   </>;
 }
 
-/** The pictures of a message, or those a tool answered with. `tiles`: several are of one size, so their room is there before anybody knows how wide they are. */
-export function Shots({ urls, names = [], tiles = false }: { urls: readonly string[]; names?: readonly string[]; tiles?: boolean }) {
-  const even = tiles && urls.length > 1;
+const NAME = "min-w-0 truncate rounded-sm bg-raised px-2 py-px text-xs text-dim";
+/** The pictures of a message, or those a tool answered with. Those somebody sent, by their `names`, are of one size where they are several, so their room is there before anybody knows how wide they are, and have the numbers that the agent knows them by. `paths`: where they lie on the PC. */
+export function Shots({ urls, names, paths }: { urls: readonly string[]; names?: readonly string[]; paths?: readonly string[] }) {
+  const several = names !== undefined && urls.length > 1, address = useContext(BoxAddress), room = several ? "size-36" : "";
   return <>{urls.map((url, i) => {
-    const label = names[i] ?? more.pictureOf(i + 1, urls.length);
-    return <Shot key={i} url={url} label={label} room={even ? "size-36" : ""} look={even ? "size-full object-cover" : "h-36 w-auto min-w-11 max-w-full object-cover object-top"}><span className="self-end rounded-sm bg-raised px-2 py-px text-xs text-dim">{label}</span></Shot>;
+    const label = !names ? more.pictureOf(i + 1, urls.length) : several ? `${t.image(i + 1)}: ${names[i]!}` : names[i]!, file = paths && address(paths[i]!, true);
+    return <Shot key={i} url={url} label={label} room={room} look={several ? "size-full object-cover" : "h-35.5 w-auto min-w-11 max-w-full object-cover object-top"}
+      sign={several && <b className="absolute bottom-1 left-1 rounded-sm bg-raised px-1.5 text-xs font-medium text-strong">{t.image(i + 1)}</b>}>
+      <span className={`flex max-w-full items-end self-end ${room}`}>{file ? <a className={`${NAME} hover:text-strong hover:underline touch:py-3`} href={file} title={paths![i]}>{label}</a> : <span className={NAME}>{label}</span>}</span>
+    </Shot>;
   })}</>;
 }
 
@@ -60,16 +66,12 @@ function useUrls(files: readonly Blob[]): readonly string[] {
   return urls;
 }
 /** The pictures of a message that is on its way. */
-export const Leaving = ({ files }: { files: readonly { name: string; file: Blob }[] }) => <Shots urls={useUrls(useMemo(() => files.map(({ file }) => file), [files]))} names={files.map(({ name }) => name)} tiles />;
+export const Leaving = ({ files }: { files: readonly { name: string; file: Blob }[] }) => <Shots urls={useUrls(useMemo(() => files.map(({ file }) => file), [files]))} names={files.map(({ name }) => name)} />;
 /** One that waits in the box to be sent. */
 export const Thumb = ({ file }: { file: Blob }) => <img src={useUrls(useMemo(() => [file], [file]))[0]} alt="" className="-ml-1 size-8 flex-none rounded-sm object-cover" />;
-/** Which of the photos in the box go as they are, since this browser cannot draw them: so an iPhone's outside Safari. */
+/** Which photos in the box go as they are, since this browser cannot draw them. */
 export function Unchanged({ files }: { files: readonly File[] }) {
-  const [names, setNames] = useState("");
-  useEffect(() => {
-    let over = false;
-    void Promise.all(files.filter(isPhoto).map(async (file) => await photo(file) === file ? [file.name] : [])).then((all) => { if (!over) setNames(all.flat().join(", ")); });
-    return () => { over = true; };
-  }, [files]);
-  return names === "" ? null : <p className="px-4 pt-2 text-xs text-dim" role="status">{more.unchanged(names)}</p>;
+  const [same, setSame] = useState<readonly File[]>([]), names = files.filter((file) => same.includes(file)).map(({ name }) => name);
+  useEffect(() => { for (const file of files) if (isHeic(file)) void photo(file).then((drawn) => { if (drawn === file) setSame((all) => all.includes(file) ? all : [...all, file]); }); }, [files]);
+  return names.length === 0 ? null : <p className="px-4 pt-2 text-xs text-dim" role="status">{more.unchanged(names.join(", "))}</p>;
 }

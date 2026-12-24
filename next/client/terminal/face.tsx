@@ -12,7 +12,7 @@ import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { openedIn } from "../outbox.ts";
 import { isOn, linkTo, pcOf } from "../pcs.ts";
-import { fitting, isPhoto, photo } from "../photo.ts";
+import { fitting, isHeic, photo } from "../photo.ts";
 import { handOver, leave, typesAhead } from "../typed-ahead.ts";
 import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
@@ -293,7 +293,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
         const { path } = Uploaded.parse(await answer.json());
         // a line break in it would be an Enter
         if (!answer.ok || CONTROL.test(path)) throw new Error(path);
-        if (body === file && isPhoto(file)) same.push(file.name);
+        if (body === file && isHeic(file)) same.push(file.name);
         return `'${path.replaceAll("'", "'\\''")}'`;
       }));
       tell();
