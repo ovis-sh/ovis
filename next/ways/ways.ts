@@ -1063,6 +1063,15 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(new URL(page.url()).pathname, "/next/new");
   } },
 
+  "a file that was open last stands behind the list of a phone as it was left": { async walk({ page, open }) {
+    await open("/next/pane/pay/changes");
+    await see(page.getByText("payments.ts").first());
+    await open("/next/");
+    await see(page.getByRole("dialog"));
+    await see(page.getByText("payments.ts").first());
+    equal(await page.getByText("This terminal is not open any more.").count(), 0);
+  } },
+
   "an earlier conversation is not opened twice, and what may have begun is begun once more only as it was": { async walk({ page, pc, open }) {
     await open("/next/new/checkout");
     const talk = page.getByRole("button", { name: /환불 메일 문구/ }), wanted = JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4" } });

@@ -28,7 +28,7 @@ import { view } from "./workspaces.ts";
 import "./style.css";
 
 /** What every screen is given: the PCs as they are known now, what its path names (`/pane/:pane` gives `pane`), and what this device keeps. */
-export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; outbox: Outbox; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean }
+export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; /** Its own path after HOME, which is not the address while it is `covered`. */ path: string; outbox: Outbox; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean }
 
 /** Every screen beside the list and the path it stands at, after /next. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
@@ -57,7 +57,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const here = find(path);
   useEffect(() => { if (here) remember(LAST, path); });
   const shown = here ?? (narrow ? find(recall(LAST) ?? "") : undefined);
-  const at = shown?.at ?? {}, given = { pcs, at, outbox, drafts, read, covered: !here };
+  const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here };
   // a pane opened by its address comes first; the list behind it is made ready once it stands
   const [ready, setReady] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
