@@ -869,7 +869,7 @@ export const TERMINAL_WAYS: Ways = {
     await see(right);
   } },
 
-  "each pane of a tab goes between chat and terminal in its own head, and one alone has no head": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+  "each pane of a tab goes between chat and terminal in its own head, and one alone has no head": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
@@ -892,6 +892,14 @@ export const TERMINAL_WAYS: Ways = {
     await see(switches);
     equal(await switches.count(), 1);
     equal(await page.getByRole("region").getByRole("button", { name: "Close pane" }).count(), 0);
+    // an agent's pane is closed: one is at the pane beside it, and can type there
+    pc.onChange = ({ do: what }) => { if (what === "close") { pc.put({ kind: "tab", id: "pay-tab", name: "Both", shape: { pane: "pay" }, alone: null }); pc.gone("pane:export"); } return null; };
+    await open("/next/pane/export/terminal");
+    await right.getByRole("button", { name: "Close pane" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
+    await gone(right);
+    ok(page.url().includes("/pane/pay"), page.url());
+    await until(() => left.evaluate((pane) => pane.contains(document.activeElement)));
   } },
 
   "a pane that comes or goes moves the others, tells each terminal one size, and holds up nobody who types": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -951,6 +959,11 @@ export const TERMINAL_WAYS: Ways = {
     const { x, y, width } = (await handle.boundingBox())!;
     await page.mouse.move(x + width / 2, y + 300);
     await page.mouse.down();
+    await page.mouse.move(x - 100, y + 300, { steps: 3 });
+    // which goes on though somebody else opens a pane on one side of it
+    const { kind, id, name, shape, alone } = both(0.5);
+    pc.put({ kind: "pane", id: "fresh", title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { kind, id, name, shape: { ...shape, first: { split: "down", share: 0.5, first: shape.first, second: { pane: "fresh" } } }, alone });
+    await see(page.getByRole("region", { name: "sh", exact: true }));
     await page.mouse.move(x - 200, y + 300, { steps: 3 });
     await page.mouse.up();
     await until(() => pc.layouts.length > 0);

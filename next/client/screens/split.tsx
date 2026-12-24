@@ -14,7 +14,7 @@ interface Area { left: number; top: number; width: number; height: number }
 /** The line between the two halves of a split, and the split it belongs to. */
 interface Divider {
   path: boolean[]; across: boolean; share: number; area: Area;
-  /** The panes on both sides: with others there it is another line. */
+  /** The first pane on each side, which stays the first when one is opened beside it: with another there it is another line. */
   between: string;
 }
 
@@ -28,7 +28,7 @@ export function place(shape: Shape, area = WHOLE, path: boolean[] = []): { panes
   const across = shape.split === "right", { left, top, width, height } = area, { share } = shape;
   const first = place(shape.first, across ? { ...area, width: width * share } : { ...area, height: height * share }, [...path, false]);
   const second = place(shape.second, across ? { ...area, left: left + width * share, width: width * (1 - share) } : { ...area, top: top + height * share, height: height * (1 - share) }, [...path, true]);
-  return { panes: [...first.panes, ...second.panes], dividers: [{ path, across, share, area, between: [shape.first, shape.second].map((half) => panesIn(half).join()).join("|") }, ...first.dividers, ...second.dividers] };
+  return { panes: [...first.panes, ...second.panes], dividers: [{ path, across, share, area, between: [shape.first, shape.second].map((half) => panesIn(half)[0]).join() }, ...first.dividers, ...second.dividers] };
 }
 
 const css = ({ left, top, width, height }: Area) => ({ left: `${left * 100}%`, top: `${top * 100}%`, width: `${width * 100}%`, height: `${height * 100}%` });
@@ -57,7 +57,7 @@ export function Panes({ pc, tab, shown, layout, head, face }: { pc: PcView; tab:
         const pane = paneOf(pc, id);
         return pane ? [<Frame key={id} pc={pc} pane={pane} on={pane === shown} area={area} head={head?.(pane)}>{face(pane)}</Frame>] : [];
       })}
-      {layout.may && !tab?.fixed && dividers.map((divider) => <Handle key={divider.path.map(Number).join("")} {...divider} canvas={canvas} onDraw={(to) => setDrawn(to === null ? null : { of: tab!.shape, path: divider.path, share: to })} onDone={(to) => void share(divider.path, to)} />)}
+      {layout.may && !tab?.fixed && dividers.map((divider) => <Handle key={`${divider.path.map(Number).join("")} ${divider.between}`} {...divider} canvas={canvas} onDraw={(to) => setDrawn(to === null ? null : { of: tab!.shape, path: divider.path, share: to })} onDone={(to) => void share(divider.path, to)} />)}
     </div>
   );
 }
@@ -73,15 +73,13 @@ function Frame({ pc, pane, on, area, head, children }: { pc: PcView; pane: Pane;
 }
 
 /** What is taken to draw the line of a split aside, by a pointer or with the arrow keys. */
-function Handle({ across, share, area, between, canvas, onDraw, onDone }: Divider & { canvas: { current: HTMLDivElement | null }; onDraw: (share: number | null) => void; onDone: (share: number) => void }) {
+function Handle({ across, share, area, canvas, onDraw, onDone }: Divider & { canvas: { current: HTMLDivElement | null }; onDraw: (share: number | null) => void; onDone: (share: number) => void }) {
   const to = useRef<number | null>(null), rests = useRef<ReturnType<typeof setTimeout>>(undefined);
-  // what the PC has not been told yet when the line is gone, or is one between other panes, is not to be seen here alone
+  // what the PC has not been told yet when the line is gone is not to be seen here alone
   useEffect(() => () => {
-    if (rests.current === undefined) return;
     clearTimeout(rests.current);
-    rests.current = undefined;
-    onDraw(null);
-  }, [between]);
+    if (rests.current !== undefined || to.current !== null) onDraw(null);
+  }, []);
   const move = (event: PointerEvent): void => {
     if (to.current === null) return;
     const box = canvas.current!.getBoundingClientRect();
