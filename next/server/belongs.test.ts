@@ -16,6 +16,11 @@ it.each([
   ["one that ends the same but has more that is not there", ["❯ hi", "● Hello!"], [["Fix it", "Done.", "hi", "Hello!"], ["hi", "Hello!"]], 1],
   ["of two that begin alike the one that goes on as it does there", ["❯ Read the plan in ~/workspace/shop/plans/2026/december/the-", "  login.md and carry it out"], [[`${PLAN}invoice.md and carry it out`], [`${PLAN}login.md and carry it out`]], 1],
   ["also where both go on for long, and one ends sooner", ["❯ Read the plan in ~/workspace/shop/plans/2026/december/the-", "  login.md and carry it out"], [[`${PLAN}login.md`], [`${PLAN}login.md and carry it out`]], 1],
+  ["on a small terminal by the few lines that have room there", ["● Step 11 is done and checked.", "● Step 12 is done and checked.", "❯", "⏸ manual mode on"], [login, Array.from({ length: 12 }, (_, at) => `Step ${at + 1} is done and checked.`)], 1],
+  ["but not where there would be room for more of them", ["Step 10 is done and checked.", "Step 11 is done and checked.", ...Array.from({ length: 12 }, (_, at) => `Somebody else's line ${at}, as long as these.`)], [login, Array.from({ length: 12 }, (_, at) => `Step ${at + 1} is done and checked.`)], -1],
+  ["below a diagram by its last lines alone", [...Array.from({ length: 12 }, (_, at) => `│ Some box of the diagram, number ${at} │`), "● Step 11 is done and checked.", "● Step 12 is done and checked."], [login, Array.from({ length: 12 }, (_, at) => `Step ${at + 1} is done and checked.`)], 1],
+  ["or by its last one and what was asked before the diagram", ["› Draw the way of an order", "  See also src/app.ts and the report."], [login, ["Draw the way of an order", ...Array.from({ length: 12 }, (_, at) => `A -> B${at}`), "See also src/app.ts and the report."]], 1],
+  ["a formula as a terminal draws it", ["Thus a² + b² = c² in each of them"], [login, ["Thus $a^2 + b^2 = c^2$ in each of them"]], 1],
   ["nothing to compare", ["Welcome back!"], [[], login], -1],
 ] as const)("knows a terminal's record: %s", (_, lines, records, expected) => {
   expect(belongs(shown(...lines), records).at).toBe(expected);
@@ -24,9 +29,9 @@ it.each([
 it("stays in a conversation where another, that began as it did, has the words said just now", () => {
   const own = ["Fix the button", "The button is fixed. All tests pass."], fork = [...own, "Go on", "The next button is fixed too."];
   const just = shown(...own, "❯ Go on");
-  expect(belongs(just, [own, fork], 0, true)).toEqual({ at: 0, ahead: true });
+  expect(belongs(just, [own, fork], 0, true)).toMatchObject({ at: 0, ahead: true });
   // nor are words that stand in the line, and are not sent yet, anybody's
-  expect(belongs(just, [own, fork], 0, true, "Go on")).toEqual({ at: 0, ahead: false });
+  expect(belongs(just, [own, fork], 0, true, "Go on")).toMatchObject({ at: 0, ahead: false });
   expect(belongs(shown("❯ Go on"), [["Go on", "It goes on."]], 0, true, "Go on").at).toBe(-1);
   // it went on with the other one: just now, or while nobody looked
   expect(belongs(shown(...fork), [own, fork], 0, true).at).toBe(1);
@@ -34,6 +39,32 @@ it("stays in a conversation where another, that began as it did, has the words s
   // one that only says "ok" too is no fork
   const other = ["ok", "Write the invoice", "The invoice is written.", "And the reminder", "One moment."];
   expect(belongs(shown("Fix it", ...other.slice(0, -1)), [["Fix it", "ok"], other], 0, true).at).toBe(1);
+});
+
+it("tells two agents that gave the same long answer apart by what was said before it, and by what is known, or likelier, where nothing else is there", () => {
+  const same = Array.from({ length: 14 }, (_, at) => `Step ${at + 1} is done and checked.`), one = ["Build the shop", ...same, ...same], two = ["Build the blog", ...same];
+  for (const [known, just] of [[-1, false], [0, true], [1, true]] as const) {
+    expect(belongs(shown(...two, "❯"), [one, two], known, just)).toMatchObject({ at: 1, ahead: false });
+    // the last line is drawn otherwise than it was written
+    expect(belongs(shown(...same.slice(0, -1), "Step fourteen"), [one, two], known, just)).toMatchObject({ at: Math.max(known, 0), ahead: false });
+  }
+  // nor do words that stand in the line, and are not sent yet
+  expect(belongs(shown(...same, "❯ Go on"), [["Build the shop", ...same], ["Go on", ...same]], 0, true, "Go on").at).toBe(0);
+  // one that has all that is there, and less besides, is no more this pane's than the known one
+  const three = ["Read the plan", "Build the shop"], more = [...three, "The door is drawn otherwise", "And so is the window"];
+  expect(belongs(shown(...three), [[...three, "Something that is not there"], more], 1, true)).toEqual({ at: 1, ahead: false, thin: true });
+});
+
+it("takes no row that anybody may have for a conversation where its newest line alone has no room", () => {
+  const long = Array.from({ length: 90 }, (_, at) => `word${at}`).join(" "), others = Array.from({ length: 10 }, (_, at) => `Step ${at + 1} is done and checked.`);
+  const small = shown("word70 word71 word72", "yes", "commit it", "word73 word74");
+  expect(belongs(small, [[...others, "yes", "commit it", long]]).at).toBe(-1);
+  expect(belongs(small, [[...others, "yes", long]], 0).at).toBe(-1);
+  // the known one is there by its last line alone where that is a long one, and that is little where the program itself says otherwise
+  const end = "All ten steps are done, checked and written down in the plan.";
+  expect(belongs(end, [[...others, end], login], 0)).toEqual({ at: 0, ahead: false, thin: true });
+  expect(belongs(shown("Draw the way of an order", "│ a box │", "Done."), [[...others, "Done."], ["Draw the way of an order", ...others.map((line) => `${line} -> `), "Done."]], 0).at).toBe(1);
+  expect(belongs(shown(...others), [others, login], 0).thin).toBe(false);
 });
 
 it("knows the call that a dialog shows a part of", () => {

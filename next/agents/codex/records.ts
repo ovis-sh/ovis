@@ -14,16 +14,16 @@ function threads(): Database | null {
   return list ? new Database(join(HOME, list), { readonly: true }) : null;
 }
 
-/** The conversation herdr or its command names, then this folder's and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
+/** The conversation herdr names, then this folder's, the one its command names among them as `/new` leaves that, and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
 function newest({ folder, processes, session, past }: Running): string[] {
   const words = processes.flatMap(({ argv }) => argv);
   const named = [session ?? "", words[words.indexOf("resume") + 1] ?? ""].map((name) => /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/.exec(name)?.[0] ?? "");
   using list = threads();
   if (!list) return [];
   // the rest is what programs and Codex's own helpers said to it
-  return list.query<{ path: string }, string[]>(`SELECT rollout_path AS path FROM threads
+  return list.query<{ path: string }, string[]>(`SELECT path FROM (SELECT rollout_path AS path, id, cwd IN (?3, '\\\\?\\' || ?3) AS here, updated_at AS at FROM threads
     WHERE id IN (?1, ?2) OR (source IN ('cli', 'vscode') AND archived = 0)
-    ORDER BY id = ?1 DESC, id = ?2 DESC, cwd IN (?3, '\\\\?\\' || ?3) DESC, updated_at DESC LIMIT 40`).all(...named as [string, string], folder).map(({ path }) => path).filter((path) => existsSync(path) || (past && existsSync(`${path}.zst`)));
+    ORDER BY id IN (?1, ?2) DESC, here DESC, at DESC LIMIT 40) ORDER BY id = ?1 DESC, (id = ?2 OR here) DESC, at DESC`).all(...named as [string, string], folder).map(({ path }) => path).filter((path) => existsSync(path) || (past && existsSync(`${path}.zst`)));
 }
 
 const about: Records["about"] = (record) => {
@@ -90,6 +90,25 @@ function said(content: unknown, at: number | null): Told[] {
   return answers || held.pictures ? [{ type: "user", at, text: answers, files: [], ...held, ...reply && { during: true } }] : [];
 }
 
+/** The patches in a script, out of the quotes they are written in, and what stands around them; none where the end of one is missing. */
+function patchesIn(script: string): { patches: string[]; around: string } {
+  const patches: string[] = [];
+  let around = "", at = 0;
+  for (let from; (from = script.indexOf("*** Begin Patch", at)) >= 0;) {
+    const quote = script[from - 1];
+    if (quote !== '"' && quote !== "`" && quote !== "'") return { patches: [...patches, script.slice(from)], around: around + script.slice(at, from) };
+    let end = from;
+    while (end < script.length && script[end] !== quote) end += script[end] === "\\" ? 2 : 1;
+    if (end >= script.length) return { patches: [], around: script };
+    const inside = script.slice(from, end);
+    patches.push(/String\.raw`$/.test(script.slice(0, from)) ? inside : unquoted(inside));
+    around += `${script.slice(at, from)}…`;
+    at = end;
+  }
+  return { patches, around: around + script.slice(at) };
+}
+const unquoted = (text: string): string => text.replace(/\\(u[\da-f]{4}|[^])/gi, (_, sign: string) => sign.length > 1 ? String.fromCharCode(parseInt(sign.slice(1), 16)) : ({ n: "\n", t: "\t", r: "\r" })[sign] ?? sign);
+
 /** What a tool was given: JSON, or a script or a patch as it is. */
 function inputOf(given: unknown): Json {
   if (typeof given !== "string") return {};
@@ -97,11 +116,11 @@ function inputOf(given: unknown): Json {
     const { cmd, ...rest } = JSON.parse(given);
     return cmd === undefined ? rest : { command: cmd, ...rest };
   } catch {
-    const files = [...given.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(([, file]) => file);
+    const { patches, around } = patchesIn(given), patch = patches.length > 0 ? patches.join("\n") : given, files = [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(([, file]) => file);
     // a script is known by the first command it runs
     const [, , cmd] = /\bcmd["']?\s*:\s*(["'`])((?:\\[^]|(?!\1)[^\\])*)\1/.exec(given) ?? [];
     const command = cmd?.replace(/\\([^])/g, (_, char: string) => ({ n: "\n", t: "\t" })[char] ?? char);
-    return files.length > 0 ? { path: files.join(", "), patch: given } : { ...command ? { command } : {}, script: given };
+    return files.length > 0 ? { path: files.join(", "), patch, ...patches.length > 0 && /\btools(?:\.|\[["'`])(?!apply_patch\b)/.test(around) && { script: around } } : { ...command ? { command } : {}, script: given };
   }
 }
 
