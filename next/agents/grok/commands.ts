@@ -12,6 +12,6 @@ const OWN = {
 export async function commands(folder: string): Promise<Command[]> {
   const home = process.env["GROK_HOME"] || join(homedir(), ".grok");
   const roots = [...(await upwards(folder)).flatMap((at) => [".grok", ".agents", ".claude", ".cursor"].map((kind) => join(at, kind))), home, ...[".claude", ".cursor", ".agents"].map((kind) => join(homedir(), kind)), join(home, "bundled")];
-  const found = await Promise.all(roots.flatMap((root) => [skills(join(root, "skills"), { deep: 4, named: true }), files(join(root, "commands"))]));
+  const found = await Promise.all(roots.flatMap((root) => [skills(join(root, "skills"), { deep: 4, named: true }), files(join(root, "commands"), { deep: 1 })]));
   return listed(own(OWN), found.flat());
 }

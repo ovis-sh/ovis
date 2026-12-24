@@ -16,7 +16,8 @@ const OWN = {
 /** Its own, the command files, and the skills it finds in the folders of others as well. */
 export async function commands(folder: string): Promise<Command[]> {
   const agent = process.env["PI_CODING_AGENT_DIR"] || join(homedir(), ".omp", "agent"), project = await upwards(folder), claude = join(homedir(), ".claude");
-  const roots = [...project.map((at) => join(at, ".omp")), agent, claude, ...project.map((at) => join(at, ".claude")), ...project.flatMap((at) => [join(at, ".agent"), join(at, ".agents")]), join(homedir(), ".agents")];
+  // those of the person for Claude it takes only where its settings say so
+  const roots = [...project.map((at) => join(at, ".omp")), agent, ...project.map((at) => join(at, ".claude")), ...project.flatMap((at) => [join(at, ".agent"), join(at, ".agents")]), join(homedir(), ".agents")];
   const [found, written] = await Promise.all([Promise.all(roots.map((root) => skills(join(root, "skills"), { named: true }))), Promise.all([join(folder, ".omp"), agent, claude, join(folder, ".claude")].map((root) => files(join(root, "commands"))))]);
-  return listed(own(OWN), written.flat(), found.flat().map((skill) => ({ ...skill, name: `skill:${skill.name}` })));
+  return listed(own(OWN), written.flat(), found.flat().map((skill) => ({ ...skill, name: `skill:${skill.name}`, inside: true as const })));
 }

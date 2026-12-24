@@ -18,14 +18,14 @@ const typing = matchMedia("(pointer: fine) and (min-width: 769px)");
 type Command = Commands["commands"][number];
 
 const written = ({ name, sign }: Command): string => (sign ?? "/") + name;
-/** The word before `caret` that may be a command, and where it begins. */
-function begun(text: string, caret: number): { word: string; from: number } | null {
-  const word = /(?:^|\s)([/$@]\S*)$/.exec(text.slice(0, caret))?.[1];
-  return word === undefined ? null : { word, from: caret - word.length };
+/** The word the caret stands in, as far as it is typed, with where it begins and ends, if it may be a command: no price is, and no path one goes back into. */
+function begun(text: string, caret: number): { typed: string; from: number; to: number } | null {
+  const typed = /(?:^|\s)([/$](?!\d)\S*)$/.exec(text.slice(0, caret))?.[1], rest = /^\S*/.exec(text.slice(caret))![0];
+  return typed === undefined || rest.includes("/") ? null : { typed, from: caret - typed.length, to: caret + rest.length };
 }
 /** The commands that begin with that word, and after them, where it begins the message, those that only contain it. */
-function matching(commands: readonly Command[], { word, from }: { word: string; from: number }): Command[] {
-  const typed = word.toLowerCase(), at = (command: Command): number => (command.sign ?? "/") === typed[0] ? command.name.toLowerCase().indexOf(typed.slice(1)) : -1;
+function matching(commands: readonly Command[], { typed, from }: { typed: string; from: number }): Command[] {
+  const [sign, name] = [typed[0], typed.slice(1).toLowerCase()], at = (command: Command): number => (command.sign ?? "/") === sign ? command.name.toLowerCase().indexOf(name) : -1;
   return [...commands.filter((command) => at(command) === 0 && (from === 0 || command.inside)), ...from === 0 ? commands.filter((command) => at(command) > 0) : []];
 }
 
@@ -58,15 +58,15 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
 
   const [commands, setCommands] = useState<readonly Command[]>([]);
-  const [caret, setCaret] = useState(0), signs = !asked && /(?:^|\s)[/$@]/.test(draft.text);
+  const [caret, setCaret] = useState(0), signs = !asked && /(?:^|\s)[/$](?!\d)/.test(draft.text);
   const aside = useAside(!asked && draft.text.trimStart().startsWith("/"));
   useEffect(() => {
     if (!signs) return;
-    let here = true;
+    const over = new AbortController();
     // an agent without a list has no menu; the command is typed as before
-    fetch(`${at}/commands`).then(async (answer) => { if (answer.ok && here) setCommands(Commands.parse(await answer.json()).commands); }).catch(() => {});
-    return () => { here = false; setCommands([]); };
-  }, [at, signs, pane.agent?.id]);
+    fetch(`${at}/commands`, { signal: over.signal }).then(async (answer) => { if (answer.ok) setCommands(Commands.parse(await answer.json()).commands); }).catch(() => {});
+    return () => { over.abort(); setCommands([]); };
+  }, [at, signs, pane.agent?.id, pane.folder]);
   const word = signs && closed !== draft.text ? begun(draft.text, caret) : null, menu = word ? matching(commands, word) : [];
   const chosen = Math.min(marked, menu.length - 1);
 
@@ -88,8 +88,8 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
   const attach = (files: Iterable<File>): void => asked ? setRefused(t.why.question) : write(box.current!.value, [...drafts.of(draftKey).files, ...files]);
   const put = (text: string, caret = text.length): void => { box.current!.value = text; write(text); box.current!.focus(); box.current!.setSelectionRange(caret, caret); setCaret(caret); };
   const choose = (command: Command): void => {
-    const text = box.current!.value, before = `${text.slice(0, word!.from)}${written(command)} `;
-    put(before + text.slice(caret).replace(/^\s/, ""), before.length);
+    const text = box.current!.value, { from, to } = word!, before = text.slice(0, from) + written(command), rest = text.slice(to);
+    put(`${before}${rest.startsWith(" ") ? "" : " "}${rest}`, before.length + 1);
   };
 
   // as on the card: what was sent just as the question came was not meant for it, nor an answer for what stood here once it went
@@ -168,7 +168,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
     // Enter that ends a syllable or picks a Chinese character. Safari says so only by the number
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (menu.length > 0) {
-      const pick = event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && written(menu[chosen]!) !== word!.word);
+      const pick = event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && written(menu[chosen]!) !== draft.text.slice(word!.from, word!.to));
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
       if (step) setMarked((chosen + step + menu.length) % menu.length);
       else if (pick) choose(menu[chosen]!);

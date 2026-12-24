@@ -309,7 +309,7 @@ export const AsideAnswer = z.union([z.object({ answer: z.string(), retold: z.opt
 export type AsideAnswer = z.infer<typeof AsideAnswer>;
 
 /** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/`, or this `sign`, and one of these names; or has it anywhere, where it counts `inside`. */
-export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string(), sign: z.optional(z.enum(["$", "@"])), inside: z.optional(z.literal(true)) })) });
+export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) })) });
 export type Commands = z.infer<typeof Commands>;
 
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */

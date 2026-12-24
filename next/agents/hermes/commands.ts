@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import type { Command } from "../agent.ts";
-import { listed, own, skills } from "../commands.ts";
+import { listed, own, skills, yaml } from "../commands.ts";
 import { STORE } from "./records.ts";
 
 const OWN = {
@@ -15,5 +15,7 @@ const OWN = {
 
 /** Written in small letters with a line between the words. */
 const plain = (name: string): string => name.toLowerCase().replace(/[ _]/g, "-").replace(/[^\p{L}\p{N}-]/gu, "").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "");
-export const commands = async (): Promise<Command[]> =>
-  listed(own(OWN), (await skills(join(dirname(STORE), "skills"), { deep: 5, named: true })).map((skill) => ({ ...skill, name: plain(skill.name) })).filter(({ name }) => name));
+export async function commands(): Promise<Command[]> {
+  const home = dirname(STORE), { disabled } = Object((await yaml(join(home, "config.yaml")))["skills"]) as { disabled?: unknown }, off = Array.isArray(disabled) ? disabled : [];
+  return listed(own(OWN), (await skills(join(home, "skills"), { deep: 5, named: true })).flatMap((skill) => off.includes(skill.name) || !plain(skill.name) ? [] : [{ ...skill, name: plain(skill.name) }]));
+}

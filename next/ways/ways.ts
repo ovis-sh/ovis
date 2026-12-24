@@ -635,9 +635,26 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await box(page).inputValue(), "/compact ");
     // in the middle of one only what counts there, and only from its beginning
     await box(page).fill("고친 뒤 /c");
-    await box(page).fill("고친 뒤 /r");
+    equal(await rows.count(), 0);
+    // what stands before and after it stays, down to the end of the line
+    const back = async (steps: number): Promise<void> => { for (let i = 0; i < steps; i++) await page.keyboard.press("ArrowLeft"); };
+    await box(page).fill("고친 뒤 /rev\n그리고 끝");
+    await back(6);
     await see(rows.filter({ hasText: "/review" }));
     equal(await rows.count(), 1);
+    await page.keyboard.press("Escape");
+    equal(await rows.count(), 0);
+    await box(page).fill("고친 뒤 /rev 그리고");
+    await back(5);
+    await see(rows.filter({ hasText: "/review" }));
+    await page.keyboard.press("Tab");
+    equal(await box(page).inputValue(), "고친 뒤 /review 그리고");
+    // a path and a price are none
+    await box(page).fill("/usr/bin");
+    await back(7);
+    equal(await rows.count(), 0);
+    await box(page).fill("값은 $5");
+    equal(await rows.count(), 0);
     await box(page).fill("$");
     await rows.filter({ hasText: "$deploy" }).tap();
     equal(await box(page).inputValue(), "$deploy ");
