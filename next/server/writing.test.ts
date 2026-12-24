@@ -1,6 +1,7 @@
 import { expect, it, setSystemTime } from "bun:test";
 import { readFileSync } from "node:fs";
-import type { Records } from "../agents/agent.ts";
+import type { Agent, Records } from "../agents/agent.ts";
+import { agentOf } from "../agents/index.ts";
 import type { Entry, Writing as Told } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import { createNext, type Host } from "./index.ts";
@@ -12,17 +13,17 @@ const LOOKS = readFileSync(new URL("../agents/claude/recordings/2.1.357-writes-t
 const [FIRST, SECOND] = ["먼저 테스트를 돌려 보겠습니다.", "세 개가 통과했습니다. 이제 앞쪽을 봅니다.\n\n`src`를 읽는 중입니다."] as const;
 const text = (id: string, words: string): Entry => ({ type: "text", id, at: null, text: words });
 
-/** Claude Code in one pane, whose screen and record the test sets; without a screen it has ended. */
-function pc(host: Host | null = null) {
-  const now = { screen: LOOKS[0] as string | undefined, entries: [{ type: "user", id: "1", at: null, text: "답해 주세요 [tools]", files: [] }] as Entry[], looks: 0, status: "working" as "working" | "idle" };
+/** An agent in one pane, whose screen and record the test sets; without a screen it has ended. */
+function pc(host: Host | null = null, agent = "claude") {
+  const now = { conversation: "c", screen: LOOKS[0] as string | undefined, entries: [{ type: "user", id: "1", at: null, text: "답해 주세요 [tools]", files: [] }] as Entry[], looks: 0, status: "working" as "working" | "idle" };
   const none = (): never => { throw new Error("Nothing else is asked for"); };
   const runtime: Runtime = {
     kind: "herdr", state: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none,
-    read: async () => ({ version: "1", workspaces: [], tabs: [], marks: new Map([["p", "1"]]), panes: [{ kind: "pane", id: "p", agent: now.screen === undefined ? null : { id: "claude", name: "Claude Code" }, status: now.status, given: null, titled: null, terminal: "1", folder: "/shop" }] }),
+    read: async () => ({ version: "1", workspaces: [], tabs: [], marks: new Map([["p", "1"]]), panes: [{ kind: "pane", id: "p", agent: now.screen === undefined ? null : { id: agent, name: agent }, status: now.status, given: null, titled: null, terminal: "1", folder: "/shop" }] }),
     screen: async () => { now.looks++; return now.screen ?? ""; },
   };
   const records = { mark: async () => String(now.entries.length), read: async () => ({ entries: now.entries, shown: [], before: null, after: "end" }) } as unknown as Records;
-  const chats = { marks: async () => new Map(), find: async () => ({ chat: { conversation: "c", records, record: "r", sure: true, agrees: true } }) } as unknown as Chats;
+  const chats = { marks: async () => new Map(), writes: new Map(), find: async () => ({ chat: { conversation: now.conversation, records, record: now.conversation, sure: true, agrees: true } }) } as unknown as Chats;
   return { now, next: createNext(runtime, null, host, chats) };
 }
 type Next = ReturnType<typeof createNext>;
@@ -71,6 +72,32 @@ it("tells what an agent writes until its record has it, and what it writes then"
   await until(async () => one.words.get(" p") === "");
   expect(one.events.map((event) => event.text)).toEqual(["", FIRST, "", SECOND, ""]);
 }, 15_000);
+
+it("tells the words of an agent that says them itself, each in the conversation that it is written in", async () => {
+  const codex = agentOf("codex")!, { tells } = codex, hears = new Map<string | null, Parameters<NonNullable<Agent["tells"]>>[1]>();
+  try {
+    Object.assign(codex, { tells: ((record, hear) => { hears.set(record, hear); return () => hears.delete(record); }) satisfies Agent["tells"] });
+    const { now, next } = pc(null, "codex");
+    await using one = await page(next, "one");
+    await one.look({ pane: "p" });
+    await until(() => hears.has("c"));
+    hears.get("c")!({ part: 1, text: "The **first" });
+    await until(() => one.words.get(" p") === "The first");
+    hears.get("c")!({ part: 1, text: "The **first** one.", over: true });
+    await until(() => one.words.get(" p") === "The **first** one.");
+    expect(one.events.at(-1)).toMatchObject({ conversation: "c", after: "1" });
+    // the person goes on in another conversation, whose texts are counted anew
+    now.conversation = "d";
+    hears.get("c")!(null);
+    await until(() => hears.has("d"));
+    expect([...hears.keys()]).toEqual(["d"]);
+    hears.get("d")!({ part: 1, text: "Another" });
+    await until(() => one.words.get(" p") === "Another");
+    expect(one.events.at(-1)).toMatchObject({ conversation: "d" });
+    now.screen = undefined;
+    await until(() => hears.size === 0 && one.words.get(" p") === "");
+  } finally { Object.assign(codex, { tells }); }
+});
 
 it("does not tell again what the record had before somebody looked", async () => {
   const { now, next } = pc();
