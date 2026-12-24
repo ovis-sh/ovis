@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import { createPortal } from "react-dom";
 import { addressIn } from "../address.ts";
 import { looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../../packages/terminal/index.ts";
-import { Uploaded } from "../../protocol/v1.ts";
+import { Chat, Entry, known, Uploaded } from "../../protocol/v1.ts";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { cameAlone } from "../go.ts";
@@ -54,6 +54,10 @@ export function TerminalFace({ pc, pane, drafts, front, offer }: FaceProps) {
       if (left) return;
       open = new TerminalBox(room.current!, host.current!, {
         url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, keeps, pc: machine, pane: id, agent: () => agent.current, whole: () => whole.current,
+        said: async () => {
+          const answer = await fetch(`${address}/v1/panes/${encodeURIComponent(id)}/chat`);
+          return known(Entry, Chat.parse(await answer.json()).entries).flatMap((one) => one.type === "text" ? [one.text] : []);
+        },
         link: (target) => {
           const named = "url" in target ? addressIn(target.url) : target.file;
           if ("url" in target && !isLocalPage(named)) return void window.open(named, "_blank", "noopener");

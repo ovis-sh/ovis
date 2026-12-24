@@ -49,6 +49,8 @@ export interface Opened {
   /** Nothing is above what its agent shows (`Pane.whole`). */
   whole: () => boolean;
   link: (target: Link) => void;
+  /** What its agent has said last. */
+  said: () => Promise<readonly string[]>;
 }
 
 /** These mark text under the mouse themselves. What Codex copies does not arrive through herdr 1, so with that it is a choice. */
@@ -57,12 +59,25 @@ const MARK_THEMSELVES: ReadonlySet<string> = new Set(["opencode", ...settings.co
 const LEFT_MS = 1_000, UNUSED_MS = 10_000;
 /** A PC that has not made it another size by then does not do so any more. */
 const RESIZED_MS = 1_000;
+/** A copy waits no longer for what the agent said. */
+const SAID_MS = 1_000;
 /** Lines of the history asked for at once. */
 const HISTORY_LINES = 5_000;
 /** What moves the old lines where herdr 1 keeps them: a step of the wheel as a program is told of it, 64 up and 65 down, or a whole screen with a key. */
 const WHEEL = /^\p{Cc}\[(?:<6([45]);|([56])~)/u;
 const SETTLED_MS = 100, NOTE_MS = 2_000;
 const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
+
+/**
+ * The browser takes a copy only at once: it holds the place for `late`, what is to be there in place of `text` a moment
+ * later. "early": it does no such thing, and `text` is there.
+ */
+async function copyLate(text: string, late: Promise<string>): Promise<boolean | "early"> {
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": late.then((text) => new Blob([text], { type: "text/plain" })) })]);
+    return true;
+  } catch { return await copy(text) && "early"; }
+}
 
 /** The fonts it is measured with; a slow line must not hold the terminal back for long. */
 export const fontsReady = (): Promise<unknown> =>
@@ -88,6 +103,9 @@ export class TerminalBox {
   /** It went there to show what was found, and goes back at once. */
   #jumped = false;
   #marking = false;
+  #said: readonly string[] = [];
+  /** null: it is here. */
+  #hearing: Promise<void> | null = null;
   #touch: ReturnType<typeof attachTouch> | null = null;
   /** Two taps paste, as the paste button does. */
   pastes = (): void => {};
@@ -109,7 +127,8 @@ export class TerminalBox {
       noKey: () => this.note(t.noKey),
       typed: (bytes, mouse) => this.#typed(bytes, mouse),
       link: opened.link,
-      marked: (text) => void this.copy(text),
+      said: () => this.#said,
+      marked: (text) => this.#marked(text),
       // the other way to copy takes the focus, in the middle of what somebody types: that is for a tap
       copies: (text) => { if (settings.copies) void (async () => navigator.clipboard.writeText(text))().catch(() => this.#show({ copy: text })); },
       secret: (question) => this.#show({ question }),
@@ -136,6 +155,10 @@ export class TerminalBox {
       },
     });
 
+    // whoever begins to mark something will want it as it was said
+    const presses = ({ button }: MouseEvent): void => { if (button === 0 && !touch) this.#hear(); };
+    host.addEventListener("mousedown", presses, { capture: true });
+    this.#off.push(() => host.removeEventListener("mousedown", presses, { capture: true }));
     const boxes = new ResizeObserver(this.#fit);
     boxes.observe(box);
     const themes = new MutationObserver(() => {
@@ -154,10 +177,11 @@ export class TerminalBox {
       size: () => this.#wanted,
       resize: (size, done) => { this.#wanted = size; this.#fit(); if (done) keepSize(size); },
       marks: (active) => {
+        if (active && !this.#marking) this.#hear();
         this.#marking = active;
         this.#look();
         const text = active ? "" : this.view.marked();
-        if (text) void this.copy(text);
+        if (text) this.#marked(text);
       },
       tapped: () => {
         if (this.#shown.marks) { this.unmark(); return true; }
@@ -223,11 +247,23 @@ export class TerminalBox {
   /** The size of letters somebody chose, whatever it takes to show a larger terminal whole. */
   get size(): number { return this.#wanted; }
   unmark(): void { this.view.mark(null); this.#look(); }
-  async copy(text: string): Promise<void> {
+  #hear(): void {
+    if (!this.opened.agent() || this.#hearing) return;
+    const over = new Promise<void>((done) => setTimeout(done, SAID_MS));
+    const hearing = this.#hearing = Promise.race([over, this.opened.said().then((said) => { this.#said = said; }, () => {})]).then(() => {
+      if (this.#hearing === hearing) this.#hearing = null;
+      if (!this.#closed) this.#look();
+    });
+  }
+  #marked(text: string): void {
+    // only of several lines can one be a part of another
+    void this.copy(text, text.includes("\n") ? this.#hearing?.then(() => this.#closed ? text : this.view.marked() || text) : undefined);
+  }
+  async copy(text: string, late?: Promise<string>): Promise<void> {
     // a finger held on an empty place marks a blank
     if (!text) return;
     this.#show({ copy: null });
-    const typing = document.activeElement === this.view.field, done = await copy(text);
+    const typing = document.activeElement === this.view.field, done = await (late ? copyLate(text, late) : copy(text));
     if (this.#closed) return;
     // without HTTPS a copy takes the focus, and the keyboard with it. Who is somewhere else by now stays there
     if (typing && document.activeElement === document.body) this.view.focus();

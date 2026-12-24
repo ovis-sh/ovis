@@ -78,6 +78,12 @@ const wordAt = (page: Page, word: string): Promise<At> => face(page).evaluate((f
   }
   throw new Error(`${word} does not show`);
 }, word);
+/** The same of one that is about to be drawn, or drawn anew. */
+const drawnAt = async (page: Page, word: string): Promise<At> => {
+  let at: At | null = null;
+  await until(async () => (at = await wordAt(page, word).catch(() => null)) !== null);
+  return at!;
+};
 /** A phone's keyboard takes the lower part of what shows. */
 const keyboard = (page: Page, up: boolean): Promise<void> => page.evaluate((up) => {
   Object.defineProperty(visualViewport, "height", { configurable: true, get: () => innerHeight - (up ? 300 : 0) });
@@ -1281,6 +1287,41 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.dblclick(...await wordAt(page, "done"));
     await until(async () => await page.evaluate("taken.at(-1)") === "done");
     deepEqual(await page.evaluate("taken"), ["deploy", "done"]);
+  } },
+  "what an agent said is copied in its own lines, and not in those the edge of the terminal made": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(`globalThis.taken = []; Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: async (text) => { taken.push(text); }, write: async ([item]) => { taken.push(await (await item.getType("text/plain")).text()); },
+    } });`);
+    const said = "The refund is sent twice when the first answer is lost, so each one has a key now.", then = "Tests pass.";
+    pc.another("pay", talk({ type: "user", text: "Why?" }, { type: "text", text: `${said}\n${then}` }));
+    const terminal = pc.terminal("pay");
+    terminal.grid = { columns: 44, rows: 20 };
+    terminal.print(`${MOUSE}\u23fa The refund is sent twice when the first\r\n  answer is lost, so each one has a key now.\r\n  Tests pass.\r\n$ `);
+    let ends: [At, At] | undefined;
+    const take = async (): Promise<unknown> => {
+      // what is marked by then is drawn in parts
+      ends ??= [await drawnAt(page, "The"), await drawnAt(page, "pass.")];
+      const [[x, y], to] = ends, before = await page.evaluate<number>("taken.length");
+      await page.mouse.move(x - 8, y);
+      await page.mouse.down();
+      await page.mouse.move(...to, { steps: 5 });
+      await page.mouse.up();
+      await until(async () => await page.evaluate<number>("taken.length") > before);
+      return page.evaluate("taken.at(-1)");
+    };
+    // also where it was let go of before anybody knew what was said
+    await page.route("**/v1/panes/pay/chat*", async (route) => { await Bun.sleep(300); await route.continue(); });
+    await page.addInitScript(`localStorage["ovis:terminal-display-mode"] = '"original"'`);
+    await open(TERMINAL);
+    await shows(page, "Tests");
+    const first = String(await take());
+    ok(first.startsWith(said + "\n  Tests"), first);
+    await page.unroute("**/v1/panes/pay/chat*");
+    equal(String(await take()), first);
+    // a line of a shell ends where it ends
+    pc.change("pay", { agent: null });
+    await until(async () => String(await take()).split("\n").length === 3);
   } },
   "a file's name and an address in the output are links, the address without the Korean right behind it": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");

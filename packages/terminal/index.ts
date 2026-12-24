@@ -62,6 +62,8 @@ export interface TerminalOptions extends Look, TypingOptions {
   /** whether the program marks text under the mouse by itself (OpenCode, within the panel a drag begins in) */
   marksItself: () => boolean;
   link: (target: Link) => void;
+  /** what the agent has said, as far as that is known: where a copy ends a line that goes on there, it was only the edge of the screen */
+  said: () => readonly string[];
   /** the person marked `text` with the mouse and let go */
   marked: (text: string) => void;
   /** the program copies `text` (OSC 52) */
@@ -234,7 +236,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   const marked = (): string => {
     const agent = options.agent();
     const raw = text.getSelection();
-    return trimCopiedText(agent ? unwrapAgentRows(raw, term.cols, text.getSelectionPosition()?.start.x ?? 0, []) : raw);
+    return trimCopiedText(agent ? unwrapAgentRows(raw, term.cols, text.getSelectionPosition()?.start.x ?? 0, options.said()) : raw);
   };
   let pressed: { cell: Cell; click: MouseEventInit | null } | null = null;
   on(host, "mousedown", (event) => {
@@ -498,7 +500,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     /** the marked text as it is copied, "" with none */
     marked: (): string => text.hasSelection() ? marked() : "",
     /** what shows and up to 600 lines above it as plain text, for a phone to mark by itself */
-    plain: (): string => extractNativeSelectText(text, term.cols, { endRow: Math.max(text.getSelectionPosition()?.end.y ?? 0, text.viewportY + term.rows - 1), agent: options.agent() !== null }),
+    plain: (): string => extractNativeSelectText(text, term.cols, { endRow: Math.max(text.getSelectionPosition()?.end.y ?? 0, text.viewportY + term.rows - 1), agent: options.agent() !== null, assistantTexts: options.said() }),
     /** where the marked text begins and ends within `box`, null when that is out of sight */
     handles: (box: HTMLElement): Handles | null =>
       computeHandleRects([...host.querySelectorAll(".xterm-selection div")].map((node) => node.getBoundingClientRect()), box.getBoundingClientRect()),
