@@ -101,6 +101,8 @@ export class TerminalConnection {
   #hidden = 0;
   /** The PC was told that nobody is here. */
   #behind = false;
+  /** The terminal is to have the size that is wanted here: it had it last, or somebody came since. */
+  #mine = true;
   #looks: ViewerWord | undefined;
 
   /** `url`: the pane's socket. `fit`: whether the terminal is to have `grid` also while others look at it. */
@@ -211,9 +213,10 @@ export class TerminalConnection {
     // a new one takes its place: until that is greeted there is none
     if (this.#line.state === "live") this.#show({ state: "lost", since: Date.now() });
     const { columns, rows } = this.grid;
-    this.#behind = !isHere();
+    const late = this.#mark !== undefined && !this.#mine && !this.#take && this.#wish === this.#told.wish;
+    this.#behind = !isHere() || late;
     const asked = {
-      viewer: this.#viewer, columns: String(columns), rows: String(rows), history: String(this.history), wish: String(this.#wish), ...this.#fit ? { fit: this.#fit } : {}, ...this.#behind ? { behind: "1" as const } : {},
+      viewer: this.#viewer, columns: String(columns), rows: String(rows), history: String(this.history), wish: String(this.#wish), ...this.#fit ? { fit: this.#fit } : {}, ...this.#behind ? { behind: "1" as const } : {}, ...late ? { late: "1" as const } : {},
       ...this.#mark === undefined ? {} : { mark: this.#mark }, ...this.#blank ? {} : { seen: String(this.#came) }, ...this.#take ? { take: "1" as const } : {},
     } satisfies TerminalQuery;
     const socket = openSocket(`${this.url}?${new URLSearchParams(asked)}`), before = this.#socket;
@@ -247,11 +250,14 @@ export class TerminalConnection {
     this.#connect();
   };
   #front = (): void => {
+    if (this.#line.state !== "live") this.#mine = true;
     if (this.#behind && this.#say({ type: "front" })) this.#behind = false;
   };
   #look = (): void => {
     if (document.hidden) { this.#hidden = Date.now(); return; }
-    if (Date.now() - this.#hidden > AWAY_MS || this.#line.state !== "live") this.#back();
+    if (Date.now() - this.#hidden <= AWAY_MS && this.#line.state === "live") return;
+    this.#mine = true;
+    this.#back();
   };
 
   #hear(data: string | ArrayBuffer): void {
@@ -273,6 +279,7 @@ export class TerminalConnection {
     }
     if (word?.type === "shown" && this.#whole) {
       const { grid, whose, parts } = this.#whole;
+      this.#mine = whose === "yours";
       this.#whole = null;
       // the word that opened it and this one are shown with it
       this.#came++;
@@ -351,7 +358,7 @@ export class TerminalConnection {
     if (goes_on) this.#say({ type: "there" });
     this.#sized();
     // somebody came while it was opened
-    if (isHere()) this.#front();
+    if (isHere() && this.#mine) this.#front();
     if (this.#looks) this.#say(this.#looks);
     for (const typing of this.#typing) this.#send(typing);
   }

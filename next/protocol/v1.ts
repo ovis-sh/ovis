@@ -539,11 +539,13 @@ export type Begun = z.infer<typeof Begun>;
  *   watches        whoever looks may do no more than that, though the PC may that passes it on
  *   behind         nobody is at its window: with "always" it takes the size from nobody, and whoever wants one has it before.
  *                  It gets it with "front" or the first that is typed there, or once the others have gone
+ *   late           it comes back, and somebody else had the size before: that one may be about to come back too, so whoever
+ *                  is late waits some seconds until it wants any
  */
 export const TerminalQuery = z.object({
   viewer: id, seen: z.optional(z.coerce.number().check(z.int(), z.gte(0))),
   mark: z.optional(z.string().check(z.maxLength(100))),
-  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")), behind: z.optional(z.literal("1")),
+  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")), behind: z.optional(z.literal("1")), late: z.optional(z.literal("1")),
   wish: z._default(z.coerce.number().check(z.int(), z.gte(0)), 0),
   history: z._default(z.coerce.number().check(z.int(), z.gte(0), z.lte(100_000)), 0),
 });

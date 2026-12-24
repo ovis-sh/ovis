@@ -25,6 +25,8 @@ const COUNTED_MS = 24 * 60 * 60_000;
 /** What a connection is closed with that nobody needs any more, and one that its viewer is to open again. */
 const DONE = 1000;
 export const AGAIN = 1012;
+/** So long who comes back leaves the size to who had it before: once this server has begun anew they all come at once. */
+const LATE_MS = 3_000;
 /** How often it is seen whether somebody opened a window of herdr since. */
 const WATCH_MS = 2_000;
 
@@ -34,9 +36,9 @@ interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; 
 /**
  * Where a viewer is. `sizes`: it wants to size it; `alone`: only as long as nobody does on the PC itself, which `watching` sees.
  * `waits`: that too, but somebody else was there first. `behind`: nobody has been at its window since it came, so it takes the
- * size from nobody, and whoever wants one has it before: in `sizing` these come first.
+ * size from nobody, and whoever wants one has it before: in `sizing` these come first. `late`: until then it wants none.
  */
-interface Place { room: Room; grid: Grid; sizes: boolean; alone: boolean; waits: boolean; behind: boolean; watching?: ReturnType<typeof setInterval>; showing: Showing; looks?: Looks }
+interface Place { room: Room; grid: Grid; sizes: boolean; alone: boolean; waits: boolean; behind: boolean; late?: ReturnType<typeof setTimeout>; watching?: ReturnType<typeof setInterval>; showing: Showing; looks?: Looks }
 
 /** What its screen is made of. `told`: what it has not said to have seen; `seen`: how much came before that. */
 interface Showing { id: string; told: (string | Uint8Array)[]; seen: number; look?: Look; over?: true }
@@ -154,7 +156,7 @@ export class Terminals {
     return viewer;
   }
 
-  #place(pane: string, grid: Grid, { fit, take, behind }: z.output<typeof TerminalQuery>, types: boolean): Place {
+  #place(pane: string, grid: Grid, { fit, take, behind, late }: z.output<typeof TerminalQuery>, types: boolean): Place {
     const there = this.#rooms.get(pane);
     const room: Room = there ?? { pane, places: new Set(), sizing: [], terminal: Promise.resolve(this.#leaving.get(pane)).then(async () => {
       const free = !place.sizes || fit === "always" || !await this.runtime.watched(pane);
@@ -164,16 +166,30 @@ export class Terminals {
       this.#sizeOf(room, terminal);
       return terminal;
     }) };
-    const place: Place = { room, grid, sizes: types && fit !== undefined, alone: false, waits: false, behind: types && fit === "always" && behind !== undefined, showing: newShowing() };
+    const place: Place = { room, grid, sizes: types && fit !== undefined && late === undefined, alone: false, waits: false, behind: types && fit === "always" && behind !== undefined, showing: newShowing() };
     // what only windows have that nobody is at is there for whoever comes
     const free = room.sizing.length > 0 && room.sizing.every(({ behind }) => behind);
     this.#rooms.set(pane, room);
     room.places.add(place);
-    if (there && place.behind && room.sizing.length) room.sizing.unshift(place);
+    if (types && fit && late) place.late = setTimeout(() => void this.#late(place, fit === "always"), LATE_MS).unref();
+    else if (there && place.behind && room.sizing.length) room.sizing.unshift(place);
     else if (there) this.#size(place, place.sizes && (fit === "always" || free), undefined, place.behind);
     if (place.sizes && fit === "alone") this.#alone(place);
     else place.waits = types && fit === "alone";
     return place;
+  }
+
+  /** Who had the size came back meanwhile, here or beside this server; or else this one has it. */
+  async #late(place: Place, always: boolean): Promise<void> {
+    const { room } = place;
+    if (!room.sizing.length && await this.runtime.watched(room.pane).catch(() => true)) return;
+    // it left, or somebody was at it
+    if (!place.late || place.sizes || room.sizing.length && !always) return;
+    place.sizes = true;
+    if (room.sizing.length) return void room.sizing.unshift(place);
+    place.waits = false;
+    if (!always) this.#alone(place);
+    this.#size(place, true, undefined, place.behind);
   }
 
   /** The size it has goes to who looks on the PC. herdr-core gives it to whoever types; a window of herdr 1 would show the pane as it is here. */
@@ -383,6 +399,8 @@ function paint({ typist, sizing }: Room, terminal: Terminal): void {
 /** The size it has now is wanted whoever looks, or not any more. */
 function stopWatching(place: Place): void {
   clearInterval(place.watching);
+  clearTimeout(place.late);
+  delete place.late;
   place.alone = place.waits = false;
 }
 

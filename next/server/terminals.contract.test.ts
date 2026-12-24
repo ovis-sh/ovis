@@ -364,6 +364,34 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
   }, 30_000);
 });
 
+for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: gives the size back to who had it once this server has begun anew, whoever comes first`, async () => {
+  await using live = await start();
+  const sizes = join(live.root, "sizes"), pane = await live.open(live.root, ["sh", "-c", `while :; do now=$(stty size); [ "$now" = "$last" ] || echo "$now" >> ${sizes}; last=$now; sleep 0.02; done`]);
+  const all = async (): Promise<string[]> => (await Bun.file(sizes).text()).trim().split("\n");
+  const narrow = { viewer: "narrow", columns: "50", rows: "20" }, wide = { viewer: "wide", columns: "90", rows: "30", fit: "always" } as const;
+  const before = new Terminals(live.runtime, new Turns()), one = look(before, pane, { ...narrow, fit: "always" });
+  await one.size();
+  const two = look(before, pane, wide);
+  await until(all, (sizes) => sizes.at(-1) === "30 90");
+  const { length } = await all();
+  for (const viewer of [one, two]) viewer.leave();
+  // one that wants it whoever looks, and one that does as long as nobody else does
+  const come = async (terminals: Terminals): Promise<ReturnType<typeof look>[]> => {
+    const both = (["always", "alone"] as const).map((fit) => look(terminals, pane, { ...narrow, viewer: fit, fit, mark: one.mark, behind: "1", late: "1" }));
+    await Promise.all(both.map((viewer) => viewer.size()));
+    return both;
+  };
+  const after = new Terminals(live.runtime, new Turns()), back = [...await come(after), look(after, pane, { ...wide, mark: two.mark })];
+  await until(() => back[2]!.words.findLast((word): word is Say => word.type === "screen")?.yours);
+  await until(all, (sizes) => sizes.at(-1) === "30 90");
+  expect((await all()).slice(length)).not.toContain("20 50");
+  for (const viewer of back) viewer.leave();
+  // where it does not come back, one of those who did has it after all
+  const last = await come(new Terminals(live.runtime, new Turns()));
+  await until(all, (sizes) => sizes.at(-1) === "20 50");
+  for (const viewer of last) viewer.leave();
+}, 30_000);
+
 const core = LIVE[1];
 for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: looks on and types while another program has the terminal, and takes it when asked to or once that one has left`, async () => {
   await using live = await start();
@@ -383,8 +411,9 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   expect(last(one)).toEqual({ type: "screen", columns: 90, rows: 30, yours: true });
   // the lines above are turned to by the wheel, and typing goes back to the end
   const above = async (): Promise<number | undefined> => (await ask(live.socket, "pane.get", { pane_id: own }) as { pane: { scroll?: { offset_from_bottom: number } } }).pane.scroll?.offset_from_bottom;
-  one.type("clear; seq 1 200 | sed 's/^/line /'\r");
-  await two.shows("line 200");
+  // of a line that takes the place of another only what differs is told
+  one.type("clear; seq 1 200 | sed 's/^/line /'; echo ov''er\r");
+  await two.shows("over");
   two.type("\x1b[<64;4;4M");
   await until(above, (lines) => lines === 3);
   two.type("cl''ear; echo a''gain\r");
