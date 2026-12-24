@@ -6,7 +6,7 @@ import { keep, kept } from "../kept.ts";
 import { type Choice, More } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
 import { address, download, openAlone } from "../way.ts";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { addressOf, editOf, folderOf, madeNow, nameOf, type Opened, pictureOf, placed, placeIn, read, save, urlOf, wholePath } from "./files.ts";
 import { FolderBox } from "./folder.tsx";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch, TOOL } from "./frame.tsx";

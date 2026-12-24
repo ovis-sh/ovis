@@ -5,7 +5,7 @@ import { Edge, useSize } from "../edge.tsx";
 import { stands } from "../moves.ts";
 import type { PcView } from "../pc.ts";
 import { paneOf } from "../pcs.ts";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { FileBox } from "./file.tsx";
 import { fixed } from "./files.ts";
 import { ChangesBox } from "./changes.tsx";

@@ -8,7 +8,7 @@ import { go } from "./go.ts";
 import { within } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
 import { fetch, HOME, ownAddress } from "./way.ts";
-import { t } from "./words.ts";
+import { t } from "./limits-words.ts";
 
 // The old host runs the program's own sign-in, where no terminal shows it, and ties it to this browser by a cookie
 // (apps/host/services/usage/usage-login.ts). It is asked at its own address: it has nothing in /v1.

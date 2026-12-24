@@ -1,7 +1,7 @@
 import { ExternalLink, Globe, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { SERVED } from "../way.ts";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { type BoxProps, Frame, Note, TOOL } from "./frame.tsx";
 import { NO_PAGE, pageTyped, reached } from "./pages.ts";
 

@@ -8,7 +8,7 @@ import { useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { settings } from "../settings.ts";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { Unfinished } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
