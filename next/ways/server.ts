@@ -37,7 +37,7 @@ export class ScriptedPc {
   off = false;
   /** Hung: nothing is answered or said, and nothing closes either. */
   hung = false;
-  /** Loses the next so many: the answer to one that types, after it was carried out, or the word that a pane was looked at. */
+  /** Loses the next so many: the answer to one that types or opens something, after it was carried out, or the word that a pane was looked at. */
   loseNext = 0;
   /** Before every answer. */
   delayMs = 0;
@@ -97,7 +97,11 @@ export class ScriptedPc {
     if (this.watch && !/^\/v1\/panes\/[^/]+\/chat/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
     if (path === "/v1/agents") return Response.json({ agents: this.agents } satisfies Agents);
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
-    if (path === "/v1/layout") return this.#layout(Change.parse(await request.json()));
+    if (path === "/v1/layout") {
+      if (this.delayMs) await Bun.sleep(this.delayMs);
+      const made = this.#layout(Change.parse(await request.json()));
+      return this.loseNext > 0 ? (this.loseNext -= 1, new Response("<h1>504</h1>", { status: 504 })) : made;
+    }
     if (path === "/v1/files") return this.#file(request, query);
     const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen|changes)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });

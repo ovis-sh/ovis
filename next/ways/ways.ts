@@ -857,6 +857,31 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await page.getByRole("link", { name: /checkout-api/ }).count(), 0);
   } },
 
+  "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {
+    await open("/next/");
+    await page.getByRole("link", { name: "New work" }).tap();
+    pc.loseNext = 1;
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByText(/It may have started all the same/));
+    pc.delayMs = 400;
+    await page.getByRole("button", { name: "Start all the same" }).tap();
+    await page.goBack();
+    await until(() => pc.typed.length === 2);
+    await Bun.sleep(500);
+    equal(new URL(page.url()).pathname, "/next/");
+  } },
+
+  "the question before a workspace is closed goes away with the workspace it asks about": { async walk({ page, pc, open }) {
+    await open("/next/pane/pay");
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("button", { name: "Close the workspace" }).tap();
+    await see(page.getByText(/terminals in it end/));
+    // as a tapped alert does
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
+    await gone(page.getByText(/terminals in it end/));
+    deepEqual(pc.typed, []);
+  } },
+
   "a PC that is off stays readable, with the time it was seen": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("cli-tools"));

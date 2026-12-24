@@ -1,5 +1,5 @@
 import { CircleHelp, Columns2, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, GitPullRequest, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, X } from "lucide-react";
-import { type ComponentType, lazy, type MouseEvent, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, type ComponentType, type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Change, Failure, Pane, Workspace } from "../../protocol/v1.ts";
 import { fixed, linkToFile } from "../box/files.ts";
 import { NO_PAGE } from "../box/pages.ts";
@@ -21,9 +21,9 @@ import { isRead } from "../read.ts";
 import { settings } from "../settings.ts";
 import { t } from "../words.ts";
 
-const Sure = lazy(() => import("../sure.tsx"));
 const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
+const useSure = later(() => import("../sure.tsx"));
 
 /** What a face of a pane is given. */
 export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane }
@@ -75,16 +75,18 @@ export function PaneScreen(props: ScreenProps) {
     change(home, (all) => withOpen(all, { pane: place.pane, at: of ? fixed(of, at) : at }, { from: from === undefined ? undefined : Number(from), busy: [...busy.current], instead: link.dataset["replace"] !== undefined }));
   }
 
-  const [closing, setClosing] = useState<{ id: string; failed?: string; sent?: true } | null>(null);
+  const [closing, setClosing] = useState<{ home: string; id: string; failed?: string; sent?: true } | null>(null);
+  // it asks about the workspace that is shown, and of nobody who may only watch
+  if (closing && (closing.home !== home || pc?.watch)) setClosing(null);
   /** Ends all that runs in the workspace. Nobody stays at a pane that is gone. */
   async function close(id: string): Promise<void> {
     if (closing?.sent) return;
     const from = location.pathname;
-    setClosing({ id, sent: true });
+    setClosing({ home, id, sent: true });
     const why = await fetch(`${address}/v1/layout`, { method: "POST", body: JSON.stringify({ do: "close_workspace", workspace: id } satisfies Change) })
       .then(async (answer) => answer.ok ? null : (await answer.json() as Failure).error.message).catch(() => t.noConnection);
     // whoever did not wait for it is elsewhere, or asked about another one since
-    setClosing((now) => now?.sent && now.id === id ? why === null ? null : { id, failed: why } : now);
+    setClosing((now) => now?.sent && now.home === home ? why === null ? null : { home, id, failed: why } : now);
     if (why === null && location.pathname === from) go("/next/", true);
   }
 
@@ -110,7 +112,7 @@ export function PaneScreen(props: ScreenProps) {
       ...workspace && !pc.watch ? [{ icon: Plus, label: t.newHere, href: linkToNew(pc, workspace.id) }] : [],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
       { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
-      ...workspace && !pc.watch ? [{ icon: X, label: t.closeWorkspace, act: () => setClosing({ id: workspace.id }) }] : [],
+      ...workspace && !pc.watch ? [{ icon: X, label: t.closeWorkspace, act: () => setClosing({ home, id: workspace.id }) }] : [],
     ]} />;
   return (
     <main className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
@@ -132,7 +134,7 @@ export function PaneScreen(props: ScreenProps) {
           {more}
         </div>
       </header>
-      {closing && workspace && <Suspense><Sure title={t.closeWhat(workspace.name)} text={closing.failed ? `${t.notDone} ${closing.failed}` : t.closesAll(workspace.panes.length)} yes={t.close} act={() => void close(closing.id)} onClose={() => setClosing(null)} /></Suspense>}
+      {closing && workspace && <Ask title={t.closeWhat(workspace.name)} text={closing.failed ? `${t.notDone} ${closing.failed}` : t.closesAll(workspace.panes.length)} yes={t.close} act={() => void close(closing.id)} onClose={() => setClosing(null)} />}
       {narrow && strip}
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col"><Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /></div>
@@ -148,6 +150,12 @@ export function PaneScreen(props: ScreenProps) {
       </footer>}
     </main>
   );
+}
+
+type Asked = ComponentProps<NonNullable<ReturnType<typeof useSure>>["Sure"]>;
+function Ask(asked: Asked) {
+  const part = useSure();
+  return part && <part.Sure {...asked} />;
 }
 
 /** What is open in the pane's workspace, one tap apart. Until the PC tells of its tabs, each pane is one. */

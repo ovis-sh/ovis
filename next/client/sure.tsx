@@ -2,7 +2,7 @@ import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { t } from "./words.ts";
 
 /** Asks before something ends that nobody brings back. */
-export default function Sure({ title, text, yes, act, onClose }: { title: string; text: string; yes: string; act: () => void; onClose: () => void }) {
+export function Sure({ title, text, yes, act, onClose }: { title: string; text: string; yes: string; act: () => void; onClose: () => void }) {
   const button = "min-h-9 rounded-md px-4 text-sm font-medium touch:min-h-11";
   return (
     <AlertDialog.Root defaultOpen onOpenChange={(open) => { if (!open) onClose(); }}>
