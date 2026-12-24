@@ -1,4 +1,5 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { Agent } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
 import type { Entry, Pane } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
@@ -16,10 +17,16 @@ const LOOKS = 10;
 const TOGETHER = 8;
 /** So long the list waits for the first look at one, lest its row changes its words and its place a moment after it came. */
 const WAIT_MS = 500;
+/** So long after its work in the background was seen last an agent still counts as at it: the turn begins only now that the work's end sets off. */
+const WAKES_MS = 10_000;
+/** So long after its turn at most: what goes on may be a server, which no end comes from. */
+const BACKGROUND_MS = 30 * 60_000;
 
 interface Known {
   /** The runtime's mark of it: a change that nobody was there to see counts too. */
-  mark: string; agent: string; looks: number; looking: boolean; more: More;
+  mark: string; agent: string; looks: number; looking: boolean; looked: boolean; more: More;
+  /** When it was first seen like this, and until when what it started in the background counts as going on; 0 where nothing does. */
+  from: number; busy: number;
   /** It rested before anybody asked, so its last line is long said: once its record ends with that it is looked at no more. */
   old: boolean;
   /** Each `since` told of it, for the record may tell a better one within the first seconds. */
@@ -72,19 +79,21 @@ export class Rests {
 
   /** `panes` with what is known of them. A first look is waited for, but not long: the next reading tells what it saw. */
   async of(panes: readonly Pane[], marks: ReadonlyMap<string, string>): Promise<Pane[]> {
-    const old = !this.#known, all = this.#known ??= new Map();
+    const old = !this.#known, all = this.#known ??= new Map(), now = Date.now();
     for (const known of [all, this.#seen]) for (const id of known.keys()) if (!panes.some((pane) => pane.id === id)) known.delete(id);
     const first: Promise<void>[] = [], due: Due[] = [];
     for (const pane of panes) {
       if (!pane.agent) { all.delete(pane.id); continue; }
       const mark = marks.get(pane.id) ?? pane.status, before = all.get(pane.id), same = before?.mark === mark && before?.agent === pane.agent.id;
-      const known: Known = same ? before! : { mark, agent: pane.agent.id, looks: 0, looking: false, more: {}, old: old && pane.status !== "working", told: new Set(), seen: false };
+      const known: Known = same ? before! : { mark, agent: pane.agent.id, looks: 0, looking: false, looked: false, more: {}, from: now, busy: 0, old: old && pane.status !== "working", told: new Set(), seen: false };
       all.set(pane.id, known);
       const resting = pane.status === "idle" || pane.status === "done";
-      if (known.looks >= LOOKS || known.looking || !(resting || (pane.status === "working" && !pane.since))) continue;
+      const wanted = known.busy > now || (known.looks < LOOKS && (resting || (pane.status === "working" && !pane.since && !pane.background)));
+      if (known.looking || !wanted) continue;
       const { promise, resolve } = Promise.withResolvers<void>();
       due.push({ pane, known, looked: resolve });
-      if (!same) first.push(promise);
+      // of one whose command went on when somebody asked last, a while ago, nothing is told before a look either
+      if (!same || (known.busy > 0 && known.busy <= now)) first.push(promise);
     }
     // who was looked at least comes first
     this.#due = due.sort((a, b) => a.known.looks - b.known.looks);
@@ -93,6 +102,9 @@ export class Rests {
     return panes.map((pane) => {
       const known = pane.agent ? all.get(pane.id) : undefined;
       if (!known) return pane;
+      if (known.busy > Date.now()) return { ...pane, status: "working", background: true };
+      // that it has finished is told only once somebody looked
+      if (pane.status === "done" && !known.looked && !known.old && this.#background(pane)) return { ...pane, status: "working" };
       const told = { ...known.more, ...pane };
       known.told.add(told.since ?? null);
       return this.#wasSeen(pane.id, pane.status, known, told.since) ? { ...told, status: "idle" } : told;
@@ -105,25 +117,49 @@ export class Rests {
       const next = this.#due.shift();
       if (!next) return;
       const { pane, known, looked } = next;
-      known.looks += 1;
+      const busy = known.busy > Date.now();
+      if (!busy) known.looks += 1;
       known.looking = true;
       this.#looking += 1;
       // of a pane that ends just now nothing can be read
-      void this.#read(pane).then(({ more, ends }) => { known.more = more; if (known.old && ends) known.looks = LOOKS; }, () => { known.looks -= 1; }).finally(() => { known.looking = false; this.#looking -= 1; looked(); this.#look(); });
+      void (busy ? this.#watch(pane, known) : this.#read(pane, known)).catch(() => { if (!busy) known.looks -= 1; }).finally(() => { known.looking = false; known.looked = true; this.#looking -= 1; looked(); this.#look(); });
     }
   }
 
-  /** `ends`: its record ends with its own words, so there is no more to come. */
-  async #read({ id, agent, status }: Pane): Promise<{ more: More; ends: boolean }> {
-    const resting = status !== "working", known = agentOf(agent!.id);
-    const [entries, screen] = await Promise.all([this.chats.last(id), resting && known?.suggestion ? this.runtime.screen(id) : null]);
+  /** What tells on its screen that something goes on in the background, where its runtime does not. */
+  #background({ agent }: Pane): Agent["background"] {
+    return this.runtime.tellsBackground ? undefined : agentOf(agent!.id)?.background;
+  }
+
+  /** While something goes on, only the screen is looked at: it tells the end. */
+  async #watch(pane: Pane, known: Known): Promise<void> {
+    if (this.#background(pane)!.shown(await this.runtime.screen(pane.id))) this.#goesOn(known);
+  }
+
+  #goesOn(known: Known): void {
+    const now = Date.now();
+    if (now - (known.more.since ?? known.from) < BACKGROUND_MS) Object.assign(known, { busy: now + WAKES_MS, looks: 0 });
+  }
+
+  async #read(pane: Pane, known: Known): Promise<void> {
+    const { id, agent, status } = pane, resting = status !== "working", program = agentOf(agent!.id), background = resting ? this.#background(pane) : undefined;
+    const [entries, screen] = await Promise.all([this.chats.last(id), resting && (program?.suggestion || background) ? this.runtime.screen(id) : null]);
     const last = entries.findLast(({ type }) => type !== "files"), failed = resting && last?.type === "note" && last.failed === true;
     // for a runtime that does not know since when: an agent works since it was written to, and rests since its last line
     const since = (resting ? last : entries.findLast(({ type }) => type === "user"))?.at;
     const said = resting ? lineOf(failed ? last : entries.findLast(({ type }) => type === "text")) : undefined;
-    const suggestion = screen === null ? null : known!.suggestion!(screen);
-    return { more: { ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {} }, ends: failed || last?.type === "text" };
+    const suggestion = screen === null ? null : program?.suggestion?.(screen);
+    known.more = { ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {} };
+    // its record ends with its own words, so there is no more to come
+    if (known.old && (failed || last?.type === "text")) known.looks = LOOKS;
+    if (screen !== null && background?.shown(screen) && startedSome(entries)) this.#goesOn(known);
   }
+}
+
+/** Whether something was started in the background since the last message, or may have been: these entries may not go back that far. */
+function startedSome(entries: readonly Entry[]): boolean {
+  const asked = entries.findLastIndex(({ type }) => type === "user");
+  return asked < 0 || entries.slice(asked).some((entry) => entry.type === "tool" && entry.background);
 }
 
 /** The last line of what was said, without its Markdown. */

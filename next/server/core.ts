@@ -1,5 +1,5 @@
 import * as z from "zod/mini";
-import { agentNamed, isAgent } from "../agents/index.ts";
+import { agentNamed, agentOf, isAgent } from "../agents/index.ts";
 import type { Pane, Status, Workspace } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
@@ -8,7 +8,7 @@ import { folderName, pasted, type Reading, type Runtime, titleOf } from "./runti
 
 const text = z.nullish(z.string());
 /** What a program says of itself (OSC 7501). */
-const Report = z.object({ app: text, state: text });
+const Report = z.object({ app: text, state: text, msg: text });
 
 /** What is read of a terminal in hc's `terminal.list`; it says a lot more. */
 const Terminal = z.object({
@@ -71,7 +71,8 @@ function paneOf(terminal: Terminal, first: FirstTurns): Pane {
   const report = status ?? Object.values(records).find((record) => record.state === "blocked");
   const program = report?.app ?? (foreground?.name && isAgent(foreground.name) ? foreground.name : null);
   const agent = program ? agentNamed(program) : null, since = agent && sinceOf(terminal);
-  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder), ...since ? { since } : {} };
+  const background = agent && report?.state === "working" && agentOf(agent.id)?.background?.told(report.msg ?? "");
+  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder), ...background ? { background } : since ? { since } : {} };
 }
 
 /**
@@ -130,7 +131,7 @@ export function core(socket: string): Runtime {
   let first: FirstTurns = new Map();
   const single = async (terminal: string) => Single.parse(await ask(socket, "terminal.get", { terminal }));
   return {
-    kind: "herdr-core",
+    kind: "herdr-core", tellsBackground: true,
     async read() {
       const [list, app, own, status] = await Promise.all([
         ask(socket, "terminal.list"), ask(socket, "doc.get", { name: "herdr-app" }), ask(socket, "doc.get", { name: "ovis-layout" }), ask(socket, "server.status"),

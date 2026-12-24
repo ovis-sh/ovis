@@ -47,7 +47,7 @@ function Strip({ pcs, read, chosen, unfold }: StripProps & { unfold: () => void 
           const key = `${pc.address}|${pane.id}`, name = [...new Set([pane.title, workspace.name, pcOf(pc)?.name])].join(" · ");
           return <li key={key}><a href={linkTo(pc, pane.id)} title={name} aria-current={chosen === key ? "page" : undefined} className={`${TOOL} text-dim aria-[current]:bg-row ${pc.connection === "live" || pc.brief ? "" : "opacity-60"}`}>
             {pane.agent ? <Mark agent={pane.agent} size={16} /> : <Terminal size={16} />}<span className="sr-only">{name}</span>
-            {pane.agent && <span className="absolute right-0.5 bottom-0.5 grid h-3 min-w-3 place-items-center rounded-full bg-chrome empty:hidden"><StatusSign status={isRead(seen, key, pane) ? "idle" : pane.status} failed={pane.failed} /></span>}
+            {pane.agent && <span className="absolute right-0.5 bottom-0.5 grid h-3 min-w-3 place-items-center rounded-full bg-chrome empty:hidden"><StatusSign status={isRead(seen, key, pane) ? "idle" : pane.status} failed={pane.failed} background={pane.background} /></span>}
           </a></li>;
         })))}
       </ul>

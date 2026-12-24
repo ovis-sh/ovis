@@ -36,6 +36,12 @@ export interface Agent {
    * nobody knows, and a message is typed without a look.
    */
   input?(screen: Screen): "empty" | "draft" | null;
+  /**
+   * What tells that its turn has ended while something it started in it goes on, and wakes it when it ends: `told`, its
+   * words to the runtime beside its status, or where the runtime does not hand those on `shown`, its screen at rest. Of
+   * that the record's `background` says whether this turn started it, or an earlier one, which nobody waits for.
+   */
+  background?: { told(words: string): boolean; shown(screen: Screen): boolean };
   /** The next message it proposes by itself. */
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */

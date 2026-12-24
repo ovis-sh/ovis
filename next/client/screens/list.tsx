@@ -81,7 +81,7 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
       const status = statusOf(each);
       // work that ended beside it does not hide that what it opens still works
       if (status === "done" && !each.pane.failed && each.workspace === workspace && statusOf(opens) === "working") return 5;
-      return troubleIn(sent, each) ? 0 : status === "blocked" ? 1 : each.pane.failed ? 2 : status === "done" ? 3 : status === "working" ? 4 : openIn(sent, each) ? 6 : 7;
+      return troubleIn(sent, each) ? 0 : status === "blocked" ? 1 : each.pane.failed ? 2 : status === "done" ? 3 : status === "working" ? each.pane.background ? 5 : 4 : openIn(sent, each) ? 6 : 7;
     };
     const first = [...own, ...hidden].filter(({ pane }) => pane.agent).sort((a, b) => urgency(a) - urgency(b))[0];
     const note = branchNote(workspace);
@@ -187,7 +187,7 @@ function State({ place, status, sent }: { place: Place; status: Status; sent: re
   if (troubleIn(sent, place)) return <small className="flex-none text-xs text-blocked">{t.notHandedOver}</small>;
   if (openIn(sent, place)) return <small className="flex-none text-xs">{t.unsent}</small>;
   // nobody tells the status of a plain terminal
-  return place.pane.agent && <span className="grid w-3 flex-none place-items-center"><StatusSign status={status} failed={place.pane.failed} /></span>;
+  return place.pane.agent && <span className="grid w-3 flex-none place-items-center"><StatusSign status={status} failed={place.pane.failed} background={place.pane.background} /></span>;
 }
 
 /** The part of an account's allowance that is left, of the window that ends it first. */

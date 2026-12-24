@@ -11,7 +11,7 @@ type Tool = Extract<Entry, { type: "tool" }>;
 export type Told =
   | Without<Exclude<Entry, Tool>, "id">
   | { type: "call"; call: string; at: number | null; name: string; input: Json }
-  | { type: "answer"; call: string; ok: boolean | null; text: string };
+  | { type: "answer"; call: string; ok: boolean | null; text: string; background?: boolean };
 
 /**
  * Where a line stands in its conversation, for programs that go back to an earlier message and on from there in the same
@@ -107,7 +107,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       const id = `${line.at}.${index}`;
       if (item.type === "answer") {
         const asked = open.get(item.call);
-        if (asked) asked.entry.ok = item.ok;
+        if (asked) Object.assign(asked.entry, { ok: item.ok }, item.background && { background: true });
         open.delete(item.call);
       } else if (item.type === "call") {
         const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };

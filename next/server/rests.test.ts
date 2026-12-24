@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,8 @@ import type { Runtime } from "./runtime.ts";
 
 const pane: Pane = { kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status: "working", title: "Fix", folder: "/shop" };
 const suggesting = await Bun.file(join(import.meta.dir, "../agents/claude/recordings/2.1.311-suggestion-119.ansi")).text();
+afterEach(() => { setSystemTime(); });
+
 /** What the list tells of the pane once it was looked at. */
 async function told(entries: Entry[], status: Pane["status"], since?: number): Promise<Pane> {
   const rests = new Rests({ screen: async () => suggesting } as unknown as Runtime, { last: async () => entries } as unknown as Chats);
@@ -46,6 +48,54 @@ it("tells the new last words of an agent that worked while nobody was there, and
   // it rested before anybody asked, so it is not looked at again
   expect([await now("idle", "1"), looks]).toEqual(["One", 2]);
   expect(await now("idle", "2")).toBe("Two");
+});
+
+describe("an agent that ends its turn while a command it started goes on", () => {
+  const start = Date.now(), command: Entry = { type: "tool", id: "c", at: start, name: "Bash", summary: "Run the suite", ok: true, detail: true, background: true };
+  const words = { ...said, at: start }, running = "2.1.357-background-119.ansi", over = "2.1.311-suggestion-119.ansi";
+  /** What the list tells `seconds` after the turn's end, with this on the screen. */
+  function follow(entries: Entry[]): (seconds: number, recording: string, status?: Pane["status"], mark?: string) => Promise<Pane> {
+    let screen = "";
+    const rests = new Rests({ screen: async () => screen } as unknown as Runtime, { last: async () => entries } as unknown as Chats);
+    return async (seconds, recording, status = "done", mark = "2") => {
+      setSystemTime(start + seconds * 1_000);
+      screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings", recording)).text();
+      const [told] = await rests.of([{ ...pane, status }], new Map([["p", mark]]));
+      await Bun.sleep(1);
+      return told!;
+    };
+  }
+
+  it("has not finished before the command has, nor before the turn that its end sets off", async () => {
+    const after = follow([{ ...asked, at: start }, command, words]);
+    await after(-5, over, "working", "1");
+    expect(await after(0, running)).toEqual({ ...pane, status: "working", background: true });
+    // also where nobody asked for a minute
+    for (const second of [5, 14, 74]) expect((await after(second, running)).background).toBe(true);
+    expect((await after(75, over)).background).toBe(true);
+    expect((await after(76, over, "working", "3")).background).toBeUndefined();
+    expect(await after(77, over, "done", "4")).toMatchObject({ status: "done", said: "Done: see the test" });
+  });
+
+  it("has finished when nothing follows the command's end, and when half an hour has brought none", async () => {
+    let after = follow([{ ...asked, at: start }, command, words]);
+    await after(0, running);
+    expect((await after(1, running)).status).toBe("working");
+    await after(2, over);
+    expect((await after(12, over)).status).toBe("done");
+
+    after = follow([{ ...asked, at: start }, command, words]);
+    await after(0, running);
+    for (let second = 5; second < 1_800; second += 5) expect((await after(second, running)).status).toBe("working");
+    await after(1_801, running);
+    expect((await after(1_811, running)).status).toBe("done");
+  });
+
+  it("has finished where an earlier turn started the command", async () => {
+    const after = follow([{ ...asked, at: start }, command, words, { ...asked, id: "4", at: start }, { ...words, id: "5" }]);
+    await after(-5, over, "working", "1");
+    expect(await after(0, running)).toMatchObject({ status: "done", said: "Done: see the test" });
+  });
 });
 
 it("tells the last words of all with the first list, and waits not long for one that does not answer", async () => {

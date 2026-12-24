@@ -58,7 +58,7 @@ function tell(line: Json): Told[] {
       // a picture without a word is a message too
       if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) return said(textOf(blocks), line["origin"]);
       return blocks.flatMap((block): Told[] => block["type"] === "tool_result"
-        ? [{ type: "answer", call: block["tool_use_id"], ok: block["is_error"] !== true, text: textOf(block["content"]) }]
+        ? [{ type: "answer", call: block["tool_use_id"], ok: block["is_error"] !== true, text: textOf(block["content"]), background: goesOn(line["toolUseResult"]) }]
         : block["type"] === "text" ? said(block["text"], line["origin"]) : []);
     // a message that was sent while Claude worked
     case "attachment": return line["attachment"]?.type === "queued_command" ? said(textOf(line["attachment"].prompt), line["attachment"].origin) : [];
@@ -74,6 +74,9 @@ function tell(line: Json): Told[] {
     default: return [];
   }
 }
+
+/** Whether a tool's result is that something was started and goes on: a command, a subagent, a watch. */
+const goesOn = (result: Json | undefined): boolean => result?.["backgroundTaskId"] !== undefined || result?.["isAsync"] === true || result?.["persistent"] !== undefined;
 
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map((block) => block.type === "text" ? block.text : `[${block.type}]`).join("\n") : "";
