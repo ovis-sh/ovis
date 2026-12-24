@@ -17,6 +17,7 @@ import { Pcs, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List } from "./screens/list.tsx";
+import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen } from "./screens/pane.tsx";
 import { recall, remember } from "./remember.ts";
 import { followTheme, settings } from "./settings.ts";
@@ -26,11 +27,12 @@ import { view } from "./workspaces.ts";
 import "./style.css";
 
 /** What every screen is given: the PCs as they are known now, what its path names (`/pane/:pane` gives `pane`), and what this device keeps. */
-export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; outbox: Outbox; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean }
+export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; /** Its own path after HOME, which is not the address while it is `covered`. */ path: string; outbox: Outbox; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean }
 
 /** Every screen beside the list and the path it stands at, after /next. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
   ...["/pane/:pane/file/:path", "/pane/:pane/web/:page", "/pane/:pane/changes"].flatMap((path) => [[path, BoxScreen], [`/pc/:pc${path}`, BoxScreen]] as const),
+  ["/new", NewScreen], ["/new/:workspace", NewScreen], ["/pc/:pc/new", NewScreen], ["/pc/:pc/new/:workspace", NewScreen],
   ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen], ["/pc/:pc/pane/:pane", PaneScreen], ["/pc/:pc/pane/:pane/:face", PaneScreen],
 ];
 
@@ -54,7 +56,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const here = find(path);
   useEffect(() => { if (here) remember(LAST, path); });
   const shown = here ?? (narrow ? find(recall(LAST) ?? "") : undefined);
-  const at = shown?.at ?? {}, given = { pcs, at, outbox, drafts, read, covered: !here };
+  const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here };
   // a pane opened by its address comes first; the list behind it is made ready once it stands
   const [ready, setReady] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
@@ -67,9 +69,11 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
   const note = (here || !narrow) && <Note pcs={pcs} news={news} outbox={outbox} />;
-  if (narrow) return <div className="relative h-full">{shown ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
-    {(ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list}</Over>}{note}</div>;
-  return <Beside {...{ pcs, read, chosen, list }}><div className="relative h-full min-w-0">{screen}{note}</div></Beside>;
+  // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
+  return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative h-full min-w-0">
+    {shown || !narrow ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
+    {narrow && (ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list}</Over>}{note}
+  </div></Beside>;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();
@@ -130,5 +134,8 @@ async function start(): Promise<void> {
 void start();
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come
-setTimeout(() => { import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {}); }, navigator.serviceWorker?.controller ? 0 : 3_000);
+setTimeout(() => {
+  import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
+  import("./count.tsx").catch(() => {});
+}, navigator.serviceWorker?.controller ? 0 : 3_000);
 if (import.meta.env.PROD && SERVED) void navigator.serviceWorker?.register("/next/sw.js").catch((error: unknown) => { console.warn(error); });

@@ -42,17 +42,26 @@ export const settings = {
   /** What the models thought is shown among their work, and opened at once. */
   thinking: all["showThinking"] === true,
   thoughtsOpen: all["expandThinking"] === true,
-  /** What somebody wants to be told of while the page is open: of what an agent asks, may do or stopped on, and of finished work, all of it or what took long. */
+  /** What somebody wants to be told of while the page is open: of what an agent asks, may do or stopped on, and of finished work, all of it or what took long; `workers`: also where another agent gave the work and hears of it. */
   alerts: all["alertsOn"] === false ? null : {
     question: all["alertInput"] !== false,
     permission: (heard["permission"] ?? all["alertInput"]) !== false,
     error: heard["error"] !== false,
+    workers: heard["workers"] === true,
     done: oneOf("alertDone", ["off", "long", "always"]) ?? "long",
   },
+  /** An open page sounds for the same, also while nobody looks at it. */
+  sound: all["alertSound"] === true,
   /** The keys somebody chose for themselves, by the old client's names; null where they want none. */
   keys: Object.fromEntries(Object.entries(typeof own === "object" && own !== null ? own : {}).filter((key): key is [string, string | null] => key[1] === null || typeof key[1] === "string")) as Readonly<Record<string, string | null | undefined>>,
   chatFontSize: typeof size === "number" && size >= 9 && size <= 40 ? size : null,
 };
+
+/** The pane of the PC `id` that somebody had open last in the old client, on this device. */
+export function lastOpen(id: string): string | undefined {
+  const kept = saved("ovis:last-viewed-pane");
+  return Array.isArray(kept) ? kept.find((entry): entry is [string, string] => Array.isArray(entry) && entry[0] === `pc:${id}:${id}` && typeof entry[1] === "string")?.[1] : undefined;
+}
 
 /** The themes that are only dark or only light. Somebody can choose one for the other as well, and then has it as it is. */
 const ONE_SIDED: Readonly<Record<string, "dark" | "light">> = { "catppuccin-latte": "light", "tokyo-night": "dark", "tokyo-night-day": "light" };
