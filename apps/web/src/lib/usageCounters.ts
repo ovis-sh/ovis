@@ -19,6 +19,7 @@ import { harnessOf, type TelemetryAction, type TelemetryActionSource, type Telem
 import type { PaneView } from "./actions.ts";
 import { changeTelemetry, fetchTelemetry, onTelemetryStatus } from "./api.ts";
 import { onFeatureUse } from "./featureUse.ts";
+import { cameFromNext } from "./otherClient.ts";
 import { SHEET_QUERY } from "./sheets.ts";
 
 export const FLUSH_MS = 60_000;
@@ -66,10 +67,10 @@ export function createUsageCounters(options: UsageCountersOptions) {
   const forget = (keys: readonly string[]): void => { for (const key of keys) toldShownByDayAndWidth.delete(key); };
   let cancelTimer: (() => void) | null = null;
   /**
-   * PC opens made before this page heard whether its PC counts (a PC's page counts how it was opened as its app
+   * What was done before this page heard whether its PC counts (a PC's page counts how it was opened as its app
    * starts, before the first answer): told once counting is allowed, dropped when it is not
    */
-  let heldOpens: TelemetryOpenWay[] = [];
+  let held: TelemetryCounter[] = [];
   const add = (name: TelemetryCounter): void => {
     const batch = batchFor(options.narrow() ? "narrow" : "wide");
     batch.add[name] = (batch.add[name] ?? 0) + 1;
@@ -85,16 +86,16 @@ export function createUsageCounters(options: UsageCountersOptions) {
     // off cleared the PC's day, so a control still drawn is told as shown again
     if (status?.counts_generation !== undefined && status.counts_generation !== generation) {
       // an open held from before the off goes with the rest: nothing captured before an off is told after it
-      if (generation !== undefined) { drop(); heldOpens = []; toldShownByDayAndWidth.clear(); renewed = true; }
+      if (generation !== undefined) { drop(); held = []; toldShownByDayAndWidth.clear(); renewed = true; }
       generation = status.counts_generation;
     }
     allowed = countingAllowed(status);
-    const opens = heldOpens;
-    heldOpens = [];
+    const before = held;
+    held = [];
     if (!allowed) drop();
     else {
       if (was !== true || renewed) reshow();
-      if (!refused) for (const way of opens) add(`open_by_${way}`);
+      if (!refused) for (const name of before) add(name);
     }
   };
   const ask = (): void => {
@@ -179,14 +180,16 @@ export function createUsageCounters(options: UsageCountersOptions) {
     paneUse(name: TelemetryCounter, machineId: string): void {
       if (machineId === LOCAL_MACHINE) this.count(name);
     },
-    /** Count a successful open only on the PC this counter instance sends to; one made before its word is kept (heldOpens). */
-    countOpenWay(way: TelemetryOpenWay, machineId: string): void {
-      if (machineId !== LOCAL_MACHINE) return;
+    /** Counts what is done as the page starts: before the PC's word it is kept (`held`). */
+    countAtStart(name: TelemetryCounter): void {
       tally(() => {
         // no read of its own: the app's (TelemetryNotice, onTelemetryStatus) tells `heard`, with no request added to the PC
-        if (options.on && !refused && allowed === null) { heldOpens.push(way); return; }
-        this.count(`open_by_${way}`);
+        if (options.on && !refused && allowed === null) held.push(name); else this.count(name);
       });
+    },
+    /** Count a successful open only on the PC this counter instance sends to. */
+    countOpenWay(way: TelemetryOpenWay, machineId: string): void {
+      if (machineId === LOCAL_MACHINE) this.countAtStart(`open_by_${way}`);
     },
     flush,
   };
@@ -205,6 +208,10 @@ export const usageCounters: UsageCounters = createUsageCounters({
 
 if (typeof document !== "undefined") {
   onTelemetryStatus(usageCounters.heard);
+  const arrive = (): void => { if (cameFromNext()) usageCounters.countAtStart("to_today"); };
+  arrive();
+  // also where the browser goes back to a page it has kept
+  window.addEventListener("pageshow", arrive);
   onFeatureUse((name) => tally(() => usageCounters.count(name)));
   // a phone's page is often closed by leaving it: what it used goes as it is hidden; back, what is drawn is told for today
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") usageCounters.flush(true); else usageCounters.reshow(); });

@@ -1,6 +1,7 @@
 import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, type LucideIcon } from "lucide-react";
 import type { Workspace } from "../protocol/v1.ts";
 import type { Choice } from "./more.tsx";
+import { shows } from "./used.ts";
 import { t } from "./words.ts";
 
 type Pulls = NonNullable<Workspace["pulls"]>;
@@ -14,7 +15,7 @@ export function PullMark({ pulls: [first, ...others], title }: { pulls: Pulls; t
   if (!first) return null;
   const { number, state } = first, Icon = ICONS[state], says = others.length > 0 ? t.pulls(others.length + 1, t.pullState[state]) : t.pullState[state];
   // the tint lies on a ground of its own, or on some rows of a light theme the number could hardly be read
-  return <small className={`flex h-5 flex-none items-center gap-1 rounded-sm bg-box bg-[linear-gradient(var(--soft),var(--soft))] px-1.5 font-mono text-xs font-semibold tabular-nums ${TINTS[state]}`} title={title ? `${title} · ${says}` : says}><Icon size={12} aria-hidden />{others.length > 0 ? `+${others.length + 1}` : `#${number}`}<span className="sr-only">{says}</span></small>;
+  return <small {...shows("pr_badge")} className={`flex h-5 flex-none items-center gap-1 rounded-sm bg-box bg-[linear-gradient(var(--soft),var(--soft))] px-1.5 font-mono text-xs font-semibold tabular-nums ${TINTS[state]}`} title={title ? `${title} · ${says}` : says}><Icon size={12} aria-hidden />{others.length > 0 ? `+${others.length + 1}` : `#${number}`}<span className="sr-only">{says}</span></small>;
 }
 
 /** Each of them in a menu, which opens it on GitHub. */

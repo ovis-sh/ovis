@@ -33,7 +33,7 @@ const happen = async (name: string, event: object): Promise<void> => { let done:
 const push = (alert: Alert) => happen("push", { data: { json: () => alert } });
 const tap = (at: number, action = "") => happen("notificationclick", { notification: { ...shown[at], close: () => { shown[at]!.closed = true; } }, action });
 const standing = () => shown.filter(({ closed }) => !closed).map(({ tag, body }) => `${tag}: ${body}`);
-const call = (tag: string, mark: string): Alert => ({ kind: "call", language: "en", tag, mark, pane: tag, title: "Fix", text: `Run ${mark}?`, question: `q-${mark}`, buttons: [{ option: "0", label: "Yes" }, { option: "2", label: "No" }] });
+const call = (tag: string, mark: string, since?: number): Alert => ({ kind: "call", since, language: "en", tag, mark, pane: tag, title: "Fix", text: `Run ${mark}?`, question: `q-${mark}`, buttons: [{ option: "0", label: "Yes" }, { option: "2", label: "No" }] });
 const over = (tag: string, mark: string): Alert => ({ kind: "over", language: "en", tag, mark });
 
 it("takes back only the call that is over, and shows a push that would leave nothing a word of its own for a while", async () => {
@@ -81,17 +81,21 @@ it("opens the pane in the window that is there, and never in one of today's Ovis
   const page = (url: string) => ({ url, visibilityState: "hidden", focused: false, heard: [] as unknown[], postMessage(said: unknown) { this.heard.push(said); }, focus: async () => {} });
   pages = [page("https://pc/")];
   await push(call("a", "1"));
+  answer = () => new Response(null, { status: 204 });
   await tap(0);
   expect(opened).toEqual(["/next/pane/a"]);
+  // sent while nothing was counted, a tap on it is told nobody
+  expect(asked).toEqual([]);
   pages.push(page("https://pc/next"));
-  await push(call("a", "2"));
+  await push(call("a", "2", 4));
   await tap(1);
+  expect(asked).toEqual([{ path: "/v1/alerts/opened", body: { since: 4 } }]);
   expect([opened.length, pages[0]!.heard.length, pages[1]!.heard[0]]).toEqual([1, 0, { open: "/next/pane/a" }]);
   // one of another PC opens and is answered there
   await push({ ...call("b a", "3"), pc: "b", pane: "a" } as Alert);
   await tap(2);
   await tap(2, "0");
-  expect([pages[1]!.heard.at(-1), asked.map(({ path }) => path)]).toEqual([{ open: "/next/pc/b/pane/a" }, ["/pc/b/v1/panes/a/answer"]]);
+  expect([pages[1]!.heard.at(-1), asked.at(-1)?.path]).toEqual([{ open: "/next/pc/b/pane/a" }, "/pc/b/v1/panes/a/answer"]);
 });
 
 it("tells the PC the new address a browser gave this device, with the wishes it had, and nothing where alerts are off", async () => {
