@@ -64,6 +64,19 @@ describe("what runs without a page, for the anonymous counts", () => {
     expect(today()?.counts).toEqual({ lan_https: 2 });
   });
 
+  test("a page of a device that may only watch, which counts nothing itself, is counted by its connections alone", () => {
+    const { telemetry, today } = server(), ask = (path: string, status: number, watches: boolean): void => telemetry.host.request(new Request(`http://localhost${path}`), "/v1", status, false, watches);
+    ask("/v1/panes/p/chat", 200, true);
+    ask("/v1/panes/p/terminal", 101, true);
+    ask("/v1/events", 403, true);
+    ask("/v1/events", 200, false);
+    expect(today()?.counts).toEqual({});
+    ask("/v1/events", 200, true);
+    for (let i = 0; i < 2; i++) ask("/ws", 101, true);
+    // the range of three
+    expect(today()?.counts).toEqual({ watching_open: 2 });
+  });
+
   test("a queued message is told once as waiting, as stuck when it was, and as how it ended", () => {
     const { telemetry, today } = server();
     telemetry.host.queue([message("a", "queued"), message("b", "queued")]);

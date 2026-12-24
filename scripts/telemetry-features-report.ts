@@ -68,6 +68,10 @@ export const FEATURES: readonly Feature[] = [
   { feature: "Collie", use: ["collie_call"] },
   { feature: "First-run guide: finished", use: ["setup_guide_done"], shown: ["setup_guide"] },
   { feature: "A subagent's own window", use: ["subagent_open"], shown: ["subagents"] },
+  { feature: "Panes of other tabs, projects or PCs beside each other (used: one was put there)", use: ["beside_open"], shown: ["beside"] },
+  { feature: "An HTML file drawn as a page", use: ["html_page"] },
+  { feature: "Search in a conversation", use: ["conversation_search"] },
+  { feature: "A device that may only watch (used: its page connected)", use: ["watching_open"], host: true },
 ];
 
 export const FEATURES_COLUMN = "Does the receiver keep feature counts yet";
