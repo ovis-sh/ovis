@@ -2,7 +2,8 @@ import type { Pane } from "../protocol/v1.ts";
 import { keep, keptUnder, onKept } from "./kept.ts";
 import { within } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
-import { paneOf } from "./pcs.ts";
+import { ownOf, paneOf } from "./pcs.ts";
+import { fetch } from "./way.ts";
 
 /** A PC that took a mark says so at once; one that did not is told again after a while. */
 const PATIENCE_MS = 10_000;
@@ -36,8 +37,8 @@ export class ReadMarks {
   follow(pcs: readonly PcView[]): void {
     const over = [...this.all.keys()].filter((key) => {
       const at = key.indexOf("|"), pc = pcs.find(({ address }) => address === key.slice(0, at));
-      // the first PC names the others: only while it speaks is one that is missing gone
-      return (pc ?? pcs[0])?.connection === "live" && !(pc && isRead(this.all, key, paneOf(pc, key.slice(at + 1))));
+      // the PC the page came from names the others: only while it speaks is one that is missing gone
+      return (pc ?? ownOf(pcs))?.connection === "live" && !(pc && isRead(this.all, key, paneOf(pc, key.slice(at + 1))));
     });
     for (const [key, since] of this.all) {
       // once it is back it is told afresh, and at once. From a device that only watches it takes nothing

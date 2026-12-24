@@ -7,7 +7,7 @@ import { within } from "./outbox.ts";
 import { SignIn } from "./signin.tsx";
 import { Mark } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
-import { pcOf } from "./pcs.ts";
+import { fetch } from "./way.ts";
 import { amount, clock, percent, since, t, until } from "./words.ts";
 
 /** What a finger presses is larger than what it sees. */
@@ -68,7 +68,7 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
 
 /** Whose reading is shown: that of all PCs together, or of one. */
 function Source({ pcs, source, change }: { pcs: readonly PcView[]; source: string; change: Shown["change"] }) {
-  const all = [{ address: "*", name: t.allPcs, icon: Layers }, ...pcs.map((pc) => ({ address: pc.address, name: pcOf(pc)?.name ?? "PC", icon: Monitor }))], { name, icon: Icon } = all.find(({ address }) => address === source)!;
+  const all = [{ address: "*", name: t.allPcs, icon: Layers }, ...pcs.map((pc) => ({ address: pc.address, name: pc.name, icon: Monitor }))], { name, icon: Icon } = all.find(({ address }) => address === source)!;
   return (
     <Menu.Root>
       <Menu.Trigger className={`${SMALL} min-w-0 max-w-34 shrink gap-1 border border-hair px-2`} aria-label={`${t.readFrom}: ${name}`}><Icon size={11} className="flex-none" /><span className="truncate">{name}</span><ChevronDown size={10} className="flex-none" /></Menu.Trigger>

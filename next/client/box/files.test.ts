@@ -1,7 +1,11 @@
 import { afterEach, expect, it, spyOn } from "bun:test";
 import type { Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
-import { addressOf, folderOf, linkToFile, nameOf, placed, read, wholePath, withoutPart } from "./files.ts";
+
+// it belongs to a browser: what it reads of one while it loads
+Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
+Object.defineProperty(navigator, "language", { value: "en", configurable: true });
+const { addressOf, folderOf, linkToFile, nameOf, placed, read, wholePath, withoutPart } = await import("./files.ts");
 
 const asked = spyOn(globalThis, "fetch");
 afterEach(() => { asked.mockReset(); });
