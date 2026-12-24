@@ -46,7 +46,6 @@ function Strip({ pcs, read, chosen, unfold }: StripProps & { unfold: () => void 
   return (
     <nav className="flex w-11 flex-none flex-col items-center gap-1 border-r border-hair bg-chrome py-2 touch:w-13" aria-label={t.workspaces}>
       <button type="button" className={`${TOOL} text-dim`} aria-label={t.showList} title={t.showList} onClick={unfold}><PanelLeftOpen size={16} /></button>
-      <button type="button" className={`${TOOL} text-dim`} aria-label={t.search} title={[t.search, written("search")].filter(Boolean).join(" ")} onClick={find}><Search size={16} /></button>
       {line}
       <ul className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]">
         {pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace).map((pane) => {

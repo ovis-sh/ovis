@@ -405,23 +405,23 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(new URL(page.url()).pathname, "/next/pane/count");
   } },
 
-  "a press on a note counts for the words it began on": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+  "a press on a note counts for what stood there when it began": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     await elsewhere(page, open);
     asks(pc, "refund");
-    await see(note(page).locator("[aria-disabled=false]"));
-    const { x, y } = (await note(page).getByRole("button", { name: "Yes" }).boundingBox())!;
-    await page.mouse.move(x + 20, y + 10);
+    pc.next = (request) => ({ request, result: "refused", why: "failed" });
+    pc.delayMs = 800;
+    await tap(note(page).getByRole("button", { name: "Yes" }));
+    // held while the first answer is on its way, and let go long after that was refused
+    await note(page).getByRole("button", { name: "No" }).hover();
     await page.mouse.down();
-    pc.put({ ...push("refund?"), pane: "refund", about: "git push --force" });
-    await see(note(page).getByText("git push --force"));
+    await see(note(page).getByText("Not answered"));
     await Bun.sleep(900);
     await page.mouse.up();
-    await Bun.sleep(300);
+    await Bun.sleep(700);
     deepEqual(pc.typed, []);
-    await page.mouse.down();
-    await page.mouse.up();
+    await tap(note(page).getByRole("button", { name: "No" }));
     await gone(note(page));
-    deepEqual(pc.typed, ["refund answers refund?: 1"]);
+    deepEqual(pc.typed, ["refund answers refund?: 3"]);
   } },
 
   "a note has a yes and a no only where all that is asked can be seen": { async walk({ page, pc, open }) {
