@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Chats } from "./chats.ts";
@@ -30,15 +30,22 @@ it("shows the whole command of a dialog higher than its pane from the record, of
 
     const line = (type: string, content: object[]): string => `${JSON.stringify({ type, uuid: crypto.randomUUID(), message: { content } })}\n`;
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
-    writeFileSync(join(home, "projects/-shop/a.jsonl"), line("user", [{ type: "text", text: asked }]) + line("assistant", [{ type: "text", text: said }, { type: "tool_use", id: "1", name: "Bash", input: { command } }]));
+    const calls = (...commands: string[]): void => writeFileSync(join(home, "projects/-shop/a.jsonl"), line("user", [{ type: "text", text: asked }])
+      + line("assistant", [{ type: "text", text: said }, ...commands.map((command, at) => ({ type: "tool_use", id: `${at}`, name: "Bash", input: { command } }))]));
+    calls(command);
     const read = await question();
     expect(read).toMatchObject({ text: "Do you want to proceed?", about: `command:\n${command}`, options: [{ id: "1", label: "Yes" }, {}, {}, {}] });
 
-    // another command that begins the same: nobody can tell which one it asks for, so an answer to the one that was read goes to neither
-    appendFileSync(join(home, "projects/-shop/a.jsonl"), line("assistant", [{ type: "tool_use", id: "2", name: "Bash", input: { command: `${command} && \\\nrm -r parts` } }]));
+    // an answer to the one that was read goes to no other that begins the same, and where both wait nobody can tell which one it asks for
+    const other = `${command} && \\\nrm -r parts`;
+    calls(other);
+    expect((await question()).id).not.toBe(read.id);
+    calls(command, other);
     expect(await question()).toEqual(unread);
     const chats = new Chats(runtime), talk = new Talk(runtime, new Questions(runtime, chats), chats, new Receipts(null), new Turns());
-    expect(await talk.answer("a", { request: "1", question: read.id, options: ["1"], text: null })).toEqual({ request: "1", result: "gone", now: unread });
+    const answer = (request: string, question: string) => talk.answer("a", { request, question, options: ["1"], text: null });
+    expect(await answer("1", read.id)).toEqual({ request: "1", result: "gone", now: unread });
+    expect(await answer("2", unread.id)).toEqual({ request: "2", result: "refused", why: "failed" });
 
     meanwhile = () => { screen = recorded("fetch"); };
     expect((await question()).text).toBe("Do you want to allow Claude to fetch this content?");

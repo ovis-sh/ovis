@@ -78,7 +78,7 @@ function dialogOn(screen: Screen): Dialog | null {
 
 /** Words that Codex wrapped at `width`: at a space, and after a hyphen within a word too. */
 const whole = (lines: readonly string[], width: number, within = /[\p{L}\p{N}]-$/u): string =>
-  joined(lines.map((line) => line.trimEnd().replace(within, "$&\0")), width).replace(/\0 ?/g, "");
+  joined(lines.map((line) => line.trimEnd().replace(within, "$&\0")), width).replace(/\0 (?=[\p{L}\p{N}])|\0/gu, "");
 
 /** Answers with nothing beside them but their key, `(y)`. */
 const plain = (rows: readonly Row[], width: number, within?: RegExp): Asked["options"] =>
