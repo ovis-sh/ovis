@@ -1584,9 +1584,9 @@ export const WAYS: Ways = {
     await see(page.getByRole("button", { name: "Edit" }));
     equal(pc.files.get(path), "saved, and more");
     // the arrow goes where it was opened from, and then to the pane
-    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
     await see(page.getByRole("link", { name: "README.md" }));
-    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
   } },
 
@@ -1600,14 +1600,14 @@ export const WAYS: Ways = {
     await find.press("Enter");
     await see(page.getByText("// Keep the first answer for 24 hours."));
     // it was left with these words, and is found with them again
-    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
     await see(page.getByRole("link", { name: /idempotency/ }));
     equal(await find.inputValue(), "idemp");
     // Enter means the words that stand there, not what was found for those before
     await find.fill("readme");
     await find.press("Enter");
     await see(page.getByRole("heading", { name: "README.md" }));
-    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
     await find.fill("nothing like it");
     await see(page.getByText("No matching files."));
     // it finds no hidden one while those are not shown
@@ -1652,14 +1652,14 @@ export const WAYS: Ways = {
     await page.getByRole("textbox", { name: "next.md" }).fill("# Next");
     await page.getByRole("button", { name: "Save" }).tap();
     await until(() => pc.files.get("/home/me/shop/src/plans/next.md") === "# Next");
-    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
     await see(page.getByRole("link", { name: "next.md" }));
     // one that is left untouched is no edit that waits: what an agent writes there is what stands there
     await menu("New file");
     await file.fill("src/plans/later.md");
     await file.press("Enter");
     await see(page.getByRole("textbox", { name: "later.md" }));
-    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
     pc.files.set("/home/me/shop/src/plans/later.md", "by an agent");
     await page.getByRole("link", { name: "later.md" }).tap();
     await see(page.getByText("by an agent"));
@@ -1735,7 +1735,7 @@ export const WAYS: Ways = {
     await see(page.getByRole("heading", { name: /Changed files 3/ }));
     await page.getByRole("button", { name: /payments\.ts/ }).tap();
     await see(page.locator('[data-s="+"]').getByText("if (cached) return cached.response;"));
-    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
     await page.getByRole("button", { name: "More" }).tap();
     await page.getByText("Files", { exact: true }).tap();
     await page.getByRole("link", { name: "README.md" }).tap();
@@ -1788,7 +1788,7 @@ export const WAYS: Ways = {
     }
     await until(() => page.evaluate<boolean>("told.length === 4"));
     // the way back leads out of the file and not past it
-    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
     await see(page.getByRole("link", { name: "README.md" }));
     // what panes and files are called stays behind the hash
     deepEqual([past, asked.filter((path) => /pane|\.svg/.test(path) && !/\/v1\/|^\/next\/assets\//.test(path))], [[], []]);
@@ -1878,7 +1878,7 @@ export const WAYS: Ways = {
     await show(named);
     await tap(named);
     await see(page.getByText('import { db } from "./db";'));
-    await page.getByRole("link", { name: "Back" }).click();
+    await page.getByRole("link", { name: "Back", exact: true }).click();
     await see(named);
     await page.setViewportSize({ width: 1280, height: 800 });
     await see(named);
@@ -2186,7 +2186,7 @@ export const WAYS: Ways = {
     // the list of a phone stays open, and has the one beside it behind it
     await page.getByRole("link", { name: /checkout-api/ }).first().tap();
     await stands("/next/pane/pay");
-    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
     await see(page.getByRole("dialog"));
     pc.ends("pay");
     await see(page.getByRole("heading", { name: "내보내기 버튼", includeHidden: true }));
@@ -2194,7 +2194,7 @@ export const WAYS: Ways = {
     await page.touchscreen.tap(380, 500);
     await stands("/next/pane/export");
     // or nothing, where nothing is left
-    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
     await page.getByRole("link", { name: /환불 화면/ }).first().tap();
     await stands("/next/pane/refund");
     pc.ends("refund");
@@ -2259,8 +2259,7 @@ export const WAYS: Ways = {
     await at("retry");
     await page.keyboard.type(" and on\n");
     // nor does it leave the field where somebody searches
-    await page.getByRole("button", { name: "Search" }).first().click();
-    await see(search(page));
+    await page.locator(".list input").click();
     await page.keyboard.type("lo");
     pc.terminal("log").print("$ ");
     pc.ends("retry");
@@ -2298,7 +2297,7 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Add to next message" }).tap();
     await gone(note);
     await see(page.getByText(/^Note added/));
-    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
     await write(page, "and test it");
     await until(() => pc.typed.length === 1);
     ok(pc.typed[0]!.startsWith('pay gets > Diff note on "src/routes/payments.ts", additions side, line 13 (added)\n> PC "쓰래드리퍼", repository "/home/me/shop"\n'), pc.typed[0]);
