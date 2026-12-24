@@ -93,7 +93,8 @@ it("tells at the end of a turn which files it changed, however long the turn was
   const edits = (name: string, ...paths: string[]): string[] => [line({ ...call(name), edits: paths }), line(answer(name))], over = (): string => line({ type: "over" });
   const changed = (read: { entries: Entry[] } | null): string[][] => read!.entries.flatMap((entry) => entry.type === "files" ? [entry.changed] : []);
   const wide = Array.from({ length: 60 }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, "x".repeat(9_000)))]).flat();
-  const file = record(line(said("go")), ...edits("one", "/shop/a.ts", "/shop/b.ts"), ...wide, ...edits("two", "/shop/a.ts", "relative.ts"),
+  const file = record(line(said("go")), ...edits("one", "/shop/a.ts"), ...wide, ...edits("two", "/shop/a.ts", "relative.ts"),
+    line(call("long")), line({ ...answer("long", "x".repeat(100_000)), edits: ["/shop/b.ts"] }),
     line({ ...call("three"), edits: ["/shop/not.ts"] }), line({ ...answer("three"), ok: false }), line({ ...said("and the docs"), during: true }));
   const { after } = (await records.read(file, { files: true }))!;
   expect(changed(await records.read(file, { files: true }))).toEqual([]);

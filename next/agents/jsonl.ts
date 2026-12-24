@@ -204,10 +204,12 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
     let told: Told[] = [];
     if (!endsIn(lines, tell)) return told;
     const at = lines[0]!.at;
-    for (let window = WINDOW / 4, to = at; to > Math.max(0, at - LONG) && !told.some(isEnd); window *= 4) {
-      const start = Math.max(0, to - window);
-      told = [...(await linesIn(file, start, to)).flatMap(({ value }) => tell(value)), ...told];
-      to = start;
+    for (let window = WINDOW / 4, to = at, start = at; start > Math.max(0, at - LONG) && !told.some(isEnd); window *= 4) {
+      start = Math.max(0, to - window);
+      const more = await linesIn(file, start, to);
+      told = [...more.flatMap(({ value }) => tell(value)), ...told];
+      // the line in whose midst this began comes whole with the next ones
+      to = more[0]?.at ?? to;
     }
     return told;
   };
