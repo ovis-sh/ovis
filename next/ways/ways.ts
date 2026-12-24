@@ -6,7 +6,10 @@ import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
 
 /** The ways people use the client. Each stands for a promise somebody relies on; the faults they once met are in the names. */
-export const WAYS: Record<string, { size?: { width: number; height: number }; walk(way: Way): Promise<void> }> = {
+/** `device`: what the page takes itself to be on, over a phone; `on`: the one browser that has it. */
+export type Ways = Record<string, { size?: { width: number; height: number }; on?: "chromium" | "webkit"; device?: Device; walk(way: Way): Promise<void> }>;
+export interface Device { userAgent?: string; platform: string; touch: number }
+export const WAYS: Ways = {
   "from an alert to an answer": { async walk({ page, pc, open }) {
     await open();
     await tap(option(page, 1));
@@ -686,6 +689,45 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(new URL(page.url()).pathname, pathname);
     deepEqual(away, []);
     equal(await page.title() === "1", false);
+  } },
+
+  "what an agent does by a name is picked from a list, at the start of a message and within one": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.commands = [{ name: "compact", about: "Summarize" }, { name: "deploy", about: "Ship it", sign: "$", inside: true }, { name: "review", about: "Look it over", inside: true }];
+    await open();
+    const rows = page.getByRole("option");
+    await box(page).fill("/om");
+    await see(rows.filter({ hasText: "/compact" }));
+    equal(await rows.count(), 1);
+    await page.keyboard.press("Enter");
+    equal(await box(page).inputValue(), "/compact ");
+    // in the middle of one only what counts there, and only from its beginning
+    await box(page).fill("고친 뒤 /c");
+    equal(await rows.count(), 0);
+    // what stands before and after it stays, down to the end of the line
+    const back = async (steps: number): Promise<void> => { for (let i = 0; i < steps; i++) await page.keyboard.press("ArrowLeft"); };
+    await box(page).fill("고친 뒤 /rev\n그리고 끝");
+    await back(6);
+    await see(rows.filter({ hasText: "/review" }));
+    equal(await rows.count(), 1);
+    await page.keyboard.press("Escape");
+    equal(await rows.count(), 0);
+    await box(page).fill("고친 뒤 /rev 그리고");
+    await back(5);
+    await see(rows.filter({ hasText: "/review" }));
+    await page.keyboard.press("Tab");
+    equal(await box(page).inputValue(), "고친 뒤 /review 그리고");
+    // a path and a price are none
+    await box(page).fill("/usr/bin");
+    await back(7);
+    equal(await rows.count(), 0);
+    await box(page).fill("값은 $5");
+    equal(await rows.count(), 0);
+    await box(page).fill("$");
+    await rows.filter({ hasText: "$deploy" }).tap();
+    equal(await box(page).inputValue(), "$deploy ");
+    equal(await rows.count(), 0);
+    deepEqual(pc.typed, []);
   } },
 
   "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
@@ -1473,6 +1515,22 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual(await page.locator(".workspace .title").allTextContents(), ["cli-tools", "landing"]);
   } },
 
+  "where the browser keeps no message, the comments it takes along stay until it is there": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(`Object.defineProperty(globalThis, "indexedDB", { get() { throw new Error("denied"); } }); localStorage.seeded ??= localStorage["ovis:reply-comments:pay"] = JSON.stringify([{ id: "a", quote: "a passage", comment: "why?" }])`);
+    await open();
+    await see(page.getByText("1 comment on the reply"));
+    pc.loseNext = Infinity;
+    await write(page, "and more");
+    await gone(page.getByText("1 comment on the reply"));
+    await Bun.sleep(500);
+    const waits = (): Promise<unknown> => page.evaluate("localStorage['ovis:reply-comments:pay'] ?? null");
+    ok(await waits());
+    pc.loseNext = 0;
+    await until(async () => pc.typed.length === 1 && await waits() === null);
+    deepEqual(pc.typed, ["pay gets > a passage\nwhy?\n\nand more"]);
+  } },
+
   "a cut says nothing while it is short, and never moves a row": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("landing"));
@@ -1542,7 +1600,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.getByRole("button", { name: "Hide workspace list" }).click();
     await until(async () => await page.locator(".list").count() === 0);
     await page.reload();
-    await page.getByRole("link", { name: /^내보내기 버튼/ }).click();
+    await page.getByRole("navigation", { name: "Workspaces" }).getByRole("link", { name: /^내보내기 버튼/ }).click();
     await see(page.getByRole("heading", { name: "내보내기 버튼" }));
     // who waits elsewhere is said once, at the foot
     await see(page.locator("footer").getByRole("link", { name: /1/ }));
@@ -1827,9 +1885,9 @@ function asks(pc: ScriptedPc, pane: string, more: Partial<Question> = {}): void 
 }
 const card = (page: Page): Locator => page.getByRole("region", { name: "Question" });
 const option = (page: Page, nth: number): Locator => card(page).locator(".option").nth(nth - 1);
-const box = (page: Page): Locator => page.locator(".composer textarea");
-const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });
-const gone = (what: Locator): Promise<void> => what.first().waitFor({ state: "hidden" });
+export const box = (page: Page): Locator => page.locator(".composer textarea");
+export const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });
+export const gone = (what: Locator): Promise<void> => what.first().waitFor({ state: "hidden" });
 
 /** Until the device has kept the page itself, and what it shows. */
 async function written(page: Page): Promise<void> {
@@ -1838,7 +1896,7 @@ async function written(page: Page): Promise<void> {
 }
 
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
-const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
+export const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
 
 /** A card takes no press until it has been there long enough to be read, which a slow machine counts from later on. */
 async function ready(what: Locator): Promise<void> {
@@ -1847,7 +1905,7 @@ async function ready(what: Locator): Promise<void> {
 }
 
 /** Taps once the card has been there long enough to be read. */
-async function tap(what: Locator): Promise<void> {
+export async function tap(what: Locator): Promise<void> {
   await see(what);
   await Bun.sleep(700);
   await ready(what);
@@ -1859,7 +1917,7 @@ async function write(page: Page, text: string): Promise<void> {
   await page.getByRole("button", { name: "Send", exact: true }).tap();
 }
 
-async function until(done: () => boolean | Promise<boolean>): Promise<void> {
+export async function until(done: () => boolean | Promise<boolean>): Promise<void> {
   for (let i = 0; i < 100; i++) { if (await done()) return; await Bun.sleep(50); }
   throw new Error(`Never came true: ${done.toString()}`);
 }

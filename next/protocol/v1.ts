@@ -337,8 +337,8 @@ export type AsideQuestion = z.infer<typeof AsideQuestion>;
 export const AsideAnswer = z.union([z.object({ answer: z.string(), retold: z.optional(z.literal(true)) }), z.object({ failed: z.enum(["unsupported", "no_conversation", "conversation", "unsure", "busy", "too_slow", "failed"]) })]);
 export type AsideAnswer = z.infer<typeof AsideAnswer>;
 
-/** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/` and one of these names. */
-export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string() })) });
+/** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/`, or this `sign`, and one of these names; or has it anywhere, where it counts `inside`. */
+export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) })) });
 export type Commands = z.infer<typeof Commands>;
 
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
@@ -387,7 +387,7 @@ export type Changed = z.infer<typeof Changed>;
  * is started once, whoever asks: `refused` says `why` and stays offered, and of one that is `unsure` nobody knows. A start
  * can take a minute, so a device asks for one after the other; `counted`: one of the same press has started already.
  */
-export const Again = z.object({ restart: id, do: z.enum(["start", "leave"]), panes: z.array(id).check(z.minLength(1), z.maxLength(256)), counted: z.optional(z.literal(true)) });
+export const Again = z.object({ restart: id, do: z.enum(["start", "leave"]), panes: z.array(id).check(z.minLength(1)), counted: z.optional(z.literal(true)) });
 export type Again = z.infer<typeof Again>;
 export const Begun = z.object({ panes: z.array(z.object({ pane: id, result: z.enum(["started", "left", "refused", "unsure"]), why: z.optional(z.string()) })) });
 export type Begun = z.infer<typeof Begun>;
