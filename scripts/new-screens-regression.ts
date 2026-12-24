@@ -120,6 +120,15 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await page.getByRole("button", { name: "Close settings" }).tap();
     await at(page, "/next/");
   });
+  // a link to pair with ends at the new screens, unless it names something else as well
+  await phone(session, true, async (page) => {
+    await page.goto(`${origin}/?pair=000000`);
+    await page.waitForURL(({ pathname }) => pathname.startsWith("/next/"));
+    const [tried] = await Promise.all([page.waitForResponse((answer) => answer.url().endsWith("/api/devices/pair")), page.goto(`${origin}/?pair=000000&settings=alerts`)]);
+    await tried.finished();
+    await page.locator(".settings-dialog").waitFor();
+    assert.equal(new URL(page.url()).pathname, "/");
+  });
   // whoever never saw the earlier screens hears nothing of them
   await phone(session, false, async (page) => {
     await page.goto(`${origin}/`);

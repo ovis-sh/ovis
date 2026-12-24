@@ -3,6 +3,7 @@ import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, us
 import { createRoot } from "react-dom/client";
 import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
+import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
 import { go, onNavigate } from "./go.ts";
 import { keptUnder } from "./kept.ts";
@@ -18,7 +19,7 @@ import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
-import { PaneScreen } from "./screens/pane.tsx";
+import { PaneScreen, useChat } from "./screens/pane.tsx";
 import { recall, remember } from "./remember.ts";
 import { followTheme, settings } from "./settings.ts";
 import { FIRST_HERE, HOME, screenAt, SERVED, unlock } from "./way.ts";
@@ -104,6 +105,9 @@ function followKeyboard(): void {
   fit();
 }
 
+/** Without a chat on the screen it comes after the list, for the first tap on a row, and to be there while the PC is off. */
+const fetchChat = (): void => { useChat.get().catch(() => {}); };
+
 async function start(): Promise<void> {
   document.documentElement.lang = language;
   followTheme();
@@ -124,7 +128,7 @@ async function start(): Promise<void> {
     const pcs = all.views();
     read.follow(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => address).join();
-    if (now !== live) { live = now; outbox.wake(); }
+    if (now !== live) { live = now; outbox.wake(); fetchChat(); }
     const waiting = waitingAfter(pcs, undefined).length;
     // today's Ovis asks who this is, and leads back here
     if (FIRST_HERE && ownOf(pcs).connection === "signed_out") unlock();
@@ -141,6 +145,9 @@ async function start(): Promise<void> {
   const news = new News(all, outbox);
   createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
 }
+// opened at a chat, as from an alert: what draws it and what is said in it come beside each other
+const opened = ["/pane/:pane", "/pc/:pc/pane/:pane"].map((pattern) => match(pattern, screenAt(location.href).slice(HOME.length))).find((at) => at !== null);
+if (opened) { fetchChat(); askAhead(opened["pc"] === undefined ? "" : `/pc/${encodeURIComponent(opened["pc"])}`, opened["pane"]!); }
 void start();
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come

@@ -1,5 +1,5 @@
 import { type Handles, HERDR_MOUSE_SCROLL_LINES, type Link, type ModifierLatch, NO_MODIFIER_LATCH, openTerminal, releaseLatched, type StickyModifiers, stepModifier, type TerminalView } from "../../../packages/terminal/index.ts";
-import { copy } from "../chat/code.tsx";
+import { copy } from "../copy.ts";
 import { touch } from "../settings.ts";
 import { t } from "../words.ts";
 import { type Grid, TerminalConnection } from "./connection.ts";
@@ -46,16 +46,24 @@ export interface Opened {
   pc: string;
   pane: string;
   agent: () => string | null;
+  /** Nothing is above what its agent shows (`Pane.whole`). */
+  whole: () => boolean;
   link: (target: Link) => void;
 }
 
-/** These mark text under the mouse themselves. */
-const MARK_THEMSELVES: ReadonlySet<string> = new Set(["opencode"]);
+/** These mark text under the mouse themselves. What Codex copies does not arrive through herdr 1, so with that it is a choice. */
+const MARK_THEMSELVES: ReadonlySet<string> = new Set(["opencode", ...settings.codexDrag ? ["codex"] : []]);
+/** A terminal that herdr's own window shares is given back so long after somebody left here, or used it last. */
+const LEFT_MS = 1_000, UNUSED_MS = 10_000;
+/** A PC that has not made it another size by then does not do so any more. */
+const RESIZED_MS = 1_000;
 /** Lines of the history asked for at once. */
 const HISTORY_LINES = 5_000;
 /** What moves the old lines where herdr 1 keeps them: a step of the wheel as a program is told of it, 64 up and 65 down, or a whole screen with a key. */
 const WHEEL = /^\p{Cc}\[(?:<6([45]);|([56])~)/u;
 const SETTLED_MS = 100, NOTE_MS = 2_000;
+/** Somebody looks at this page, and at no other window. */
+const isHere = (): boolean => !document.hidden && document.hasFocus();
 const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
 
 /** The fonts it is measured with; a slow line must not hold the terminal back for long. */
@@ -83,14 +91,20 @@ export class TerminalBox {
   #jumped = false;
   #marking = false;
   #touch: ReturnType<typeof attachTouch> | null = null;
+  /** Two taps paste, as the paste button does. */
+  pastes = (): void => {};
+  /** Somebody at a PC wants the terminal at the size of this window. */
+  #sizes = settings.wide === "fit";
+  /** When it was last taken back, until it is there at the size of this window. */
+  #taken = -Infinity;
   #frame = 0;
   #closed = false;
   #noting: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly box: HTMLElement, host: HTMLElement, private readonly opened: Opened) {
+  constructor(private readonly box: HTMLElement, private readonly host: HTMLElement, private readonly opened: Opened) {
     this.view = openTerminal(host, {
       font: settings.font, size: this.#size, lineHeight: settings.lineHeight, colors: colorsNow(), wheelSpeed: settings.wheelSpeed, pictures: settings.pictures ?? opened.keeps, touch,
-      pc: opened.pc, pane: opened.pane, agent: opened.agent, marksItself: () => MARK_THEMSELVES.has(opened.agent() ?? ""),
+      pc: opened.pc, pane: opened.pane, agent: opened.agent, whole: opened.whole, marksItself: () => MARK_THEMSELVES.has(opened.agent() ?? ""),
       key: () => true,
       held: () => this.#shown.latch.held,
       used: () => this.pressed(),
@@ -111,7 +125,9 @@ export class TerminalBox {
     // the lines of a wider terminal are broken here, or it is moved sideways; one that should fit gets smaller letters
     if (settings.wide !== "fit") this.view.fold(this.#shown.wraps);
     this.#room = this.#fits() ?? { columns: 80, rows: 24 };
-    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes) }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" ? "always" : "alone");
+    // herdr-core has no window of its own
+    const shares = settings.shares && !touch && !opened.keeps;
+    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes) }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares && !isHere()) ? "always" : "alone");
 
     this.#finder = new Finder(this.view, opened.keeps, opened.finds, {
       count: (found) => this.#show({ found }),
@@ -151,7 +167,9 @@ export class TerminalBox {
         if (!settings.keyboardOnRequest && document.activeElement === this.view.field && !keyboardIsUp()) this.view.field.blur();
         return false;
       },
+      twice: settings.tapsPaste ? () => this.pastes() : null,
     });
+    else if (shares) this.#shares();
   }
 
   readonly shown = (): Shown => this.#shown;
@@ -221,11 +239,57 @@ export class TerminalBox {
     this.#show({ note });
   }
   /** The terminal gets the size of this screen, for everybody who looks at it; or the one it has without this one. */
-  fitHere(): void { this.#show({ asked: true }); this.line.size(this.#room); }
+  fitHere(): void {
+    this.#sizes = true;
+    this.#show({ asked: true });
+    this.line.size(this.#room);
+  }
   ownSize(): void {
+    this.#sizes = false;
     this.#mine = false;
     this.#show({ asked: false });
     this.line.own();
+  }
+  /**
+   * While nobody is here or uses it, herdr's own window has the terminal at its size, where one is open. A key or a press
+   * here, or coming back, takes it again; and ten quiet seconds in the middle of something give nothing away.
+   */
+  #shares(): void {
+    const over = new AbortController(), { signal } = over, place = this.box.closest("section")!;
+    let lent = !isHere(), timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = (): void => {
+      clearTimeout(timer);
+      if (!lent) timer = setTimeout(() => {
+        if (isHere() && (settings.line || this.#shown.question !== null || this.#shown.above || this.view.marked())) return wait();
+        lent = true;
+        if (this.#sizes) this.line.alone();
+      }, isHere() ? UNUSED_MS : LEFT_MS);
+    };
+    const used = (): void => {
+      if (lent && this.#sizes) {
+        if (this.#shown.foreign) this.#taken = performance.now();
+        this.line.size(this.#room);
+      }
+      lent = false;
+      wait();
+    };
+    for (const type of ["input", "paste", "pointerdown"]) place.addEventListener(type, used, { capture: true, signal });
+    // such a key alone may be the way to another window
+    place.addEventListener("keydown", (event) => { if (!["Alt", "Control", "Meta", "Shift"].includes(event.key)) used(); }, { capture: true, signal });
+    // what somebody presses is not there any more once the terminal has another size
+    this.box.addEventListener("mousedown", (event) => {
+      if (performance.now() - this.#taken > RESIZED_MS || !this.host.contains(event.target as Node)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.view.focus();
+    }, { capture: true, signal });
+    place.addEventListener("wheel", wait, { passive: true, signal });
+    // a frame in this page takes the focus as well, and nobody has left for that
+    window.addEventListener("blur", wait, { signal });
+    window.addEventListener("focus", used, { signal });
+    document.addEventListener("visibilitychange", () => isHere() ? used() : wait(), { signal });
+    this.#off.push(() => { over.abort(); clearTimeout(timer); });
+    wait();
   }
   wrap(wraps: boolean): void {
     this.view.fold(wraps);
@@ -240,7 +304,7 @@ export class TerminalBox {
     if (!mouse) { this.#touch?.stop(); this.#finder.drop(); }
     if (!this.line.type(bytes, this.#shown.question !== null)) return;
     const [, turned, page] = this.opened.keeps ? [] : WHEEL.exec(new TextDecoder().decode(bytes)) ?? [];
-    if (turned || page) this.#up = Math.max(0, this.#up + (turned === "4" || page === "5" ? 1 : -1) * (page ? Math.ceil(this.view.rows / HERDR_MOUSE_SCROLL_LINES) : 1));
+    if (turned || page) this.#up = Math.max(0, this.#up + (turned === "4" || page === "5" ? 1 : -1) * (page ? Math.ceil(this.view.rows / (this.view.oneRow ? 1 : HERDR_MOUSE_SCROLL_LINES)) : 1));
     // who types is taken to the newest line by the runtime too
     else if (bytes[0] !== 0x1b) { this.#up = 0; this.#jumped = false; }
     this.#look();
@@ -249,6 +313,7 @@ export class TerminalBox {
   #screen = async (grid: Grid, yours: boolean, bytes: Uint8Array): Promise<void> => {
     this.#show({ grid });
     this.#mine = yours;
+    this.#taken = -Infinity;
     if (!this.#jumped) this.#up = 0;
     this.#fit();
     this.#touch?.replaced();

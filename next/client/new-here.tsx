@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { TOOL } from "./parts.tsx";
-import { remember } from "./remember.ts";
+import { recall, remember } from "./remember.ts";
 import { leaveFor, today } from "./way.ts";
 import { language } from "./words.ts";
 
@@ -13,7 +13,7 @@ const WORDS = {
 const SEEN_MS = 2_000;
 
 export function NewHere() {
-  const [closed, setClosed] = useState(false);
+  const [closed, setClosed] = useState(() => recall("ovis:next-told") !== null);
   useEffect(() => {
     const timer = setInterval(() => { if (!document.hidden) { remember("ovis:next-told", "1"); clearInterval(timer); } }, SEEN_MS);
     return () => clearInterval(timer);

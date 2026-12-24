@@ -86,6 +86,8 @@ let lets = opened?.hash.startsWith("#auth=") === true;
 if (opened !== null) { opened.searchParams.delete("pair"); if (lets) opened.hash = ""; }
 /** What this page was opened for, beside letting a device in, only these screens can show. */
 const holds = opened !== null && newAddress(opened) === null;
+/** This page was opened to pair, and has: back to the new screens, unless it was opened for something else as well. */
+export function paired(): void { if (!holds) endVisit(); }
 /** Called with every word of whether this device is let in, and whether that word is the PC's (`confirmed`): once it is, that was all this page was for. */
 export function heardLocked(locked: boolean | null, confirmed: boolean): void {
   if (locked) lets = true;

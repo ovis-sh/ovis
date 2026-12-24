@@ -1,10 +1,13 @@
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { type Browser, chromium, type Page, webkit } from "playwright-core";
 import { type ScriptedPc, serve } from "./server.ts";
 import { shop } from "./shop.ts";
+import { RECORDED_WAYS } from "./ways.recorded.ts";
 import { TERMINAL_WAYS } from "./ways.terminal.ts";
 import { type Ways, WAYS } from "./ways.ts";
+import { TYPING_WAYS } from "./ways.typing.ts";
 
 /**
  * `bun next/ways/run.ts [word…]`: every way of ways.ts whose name has the words, on Chromium and WebKit at the size of a
@@ -27,8 +30,18 @@ const AT_ONCE = Math.min(6, Math.ceil(availableParallelism() / 2));
 const LIMIT_MS = 20_000;
 /** What WebKit reports though the page did nothing wrong: a request that a reload ended, and heights that settle a frame later. */
 const NOISE = /access control checks|ResizeObserver loop/;
+/**
+ * So many bytes (gzip) may come before the page shows anything: the page, what it starts with, and its style. What only
+ * some screens need is fetched later (next/client/later.ts); 154,500 on 24 December 2026.
+ */
+const FIRST_LOAD_MOST = 164_000;
+async function firstLoad(): Promise<number> {
+  const page = await Bun.file(join(DIST, "next/index.html")).text();
+  const files = [...page.matchAll(/<(?:script|link rel="(?:stylesheet|modulepreload)")[^>]*(?:src|href)="([^"]+)"/g)].map(([, path]) => Bun.file(join(DIST, path!)).bytes());
+  return [new TextEncoder().encode(page), ...await Promise.all(files)].reduce((sum, bytes) => sum + gzipSync(bytes).length, 0);
+}
 const words = process.argv.slice(2);
-const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS }).flatMap(([name, way]) => [{ name, way, first: false }, { name: `${name}, these screens first`, way, first: true }])
+const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...RECORDED_WAYS }).flatMap(([name, way]) => [{ name, way, first: false }, { name: `${name}, these screens first`, way, first: true }])
   .filter(({ name }) => words.every((word) => name.includes(word)));
 const browsers = [["chromium", chromium], ["webkit", webkit]] as const;
 
@@ -72,5 +85,8 @@ await Promise.all(browsers.filter(([name]) => (process.env["OVIS_WAYS_BROWSER"] 
   }));
   await browser.close();
 }));
+const loads = await firstLoad();
+if (loads > FIRST_LOAD_MOST) failed += 1;
+console.log(`${loads > FIRST_LOAD_MOST ? "FAIL" : "ok  "} the first load is ${loads} bytes, at most ${FIRST_LOAD_MOST}`);
 console.log(`${ways.length} ways, ${failed} failed, ${((performance.now() - began) / 1000).toFixed(1)} s`);
 process.exit(failed > 0 || walked === 0 ? 1 : 0);

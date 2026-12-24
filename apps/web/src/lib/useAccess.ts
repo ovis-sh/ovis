@@ -5,7 +5,7 @@ import { fetchBridgeHealth, pairDevice } from "./api.ts";
 import { thisDeviceKind, thisDeviceLabel, takePairCode } from "./phone.ts";
 import { canSignOut as authEndsHere } from "./signOut.ts";
 import { sameData } from "./useMachineRoster.ts";
-import { endVisit } from "./newScreens.ts";
+import { paired } from "./newScreens.ts";
 import { addServedFonts } from "./userFonts.ts";
 
 /** What Settings → Phone & devices shows of the server's access facts: `absent` is an older server that sends none. */
@@ -75,10 +75,10 @@ export function usePairFromAddress({ locked, pairCode, auth, consumePairCode, on
   useEffect(() => {
     if (locked !== false || pairCode === "") return;
     // where the new screens come first, a page that was opened to pair goes on to them once it has
-    if (auth?.via === "device") { endVisit(); return; }
+    if (auth?.via === "device") { paired(); return; }
     const code = consumePairCode();
     if (code === "") return;
-    pairDevice(code, thisDeviceLabel(), thisDeviceKind()).then(() => { onPaired(); return loadHealth(); }).catch(() => {}).finally(endVisit);
+    pairDevice(code, thisDeviceLabel(), thisDeviceKind()).then(() => { onPaired(); return loadHealth(); }).catch(() => {}).finally(paired);
   }, [locked, pairCode, auth, consumePairCode, onPaired, loadHealth]);
 }
 

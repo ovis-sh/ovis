@@ -1,9 +1,11 @@
 import { Check, Copy, WrapText } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import { copy } from "../copy.ts";
 import { TOOL } from "../parts.tsx";
 import { t } from "../words.ts";
 import { later } from "../later.ts";
 import { Drawing, isDrawing } from "./drawing.tsx";
+import { upTo } from "./scroll.ts";
 
 /** The highlighter's word for a language that people name otherwise. */
 const NAMES: Record<string, string> = {
@@ -37,27 +39,24 @@ export function CopyButton({ text }: { text: string }) {
     {copied ? <Check size={13} className="text-done" /> : <Copy size={13} />}<span className="touch:hidden" aria-hidden>{copied ? t.copied : t.copy}</span></button>;
 }
 
-/** The clipboard is there only on a page with HTTPS; elsewhere a hidden field does it. */
-export async function copy(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* the other way */ }
-  const field = Object.assign(document.createElement("textarea"), { value: text, readOnly: true });
-  field.style.cssText = "position:fixed;opacity:0";
-  document.body.append(field);
-  field.focus();
-  field.select();
-  try { return document.execCommand("copy"); } finally { field.remove(); }
-}
-
 const usePicture = later(() => import("./picture.tsx"));
 const isPicture = (code: string, language: string): boolean => code.length <= MOST && /^(?:svg|xml|html)?$/.test(language) && /^\s*(?:<\?xml\s[^?]*\?>\s*)?<svg[\s>][^]*<\/svg>\s*$/.test(code);
 
+/** `title`: the file it is of, where the agent says so. */
+interface Written { code: string; language: string; title?: string | undefined }
+/** Of code with more lines than this so many are shown; a picture drawn with boxes is cut only when it is taller. */
+const LONG = 30, HEAD = 20, WHOLE = 60;
+
 /** Code, or the picture that somebody drew as SVG. */
-export const Code = memo(function Code(written: { code: string; language: string }) {
+export const Code = memo(function Code(written: Written) {
   const drawn = isPicture(written.code, written.language), part = usePicture(drawn), plain = <Listing {...written} />;
   return drawn && part ? <part.Figure code={written.code}>{plain}</part.Figure> : plain;
 });
 
-function Listing({ code, language }: { code: string; language: string }) {
+function Listing({ code: whole, language, title }: Written) {
+  const lines = whole.replace(/\n$/, "").split("\n"), long = lines.length > (/[┌╭╔][─━═]/.test(whole) ? WHOLE : LONG);
+  const [open, setOpen] = useState(false), code = long && !open ? lines.slice(0, HEAD).join("\n") : whole, box = useRef<HTMLElement>(null);
+  const fold = (): void => { setOpen(!open); if (open) upTo(box.current!); };
   const [done, setDone] = useState<{ code: string; tokens: Token[] } | null>(null);
   const tokens = done?.code === code ? done.tokens : null;
   const drawn = isDrawing(code);
@@ -70,10 +69,11 @@ function Listing({ code, language }: { code: string; language: string }) {
     return () => { here = false; };
   }, [code, language, drawn]);
   return (
-    <figure className="overflow-hidden rounded-xl border border-hair-strong bg-code">
-      <figcaption className="flex select-none items-center border-b border-hair bg-code-head py-1 pr-2 pl-3 font-mono text-xs text-dim"><span className="flex-1">{language}</span>
-        <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={t.wrap} title={t.wrap} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={13} /></button><CopyButton text={code} /></figcaption>
+    <figure ref={box} className="overflow-hidden rounded-xl border border-hair-strong bg-code">
+      <figcaption className="flex select-none items-center border-b border-hair bg-code-head py-1 pr-2 pl-3 font-mono text-xs text-dim"><span className="min-w-0 flex-1 truncate">{title ?? language}{title && language && <span className="ml-2 opacity-75">{language}</span>}{lines.length > 5 && <span className="ml-2 opacity-75">· {t.lines(lines.length)}</span>}</span>
+        <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={t.wrap} title={t.wrap} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={13} /></button><CopyButton text={whole} /></figcaption>
       <pre className={`overflow-x-auto overscroll-x-contain px-4 py-3 text-sm/[1.6] ${wrap ? "break-words whitespace-pre-wrap" : ""}`}><code>{tokens ? tokens.map(({ text, type }, i) => type ? <span key={i} className={`c-${type}`}>{text}</span> : text) : <Drawing text={code} />}</code></pre>
+      {long && <button type="button" className="block min-h-8.5 w-full border-t border-line px-3 text-left font-mono text-xs text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : t.allLines(lines.length)}</button>}
     </figure>
   );
 }
