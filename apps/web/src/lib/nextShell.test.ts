@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
+import { SCREENS } from "../../../../next/protocol/first.ts";
+import { endVisit, goOn, newFirst, openNew, visiting } from "./newScreens.ts";
 import { countBack, goOnToNext, nextAddress, nextPane, nextShows, setReady } from "./nextShell.ts";
 
 const PC = "a".repeat(32), OTHER = "b".repeat(32), at = `https://app.test/s/${PC}/`;
@@ -8,29 +10,33 @@ it("leads from today's address of a pane to the same one on the new screens, whi
   expect(leads(at)).toBe(`/s/${PC}/next/#/`);
   expect(leads(`${at}#machine=local&pane=w1%3Ap2&view=chat`)).toBe(`/s/${PC}/next/#/pc/${PC}/pane/w1%3Ap2`);
   expect(leads(`${at}?machine=shell-pc-${OTHER}&pane=w1%3Ap2&view=terminal`)).toBe(`/s/${PC}/next/#/pc/${OTHER}/pane/w1%3Ap2/terminal`);
+  expect(leads(`${at}#machine=local&pane=p1&view=chat&file=notes%2Fa.md`)).toBe(`/s/${PC}/next/#/pc/${PC}/pane/p1/file/notes%2Fa.md`);
   // one that the page's PC reaches, and no device of its own
   expect(nextPane(PC, "build-box", "p1")).toBe(`/pc/${PC}/pc/build-box/pane/p1`);
 });
 
 it("leaves today's page what only that can do, and the PCs without the new screens", () => {
-  for (const own of ["#offer=x", "#settings=devices", "?file=a.md&pane=p1", "#new=1"]) expect(leads(at + own)).toBeNull();
+  for (const own of ["#offer=x", "#settings=devices", "?file=a.md", "#read=a.md", "#new=1", "?pane=p1#offer=x"]) expect(leads(at + own)).toBeNull();
   expect(leads(`https://app.test/s/${OTHER}/`)).toBeNull();
   expect(leads("https://app.test/#my-pcs")).toBeNull();
 });
 
-const had = new Map(["window", "location", "document", "localStorage", "sessionStorage", "navigator"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+const had = new Map(["window", "history", "location", "document", "localStorage", "sessionStorage", "navigator"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
 const stand = (name: string, value: unknown): void => { Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); };
-/** Today's page at `hash`. It says where that went. */
-function todays(hash = "", id = PC): string[] {
+/** Today's page at `place`, a fragment or a query. It says where that went. */
+function todays(place = "", id = PC): string[] {
   const went: string[] = [];
-  stand("location", { href: `https://app.test/s/${id}/${hash}`, origin: "https://app.test", pathname: `/s/${id}/`, search: "", hash, replace: (url: string) => { went.push(url); } });
+  const go = (url: string): void => { went.push(url); };
+  const { href, origin, pathname, search, hash } = new URL(`https://app.test/s/${id}/${place}`);
+  stand("location", { href, origin, pathname, search, hash, replace: go, assign: go });
   return went;
 }
 const has = { fetch: async () => new Response("", { headers: { "content-type": "text/event-stream" } }) };
 beforeEach(() => {
   const storage = (): object => { const kept = new Map<string, string>(); return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); }, removeItem: (key: string) => { kept.delete(key); } }; };
-  stand("window", Object.assign(new EventTarget(), { history: { state: null, replaceState: () => {} } }));
-  stand("document", { querySelector: () => ({}), documentElement: { dataset: {} } });
+  stand("history", { state: null, replaceState: () => {} });
+  stand("window", Object.assign(new EventTarget(), { history }));
+  stand("document", { querySelector: (what: string) => what.includes(`"ovis-next"`) ? {} : null, documentElement: { dataset: {} } });
   stand("localStorage", storage());
   stand("sessionStorage", storage());
 });
@@ -57,7 +63,7 @@ it("does not go round for ever with a new page that cannot reach the PC, and goe
   countBack(PC, false);
   todays();
   await goOnToNext(PC, has, "");
-  expect(localStorage.getItem("ovis:next-ready")).toBe("[]");
+  expect(localStorage.getItem("ovis:next-ready")).toBe(JSON.stringify([[PC, null]]));
   countBack(PC, true);
   await goOnToNext(PC, has, "");
   expect(localStorage.getItem("ovis:next-ready")).toBe(JSON.stringify([[PC, ""]]));
@@ -89,4 +95,41 @@ it("opens today's page once after a start at which the new one showed nothing", 
   nextShows();
   (await load()).openNext();
   expect(went.length).toBe(3);
+});
+
+it("leads back from the settings to the new page they were opened from, also from another PC's, and nowhere from today's page that is to stay", async () => {
+  const from = `/s/${OTHER}/next/#/pc/${OTHER}/pane/w1%3Ap2`, went = todays(`#${new URLSearchParams({ settings: "menu", today: from }).toString()}`);
+  (await load()).openNext();
+  expect([went, visiting()]).toEqual([[], true]);
+  endVisit();
+  expect(went).toEqual([from]);
+  setReady(PC, "");
+  for (const to of ["", "//elsewhere.test/"]) for (const mark of ["#", "?"]) {
+    todays(`${mark}${new URLSearchParams({ today: to }).toString()}`);
+    (await load()).openNext();
+    goOn();
+    expect(visiting()).toBe(false);
+  }
+});
+
+it("opens today's page at each start where somebody chose that on this device, until they want the new one again, also of a PC that did not join the account", async () => {
+  localStorage.setItem(SCREENS, "today");
+  const went = todays("#machine=local&pane=w1%3Ap2"), page = await load();
+  page.openNext();
+  await page.goOnToNext(PC, { fetch: async () => new Response("", { status: 404 }) }, "");
+  expect(newFirst()).toBe(false);
+  await page.goOnToNext(PC, has, null);
+  expect([went, newFirst()]).toEqual([[], true]);
+  openNew();
+  (await load()).openNext();
+  await (await load()).goOnToNext(PC, has, null);
+  expect(went).toEqual(Array(2).fill(`/s/${PC}/next/#/pc/${PC}/pane/w1%3Ap2`));
+});
+
+it("stays with today's page that somebody asked for also in a browser that keeps nothing", async () => {
+  const went = todays("#today=&machine=local&pane=p1");
+  stand("sessionStorage", { getItem: () => null, setItem: () => { throw new Error("no storage"); } });
+  (await load()).openNext();
+  await (await load()).goOnToNext(PC, has, "");
+  expect(went).toEqual([]);
 });

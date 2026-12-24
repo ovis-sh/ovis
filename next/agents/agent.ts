@@ -27,6 +27,8 @@ export interface Agent {
    */
   permissions?: Readonly<Record<string, readonly string[]>>;
   efforts?: Readonly<Record<string, readonly string[]>>;
+  /** For one that would run everything without asking: the text of a file that makes it ask, and the words on its command that load it. */
+  asks?: { file: string; source: string; words(path: string): readonly string[] };
   /** The command that signs in, for a terminal of its own. */
   signIn?: readonly string[];
 
@@ -175,6 +177,8 @@ export interface Picture { type: string; data: string }
 export interface Records {
   /** Records that may be the pane's, likeliest first. Which one it is, the screen decides: `read` it and compare. */
   of(running: Running): Promise<string[]>;
+  /** Which of these the pane's program itself says it is in, where it tells that. */
+  own?(running: Running, records: readonly string[]): Promise<string | undefined>;
   /**
    * A stretch of a record: the newest entries, those before `before`, or what came after `after`. null when what stood
    * before `after` is not so any more, as somebody went back to an earlier message: read the newest again. With `turn` the

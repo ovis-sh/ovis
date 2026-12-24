@@ -19,7 +19,7 @@ window.addEventListener("pageshow", ({ persisted }) => { if (persisted) location
 let leaving = false;
 /** Today's page updates that PC, pairs with it anew or says what is wrong, and leads here again once it can: to the pane that is open now. */
 const opensToday = (serverId: string): void => {
-  setReady(serverId, null);
+  setReady(serverId);
   if (serverId !== page || leaving) return;
   leaving = true;
   countBack(page, false);
@@ -32,14 +32,22 @@ const pcs = import("./pcs.ts").then(({ PhonePcs }) => new PhonePcs(shown, opensT
 void pcs.then((all) => all.find(page)).then((pc) => { if (!pc) opensToday(page); }, () => { opensToday(page); });
 let latest: Parameters<NonNullable<Way["shows"]>>[0] = [], settled = false;
 const tidy = async (): Promise<void> => { if (settled) await (await import("./alerts.ts")).tidyAlerts(page, () => latest); };
-Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
+/** Today's page has settings only of a PC that is on. */
+const isOn = (id: string): boolean => latest.some(({ address, connection }) => address === `/pc/${id}` && connection === "live");
+const settings = (back: string): string => {
+  const on = isOn(page) ? page : shown.list().map(({ address }) => address.slice("/pc/".length)).find(isOn) ?? page;
+  return `/s/${on}/#${new URLSearchParams({ settings: "menu", today: nextHome(page) + back }).toString()}`;
+};
+Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
 stillReady(page);
 
 // an alert was tapped: the worker, and in the Android app the app itself, tells the page that is open
 notificationTargets(navigator.serviceWorker, window)(({ machine_id, pane_id, view }) => { show(nextPane(page, machine_id, pane_id, view)); });
-// and Back in the Android app: a screen that nothing here led to, as after a start from an alert, leads to the list and not out
+// and Back in the Android app: a screen that nothing here led to, as after a start from an alert, leads to the list and not out.
+// What lies over it has a step of its own in the history, which Back takes (next/client/terminal/back.ts, chat/picture.tsx)
 window.addEventListener(APP_BACK_EVENT, (event) => {
-  if (location.hash.length <= "#/".length || (history.state as { from?: string } | null)?.from !== undefined) return;
+  const { from, over, picture } = history.state as { from?: string; over?: number; picture?: number } | null ?? {};
+  if (location.hash.length <= "#/".length || from !== undefined || over || picture !== undefined) return;
   event.preventDefault();
   show("/", true);
 });

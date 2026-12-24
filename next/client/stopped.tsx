@@ -6,7 +6,7 @@ import { Mark, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { linkToNew, paneOf, pcOf, shownOf, stoppedIn, workspacesOf } from "./pcs.ts";
 import { shows } from "./used.ts";
-import { fetch } from "./way.ts";
+import { fetch, isOwn } from "./way.ts";
 import { clock, language, t } from "./words.ts";
 
 /** The agents a restart ended, offered as today's client does: each starts anew in its own terminal, and only when somebody asks. An earlier conversation is gone on with from the form of new work. */
@@ -86,7 +86,7 @@ function Earlier({ pc, pane }: Offer) {
 export function StoppedAll({ pcs }: { pcs: readonly PcView[] }) {
   const { offers, busy, said, forget, act } = useOffers(shownOf(pcs).flatMap(offersOf)), [choosing, setChoosing] = useState(false), many = pcs.length > 1;
   if (offers.length === 0) return said && <Line><span className="min-w-0 flex-1">{said}</span><button type="button" className={TOOL} aria-label={t.dismiss} onClick={forget}><X size={16} /></button></Line>;
-  return <Line {...offers.some(({ pc }) => pc.address === "") && { "data-own": "", ...shows("stopped_sessions") }}>
+  return <Line {...offers.some(({ pc }) => isOwn(pc.address)) && { "data-own": "", ...shows("stopped_sessions") }}>
     <span className="min-w-48 flex-1">{WORDS.stopped(offers.length)}</span>
     <span className="flex flex-wrap gap-1">
       <button type="button" className={FIRST} disabled={busy} onClick={() => void act("start", offers)}>{busy ? WORDS.restoring : WORDS.all}</button>

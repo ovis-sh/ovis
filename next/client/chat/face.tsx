@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { addressOf, linkToFile, pictureOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { Card } from "../card.tsx";
@@ -11,15 +11,18 @@ import { linkTo, questionIn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { use, viewed } from "../used.ts";
 import { t } from "../words.ts";
+import { look } from "../writing.ts";
 import { ChatBox } from "./chat.tsx";
 import type { Acts } from "./entries.tsx";
 import { BoxAddress, PictureAddress } from "./markdown.tsx";
 import { ChatReader } from "./reader.ts";
 
 /** The chat of a pane, with the question that waits and the box a message is written in. */
-export function Chat({ pc, pane, outbox, drafts, front, behind }: FaceProps) {
+export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceProps) {
   const { address } = pc, draftKey = `${address}|${pane.id}`;
   const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
+  const seen = !behind && !covered;
+  useEffect(() => seen ? look(address, pane.id, reader.hear) : undefined, [address, pane.id, reader, seen]);
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
   const asks = questionIn(pc, pane.id), model = useModel(address, pane, reader, asks?.id);
