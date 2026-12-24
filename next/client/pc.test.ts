@@ -97,6 +97,6 @@ it("shows each PC behind the first as that one tells of it, and only a longer lo
   await told({ type: "all", pc: "b", entities: [pc, pane] });
   expect(await told({ type: "away", pc: "c", why: "update" })).toEqual([["/pc/b", "live", false, 2], ["/pc/c", "update", false, 0]]);
   // it is gone only just now, and is back before anybody is told
-  expect((await told({ type: "away", pc: "b", why: "off" }))[0]).toEqual(["/pc/b", "lost", true, 2]);
+  expect((await told({ type: "away", pc: "b", why: "off" }))[0]).toEqual(["/pc/b", "off", true, 2]);
   expect((await told({ type: "all", pc: "b", entities: [pc] }))[0]).toEqual(["/pc/b", "live", false, 1]);
 });

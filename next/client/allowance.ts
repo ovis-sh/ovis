@@ -1,5 +1,6 @@
 import type { Limit } from "../protocol/v1.ts";
 import type { PcView } from "./pc.ts";
+import { ownOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { saved } from "./settings.ts";
 
@@ -53,8 +54,7 @@ const bare = (id: string): string => id.replace(/^(?:account|shell-pc)-(?=[0-9a-
 /** The PCs whose accounts are shown. In place of one that is not in the list any more it is this one. */
 export function sourcesOf(pcs: readonly PcView[], source: string): readonly PcView[] {
   if (source === "*") return pcs;
-  const one = pcs.find(({ address }) => source !== "" && address !== "" && bare(decodeURIComponent(address.slice("/pc/".length))) === bare(source));
-  return one ? [one] : pcs.slice(0, 1);
+  return [pcs.find(({ id }) => id !== null && bare(id) === bare(source)) ?? ownOf(pcs)];
 }
 
 /** Each account once, by its service, in the order somebody wants. */

@@ -41,7 +41,7 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   const status = async (path: string, init: RequestInit = {}) => (await ask(path, init)).status;
   await until(async () => await status("/v1/load") === 200);
 
-  expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).others).toEqual([{ id, name: "Desk" }]);
+  expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).others).toMatchObject([{ id, name: "Desk", way: "address" }]);
   // it passes on what is its own only: there the list goes no further
   expect(await pcOf(await ask("/v1/events"))).toMatchObject({ kind: "pc", others: [] });
   expect((await fetch(`${a.base}/pc/nobody/v1/load`, { headers: signedIn })).status).toBe(404);

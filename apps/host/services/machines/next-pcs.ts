@@ -3,10 +3,10 @@
  * reached is known here and nowhere else in what the new Ovis uses. Who may ask for what is decided before, by the same
  * rules as for this PC itself (nextPath in ../access/auth.ts): the other PC only sees this one, which drives it.
  */
-import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, pcServerId } from "../../../../packages/protocol/machines.ts";
 import type { Host, Until } from "../../../../next/server/index.ts";
 import type { Wired } from "../../../../next/server/terminals.ts";
-import { ViewerWord } from "../../../../next/protocol/v1.ts";
+import { type OtherPc, ViewerWord } from "../../../../next/protocol/v1.ts";
 import { jsonResponse } from "../../platform/http.ts";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
 import { socketHandler } from "../../platform/socket-handler.ts";
@@ -23,11 +23,15 @@ const ANSWERED = ["content-type", "content-range", "content-disposition", "accep
 const ANSWER_MS = 55_000;
 
 /** The other PCs as today's list names and orders them. A machine of herdr-core does not answer `/v1` yet. */
-const nextPcs = (machines: Pick<MachineManager, "list">): { id: string; name: string }[] =>
-  machines.list().filter(({ id, kind }) => id !== LOCAL_MACHINE && kind !== "hc").map(({ id, name }) => ({ id, name }));
+const nextPcs = (machines: Pick<MachineManager, "list">): OtherPc[] =>
+  machines.list().filter(({ id, kind }) => id !== LOCAL_MACHINE && kind !== "hc").map((machine) => {
+    const { id, name, kind, updating, ovis_update, update_error } = machine;
+    return { id, name, server: pcServerId(machine), way: kind, update: updating ? "runs" : ovis_update?.updatable ? update_error ? "failed" : "offered" : undefined };
+  });
 
 /** What the new Ovis is told of them, and how it asks one itself. */
-export const nextHost = (machines: MachineManager | null): Pick<Host, "others" | "ask"> => ({
+export const nextHost = (machines: MachineManager | null): Pick<Host, "server" | "others" | "ask"> => ({
+  server: () => machines?.list().find(({ id }) => id === LOCAL_MACHINE)?.server_id,
   others: () => machines ? nextPcs(machines) : [],
   ask: async (pc, path, signal, waits) => machines ? passOn(machines, pc, path, new Request(`http://pc${path}`, { signal }), !waits) : fail(404, "not_found", "There is no such PC here"),
 });
