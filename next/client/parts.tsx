@@ -1,5 +1,5 @@
 import { type ReactNode, useSyncExternalStore } from "react";
-import { Check, SquareTerminal } from "lucide-react";
+import { Check, SquareTerminal, TriangleAlert } from "lucide-react";
 import type { Status } from "../protocol/v1.ts";
 import logoDark from "./logo-dark.png";
 import logoLight from "./logo-light.png";
@@ -11,8 +11,8 @@ export const TOOL = "relative grid size-8.5 flex-none place-items-center rounded
 /** Where a phone's header ends. */
 export const UNDER = "top-[calc(3.25rem+env(safe-area-inset-top,0px))]";
 
-/** The name of the app, for dark and for light; `head` is only the sheep before it. */
-export const Logo = ({ height, head = false }: { height: number; head?: boolean }) => <>{[["for-dark", logoDark], ["for-light", logoLight]].map(([kind, src]) => <img key={kind} className={`${kind} flex-none ${head ? "object-cover object-left" : ""}`} style={{ height, width: head ? height * 1.12 : undefined }} src={src} alt="Ovis" />)}</>;
+/** The name of the app, for dark and for light. */
+export const Logo = ({ height }: { height: number }) => <>{[["for-dark", logoDark], ["for-light", logoLight]].map(([kind, src]) => <img key={kind} className={`${kind} flex-none`} style={{ height }} src={src} alt="Ovis" />)}</>;
 
 /** The marks of the agents: a new one is its file, named by the agent's id. */
 const MARKS = new Map(Object.entries(import.meta.glob<string>("./marks/*.svg", { query: "?raw", import: "default", eager: true }))
@@ -27,7 +27,8 @@ export function Mark({ agent, size = 18, tint = "" }: { agent: { id: string; nam
 }
 
 /** How a pane stands, as the one small sign the tabs and the list have for it. At rest it has none. */
-export function StatusSign({ status }: { status: Status }): ReactNode {
+export function StatusSign({ status, failed = false }: { status: Status; failed?: boolean | undefined }): ReactNode {
+  if (failed) return <TriangleAlert size={14} className="flex-none text-blocked" role="img" aria-label={t.stopped} />;
   switch (status) {
     case "working": return <i className="mx-px block size-2 flex-none rounded-full bg-working" role="img" aria-label={t.working} />;
     case "blocked": return <i className="w-2.5 flex-none text-center text-sm/none font-semibold text-blocked not-italic" role="img" aria-label={t.question}>?</i>;

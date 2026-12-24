@@ -30,6 +30,40 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual(await page.locator(".workspace .title").allTextContents(), ["재시도 테스트"]);
     await page.getByRole("searchbox").fill("");
     await page.getByRole("button", { name: "Search" }).tap();
+    // what was looked at waits no more
+    await page.locator(".waiting").getByText("내보내기 버튼").tap();
+    await see(page.getByRole("heading", { name: "내보내기 버튼" }));
+    await page.getByRole("link", { name: /^Back/ }).tap();
+    deepEqual(await page.locator(".waiting b").allTextContents(), ["결제 중복 막기"]);
+  } },
+
+  "what was read here is read on every device, also when its PC was away then": { async walk({ page, pc, open }) {
+    const status = (): string => (pc.entities.get("pane:export") as { status: string }).status;
+    await open("/next/pane/pay");
+    await written(page);
+    equal(status(), "done");
+    pc.off = true;
+    pc.cut();
+    await open("/next/pane/export");
+    await see(page.getByText("내보내기 버튼"));
+    await Bun.sleep(500);
+    pc.off = false;
+    await until(() => status() === "idle");
+    pc.change("export", { status: "done", since: Date.now() });
+    await until(() => status() === "idle");
+  } },
+
+  "an agent that an error stopped comes before what is finished, and keeps its sign": { async walk({ page, pcs, open }) {
+    const landing = pcs.get("hatch")!, sign = page.getByRole("img", { name: "Stopped on an error" });
+    landing.change("copy", { status: "done", failed: true, since: Date.now(), said: "API Error: 529 Overloaded" });
+    await open("/next/");
+    await see(page.locator(".waiting").getByText("API Error: 529 Overloaded"));
+    deepEqual(await page.locator(".waiting b").allTextContents(), ["결제 중복 막기", "첫 화면 문구", "내보내기 버튼"]);
+    equal(await page.locator(".waiting li", { has: sign }).count(), 1);
+    // looked at, it is back at its place and still not finished
+    landing.change("copy", { status: "idle" });
+    await until(async () => await page.locator(".waiting b").count() === 2);
+    equal(await page.locator(".workspace li", { has: sign }).count(), 1);
   } },
 
   "a PC that is off stays readable, with the time it was seen": { async walk({ page, pcs, open }) {
@@ -68,6 +102,16 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     for (const pc of pcs.values()) { pc.off = true; pc.cut(); }
     await see(page.locator(".connections").getByText(/No connection/));
     equal(await top(), before);
+  } },
+
+  "a wide window has the list beside the chat": { size: { width: 1280, height: 420 }, async walk({ page, open }) {
+    await open("/next/");
+    await page.locator(".workspace").getByRole("link", { name: /재시도 테스트/ }).click();
+    await see(page.getByRole("heading", { name: "재시도 테스트" }));
+    await see(page.locator(".workspace a[aria-current=page]", { hasText: "재시도 테스트" }));
+    // the line at the bottom leads to the one that waits
+    await page.getByRole("link", { name: "1 needs you" }).click();
+    await see(page.getByRole("heading", { name: "결제 중복 막기" }));
   } },
 
   "a PC that falls silent is told of though nothing closed": { async walk({ page, pcs, open }) {

@@ -1,7 +1,7 @@
 name: Daily full CI
 # All of ci.yml on main, once a day if main has moved since it last passed here, and from Actions whenever you like. The
-# merge queue leaves the old Ovis's browser and integration tests out for a change to next/ alone (ci.yml's Detect
-# changes), so what such a change broke in them shows here. On GitHub's machines only. A failure opens an issue and
+# merge queue leaves the old Ovis's own tests out for a change to next/ alone (ci.yml's Detect changes), so what such a
+# change broke in them shows here. On GitHub's machines only. A failure opens an issue and
 # assigns it: GitHub tells of a failed scheduled run whoever its schedule came to main by, here the merge queue's bot.
 # GitHub starts scheduled runs hours late: beta.yml's, set for 19:23 UTC, begin around 22:20 to 01:40, the Korean morning.
 on:
@@ -64,7 +64,7 @@ jobs:
           REPO: ${{ github.repository }}
           TITLE: Daily full CI failed
         run: |
-          said="[This run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) of all of CI failed on $GITHUB_REF_NAME at $GITHUB_SHA. The merge queue leaves the browser scripts and the integration tests out for a change to \`next/\` alone, so such a change may be the cause. Close this once a run passes."
+          said="[This run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) of all of CI failed on $GITHUB_REF_NAME at $GITHUB_SHA. The merge queue leaves the old Ovis's own tests out for a change to \`next/\` alone, so such a change may be the cause. Close this once a run passes."
           open=$(gh api "repos/$REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq '[.[] | select(.title == env.TITLE) | .number][0] // empty')
           if [ -n "$open" ]; then gh issue comment "$open" --repo "$REPO" --body "$said"
           else gh issue create --repo "$REPO" --title "$TITLE" --assignee devswha --body "$said"; fi

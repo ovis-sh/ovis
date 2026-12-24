@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  CI_BROWSER_SHARDS, CI_JOBS, CI_MATRIX_JOB, CI_WORKFLOW, type Finding, type Get, jobsFinding, jobsPath, main, matrixJobs, namesProblem,
+  CI_BROWSER_SHARDS, CI_JOBS, CI_MATRIX_JOB, CI_WORKFLOW, type Finding, type Get, jobsFinding, jobsPath, main, matrixJobs, namesProblem, NEXT_ONLY_JOBS,
   chainProblem, comparePath, MAX_CHAIN, NEXT_ONLY_SKIPS, observe, outputLines, pullsPath, pushRun, queueCovers, queueRunsPath, type Run, reuse, runProblem, runsPath,
 } from "./release-ci-reuse.ts";
 import { coveringRun } from "./ci-queue-covered.ts";
@@ -686,7 +686,7 @@ describe("ci.yml", () => {
       const matrix = job.strategy?.matrix;
       // the browser matrix is checked separately below
       if (matrix === undefined || id === "browser-other") return [job.name ?? id];
-      const parts = matrix["shard"];
+      const parts = typeof matrix["shard"] === "string" ? evaluateValue(matrix["shard"], { needs: { changes: { outputs: {} } } }) : matrix["shard"];
       if (!Array.isArray(parts)) throw new Error(`Unrecognized CI matrix for ${id}`);
       return parts.map((part) => evaluateValue(job.name ?? id, {
         matrix: { shard: part }, strategy: { "job-total": parts.length },
@@ -698,7 +698,10 @@ describe("ci.yml", () => {
   it("has the jobs a merge queue run skips for a change to next/ alone, under the names GitHub lists them by", () => {
     // GitHub puts brackets of its own into an expression
     const plain = (name: string): string => name.replace(/[()\s]/g, "");
-    expect(NEXT_ONLY_SKIPS.map(plain)).toEqual(["integration", "browser-main", "browser-other"].map((id) => plain(ci.jobs[id]!.name!)));
+    expect(NEXT_ONLY_SKIPS.map(plain)).toEqual(["macos-session", "rust-pty-host", "hook-kill-tests", "integration", "browser-main", "browser-other"].map((id) => plain(ci.jobs[id]!.name!)));
+    const run = (id: string) => evaluateValue(ci.jobs[id]!.if ?? "true", { needs: { changes: { outputs: { code: "true", covered: "", browser: "false", integration: "false", next_only: "true" } } } }, true);
+    const names = Object.keys(ci.jobs).filter(run).map((id) => (id === "fast" ? "Fast checks (next)" : ci.jobs[id]!.name!));
+    expect(names.sort()).toEqual([...NEXT_ONLY_JOBS].sort());
   });
 
   it("splits the browser matrix into as many parts as the check requires", () => {
@@ -714,7 +717,9 @@ describe("ci.yml", () => {
   it("gives a job only a condition that a push run meets", () => {
     // covered: a push run whose commit a merge queue run passed skips them (scripts/ci-queue-covered.ts); a release then
     // finds a skipped job in main's run and runs CI in full, as for any other no
-    const met = [undefined, "needs.changes.outputs.covered == ''", "needs.changes.outputs.code == 'true'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.browser != 'false'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false'", "always()",
+    // next_only: a pull request's own run and a merge queue run alone say it, for a change to next/ alone
+    const met = [undefined, "needs.changes.outputs.covered == ''", "needs.changes.outputs.covered == '' && needs.changes.outputs.next_only != 'true'",
+      "needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false' && needs.changes.outputs.next_only != 'true'", "needs.changes.outputs.code == 'true'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.browser != 'false'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false'", "always()",
       // only a pull request's own run has a list of parts; it and a merge queue run may leave the integration tests out
       "needs.changes.outputs.code == 'true' && needs.changes.outputs.integration != 'false'",
       "needs.changes.outputs.code == 'true' && needs.changes.outputs.browser != 'false' && needs.changes.outputs.browser_parts != '[]'"];
@@ -916,7 +921,7 @@ describe("ci.yml", () => {
       merged("client-code", "apps/web/src/Mine.tsx", "docs/theirs.md");
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: seen })).toBe("draft=false\ncode=true\nbrowser=true\nserver=false\n");
 
-      // A merge queue run leaves the browser and integration tests out for a change to next/ alone, and takes everything
+      // A merge queue run leaves the old Ovis's tests out for a change to next/ alone, and takes everything
       // for any other, also for a file moved from the old code into next/ and for a base it cannot compare with
       const put = (...paths: string[]): string => {
         const from = git("rev-parse", "HEAD");
@@ -926,12 +931,16 @@ describe("ci.yml", () => {
         return from;
       };
       const queued = (QUEUE_BASE: string): Promise<string> => decided({ EVENT_NAME: "merge_group", PR_DRAFT: "", BASE_SHA: "", QUEUE_BASE });
-      const [LEFT_OUT, ALL] = ["draft=false\ncode=true\nbrowser=false\nintegration=false\n", "draft=false\ncode=true\nbrowser=true\n"];
+      const [LEFT_OUT, ALL] = ["draft=false\ncode=true\nbrowser=false\nintegration=false\nnext_only=true\n", "draft=false\ncode=true\nbrowser=true\n"];
       const old = put("next/server/list.ts");
       put("next/client/page.tsx");
       expect(await queued(old)).toBe(LEFT_OUT);
       for (const base of ["", "a".repeat(40), git("rev-parse", "HEAD")]) expect(await queued(base)).toBe(ALL);
-      expect(await decided({ EVENT_NAME: "push", PR_DRAFT: "", BASE_SHA: "", QUEUE_BASE: old })).toBe(ALL);
+      for (const event of ["push", "schedule", "workflow_dispatch"]) expect(await decided({ EVENT_NAME: event, PR_DRAFT: "", BASE_SHA: "", QUEUE_BASE: old })).toBe(ALL);
+      // so does the pull request's own run, by the base it was made on
+      const own = (BASE_SHA: string): Promise<string> => decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA });
+      expect(await own(old)).toBe("draft=false\nintegration=false\nnext_only=true\ncode=true\nbrowser=false\nserver=true\n");
+      expect(await own(git("rev-parse", `${old}^`))).not.toContain("next_only");
       for (const beside of ["package.json", "bun.lock", ".github/workflows/ci.yml", "apps/host/next.ts", "docs/next/a.md"]) expect(await queued(put("next/server/list.ts", beside)), beside).toBe(ALL);
       const unmoved = git("rev-parse", "HEAD");
       git("mv", "apps/host/next.ts", "next/moved.ts");
@@ -1129,8 +1138,8 @@ describe("the merge queue run that stands for main's push run (queueCovers)", ()
     for (const changed of plants) expect(await verdict({ [jobsPath(commit, QUEUE)]: queueJobs(changed) })).toBe("no");
   });
 
-  it("takes a queue run that skipped the browser and integration jobs only for a change to next/ alone, and only those", async () => {
-    const ran = NAMES.filter((name) => !/^(Integration tests|Browser regression) /.test(name));
+  it("takes a queue run that skipped the old Ovis's jobs only for a change to next/ alone, and only those", async () => {
+    const ran = ["Detect changes", "Native Windows install", "herdr-core live contract", "Fast checks (next)", "Integration and browser", "CI verdict"];
     const job = (name: string, conclusion: string) => listedJob(name, { run_id: QUEUE, conclusion });
     const answer = async (list: unknown[], nextOnly: boolean) => {
       const asked: string[][] = [];
@@ -1154,6 +1163,13 @@ describe("the merge queue run that stands for main's push run (queueCovers)", ()
     expect(await answer([...passing.slice(1), ...left], true)).toBe("no");
     expect(await answer([...passing, ...left.slice(1)], true)).toBe("no");
     expect(await answer([...passing, ...left.slice(1), job("Integration tests (${{ matrix.other }})", "skipped")], true)).toBe("no");
+    // one of the three usual parts in place of the one, or beside it
+    const three = ["Fast checks (1/3)", "Fast checks (2/3)", "Fast checks (3/3)"].map((name) => job(name, "success"));
+    for (const parts of [three, three.slice(0, 1), [...three, job("Fast checks (next)", "success")]]) {
+      expect(await answer([...ran.filter((name) => name !== "Fast checks (next)").map((name) => job(name, "success")), ...parts, ...left], true)).toBe("no");
+    }
+    // the one part in a run that skipped nothing
+    expect(await answer([...queueJobs().jobs.filter((entry) => !(entry as { name: string }).name.startsWith("Fast checks")), job("Fast checks (next)", "success")], true)).toBe("no");
   });
 
   it("refuses a group with a fork's pull request, one not merged into main, a commit that is no pull request's merge commit, or a range it cannot read whole", async () => {

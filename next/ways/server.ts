@@ -70,12 +70,17 @@ export class ScriptedPc {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
     if (path === "/v1/events") return this.#events();
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands)(?:\/(.+))?$/.exec(path) ?? [];
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
     if (what === "chat") return entry ? Response.json({ text: this.details.get(decodeURIComponent(entry)) ?? "" }) : this.#chat(pane, query);
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
+    if (what === "seen") {
+      const { status, since } = this.entities.get(`pane:${pane}`) as Pane;
+      if (status === "done" && (since ?? null) === (await request.json() as { since: number | null }).since) this.change(pane, { status: "idle" });
+      return new Response(null, { status: 204 });
+    }
     if (what === "files") {
       const file = { name: query.get("name") ?? "", size: (await request.arrayBuffer()).byteLength };
       this.uploads.push(file);

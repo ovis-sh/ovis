@@ -1,7 +1,8 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, type Changes, type Chat, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { Answer, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
+import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
 import { Files, MOST_EDITED, Refused } from "./files.ts";
 import { List } from "./list.ts";
@@ -36,7 +37,7 @@ function refusal(error: unknown): Response {
   return failure(500, "failed", "This could not be read or written");
 }
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|changes)|chat(?:\/([^/]+))?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands|changes)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -87,6 +88,11 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
     } catch (error) { return refusal(error); }
   }
 
+  async function commands(pane: string): Promise<Response> {
+    const known = await Promise.all([runtime.state(pane), runtime.running(pane)]).then(([state, { folder }]) => state && agentOf(state.agent)?.commands?.(folder)).catch(() => null);
+    return known ? Response.json({ commands: known } satisfies Commands) : failure(404, "not_found", `Nobody knows the commands of ${pane}`);
+  }
+
   return {
     async fetch(request, until) {
       const { pathname, searchParams } = new URL(request.url);
@@ -102,6 +108,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
       const pane = decodeURIComponent(id!);
       if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
+      if (what === "commands") return use("GET") ?? commands(pane);
       const refused = use("POST");
       if (refused) return refused;
       if (what === "files") {
