@@ -1,5 +1,6 @@
 import type { Workspace } from "../protocol/v1.ts";
-import { remember, saved } from "./settings.ts";
+import { remember } from "./remember.ts";
+import { saved } from "./settings.ts";
 
 /** A row of the list with the ones under it: a repository's main checkout and its worktrees, or a workspace that stands by itself. */
 export interface Branch { workspace: Workspace; under: Workspace[] }
