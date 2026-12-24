@@ -249,7 +249,7 @@ it.skipIf(!LIVE[0].here)("herdr: opens a pane by the name it had in another work
   one.leave();
 }, 30_000);
 
-it.skipIf(!LIVE_ON_WINDOWS.here)("herdr as on Windows: opens a pane that has all of its tab for now in that size", async () => {
+it.skipIf(!LIVE_ON_WINDOWS.here)("herdr as on Windows: opens a pane that has all of its tab for now in that size, and one its window has no room for", async () => {
   await using live = await LIVE_ON_WINDOWS.start();
   const pane = await live.open(live.root, ["sh"]);
   await live.runtime.change({ do: "split", pane, to: "right" });
@@ -259,6 +259,11 @@ it.skipIf(!LIVE_ON_WINDOWS.here)("herdr as on Windows: opens a pane that has all
   const one = look(new Terminals(live.runtime, new Turns()), pane);
   expect(await one.size()).toBe(`${columns}x${rows}`);
   one.leave();
+  let least = pane;
+  for (let left = 40; left >= 1; left /= 2) least = (await live.runtime.change({ do: "split", pane: least, to: "down" }))!;
+  const small = look(new Terminals(live.runtime, new Turns()), least);
+  expect(await small.size()).toMatch(/x2$/);
+  small.leave();
 }, 30_000);
 
 it.skipIf(!core.here)("herdr-core: shows one who is far behind the end of a program that is over by then", async () => {
