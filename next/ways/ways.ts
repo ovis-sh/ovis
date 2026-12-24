@@ -563,6 +563,16 @@ export const WAYS: Ways = {
     await hold("Enter");
     await until(() => pc.typed.length === 1);
     deepEqual(pc.typed, ["pay gets /clear"]);
+    // nor does the Escape that gives up a search go on in the terminal, which has the keyboard again after it
+    const terminal = pc.terminal("retry"), types = (): Promise<void> => until(() => page.evaluate("document.activeElement?.matches('.terminal textarea') === true"));
+    await open("/next/pane/retry/terminal");
+    await types();
+    await page.keyboard.press("ControlOrMeta+Shift+KeyK");
+    await see(search(page));
+    await hold("Escape");
+    await types();
+    await page.keyboard.type("ls");
+    await until(() => terminal.typed === "ls");
   } },
 
   "what sends no message leaves no way to stop under the second tap, and a held button is pressed once": { async walk({ page, pc, open }) {
@@ -3040,9 +3050,48 @@ export const WAYS: Ways = {
     await see(page.locator(".workspace a[aria-current=page]", { hasText: "checkout-api" }));
     // also in a low one
     ok(await inView(box(page)));
+    // whoever gives up looking for something goes on where they typed
+    await box(page).fill("한 번");
+    await page.keyboard.press("ControlOrMeta+Shift+KeyK");
+    await search(page).fill("landing");
+    await page.keyboard.press("Escape");
+    await page.keyboard.type(" 더");
+    equal(await box(page).inputValue(), "한 번 더");
     // the line at the bottom leads to the one that waits
     await page.getByRole("link", { name: "1 needs you" }).click();
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+  } },
+
+  "what is open comes into sight in the list once, and only where it is not": { size: { width: 1280, height: 420 }, async walk({ page, pc, pcs, open }) {
+    const halves = page.locator(".list .scrolls"), at = (): Promise<number[]> => halves.evaluateAll((all) => all.map(({ scrollTop }) => scrollTop));
+    const inSight = (): Promise<boolean> => halves.evaluateAll((all) => all.length === 2 && all.every((half) => {
+      const row = half.querySelector("[aria-current]")?.getBoundingClientRect(), { top, bottom } = half.getBoundingClientRect();
+      return row !== undefined && row.top >= top && row.bottom <= bottom;
+    }));
+    // by herdr's own id for it, as an old alert has it
+    pcs.get("hatch")!.change("copy", { own: "w3:p1" });
+    await open("/next/pc/hatch/pane/w3:p1");
+    await until(inSight);
+    ok((await at()).every((top) => top > 0));
+    // what is found is read from the top
+    await page.getByRole("searchbox").fill("checkout");
+    await until(async () => (await at()).every((top) => top === 0));
+    // whoever scrolled or pressed something is left there, whatever comes and though a PC is still waited for
+    const { others = [], ...desk } = pc.entities.get("pc") as Pc;
+    pc.put({ ...desk, others: [...others, { id: "slow", name: "slow", way: "address" }] });
+    await open("/next/pc/hatch/pane/copy");
+    await until(inSight);
+    await halves.evaluateAll((all) => { for (const half of all) half.scrollTop = 0; });
+    pcs.get("hatch")!.change("copy", { title: "첫 화면 그림" });
+    await see(page.locator(".agents").getByText("첫 화면 그림"));
+    deepEqual(await at(), [0, 0]);
+    await open("/next/pane/pay");
+    await until(inSight);
+    deepEqual(await at(), [0, 0]);
+    await page.locator(".workspace a", { hasText: "brave-valley" }).click();
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    ok(!await inSight());
+    deepEqual(await at(), [0, 0]);
   } },
 
   "the pull requests and the load of the PC stand in the status line, and a pull request is found by its number": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
