@@ -99,7 +99,7 @@ const Questions = ({ asked }: { asked: readonly Asked[] }) => <ol className="fle
   const { header, question, options } = one, { labels, own } = chosenIn(one);
   const line = (label: string, chosen: boolean, more?: ReactNode): ReactNode => <li key={label} className={`flex gap-2 ${chosen ? "" : "text-dim"}`}>{chosen ? <Check size={13} className="mt-1 flex-none text-done" /> : <Circle size={13} className="mt-1 flex-none" />}<div className="min-w-0 flex-1 wrap-anywhere">{chosen && <span className="sr-only">{words.answer} </span>}{label}{more}</div></li>;
   return <li key={i}>{header && <p className="text-xs text-dim">{header}</p>}<p className="font-medium wrap-anywhere whitespace-pre-wrap text-strong">{question}</p>
-    <ul className="mt-1.5 flex flex-col gap-1">{options.map(({ label, description, preview }) => line(label, labels.includes(label), <>{description && <p className="text-xs text-dim">{description}</p>}{preview && <pre className="mt-1 overflow-x-auto overscroll-x-contain rounded-sm bg-raised p-2 text-xs/normal"><Drawing text={preview} /></pre>}</>))}{own && line(own, true)}</ul></li>;
+    <ul className="mt-1.5 flex flex-col gap-1">{options.map(({ label, description, preview }) => line(label, labels.includes(label), <>{description && <p className="text-xs text-dim">{description}</p>}{preview && <pre className="mt-1 overflow-x-auto overscroll-x-contain rounded-sm bg-raised p-2 text-xs/normal"><Linked text={preview} /></pre>}</>))}{own && line(own, true)}</ul></li>;
 })}</ol>;
 
 /** What a tool was given, the way a person reads it: a command, a change, a question, a plan, a file, or else each thing by its name. null where its line said all of it. `whole`: what came of it stands there too. */
