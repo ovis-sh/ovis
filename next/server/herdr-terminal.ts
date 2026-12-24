@@ -89,8 +89,9 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   /** `waits`: for a whole screen. `ahead`: what it was sent and has not read. */
   const readers = new Map<Reader, { waits: boolean; ahead: number }>();
   const modes = new Map<string, string>();
-  // in this order: a window that changes meanwhile is found to have done so
-  let place = await asked.place(), own = least(await asked.size());
+  // in this order: a window that changes meanwhile is found to have done so. What is taken from somebody has their size
+  // until then: it is asked for once more
+  let place = take ? "" : await asked.place(), own = least(await asked.size());
   if (wanted) wanted = least(wanted);
   let grid = wanted ?? own, rest = "", words = "", over = false, again: ReturnType<typeof setTimeout> | undefined;
 
