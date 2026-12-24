@@ -2,6 +2,7 @@ import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, us
 import { createRoot } from "react-dom/client";
 import type { Pane } from "../protocol/v1.ts";
 import { Drafts } from "./drafts.ts";
+import { go, onNavigate } from "./go.ts";
 import { keptUnder } from "./kept.ts";
 import { later } from "./later.ts";
 import { Outbox } from "./outbox.ts";
@@ -30,36 +31,6 @@ function match(pattern: string, path: string): Record<string, string> | null {
   const [wanted, given] = [pattern, path].map((text) => text.split("/").filter(Boolean));
   if (wanted!.length !== given!.length || !wanted!.every((part, i) => part.startsWith(":") || part === given![i])) return null;
   try { return Object.fromEntries(wanted!.flatMap((part, i) => part.startsWith(":") ? [[part.slice(1), decodeURIComponent(given![i]!)]] : [])); } catch { return null; }
-}
-
-/** The screen this one was opened from, kept with its place in the browser's history: to go there is to go back, so that a phone's own back leads out and not through the list again. */
-const before = (): string | undefined => (history.state as { from?: string } | null)?.from;
-/** On the way back, which takes the browser a moment: a second click in it must not lead out of the app. */
-let leaving = false;
-let changed = (): void => {};
-
-/** Goes to a screen; with `replace` it is another face of the same place. */
-function go(href: string, replace = false): void {
-  const { pathname } = new URL(href, location.href);
-  if (leaving || pathname === location.pathname) return;
-  if (pathname === before()) { leaving = true; return history.back(); }
-  if (replace) history.replaceState(history.state, "", href); else history.pushState({ from: location.pathname }, "", href);
-  changed();
-}
-
-/** A link to a screen is a plain `<a href="/next/…">`: it changes the address and not the page. `data-replace` replaces it. */
-function onNavigate(tell: () => void): () => void {
-  changed = tell;
-  const follow = (event: MouseEvent): void => {
-    const link = (event.target as Element).closest?.<HTMLAnchorElement>("a[href^='/next/']");
-    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    go(link.href, link.dataset["replace"] !== undefined);
-  };
-  const moved = (): void => { leaving = false; tell(); };
-  document.addEventListener("click", follow);
-  window.addEventListener("popstate", moved);
-  return () => { document.removeEventListener("click", follow); window.removeEventListener("popstate", moved); };
 }
 
 const useSheet = later(() => import("./sheet.tsx"));

@@ -58,7 +58,7 @@ function Tools({ pc, pane, path, choices }: Omit<Given, "ends"> & { choices: rea
 function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; line: number | null; onEdit: () => void }) {
   const { pc, pane, path, ends } = given, narrow = useNarrow();
   const reads = /\.(?:md|markdown)$/i.test(path);
-  const [read, setRead] = useState(reads && line === null), [wrap, setWrap] = useState(narrow && !/\.(?:csv|tsv)$/i.test(path));
+  const [read, setRead] = useState(reads && line === null), [wrap, setWrap] = useState(narrow && /\.(?:md|markdown|txt|log)$/i.test(path));
   // a link in it is from where the file stands
   const from = useCallback((to: string): string => linkToFile(pc, pane.id, /^(?:[\\/~]|[a-z]:)/i.test(to) || !folderOf(path) ? to : `${folderOf(path)}/${to}`), [pc.address, pane.id, path]);
   return <Frame icon={FileText} name={nameOf(path)} place={folderOf(path)} {...ends} tools={<>
@@ -96,7 +96,7 @@ function Editor({ opened, edit, write, onSaved, ...given }: Given & { opened: Te
 
   return <Frame icon={Pencil} name={nameOf(path)} place={folderOf(path)} {...ends} tools={<>
     <button type="button" className="h-8.5 flex-none rounded-md px-3 text-sm text-dim hover:bg-hover touch:h-11" onClick={leave}>{t.cancel}</button>
-    <button type="button" className="h-8.5 flex-none rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={state === "saving" || !changed} onClick={() => void store(edit.tag)}>{state === "saving" ? t.saving : t.save}</button>
+    <button type="button" className="h-8.5 flex-none rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-9" disabled={state === "saving" || !changed} onClick={() => void store(edit.tag)}>{state === "saving" ? t.saving : t.save}</button>
   </>}>
     {state && state !== "saving" && <p role="alert" className="flex-none border-b border-hair bg-blocked-soft px-4 py-2 text-sm">{t.notSaved} {t.noFile[state.why as keyof typeof t.noFile] ?? ""}</p>}
     {theirs && <Both mine={edit.text} theirs={theirs.text} onMine={() => void store(theirs.tag)} onTheirs={() => { write(null); onSaved(theirs); }} onBack={() => setTheirs(null)} />}
