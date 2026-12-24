@@ -49,13 +49,13 @@ const least = ({ columns, rows }: Grid): Grid => ({ columns: Math.max(4, columns
 const PLACE = new RegExp(`${"\x1b"}\\[(\\d+);(\\d+)H`);
 /**
  * Whether an update paints every cell of a screen of this size, and none beside it: it may have been painted before the
- * size it has now. A letter that is not ASCII may have two cells, and herdr says the place of what stands after it.
+ * size it has now. A letter from the Korean ones on may have two cells, and herdr says the place of what stands after it.
  */
 function isWhole(update: string, { columns, rows }: Grid): boolean {
   /** For each row the first cell after those that are painted. */
   const next = new Map<number, number>(), parts = Buffer.from(update, "latin1").toString().split(PLACE);
   for (let at = 1; at < parts.length; at += 3) {
-    const row = Number(parts[at]), column = Number(parts[at + 1]), text = Bun.stripANSI(parts[at + 2]!), { length } = text.replace(/[^ -~]/gu, "  ");
+    const row = Number(parts[at]), column = Number(parts[at + 1]), text = Bun.stripANSI(parts[at + 2]!), { length } = text.replace(/[\u1100-\u{10ffff}]/gu, "  ");
     if (length === 0) continue;
     if (row > rows || column + text.replace(/[^ -~]/gu, "").length > columns + 1) return false;
     if (column <= (next.get(row) ?? 1)) next.set(row, column + length);
