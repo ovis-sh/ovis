@@ -77,10 +77,10 @@ export class List {
 
   async #read(): Promise<void> {
     try {
-      const { version, workspaces, panes } = await this.runtime.read();
-      const [placed, chats] = await Promise.all([this.#repos.place(workspaces), this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]);
+      const { version, workspaces, panes, marks } = await this.runtime.read();
+      const [placed, rested, chats] = await Promise.all([this.#repos.place(workspaces), this.rests.of(panes, marks), this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]);
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id) };
-      this.#take([this.#pc, ...this.#pulls.place(placed), ...this.rests.of(panes).map((pane) => chats.has(pane.id) ? { ...pane, chat: chats.get(pane.id)! } : pane), ...this.#asking.values()]);
+      this.#take([this.#pc, ...this.#pulls.place(placed), ...rested.map((pane) => chats.has(pane.id) ? { ...pane, chat: chats.get(pane.id)! } : pane), ...this.#asking.values()]);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error) };
