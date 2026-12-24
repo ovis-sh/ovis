@@ -5,6 +5,7 @@ import { HOME, screenAt } from "./way.ts";
 export const cameFrom = (): string | undefined => (history.state as { from?: string } | null)?.from;
 /** On the way back, which takes the browser a moment: a second click in it must not lead out of the app. */
 let leaving = false;
+export const isLeaving = (): boolean => leaving;
 let changed = (): void => {};
 
 /** How many things lie over the screen that a phone's back closes first (`useBack`). */

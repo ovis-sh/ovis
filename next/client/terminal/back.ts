@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { overlays } from "../go.ts";
+import { isLeaving, overlays } from "../go.ts";
 
 /** For what lies over the terminal: a phone's back closes it, and the last one opened first. Answers what else does. `on`: whether it does so here. */
 export function useBack(close: () => void, on = true): () => void {
@@ -15,13 +15,13 @@ export function useBack(close: () => void, on = true): () => void {
     addEventListener("popstate", back);
     return () => {
       removeEventListener("popstate", back);
-      // taken away by something else than its own way out, while that still stands in the history
-      if (place.current !== null && overlays() >= own) history.back();
+      // taken away by something else than its own way out, while that still stands in the history. Whoever leaves the screen takes it along
+      if (place.current !== null && overlays() >= own && !isLeaving()) history.back();
     };
   }, []);
   return () => {
     if (!on) return close();
-    if (overlays() !== place.current) return;
+    if (overlays() !== place.current || isLeaving()) return;
     place.current = null;
     history.back();
   };

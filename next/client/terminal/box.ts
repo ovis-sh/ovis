@@ -1,5 +1,6 @@
-import { type Handles, HERDR_MOUSE_SCROLL_LINES, type Link, type ModifierLatch, NO_MODIFIER_LATCH, openTerminal, releaseLatched, type StickyModifiers, stepModifier, type TerminalView } from "../../../packages/terminal/index.ts";
+import { type Handles, HERDR_MOUSE_SCROLL_LINES, type Link, type ModifierLatch, NO_MODIFIER_LATCH, openTerminal, releaseLatched, type StickyModifiers, stepModifier, type Taken, type TerminalView } from "../../../packages/terminal/index.ts";
 import { copy } from "../copy.ts";
+import { within } from "../outbox.ts";
 import { touch } from "../settings.ts";
 import { t } from "./words.ts";
 import { type Grid, isHere, TerminalConnection } from "./connection.ts";
@@ -54,6 +55,8 @@ export interface Opened {
   /** Nothing is above what its agent shows (`Pane.whole`). */
   whole: () => boolean;
   link: (target: Link) => void;
+  /** What its agent has said last. */
+  said: (over: AbortSignal) => Promise<readonly string[]>;
 }
 
 /** These mark text under the mouse themselves. What Codex copies does not arrive through herdr 1, so with that it is a choice. */
@@ -62,6 +65,8 @@ const MARK_THEMSELVES: ReadonlySet<string> = new Set(["opencode", ...settings.co
 const LEFT_MS = 1_000, UNUSED_MS = 10_000;
 /** A PC that has not made it another size by then does not do so any more. */
 const RESIZED_MS = 1_000;
+/** A copy waits no longer for what the agent said. */
+const SAID_MS = 1_000;
 /** Lines of the history asked for at once. */
 const HISTORY_LINES = 5_000;
 /** What moves the old lines where herdr 1 keeps them: a step of the wheel as a program is told of it, 64 up and 65 down, or a whole screen with a key. */
@@ -70,6 +75,20 @@ const SETTLED_MS = 100, NOTE_MS = 2_000, SIGN_MS = 60;
 /** What was marked can be quoted for so long after a move of the mouse has taken the mark away. */
 const MOVED_MS = 10_000;
 const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
+
+/**
+ * The browser takes a copy only at once: it holds the place for `late`, what is to be there in place of `text` a moment
+ * later. null: somebody has copied something else since, and that stays.
+ */
+async function copyLate(text: string, late: Promise<string>, isLast: () => boolean): Promise<boolean | null> {
+  let came = false;
+  void late.then(() => { came = true; });
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": late.then((text) => new Blob([text], { type: "text/plain" })) })]);
+    return true;
+  // refused at once it knows no such thing, or allows none; later there is something newer
+  } catch { return came || !isLast() ? null : copy(text); }
+}
 
 /** The fonts it is measured with are here. `document.fonts.check` says so in Safari while they are still on their way. */
 let here = false;
@@ -97,6 +116,12 @@ export class TerminalBox {
   /** It went there to show what was found, and goes back at once. */
   #jumped = false;
   #marking = false;
+  #said: readonly string[] = [];
+  /** What it says now, on its way; null once that is here. */
+  #hearing: Promise<readonly string[]> | null = null;
+  #hasMark = false;
+  /** The last that was copied. */
+  #copied = "";
   #touch: ReturnType<typeof attachTouch> | null = null;
   /** Two taps paste, as the paste button does. */
   pastes = (): void => {};
@@ -120,7 +145,8 @@ export class TerminalBox {
       noKey: () => this.note(t.noKey),
       typed: (bytes, mouse) => this.#typed(bytes, mouse),
       link: opened.link,
-      marked: (text) => { this.#offer(text); void this.copy(text); },
+      said: () => this.#said,
+      marked: (text, as) => { this.#look(); this.#marked(text, as); },
       // the other way to copy takes the focus, in the middle of what somebody types: that is for a tap
       copies: (text) => { if (settings.copies) void (async () => navigator.clipboard.writeText(text))().catch(() => this.#show({ copy: text })); },
       secret: (question) => this.#show({ question }),
@@ -166,7 +192,12 @@ export class TerminalBox {
       for (const font of ["monospace", settings.font]) this.view.look({ font });
       this.#fit();
     });
-    const pressed = ({ target }: MouseEvent): void => { if (host.contains(target as Node)) this.#forget(); };
+    // another mark may stand in the place of this one before anything is drawn
+    const pressed = ({ target }: MouseEvent): void => {
+      if (!host.contains(target as Node)) return;
+      this.#hasMark = false;
+      this.#forget();
+    };
     box.addEventListener("mousedown", pressed, true);
     this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => box.removeEventListener("mousedown", pressed, true));
     if (touch) this.#touch = attachTouch(box, this.view, {
@@ -176,7 +207,7 @@ export class TerminalBox {
         this.#marking = active;
         this.#look();
         const text = active ? "" : this.view.marked();
-        if (text) void this.copy(text);
+        if (text) this.#marked(text, this.view.taken());
       },
       tapped: () => {
         if (this.#shown.marks) { this.unmark(); return true; }
@@ -243,19 +274,38 @@ export class TerminalBox {
   /** The size of letters somebody chose, whatever it takes to show a larger terminal whole. */
   get size(): number { return this.#wanted; }
   unmark(): void { this.view.mark(null); this.#forget(); this.#look(); }
-  #offer(marked: string): void {
+  #offer(marked: string, late?: Promise<string>): void {
     this.#forget();
-    if (!touch && this.opened.agent() && this.line.line().types) this.#show({ marked });
+    if (touch || !this.opened.agent() || !this.line.line().types) return;
+    this.#show({ marked });
+    void late?.then((now) => { if (this.#shown.marked === marked) this.#show({ marked: now }); });
   }
   #forget(): void {
     clearTimeout(this.#moved);
     this.#moved = undefined;
     if (this.#shown.marked) this.#show({ marked: "" });
   }
-  async copy(text: string): Promise<void> {
+  #hear(): void {
+    if (!this.opened.agent() || this.#hearing) return;
+    this.#hearing = this.opened.said(within(SAID_MS)).catch(() => this.#said).then((said) => {
+      this.#hearing = null;
+      this.#said = said;
+      if (!this.#closed) this.#look();
+      return said;
+    });
+  }
+  #marked(text: string, as: Taken): void {
+    // only of several lines can one be a part of another
+    const late = text.includes("\n") ? this.#hearing?.then(as) : undefined;
+    this.#offer(text, late);
+    void this.copy(text, late);
+  }
+  async copy(text: string, late?: Promise<string>): Promise<void> {
+    this.#copied = text;
+    const isLast = (): boolean => this.#copied === text;
     this.#show({ copy: null });
-    const typing = document.activeElement === this.view.field, done = await copy(text);
-    if (this.#closed) return;
+    const typing = document.activeElement === this.view.field, done = await (late ? copyLate(text, late.then((now) => isLast() ? now : this.#copied), isLast) : copy(text));
+    if (this.#closed || done === null) return;
     // without HTTPS a copy takes the focus, and the keyboard with it. Who is somewhere else by now stays there
     if (typing && document.activeElement === document.body) this.view.focus();
     this.note(done ? t.copied : t.notCopied);
@@ -386,7 +436,11 @@ export class TerminalBox {
   /** After something was drawn. */
   #look = (): void => {
     this.#finder.drawn();
-    if (this.view.markEnds === null && this.#moved === undefined) this.#forget();
+    // whoever begins to mark something will want it as it was said
+    const hasMark = this.view.markEnds !== null;
+    if (hasMark && !this.#hasMark) this.#hear();
+    this.#hasMark = hasMark;
+    if (!hasMark && this.#moved === undefined) this.#forget();
     const { above, marks } = this.#shown;
     const text = touch ? this.view.marked() : "", now = this.opened.keeps ? this.view.behind > 0 : this.#up > 0;
     if (text || marks) this.#show({ above: now, marks: text ? { text: this.#marking ? "" : text, at: this.view.handles(this.box) } : null });

@@ -194,12 +194,11 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     page.leave();
     expect(await until(not.size, (size) => size === "70x25")).toBe("70x25");
     for (const one of [other, not]) one.leave();
-    // a window on the PC that is as large as it wants may stand behind one of its Ovis, and gets it back from that
+    // what somebody wanted whoever looks is there for others once that one has gone
     const shared = await shell(), wide = look(terminals, shared, { columns: "90", rows: "30", fit: "always" }), phone = look(terminals, shared, query);
     expect(await phone.size()).toBe("90x30");
     wide.leave();
-    await until(phone.size, (size) => size !== "90x30");
-    expect(sizes(phone)).not.toContain("50x20");
+    expect(await until(phone.size, (size) => size === "50x20")).toBe("50x20");
     phone.leave();
   }, 30_000);
 
@@ -407,6 +406,38 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
   }, 30_000);
 });
 
+for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: leaves the size with who had it when this server begins anew, whoever comes back first`, async () => {
+  await using live = await start();
+  const wide = { viewer: "pc", columns: "90", rows: "30", fit: "always" } as const, narrow = { viewer: "phone", columns: "50", rows: "20" };
+  // the last one has it: over a window that somebody is at, and as long as nobody else is there
+  for (const [i, [other, had]] of ([[{ ...narrow, fit: "always" }, wide], [{ ...wide, behind: "1" }, { ...narrow, fit: "alone" }]] as const).entries()) {
+    const sizes = join(live.root, `sizes-${i}`), file = join(live.root, `kept-${i}`), size = `${had.rows} ${had.columns}`;
+    const pane = await live.open(live.root, ["sh", "-c", `while :; do now=$(stty size); [ "$now" = "$last" ] || echo "$now" >> ${sizes}; last=$now; sleep 0.02; done`]);
+    const all = async (): Promise<string[]> => (await Bun.file(sizes).text()).trim().split("\n");
+    const before = new Terminals(live.runtime, new Turns(), undefined, file), one = look(before, pane, other);
+    await one.size();
+    const two = look(before, pane, had);
+    await until(two.size, (now) => now === `${had.columns}x${had.rows}`);
+    await until(all, (sizes) => sizes.at(-1) === size);
+    // as it is on the disk when a server ends with them there
+    const kept = await until(() => Bun.file(file).text(), (kept) => kept.includes("pc") && kept.includes("phone"));
+    for (const viewer of [one, two]) viewer.leave();
+    await Bun.write(`${file}-again`, kept);
+    const { length } = await all(), after = new Terminals(live.runtime, new Turns(), undefined, `${file}-again`);
+    const first = look(after, pane, { ...other, mark: one.mark });
+    await first.size();
+    const last = look(after, pane, { ...had, mark: two.mark });
+    await last.size();
+    await until(all, (sizes) => sizes.at(-1) === size);
+    expect(last.words.findLast((word) => word.type === "screen")).toMatchObject({ yours: true });
+    expect((await all()).slice(length)).not.toContain(`${other.rows} ${other.columns}`);
+    // as when a connection was lost, the other one has it once this one has gone
+    last.leave();
+    await until(all, (sizes) => sizes.at(-1) === `${other.rows} ${other.columns}`);
+    first.leave();
+  }
+}, 30_000);
+
 const core = LIVE[1];
 for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: looks on and types while another program has the terminal, and takes it when asked to or once that one has left`, async () => {
   await using live = await start();
@@ -426,8 +457,9 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   expect(last(one)).toEqual({ type: "screen", columns: 90, rows: 30, yours: true });
   // the lines above are turned to by the wheel, and typing goes back to the end
   const above = async (): Promise<number | undefined> => (await ask(live.socket, "pane.get", { pane_id: own }) as { pane: { scroll?: { offset_from_bottom: number } } }).pane.scroll?.offset_from_bottom;
-  one.type("clear; seq 1 200 | sed 's/^/line /'\r");
-  await two.shows("line 200");
+  // of a line that takes the place of another only what differs is told
+  one.type("clear; seq 1 200 | sed 's/^/line /'; echo ov''er\r");
+  await two.shows("over");
   two.type("\x1b[<64;4;4M");
   await until(above, (lines) => lines === 3);
   two.type("cl''ear; echo a''gain\r");
@@ -748,7 +780,9 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   // one who takes it away and wants no size gets that of the window, and not what the other made of it
   const taken = look(new Terminals(live.runtime, new Turns()), second, { take: "1" });
   await until(taken.size, (size) => size?.split("x").every((cells) => Number(cells) > 40) ?? false);
-  for (const one of [phone, wants, taken, behind]) one.leave();
+  // the phone has it again once that window is closed
   window.kill();
   await window.exited;
+  expect(await until(phone.size, (size) => size === "45x22")).toBe("45x22");
+  for (const one of [phone, wants, taken, behind]) one.leave();
 }, 30_000);
