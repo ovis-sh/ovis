@@ -597,6 +597,8 @@ export function createServer(
     services,
   });
   const listeners: Bun.Server<SocketData>[] = [];
+  // a listen that fails stops the host before there is one
+  let next: ReturnType<typeof nextOvis> | undefined;
   async function stopHost(stopBridges?: () => void): Promise<void> {
     accountMove?.stop();
     accountMailbox.stop();
@@ -617,7 +619,7 @@ export function createServer(
     approvals.stop();
     agentDetector.close();
     for (const listener of listeners) void listener.stop(true);
-    await Promise.all([seen.close(), stoppingMachines]);
+    await Promise.all([seen.close(), stoppingMachines, next?.stop()]);
   }
 
   let server: Bun.Server<SocketData>;
@@ -700,7 +702,7 @@ export function createServer(
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
   const services: RequestServices = {
-    next: nextOvis(stateDir, {
+    next: next = nextOvis(stateDir, {
       usage() {
         const { showUsage } = preferences.get().settings;
         return typeof showUsage === "boolean" ? showUsage : null;
@@ -716,6 +718,9 @@ export function createServer(
       access: alertAccess(devices),
       muted: (pane, pc = LOCAL_MACHINE) => paneAlertsMuted(preferences.get().muted_panes, pc, pane),
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
+      finish: (pane) => core.workers.alertOf(pane),
+      typed: core.personTyped,
+      seen: (pane) => { core.workers.seen(pane); },
       ...nextHost(machines),
     }),
     stoppedSessions,

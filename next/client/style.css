@@ -17,7 +17,7 @@
   --color-bg: var(--bg); --color-chrome: var(--chrome); --color-panel: var(--panel); --color-raised: var(--raised); --color-pop: var(--pop); --color-hover: var(--hover); --color-input: var(--input); --color-box: var(--box); --color-well: var(--well); --color-frame: var(--frame);
   --color-line: var(--line); --color-line-strong: var(--line-strong); --color-hair: var(--hair); --color-hair-strong: var(--hair-strong);
   --color-text: var(--text); --color-dim: var(--dim); --color-strong: var(--strong); --color-accent: var(--accent); --color-accent-soft: var(--accent-soft); --color-primary: var(--primary); --color-on-primary: var(--on-primary);
-  --color-working: var(--working); --color-blocked: var(--blocked); --color-done: var(--done); --color-notice: var(--notice); --color-working-soft: var(--working-soft); --color-blocked-soft: var(--blocked-soft); --color-done-soft: var(--done-soft);
+  --color-working: var(--working); --color-blocked: var(--blocked); --color-done: var(--done); --color-notice: var(--notice); --color-working-soft: var(--working-soft); --color-blocked-soft: var(--blocked-soft); --color-done-soft: var(--done-soft); --color-notice-soft: var(--notice-soft); --color-merged: var(--merged); --color-merged-soft: var(--merged-soft);
   --color-bubble: var(--bubble); --color-bubble-line: var(--bubble-line); --color-tab: var(--tab); --color-row: var(--row); --color-row-hover: var(--row-hover); --color-key: var(--key); --color-pill: var(--pill); --color-scrim: var(--scrim);
   --color-code: var(--code); --color-code-head: var(--code-head); --color-code-word: var(--code-word);
 }
@@ -105,6 +105,8 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .lines .part > [data-s]::before { content: attr(data-n) " " attr(data-s); width: calc(var(--n) + .5rem + 2ch); margin-right: calc(1.5rem - 2ch); background: none; }
 .lines [data-s="+"] { background: var(--done-soft); }
 .lines [data-s="-"] { background: var(--blocked-soft); }
+/* its number stands before the line and would cover the mark */
+.lines [data-picked], .lines .part > [data-picked]::before { box-shadow: inset 3px 0 0 var(--accent); }
 .wraps .part > div { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .c-cmnt { color: var(--dim); } .c-kwd, .c-esc { color: var(--s-keyword); } .c-str { color: var(--s-string); } .c-num, .c-bool { color: var(--s-number); } .c-func { color: var(--s-function); } .c-class, .c-type { color: var(--s-type); }

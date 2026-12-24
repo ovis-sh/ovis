@@ -1,4 +1,4 @@
-/** `kind`: herdr-core's own word for why, as `conflict`. */
+/** `kind`: herdr-core's own word for why, as `conflict`, and `unsure` where it was asked and nobody knows whether it was done. */
 export class Refusal extends Error { constructor(message: string, readonly kind?: string) { super(message); } }
 
 /**
@@ -8,7 +8,7 @@ export class Refusal extends Error { constructor(message: string, readonly kind?
 export function ask(socket: string, method: string, params: object = {}, ms = 10_000): Promise<unknown> {
   const { promise, resolve, reject } = Promise.withResolvers<unknown>();
   const fail = (why: string, kind?: string): void => reject(new Refusal(`${method}: ${why}`, kind));
-  const timer = setTimeout(() => fail(`no answer in ${ms} ms`), ms);
+  const timer = setTimeout(() => fail(`no answer in ${ms} ms`, "unsure"), ms);
   let left = Buffer.from(`${JSON.stringify({ jsonrpc: "2.0", id: "1", method, params })}\n`);
   const parts: Buffer[] = [];
   /** A socket may take only the first part, and asks for the rest with `drain`. */
@@ -25,10 +25,10 @@ export function ask(socket: string, method: string, params: object = {}, ms = 10
         const answer = JSON.parse(Buffer.concat(parts).toString()) as { result?: unknown; error?: { message: string; data?: { kind?: string } } };
         if (answer.error) fail(answer.error.message, answer.error.data?.kind);
         else resolve(answer.result);
-      } catch { fail("the answer is no JSON"); }
+      } catch { fail("the answer is no JSON", "unsure"); }
     },
-    error: (_, error) => fail(error.message),
-    close: () => fail("closed without an answer"),
+    error: (_, error) => fail(error.message, "unsure"),
+    close: () => fail("closed without an answer", "unsure"),
   } });
   connecting.catch((error: Error) => fail(error.message));
   return promise.finally(() => {
