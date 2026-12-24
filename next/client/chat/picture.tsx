@@ -115,7 +115,7 @@ function Viewer({ src, name, at, close }: { src: string; name: string; at: Point
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) history.back(); }}>
       <Dialog.Portal>
-        <Dialog.Popup className="fixed inset-0 z-30 bg-bg text-text outline-none" onKeyDown={onKeyDown}>
+        <Dialog.Popup className="still fixed inset-0 z-30 bg-bg text-text outline-none" onKeyDown={onKeyDown}>
           <Dialog.Title className="sr-only">{name}</Dialog.Title>
           <div ref={stage} className="absolute inset-0 cursor-grab touch-none overflow-hidden select-none active:cursor-grabbing" onPointerMove={onPointerMove} onPointerUp={up} onPointerCancel={up}
             onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY }); }}

@@ -47,6 +47,8 @@
 @media (display-mode: window-controls-overlay) {
   :root { --top: env(titlebar-area-height, 0px); }
   body::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--top); -webkit-app-region: drag; app-region: drag; }
+  /* over the whole window: there a drag moves the picture */
+  .still { -webkit-app-region: no-drag; app-region: no-drag; }
 }
 
 html { height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }

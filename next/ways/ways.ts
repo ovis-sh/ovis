@@ -1777,6 +1777,22 @@ export const WAYS: Ways = {
     await see(page.getByText("cli-tools").first());
   } },
 
+  "with one PC as well, the title and the icon of the app say how many agents need somebody: that ask, or whose turn failed": { async walk({ page, pc, open }) {
+    pc.put({ ...pc.entities.get("pc") as Pc, others: [] });
+    await page.addInitScript(() => {
+      const put = (count: number) => async (): Promise<void> => { document.documentElement.dataset["badge"] = String(count); };
+      Object.assign(navigator, { setAppBadge: (count: number) => put(count)(), clearAppBadge: put(0) });
+    });
+    const says = (count: number): Promise<void> => until(async () => await page.locator("html").getAttribute("data-badge") === String(count) && await page.title() === (count ? `(${count}) Ovis` : "Ovis"));
+    await open("/next/");
+    await says(1);
+    pc.change("count", { failed: true });
+    await says(2);
+    pc.change("pay", { status: "working" });
+    pc.change("count", { failed: false });
+    await says(0);
+  } },
+
   "a browser that lets the page store nothing shows the list all the same": { async walk({ page, open }) {
     await page.addInitScript(() => { for (const name of ["localStorage", "indexedDB"]) Object.defineProperty(globalThis, name, { get() { throw new DOMException("denied", "SecurityError"); } }); });
     await open("/next/");

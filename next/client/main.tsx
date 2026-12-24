@@ -14,7 +14,7 @@ import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { ownOf, Pcs, seenWith, waitingAfter } from "./pcs.ts";
+import { inNeed, ownOf, Pcs, seenWith, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
@@ -146,9 +146,9 @@ async function start(): Promise<void> {
     const pcs = all.views();
     read.follow(pcs);
     shows?.(pcs);
-    const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => address).join();
+    const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); fetchChat(); }
-    const waiting = waitingAfter(pcs, undefined).length;
+    const waiting = inNeed(pcs);
     // today's Ovis asks who this is, and leads back here
     if (FIRST_HERE && ownOf(pcs).connection === "signed_out") unlock();
     document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
