@@ -1385,17 +1385,30 @@ export const WAYS: Ways = {
     await see(page.getByText("News 4"));
     pc.say("pay", { type: "text", id: "last", at: Date.now(), text: "The very last" });
     await until(() => inView(page.getByText("The very last")));
+
+    // who sends something from further up is with it at the end
+    await show(line);
+    await rest(line);
+    await page.getByRole("combobox").fill("And from me");
+    await page.getByRole("button", { name: "Send" }).tap();
+    await until(() => inView(page.locator(".mine", { hasText: "And from me" })));
   } },
 
   "an agent that its own work woke is at it since then, and not since its status is the same": { async walk({ page, pc, open }) {
     const MINUTE = 60_000, ago = (minutes: number): number => Date.now() - minutes * MINUTE;
     pc.gone("question:q1");
     pc.change("pay", { status: "working", since: ago(18 * 60) });
-    pc.chats.set("pay", talk({ type: "user", text: "Watch the build", at: ago(18 * 60) }, { type: "text", text: "I watch it.", at: ago(17 * 60) }, { type: "note", of: "task", text: "The build is done", at: ago(3) }, { type: "tool", name: "Bash", summary: "bun test", ok: null, at: ago(2) }));
+    pc.chats.set("pay", talk({ type: "user", text: "Watch the build", at: ago(18 * 60) }, { type: "tool", name: "Bash", summary: "bun run build", ok: true, at: ago(18 * 60 - 1) }, { type: "text", text: "I watch it.", ends: true, at: ago(17 * 60) }));
     await open();
+    // nothing tells yet when the end of a command woke it, nor that it did
+    await see(page.getByText("Working", { exact: true }));
+    equal(await page.getByText(/^· \d+[hms]/).count(), 0);
+    pc.say("pay", { type: "tool", id: "woken", name: "Bash", summary: "cat log", ok: true, at: ago(3.5) }, { type: "tool", id: "then", name: "Bash", summary: "bun test", ok: null, at: ago(2) });
     const working = page.getByText(/^· (?:\d+h ?)?\d+m ?\d*s?$/);
     await see(working);
     match(await working.innerText(), /^· 3m/);
+    // the turn before is told by itself
+    await see(page.getByText("Worked for 1h"));
     // what was sent just now is not in the record yet, and what stands there is over
     pc.say("pay", { type: "text", id: "said", at: ago(1), text: "It passed." });
     pc.change("pay", { status: "working", since: ago(0) });
