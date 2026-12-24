@@ -1,4 +1,4 @@
-import { Again, Answer, Change, Mute } from "../../../../next/protocol/v1.ts";
+import { Again, Answer, Change, Mute, type Pin, PinChange } from "../../../../next/protocol/v1.ts";
 
 /**
  * What the remote action log (./audit-log.ts) writes of a request to the new Ovis (next/protocol/v1.ts), of this PC or,
@@ -16,7 +16,7 @@ const ASKED = /^(?:\/pc\/([^/]+))?\/v1\/(?:panes\/([^/]+)\/)?(.+)$/;
 /** The page's own bookkeeping, and where a pane's view is scrolled to. */
 const QUIET = new Set(["look", "here", "counts", "alerts/opened", "seen", "find"]);
 /** Read as the route reads them: what else somebody puts there means nothing, and is not to stand in the log as if it did. */
-const SAYS = new Map<string, typeof Change | typeof Again | typeof Answer | typeof Mute>([["layout", Change], ["stopped", Again], ["answer", Answer], ["mute", Mute]]);
+const SAYS = new Map<string, typeof Change | typeof Again | typeof Answer | typeof Mute | typeof PinChange>([["layout", Change], ["stopped", Again], ["answer", Answer], ["mute", Mute], ["pin", PinChange]]);
 const HANDLED = new Set(["answer", "message", "stop", "model", "stopped", "aside"]);
 
 /** null for one that leaves no line, and undefined for one that is none of the new Ovis. */
@@ -30,15 +30,15 @@ export function nextAction(method: string, { pathname, searchParams }: URL): Nex
   return {
     says: says !== undefined,
     line(body) {
-      const said = says?.safeParse(body).data as { do?: string; on?: boolean; pc?: string; pane?: string; panes?: string[]; beside?: string; with?: string; workspace?: string; tab?: string; folder?: string; path?: unknown; start?: { agent: string }; options?: string[]; screen?: string } | undefined;
+      const said = says?.safeParse(body).data as { do?: string; on?: boolean; pin?: Pin; pc?: string; pane?: string; panes?: string[]; beside?: string; with?: string; workspace?: string; tab?: string; folder?: string; path?: unknown; start?: { agent: string }; options?: string[]; screen?: string } | undefined;
       // in a dialog that Ovis cannot read they are the keys that were pressed there, maybe for a number nobody is to know
       const keys = said?.screen !== undefined, chosen = keys ? [] : said?.options ?? [];
       return {
         // one that the route may have understood all the same, as a body that is too long for the log, says that it is not known
         what: `${pc === undefined ? "" : "/pc/:id"}/v1/${pane === undefined ? "" : "panes/:id/"}${at.slice(0, 256)}${says && !said ? " (unread)" : said?.do ? ` ${said.do}` : keys ? " keys" : said?.on === undefined ? "" : said.on ? " on" : " off"}`,
         fields: {
-          machine_id: decoded(pc) ?? said?.pc, pane_id: decoded(pane) ?? said?.pane ?? said?.panes?.join(",") ?? (opens ? searchParams.get("pane") : undefined),
-          target_pane_id: said?.beside ?? said?.with, workspace_id: said?.workspace, tab_id: said?.tab, cwd: said?.folder,
+          machine_id: decoded(pc) ?? said?.pc ?? said?.pin?.pc, pane_id: decoded(pane) ?? said?.pane ?? (said?.pin?.kind === "pane" ? said.pin.id : undefined) ?? said?.panes?.join(",") ?? (opens ? searchParams.get("pane") : undefined),
+          target_pane_id: said?.beside ?? said?.with, workspace_id: said?.workspace ?? (said?.pin?.kind === "workspace" ? said.pin.id : undefined), tab_id: said?.tab, cwd: said?.folder,
           path: opens ? searchParams.get("path") : said?.path, command: said?.start?.agent,
           ...chosen.every((id) => /^\d+$/.test(id)) ? { option_indices: chosen.map(Number) } : { option_id: chosen.join("/") },
         },

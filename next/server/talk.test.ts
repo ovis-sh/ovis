@@ -7,7 +7,7 @@ import { type Counts, delivered } from "./counts.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Input, Runtime, State } from "./runtime.ts";
-import { Talk } from "./talk.ts";
+import { madeOf, Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 
 /** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
@@ -27,6 +27,19 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
   };
 }
 const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, "../agents", name)).text();
+
+it("takes the words in a line for messages of its own only where they are nothing else for certain", () => {
+  const rows = Array.from({ length: 30 }, (_, i) => `row ${i}`).join("\n"), all = ["The first one", `${"x".repeat(1_199)}y`, `${rows}\n/shop/a.png`, "👍", "look\n/shop/b.png"].map((text, at) => ({ request: String(at), text }));
+  const of = (line: string, said = all): string | undefined => madeOf(line, said)?.map(({ request }) => request).join("");
+  expect(of("[Pasted Content 1200 chars] [Pasted text #4 +30 lines]\n👍 look /shop/\n  b.png")).toBe("1234");
+  expect(of("look /shop/b.png")).toBe("4");
+  // those of somebody at the terminal, or a picture of theirs
+  for (const line of ["", "look", "🙏 look /shop/b.png", "[Pasted text #5 +29 lines] 👍 look /shop/b.png", "[Pasted text #5]", "[Image #1]", "and The first one"]) expect(of(line, line.includes("first") ? all.slice(0, 1) : all)).toBeUndefined();
+  const start = performance.now();
+  madeOf("[Image #1] [Image #2] [Image #3] what is this", [{ request: "", text: "[paste ".repeat(3_000) }]);
+  madeOf("[paste 1".repeat(3_000), all);
+  expect(performance.now() - start).toBeLessThan(500);
+});
 
 it("stops an agent also where the runtime does not know what it does, and does not call it stopped", async () => {
   const { stop, typed } = pane("claude", () => "", () => ({ status: "unknown" }));
@@ -176,4 +189,23 @@ it.skipIf(process.platform === "win32")("calls a change of the model done only b
       expect(typed).toEqual([{ text: "/model claude-sonnet-5-6" }]);
     }));
   } finally { process.env["PATH"] = path; rmSync(folder, { recursive: true }); }
+}, 20_000);
+
+it("knows a message again that the agent draws without its signs, or shows the first line of while it waits", async () => {
+  const [claude, pi, codex] = await Promise.all(["claude/recordings/2.1.354-input-draft.ansi", "pi/recordings/1.4.0-draft.ansi", "codex/recordings/0.179.0-input-idle.ansi"].map(recorded));
+  const sends = async (agent: string, line: (words: string) => string, text: string, drawn: string): Promise<string> => {
+    const { message } = pane(agent, (after) => after === 1 ? line(text) : (after > 1 ? drawn : "") + line(""), () => ({ status: "working" }));
+    return await message(text);
+  };
+  const inClaude = (words: string): string => claude!.replace("leftover 글", words), inPi = (words: string): string => pi!.replace("leftover draft", words);
+  // at work already, so that no turn begins with it
+  expect(await sends("claude", inClaude, "Use `add` and **not** `sum`", "❯ Use add and not sum\n")).toBe("delivered");
+  expect(await sends("claude", inClaude, "# Then\n- [this](https://example.com)\n```ts\nadd(1)\n```", "❯ Then\n  • this (https://example.com)\n  add(1)\n")).toBe("delivered");
+  expect(await sends("pi", inPi, "Look here\nand there", " Follow-up: Look here\n ↳ Alt+Up to edit all queued messages\n")).toBe("delivered");
+  // Pi's line shows its last rows only, and Codex the first three of what waits, as they were typed
+  const list = `Fix these files:\n${["a", "b", "c", "d"].map((name) => `- src/server/${name}.ts`).join("\n")}`, code = `왜 안 돼?\n\`\`\`js\n${"  use((x) => {\n".repeat(6)}\`\`\``;
+  expect(await sends("pi", (words) => inPi(words.split("\n").slice(-7).join("\n")), code, ` Follow-up: 왜 안 돼?\n ↳ Alt+Up to edit all queued messages\n`)).toBe("delivered");
+  expect(await sends("codex", (words) => words ? codex!.replace("Ask Codex to do anything", `\x1b[0m${words}`) : codex!, list, `  ↳ ${list.split("\n").slice(0, 3).join("\n    ")}\n    …\n`)).toBe("delivered");
+  // what is gone from the line and nowhere else is not known to be taken
+  expect(await sends("claude", inClaude, "Use `add`", "")).toBe("unclear");
 }, 20_000);

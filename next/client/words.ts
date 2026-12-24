@@ -16,7 +16,7 @@ const en = {
   onlyWatches: "This device can only watch.",
   justNow: "just now", ago: (time: string) => `${time} ago`,
   minutes: (n: number) => `${n}m`, hours: (n: number) => `${n}h`, days: (n: number) => `${n}d`,
-  working: "Working", background: "Background", groups: { blocked: "Needs you", done: "Done", working: "Working", unknown: "Status unknown", idle: "Ready" }, helpersOf: (name: string) => `Helpers of ${name}`,
+  working: "Working", background: "Background", pinned: "Pinned", groups: { blocked: "Needs you", done: "Done", working: "Working", unknown: "Status unknown", idle: "Ready" }, helpersOf: (name: string) => `Helpers of ${name}`,
   pcs: "PCs", pcsNow: (name: string) => `PCs: ${name}`, addPc: "Add a PC", managePcs: "Manage PCs", sortAgents: "Sort agents", withinState: "Within a state",
   orders: { state: "Priority", workspace: "Grouped by workspace", waiting: "Waiting first", activity: "Activity", name: "Name" }, withins: { recent: "Recent", wait: "Longest wait", name: "Name" }, orderWays: { name: ["A to Z", "Z to A"] as [string, string], activity: ["Newest first", "Oldest first"] as [string, string] },
   gone: "This terminal is not open any more.", pick: "Pick an agent on the left.",
@@ -57,7 +57,7 @@ const en = {
   noFile: {
     connection: "No connection.", failed: "This could not be read.", not_found: "There is no such file.", secret: "Ovis does not open keys, passwords and its own records.", too_large: "This text is too long to show here.",
     not_allowed: "The PC does not allow it.", exists: "Something of this name is there already.", invalid: "This is no name for a file or a folder.", linked: "This file has a second name on the disk, so Ovis does not open it.", no_file: "This is no ordinary file.", moved: "The file was replaced just now. Try again.",
-    outside: "Only a file below this terminal's folder can be edited.", no_repository: "This folder is in no Git repository.", not_trusted: "Git does not trust this folder, as it belongs to another user.", no_base: "This repository has no main branch to compare with.", too_slow: "Git did not answer in time.", read_only: "This device may only watch.",
+    outside: "Only a file below this terminal's folder can be edited.", no_repository: "This folder is in no Git repository.", not_trusted: "Git does not trust this folder, as it belongs to another user.", no_base: "This repository has no main branch to compare with.", too_slow: "Git did not answer in time.", read_only: "This device may only watch.", drive_only: "Only a device that is signed in may do this.",
   },
   quickReplies: ["continue", "commit and push", "retry"],
   // tabs and splits
@@ -79,7 +79,7 @@ const ko: Words = {
   onlyWatches: "이 기기는 보기만 할 수 있습니다.",
   justNow: "방금", ago: (time) => `${time} 전`,
   minutes: (n) => `${n}분`, hours: (n) => `${n}시간`, days: (n) => `${n}일`,
-  working: "일하는 중", background: "백그라운드", groups: { blocked: "응답 필요", done: "완료", working: "작업 중", unknown: "상태 알 수 없음", idle: "준비됨" }, helpersOf: (name) => `${name}의 도우미`,
+  working: "일하는 중", background: "백그라운드", pinned: "고정됨", groups: { blocked: "응답 필요", done: "완료", working: "작업 중", unknown: "상태 알 수 없음", idle: "준비됨" }, helpersOf: (name) => `${name}의 도우미`,
   pcs: "PC", pcsNow: (name) => `PC: ${name}`, addPc: "PC 추가", managePcs: "PC 관리", sortAgents: "에이전트 정렬", withinState: "같은 상태 안에서",
   orders: { state: "급한 순", workspace: "워크스페이스별", waiting: "응답 필요 먼저", activity: "활동순", name: "이름순" }, withins: { recent: "최근", wait: "오래 기다린 순", name: "이름" }, orderWays: { name: ["가나다순", "가나다 역순"], activity: ["최근 변경 먼저", "오래된 변경 먼저"] },
   gone: "이 터미널은 이제 없어요.", pick: "왼쪽에서 에이전트를 고르세요.",
@@ -114,7 +114,7 @@ const ko: Words = {
   noFile: {
     connection: "연결이 없어요.", failed: "읽지 못했어요.", not_found: "그런 파일이 없어요.", secret: "키, 비밀번호, Ovis의 기록은 열지 않아요.", too_large: "여기서 보기에는 너무 긴 글이에요.",
     not_allowed: "PC가 허락하지 않아요.", exists: "같은 이름이 이미 있어요.", invalid: "파일이나 폴더에 쓸 수 없는 이름이에요.", linked: "디스크에 이름이 둘인 파일이라 Ovis가 열지 않아요.", no_file: "보통 파일이 아니에요.", moved: "파일이 방금 다른 것으로 바뀌었어요. 다시 해 보세요.",
-    outside: "이 터미널의 폴더 아래에 있는 파일만 고칠 수 있어요.", no_repository: "Git 저장소가 아닌 폴더예요.", not_trusted: "다른 사용자의 폴더라서 Git이 믿지 않아요.", no_base: "견주어 볼 메인 브랜치가 없어요.", too_slow: "Git이 제때 대답하지 않았어요.", read_only: "이 기기는 보기만 할 수 있어요.",
+    outside: "이 터미널의 폴더 아래에 있는 파일만 고칠 수 있어요.", no_repository: "Git 저장소가 아닌 폴더예요.", not_trusted: "다른 사용자의 폴더라서 Git이 믿지 않아요.", no_base: "견주어 볼 메인 브랜치가 없어요.", too_slow: "Git이 제때 대답하지 않았어요.", read_only: "이 기기는 보기만 할 수 있어요.", drive_only: "로그인한 기기만 할 수 있어요.",
   },
   quickReplies: ["계속", "커밋하고 푸시", "다시"],
   tab: (n) => `탭 ${n}`, newTab: "새 탭", moreTabs: (n) => `탭 ${n}개 더 보기`, renameTab: "탭 이름 바꾸기", closeTab: "탭 닫기", closePane: "패널 닫기", renamePane: "패널 이름 바꾸기", splitRight: "오른쪽으로 분할", splitDown: "아래로 분할", zoomPane: "패널 확대", unzoomPane: "패널 확대 해제", resizeSplit: "분할 경계 크기 조절",

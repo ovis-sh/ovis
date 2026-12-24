@@ -1,7 +1,7 @@
 import type { Runs } from "../../protocol/v1.ts";
 import type { Screen } from "../agent.ts";
 import { askProgram, jsonOf, keptList, literal, type ModelChoice } from "../models.ts";
-import { press, question, written } from "./screen.ts";
+import { modeOf, press, question } from "./screen.ts";
 
 /** Asks what it offers: no message, no session, and neither hooks nor servers of the person's are started. */
 const ASK = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--settings", '{"disableAllHooks":true}'];
@@ -26,11 +26,12 @@ export function runsAfter(answer: string): Runs | null {
   return level ? { effort: level[1] ?? null } : null;
 }
 
-/** Its record says it with every answer. Before the first one there is only what stands beside its sign, from when it began. */
+/** Its record says it with every answer. Before the first one there is only what stands beside its sign, from when it began. The mode is another one before the record says so. */
 export function runs(screen: Screen, recorded: Runs | null): Runs {
-  if (!recorded || recorded.model) return recorded ?? {};
+  const mode = modeOf(screen), now = mode === undefined ? {} : { plans: mode === "plan mode" };
+  if (!recorded || recorded.model) return { ...recorded, ...now };
   const [, name = "", effort] = [...Bun.stripANSI(screen).matchAll(/^▝▜█+▀\s+(\S.*?)(?: with (\w+) effort)? · /gm)].at(-1) ?? [], model = named(name);
-  return model ? { model, ...effort && { effort }, ...recorded } : recorded;
+  return { ...model && { model, ...effort && { effort } }, ...recorded, ...now };
 }
 
 export const models: ModelChoice = {
@@ -40,7 +41,7 @@ export const models: ModelChoice = {
     const listed = (line.response.response.models as any[]).filter(({ value, resolvedModel }) => value !== "default" && resolvedModel);
     return [...new Map(listed.map(({ resolvedModel: id, supportedEffortLevels }) => [id as string, { ...modelOf(id), efforts: (supportedEffortLevels ?? []) as string[], usual: null }])).values()];
   }))),
-  keeps: true, written,
+  keeps: true,
   change(to) {
     if ("effort" in to) return { words: `/effort ${to.effort}`, done: new RegExp(`⎿ Set effort level to ${to.effort}\\b`) };
     // one with the greater context is another choice, and is called so

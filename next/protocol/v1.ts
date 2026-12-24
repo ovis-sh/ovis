@@ -32,6 +32,10 @@ export type OtherPc = z.infer<typeof OtherPc>;
 export const Stopped = z.object({ restart: id, panes: z.array(z.object({ pane: id, agent: z.object({ id, name: z.string() }), at: time })) });
 export type Stopped = z.infer<typeof Stopped>;
 
+/** What stands first in the list: a workspace, or the agent of a pane, of the PC `pc` where it is not the one that tells it. `id` is the one today's Ovis has for it. */
+export const Pin = z.object({ pc: z.optional(id), kind: z.enum(["workspace", "pane"]), id, /** Told of an agent that today's Ovis lets nobody close: with the pin it would lose that too. */ locked: z.optional(z.boolean()) });
+export type Pin = z.infer<typeof Pin>;
+
 export const Pc = z.object({
   kind: z.literal("pc"),
   name: z.string(),
@@ -49,6 +53,8 @@ export const Pc = z.object({
   /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
   usage: z.optional(z.nullable(z.boolean())),
   stopped: z.optional(Stopped),
+  /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
+  pins: z.optional(z.array(Pin)),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -265,9 +271,11 @@ export type Answer = z.infer<typeof Answer>;
 /**
  * POST /v1/panes/:pane/message. `files` are paths on the PC, as an upload answered them. `conversation` is the chat's
  * that the person wrote it to: a message that was kept for hours must not land in another one. null, as of a chat that
- * is the terminal's text, asks for nothing: a new agent has no record before its first message.
+ * is the terminal's text, asks for nothing: a new agent has no record before its first message. `over`: the words that
+ * stand in the line for messages, as a receipt told them. Where they still do, and nothing else, this one takes their place.
+ * `stop`: the same for what that stop put back there, which whoever asked for it has.
  */
-export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()) });
+export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()), over: z.optional(z.string()), stop: z.optional(request) });
 export type Message = z.infer<typeof Message>;
 
 /** POST /v1/panes/:pane/files?name=, the file as the body, at most 32 MB: where the PC keeps it, for a message's `files`. */
@@ -285,20 +293,25 @@ export type Seen = z.infer<typeof Seen>;
 /** POST /v1/mute, of a PC this device reaches by itself, which calls for its own panes and for those of the PCs behind it: whether nobody wants to hear of `pane`, by the id today's Ovis has for it, of the PC `pc` where it is not its own. The pane is `quiet` then. */
 export const Mute = z.object({ pane: id, pc: z.optional(id), on: z.boolean() });
 export type Mute = z.infer<typeof Mute>;
+/** POST /v1/pin, of the PC whose `Pc.pins` that is: pins it behind the others, or no more. */
+export const PinChange = z.object({ pin: Pin, on: z.boolean() });
+export type PinChange = z.infer<typeof PinChange>;
 
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
- *   delivered  the program took it
+ *   delivered  the program took it. `back`, of a stop: the messages that the agent then put back into its line, unread, each
+ *              with its files as lines
  *   gone       the question is not on the screen any more; `now` is the one that is, if any. Nothing was typed
- *   refused    nothing was typed, and why: a question waits; somebody's own words stand in the line for messages; that
+ *   refused    nothing of it was typed, and why: a question waits; somebody's own words stand in the line for messages; that
  *              line is not on the screen, as another view is open in the terminal; no agent runs there; the pane has gone
- *              on with another conversation; the agent works, and takes a change only at rest
+ *              on with another conversation; the agent works, and takes a change only at rest. `draft` are those words,
+ *              where a message can take their place
  *   unclear    it was typed and nothing shows that it was taken: look at the terminal
  */
 export const Receipt = z.discriminatedUnion("result", [
-  z.object({ request, result: z.literal("delivered") }),
+  z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))) }),
   z.object({ request, result: z.literal("gone"), now: z.nullable(Question) }),
-  z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"]) }),
+  z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"]), draft: z.optional(z.string()) }),
   z.object({ request, result: z.literal("unclear") }),
 ]);
 export type Receipt = z.infer<typeof Receipt>;
@@ -329,9 +342,14 @@ export type Entry = z.infer<typeof Entry>;
 
 /**
  * What a program runs: the model by the name it takes itself and as a person reads it, and how hard it thinks, null where
- * nothing says so. What is left out is not known or, after `after`, as it was.
+ * nothing says so. `context`: how many tokens the conversation takes of the `window` there is for it, null where
+ * that is not known now. `plans`: it is in plan mode, where it changes nothing. What is left out is not known or, after
+ * `after`, as it was.
  */
-export const Runs = z.object({ model: z.optional(z.object({ id: z.string(), name: z.string() })), effort: z.optional(z.nullable(z.string())) });
+export const Runs = z.object({
+  model: z.optional(z.object({ id: z.string(), name: z.string() })), effort: z.optional(z.nullable(z.string())),
+  context: z.optional(z.nullable(z.object({ used: z.number(), window: z.number() }))), plans: z.optional(z.boolean()),
+});
 export type Runs = z.infer<typeof Runs>;
 
 /**
@@ -368,10 +386,11 @@ export type Models = z.infer<typeof Models>;
 
 /**
  * POST /v1/panes/:pane/model: one of the two, by the id it was listed with, in the `program` the chat named. `delivered`:
- * the program said on its screen that it did it.
+ * the program said on its screen that it did it. `stop` as with a message.
  */
 const Name = z.string().check(z.regex(/^[\w.:/@[\]+-]{1,200}$/));
-export const ModelChange = z.union([z.object({ request, program: z.string(), model: Name }), z.object({ request, program: z.string(), effort: Name })]);
+const change = { request, program: z.string(), stop: z.optional(request) };
+export const ModelChange = z.union([z.object({ ...change, model: Name }), z.object({ ...change, effort: Name })]);
 export type ModelChange = z.infer<typeof ModelChange>;
 
 /**
@@ -406,6 +425,16 @@ export type Finds = z.infer<typeof Finds>;
  */
 export const NamedFiles = z.object({ files: z.array(z.string()) });
 export type NamedFiles = z.infer<typeof NamedFiles>;
+
+/** Something an agent started that goes on beside its answer: a command, a helper. `lost`: its program is another one by now, and took it along. */
+export const Task = z.object({ id, title: z.string(), state: z.enum(["runs", "done", "failed", "cancelled", "lost"]), began: z.nullable(time), ended: z.nullable(time) });
+export type Task = z.infer<typeof Task>;
+/** A step of the plan an agent keeps: still open, what it does now, or done. */
+export const Step = z.object({ title: z.string(), state: z.enum(["open", "now", "done"]), began: z.nullable(time), ended: z.nullable(time) });
+export type Step = z.infer<typeof Step>;
+/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan. Both empty where nothing says so. */
+export const Work = z.object({ tasks: z.array(Task), plan: z.array(Step) });
+export type Work = z.infer<typeof Work>;
 
 /** GET /v1/panes/:pane/chat/:entry/:n?conversation= is the picture `n` of an entry that has `pictures`: a PNG, a JPEG, a GIF or a WebP. */
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
@@ -513,11 +542,13 @@ export type Begun = z.infer<typeof Begun>;
  *                  itself for all who look, and the wheel moves them there
  *   take           from whoever has the terminal open, where the runtime gives it to one only (`end`, "taken")
  *   watches        whoever looks may do no more than that, though the PC may that passes it on
+ *   behind         nobody is at its window: with "always" it takes the size from nobody, and whoever wants one has it before.
+ *                  It gets it with "front" or the first that is typed there, or once the others have gone
  */
 export const TerminalQuery = z.object({
   viewer: id, seen: z.optional(z.coerce.number().check(z.int(), z.gte(0))),
   mark: z.optional(z.string().check(z.maxLength(100))),
-  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")),
+  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")), behind: z.optional(z.literal("1")),
   wish: z._default(z.coerce.number().check(z.int(), z.gte(0)), 0),
   history: z._default(z.coerce.number().check(z.int(), z.gte(0), z.lte(100_000)), 0),
 });
@@ -533,7 +564,8 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
  *           screen, and bytes are counted from 0. `types`: whether this device may type and size it, or only look
  *   typed   so many are typed by now
  *   screen  here begins a whole new screen of this size: the terminal was opened, or its size has changed. `yours`: it has
- *           it because this viewer wants it, and not because another one does or it had it before
+ *           it because this viewer wants it, and not because another one does or it had it before. `theirs`: another
+ *           program on the PC holds it and gives it its size, which nobody here can change meanwhile
  *   shown   and here it is whole. A viewer shows it in one step, and nothing flickers
  *   end     the program is over; or the pane is not there; or somebody else has the terminal now. A connection that closes
  *           without this was lost, and the viewer comes back
@@ -541,7 +573,7 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
 export const TerminalWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("here"), mark: z.string(), typed: z.nullable(z.number()), goes_on: z.boolean(), types: z.boolean() }),
   z.object({ type: z.literal("typed"), bytes: z.number() }),
-  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean() }),
+  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean(), theirs: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("shown") }),
   z.object({ type: z.literal("end"), why: z.enum(["exited", "gone", "taken"]) }),
 ]);
@@ -581,6 +613,7 @@ export type Found = z.infer<typeof Found>;
  *          size types, presses the mouse or says so. By looking alone, or by typing alone, nobody changes it
  *   own    this viewer wants no size any more
  *   alone  it wants the one it has only as long as nobody looks on the PC itself: for a viewer that nobody uses just now
+ *   front  somebody is at its window now, which was "behind" when it connected
  *   there  asks a PC that has been quiet for long whether it is there. `typed` is the answer
  *   looks  the colours here and the pixels of a cell, for a program that asks: it is told those of who typed last, where
  *          the runtime knows how
@@ -590,7 +623,7 @@ export const ViewerWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("seen"), frames: z.int() }),
   z.object({ type: z.literal("size"), columns: cells, rows: cells, wish: z.optional(z.int()) }),
   z.object({ type: z.enum(["own", "alone"]), wish: z.int() }),
-  z.object({ type: z.literal("there") }),
+  z.object({ type: z.enum(["front", "there"]) }),
   z.object({ type: z.literal("looks"), text: colour, back: colour, cursor: colour, cell: z.tuple([pixels, pixels]) }),
 ]);
 export type ViewerWord = z.infer<typeof ViewerWord>;
@@ -603,7 +636,7 @@ export type ViewerWord = z.infer<typeof ViewerWord>;
  * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
  * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written. With `If-None-Match: *` it
  * makes an empty file, or with `&folder` a folder, and those on the way to it (201), or says that the name is taken (409).
- * `Allow` names PUT for a folder in which this may be done.
+ * `Allow` names PUT for a folder in which this may be done. A folder for new work is made without a pane, and `Allow` of one read without a pane says whether it may.
  */
 export const Folder = z.object({
   /** Where it really is. */
@@ -648,9 +681,26 @@ export const Load = z.object({
 });
 export type Load = z.infer<typeof Load>;
 
+/**
+ * GET /v1/notices?age=…: what whoever uses this PC ought to know, for the device that asks. `age`: for how many
+ * milliseconds its page has been open. One that the PC knows as no device, only by its token or a login, hears of those let in since.
+ *
+ *   open      whoever reaches this address of it on its network can type into every pane: no device is paired and no token set
+ *   devices   those that were let in and nobody has looked at yet. Somebody did, for every device, once their id went to today's
+ *             POST /api/devices/joins/seen. `by`: the device it was allowed on
+ *   version   a newer Ovis can be put on it, by who may type here. Whatever puts it on is asked for elsewhere
+ */
+export const Notices = z.object({
+  open: z.optional(z.string()),
+  devices: z.array(z.object({ id, name: z.string(), at: time, by: z.optional(z.string()) })),
+  version: z.optional(z.object({ id, name: z.nullable(z.string()) })),
+});
+export type Notices = z.infer<typeof Notices>;
+
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
-const language = z.enum(["en", "ko"]);
+/** What a device speaks, as `en`. One that is newer than its PC may speak what that has no words for: it hears English then. */
+const language = z.string();
 /** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. `workers`: also of an agent whose finish another agent has heard of (`Pane.finish`). `off`: the PCs it wants to hear nothing of, each by its `server` or its name; one that leaves this out hears of the PC alone that it asks. */
 export const AlertWishes = z.object({ questions: z.boolean(), permissions: z.optional(z.boolean()), finished: z.enum(["off", "long", "always"]), failed: z.boolean(), workers: z.optional(z.boolean()), off: z.optional(z.array(z.string())) });
 export type AlertWishes = z.infer<typeof AlertWishes>;
@@ -659,9 +709,10 @@ export type AlertWishes = z.infer<typeof AlertWishes>;
  * POST /v1/here, without a body: somebody uses Ovis on this device now. Said again every 30 seconds while that is so, as
  * alerts wait meanwhile.
  *
- * GET /v1/alerts: the key to subscribe with (`applicationServerKey`).
+ * GET /v1/alerts: the key to subscribe with (`applicationServerKey`). With `?endpoint=` of a device, `refused` tells that its
+ * push service did not take the last alert to it, and would not take it later.
  */
-export const AlertKey = z.object({ key: z.string() });
+export const AlertKey = z.object({ key: z.string(), refused: z.optional(z.literal(true)) });
 export type AlertKey = z.infer<typeof AlertKey>;
 
 /**

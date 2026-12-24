@@ -1,6 +1,6 @@
 import type { Answer, Commands, Detail, Entry, Limit, Question, Runs } from "../protocol/v1.ts";
 import type { ModelChoice } from "./models.ts";
-import type { GoesOn } from "./work.ts";
+import type { Work } from "./work.ts";
 
 /** What one option of a command takes, each with its words. */
 export const option = (name: string, ...values: string[]): Readonly<Record<string, readonly string[]>> => Object.fromEntries(values.map((value) => [value, [name, value]]));
@@ -51,6 +51,11 @@ export interface Agent {
    */
   input?(screen: Screen): "empty" | "draft" | null;
   /**
+   * All that stands in that line, without the sign before it; null where it is not on the screen, or takes an answer.
+   * Ctrl+U takes out what stands before its cursor and Ctrl+K what stands behind it, a row for one or two of either.
+   */
+  written?(screen: Screen): string | null;
+  /**
    * What its terminal shows, by the last lines of that without colours, since it has started or begun a new conversation,
    * where nobody seems to have said anything there yet; null where somebody has, or that is not certain.
    */
@@ -83,7 +88,7 @@ export interface Agent {
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */
   queueKey?: string;
-  /** How many messages wait in its own queue, for an agent that shows their number in place of their words. */
+  /** How many messages wait in its own queue, for an agent that shows their number, or a part of each, in place of all their words. */
   queued?(screen: Screen): number;
   /**
    * The same for what stops its work, where that is not `esc`, by what the screen shows now. null where it shows none: the
@@ -191,8 +196,8 @@ export interface Records {
    * turn that ends tells what it changed, for which more of the record is read.
    */
   read(record: string, from?: ({ before?: string } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
-  /** What goes on after its last turn. It may be asked every few seconds: who is asked again reads only what is new. */
-  work?(record: string): Promise<GoesOn>;
+  /** What goes on beside its answers, since its last turn began, or with `far` as far back as somebody looks. It may be asked every few seconds: who is asked again reads only what is new. */
+  work?(record: string, far?: boolean): Promise<Pick<Work, "goesOn" | "tasks" | "plan">>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<Detail | null>;
   /** The picture `n` of an entry that has `pictures`, which only such records tell. */

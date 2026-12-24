@@ -4,9 +4,13 @@ import { effortsNow } from "../protocol/models.ts";
 import type { Runs } from "../protocol/v1.ts";
 import { listed, models as agy, runs as agyRuns } from "./agy/models.ts";
 import { models as claude, runs as claudeRuns, runsAfter } from "./claude/models.ts";
+import { written as claudeWritten } from "./claude/screen.ts";
 import { models as codex, runs } from "./codex/models.ts";
-import { models as omo, runs as omoRuns } from "./omo/models.ts";
+import { written as codexWritten } from "./codex/screen.ts";
+import { runs as omoRuns } from "./omo/models.ts";
+import { written as omoWritten } from "./omo/screen.ts";
 import { models as pi, runs as piRuns } from "./pi/models.ts";
+import { written as piWritten } from "./pi/screen.ts";
 
 const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, name)).text();
 const LISTED = [["gpt-6.3-astra", "GPT-6.3-Astra"], ["gpt-6.2-astra", "GPT-6.2-Astra"], ["gpt-5.6-sol", "GPT-5.6-Sol"], ["gpt-5.6-luna", "GPT-5.6-Luna"]]
@@ -45,9 +49,10 @@ it("leaves a menu of Codex that has not what is wanted", async () => {
 
 it("reads what pi, OmO and Antigravity run under their boxes", async () => {
   const at = (line: string, name: string): string => `────────\n${line.padEnd(40)}${name}\n`, model = (id: string, name = id) => ({ id, name });
-  expect(piRuns(await recorded("pi/recordings/1.4.0-changed.ansi"), {})).toEqual({ model: model("stub-plain"), effort: null });
-  expect(piRuns(at("0.0%/128k (auto)", "(stub) stub-small • medium"), {})).toEqual({ model: model("stub/stub-small", "stub-small"), effort: "medium" });
-  expect(piRuns(at("↑1 ↓1 0.0%/128k (auto)", "stub-small • thinking off"), {})).toEqual({ model: model("stub-small"), effort: "off" });
+  const context = { used: 0, window: 128_000 };
+  expect(piRuns(await recorded("pi/recordings/1.4.0-changed.ansi"), {})).toEqual({ model: model("stub-plain"), effort: null, context: { used: 0, window: 200_000 } });
+  expect(piRuns(at("0.0%/128k (auto)", "(stub) stub-small • medium"), {})).toEqual({ model: model("stub/stub-small", "stub-small"), effort: "medium", context });
+  expect(piRuns(at("↑1 ↓1 12.5%/1.0M (auto)", "stub-small • thinking off"), {})).toEqual({ model: model("stub-small"), effort: "off", context: { used: 125_000, window: 1_000_000 } });
   expect(omoRuns(await recorded("omo/recordings/5.1.188-changed.ansi"), {})).toEqual({ model: model("stub-plain"), effort: null });
   expect(omoRuns(await recorded("omo/recordings/5.1.188-working-56.ansi"), {})).toEqual({ model: model("stub-small"), effort: "medium" });
   expect(omoRuns(at("~/work • 0/200K (0.0%) (auto)", "stub-large • effort max (shift+tab)"), {})).toEqual({ model: model("stub-large"), effort: "max" });
@@ -56,14 +61,18 @@ it("reads what pi, OmO and Antigravity run under their boxes", async () => {
   for (const name of ["input-draft-46", "input-queued"]) expect(agyRuns(await recorded(`agy/recordings/1.6.3-${name}.ansi`), {})).toEqual({ model: model("Claude Sonnet 5.5"), effort: "low" });
   // what their records said is the whole of it
   const known = { model: model("a/b", "b"), effort: "low" };
-  for (const runs of [piRuns, omoRuns]) expect([runs(at("0.0%/128k (auto)", "x • high"), known), runs(at("0.0%/128k (auto)", "x • high"), null)]).toEqual([known, {}]);
+  expect([omoRuns(at("0.0%/128k (auto)", "x • high"), known), omoRuns(at("0.0%/128k (auto)", "x • high"), null)]).toEqual([known, {}]);
+  // but for how full it is, which pi says there alone, and does not know after it shortened a conversation
+  expect([piRuns(at("0.0%/128k (auto)", "x • high"), known), piRuns(at("?/128k (auto)", "x • high"), null)]).toEqual([{ ...known, context }, { context: null }]);
+  // a narrow pane cuts the name first. What cannot be read any more, or has no model, is not as full as it was
+  expect([piRuns(at("↑12k ↓3k 62.5%/128k (auto)", "  a-long-na"), null), piRuns(at("↑12k ↓3k R1.2M W20k $0.12 62.5%/1…", ""), null), piRuns(at("0.0%/0 (auto)", "no-model"), null)]).toEqual([{ context: { used: 80_000, window: 128_000 } }, { context: null }, { context: null }]);
 });
 
 it("takes no line for its own where a question of OmO's waits for the next words, and leaves out the sign an extension of pi's puts there", async () => {
-  expect(omo.written(await recorded("omo/recordings/5.1.188-pending-56.ansi"))).toBeNull();
-  expect(omo.written(await recorded("omo/recordings/5.1.188-changed.ansi"))).toBe("");
+  expect(omoWritten(await recorded("omo/recordings/5.1.188-pending-56.ansi"))).toBeNull();
+  expect(omoWritten(await recorded("omo/recordings/5.1.188-changed.ansi"))).toBe("");
   const line = Bun.stripANSI(await recorded("pi/recordings/powerline-empty.ansi"));
-  expect([line, line.replace(/^ >/m, " >/model a/b")].map((screen) => pi.written(screen))).toEqual(["", "/model a/b"]);
+  expect([line, line.replace(/^ >/m, " >/model a/b")].map((screen) => piWritten(screen))).toEqual(["", "/model a/b"]);
 });
 
 it("makes one model of Antigravity's rows for each effort, and none of what nothing tells apart", () => {
@@ -107,8 +116,8 @@ it("says yes to Claude's question only about the model that was asked for", asyn
 
 it("knows by its box alone what stands in an agent's line", async () => {
   // its list of commands shows the whole of what is only begun
-  expect(codex.written(await recorded("codex/recordings/0.179.0-input-slash.ansi"))).toBe("/mo");
-  expect(claude.written(await recorded("claude/recordings/2.1.354-input-draft.ansi"))).toBe("leftover 글");
+  expect(codexWritten(await recorded("codex/recordings/0.179.0-input-slash.ansi"))).toBe("/mo");
+  expect(claudeWritten(await recorded("claude/recordings/2.1.354-input-draft.ansi"))).toBe("leftover 글");
 });
 
 it("takes only the program's own line about what was asked for its word", () => {
@@ -132,6 +141,12 @@ it("keeps what Claude's record said where it says nothing new, whatever its sign
   expect(claudeRuns(sign, null)).toEqual({});
   expect(claudeRuns(sign, { effort: "low" })).toEqual({ model: { id: "claude-opus-5-6", name: "Opus 5.6" }, effort: "low" });
   expect(claudeRuns(sign, {})).toEqual({ model: { id: "claude-opus-5-6", name: "Opus 5.6" } });
+});
+
+it("reads the mode Claude is in under its box, and leaves it open where a dialog covers that", async () => {
+  const resting = await recorded("claude/recordings/2.1.357-light-tip.ansi"), known = { model: { id: "claude-opus-5-6", name: "Opus 5.6" }, plans: true };
+  expect([claudeRuns(resting, known), claudeRuns(resting.replace("manual mode on", "plan mode on"), null)]).toEqual([{ ...known, plans: false }, { plans: true }]);
+  expect(claudeRuns(await recorded("claude/recordings/2.1.354-approve-write-tall.ansi"), known)).toEqual(known);
 });
 
 it("offers the efforts of what runs, and those of all models where nobody knows what does", () => {
