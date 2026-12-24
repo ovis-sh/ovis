@@ -29,6 +29,9 @@ export class ScriptedPc {
   changing: Promise<void> = Promise.resolve();
   /** By whole path, the texts on its disk. A path that begins nowhere is from the folder of its pane. */
   readonly files = new Map<string, string>();
+  /** By their path, how often it sent a file or a folder, and how often it said of one that it is the same. */
+  readonly sent = new Map<string, number>();
+  same = 0;
   /** It looks through a part of its files only. */
   maybeMore = false;
   /** By entry and number, `e1/0`, a PNG in base64. */
@@ -304,6 +307,11 @@ export class ScriptedPc {
   async #file(request: Request, query: URLSearchParams): Promise<Response> {
     const folder = (this.entities.get(`pane:${query.get("pane")}`) as Pane | undefined)?.folder ?? "/", path = resolve(folder, query.get("path")!), text = this.files.get(path);
     const none = (status: number, code: string): Response => Response.json({ error: { code, message: code } }, { status });
+    const send = (headers: Record<string, string>, body: BodyInit, status = 200): Response => {
+      if (request.headers.get("if-none-match") === headers["etag"]) { this.same += 1; return new Response(null, { status: 304, headers }); }
+      this.sent.set(path, (this.sent.get(path) ?? 0) + 1);
+      return new Response(body, { status, headers });
+    };
     if (request.headers.get("if-none-match") === "*") {
       this.made += 1;
       await this.making;
@@ -317,7 +325,7 @@ export class ScriptedPc {
       const files = letters.length || !named ? letters : all.filter((file) => file.startsWith(`${folder}/`) && file.normalize("NFC").endsWith(`/${named.normalize("NFC")}`));
       const below = [...this.files.keys()].filter((file) => file.startsWith(`${path}/`)).map((file) => file.slice(path.length + 1));
       const names = [...new Set(below.map((file) => file.split("/")[0]!))], entries = names.map((name) => ({ name, folder: !below.includes(name), size: 1, changed: 0 }));
-      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder, { headers: { allow: this.locked.has(path) ? "GET" : "GET, PUT" } })
+      return names.length > 0 ? send({ "content-type": "application/json", allow: this.locked.has(path) ? "GET" : "GET, PUT", etag: `W/"${Bun.hash(names.join("/"))}"` }, JSON.stringify({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder))
         : files.length === 1 && query.has("meant") ? await this.#file(request, new URLSearchParams({ pane: query.get("pane") ?? "", path: files[0]! }))
         : Response.json({ error: { code: "not_found", message: "not_found", files, ...this.maybeMore && { more: true } } } satisfies Failure, { status: 404 });
     }
@@ -328,7 +336,9 @@ export class ScriptedPc {
       await this.saving;
       return new Response(null, { status: 204, headers: { etag: tag(this.files.get(path)!) } });
     }
-    return new Response(text, { headers: { "content-type": path.endsWith(".svg") ? "image/svg+xml" : "text/plain; charset=utf-8", etag: tag(text), allow: "GET, PUT" } });
+    const part = Number(/^bytes=0-(\d+)$/.exec(request.headers.get("range") ?? "")?.[1] ?? NaN) + 1, long = text.length > 8 * 1024 * 1024;
+    if (long && !part) return none(413, "too_large");
+    return send({ "content-type": path.endsWith(".svg") ? "image/svg+xml" : "text/plain; charset=utf-8", etag: tag(text), allow: long ? "GET" : "GET, PUT", ...long && { "content-range": `bytes 0-${part - 1}/${text.length}` } }, long ? text.slice(0, part) : text, long ? 206 : 200);
   }
 
   /** Does what new work needs, and writes down the rest. */

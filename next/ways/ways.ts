@@ -1957,6 +1957,56 @@ export const WAYS: Ways = {
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
   } },
 
+  "files: what a plain terminal makes comes into the folders that stand open, and a file is read again": { async walk({ page, pc, open }) {
+    const shop = "/home/me/shop", sent = () => [shop, `${shop}/src`].map((path) => pc.sent.get(path)), comesBack = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await open(`/next/pane/pay/file/${encodeURIComponent(shop)}`);
+    await page.getByRole("button", { name: "src" }).tap();
+    await see(page.getByRole("button", { name: "lib" }));
+    pc.files.set(`${shop}/built.txt`, "one");
+    pc.files.set(`${shop}/src/made.ts`, "one");
+    pc.files.delete(`${shop}/README.md`);
+    await see(page.getByRole("link", { name: "built.txt" }));
+    await see(page.getByRole("link", { name: "made.ts" }));
+    await gone(page.getByRole("link", { name: "README.md" }));
+    // it is sent no folder again while nothing is new in it
+    const before = sent(), same = pc.same;
+    for (let i = 1; i <= 3; i++) { await comesBack(); await until(() => pc.same >= same + 2 * i); }
+    deepEqual(sent(), before);
+    // a file as somebody comes back to the window, or as they say
+    await page.getByRole("link", { name: "made.ts" }).tap();
+    await see(page.getByText("one", { exact: true }));
+    pc.files.set(`${shop}/src/made.ts`, "two");
+    await comesBack();
+    await see(page.getByText("two", { exact: true }));
+    pc.files.set(`${shop}/src/made.ts`, "three");
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByText("Load again", { exact: true }).tap();
+    await see(page.getByText("three", { exact: true }));
+    // nobody loses what they write to one who writes there too
+    await page.getByRole("button", { name: "Edit" }).tap();
+    await page.getByRole("textbox", { name: "made.ts" }).fill("mine");
+    pc.files.set(`${shop}/src/made.ts`, "four");
+    await comesBack();
+    equal(await page.getByRole("textbox", { name: "made.ts" }).inputValue(), "mine");
+    await page.getByRole("button", { name: "Save" }).tap();
+    await see(page.getByRole("alertdialog").getByText("four"));
+  } },
+
+  "files: of a text that is very long its beginning is shown, and how much that is": { async walk({ page, pc, open }) {
+    pc.files.set("/home/me/shop/build.log", Array.from({ length: 200_000 }, (_, i) => `${String(i + 1).padStart(6, "0")} ${"built ".repeat(8)}\n`).join(""));
+    await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/build.log")}`);
+    await see(page.getByText("Only the first 8 MB of 10.7 MB are shown. Download the file to read all of it."));
+    await see(page.getByText(/^000001 built/));
+    await page.locator("pre.lines").evaluate((lines) => { lines.scrollTop = lines.scrollHeight; });
+    // the last line that came whole
+    await see(page.getByText(/^149796 built/));
+    equal(await page.getByText(/^149797/).count(), 0);
+    // of a part nobody is offered a copy as if it were all
+    await page.getByRole("button", { name: "More" }).tap();
+    await see(page.getByText("Download", { exact: true }));
+    equal(await page.getByText("Copy all of it", { exact: true }).count(), 0);
+  } },
+
   "files: found by a part of the name in all folders, and a new file or folder where one was opened": { async walk({ page, pc, open }) {
     pc.files.set("/home/me/shop/.env.example", "A=1");
     await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop")}`);

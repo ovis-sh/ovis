@@ -11,9 +11,9 @@ export class Refused extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly tag?: string) { super(message); }
 }
 
-/** As much text as can be edited, and as is shown at once. */
+/** As much text as can be edited, and as is given at once: of a longer one whoever asks may have a part. */
 export const MOST_EDITED = 1024 * 1024;
-const MOST_TEXT = 2 * 1024 * 1024;
+const MOST_TEXT = 8 * 1024 * 1024;
 const MOST_ENTRIES = 2_000;
 const PART = 256 * 1024;
 /** So many ways one path may be written, and so many files are told that a name may mean. */
@@ -51,28 +51,35 @@ export class Files {
   /** `kept`: folders nobody reaches into, beside the ones in KEYS: where Ovis has its own records. */
   constructor(private readonly kept: readonly string[] = []) {}
 
-  /** The folder's entries, or the file, whole or the part that `range` wants, `until` the right to it ends. `folder` is the pane's, for a path that begins nowhere; null without a pane. */
-  async read(path: string, folder: string | null, { range = null, download = false, until }: { range?: string | null; download?: boolean; until?: Until | undefined } = {}): Promise<Response> {
+  /** The folder's entries, or the file, whole or the part that `range` wants, `until` the right to it ends, and nothing while it is still what `known` names. `folder` is the pane's, for a path that begins nowhere; null without a pane. */
+  async read(path: string, folder: string | null, { range = null, known = null, download = false, until }: { range?: string | null; known?: string | null; download?: boolean; until?: Until | undefined } = {}): Promise<Response> {
     const real = await this.reach(path, folder ?? "");
-    if ((await lstat(real)).isDirectory()) return Response.json(await list(real), { headers: { "cache-control": "no-store", allow: await this.#takes(join(real, "new"), folder) ? "GET, PUT" : "GET" } });
+    if ((await lstat(real)).isDirectory()) {
+      const found = await list(real), allow = await this.#takes(join(real, "new"), folder) ? "GET, PUT" : "GET";
+      // by what somebody sees of it: the size of a file that is written all the time makes no other list
+      const etag = `W/${tagOf(Buffer.from(JSON.stringify([found.path, found.cut, allow, found.entries.map(({ name, folder }) => [name, folder])])))}`;
+      const headers = { "cache-control": "no-store", allow, etag };
+      return known === etag ? new Response(null, { status: 304, headers }) : Response.json(found, { headers });
+    }
     const file = await this.#open(real, constants.O_RDONLY);
     let streams = false;
     try {
       const info = await file.stat({ bigint: true }), size = Number(info.size);
-      const start = await part(file, 0, Math.min(size, MOST_EDITED)), text = isText(start, start.length < size);
+      const start = await part(file, 0, Math.min(size, MOST_EDITED)), letters = lettersOf(start, start.length < size), text = letters !== null;
       const type = typeOf(real, text), whole = start.length === size;
       const wanted = range === null ? null : rangeOf(range, size);
       if (type === "text/plain" && size > MOST_TEXT && !wanted && !download) throw new Refused(413, "too_large", "This text is too long to show at once");
       const headers = new Headers({
-        "content-type": type === "text/plain" ? "text/plain; charset=utf-8" : type,
+        "content-type": type === "text/plain" ? `text/plain; charset=${letters}` : type,
         "content-disposition": `${download || type === "application/octet-stream" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(basename(real)).replace(/['()*]/g, (sign) => `%${sign.charCodeAt(0).toString(16)}`)}`,
         etag: text && whole ? tagOf(start) : `"${info.mtimeNs}-${size}"`,
-        allow: text && whole && await this.#editable(real, folder ?? "") ? "GET, PUT" : "GET",
+        allow: whole && isText(start) && await this.#editable(real, folder ?? "") ? "GET, PUT" : "GET",
         "accept-ranges": "bytes", "cache-control": "no-store", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin",
       });
       // opened by its own address it is a page of this origin, which could do all that the person can: it gets none, and no
       // script. A browser's own PDF viewer does not start under this, and runs no script of the PDF on this origin
       if (type !== "application/pdf") headers.set("content-security-policy", "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'");
+      if (known !== null && known === headers.get("etag")) return new Response(null, { status: 304, headers });
       if (wanted === "none") return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
       const [from, to] = wanted ?? [0, size];
       if (wanted) headers.set("content-range", `bytes ${from}-${to - 1}/${size}`);
@@ -312,6 +319,21 @@ async function list(path: string): Promise<Folder> {
 function isText(bytes: Uint8Array, start = false): boolean {
   if (bytes.includes(0)) return false;
   try { new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: start }); return true; } catch { return false; }
+}
+
+/**
+ * How the letters of a text are written, null for what is no text. In a Korean one from before UTF-8 most signs are of
+ * the 2,350 syllables it had then, which other letters are only by chance. Where nobody can tell, it is read as UTF-8,
+ * with a sign for each letter that is none. Only UTF-8 can be edited.
+ */
+function lettersOf(bytes: Buffer, start: boolean): "utf-8" | "utf-16le" | "utf-16be" | "euc-kr" | null {
+  const mark = bytes.toString("latin1", 0, 2);
+  if (mark === "\xff\xfe") return "utf-16le";
+  if (mark === "\xfe\xff") return "utf-16be";
+  if (bytes.includes(0)) return null;
+  if (isText(bytes, start)) return "utf-8";
+  const signs = bytes.toString("latin1").match(/[\x81-\xfe][^]/g) ?? [];
+  return signs.filter((sign) => /[\xb0-\xc8][\xa1-\xfe]/.test(sign)).length * 2 > signs.length ? "euc-kr" : "utf-8";
 }
 
 /** Pictures, sound, films and PDFs are what their name says; any other text is only text, a page and a script too. */

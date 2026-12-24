@@ -56,10 +56,38 @@ it("gives a folder, a file and the part of a film that is asked for", async () =
   const some = await files.read(path, shop, { range: "bytes=2000000-2000009" });
   expect([some.status, some.headers.get("content-range"), await some.bytes()]).toEqual([206, `bytes 2000000-2000009/${film.length}`, film.subarray(2_000_000, 2_000_010)]);
   expect((await files.read(path, shop, { range: "bytes=9000000-" })).status).toBe(416);
-  const long = put(join(shop, "long.log"), "line\n".repeat(500_000));
+  expect(await (await files.read(put(join(shop, "short.log"), "line\n".repeat(1_600_000)), shop)).bytes()).toHaveLength(8_000_000);
+  const long = put(join(shop, "long.log"), "line\n".repeat(1_700_000));
   expect(await why(files.read(long, shop))).toBe("too_large");
   expect(await (await files.read(long, shop, { range: "bytes=-5" })).text()).toBe("line\n");
   expect(await why(files.read(long, shop, { range: "all of it" }))).toBe("too_large");
+});
+
+it("says how the letters of an old text are written, which nobody edits, and gives none of what is no text", async () => {
+  const korean = [0xb0, 0xa1, 0xb3, 0xaa, 0xb4, 0xd9], of = async (name: string, bytes: readonly number[] | string) => {
+    const { headers } = await files.read(put(join(shop, "old", name), typeof bytes === "string" ? bytes : new Uint8Array(bytes)), shop);
+    return [headers.get("content-type"), headers.get("allow")];
+  };
+  // 가나다, with a letter that came later (똠) and one that broke off
+  expect(await of("a.txt", [...korean, 0x0a, 0x8c, 0x63, 0x20, 0x61, 0xb0])).toEqual(["text/plain; charset=euc-kr", "GET"]);
+  expect(await Promise.all([of("b.txt", [0xff, 0xfe, 0x00, 0xac, 0x0a, 0x00]), of("c.txt", [0xfe, 0xff, 0xac, 0x00])])).toEqual([["text/plain; charset=utf-16le", "GET"], ["text/plain; charset=utf-16be", "GET"]]);
+  // café in Latin letters, and new Korean ones of which one broke: neither is old Korean
+  for (const [i, bytes] of [[0x63, 0x61, 0x66, 0xe9, 0x20], [...Buffer.from("가나다라 마바사").subarray(1)]].entries()) expect(await of(`d${i}.txt`, bytes)).toEqual(["text/plain; charset=utf-8", "GET"]);
+  expect([await of("e.txt", "가나다\n"), await of("f.txt", [...korean, 0])]).toEqual([["text/plain; charset=utf-8", "GET, PUT"], ["application/octet-stream", "GET"]]);
+});
+
+it("answers with a word while a folder or a file is as it was read, and a folder is another only by its names", async () => {
+  const folder = join(shop, "same"), log = put(join(folder, "a.log"), "one\n"), read = async (path: string, known: string | null) => { const { status, headers } = await files.read(path, shop, { known }); return [status, headers.get("etag")!] as const; };
+  const [, list] = await read(folder, null), [, text] = await read(log, null);
+  expect([await read(folder, list), await read(log, text)]).toEqual([[304, list], [304, text]]);
+  put(log, "one\ntwo\n");
+  expect([await read(folder, list), (await read(log, text))[0]]).toEqual([[304, list], 200]);
+  put(join(folder, "b.log"));
+  const [status, now] = await read(folder, list);
+  expect([status, now === list, (await read(folder, now))[0]]).toEqual([200, false, 304]);
+  rmSync(log);
+  mkdirSync(log);
+  expect((await read(folder, now))[0]).toBe(200);
 });
 
 it("writes over the text somebody read and over no other", async () => {
@@ -126,6 +154,7 @@ it("answers over /v1 with the tag to save with, refuses a stale one with the new
   const etag = (await ask()).headers.get("etag")!, save = (tag: string, body: string) => ask({ method: "PUT", headers: { "if-match": tag }, body });
   const saved = await save(etag, "new\n"), stale = await save(etag, "old\n");
   expect([saved.status, stale.status, stale.headers.get("etag"), readFileSync(pay, "utf8")]).toEqual([204, 412, saved.headers.get("etag"), "new\n"]);
+  expect((await ask({ headers: { "if-none-match": saved.headers.get("etag")! } })).status).toBe(304);
   const make = (path: string) => next.fetch(new Request(`http://pc/v1/files?pane=p&path=${path}`, { method: "PUT", headers: { "if-none-match": "*" } }));
   expect([(await make("made&folder"))!.status, (await make("made/a.md"))!.status, (await make("made/a.md"))!.status, statSync(join(shop, "made/a.md")).size]).toEqual([201, 201, 409, 0]);
   // without a pane a folder is made in one's own folder too, and nothing is written

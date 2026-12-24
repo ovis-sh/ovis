@@ -1,11 +1,11 @@
-import { afterEach, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import type { Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 
 // it belongs to a browser: what it reads of one while it loads
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
-const { addressOf, fixed, folderOf, linkToFile, nameOf, placed, read, wholePath, withoutPart } = await import("./files.ts");
+const { addressOf, fixed, folderOf, linkToFile, nameOf, placed, wholePath, withoutPart } = await import("./files.ts"), { read } = await import("./read.ts");
 
 const asked = spyOn(globalThis, "fetch");
 afterEach(() => { asked.mockReset(); });
@@ -43,4 +43,46 @@ it("lets nobody edit a text whose lines end in more than one way, as saving it w
   expect(await opened("\ufeffone\r\ntwo\r\n")).toEqual({ kind: "text", text: "\ufeffone\ntwo\n", tag: '"1"', ends: "\r\n", editable: true });
   expect(await opened("one\r\ntwo\n")).toMatchObject({ editable: false });
   expect(await opened("one\rtwo")).toMatchObject({ editable: false });
+});
+
+describe("a long text", () => {
+  const MOST = 8 * 1024 * 1024, answers = (body: BodyInit, headers: Record<string, string>, status = 200) => asked.mockResolvedValueOnce(new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", etag: '"1"', allow: "GET", ...headers } }));
+  const refused = () => asked.mockResolvedValueOnce(Response.json({ error: { code: "too_large", message: "" } }, { status: 413 }));
+
+  it("is asked for by its beginning, which ends with a whole line and says how much it is of", async () => {
+    refused();
+    answers("one\ntwo\nthr", { "content-range": `bytes 0-10/${3 * MOST}` }, 206);
+    expect(await read("", "p", "a.log")).toEqual({ kind: "text", text: "one\ntwo\n", tag: '"1"', ends: "\n", editable: false, of: [8, 3 * MOST] });
+    expect(asked.mock.calls.map(([, init]) => (init!.headers as Record<string, string>)["range"])).toEqual([undefined, `bytes=0-${MOST - 1}`]);
+  });
+
+  it("that an older PC gives only in part is there whole when all of it came", async () => {
+    refused();
+    answers("one\ntwo", { "content-range": "bytes 0-6/7" }, 206);
+    expect(await read("", "p", "a.log")).toMatchObject({ text: "one\ntwo" });
+    refused();
+    answers("one\ntwo", { "content-range": "bytes 0-6/7" }, 206);
+    expect("of" in await read("", "p", "a.log")).toBe(false);
+  });
+
+  it("of more lines than a box has room for ends there", async () => {
+    const lines = 2 ** 20;
+    answers("\n".repeat(lines), { allow: "GET, PUT" });
+    const all = await read("", "p", "a.log");
+    expect([all.kind === "text" && all.text.length, all.kind === "text" && all.editable, "of" in all]).toEqual([lines, true, false]);
+    answers("\n".repeat(2 * lines), {});
+    const some = await read("", "p", "a.log");
+    expect(some.kind === "text" && [some.text.length, some.of]).toEqual([lines, [lines, 2 * lines]]);
+  });
+});
+
+it("reads the letters the PC names, without the mark before them, and none again while the PC says that it is the same", async () => {
+  asked.mockResolvedValueOnce(new Response(new Uint8Array([0xb0, 0xa1, 0x0d, 0x0a]), { headers: { "content-type": "text/plain; charset=euc-kr", etag: '"k"', allow: "GET" } }));
+  const old = await read("", "p", "a.txt");
+  expect(old).toMatchObject({ kind: "text", text: "가\n", editable: false });
+  asked.mockResolvedValueOnce(new Response(new Uint8Array([0xff, 0xfe, 0x00, 0xac]), { headers: { "content-type": "text/plain; charset=utf-16le", etag: '"u"', allow: "GET" } }));
+  expect(await read("", "p", "a.txt")).toMatchObject({ text: "가" });
+  asked.mockResolvedValueOnce(new Response(null, { status: 304, headers: { etag: '"k"' } }));
+  expect(await read("", "p", "a.txt", { before: old })).toBe(old);
+  expect(asked.mock.calls.at(-1)![1]!.headers).toEqual({ "if-none-match": '"k"' });
 });
