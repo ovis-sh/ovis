@@ -14,15 +14,16 @@ const SECOND = { cd: "Go to another folder", clear: "Empty the conversation", re
 const written = async (folder: string): Promise<Command[]> => (await Promise.all(["opencode.json", "opencode.jsonc"].map((file) => json(join(folder, file))))).flatMap((settings) => Object.entries(Object(settings["command"] ?? settings["commands"]) as Record<string, { description?: unknown } | null>)
   .map(([name, command]) => ({ name, about: typeof command?.description === "string" ? command.description : "" })));
 
-let second: Promise<boolean> | undefined;
+/** Null while nobody knows. */
+let second: Promise<boolean | null> | undefined;
 export async function commands(folder: string): Promise<Command[]> {
   const project = await upwards(folder), config = process.env["OPENCODE_CONFIG_DIR"] || join(configs(), "opencode");
-  const isSecond = await (second ??= run(["opencode", "--version"]).then((said) => { if (said === null) second = undefined; return /\bv?([2-9]|\d\d)\.\d+\.\d/.test(said ?? ""); }));
+  const isSecond = await (second ??= run(["opencode", "--version"]).then((said) => { if (said === null) second = undefined; return said === null ? null : /\bv?([2-9]|\d\d)\.\d+\.\d/.test(said); }));
   const places = [...project.map((at) => join(at, ".opencode")), config], shared = [...project, homedir()].flatMap((at) => [join(at, ".agents"), join(at, ".claude")]);
   const [ofSettings, ofFiles, ofSkills] = await Promise.all([
     Promise.all([...project, ...places].map(written)),
     Promise.all(places.flatMap((at) => ["commands", "command"].map((kind) => files(join(at, kind), { between: "/" })))),
-    isSecond ? [] : Promise.all([...places.flatMap((at) => ["skills", "skill"].map((kind) => join(at, kind))), ...shared.map((at) => join(at, "skills"))].map((root) => skills(root, { deep: 4 }))),
+    isSecond !== false ? [] : Promise.all([...places.flatMap((at) => ["skills", "skill"].map((kind) => join(at, kind))), ...shared.map((at) => join(at, "skills"))].map((root) => skills(root, { deep: 4 }))),
   ]);
   return listed(own(isSecond ? { ...OWN, ...SECOND } : OWN), ofSettings.flat(), ofFiles.flat(), ofSkills.flat());
 }

@@ -17,5 +17,5 @@ const OWN = {
 const plain = (name: string): string => name.toLowerCase().replace(/[ _]/g, "-").replace(/[^\p{L}\p{N}-]/gu, "").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "");
 export async function commands(): Promise<Command[]> {
   const home = dirname(STORE), { disabled } = Object((await yaml(join(home, "config.yaml")))["skills"]) as { disabled?: unknown }, off = Array.isArray(disabled) ? disabled : [];
-  return listed(own(OWN), (await skills(join(home, "skills"), { deep: 5, named: true })).flatMap((skill) => off.includes(skill.name) || !plain(skill.name) ? [] : [{ ...skill, name: plain(skill.name) }]));
+  return listed(own(OWN), (await skills(join(home, "skills"), { deep: 5, named: true, told: false })).flatMap((skill) => off.includes(skill.name) || !plain(skill.name) ? [] : [{ ...skill, name: plain(skill.name) }]));
 }
