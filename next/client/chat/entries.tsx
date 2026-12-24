@@ -19,7 +19,7 @@ type Work = Extract<Row, { kind: "work" }>;
 type Tool = Extract<Entry, { type: "tool" }>;
 
 /** What the agent does now, for the row that says so: since when it works, or that it waits for an answer. */
-export type Live = { status: "working" | "blocked"; since: number | undefined } | null;
+export type Live = { status: "working" | "blocked" | "cut"; since: number | undefined; /** Why nobody can say how it goes on. */ says?: string } | null;
 
 const BUBBLE = "me ml-auto w-fit max-w-[92%] rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-4 py-3 text-chat/[1.65] text-strong wide:max-w-[80%]";
 const LINE = "flex min-h-8.5 w-full items-center gap-2 rounded-md px-1 text-left text-sm text-dim touch:min-h-11";
@@ -41,7 +41,7 @@ export const RowView = memo(function RowView({ row, live = null, reader, act }: 
     case "note": return <NoteRow note={entry} />;
     case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
   }
-}, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && same(a.row, b.row));
+}, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && a.live?.says === b.live?.says && same(a.row, b.row));
 
 type Reader = Pick<ChatReader, "detail" | "picture">;
 
@@ -155,8 +155,8 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
       <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />
         {live?.status === "working" ? <Working since={live.since} tool={tools.findLast(({ ok }) => ok === null) ?? tools.at(-1)} counts={counts.join(" · ")} /> : <>
-          {live && <i className="size-1.75 flex-none rounded-full bg-blocked" />}
-          <span className="truncate">{[live ? t.needsYou : tools.length > 0 ? time : t.thought, ...counts].join(" · ")}</span>
+          {live && !live.says && <i className="size-1.75 flex-none rounded-full bg-blocked" />}
+          <span className="truncate">{[live ? live.says ?? t.needsYou : tools.length > 0 ? time : t.thought, ...counts].join(" · ")}</span>
         </>}
         {/* never cut, as the counts before it may be */}
         {failed > 0 && <span className="flex-none">· {t.failedOnes(failed)}</span>}

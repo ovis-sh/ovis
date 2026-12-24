@@ -76,13 +76,15 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey 
     setOver(part === over ? null : part);
   };
   let part = "";
-  const live: Live = known && status ? { status, since: pane.since } : null;
+  // without a word an agent at work would seem to be done. Before the first connection only that one has its line, or another chat would jump
+  const { connection } = pc, cut = known || (connection === "connecting" && status !== "working") ? null
+    : pc.update === "runs" ? t.updatesOvis : connection === "lost" || connection === "off" ? t.cutOff : connection === "update" || connection === "refused" ? `${pc.name} · ${t.connection[connection]}` : t.connection[connection];
+  // where the row of its work stands last, that says it, and nothing moves
+  const live: Live = !status ? null : known ? { status, since: pane.since } : cut && rows.at(-1)?.kind === "work" ? { status: "cut", since: undefined, says: cut } : null;
   // the line that says so: the work it does now, or what led to its question
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
   // it waits for the first word of who may say it. A question of its own comes first
   const empty = view && rows.length === 0, begins = empty && status !== "blocked" && drafts ? pane.agent : null;
-  // without a word an agent at work would seem to be done. Before the first connection only that one has its line, or a chat at rest would jump
-  const cut = known || (pc.connection === "connecting" && !status) ? null : pc.connection === "lost" || pc.connection === "off" ? t.cutOff : t.connection[pc.connection];
   const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = newest !== undefined && newest.id !== last && nameOf(newest) !== last;
   return (
     <div className="chat relative min-h-0 flex-1">
@@ -90,7 +92,7 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey 
         <div className={`mx-auto w-full ${begins ? "my-auto" : "mb-auto"} max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text`}>
           {before != null && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={older} onClick={readOlder}>{older ? t.loading : t.older}</button>}
           {view?.from === "screen" && pane.agent && <p className={note}>{t.fromScreen}</p>}
-          {!view && !failed && <p className={note}>{connected ? t.loading : t.connection.lost}</p>}
+          {!view && !failed && <p className={note}>{connected ? t.loading : cut ?? t.connection[connection]}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
           {empty && !begins && <p className={note}>{t.empty}</p>}
           {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{pc.name} · {pane.folder}</p></div>}
@@ -106,7 +108,7 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey 
               </div>;
             })}
             {live?.status === "working" && rows.length > 0 && rows.at(-1)!.kind !== "work" && <p className="mt-3 flex min-h-8.5 items-center gap-2 px-1 text-sm text-dim touch:min-h-11"><Working since={live.since} /></p>}
-            {cut && view && <p className="mt-3 flex min-h-8.5 items-center px-1 text-sm text-dim touch:min-h-11" role="status">{cut}</p>}
+            {cut && view && !live && <p className="mt-3 flex min-h-8.5 items-center px-1 text-sm text-dim touch:min-h-11" role="status">{cut}</p>}
           </div>
         </div>
       </div>

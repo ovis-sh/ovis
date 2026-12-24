@@ -2352,7 +2352,7 @@ export const WAYS: Ways = {
   } },
 
   "a chat whose PC is gone says so where it said that the agent works, and a short cut says nothing": { async walk({ page, pc, open }) {
-    const log = page.getByRole("log"), works = log.getByText("Working…"), cut = log.getByRole("status").getByText("Can't reach the PC. Reconnecting…");
+    const log = page.getByRole("log"), works = log.getByText("Working…"), cut = log.getByText("Can't reach the PC. Reconnecting…");
     pc.chats.set("count", [{ type: "user", id: "m1", at: null, text: "Count the files", files: [] }]);
     pc.change("count", { status: "working" });
     await open("/next/pane/count");
@@ -2368,6 +2368,25 @@ export const WAYS: Ways = {
     pc.off = false;
     await see(works);
     equal(await cut.count(), 0);
+  } },
+
+  "the row of the work says that the PC is gone, and why, and nothing in the chat moves": { async walk({ page, pc, pcs, open }) {
+    const log = page.getByRole("log"), mini = pcs.get("mini")!, work = talk({ type: "user", text: "Count the files" }, { type: "tool", name: "Bash", summary: "ls | wc -l", ok: null });
+    for (const [one, pane] of [[pc, "count"], [mini, "flag"]] as const) { one.chats.set(pane, work); one.change(pane, { status: "working" }); }
+    await open("/next/pane/count");
+    await see(log.getByText("Working…"));
+    const at = async (): Promise<number> => (await log.getByText("Count the files").boundingBox())!.y, before = await at();
+    pc.off = true;
+    pc.cut();
+    await see(log.getByText("Can't reach the PC. Reconnecting… · 1 command"));
+    equal(await at(), before);
+    pc.off = false;
+    await see(log.getByText("Working…"));
+    equal(await at(), before);
+    await page.goto(new URL("/next/pc/mini/pane/flag", page.url()).href);
+    await see(log.getByText("Working…"));
+    mini.old = true;
+    await see(log.getByText("맥미니 · Update Ovis there to see it here · 1 command"));
   } },
 
   "a cut says nothing while it is short, and never moves a row": { async walk({ page, pcs, open }) {
