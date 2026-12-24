@@ -40,7 +40,12 @@ export function PaneScreen(props: ScreenProps) {
   const narrow = useNarrow();
 
   const done = pane?.status === "done";
-  useEffect(() => { if (done && !covered && !document.hidden) read.add(`${address}|${pane.id}`, pane); });
+  useEffect(() => {
+    const look = (): void => { if (done && !covered && !document.hidden) read.add(`${address}|${pane.id}`, pane); };
+    look();
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  });
 
   const elsewhere = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).filter((other) => other.agent && other.status === "blocked" && other !== pane).map((pane) => linkTo(pc, pane.id)));
   const waiting = elsewhere.length + (pane?.agent && pane.status === "blocked" ? 1 : 0);

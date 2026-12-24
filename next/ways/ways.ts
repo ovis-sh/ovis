@@ -49,8 +49,11 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await Bun.sleep(500);
     pc.off = false;
     await until(() => status() === "idle");
+    // a word that was lost is said again, though nothing else happens there
+    pc.loseNext = 1;
     pc.change("export", { status: "done", since: Date.now() });
     await until(() => status() === "idle");
+    equal(pc.loseNext, 0);
   } },
 
   "an agent that an error stopped comes before what is finished, and keeps its sign": { async walk({ page, pcs, open }) {

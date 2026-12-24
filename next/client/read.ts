@@ -3,6 +3,10 @@ import { keep, keptUnder, onKept } from "./kept.ts";
 import type { PcView } from "./pc.ts";
 import { paneOf } from "./pcs.ts";
 
+/** A PC that took a mark says so at once; one that did not is told again after a while. */
+const PATIENCE_MS = 10_000;
+const AGAIN_MS = 3_000;
+
 /** The finished panes somebody has looked at on this device, as `address|pane`, each with the time it had finished, until their PC calls them read on every device. */
 export class ReadMarks {
   /** The marks their PC was told of, or is being told. */
@@ -40,13 +44,15 @@ export class ReadMarks {
     for (const key of over) { this.#told.delete(key); void keep(`read:${key}`, undefined); }
   }
 
-  /** What did not arrive is told again with the PC's next word. */
   async #tell(key: string, since: number | null): Promise<void> {
     if (this.#told.get(key) === since) return;
     this.#told.set(key, since);
     const at = key.indexOf("|");
-    const arrived = await fetch(`${key.slice(0, at)}/v1/panes/${encodeURIComponent(key.slice(at + 1))}/seen`, { method: "POST", body: JSON.stringify({ since }) }).then(({ status }) => status < 500, () => false);
-    if (!arrived && this.#told.get(key) === since) this.#told.delete(key);
+    const arrived = await fetch(`${key.slice(0, at)}/v1/panes/${encodeURIComponent(key.slice(at + 1))}/seen`, { method: "POST", body: JSON.stringify({ since }), signal: AbortSignal.timeout(PATIENCE_MS) }).then(({ status }) => status < 500, () => false);
+    if (arrived || this.#told.get(key) !== since) return;
+    this.#told.delete(key);
+    // who listens has the marks followed again
+    setTimeout(() => this.#set(this.all), AGAIN_MS);
   }
 
   async #refresh(): Promise<void> {
