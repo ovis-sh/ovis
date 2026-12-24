@@ -119,7 +119,7 @@ function tell(line: Json): Told[] {
     if (line["isMeta"]) return [];
     // only what begins a turn says how much may be done in it: not `/model`, nor a command of the person's own
     const during = line["type"] !== "user" || typeof line["permissionMode"] !== "string";
-    const user = (words: string): Told[] => words.trim() || held.pictures ? [{ type: "user", at, text: words.trim(), files: [], ...held, ...during && { during } }] : [];
+    const user = (words: string): Told[] => words.trim() || held.pictures ? written({ type: "user", at, text: words.trim(), files: [], ...held, ...during && { during } }) : [];
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
     if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return answered(text);
@@ -216,11 +216,11 @@ const printed = (text: string): string | null =>
   /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
 
 /** A helper's conversation lies in a file of its own beside that of the agent that started it, and each line of it says that it is one. */
-const helpers = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => tell({ ...line, isSidechain: false }).flatMap((told) => told.type === "user" ? writtenTo(told) : [told]) });
-/** What another agent wrote to a helper, without its frame. In a team who leads it says what to do, and the others only tell something. */
-function writtenTo(told: Extract<Told, { type: "user" }>): Told[] {
-  const text = told.text.replace(/^<fork-boilerplate>[^]*?<\/fork-boilerplate>\s*/, "");
-  if (!text.startsWith("<teammate-message ")) return [{ ...told, text }];
+const helpers = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => tell({ ...line, isSidechain: false }).map((told) => told.type === "user" ? { ...told, text: told.text.replace(/^<fork-boilerplate>[^]*?<\/fork-boilerplate>\s*/, "") } : told) });
+/** What the agents of a team wrote to one of them, without its frame; as it is where it is somebody's own message. Who leads the team says what to do, and the others only tell something. */
+function written(told: Extract<Told, { type: "user" }>): Told[] {
+  const { text } = told;
+  if (!/^(?:Another Claude session sent a message[^\n]*:\s*)?<teammate-message [^]*<\/teammate-message>\s*(?:This came from another Claude session\b[^]*)?$/.test(text)) return [told];
   return [...text.matchAll(/<teammate-message teammate_id="([^"]*)"[^>]*>([^]*?)<\/teammate-message>/g)].flatMap(([, who, framed]): Told[] => {
     const words = framed!.trim();
     // what only the programs say to each other

@@ -157,12 +157,18 @@ it("says how full its memory is only by the size Claude Code told for this conve
   } finally { process.env["HOME"] = home; }
 });
 
-it("tells a helper's words from others without what frames them", async () => {
+it("tells the words of a team's agents without what frames them, in the chat of the one that leads it too", async () => {
   const file = join(folder, "team/subagents/agent-h1.jsonl"), from = (who: string, words: string): string => `<teammate-message teammate_id="${who}" summary="Words">\n${words}\n</teammate-message>`;
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, [from("team-lead", "Read the till."), `${from("tax", "I have the tax.")}\n\n${from("team-lead", "And the tax.")}`, from("team-lead", '{"type":"shutdown_request","requestId":"r1"}'), "<fork-boilerplate>\nYou are a fork.\n</fork-boilerplate>\n\nRead the rest."]
     .map((words) => `${JSON.stringify(user(words, { isSidechain: true }))}\n`).join(""));
   expect((await records.read(file))!.entries.map((entry) => [entry.type, "title" in entry ? entry.title : undefined, "text" in entry && entry.text])).toEqual([
     ["user", undefined, "Read the till."], ["note", "tax", "I have the tax."], ["user", undefined, "And the tax."], ["user", undefined, "Read the rest."],
+  ]);
+  const lead = join(folder, "lead.jsonl"), framed = (words: string): string => `Another Claude session sent a message:\n${words}\n\nThis came from another Claude session — not typed by your user, but very likely working on their behalf.`;
+  const asked = `What is this?\n${from("tax", "Hm.")}`;
+  writeFileSync(lead, [framed(`${from("tax", "The tax is <b>right</b>.")}\n\n${from("till", "So is the till.")}`), framed(from("tax", '{"type":"idle_notification","from":"tax"}')), asked].map((words) => `${JSON.stringify(user(words))}\n`).join(""));
+  expect((await records.read(lead))!.entries.map((entry) => [entry.type, "title" in entry ? entry.title : undefined, "text" in entry && entry.text])).toEqual([
+    ["note", "tax", "The tax is <b>right</b>."], ["note", "till", "So is the till."], ["user", undefined, asked],
   ]);
 });
