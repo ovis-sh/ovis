@@ -135,6 +135,8 @@ function codexProfile(root: string, cwd: string, stub: string): AgentProfile {
     `approval_policy = "on-request"`,
     `sandbox_mode = "workspace-write"`,
     `check_for_update_on_startup = false`,
+    // it would outlive the run, with thousands of files in its folder
+    `features.daemon_auto_start = false`,
     `[model_providers.stub]`,
     `name = "stub"`,
     `base_url = "${stub}/v1"`,
