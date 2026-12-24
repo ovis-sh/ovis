@@ -157,6 +157,13 @@ export async function act(url: string, body: { request: string; [more: string]: 
   return Receipt.safeParse(answer.said).data ?? { request: body.request, result: "unclear" };
 }
 
+/** Ends a request after so long: `AbortSignal.timeout`, also where a browser does not have it yet (Safari before 16). */
+export function within(ms: number): AbortSignal {
+  const over = new AbortController();
+  setTimeout(() => over.abort(), ms);
+  return over.signal;
+}
+
 /** The whole answer, within `patience`; null where another answered in the PC's place, that could not reach it or wants a sign-in first. */
 async function post(url: string, body: BodyInit, patience: number): Promise<{ ok: boolean; said: unknown } | null> {
   const over = new AbortController();

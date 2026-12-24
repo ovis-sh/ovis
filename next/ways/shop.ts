@@ -1,10 +1,15 @@
-import type { Entry, Pane, Question } from "../protocol/v1.ts";
+import type { Entry, Limit, Pane, Question } from "../protocol/v1.ts";
 import { ScriptedPc } from "./server.ts";
 
-const MINUTE = 60_000;
+const MINUTE = 60_000, HOUR = 60 * MINUTE;
 const claude = { id: "claude", name: "Claude Code" }, codex = { id: "codex", name: "Codex" }, pi = { id: "pi", name: "Pi" }, agy = { id: "agy", name: "Antigravity" };
 
 const pane = (id: string, agent: Pane["agent"], status: Pane["status"], title: string, more: Partial<Pane> = {}): Pane => ({ kind: "pane", id, agent, status, title, folder: "/home/me/shop", ...more });
+
+type Span = Limit["windows"][number]["span"];
+/** An account, and of each window what is used and in how many hours it comes back. */
+const limit = (agent: string, account: string, plan: string | null, windows: [span: Span, used: number, hours: number, of?: string][], more: Partial<Limit> = {}): Limit =>
+  ({ kind: "limit", id: `${agent}|${account}|`, agent, account, plan, read: Date.now(), windows: windows.map(([span, used, hours, of = null]) => ({ span, of, used, resets: Date.now() + hours * HOUR })), extra: null, problem: null, ...more });
 
 export const push = (id = "q1"): Question => ({
   kind: "question", id, pane: "pay", asked: Date.now() - 20_000, text: "이 명령을 실행할까요?", about: "git push origin feat/idempotency",
@@ -33,14 +38,18 @@ export function shop(): Map<string, ScriptedPc> {
     pane("log", null, "unknown", "로그"),
     pane("refund", pi, "working", "환불 단추 만들기", { since: now - 2 * MINUTE }),
     push(),
-    { kind: "limit", id: "l1", agent: "claude", account: "me@example.com", plan: null, read: now, extra: null, problem: null, windows: [{ span: "session", of: null, used: .38, resets: null }] },
-    { kind: "limit", id: "l2", agent: "codex", account: "me@example.com", plan: null, read: now, extra: null, problem: null, windows: [{ span: "session", of: null, used: .22, resets: null }, { span: "week", of: null, used: .82, resets: null }] },
+    limit("claude", "sam@example.com", "max", [["session", .38, 2.4], ["week", .61, 78], ["week", .12, 78, "Sonnet"]], { extra: { currency: "USD", used: 12.19, most: 15.39, left: null } }),
+    limit("codex", "sam@work.example", "pro", [["session", .22, 1.2], ["week", .84, 97]], { extra: { currency: null, used: null, most: null, left: 1232 } }),
+    limit("codex", "sam@example.com", "plus", [["session", .05, 3.1], ["week", .31, 140]]),
+    limit("cursor", "sam@example.com", "pro", [["month", .27, 290], ["month", .19, 290, "Cursor models"], ["month", .08, 290, "Other models"]]),
   );
   mini.put(
     { kind: "pc", name: "맥미니", runtime: "herdr-core", version: "0.9", problem: null, workspaces: ["cli"] },
     { kind: "workspace", id: "cli", name: "cli-tools", panes: ["flag"] },
     pane("flag", pi, "working", "--retry 옵션", { since: now - MINUTE }),
-    { kind: "limit", id: "l3", agent: "agy", account: "me@example.com", plan: null, read: now, extra: null, problem: null, windows: [{ span: "day", of: null, used: .1, resets: null }] },
+    // the first is an account of the other PC too, which read it later
+    limit("codex", "sam@example.com", "plus", [["session", .01, 3.1]], { read: Date.now() - 60 * MINUTE }),
+    limit("agy", "sam@example.com", null, [["session", .42, -.1], ["week", .67, 54]], { read: Date.now() - 90 * MINUTE, problem: "signed_out" }),
   );
   hatch.put(
     { kind: "pc", name: "호스트해치", runtime: "herdr", version: "1.0", problem: null, workspaces: ["landing"] },
