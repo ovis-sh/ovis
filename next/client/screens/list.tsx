@@ -200,6 +200,8 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
 function AlertSwitch() {
   const [on, setOn] = useState(alertsOn), [said, setSaid] = useState("");
   useEffect(() => { const timer = setTimeout(() => setSaid(""), 4_000); return () => clearTimeout(timer); }, [said]);
+  // another window turned them on or off, perhaps one of the old client
+  useEffect(() => { const heard = (): void => setOn(alertsOn()); window.addEventListener("storage", heard); return () => window.removeEventListener("storage", heard); }, []);
   const turn = async (): Promise<void> => {
     try {
       const now = on ? (await turnOff(), false) : await turnOn();

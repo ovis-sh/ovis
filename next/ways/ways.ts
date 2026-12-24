@@ -420,6 +420,8 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);
     pc.change("pay", { status: "working" });
+    // the way to stop comes where the other button was, and a double tap on that one is none on this
+    await Bun.sleep(1_000);
     await page.getByRole("button", { name: "Stop" }).tap();
     await until(() => pc.typed.length === 3);
     deepEqual(pc.typed, ["pay gets run the load test", "pay gets look /shop/.ovis/shot.png", "pay stops"]);
@@ -427,6 +429,59 @@ export const WAYS: Ways = {
     // its turn is over, and only what it started goes on
     pc.change("pay", { background: true });
     await gone(page.getByRole("button", { name: "Stop" }));
+  } },
+
+  "a file is found behind @ by a few letters, anywhere in a message": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const rows = page.getByRole("option");
+    await box(page).fill("이 파일@idem");
+    await see(rows.filter({ hasText: "idempotency.ts" }));
+    await rows.filter({ hasText: "idempotency.ts" }).tap();
+    equal(await box(page).inputValue(), "이 파일@src/lib/idempotency.ts ");
+    equal(await rows.count(), 0);
+    await box(page).fill("mail me@idem");
+    await Bun.sleep(300);
+    equal(await rows.count(), 0);
+    await box(page).fill("see @pay");
+    await see(rows.filter({ hasText: "payments.ts" }));
+    await box(page).press("Enter");
+    equal(await box(page).inputValue(), "see @src/routes/payments.ts ");
+    deepEqual(pc.typed, []);
+  } },
+
+  "a long paste comes as a file, Escape stops, and Tab takes the suggestion": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle", suggestion: "run the load test" });
+    await open();
+    const paste = (text: string): Promise<void> => box(page).evaluate((field, text) => {
+      const { DataTransfer, ClipboardEvent } = globalThis as unknown as { DataTransfer: new () => { setData(type: string, text: string): void }; ClipboardEvent: new (type: string, init: object) => unknown };
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      (field as unknown as { dispatchEvent(event: unknown): void }).dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    }, text);
+    await box(page).press("Tab");
+    equal(await box(page).inputValue(), "run the load test");
+    const long = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+    await paste(long);
+    await paste(long);
+    await see(page.getByText("pasted-text-2.txt"));
+    equal(await box(page).inputValue(), "run the load test");
+    await page.getByRole("button", { name: "Paste as text" }).first().tap();
+    await until(async () => await box(page).inputValue() === `run the load test${long}`);
+    equal(await page.getByText("pasted-text.txt").count(), 0);
+    await page.getByRole("button", { name: "Remove pasted-text-2.txt" }).tap();
+    await box(page).fill("x".repeat(19_950));
+    await see(page.getByText("50 characters left"));
+    await box(page).fill("/nosuch");
+    await see(page.getByText("No command matches."));
+    await box(page).fill("wait");
+    pc.change("pay", { status: "working" });
+    await gone(page.getByRole("button", { name: "Stop" }));
+    await box(page).press("Escape");
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay stops"]);
+    equal(await box(page).inputValue(), "wait");
   } },
 
   "what is counted is said before anything is, where somebody can read it, and then only names are told": { async walk({ page, pc, open }) {
@@ -1989,6 +2044,27 @@ export const WAYS: Ways = {
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
     await page.waitForURL("**/next/");
     await see(search(page));
+  } },
+
+  "the sizes, the font and the width somebody chose for their chats hold here too": { async walk({ page, open }) {
+    const measure = async (): Promise<{ said: number; app: number; font: string; wide: string }> => {
+      await page.locator(".says").first().waitFor();
+      return page.evaluate(`(() => {
+        const of = (what) => getComputedStyle(document.querySelector(what)), box = of(".composer");
+        return { said: parseFloat(of(".says").fontSize), app: parseFloat(of("body").fontSize), font: box.fontFamily, wide: box.maxWidth };
+      })()`);
+    };
+    await open("/next/pane/pay");
+    const usual = await measure();
+    equal(usual.app, 14);
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize: 21, chatFontSize: 28, chatWidth: "wide", chatFontFamily: "Georgia" }))`);
+    await page.reload();
+    const chosen = await measure();
+    // larger than the largest there is
+    equal(chosen.app, 20);
+    equal(chosen.said, usual.said * 2);
+    ok(chosen.font.startsWith("Georgia, "), chosen.font);
+    ok(chosen.wide !== usual.wide, chosen.wide);
   } },
 
   "a PC that falls silent is told of though nothing closed": { async walk({ page, pcs, open }) {
