@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 
 import type { ConversationMetadata, ConversationPart, ConversationTurn, HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { agentGet, paneProcessInfo } from "../../herdr/client.ts";
@@ -102,7 +102,20 @@ export function hermesHomeInPsLine(text: string): string | null {
   return [...text.matchAll(/(?:^|\s)HERMES_HOME=(.*?)(?=\s+[A-Za-z_][A-Za-z0-9_]*=|\s*$)/g)].at(-1)?.[1] || null;
 }
 
-/** The HERMES_HOME a process started with, cached because a process's environment does not change. */
+// The installed launcher sets HERMES_HOME after exec, invisible to Linux /proc/environ.
+// Only interpret a leading launcher option, never a prompt or a subcommand argument.
+async function launcherProfileHome(argv: readonly string[], home: string | null): Promise<string | null> {
+  if (!home || !isAbsolute(home) || argv[2] !== "-c" || !isHermesInstalledLauncher(argv)) return null;
+  const flag = argv[4];
+  const name = flag === "-p" || flag === "--profile" ? argv[5] : flag?.match(/^--profile=(.+)$/)?.[1];
+  if (!name || name === "default" || !/^[a-zA-Z0-9_][a-zA-Z0-9_-]*$/.test(name)) return null;
+  const root = await realpath(join(home, ".hermes"));
+  const profile = join(root, "profiles", name);
+  const db = hermesDbPath(profile);
+  return await realpath(db) === db && (await stat(db)).isFile() ? profile : null;
+}
+
+/** Cache the process's own store by launcher identity. */
 export async function processHermesHome(pid: number, argv: readonly string[] = []): Promise<string | null> {
   const key = `${pid}\0${argv.join("\0")}`;
   const known = processHomes.get(key);
@@ -111,7 +124,7 @@ export async function processHermesHome(pid: number, argv: readonly string[] = [
   try {
     if (process.platform === "linux") {
       const entries = await readLinuxEnviron(pid);
-      home = entries ? envEntry(entries, "HERMES_HOME") : null;
+      if (entries) home = envEntry(entries, "HERMES_HOME") ?? await launcherProfileHome(argv, envEntry(entries, "HOME"));
     } else if (process.platform === "darwin") {
       home = hermesHomeInPsLine((await psEnvironmentLine(pid)) ?? "");
     }

@@ -65,6 +65,29 @@ describe("hermes process identification", () => {
 });
 
 describe("a Hermes process's own store", () => {
+  it.skipIf(process.platform !== "linux")("finds a named launcher profile without an inherited HERMES_HOME", async () => {
+    const home = mkdtempSync(join(tmpdir(), "hermes-launcher-"));
+    const profile = join(home, ".hermes", "profiles", "work");
+    mkdirSync(profile, { recursive: true });
+    writeFileSync(join(profile, "state.db"), "");
+    symlinkSync(profile, join(home, ".hermes", "profiles", "alias"));
+    const child = Bun.spawn(["/bin/cat"], { env: { HOME: home }, stdin: "pipe" });
+    try {
+      const lookup = (...args: string[]) => processHermesHome(child.pid, [...hermesLauncherArgv, ...args]);
+      expect(await lookup("-p", "work", "--cli", "--resume", "previous")).toBe(profile);
+      expect(await lookup("--profile=work")).toBe(profile);
+      expect(await lookup("--profile", "work")).toBe(profile);
+      expect(await lookup("--", "-p", "work")).toBeNull();
+      expect(await lookup("-p", "../profiles/work")).toBeNull();
+      expect(await lookup("-p", "alias")).toBeNull();
+      expect(await lookup("-p", "missing")).toBeNull();
+    } finally {
+      child.kill();
+      await child.exited;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("reads HERMES_HOME from the process environment and caches it by process identity", async () => {
     const home = mkdtempSync(join(tmpdir(), "hermes-process-home-"));
     const child = Bun.spawn([process.execPath, "-e", "console.log('ready'); for await (const _ of Bun.stdin.stream()) {}"], {
