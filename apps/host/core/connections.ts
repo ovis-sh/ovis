@@ -501,8 +501,8 @@ export function createConnections({ clients, present, pending, devices, detachCl
         state.unwatchLock?.();
         state.closing = true;
         present.delete(client);
-        // 1000 is one the other end is done with; without a code it was lost
-        if (client.data.relay) { client.data.relay.close(code === 1000 ? code : undefined); return; }
+        // 1000 is one the other end is done with, 1008 one that has lost its right; without a code it was lost
+        if (client.data.relay) { client.data.relay.close(code === 1000 || code === 1008 ? code : undefined); return; }
         killWatches(client);
         pending.close(client);
         clients.delete(client);

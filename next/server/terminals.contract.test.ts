@@ -44,7 +44,7 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
     type: (text: string) => wired.message(new TextEncoder().encode(text)),
     /** herdr goes over blank cells instead of printing them. */
     shows: (text: string) => until(() => Bun.stripANSI(seen.text).replace(/\s/g, ""), (shown) => shown.includes(text.replace(/\s/g, ""))),
-    leave: () => wired.close(1000), lose: () => wired.close(),
+    leave: () => wired.close(1000), lose: () => wired.close(), refuse: () => wired.close(1008),
   };
 }
 
@@ -222,6 +222,19 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     guest.leave();
   }, 30_000);
 
+  it("types nothing more for a device that has lost its right, also of what waits for its turn", async () => {
+    const pane = await shell(), pc = look(terminals, pane), device = look(terminals, pane), answer = Promise.withResolvers<void>();
+    await Promise.all([pc.size(), device.size()]);
+    const answered = turns.take(pane, () => answer.promise);
+    device.type("echo la''te\r");
+    device.refuse();
+    pc.type("echo ear''ly\r");
+    answer.resolve();
+    await answered;
+    expect(await pc.shows("early")).not.toContain("late");
+    pc.leave();
+  }, 30_000);
+
   it("says that the program is over, that a pane is not there, and nothing of a runtime that may be back", async () => {
     const pane = await shell(), one = look(terminals, pane), none = look(terminals, "p-none");
     await one.size();
@@ -259,7 +272,10 @@ it.skipIf(!core.here)("herdr-core: shows one who is far behind the end of a prog
   const one = look(new Terminals(live.runtime, new Turns()), await live.open(live.root, ["sh"]), { fit: "always" }, true, 300);
   await one.size();
   one.type("exec sh -c 'seq 1 450000; echo end'\r");
+  // nor does what it sends to a program that is over end it early
+  const blurs = setInterval(() => one.type("\x1b[O"), 100);
   await until(() => one.closed, (code) => code === 1000);
+  clearInterval(blurs);
   expect(one.words.at(-1)).toEqual({ type: "end", why: "exited" });
   expect(one.text.trimEnd()).toEndWith("end");
 }, 30_000);

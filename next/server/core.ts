@@ -135,7 +135,7 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
 }
 
 const Single = z.extend(Terminal, {
-  cols: z.number(), rows: z.number(),
+  cols: z.number(), rows: z.number(), pid: z.nullish(z.number()),
   foreground: z.nullish(z.object({ name: text, pid: z.nullish(z.number()), argv: z.nullish(z.array(z.string())), cwd: text })),
 });
 
@@ -183,11 +183,11 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
       return { folder: foreground?.cwd || cwd, session: null, processes: foreground?.pid ? [{ pid: foreground.pid, argv: foreground.argv ?? [] }] : [] };
     },
     async open(pane, wanted) {
-      const [{ cols: columns, rows }, status] = await Promise.all([single(pane), ask(socket, "server.status")]);
+      const [{ cols: columns, rows, pid }, status] = await Promise.all([single(pane), ask(socket, "server.status")]);
       const { version } = status as { version: string };
       // an older one does not tell who looks that the size has changed
       if (Bun.semver.order(version, "0.1.17") < 0) throw new Error(`herdr-core ${version} is too old to show a terminal here: 0.1.17 or later does`);
-      return coreTerminal(socket, pane, { columns, rows }, wanted);
+      return coreTerminal(socket, pane, { columns, rows }, wanted, pid);
     },
     async watched(pane) {
       const { cols, rows } = await single(pane);

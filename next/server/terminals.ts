@@ -21,8 +21,8 @@ export interface Wired {
 const LOST_MS = 15_000;
 /** What a viewer typed is counted so long after it was last here. */
 const COUNTED_MS = 24 * 60 * 60_000;
-/** What a connection is closed with that nobody needs any more, and one that its viewer is to open again. */
-const DONE = 1000, AGAIN = 1012;
+/** What a connection is closed with that nobody needs any more, one that its viewer is to open again, and one that has lost its right. */
+const DONE = 1000, AGAIN = 1012, REFUSED = 1008;
 /** How often it is seen whether somebody opened a window of herdr since. */
 const WATCH_MS = 2_000;
 
@@ -75,7 +75,12 @@ export class Terminals {
         if (typeof message === "string") this.#hear(viewer, viewer.place, message, types);
         else if (types && message.length) this.#type(viewer, viewer.place, message);
       },
-      close: (code) => { if (viewer && viewer.wire === mine) this.#leave(viewer, code === undefined); },
+      close: (code) => {
+        if (!viewer || viewer.wire !== mine) return;
+        // nor is what it sent before typed any more
+        if (code === REFUSED) this.#viewers.delete(viewer.key);
+        this.#leave(viewer, code === undefined);
+      },
     };
   }
 
