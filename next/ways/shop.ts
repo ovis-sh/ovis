@@ -7,8 +7,8 @@ const claude = { id: "claude", name: "Claude Code" }, codex = { id: "codex", nam
 const pane = (id: string, agent: Pane["agent"], status: Pane["status"], title: string, more: Partial<Pane> = {}): Pane => ({ kind: "pane", id, agent, status, title, folder: "/home/me/shop", ...more });
 
 export const push = (id = "q1"): Question => ({
-  kind: "question", id, pane: "pay", asked: Date.now() - 20_000, text: "이 명령을 실행할까요?", about: "git push origin feat/idempotency",
-  options: [{ id: "1", label: "예", detail: null }, { id: "2", label: "예, 이 폴더의 git push는 묻지 않기", detail: null }, { id: "3", label: "아니요, 다르게 하라고 말하기", detail: null }], many: false, write: false,
+  kind: "question", id, pane: "pay", asked: Date.now() - 20_000, text: "Do you want to proceed?", about: "git push origin feat/idempotency",
+  options: [{ id: "1", label: "Yes", detail: null }, { id: "2", label: "Yes, and don't ask again for git push commands", detail: null }, { id: "3", label: "No", detail: null }], many: false, write: false,
 });
 
 /** Entries of a conversation, a minute after each other, the last of them now. */
