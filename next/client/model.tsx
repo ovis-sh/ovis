@@ -6,7 +6,7 @@ import { later } from "./later.ts";
 import { act, uuid } from "./outbox.ts";
 import { Mark } from "./parts.tsx";
 import { shows } from "./used.ts";
-import { t } from "./words.ts";
+import { t } from "./chat/words.ts";
 
 const usePicker = later(() => import("./picker.tsx"));
 

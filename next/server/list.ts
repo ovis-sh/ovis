@@ -39,7 +39,7 @@ export class List {
   /** By pane, until when it is looked at because something was typed into it. */
   #expected = new Map<string, number>();
 
-  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly alerts: (pane: string) => Pick<Pane, "quiet" | "finish"> = () => ({}), private readonly told: () => Pick<Pc, "server" | "others" | "usage" | "stopped"> = () => ({})) {
+  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly known: (pane: string) => Pick<Pane, "quiet" | "finish" | "parent"> = () => ({}), private readonly told: () => Pick<Pc, "server" | "others" | "usage" | "stopped"> = () => ({})) {
     this.#pulls = new Pulls(chats);
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [] };
   }
@@ -122,7 +122,13 @@ export class List {
       const { version, workspaces, tabs, panes: found, marks } = await this.runtime.read(), panes = this.#names.of(found, tabs);
       const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.rests.of(panes, marks), this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]), first = this.#pc.version === null;
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id), ...this.told() };
-      this.#take([this.#pc, ...this.runtime.elsewhere ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane, at) => ({ ...this.#asks(panes[at]!) ?? pane, ...this.#working.has(pane.id) ? { status: "working" as const } : {}, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...this.alerts(pane.id) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
+      const here = new Set(panes.map(({ id }) => id));
+      // herdr tells of a closed tab, not of its panes: the host may still name one that ended with it
+      const known = ({ id, parent }: Pane): Partial<Pane> => {
+        const { parent: opened, ...all } = this.known(id);
+        return { ...all, ...!parent && opened && here.has(opened) ? { parent: opened } : {} };
+      };
+      this.#take([this.#pc, ...this.runtime.elsewhere ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane, at) => ({ ...this.#asks(panes[at]!) ?? pane, ...this.#working.has(pane.id) ? { status: "working" as const } : {}, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...known(pane) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), ...this.told() };

@@ -1,7 +1,7 @@
 /**
  * What the anonymous counts say of features that need no page (packages/protocol/telemetry.ts, the `host` side of a day):
  * programs that call this server (`ovis sdk call`, an SDK script, an MCP tool), tasks between agents, the browser an agent
- * drives, a page opened over the home network's HTTPS, and the messages that waited in Ovis's queue. Only the fixed word is
+ * drives, a page opened over the home network's HTTPS or on a device that may only watch, and the messages that waited in Ovis's queue. Only the fixed word is
  * told, never the program's name, a pane, a message or a time.
  *
  * Uses are added up in memory and join today's counts about once a minute, so a busy script writes the state file no
@@ -74,13 +74,15 @@ export class HostUse extends Uses {
    * Of one from before the notice or an off nothing is told after it. */
   private readonly waiting = new Map<string, { of: number | null; stuck: boolean }>();
 
-  /** One request this server answered, by its route: refused ones are no use. `lanHttps`: it came over the home network's HTTPS. */
-  request(request: Request, route: string | undefined, status: number, lanHttps: boolean): void {
+  /** One request this server answered, by its route: refused ones are no use. `lanHttps`: it came over the home network's HTTPS. `watches`: from a device that may only watch. */
+  request(request: Request, route: string | undefined, status: number, lanHttps: boolean, watches = false): void {
     if (status >= 400) return;
     const client = (request.headers.get(SDK_CLIENT_HEADER) ?? "").trim();
     if (client === "") {
       // a page's connection, that of the new client is a stream: its files and reads would say how often it loads, not that it was used
-      if (lanHttps && (status === 101 || new URL(request.url).pathname === "/v1/events")) this.count("lan_https");
+      const { pathname } = new URL(request.url);
+      if (lanHttps && (status === 101 || pathname === "/v1/events")) this.count("lan_https");
+      if (watches && (pathname === "/ws" || pathname === "/v1/events")) this.count("watching_open");
       return;
     }
     if (client.startsWith("mcp:")) {

@@ -5,7 +5,7 @@ import { copy } from "../copy.ts";
 import { composes } from "../keys.ts";
 import { More } from "../more.tsx";
 import { TOOL } from "../parts.tsx";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { editOf, folderOf, linkToFile, madeNow, MOST_NAMED, make, nameOf, namedIn, read } from "./files.ts";
 import { type BoxProps, Frame, ROW } from "./frame.tsx";
 
