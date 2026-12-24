@@ -656,13 +656,16 @@ export const TERMINAL_WAYS: Ways = {
   } },
 
   "a password has a field of its own, which answers one question and is kept nowhere": { async walk({ page, pc, open }) {
-    await chosen(page, { "settings": { terminalInputMode: "line" }, "terminal-password-field": false });
+    await chosen(page, { "settings": { terminalInputMode: "line", keyBarItems: [{ type: "key", key: "y" }, { type: "control", control: "paste" }, { type: "control", control: "send" }] }, "terminal-password-field": false });
     const terminal = pc.terminal("pay"), field = page.getByLabel("Password or PIN"), line = page.getByRole("textbox", { name: "Input line" });
     terminal.print("$ sudo ls\r\n[sudo] password for one: ");
     await open(TERMINAL);
-    // Enter on the key bar is for it too, and what was copied goes into it. A text is none
+    // Enter on the key bar is for it too, and what was copied goes into it. A letter there is no answer
     await field.fill("first");
     await gone(line);
+    await tap(page.locator(`[data-key='key:"y":held']`));
+    await see(page.getByText("Not typed: the terminal asks for a password"));
+    equal(terminal.typed, "");
     await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: async () => "!" } }); });
     await tap(page.getByRole("button", { name: "Paste" }));
     await until(async () => await field.inputValue() === "first!");
