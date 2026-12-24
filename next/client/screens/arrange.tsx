@@ -3,7 +3,7 @@ import type { Order } from "../agent-order.ts";
 import type { Choice } from "../more.tsx";
 import { language, t } from "../words.ts";
 
-const en = { within: "Within a state", withins: { recent: "Recent", wait: "Longest wait", name: "Name" }, ways: { name: ["A to Z", "Z to A"], activity: ["Newest first", "Oldest first"] } };
+const en = { within: "Within a state", withins: { recent: "Recent", wait: "Longest wait", name: "Name" }, ways: { name: ["A to Z", "Z to A"], activity: ["Newest first", "Oldest first"] } satisfies Record<string, [string, string]> };
 const ko: typeof en = { within: "같은 상태 안에서", withins: { recent: "최근", wait: "오래 기다린 순", name: "이름" }, ways: { name: ["가나다순", "가나다 역순"], activity: ["최근 변경 먼저", "오래된 변경 먼저"] } };
 const words = language === "ko" ? ko : en;
 

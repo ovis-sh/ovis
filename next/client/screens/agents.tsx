@@ -148,7 +148,7 @@ export function Agents({ places, pinned, statusOf, chosen, searching, sent, open
   </section>;
 }
 
-const useArrange = later(() => import("./arrange.tsx"));
+export const useArrange = later(() => import("./arrange.tsx"));
 /** The clock at the head of the agents: how they stand, and what there is to say more of the order that holds. */
 function Arrange({ order, arrange }: { order: Order; arrange: (change: Partial<Order>) => void }) {
   const part = useArrange(), Now = part ? part.ICONS[order.by] : order.by === "state" && Clock;
