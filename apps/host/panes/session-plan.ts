@@ -76,7 +76,13 @@ export class SessionPlans {
 
   known(pane: HerdrPane): boolean {
     const tracked = this.panes.get(pane.pane_id);
-    return tracked?.where != null && tracked.key === keyOf(pane);
+    if (tracked?.where == null) return false;
+    const key = keyOf(pane);
+    if (tracked.key === key) return true;
+    // herdr-core's own row names no Claude session, only the roster's does: a row without one is
+    // the tracked pane while its terminal, agent and folder are the same. Tracking it again under
+    // its own key made the roster's row lose its plan each time an open plan list was read.
+    return pane.agent === "claude" && pane.agent_session == null && withoutSession(tracked.key) === withoutSession(key);
   }
 
   /** Omission retains details on the wire. Explicitly clear them on a handoff,
@@ -190,3 +196,10 @@ export class SessionPlans {
 }
 
 const keyOf = (pane: HerdrPane): string => `${paneSessionKey(pane)}\0${pane.cwd ?? ""}`;
+
+/** A key's terminal, agent and folder, without the session it names. */
+function withoutSession(key: string): string {
+  const cut = key.indexOf("\0");
+  const [terminal, agent] = JSON.parse(key.slice(0, cut)) as [string, string];
+  return JSON.stringify([terminal, agent, key.slice(cut + 1)]);
+}
