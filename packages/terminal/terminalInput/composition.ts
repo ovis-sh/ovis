@@ -320,6 +320,8 @@ export class CompositionHelper {
   public stageSelection(): void {
     this._staged = this._textarea.value;
     this._edited = undefined;
+    // a key whose keyup has not come would send it as its own edit, at a paste or the next key
+    this._pendingTextareaChange = undefined;
   }
 
   /** Keep Safari's provisional DOM edits, and one a 229 key's diff waits for, out of Terminal._inputEvent. */

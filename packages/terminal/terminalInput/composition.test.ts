@@ -1049,6 +1049,18 @@ describe("Samsung Keyboard on Android", () => {
     expect(e.view.textContent).toBe("status!");
   });
 
+  it("sends nothing of a right-click's selection while a letter's keyup is still to come", () => {
+    const { e, textarea, insert } = samsung();
+    dispatch(textarea, "keydown", { key: "Unidentified", keyCode: 229 });
+    insert("a");
+    jest.runAllTimers();
+    Object.assign(e.host, { selectionText: () => "status" });
+    dispatch(e.host.element, "contextmenu", { button: 2 });
+    e.term.paste("!");
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["a", "!"]);
+  });
+
   it("sends a word whose commit is still deferred before a composition takes it over", () => {
     const { e, recompose } = samsung();
     recompose("", ["\ud55c", "\ud55c\uae00"], "region");
