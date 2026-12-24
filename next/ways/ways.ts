@@ -3790,8 +3790,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "a list that was folded while Ovis was updated has what is left of the accounts": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
     await page.addInitScript(() => { localStorage.setItem("ovis:next-list-folded", "1"); });
-    // from the second visit on what nobody waits for comes at once after what draws the page
-    await page.addInitScript("Object.defineProperty(navigator.serviceWorker, 'controller', { value: {} })");
+    // no worker keeps the files, as at an address without https, and what nobody waits for comes without the wait of a first visit
+    await page.addInitScript("Object.defineProperty(navigator, 'serviceWorker', { value: { controller: {}, addEventListener() {}, register: () => new Promise(() => {}) } })");
     await open();
     await until(() => pc.parts.some((path) => path.includes("/usage-")));
     pc.lacks = /\/(?:usage|limits)-/;
