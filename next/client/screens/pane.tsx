@@ -13,12 +13,14 @@ import { press, useKey, written } from "../keys.ts";
 import { type Later, later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
+import { stands } from "../moves.ts";
 import icon from "../icon.png?no-inline";
 import { Mark, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { faceOf, isAway, linkTo, linkToNew, paneOf, tabsOf, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
+import { Restarted } from "../restarted.tsx";
 import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
 import { FIRST_HERE, HOME, isOwn, leaveFor, screenAt, today } from "../way.ts";
@@ -135,7 +137,7 @@ export function PaneScreen(props: ScreenProps) {
     ]} />;
   return (
     <main data-away={isOwn(address) ? undefined : ""} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
-      <header className="flex-none border-hair bg-chrome pt-safe max-wide:border-b">
+      <header ref={stands} className="flex-none border-hair bg-chrome pt-safe max-wide:border-b">
         <div className="flex h-12.75 items-center gap-2 px-safe-3 wide:h-10.25">
           {narrow && !covered && <a className={`back ${TOOL}`} href={`${HOME}/`} aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
           {narrow && covered && <><span className="grid size-11 flex-none place-items-center"><img className="rounded-sm" width={22} height={22} src={icon} alt="Ovis" /></span>{pc && <span className="min-w-0 flex-1 truncate font-semibold tracking-tight text-strong">{pc.name}{workspace && <small className="ml-2 text-xs font-normal text-dim">{workspace.name}</small>}</span>}</>}
@@ -153,8 +155,10 @@ export function PaneScreen(props: ScreenProps) {
       </header>
       {closing !== null && close && pc && workspace && <close.CloseWorkspace key={home} {...{ pc, workspace }} shown={at["pane"]} onClose={() => setClosing(null)} />}
       {menu && pc && pane && workspace && <menu.PaneMenu key={`menu ${home}`} {...{ pc, workspace, layout, offered }} shown={pane} />}
+      <Restarted pcs={pcs} />
       {narrow && strip}
       {layout.said}
+      {pc && pane && <Restarted key={`stopped ${address}|${pane.id}`} pcs={[pc]} pane={pane.id} />}
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
           head={several ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} faces={switchOf(one, false)}
@@ -162,7 +166,7 @@ export function PaneScreen(props: ScreenProps) {
           face={(one) => <Faces {...props} pc={pc} pane={one} shown={faceShown(one)} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} />}
       </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}</p>}
-      {!narrow && pc && <footer {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 bg-chrome px-3 text-xs text-text">
+      {!narrow && pc && <footer ref={stands} {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pc.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
         {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span></span>}
         {pulls?.[0] && (pulls.length > 1 ? <More label={t.pulls(pulls.length, t.pullState[pulls[0].state])} look="relative flex-none rounded-sm hover:opacity-85 touch:before:absolute touch:before:-inset-x-2 touch:before:-top-3 touch:before:bottom-0" trigger={<PullMark pulls={pulls} />} choices={pullChoices(pulls)} />

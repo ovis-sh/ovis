@@ -1,4 +1,4 @@
-import type { Agent } from "../agent.ts";
+import { type Agent, option } from "../agent.ts";
 import { aside } from "./aside.ts";
 import { commands } from "./commands.ts";
 import { limits } from "./limits.ts";
@@ -10,6 +10,8 @@ import { writes } from "./writes.ts";
 export const claude: Agent = {
   id: "claude", name: "Claude Code", reportedAs: ["claude-code"],
   start: ({ model, resume }) => ["claude", ...model ? ["--model", model] : [], ...resume ? ["--resume", resume] : []],
+  permissions: option("--permission-mode", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"),
+  efforts: option("--effort", "low", "medium", "high", "xhigh", "max"),
   signIn: ["claude", "auth", "login"],
   question, press, input, suggestion, background, writes, runs, models, commands, limits, aside, records, staysAtWork: true,
 };
