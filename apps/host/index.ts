@@ -717,6 +717,7 @@ export function createServer(
       },
       access: alertAccess(devices),
       muted: (pane, pc = LOCAL_MACHINE) => paneAlertsMuted(preferences.get().muted_panes, pc, pane),
+      here: core.usedTill,
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
       finish: (pane) => core.workers.alertOf(pane),
       typed: core.personTyped,
