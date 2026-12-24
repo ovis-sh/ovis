@@ -111,37 +111,39 @@ const SHELL = /(?:^|[\\/])-?(?:ba|z|da|k|fi)?sh$/;
 /**
  * The folders these processes may keep what they have in, the likeliest first: people with two accounts give the second one
  * a folder of its own by the variable `name`. `usual` is what it is called in the person's folder. Where one hides what it
- * was given, or nobody is left to ask, these are all that are known, and first those in which `noted` finds a trace of them.
+ * was given, or nobody is left to ask, all that are known may be it, and rather those in which `noted` finds a trace of them.
  * What is `past` and starts again is given ours.
  */
 export async function homesFor({ processes, past }: { processes: Running["processes"]; past?: true | undefined }, usual: string, name: string, noted?: (home: string) => Promise<boolean>): Promise<Home[]> {
-  const own: Home = { at: join(homedir(), usual), given: undefined }, set = process.env[name], ours = set ? { at: set, given: set } : own;
+  const own: Home = { at: join(homedir(), usual), given: undefined }, set = process.env[name], ours = set ? { at: set, given: set } : own, isShell = ({ argv }: { argv: readonly string[] }): boolean => SHELL.test(argv[0] ?? "");
   if (past) return [ours];
-  const homes: Home[] = [], hidden: number[] = [];
   // a script that starts the program, and gives this to it alone, was given nothing itself
-  const told = await Promise.all([...processes].sort((a, b) => Number(SHELL.test(a.argv[0] ?? "")) - Number(SHELL.test(b.argv[0] ?? ""))).map(async ({ pid, argv }) => {
-    const key = [name, pid, ...argv].join(" ");
-    let one = kept.get(key);
-    if (!one || Date.now() - one.at >= KEPT_MS) {
+  const told = await Promise.all([...processes].sort((a, b) => Number(isShell(a)) - Number(isShell(b))).map(async (one) => {
+    const key = [name, one.pid, ...one.argv].join(" ");
+    let before = kept.get(key);
+    if (!before || Date.now() - before.at >= KEPT_MS) {
       if (kept.size > 1_000) kept.clear();
-      kept.set(key, one = { at: Date.now(), given: givenTo(pid, argv, name) });
+      kept.set(key, before = { at: Date.now(), given: givenTo(one.pid, one.argv, name) });
     }
-    return { pid, given: await one.given };
+    return { ...one, given: await before.given };
   }));
+  const homes: Home[] = [], known = async (): Promise<Home[]> => [ours, ...(await homesOf(usual, set)).map((at) => at === own.at ? own : { at, given: at })];
+  const traced = async (): Promise<Home[]> => (await Promise.all((await known()).map(async (home) => await noted?.(home.at) ? home : []))).flat();
+  let open = told.every(({ given }) => given === undefined);
   for (const { pid, given } of told) {
     if (given === "") homes.push(own);
     else if (given && isAbsolute(given)) homes.push({ at: given, given });
-    else if (given !== undefined) hidden.push(pid);
+    else if (given === null) {
+      const parent = process.platform === "linux" ? Number(/^.*\) \S+ (\d+)/s.exec(await readFile(`/proc/${pid}/stat`, "utf8").catch(() => ""))?.[1]) : NaN;
+      // the `codex` of npm starts one that hides it, and gives it what it has itself
+      if (told.some((one) => one.pid === parent && !isShell(one))) continue;
+      const same = parent ? await givenTo(parent, [], name) : null;
+      if (same && isAbsolute(same)) homes.push({ at: same, given: same });
+      homes.push(...await traced());
+      open = true;
+    } else if (given) open = true;
   }
-  if (homes.length === 0 || hidden.length > 0) {
-    // what started one that hides it was mostly given the same
-    const started = process.platform !== "linux" ? [] : await Promise.all(hidden.map(async (pid) => {
-      const parent = /^.*\) \S+ (\d+)/s.exec(await readFile(`/proc/${pid}/stat`, "utf8").catch(() => ""))?.[1], given = parent && await givenTo(parent, [], name);
-      return given && isAbsolute(given) ? [{ at: given, given }] : [];
-    }));
-    const all = [...started.flat(), ours, ...(await homesOf(usual, set)).map((at) => at === own.at ? own : { at, given: at })], traces = await Promise.all(all.map(async ({ at }) => await noted?.(at)));
-    homes.push(...all.filter((_, at) => traces[at]), ...all.filter((_, at) => !traces[at]));
-  }
+  if (open) homes.push(...await traced(), ...await known());
   return homes.filter(({ at }, index) => homes.findIndex((one) => resolve(one.at) === resolve(at)) === index);
 }
 
