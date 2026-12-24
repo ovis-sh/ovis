@@ -185,11 +185,11 @@ it("tells the end of a pane's record and what goes on after it, both anew once i
     const tasks = async (): Promise<unknown[]> => (await chats.work("p")).tasks.map(({ title, state }) => `${title} ${state}`);
     expect(await tasks()).toEqual(["bun test runs"]);
     // a program that began before it may have started it, and one that began later has not
-    processes = [{ pid: 1, argv: [] }];
+    const later = process.platform === "win32" ? undefined : Bun.spawn(["sleep", "60"], { env: { ...process.env } }), began = later ? [{ pid: later.pid, argv: [] }] : [];
+    processes = [{ pid: 1, argv: [] }, ...began];
     expect([await told(), await tasks()]).toEqual([["The tests are running now.", true], ["bun test runs"]]);
-    if (process.platform !== "win32") {
-      const later = Bun.spawn(["sleep", "60"]);
-      processes = [{ pid: later.pid, argv: [] }];
+    if (later) {
+      processes = began;
       expect([await told(), await tasks()]).toEqual([["The tests are running now.", undefined], ["bun test lost"]]);
       later.kill();
     }
