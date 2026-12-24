@@ -2723,6 +2723,15 @@ export const WAYS: Ways = {
     await until(async () => (await working()).join() === ["재시도 테스트", "환불 단추 만들기", "--retry 옵션"].join());
   } },
 
+  "a press on the clock over the agents counts though its orders come later": { size: { width: 1280, height: 900 }, async walk({ page, pc, open }) {
+    await page.addInitScript(`localStorage.setItem("ovis:agent-sort", '{"by":"name"}')`);
+    await ordersLate(page, pc, () => open("/next/pane/pay"), "Name", "menu");
+  } },
+
+  "a press on the clock over the agents counts though its orders come later, on a phone too": { async walk({ page, pc, open }) {
+    await ordersLate(page, pc, () => open("/next/"), "Priority", "sheet");
+  } },
+
   "the helpers of an agent stand under it, and where they are folded away one that asks comes out": { async walk({ page, pc, open }) {
     pc.change("refund", { parent: "retry" });
     // a helper's own helper stands with the others
@@ -2821,6 +2830,125 @@ export const WAYS: Ways = {
     await see(page.getByRole("link", { name: "README.md" }));
     await page.getByRole("link", { name: "Back", exact: true }).tap();
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+  } },
+
+  "files: what a plain terminal makes comes into the folders that stand open, and a file is read again": { async walk({ page, pc, open }) {
+    const shop = "/home/me/shop", sent = () => [shop, `${shop}/src`].map((path) => pc.sent.get(path)), comesBack = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await open(`/next/pane/pay/file/${encodeURIComponent(shop)}`);
+    await page.getByRole("button", { name: "src" }).tap();
+    await see(page.getByRole("button", { name: "lib" }));
+    pc.files.set(`${shop}/built.txt`, "one");
+    pc.files.set(`${shop}/src/made.ts`, "one");
+    pc.files.delete(`${shop}/README.md`);
+    await see(page.getByRole("link", { name: "built.txt" }));
+    await see(page.getByRole("link", { name: "made.ts" }));
+    await gone(page.getByRole("link", { name: "README.md" }));
+    // it is sent no folder again while nothing is new in it
+    const before = sent(), same = pc.same;
+    await until(async () => { await comesBack(); return pc.same >= same + 6; });
+    deepEqual(sent(), before);
+    // a moment without an answer takes nothing away
+    let without = 0;
+    pc.unanswered = () => ++without > 0;
+    await until(async () => { await comesBack(); return without > 2; });
+    pc.unanswered = null;
+    await Bun.sleep(100);
+    await see(page.getByRole("link", { name: "made.ts" }));
+    pc.files.set(`${shop}/src/later.ts`, "one");
+    await comesBack();
+    await see(page.getByRole("link", { name: "later.ts" }));
+    // a file as somebody comes back to the window, or as they say
+    await page.getByRole("link", { name: "made.ts" }).tap();
+    await see(page.getByText("one", { exact: true }));
+    pc.files.set(`${shop}/src/made.ts`, "two");
+    await comesBack();
+    await see(page.getByText("two", { exact: true }));
+    pc.files.set(`${shop}/src/made.ts`, "three");
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByText("Load again", { exact: true }).tap();
+    await see(page.getByText("three", { exact: true }));
+    // the end of a turn sends it again only where it is another
+    const file = `${shop}/src/made.ts`, times = pc.sent.get(file)!, asked = pc.same;
+    for (const status of ["working", "idle"] as const) { const { same } = pc; pc.change("pay", { status }); await until(() => pc.same > same); }
+    equal(pc.sent.get(file), times);
+    ok(pc.same > asked + 1);
+    // who writes nothing after all sees what stands there by now
+    await page.getByRole("button", { name: "Edit" }).tap();
+    pc.files.set(file, "three and a half");
+    await comesBack();
+    await until(() => pc.sent.get(file) === times + 1);
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await see(page.getByText("three and a half", { exact: true }));
+    // nobody loses what they write to one who writes there too
+    await page.getByRole("button", { name: "Edit" }).tap();
+    await page.getByRole("textbox", { name: "made.ts" }).fill("mine");
+    pc.files.set(`${shop}/src/made.ts`, "four");
+    await comesBack();
+    equal(await page.getByRole("textbox", { name: "made.ts" }).inputValue(), "mine");
+    await page.getByRole("button", { name: "Save" }).tap();
+    await see(page.getByRole("alertdialog").getByText("four"));
+  } },
+
+  "files: a folder that is made anew comes back, and whoever writes in a file that goes loses nothing": { async walk({ page, pc, open }) {
+    const dist = "/home/me/shop/dist", file = "/home/me/shop/plan.txt", field = page.getByRole("textbox", { name: "plan.txt" }), comesBack = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    pc.files.set(`${dist}/first.js`, "1");
+    pc.files.set(file, "one\r\ntwo\r\n");
+    await open(`/next/pane/pay/file/${encodeURIComponent(dist)}`);
+    await see(page.getByRole("link", { name: "first.js" }));
+    pc.files.delete(`${dist}/first.js`);
+    await see(page.getByText("There is no such file."));
+    pc.files.set(`${dist}/second.js`, "2");
+    await see(page.getByRole("link", { name: "second.js" }));
+    // another branch has not got the file somebody writes in
+    await open(`/next/pane/pay/file/${encodeURIComponent(file)}`);
+    await page.getByRole("button", { name: "Edit" }).tap();
+    await field.fill("mine\n");
+    pc.files.delete(file);
+    await until(async () => { await comesBack(); return await page.getByText("There is no such file.").isVisible(); });
+    equal(await field.inputValue(), "mine\n");
+    await page.getByRole("button", { name: "Save" }).tap();
+    await see(page.getByRole("alert").getByText("Not saved. There is no such file."));
+    equal(await field.inputValue(), "mine\n");
+    ok(!pc.files.has(file));
+    // also where the page was gone meanwhile. Nobody knows then how its lines ended, and it is not saved
+    await written(page);
+    await page.reload();
+    equal(await field.inputValue(), "mine\n");
+    ok(await page.getByRole("button", { name: "Save" }).isDisabled());
+    pc.files.set(file, "one\r\nthree\r\n");
+    await until(async () => { await comesBack(); return await page.getByRole("button", { name: "Save" }).isEnabled(); });
+    await page.getByRole("button", { name: "Save" }).tap();
+    await page.getByRole("button", { name: "Save mine over it" }).tap();
+    await until(() => pc.files.get(file) === "mine\r\n");
+    // whoever cancels sees what stands there by now, though nobody has said that it is another
+    await page.getByRole("button", { name: "Edit" }).tap();
+    pc.files.set(file, "written beside it");
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await see(page.getByText("written beside it", { exact: true }));
+  } },
+
+  "files: of a text that is very long its beginning is shown, and how much that is": { async walk({ page, pc, open }) {
+    pc.files.set("/home/me/shop/build.log", Array.from({ length: 200_000 }, (_, i) => `${String(i + 1).padStart(6, "0")} ${"built ".repeat(8)}\n`).join(""));
+    await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/build.log")}`);
+    await see(page.getByText("Only the first 8 MB of 10.7 MB are shown. Download the file to read all of it."));
+    await see(page.getByText(/^000001 built/));
+    await page.locator("pre.lines").evaluate((lines) => { lines.scrollTop = lines.scrollHeight; });
+    // the last line that came whole
+    await see(page.getByText(/^149796 built/));
+    equal(await page.getByText(/^149797/).count(), 0);
+    // of a part nobody is offered a copy as if it were all
+    await page.getByRole("button", { name: "More" }).tap();
+    await see(page.getByText("Download", { exact: true }));
+    equal(await page.getByText("Copy all of it", { exact: true }).count(), 0);
+    // a log grows all the time: the whole of it comes again only when somebody says so
+    const log = "/home/me/shop/build.log", times = pc.sent.get(log)!;
+    pc.files.set(log, `${pc.files.get(log)!}more\n`);
+    pc.change("pay", { status: "working" });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await Bun.sleep(500);
+    equal(pc.sent.get(log), times);
+    await page.getByText("Load again", { exact: true }).tap();
+    await until(() => pc.sent.get(log) === times + 1);
   } },
 
   "files: found by a part of the name in all folders, and a new file or folder where one was opened": { async walk({ page, pc, open }) {
@@ -5183,6 +5311,26 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 };
 
 /** The row of an agent below the workspaces. */
+/** The orders of the agents are held back until somebody has pressed their button, whose menu is here. */
+async function ordersLate(page: Page, pc: ScriptedPc, open: () => Promise<void>, order: string, menu: "menu" | "sheet"): Promise<void> {
+  const bring = pc.hold(/\/arrange-.*\.js$/), opened = open(), clock = page.getByRole("button", { name: `Sort agents: ${order}` });
+  await clock.click();
+  await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd }) => /\\/assets\\/${menu}-(?!words)/.test(name) && responseEnd > 0)`));
+  await until(() => pc.parts.some((path) => /\/arrange-/.test(path)));
+  await Bun.sleep(300);
+  // nothing opens that is empty. The clock is there from the start; the sign of another order comes with them
+  equal(await page.getByRole("menu").or(page.getByRole("dialog", { name: `Sort agents: ${order}` })).count(), 0);
+  equal(await clock.locator("svg").count(), order === "Priority" ? 1 : 0);
+  const { x, y } = (await clock.boundingBox())!;
+  bring();
+  await opened;
+  const entry = page.getByText("Grouped by workspace", { exact: true });
+  await see(entry);
+  const { x: left, y: top } = (await page.locator(`[aria-label="Sort agents: ${order}"]`).boundingBox())!;
+  deepEqual([left, top], [x, y]);
+  await entry.click();
+  await see(page.getByRole("button", { name: "Sort agents: Grouped by workspace" }).locator("svg"));
+}
 const rowOf = (agents: Locator, name: string): Locator => agents.locator("li > div", { hasText: name });
 /** The field of the search, while one types into it. */
 const search = (page: Page): Locator => page.locator("input[type=search]:focus");
