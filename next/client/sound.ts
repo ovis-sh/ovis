@@ -55,7 +55,8 @@ export function sound(kind: Kind, key: string, looks: boolean, dated: boolean): 
   else setTimeout(() => {
     if (least.get(key) !== mine || audio?.state !== "running") return;
     void take().then((taken) => {
-      if (taken || audio?.state !== "running") return;
+      // another one may have said so meanwhile
+      if (taken || least.get(key) === DONE || audio?.state !== "running") return;
       say(DONE);
       play(audio, kind);
     });

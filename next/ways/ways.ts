@@ -4535,6 +4535,30 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(await heard(page, other), [660, 880]);
   } },
 
+  "a window that still asks what the browser keeps is silent once another one sounded": { async walk({ page, pc, pcs, open }) {
+    // it takes for ever to write
+    await page.addInitScript(`const { transaction } = IDBDatabase.prototype; IDBDatabase.prototype.transaction = function (name, mode) { return mode === "readwrite" ? { objectStore: () => ({ get: () => ({}), put: () => ({}), delete: () => ({}) }) } : transaction.call(this, name, mode); }`);
+    await page.addInitScript(played);
+    await page.addInitScript(`globalThis.others = new BroadcastChannel("ovis-next-sound"); others.onmessage = ({ data }) => { others.said = data; }`);
+    await page.clock.install();
+    await open("/next/");
+    await see(page.getByText("landing"));
+    await page.keyboard.press("Shift");
+    await page.clock.pauseAt(Date.now() + 60_000);
+    for (const [one, pane, isOther] of [[pcs.get("mini")!, "flag", true], [pc, "export", false]] as const) {
+      await page.evaluate("others.said = undefined");
+      asks(one, pane);
+      await until(async () => { await page.clock.runFor(1); return await page.evaluate("others.said !== undefined"); });
+      await page.clock.runFor(1_000);
+      if (isOther) await page.evaluate("others.postMessage([others.said[0], -1])");
+      // what is told between windows comes when it comes
+      await Bun.sleep(300);
+      await page.clock.runFor(1_500);
+      await Bun.sleep(100);
+      deepEqual(await heard(page), isOther ? [] : [660, 880]);
+    }
+  } },
+
   "work that does not say when it ended is heard each time": { async walk({ page, pc, open }) {
     await page.clock.install();
     await page.addInitScript(played);
