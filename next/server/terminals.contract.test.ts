@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { TerminalQuery, TerminalWord, ViewerWord } from "../protocol/v1.ts";
-import { type Live, LIVE, until } from "./live.fixture.ts";
+import { HERDR, type Live, LIVE, until } from "./live.fixture.ts";
 import { Terminals } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 
@@ -170,4 +170,20 @@ it.skipIf(!here)("herdr: says when somebody else has the terminal, and takes it 
   await until(() => one.closed, Boolean);
   expect(one.words.at(-1)).toEqual({ type: "end", why: "taken" });
   three.leave();
+}, 30_000);
+
+it.skipIf(!here)("herdr: gives a pane back its size when a window of herdr is opened, unless the size is wanted whoever looks", async () => {
+  await using live = await start();
+  const terminals = new Terminals(live.runtime, new Turns()), query = { columns: "50", rows: "20", fit: "alone" } as const;
+  const [first, second] = [await live.open(live.root, ["sh"]), await live.open(live.root, ["sh"])];
+  const [phone, wants] = [look(terminals, first, query), look(terminals, second, query)];
+  expect(await Promise.all([phone.size(), wants.size()])).toEqual(["50x20", "50x20"]);
+  wants.say({ type: "size", columns: 50, rows: 20 });
+  const window = Bun.spawn([HERDR!, "--session", "next"], { env: live.env, terminal: { cols: 160, rows: 50 } });
+  await until(phone.size, (size) => Number(size?.split("x")[0]) > 100);
+  expect(phone.words.findLast((word) => word.type === "screen")).toMatchObject({ yours: false });
+  expect(await wants.size()).toBe("50x20");
+  for (const one of [phone, wants]) one.leave();
+  window.kill();
+  await window.exited;
 }, 30_000);

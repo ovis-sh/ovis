@@ -793,7 +793,7 @@ export class GhosttyTerminal {
   }
 
   /** the cell in the device pixels the engine is given: what its size reports tell the program */
-  private pixelCell(): { width: number; height: number } {
+  pixelCell(): { width: number; height: number } {
     const device = this.dims?.device;
     return device ? { width: Math.round(device.width), height: Math.round(device.height) } : { width: 0, height: 0 };
   }

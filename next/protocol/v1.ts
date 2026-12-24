@@ -41,6 +41,14 @@ export const Workspace = z.object({
   /** Its panes in the order to show them, and the tabs these stand in. */
   panes: z.array(id),
   tabs: z.array(id),
+  /** The one of them that stands in front there, where the runtime keeps one. */
+  front: z.optional(id),
+  /** The folder it was opened in. */
+  folder: z.optional(z.string()),
+  /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. */
+  repo: z.optional(z.object({ id, linked: z.boolean() })),
+  /** The branch checked out there; none is told while no branch is. */
+  branch: z.optional(z.string()),
 });
 export type Workspace = z.infer<typeof Workspace>;
 
@@ -299,7 +307,8 @@ export type TerminalWord = z.infer<typeof TerminalWord>;
 /**
  * What a viewer says there.
  *
- *   seen   how many frames of the screen it has shown, as in the address. No more than 256 KiB come beyond what it has seen
+ *   seen   how many frames of the screen it has shown, as in the address. Once more than 256 KiB have come beyond what it has
+ *          seen, nothing more comes until it has
  *   size   the terminal is to have this size. It has it until the viewer leaves or says "own", or another one that wants a
  *          size types or says so. By looking alone, or by typing alone, nobody changes it
  *   own    this viewer wants no size any more

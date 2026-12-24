@@ -176,6 +176,9 @@
   color: var(--term-fg);
 }
 
+/* the last lines, for a screen reader alone */
+.pane-terminal .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 .pane-terminal .xterm .xterm-screen { position: relative; }
 .pane-terminal .xterm.enable-mouse-events { cursor: default; }
 .pane-terminal .xterm .xterm-cursor-pointer { cursor: pointer; }

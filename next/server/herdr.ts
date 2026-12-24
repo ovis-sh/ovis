@@ -11,7 +11,10 @@ const text = z.nullish(z.string());
 const Snapshot = z.object({
   snapshot: z.object({
     version: z.string(),
-    workspaces: z.array(z.object({ workspace_id: z.string(), label: z.string() })),
+    workspaces: z.array(z.object({
+      workspace_id: z.string(), label: z.string(), active_tab_id: text,
+      worktree: z.nullish(z.object({ repo_key: z.string(), checkout_path: z.string(), is_linked_worktree: z.boolean() })),
+    })),
     tabs: z.array(z.object({ tab_id: z.string(), workspace_id: z.string(), number: z.number(), label: z.string() })),
     layouts: z.array(z.object({
       tab_id: z.string(), zoomed: z.boolean(), focused_pane_id: z.string(), panes: z.array(z.object({ pane_id: z.string() })),
@@ -84,10 +87,17 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       const { version, workspaces, tabs, layouts, panes } = Snapshot.parse(await ask("session.snapshot")).snapshot;
       return {
         version,
-        workspaces: workspaces.map(({ workspace_id: id, label }) => ({
-          kind: "workspace", id, name: label, panes: panes.filter((pane) => pane.workspace_id === id).map((pane) => pane.pane_id),
-          tabs: tabs.filter((tab) => tab.workspace_id === id).map((tab) => tab.tab_id),
-        })),
+        workspaces: workspaces.map(({ workspace_id: id, label, active_tab_id, worktree }) => {
+          const own = panes.filter((pane) => pane.workspace_id === id);
+          return {
+            kind: "workspace", id, name: label, panes: own.map((pane) => pane.pane_id),
+            tabs: tabs.filter((tab) => tab.workspace_id === id).map((tab) => tab.tab_id),
+            front: layouts.find(({ tab_id }) => tab_id === active_tab_id)?.focused_pane_id ?? undefined,
+            // herdr knows the checkouts it opened as such. Of the others the shell's folder counts: a program may have gone into another one
+            folder: worktree?.checkout_path ?? (own[0]?.cwd || undefined),
+            repo: worktree ? { id: worktree.repo_key, linked: worktree.is_linked_worktree } : undefined,
+          };
+        }),
         tabs: tabs.flatMap(({ tab_id: id, label, number }) => {
           const layout = layouts.find((one) => one.tab_id === id);
           // a tab without a name is called by its number

@@ -171,6 +171,13 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   expect(ownLayout({ schema: 2, workspaces: [{ id: "b", tabs: [] }] })).toEqual([]);
 });
 
+it("tells which checkout a herdr-core workspace is on, from its terminals' labels, else the folder it was opened in", () => {
+  const checkout = { repo_key: "/shop/.git", checkout_path: "/trees/retry", is_linked_worktree: true };
+  const terminal = (address: string, labels: Record<string, string>) => ({ address, state: "live", cwd: `/${address}`, labels, records: {}, foreground: { cwd: "/elsewhere" } });
+  const { workspaces } = arrange([terminal("t1", { "herdr.space": "a" }), terminal("t2", { "herdr.space": "a", "ovis.worktree": JSON.stringify(checkout) }), terminal("t3", { "herdr.space": "b", "ovis.worktree": "{" }), terminal("t4", {})], {}, {});
+  expect(workspaces.map(({ id, folder, repo }) => [id, folder, repo])).toEqual([["a", "/trees/retry", { id: "/shop/.git", linked: true }], ["b", "/t3", undefined], ["hc-other", undefined, undefined]]);
+});
+
 it("shows a herdr-core turn as finished until somebody looked, on whichever client", () => {
   const status = (turn: number, labels: Record<string, string>) =>
     arrange([{ address: "t1", state: "live", cwd: "/", turn, labels, status: { app: "claude", state: "idle" }, records: {} }], null, [], new Map([["t1", 1]])).panes[0]!.status;
