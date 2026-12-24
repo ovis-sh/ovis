@@ -3011,32 +3011,66 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => path() === "/next/");
   } },
 
-  "a pane that ends leads there once, however long the browser takes and whatever is told meanwhile": { async walk({ page, pc, open }) {
-    // it goes back when it is let
-    await page.addInitScript(`window.ways = []; for (const name of ["back", "go"]) { const own = History.prototype[name]; History.prototype[name] = function (...to) { ways.push(() => own.apply(this, to)); }; }`);
-    const over = page.getByText("This terminal is not open any more.");
-    const ends = async (pane: string, other: string, path: string): Promise<void> => {
+  "a pane that ends leads on once, however long the browser takes and whatever is told or done meanwhile": { async walk({ page, pc, open }) {
+    await slowBack(page);
+    const over = page.getByText("This terminal is not open any more."), search = page.getByRole("search"), lost: string[] = [];
+    page.on("websocket", (socket) => { if (socket.url().includes("/v1/events")) socket.on("close", () => { lost.push(socket.url()); }); });
+    const ends = async (pane: string, meanwhile: () => Promise<void>, path: string): Promise<void> => {
       pc.ends(pane);
       await until(() => page.evaluate<boolean>("ways.length === 1"));
-      const title = await page.title();
-      pc.change(other, { status: "blocked" });
-      await until(async () => await page.title() !== title);
+      await meanwhile();
       equal(await over.count(), 0);
       await page.evaluate("ways.shift()()");
       await until(() => new URL(page.url()).pathname === path);
-      await until(async () => await page.getByRole("search").count() === 0);
+      await until(async () => await search.count() === 0);
       equal(await page.evaluate("ways.length"), 0);
       equal(await over.count(), 0);
+    };
+    const tells = async (change: () => void): Promise<void> => { const title = await page.title(); change(); await until(async () => await page.title() !== title); };
+    const finds = async (pane: string): Promise<void> => {
+      await open(`/next/pane/${pane}/terminal`);
+      await page.getByRole("button", { name: "More" }).tap();
+      await page.getByText("Find in terminal").tap();
+      await see(search);
     };
     await open("/next/");
     await page.getByRole("link", { name: /환불 화면/ }).first().tap();
     await page.waitForURL("**/next/pane/refund");
-    await ends("refund", "retry", "/next/");
-    await open("/next/pane/log/terminal");
-    await page.getByRole("button", { name: "More" }).tap();
-    await page.getByText("Find in terminal").tap();
-    await see(page.getByRole("search"));
-    await ends("log", "export", "/next/pane/count");
+    await ends("refund", () => tells(() => pc.change("retry", { status: "blocked" })), "/next/");
+    // what lies over it is closed by somebody too
+    await finds("log");
+    await ends("log", async () => { await tells(() => pc.change("export", { status: "blocked" })); await search.getByRole("button", { name: "Close" }).tap(); }, "/next/pane/count");
+    // the one beside it ends as well
+    await finds("export");
+    await ends("export", () => tells(() => { pc.ends("retry"); }), "/next/pane/pay");
+    // and the connection is lost
+    pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", "late"], tabs: ["pay-tab", "late-tab"] }, { ...pc.entities.get("pane:pay") as Pane, id: "late", title: "late" }, { kind: "tab", id: "late-tab", name: null, shape: { pane: "late" }, alone: null });
+    await finds("late");
+    lost.length = 0;
+    await ends("late", async () => { pc.off = true; pc.cut(); await until(() => lost.length > 0); }, "/next/pane/pay");
+  } },
+
+  "whoever ends a terminal and presses once more, as the browser takes long, does not end the next one": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    await slowBack(page);
+    const [count, log] = ["count", "log"].map((pane) => { const terminal = pc.terminal(pane); terminal.print("$ "); return terminal; });
+    const types = (pane: string): Promise<void> => until(async () => page.url().endsWith(`/pane/${pane}/terminal`) && await page.evaluate<boolean>("document.activeElement?.matches('.terminal textarea') === true"));
+    await open("/next/pane/count/terminal");
+    await types("count");
+    await page.evaluate("document.body.append(Object.assign(document.createElement('a'), { id: 'to', href: '/next/pane/log/terminal' })); document.getElementById('to').click()");
+    await types("log");
+    await until(() => log!.opened === 1);
+    await page.keyboard.press("Control+D");
+    pc.ends("log");
+    await until(() => page.evaluate<boolean>("ways.length === 1"));
+    // longer than what is pressed at once with the first
+    await Bun.sleep(600);
+    await page.evaluate("ways.shift()()");
+    await types("count");
+    await page.keyboard.press("Control+D");
+    await Bun.sleep(600);
+    await page.keyboard.type("ls");
+    await until(() => count!.typed.includes("ls"));
+    equal(count!.typed, "ls");
   } },
 
   "the keyboard goes along with who ended a terminal, and with nobody who types elsewhere": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -3850,14 +3884,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
 
   "a press on a button counts though its menu comes in the middle of it": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
-    let bring = (): void => {}, held = false;
-    const asked = new Promise<void>((done) => { bring = done; });
+    let bring = (): void => {}, hold = (): void => {};
+    const asked = new Promise<void>((done) => { bring = done; }), held = new Promise<void>((done) => { hold = done; });
     // what the service worker fetches cannot be held back in WebKit, and it may be there before the menu is asked for
     await page.addInitScript("delete Navigator.prototype.serviceWorker");
-    await page.context().route(({ pathname }) => /\/assets\/menu-(?!words)/.test(pathname), async (route) => { held = true; await asked; await route.continue(); });
+    await page.context().route(({ pathname }) => /\/assets\/menu-(?!words)/.test(pathname), async (route) => { hold(); await asked; await route.continue(); });
     // the page is not all there before its menu is
     const opened = open("/next/pane/export");
-    await until(() => held);
+    await held;
     const pcs = page.getByRole("button", { name: "PCs: 쓰래드리퍼" });
     // one that ended elsewhere just before counts for nothing
     await pcs.hover();
@@ -3956,6 +3990,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 const rowOf = (agents: Locator, name: string): Locator => agents.locator("li > div", { hasText: name });
 /** The field of the search, while one types into it. */
 const search = (page: Page): Locator => page.locator("input[type=search]:focus");
+/** The browser goes back in its history once it is let: `ways` has each step that waits. */
+const slowBack = (page: Page): Promise<unknown> => page.addInitScript(`window.ways = []; for (const name of ["back", "go"]) { const own = History.prototype[name]; History.prototype[name] = function (...to) { ways.push(() => own.apply(this, to)); }; }`);
+
 /** Opens a pane at rest, and waits until what is there already is no news. */
 async function elsewhere(page: Page, open: Way["open"]): Promise<void> {
   await open("/next/pane/count");
