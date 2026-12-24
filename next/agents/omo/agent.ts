@@ -3,6 +3,7 @@ import { aside } from "./aside.ts";
 import { commands } from "./commands.ts";
 import { models, runs as ran } from "./models.ts";
 import { topic } from "../pi/agent.ts";
+import { queued } from "../pi/screen.ts";
 import { records } from "./records.ts";
 import { input, press, question, unsaid } from "./screen.ts";
 
@@ -17,5 +18,5 @@ export const omo: Agent = {
   id: "omo", name: "OmO", builtOn: { id: "pi", runs },
   start: ({ model, resume }) => ["omo", ...model ? ["--model", model] : [], ...resume ? ["--session-id", resume] : []],
   permissions: option("--permission-preset", "ask", "read-only", "auto", "accept-edits", "workspace", "full-access"),
-  question, press, input, unsaid, commands, queueKey: "alt+enter", topic, aside, records, models, runs: ran,
+  question, press, input, unsaid, queued, commands, queueKey: "alt+enter", topic, aside, records, models, runs: ran,
 };

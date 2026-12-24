@@ -7,7 +7,7 @@ import { ask as askOne } from "./ask.ts";
 import { find } from "./herdr-find.ts";
 import { Ends } from "./herdr-ends.ts";
 import { PaneIds } from "./herdr-ids.ts";
-import { attaching, controlling, sizeOf } from "./herdr-holds.ts";
+import { attaching, controlling, sizeOf, watching } from "./herdr-holds.ts";
 import { herdrTerminal } from "./herdr-terminal.ts";
 import { Homes, pasted, type Runtime } from "./runtime.ts";
 import type { Grid } from "./terminal.ts";
@@ -41,7 +41,7 @@ const Snapshot = z.object({
 const Info = z.object({
   pane: z.object({
     pane_id: z.string(), terminal_id: z.string(), foreground_cwd: text, cwd: text, agent_session: Session,
-    scroll: z.nullish(z.object({ offset_from_bottom: z.number(), viewport_rows: z.number() })),
+    scroll: z.nullish(z.object({ offset_from_bottom: z.number(), max_offset_from_bottom: z.number(), viewport_rows: z.number() })),
   }),
 });
 const Agents = z.object({
@@ -219,6 +219,15 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       };
       return await herdrTerminal({
         hold: windows ? controlling(command, socket, terminal) : attaching(command, socket, terminal, size), size,
+        watch: watching(command, socket, terminal, async (typed) => {
+          await ask("pane.scroll", { pane_id, offset_from_bottom: 0 });
+          await ask("pane.send_text", { pane_id, text: typed });
+        }, async (lines) => {
+          const { scroll } = await info(pane_id);
+          if (!scroll?.max_offset_from_bottom) return false;
+          await ask("pane.scroll", { pane_id, offset_from_bottom: Math.max(0, scroll.offset_from_bottom + lines) });
+          return true;
+        }),
         place: async () => JSON.stringify((await stands()).rect), screen,
         arrow: async (key) => { await ask("pane.scroll", { pane_id, offset_from_bottom: 0 }); await ask("pane.send_keys", { pane_id, keys: [key] }); },
       }, wanted, take);

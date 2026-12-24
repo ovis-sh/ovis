@@ -1,5 +1,5 @@
 import { panesIn } from "../protocol/shape.ts";
-import type { Pane, Pc, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
+import type { Pane, Pc, Pin, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
 import { oldPane, recall, remember } from "./remember.ts";
@@ -111,6 +111,14 @@ export function shownOf(pcs: readonly PcView[]): readonly PcView[] {
 export const isOn = ({ connection, brief }: PcView): boolean => connection === "live" || brief;
 /** It does not answer, and that is not for this device having no connection: what stood there last asks nobody now. */
 export const isAway = (pcs: readonly PcView[], pc: PcView): boolean => !isOn(pc) && pc.connection !== "connecting" && (isSaid(pc) || pcs.some(isOn));
+
+/** What is pinned, in its order, each with the PC it is on: the one the page belongs to keeps that for all of them, as in today's Ovis. */
+export const pinsIn = (pcs: readonly PcView[]): (Pin & { on: PcView })[] => (pcOf(ownOf(pcs))?.pins ?? []).flatMap((pin) => {
+  const named = pcs.find(({ id }) => id === (pin.pc ?? null)), on = named?.twin ? pcs.find(({ twin, server }) => !twin && server === named.server) : named;
+  return on ? [{ ...pin, on }] : [];
+});
+/** The id today's Ovis has for a pane, which is another one once it went to another workspace. */
+export const todays = ({ id, own }: Pane): string => own ?? id;
 
 export const pcOf = ({ entities }: PcView): Pc | undefined => entities.get("pc") as Pc | undefined;
 export const paneOf = ({ entities }: PcView, id: string): Pane | undefined => entities.get(`pane:${id}`) as Pane | undefined;
