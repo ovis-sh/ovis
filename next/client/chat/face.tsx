@@ -15,7 +15,8 @@ import { t } from "./words.ts";
 import { look } from "../writing.ts";
 import { ChatBox } from "./chat.tsx";
 import { type Acts, RowView } from "./entries.tsx";
-import { BoxAddress, Live, PictureAddress } from "./markdown.tsx";
+import { BoxAddress } from "./linked.tsx";
+import { Live, PictureAddress } from "./markdown.tsx";
 import { ChatReader } from "./reader.ts";
 
 /** The chat of a pane, with the question that waits and the box a message is written in. */

@@ -4,8 +4,8 @@ import type { Detail } from "../../protocol/v1.ts";
 import { withoutPart } from "../box/files.ts";
 import { t } from "./words.ts";
 import { copy } from "../copy.ts";
-import { Drawing, isDrawing } from "./drawing.tsx";
-import { BoxAddress } from "./markdown.tsx";
+import { isDrawing } from "./drawing.tsx";
+import { BoxAddress, Linked } from "./linked.tsx";
 import { more as words } from "./more-words.ts";
 import { upTo } from "./scroll.ts";
 
@@ -39,7 +39,7 @@ function Long({ text, children }: { text: string; children?: ReactNode }) {
   const lines = text.replace(/\n+$/, "").split("\n");
   return <Folded many={lines.length} size={text.length}>{(open) => {
     const shown = open ? text : lines.slice(0, HEAD).join("\n").slice(0, 4_000);
-    return <><CopyIt text={text} /><pre className={isDrawing(shown) ? "overflow-x-auto overscroll-x-contain px-3 py-2" : TEXT}>{children}<Drawing text={shown} /></pre></>;
+    return <><CopyIt text={text} /><pre className={isDrawing(shown) ? "overflow-x-auto overscroll-x-contain px-3 py-2" : TEXT}>{children}<Linked text={shown} /></pre></>;
   }}</Folded>;
 }
 
