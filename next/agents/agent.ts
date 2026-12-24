@@ -45,6 +45,11 @@ export interface Agent {
    * record's `background` leaves that out.
    */
   background?: { told(words: string): boolean; shown(screen: Screen): boolean | null };
+  /**
+   * What it calls the conversation, by the title it gives its terminal: null while that has no name, undefined where the
+   * title only tells what it does now. Without this function all of the title is the name.
+   */
+  topic?(title: string): string | null | undefined;
   /** The next message it proposes by itself. */
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */

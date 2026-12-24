@@ -3,9 +3,11 @@ import { AGENTS, agentNamed } from "../agents/index.ts";
 import { type Shape, Status } from "../protocol/v1.ts";
 import { ask as askOne } from "./ask.ts";
 import { herdrTerminal } from "./herdr-terminal.ts";
-import { pasted, type Runtime, titleOf } from "./runtime.ts";
+import { pasted, type Runtime } from "./runtime.ts";
 
 const text = z.nullish(z.string());
+/** The conversation, where the agent has a hook that tells herdr. */
+const Session = z.nullish(z.object({ value: z.string() }));
 
 /** What is read of herdr's `session.snapshot`; it says a lot more. */
 const Snapshot = z.object({
@@ -24,13 +26,13 @@ const Snapshot = z.object({
       pane_id: z.string(), workspace_id: z.string(), tab_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"),
       label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text,
     })),
-    agents: z._default(z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), state_change_seq: z._default(z.number(), 0) })), []),
+    agents: z._default(z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), state_change_seq: z._default(z.number(), 0), agent_session: Session })), []),
   }),
 });
 
 const Info = z.object({
   pane: z.object({
-    terminal_id: z.string(), foreground_cwd: text, cwd: text, agent_session: z.nullish(z.object({ value: z.string() })),
+    terminal_id: z.string(), foreground_cwd: text, cwd: text, agent_session: Session,
     scroll: z.nullish(z.object({ offset_from_bottom: z.number(), viewport_rows: z.number() })),
   }),
 });
@@ -119,10 +121,10 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         }),
         panes: await Promise.all(panes.map(async (pane) => {
           const agent = pane.agent ? agentNamed(await named(pane.pane_id, pane.agent)) : null;
-          const folder = pane.foreground_cwd || pane.cwd || "";
+          const folder = pane.foreground_cwd || pane.cwd || "", runs = agents.find(({ pane_id }) => pane_id === pane.pane_id);
           return {
             kind: "pane", id: pane.pane_id, agent, status: pane.agent_status, folder,
-            title: titleOf(pane.label, agent, pane.title || pane.terminal_title, folder),
+            given: pane.label || null, titled: pane.title || pane.terminal_title || null, terminal: `${runs?.terminal_id}.${runs?.agent_session?.value}`,
           };
         })),
       };

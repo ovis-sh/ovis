@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../protocol/v1.ts";
-import { type Json, jsonlRecords, type Told } from "./jsonl.ts";
+import { type Json, jsonlRecords, patched, type Told } from "./jsonl.ts";
 
 const records = jsonlRecords({
   of: () => Promise.resolve([]),
@@ -106,6 +106,18 @@ it("tells at the end of a turn which files it changed, however long the turn was
   appendFileSync(file, line(said("next")) + edits("four", "/shop/c.ts").join("") + line(said("last")));
   expect(words((await records.read(file, { files: true }))!.entries.slice(-4))).toEqual(["next", "four true", "", "last"]);
   expect(changed(await records.read(file, { files: true })).at(-1)).toEqual(["/shop/c.ts"]);
+});
+
+it("tells of a file how it was before the turn and how it is after it", async () => {
+  const added = { added: "/shop/a.ts" }, changed = "/shop/a.ts", deleted = { deleted: "/shop/a.ts" };
+  const after = async (...edits: unknown[]) => (await records.read(record(line(said("go")), ...edits.map((edit) => line({ type: "edited", edits: [edit] })), line({ type: "over" })), { files: true }))!.entries[1];
+  expect(await after(added, changed)).toMatchObject({ changed: ["/shop/a.ts"], added: ["/shop/a.ts"] });
+  expect(await after(changed, deleted)).toMatchObject({ changed: ["/shop/a.ts"], deleted: ["/shop/a.ts"] });
+  expect(await after(added, deleted)).toBeUndefined();
+  expect(await after(added, deleted, changed)).toMatchObject({ changed: ["/shop/a.ts"], added: ["/shop/a.ts"] });
+  // a new one that moves was never where it began
+  expect(await after(added, ...patched("update", "/shop/a.ts", "/shop/b.ts"))).toMatchObject({ changed: ["/shop/b.ts"], added: ["/shop/b.ts"] });
+  expect(await after(deleted, added, added)).toEqual({ type: "files", id: expect.any(String), at: null, changed: ["/shop/a.ts"] });
 });
 
 it("knows what its last turn started in the background and has not ended, and looks further back for its beginning", async () => {
