@@ -1,7 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { Check, ChevronDown, ChevronRight, Clock, Layers, Monitor, RefreshCw, RotateCw } from "lucide-react";
-import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { type Account, type Choice, foldable, isOver, percentOf, serviceOf, SORTS, sourcesOf, type Tone, toneOf, type Window } from "./allowance.ts";
 import { within } from "./outbox.ts";
 import { SignIn } from "./signin.tsx";
@@ -20,8 +20,8 @@ interface Shown { chosen: Choice; change: (some: Partial<Choice>) => void; now: 
 /** So long the server leaves an account alone after it was read, also where somebody signed in to it since. */
 const QUIET_MS = 31_000;
 
-/** Every account with all its limits and when they come back, over the button that has the short of it. */
-export function Limits({ pcs, services, chosen, change, now, tapped, children }: Shown & { pcs: readonly PcView[]; services: readonly [agent: string, accounts: Account[]][]; tapped: boolean; children: ReactElement }) {
+/** Every account with all its limits and when they come back, over the button that has the short of it and opens and closes this. */
+export function Limits({ pcs, services, chosen, change, now, open, setOpen, button }: Shown & { pcs: readonly PcView[]; services: readonly [agent: string, accounts: Account[]][]; open: boolean; setOpen: (open: boolean) => void; button: RefObject<HTMLButtonElement | null> }) {
   const [asking, setAsking] = useState(false), shown = sourcesOf(pcs, chosen.source), read = Math.max(0, ...services.flatMap(([, accounts]) => accounts.map((account) => account.read ?? 0)));
   const askAgain = (): void => {
     setAsking(true);
@@ -32,15 +32,11 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
   useEffect(() => { again.current = askAgain; });
   /** The account that somebody signs in to again. */
   const [renewed, renew] = useState<Account | null>(null);
-  // it takes the place of the button that was pressed while this was loading
-  const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => { if (tapped) button.current?.focus({ preventScroll: true }); }, []);
   return <>
-    <Popover.Root defaultOpen={tapped}>
-      <Popover.Trigger ref={button} render={children} />
+    <Popover.Root open={open} onOpenChange={(open, { reason, event }) => { if (reason !== "outside-press" || !button.current?.contains(event.target as Node)) setOpen(open); }}>
       <Popover.Portal>
-        <Popover.Positioner side="top" align="end" sideOffset={6} collisionPadding={12} className="z-10">
-          <Popover.Popup initialFocus={false} className="flex max-h-[min(var(--available-height),calc(var(--height,100vh)-10rem))] w-95 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-lg border border-hair-strong bg-panel shadow-menu outline-none">
+        <Popover.Positioner anchor={button} side="top" align="end" sideOffset={6} collisionPadding={12} className="z-10">
+          <Popover.Popup initialFocus={false} finalFocus={button} className="flex max-h-[min(var(--available-height),calc(var(--height,100vh)-10rem))] w-95 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-lg border border-hair-strong bg-panel shadow-menu outline-none">
             <div className="flex flex-none flex-col gap-2 border-b border-hair px-3 py-2.5">
               <header className="flex items-center gap-1 touch:gap-2">
                 <Popover.Title className="mr-auto min-w-0 truncate text-sm/tight font-semibold tracking-tight text-strong">{t.usage}</Popover.Title>
