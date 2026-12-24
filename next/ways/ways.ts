@@ -424,12 +424,16 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   "a file the chat names opens beside it on a PC, and on a phone in its place": { async walk({ page, open }) {
     await open("/next/pane/pay");
     const chat = page.getByRole("log"), named = chat.getByRole("link", { name: "idempotency.ts" });
-    await named.click();
+    await see(named);
+    await show(named);
+    await tap(named);
     await see(page.getByText('import { db } from "./db";'));
     await page.getByRole("link", { name: "Back" }).click();
     await see(named);
     await page.setViewportSize({ width: 1280, height: 800 });
-    await named.click();
+    await see(named);
+    await show(named);
+    await tap(named);
     await see(page.locator("[data-box]").getByText('import { db } from "./db";'));
     await see(named);
   } },
