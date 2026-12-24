@@ -1,5 +1,5 @@
 import { GitBranch } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type Failure, type Workspace, Worktrees } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
 import { ROW } from "./box/frame.tsx";
@@ -20,8 +20,8 @@ const en = {
 const ko: typeof en = {
   worktree: "워크트리", make: "새 워크트리", open: "워크트리 열기…", makeIn: (name) => `새 워크트리 · ${name}`, openIn: (name) => `워크트리 열기 · ${name}`,
   about: "브랜치를 별도 작업 폴더로 열어 독립적으로 작업합니다.",
-  branch: "브랜치", branchHint: "새 브랜치 이름, 또는 체크아웃할 기존 브랜치", base: "시작할 브랜치·커밋", baseHint: "기본값: HEAD (기존 브랜치면 생략)",
-  name: "이름", nameHint: "워크스페이스 이름. 바꾸기 전에는 브랜치를 따라갑니다", create: "워크트리 만들기", creating: "체크아웃 만드는 중…", opening: "여는 중…",
+  branch: "브랜치", branchHint: "새 브랜치, 또는 체크아웃할 기존 브랜치", base: "시작할 브랜치·커밋", baseHint: "기본값: HEAD (기존 브랜치면 생략)",
+  name: "이름", nameHint: "직접 바꾸기 전까지 브랜치 이름을 따릅니다", create: "워크트리 만들기", creating: "체크아웃 만드는 중…", opening: "여는 중…",
   reading: "워크트리 읽는 중…", none: "이 저장소에 다른 워크트리가 없습니다.", detached: "분리된 HEAD", isOpen: "이미 열림", gone: "체크아웃 없음",
   whyNot: { no_commits: "이 저장소에는 아직 커밋이 없습니다. 첫 커밋을 만든 뒤 워크트리를 만드세요.", bad_branch: "Git에서 쓸 수 없는 브랜치 이름입니다. 공백 없이 문자, 숫자, -, /로 지으세요." },
 };
@@ -35,12 +35,15 @@ export const newTree = (): Tree => ({ branch: `worktree/${pick("brave clear gree
 export const treeName = ({ branch, name }: Tree): string => name ?? branch.trim().replaceAll("/", "-");
 
 export function TreeFields({ tree, field, onChange }: { tree: Tree; /** How a field looks. */ field: string; onChange: (tree: Tree) => void }) {
+  // the name that is proposed is there to be typed over
+  const first = useRef<HTMLInputElement>(null);
+  useEffect(() => { first.current?.focus(); first.current?.select(); }, []);
   const w = treeWords, literal = { autoCapitalize: "off", autoCorrect: "off", autoComplete: "off", spellCheck: false };
   const one = (label: string, hint: string, value: string, set: (value: string) => Partial<Tree>, more: object) => <label className="flex min-w-0 flex-col gap-2 text-sm text-dim">{label}
     <input className={field} aria-label={label} value={value} onChange={({ target }) => onChange({ ...tree, ...set(target.value) })} {...more} />{hint}</label>;
   return <>
     <p className="text-sm">{w.about}</p>
-    {one(w.branch, w.branchHint, tree.branch, (branch) => ({ branch }), { ...literal, required: true, maxLength: 200, className: `${field} font-mono` })}
+    {one(w.branch, w.branchHint, tree.branch, (branch) => ({ branch }), { ...literal, ref: first, required: true, maxLength: 200, className: `${field} font-mono` })}
     {one(w.base, w.baseHint, tree.base, (base) => ({ base }), { ...literal, maxLength: 200, placeholder: "HEAD", className: `${field} font-mono` })}
     {one(w.name, w.nameHint, treeName(tree), (name) => ({ name }), { autoComplete: "off", maxLength: 80 })}
   </>;

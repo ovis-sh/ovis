@@ -90,7 +90,9 @@ export const MENU_WAYS: Ways = {
     await entry(page, "New worktree").click();
     await see(page.getByRole("heading", { name: "New worktree · checkout-api" }));
     ok(/^worktree\/[a-z]+-[a-z]+-[0-9a-f]{4}$/.test(await field("Branch").inputValue()));
-    await field("Branch").fill("fix/pay twice");
+    // the proposed name is typed over
+    await has(field("Branch"));
+    await page.keyboard.type("fix/pay twice");
     equal(await field("Name").inputValue(), "fix-pay twice");
     pc.refuses = "fatal: 'fix/pay twice' is not a valid branch name";
     pc.because = "bad_branch";
