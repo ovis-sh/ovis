@@ -1,13 +1,13 @@
-import { PanelLeft, PanelLeftOpen, Plus, Search, Terminal } from "lucide-react";
+import { PanelLeftOpen, Plus, Search, Terminal } from "lucide-react";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Edge, useSize } from "./edge.tsx";
 import { Held } from "./held.tsx";
 import { press, useKey, written } from "./keys.ts";
 import { stands } from "./moves.ts";
-import { Logo, Mark, SettingsLink, StatusSign, TOOL } from "./parts.tsx";
+import { Mark, SettingsLink, StatusSign, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
-import { canBegin, isAway, isOn, linkTo, ownOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
+import { canBegin, isAway, isOn, linkTo, ownOf, panesOf, pcAt, shownOf, workspacesOf } from "./pcs.ts";
 import { isRead, type ReadMarks } from "./read.ts";
 import { recall, remember } from "./remember.ts";
 import { use } from "./used.ts";
@@ -19,21 +19,19 @@ interface StripProps { pcs: readonly PcView[]; read: ReadMarks; chosen: string |
 const FOLDED = "ovis:next-list-folded";
 
 /** The list beside the screen on a PC: as wide as somebody wants it, or folded to a strip of marks. Without a list the screen has all of it. */
-export function Beside({ list, children, ...strip }: StripProps & { list: ReactNode; children: ReactNode }) {
+export function Beside({ list, children, ...strip }: StripProps & { /** It has the button that folds it away. */ list: ((hide: () => void) => ReactNode) | null; children: ReactNode }) {
   const [folded, setFolded] = useState(() => recall(FOLDED) === "1");
   const [width, resize] = useSize("ovis:next-list-width", "ovis:sidebar-width");
   const fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };
   // on the PC of what is open beside the list
-  const { pcs, chosen } = strip, on = pcs.find((pc) => chosen?.startsWith(`${pc.address}|`)) ?? ownOf(pcs);
+  const { pcs, chosen } = strip, on = pcAt(pcs, chosen) ?? ownOf(pcs);
   const plus = canBegin(pcs, on) && on.connection !== "signed_out" && <a className={`${TOOL} text-dim`} href={`${HOME}${on.address}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
   const open = <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={t.showList} onClick={fold(false)}><PanelLeftOpen size={16} /></button>;
   return (
     <div className="flex h-full overflow-clip bg-chrome">
       {list && (folded ? <Held instead={() => <div className="pt-[calc(.5rem+var(--top))]">{open}</div>}><Strip {...strip} open={open} plus={plus} unfold={fold(false)} /></Held> : <>
-        <div ref={stands} className="flex flex-none flex-col border-r border-hair bg-chrome" style={{ width: `min(${width ?? 320}px, 50vw)` }}>
-          <header className="flex h-[calc(2.625rem+var(--top))] flex-none items-center pr-2 pl-3.5 pt-safe"><Logo height={20} /><span className="flex-1" />{plus}
-            <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.hideList} title={t.hideList} onClick={fold(true)}><PanelLeft size={16} /></button></header>
-          <div className="min-h-0 flex-1">{list}</div>
+        <div ref={stands} className="flex-none border-r border-hair bg-chrome pt-safe" style={{ width: `min(${width ?? 300}px, 50vw)` }}>
+          {list(fold(true))}
         </div>
         {/* on the side of the screen: the list's scroll bar ends where it begins */}
         <Edge way="across" label={t.listWidth} size={width} least={240} most={(room) => Math.min(520, room / 2)} resize={resize}

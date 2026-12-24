@@ -16,7 +16,7 @@
   --shadow-card: var(--shadow-card); --shadow-menu: var(--shadow-menu); --shadow-drawer: var(--shadow-drawer); --shadow-edge: var(--shadow-edge);
   --color-bg: var(--bg); --color-chrome: var(--chrome); --color-panel: var(--panel); --color-raised: var(--raised); --color-pop: var(--pop); --color-hover: var(--hover); --color-input: var(--input); --color-box: var(--box); --color-well: var(--well); --color-frame: var(--frame);
   --color-line: var(--line); --color-line-strong: var(--line-strong); --color-hair: var(--hair); --color-hair-strong: var(--hair-strong);
-  --color-text: var(--text); --color-dim: var(--dim); --color-strong: var(--strong); --color-accent: var(--accent); --color-accent-soft: var(--accent-soft); --color-primary: var(--primary); --color-on-primary: var(--on-primary);
+  --color-text: var(--text); --color-dim: var(--dim); --color-name: var(--name); --color-faint: var(--faint); --color-strong: var(--strong); --color-accent: var(--accent); --color-accent-soft: var(--accent-soft); --color-primary: var(--primary); --color-on-primary: var(--on-primary);
   --color-working: var(--working); --color-blocked: var(--blocked); --color-done: var(--done); --color-notice: var(--notice); --color-working-soft: var(--working-soft); --color-blocked-soft: var(--blocked-soft); --color-done-soft: var(--done-soft); --color-notice-soft: var(--notice-soft); --color-merged: var(--merged); --color-merged-soft: var(--merged-soft);
   --color-bubble: var(--bubble); --color-bubble-line: var(--bubble-line); --color-tab: var(--tab); --color-row: var(--row); --color-row-hover: var(--row-hover); --color-key: var(--key); --color-pill: var(--pill); --color-scrim: var(--scrim);
   --color-code: var(--code); --color-code-head: var(--code-head); --color-code-word: var(--code-word);
@@ -30,8 +30,20 @@
 @custom-variant max-wide (@media (max-width: 768px));
 /* what a finger presses is 44px, what a mouse does 34 */
 @custom-variant touch (@media (pointer: coarse));
+/* a box whose scroll bar takes the edge its rows keep free anyway, and is seen while a mouse is there */
+@utility scrolls {
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+  &::-webkit-scrollbar { width: 8px; }
+  &::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 4px; background-clip: padding-box; }
+  &:hover::-webkit-scrollbar-thumb { background-color: var(--line-strong); }
+  @media (pointer: coarse) { padding-right: --spacing(2); }
+  @supports not selector(::-webkit-scrollbar) { scrollbar-width: thin; }
+  /* Safari keeps no place for a bar of its own width that is not there yet */
+  @supports selector(::-webkit-scrollbar) { overflow-y: scroll; }
+}
 /* the edges a phone's own bars and corners take */
 @utility pt-safe { padding-top: var(--top); }
+@utility pl-safe { padding-left: env(safe-area-inset-left, 0px); }
 @utility pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
 @utility px-safe-* { padding-right: calc(--spacing(--value(integer)) + env(safe-area-inset-right, 0px)); padding-left: calc(--spacing(--value(integer)) + env(safe-area-inset-left, 0px)); }
 
