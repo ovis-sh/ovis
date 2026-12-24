@@ -29,6 +29,8 @@ export class ScriptedPc {
   changing: Promise<void> = Promise.resolve();
   /** By whole path, the texts on its disk. A path that begins nowhere is from the folder of its pane. */
   readonly files = new Map<string, string>();
+  /** It looks through a part of its files only. */
+  maybeMore = false;
   /** By entry and number, `e1/0`, a PNG in base64. */
   readonly pictures = new Map<string, string>();
   /** A save is answered only after this. */
@@ -299,13 +301,13 @@ export class ScriptedPc {
       return new Response(null, { status: 201, headers: { etag: `"${Bun.hash("")}"` } });
     }
     if (text === undefined) {
-      const end = `/${path.slice(folder.length + 1)}`.normalize("NFC"), all = [...this.files.keys()], letters = all.filter((file) => file.normalize("NFC") === path.normalize("NFC"));
-      const files = letters.length ? letters : path.startsWith(`${folder}/`) ? all.filter((file) => file.startsWith(`${folder}/`) && file.normalize("NFC").endsWith(end)) : [];
+      const named = query.get("named"), all = [...this.files.keys()], letters = all.filter((file) => file.normalize("NFC") === path.normalize("NFC"));
+      const files = letters.length || !named ? letters : all.filter((file) => file.startsWith(`${folder}/`) && file.normalize("NFC").endsWith(`/${named.normalize("NFC")}`));
       const below = [...this.files.keys()].filter((file) => file.startsWith(`${path}/`)).map((file) => file.slice(path.length + 1));
       const names = [...new Set(below.map((file) => file.split("/")[0]!))], entries = names.map((name) => ({ name, folder: !below.includes(name), size: 1, changed: 0 }));
       return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder, { headers: { allow: "GET, PUT" } })
         : files.length === 1 && query.has("meant") ? await this.#file(request, new URLSearchParams({ pane: query.get("pane") ?? "", path: files[0]! }))
-        : Response.json({ error: { code: "not_found", message: "not_found", files } } satisfies Failure, { status: 404 });
+        : Response.json({ error: { code: "not_found", message: "not_found", files, ...this.maybeMore && { more: true } } } satisfies Failure, { status: 404 });
     }
     const tag = (text: string): string => `"${Bun.hash(text)}"`;
     if (request.method === "PUT") {

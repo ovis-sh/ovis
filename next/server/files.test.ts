@@ -120,26 +120,33 @@ it("answers over /v1 with the tag to save with, refuses a stale one with the new
   expect([(await ask({ method: "PUT", body: "x" })).status, (await ask({ method: "DELETE" })).status, (await ask({ headers: { "sec-fetch-site": "same-site" } })).status]).toEqual([428, 405, 403]);
 });
 
-it("tells which file is meant by a path where none is: the letters as a Mac takes them apart, or the folders left out", async () => {
+it("tells which file is meant by a path where none is: the letters as a Mac takes them apart, or the folders an agent left out", async () => {
   const none = (): never => { throw new Error("Only files"); }, mac = join(home, "mac");
   const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, change: none, open: none, watched: none, seen: none, running: async () => ({ folder: mac, processes: [], session: null }) };
-  const next = createNext(runtime), ask = async (path: string, more = ""): Promise<unknown> => {
-    const answer = (await next.fetch(new Request(`http://pc/v1/files?pane=p&path=${encodeURIComponent(path)}${more}`)))!;
+  const next = createNext(runtime), ask = async (path: string, named?: string, more = ""): Promise<unknown> => {
+    const answer = (await next.fetch(new Request(`http://pc/v1/files?${new URLSearchParams({ pane: "p", path, ...named === undefined ? {} : { named } })}${more}`)))!;
     return answer.ok ? await answer.text() : ((await answer.json()) as { error: unknown }).error;
   };
   const apart = (path: string): string => path.normalize("NFD"), missing = (...files: string[]) => ({ code: "not_found", message: "There is no such file", files: files.map((file) => join(mac, file)) });
   put(join(mac, apart("보고서/요약.md")), "all is well");
-  for (const file of ["web/src/pay.ts", "api/src/pay.ts", "api/src/only.ts", "web/shot.png"]) put(join(mac, file), file);
-  put(join(mac, "web/tls.key"));
-  symlinkSync(join(home, ".ssh/id"), join(mac, "web/linked.md"));
-  // as the disk has it, wherever the path begins
+  for (const file of ["web/src/pay.ts", "api/src/pay.ts", "api/src/only.ts", "web/shot.png", ...Array.from({ length: 12 }, (_, n) => `many/${n}/one.ts`)]) put(join(mac, file), file);
+  // Git tells of links too, and nobody hears of one that leads to a key, by whichever kind
+  const key = put(join(home, ".ssh/id_mac"));
+  symlinkSync(key, join(mac, "web/linked.md"));
+  linkSync(key, join(mac, "web/twin.md"));
+  symlinkSync(join(mac, "web/shot.png"), join(mac, "web/fine.md"));
+  expect(Bun.spawnSync(["git", "-C", mac, "init", "-q"]).exitCode).toBe(0);
+  // as the disk has it, wherever the path begins, and also without its folder
   for (const path of ["보고서/요약.md", join(mac, "보고서/요약.md"), "~/mac/보고서/요약.md"]) expect(await ask(path)).toEqual(missing(apart("보고서/요약.md")));
-  expect(await ask(join(mac, apart("보고서/요약.md")))).toBe("all is well");
-  // without the folders before it, and never above the pane's own
-  expect([await ask("only.ts"), await ask(join(mac, "src/pay.ts")), await ask("요약.md")]).toEqual([missing("api/src/only.ts"), missing("api/src/pay.ts", "web/src/pay.ts"), missing(apart("보고서/요약.md"))]);
-  expect([await ask("../only.ts"), await ask("gone.ts"), await ask("linked.md"), await ask("tls.key")]).toEqual([missing(), missing(), missing(), expect.objectContaining({ code: "secret" })]);
+  expect([await ask(join(mac, apart("보고서/요약.md"))), await ask("요약.md", "요약.md")]).toEqual(["all is well", missing(apart("보고서/요약.md"))]);
+  // without the folders before it, by the name as it was written, whichever folder the text is in
+  expect([await ask("only.ts", "only.ts"), await ask(join(mac, "docs/only.ts"), "only.ts"), await ask(join(mac, "src/pay.ts"), "./src/pay.ts")]).toEqual([missing("api/src/only.ts"), missing("api/src/only.ts"), missing("api/src/pay.ts", "web/src/pay.ts")]);
+  // one that is told whole is that one or none, and nothing is looked for above the pane's own folder
+  expect([await ask(join(mac, "only.ts")), await ask(join(mac, "only.ts"), join(mac, "only.ts")), await ask("../only.ts", "../only.ts"), await ask("gone.ts", "gone.ts"), await ask(mac + "/x", ".")]).toEqual(Array(5).fill(missing()));
+  expect([await ask("linked.md", "linked.md"), await ask("twin.md", "twin.md"), await ask("fine.md", "fine.md")]).toEqual([missing(), missing(), missing("web/fine.md")]);
+  expect(await ask("one.ts", "one.ts")).toEqual({ ...missing(...[0, 1, 10, 11, 2, 3, 4, 5, 6, 7].map((n) => `many/${n}/one.ts`)), more: true });
   // a picture in a text has nobody to choose
-  expect([await ask("shot.png", "&meant"), await ask("pay.ts", "&meant")]).toEqual(["web/shot.png", missing("api/src/pay.ts", "web/src/pay.ts")]);
+  expect([await ask("shot.png", "shot.png", "&meant"), await ask("pay.ts", "pay.ts", "&meant")]).toEqual(["web/shot.png", missing("api/src/pay.ts", "web/src/pay.ts")]);
 });
 
 it("stops in the middle of a film when the right to it ends", async () => {

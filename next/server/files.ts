@@ -1,9 +1,10 @@
 import { constants } from "node:fs";
 import { type FileHandle, lstat, mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path";
 import type { Folder } from "../protocol/v1.ts";
 import type { Until } from "./index.ts";
+import type { Named } from "./named.ts";
 
 /** Why a file is not given or not written; `message` names no path. */
 export class Refused extends Error {
@@ -15,8 +16,8 @@ export const MOST_EDITED = 1024 * 1024;
 const MOST_TEXT = 2 * 1024 * 1024;
 const MOST_ENTRIES = 2_000;
 const PART = 256 * 1024;
-/** A name is written in two ways at most by programs, and a path has a few such names. */
-const MOST_WAYS = 10;
+/** So many ways one path may be written, and so many files are told that a name may mean. */
+const MOST_WAYS = 10, MOST_MEANT = 10;
 
 /** Where programs keep their keys and records, in the person's own folder. */
 const KEYS = [".ssh", ".aws", ".gnupg", ".claude", ".codex"];
@@ -142,15 +143,28 @@ export class Files {
   }
 
   /**
-   * The files that may be meant by a `path` where nothing is: the same letters as the disk writes them, or else what lies
-   * further below the pane's folder and ends so (`ending`), as an agent leaves out folders. A box asks for every path from
-   * its root, so it cannot say which of them was written so. None that a person may not open.
+   * What may be meant by a `path` where nothing is: the same letters as the disk writes them, or else the files further
+   * below the pane's folder that end in `named` (`ending`), the path as an agent wrote it, who leaves out folders. None
+   * that a person may not open. `more`: there are more, or may be.
    */
-  async meant(path: string, folder: string, ending: (folder: string, end: string) => Promise<string[]>): Promise<string[]> {
-    const named = placeOf(path, folder), found = await inOtherLetters(named, folder);
-    if (found.length === 0 && isAbsolute(folder) && named !== resolve(folder) && inside(resolve(folder), named))
-      found.push(...(await ending(await this.reach(folder, folder), relative(folder, named).split(sep).join("/"))).map((below) => join(folder, below)));
-    return (await Promise.all(found.map((one) => this.reach(one, folder).then(() => one, () => null)))).filter((one) => one !== null);
+  async meant(path: string, folder: string, named: string | null, ending: Named["ending"]): Promise<{ files: string[]; more: boolean }> {
+    let files = await inOtherLetters(placeOf(path, folder), folder), more = false;
+    const end = named === null || isAbsolute(named) || named.startsWith("~") ? "." : normalize(named);
+    if (files.length === 0 && isAbsolute(folder) && end !== "." && !end.startsWith("..")) {
+      const below = await ending(await this.reach(folder, folder), end.split(sep).join("/"));
+      files = below.files.map((one) => join(folder, one));
+      more = below.more;
+    }
+    const opens = await Promise.all(files.map((one) => this.#opens(one, folder)));
+    files = files.filter((_, at) => opens[at]);
+    return { files: files.slice(0, MOST_MEANT), more: more || files.length > MOST_MEANT };
+  }
+  async #opens(path: string, folder: string): Promise<boolean> {
+    try {
+      const real = await this.reach(path, folder);
+      if (!(await lstat(real)).isDirectory()) await (await this.#open(real, constants.O_RDONLY)).close();
+      return true;
+    } catch { return false; }
   }
 
   /** Where `path` really leads, if a person may go there. */

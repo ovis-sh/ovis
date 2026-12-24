@@ -158,9 +158,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         const read = (path: string): Promise<Response> => files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
         const answer = await read(path).catch(async (error: unknown) => {
           if (pane === null || !isMissing(error)) throw error;
-          const found = await files.meant(path, folder, (below, end) => named.ending(below, end));
-          if (found.length === 1 && asked.has("meant")) return await read(found[0]!);
-          return Response.json({ error: { code: "not_found", message: MISSING, files: found } } satisfies Failure, { status: 404 });
+          const meant = await files.meant(path, folder, asked.get("named"), (below, end) => named.ending(below, end)), [one] = meant.files;
+          // it may have been written while the others were looked for
+          return await read(one !== undefined && meant.files.length === 1 && asked.has("meant") ? one : path).catch((error: unknown) => {
+            if (!isMissing(error)) throw error;
+            return Response.json({ error: { code: "not_found", message: MISSING, files: meant.files, ...meant.more && { more: true } } } satisfies Failure, { status: 404 });
+          });
         });
         if (!access.signal.aborted) return answer;
         await answer.body?.cancel();

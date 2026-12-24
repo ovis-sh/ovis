@@ -11,20 +11,21 @@ export const SIGNS: Partial<Record<Changes["files"][number]["what"], [letter: st
 
 const WHOLE = /^(?:[\\/]|~(?:[\\/]|$)|[a-z]:(?:[\\/]|$))/i;
 
-const atNamed = (named: string): string => `file/${encodeURIComponent((/^\.{1,2}$/.test(named) ? `./${named}` : named).replace(/\p{Surrogate}/gu, "\uFFFD"))}`;
-const linkToNamed = (pc: PcView, pane: string, named: string): string => linkTo(pc, pane, atNamed(named));
+/** A part of an address. A page cannot write half a letter into one. */
+const part = (words: string): string => encodeURIComponent(words.replace(/\p{Surrogate}/gu, "\uFFFD"));
 /** The end of the address of the box that shows `path`, at a line of it. A file may be named `notes:12`, which is no line of `notes`. */
-export const atFile = (path: string, line: number | null = placed(path).line && 1): string => atNamed(line === null ? path : `${path}#L${line}`);
+export const atFile = (path: string, line: number | null = placed(path).line && 1): string => `file/${part(line === null ? /^\.{1,2}$/.test(path) ? `./${path}` : path : `${path}#L${line}`)}`;
 /** The address of the box that shows `path`; one that begins nowhere is from the folder of the pane. */
 export const linkToFile = (pc: PcView, pane: string, path: string): string => linkTo(pc, pane, atFile(path));
 
-/** The address of the box for what a text of the pane names: a page the PC serves, or a file from `folder`. */
-export const addressOf = (pc: PcView, pane: string, named: string, folder = ""): string =>
-  isLocalPage(named) ? linkTo(pc, pane, `web/${encodeURIComponent(named)}`) : linkToNamed(pc, pane, folder && !WHOLE.test(named) ? `${folder.replace(/[\\/]$/, "")}/${named}` : named);
+const from = (folder: string, named: string): string => folder && !WHOLE.test(named) ? `${folder.replace(/[\\/]$/, "")}/${named}` : named;
+/** The address of the box for what a text of the pane names: a page the PC serves, or a file from `folder`. An agent leaves out folders, so behind a `;` stands how it wrote a name that begins nowhere. */
+export const addressOf = (pc: PcView, pane: string, named: string, folder = ""): string => linkTo(pc, pane,
+  isLocalPage(named) ? `web/${encodeURIComponent(named)}` : `file/${part(/^\.{1,2}$/.test(named) ? `./${named}` : from(folder, named))}${WHOLE.test(named) ? "" : `;${part(placed(named).path)}`}`);
 
-/** Where the picture is that a text of the pane shows, from `folder` or below it, as an agent leaves out folders; null where its name is none of a picture. */
+/** Where the picture is that a text of the pane shows, from `folder`, or below the pane's as with a file; null where its name is none of a picture. */
 export const pictureOf = (pc: string, pane: string, named: string, folder = ""): string | null =>
-  /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(named) ? urlOf(pc, pane, folder && !WHOLE.test(named) ? `${folder.replace(/[\\/]$/, "")}/${named}` : named, { meant: "" }) : null;
+  /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(named) ? urlOf(pc, pane, from(folder, named), { meant: "", ...!WHOLE.test(named) && { named } }) : null;
 
 /** `a.ts:12`, `a.ts:12:5` and `a.ts#L12` are a file and the line in it. */
 export function placed(at: string): { path: string; line: number | null } {
@@ -57,7 +58,10 @@ export const placeIn = (pane: Pane, path: string): string => { const folder = fo
 /** The whole of it so. */
 export const shortOf = (pane: Pane, path: string): string => { const folder = placeIn(pane, path); return `${folder}${folder && !/[\\/]$/.test(folder) ? "/" : ""}${nameOf(path)}`; };
 /** The end of a box's address, as it leads to the same file from any pane and after a `cd`. */
-export const fixed = (pane: Pane, at: string): string => at.startsWith("file/") && pane.folder ? `file/${encodeURIComponent(wholePath(pane, decodeURIComponent(at.slice("file/".length))))}` : at;
+export function fixed(pane: Pane, at: string): string {
+  const [, path, named] = /^file\/([^;]*)(.*)$/.exec(at) ?? [];
+  return path !== undefined && pane.folder ? `file/${encodeURIComponent(wholePath(pane, decodeURIComponent(path)))}${named}` : at;
+}
 
 /** Without a `pane` the path has to begin somewhere. */
 export const urlOf = (pc: string, pane: string | null, path: string, more: Record<string, string> = {}): string => `${pc}/v1/files?${new URLSearchParams({ path, ...pane === null ? {} : { pane }, ...more })}`;
@@ -68,15 +72,16 @@ export type Opened =
   /** `ends`: how its lines end on the PC; here each ends in "\n", as in the field where it is edited. */
   | { kind: "text"; text: string; tag: string; ends: "\n" | "\r\n"; editable: boolean }
   | { kind: "image" | "video" | "audio" | "pdf" | "other"; tag: string }
-  /** `files`: those that may be meant by a name where nothing is. */
-  | { kind: "none"; why: string; files?: readonly string[] };
+  /** `files`: those that may be meant by a name where nothing is; `more`: there may be more of them. */
+  | { kind: "none"; why: string; files?: readonly string[]; more?: boolean };
 
 const refusalOf = async (answer: Response): Promise<Partial<Failure["error"]>> => ((await answer.json().catch(() => null)) as Failure | null)?.error ?? {};
 const whyOf = async (answer: Response): Promise<string> => (await refusalOf(answer)).code ?? "failed";
 
-export async function read(pc: string, pane: string | null, path: string, signal?: AbortSignal): Promise<Opened> {
-  const answer = await fetch(urlOf(pc, pane, path), signal ? { signal } : {});
-  if (!answer.ok) { const { code = "failed", files = [] } = await refusalOf(answer); return { kind: "none", why: code, files }; }
+/** `named`: the path as a text of the pane has it, by which the PC looks for it where nothing is. */
+export async function read(pc: string, pane: string | null, path: string, signal?: AbortSignal, named?: string): Promise<Opened> {
+  const answer = await fetch(urlOf(pc, pane, path, named === undefined ? {} : { named }), signal ? { signal } : {});
+  if (!answer.ok) { const { code = "failed", files = [], more = false } = await refusalOf(answer); return { kind: "none", why: code, files, more }; }
   const type = answer.headers.get("content-type")?.split(";")[0] ?? "", tag = answer.headers.get("etag") ?? "", puts = (answer.headers.get("allow") ?? "").includes("PUT");
   if (type === "application/json") return { kind: "folder", folder: await answer.json() as Folder, takes: puts };
   if (type !== "text/plain") {
