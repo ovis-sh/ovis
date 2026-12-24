@@ -52,7 +52,7 @@ export class Pulls {
     const { repository } = Found.parse(await new Response(run.stdout).json()).data;
     return new Map(branches.flatMap((name, i) => {
       // somebody else's fork may have a branch of the same name
-      const own = repository[`b${i}`]?.nodes.filter(({ isCrossRepository }) => !isCrossRepository) ?? [], pull = own.findLast(({ state }) => state === "OPEN") ?? own.at(-1);
+      const own = repository[`b${i}`]?.nodes.filter(({ isCrossRepository, url }) => !isCrossRepository && url.startsWith("https://")) ?? [], pull = own.findLast(({ state }) => state === "OPEN") ?? own.at(-1);
       return pull ? [[name, { number: pull.number, url: pull.url, state: stateOf(pull) }] as const] : [];
     }));
   }

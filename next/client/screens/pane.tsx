@@ -1,15 +1,20 @@
-import { ChevronsRight, CircleHelp, Ellipsis, ExternalLink, Link, type LucideIcon, Menu, MessageCircle, Monitor, SquareTerminal } from "lucide-react";
+import { ChevronsRight, CircleHelp, Ellipsis, ExternalLink, GitBranch, Link, type LucideIcon, Menu, MessageCircle, Monitor, SquareTerminal } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
 import { copy } from "../chat/code.tsx";
+import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { More } from "../more.tsx";
 import icon from "../icon.png";
 import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, paneOf, panesOf, pcOf, workspacesOf } from "../pcs.ts";
+import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
+import { settings } from "../settings.ts";
 import { t } from "../words.ts";
+
+const useLoad = later(() => import("../load.tsx"));
 
 /** What a face of a pane is given. */
 export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane }
@@ -31,7 +36,7 @@ export function PaneScreen(props: ScreenProps) {
   const address = at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown, Face } = FACES.find(({ face }) => face === (at["face"] ?? "")) ?? FACES[0]!;
-  const narrow = useNarrow();
+  const narrow = useNarrow(), load = useLoad();
 
   const done = pane?.status === "done";
   useEffect(() => {
@@ -73,7 +78,9 @@ export function PaneScreen(props: ScreenProps) {
       {pc && pane ? <Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /> : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null ? t.connecting : t.gone}</p>}
       {!narrow && pc && <footer className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pcOf(pc)?.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
-        {/* the branch, how long it has worked and the load of the PC stand here once a PC tells them */}
+        {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span>
+          {workspace.pull && <a href={workspace.pull.url} target="_blank" rel="noreferrer" className="rounded-sm px-1 hover:bg-hover"><PullMark pull={workspace.pull} /></a>}</span>}
+        {settings.pcLoad && load && <load.PcLoad pc={pc} />}
         {waiting > 0 && <a className="ml-auto flex h-6 flex-none items-center gap-1 rounded-full bg-blocked-soft px-2 font-medium text-strong" href={elsewhere[0]} title={elsewhere[0] && t.nextWaiting}><CircleHelp size={12} className="text-blocked" />{t.needYou(waiting)}</a>}
         <span className={`flex flex-none items-center gap-1 text-dim ${waiting ? "before:mr-2 before:h-3 before:w-px before:bg-hair" : "ml-auto"}`}><i className={`size-1.5 rounded-full ${pc.connection === "live" ? "bg-done" : "bg-notice"}`} />{pc.connection === "live" ? t.connected : pc.connection === "connecting" ? t.connecting : t.noConnection}</span>
       </footer>}

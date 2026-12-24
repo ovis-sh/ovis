@@ -28,6 +28,7 @@ export const settings = {
   // the oldest records name a palette and no theme: Ovis was dark then
   theme: oneOf("theme", ["dark", "light"]) ?? ("palette" in all && !("theme" in all || "darkTheme" in all || "lightTheme" in all) ? "dark" : null),
   language: oneOf("language", ["en", "ko", "ja", "zh"]),
+  pcLoad: all["pcLoad"] !== false,
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
   /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
   quickReplies: Array.isArray(replies) ? replies.filter((text): text is string => typeof text === "string" && text.trim() !== "") : null,

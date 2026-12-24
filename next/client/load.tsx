@@ -1,0 +1,66 @@
+import { Popover } from "@base-ui/react/popover";
+import { useEffect, useState } from "react";
+import type { Load } from "../protocol/v1.ts";
+import type { PcView } from "./pc.ts";
+import { pcOf } from "./pcs.ts";
+import { age, t } from "./words.ts";
+
+const EVERY_MS = 5_000;
+const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
+function bytes(size: number): string {
+  let unit = 0;
+  for (; size >= 1024 && unit < UNITS.length - 1; unit++) size /= 1024;
+  return `${unit === 0 || size >= 10 ? Math.round(size) : size.toFixed(1)} ${UNITS[unit]}`;
+}
+const percent = (part: number): string => `${Math.round(part * 100)}%`;
+const isHigh = (part: number): boolean => part >= .845;
+
+/** What a PC has to do, asked only while it is connected and somebody looks. */
+function useLoad(pc: PcView): Load | null {
+  const [known, setKnown] = useState<{ address: string; load: Load } | null>(null), live = pc.connection === "live";
+  useEffect(() => {
+    if (!live) return;
+    let stop = new AbortController();
+    const ask = (): void => {
+      if (document.hidden) return;
+      stop.abort();
+      stop = new AbortController();
+      fetch(`${pc.address}/v1/load`, { signal: stop.signal }).then(async (answer) => { if (answer.ok) setKnown({ address: pc.address, load: await answer.json() as Load }); }).catch(() => { /* the next one tells it */ });
+    };
+    ask();
+    const timer = setInterval(ask, EVERY_MS);
+    document.addEventListener("visibilitychange", ask);
+    return () => { clearInterval(timer); stop.abort(); document.removeEventListener("visibilitychange", ask); };
+  }, [pc.address, live]);
+  return live && known?.address === pc.address ? known.load : null;
+}
+
+/** The load of the PC in the status line, and all there is to say of it at a press. */
+export function PcLoad({ pc }: { pc: PcView }) {
+  const load = useLoad(pc);
+  if (!load) return null;
+  const disks = load.disks.map(({ path, used, size }) => ({ path, part: used / size, note: `${bytes(used)} / ${bytes(size)}` })), fullest = [...disks].sort((a, b) => b.part - a.part)[0];
+  const memory = load.memory && load.memory.used / load.memory.size;
+  const parts = [...load.cpu === null ? [] : [{ name: "CPU", part: load.cpu }], ...memory === null ? [] : [{ name: t.memory, part: memory }], ...fullest ? [{ name: t.disk, part: fullest.part }] : []];
+  return <Popover.Root>
+    <Popover.Trigger className="flex h-6 min-w-0 items-center gap-2 truncate rounded-sm px-1 text-dim tabular-nums hover:bg-hover" title={t.loadOf(pcOf(pc)?.name ?? "")}>
+      {parts.map(({ name, part }) => <span key={name} className={isHigh(part) ? "text-blocked" : ""}>{name} {percent(part)}</span>)}
+    </Popover.Trigger>
+    <Popover.Portal><Popover.Positioner side="top" align="start" sideOffset={6}>
+      <Popover.Popup className="flex w-80 max-w-[calc(100vw-1rem)] flex-col gap-3 rounded-lg border border-hair-strong bg-raised p-3 text-xs shadow-menu outline-none">
+        <Popover.Title className="truncate text-sm font-semibold text-strong">{pcOf(pc)?.name}</Popover.Title>
+        {load.cpu !== null && <Bar name="CPU" part={load.cpu} note={t.cores(load.cores)} />}
+        {load.memory && memory !== null && <Bar name={t.memory} part={memory} note={`${bytes(load.memory.used)} / ${bytes(load.memory.size)}`} />}
+        {disks.map(({ path, part, note }) => <Bar key={path} name={disks.length > 1 ? `${t.disk} ${path}` : t.disk} part={part} note={note} />)}
+        <p className="flex flex-wrap gap-x-3 border-t border-hair pt-2 text-dim tabular-nums">{load.waiting && <span title={t.loadAverage}>{t.load} {load.waiting.map((one) => one.toFixed(2)).join(" · ")}</span>}<span>{t.upFor(age(Date.now() - load.since))}</span></p>
+      </Popover.Popup>
+    </Popover.Positioner></Popover.Portal>
+  </Popover.Root>;
+}
+
+const Bar = ({ name, part, note }: { name: string; part: number; note: string }) => (
+  <div>
+    <p className="flex items-baseline gap-2"><span className="min-w-0 flex-1 truncate font-medium text-text">{name}</span><span className="flex-none text-dim tabular-nums">{note}</span><b className={`w-9 flex-none text-right font-semibold tabular-nums ${isHigh(part) ? "text-blocked" : "text-strong"}`}>{percent(part)}</b></p>
+    <div className="mt-1 h-1 overflow-hidden rounded-full bg-key"><i className={`block h-full rounded-full ${isHigh(part) ? "bg-blocked" : "bg-accent"}`} style={{ width: percent(Math.min(1, part)) }} /></div>
+  </div>
+);
