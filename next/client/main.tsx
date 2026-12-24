@@ -1,6 +1,7 @@
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import type { Pane } from "../protocol/v1.ts";
+import { Beside } from "./beside.tsx";
 import { Drafts } from "./drafts.ts";
 import { keptUnder } from "./kept.ts";
 import { later } from "./later.ts";
@@ -85,7 +86,7 @@ function App({ all, outbox, drafts, read }: { all: Pcs } & Pick<ScreenProps, "ou
   const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
   if (narrow) return <>{shown ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {(ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`/next${shown.path}`); }}>{list}</Over>}</>;
-  return <div className="grid h-full grid-cols-[20rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">{list}{screen}</div>;
+  return <Beside {...{ pcs, read, chosen, list }}>{screen}</Beside>;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();

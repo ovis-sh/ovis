@@ -114,15 +114,25 @@ export const Question = z.object({
 });
 export type Question = z.infer<typeof Question>;
 
-/** What is left of one account's allowance, as its program says it. */
+/**
+ * What is used of one account's allowance, as its program says it. An account that a hub or another PC has too is known
+ * by the same id everywhere.
+ */
 export const Limit = z.object({
   kind: z.literal("limit"),
   id,
   agent: id,
+  /** Its address, or another name to know it by. */
   account: z.string(),
-  read: time,
-  /** `used` from 0 to 1. */
-  windows: z.array(z.object({ name: z.string(), used: z.number(), resets: z.nullable(time) })),
+  plan: z.nullable(z.string()),
+  /** When the numbers were read; null before the first time. */
+  read: z.nullable(time),
+  /** `used` from 0 to 1. `of`: what it is about alone, a model say; null for all. Past `resets` it is used no more. */
+  windows: z.array(z.object({ span: z.enum(["session", "day", "week", "month"]), of: z.nullable(z.string()), used: z.number(), resets: z.nullable(time) })),
+  /** What may be used beyond that: money (`currency`) or the program's own credits, spent and at most, or what is left of them. */
+  extra: z.nullable(z.object({ currency: z.nullable(z.string()), used: z.nullable(z.number()), most: z.nullable(z.number()), left: z.nullable(z.number()) })),
+  /** Why the numbers are not read now. `signed_out`: somebody has to sign in with the program itself; `locked`: this PC does not open its keychain. */
+  problem: z.nullable(z.enum(["signed_out", "locked", "failed"])),
 });
 export type Limit = z.infer<typeof Limit>;
 
@@ -271,7 +281,8 @@ export type Changed = z.infer<typeof Changed>;
  *   seen           how many frames of the screen it has shown so far: the binary ones, `screen` and `shown`. It comes back
  *   columns, rows  what it has room for. `fit`: the terminal is to have that size, "always", or "alone": where nobody
  *                  else looks when it is opened, and as long as nobody does on the PC itself
- *   history        so many lines of what is above the screen, where the runtime has them
+ *   history        so many lines of what is above the screen, where whoever looks keeps them (herdr-core). herdr 1 keeps them
+ *                  itself for all who look, and the wheel moves them there
  *   take           from whoever has the terminal open, where the runtime gives it to one only (`end`, "taken")
  */
 export const TerminalQuery = z.object({

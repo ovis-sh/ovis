@@ -54,6 +54,10 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
     if (state !== "live") throw new Error(`${terminal} is over`);
   };
 
+  /** For each who reads: what tells it that the connection is gone. */
+  const readers = new Set<() => void>();
+  void frames.ended.then(() => { for (const end of readers) end(); });
+
   const terminalOf: Terminal = {
     look(reader: Reader, history): Look {
       let left = false, painting = false, tail = "", behind = 0;
@@ -92,7 +96,8 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
       };
       const leave = (): void => void attached.then((channel) => channel.send(CLOSE), () => {});
       attach(history);
-      void frames.ended.then(() => end());
+      const lost = (): void => end();
+      readers.add(lost);
       return {
         read(bytes) {
           const before = Math.min(old, bytes);
@@ -102,6 +107,7 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
         },
         leave() {
           left = true;
+          readers.delete(lost);
           leave();
         },
       };
