@@ -48,7 +48,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
     setMade(null);
     if (made.from === screenAt(location.href)) go(linkTo(pc, made.pane, "terminal"), true);
   });
-  useEffect(() => () => setAsked(null), [shown?.id]);
+  useEffect(() => () => setAsked(null), [pc?.address, shown?.id]);
 
   const change = async (what: Change): Promise<boolean | null> => {
     setFailed(null);

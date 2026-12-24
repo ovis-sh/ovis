@@ -10,6 +10,7 @@ import type { PcView } from "../pc.ts";
 import { linkTo, linkToNew, paneOf, tabsOf } from "../pcs.ts";
 import { Rename } from "../rename.tsx";
 import { Sure } from "../sure.tsx";
+import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
 import { lastOf } from "../workspaces.ts";
 import { words } from "./menu-words.ts";
@@ -44,8 +45,11 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
     ] } : null;
   };
 
-  /** One that gets all of the tab is shown then. */
-  const zoom = async (id: string, on: boolean): Promise<void> => { if (await layout.change({ do: "alone", pane: id, on }) && on && id !== shown.id) go(linkTo(pc, id), true); };
+  /** One that gets all of the tab is shown then, to somebody who still is where they asked for it. */
+  const zoom = async (id: string, on: boolean): Promise<void> => {
+    const from = screenAt(location.href);
+    if (await layout.change({ do: "alone", pane: id, on }) && on && id !== shown.id && screenAt(location.href) === from) go(linkTo(pc, id), true);
+  };
   // what is closed is what was asked about, as far as it is still there
   const going = ending ? tabs.filter(({ id }) => ending.tabs.includes(id)) : [], agents = going.filter(({ shape }) => panesIn(shape).some((id) => paneOf(pc, id)?.agent)).length;
   const closeAll = async (stays: Tab): Promise<void> => {
