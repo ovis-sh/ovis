@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { type Cell, cells, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, upTo } from "../screen.ts";
+import { type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, upTo } from "../screen.ts";
 
 /**
  * Claude Code draws all its dialogs alike since 2.1.340, and this reads that one form: a rule across the pane, what it is
@@ -188,6 +188,8 @@ function box(screen: Screen): Cell[] | null {
 const SIGN = /^❯\s?(?:\[⧉ [^\]]+\])?/;
 export const written = (screen: Screen): string | null => box(screen)?.map(({ char }) => char).join("").replace(SIGN, "").trim() ?? null;
 
+/** Its tip for a new conversation, and how to get at the messages that wait. */
+const HINT = /^(?:Try "|Press up to )/;
 /** Claude's own words in the empty box, null when somebody typed there; undefined where that cannot be told. */
 function greyIn(screen: Screen): string | null | undefined {
   const found = box(screen);
@@ -198,9 +200,12 @@ function greyIn(screen: Screen): string | null | undefined {
   const words = text.slice(from).trim();
   if (!words) return "";
   let length = 0;
-  const typed = found.filter(({ char }) => (length += char.length) > from && char.trim());
-  // the cursor is drawn over the first grey letter
-  if (typed.slice(1).every(({ dim }) => dim) && typed.length > 1 && (typed[0]!.dim || typed[0]!.inverse)) return words;
+  const all = found.filter(({ char }) => (length += char.length) > from), typed = all.filter(({ char }) => char.trim());
+  // dim in a dark theme; in a light one, or somebody's own, in the colour of what stands under the box; without colours only its hints are known
+  const under = colorsUnder(screen), isOwn = ({ dim, color }: Cell): boolean => dim || under.has(color);
+  // the cursor is drawn over their first letter, but behind what somebody typed, of which a command has a colour too
+  const cursor = all.find(({ inverse }) => inverse), first = typed[0]!;
+  if (typed.length > 1 && (typed.slice(1).every(isOwn) ? cursor ? cursor === first : first.dim || (isOwn(first) && first.char !== "/") : cursor === first && HINT.test(words))) return words;
   return screen.includes("\x1b[") ? null : undefined;
 }
 
@@ -222,8 +227,7 @@ export const background = {
   },
 };
 
-/** Not its tip for a new conversation, nor how to get at the messages that wait. */
 export function suggestion(screen: Screen): string | null {
   const grey = greyIn(screen);
-  return grey && !/^(?:Try "|Press up to )/.test(grey) ? grey : null;
+  return grey && !HINT.test(grey) ? grey : null;
 }
