@@ -93,7 +93,7 @@ export type Question = z.infer<typeof Question>;
 
 /**
  * What is used of one account's allowance, as its program says it. An account that a hub or another PC has too is known
- * by the same id everywhere.
+ * by the same id everywhere. POST /v1/limits has them read again now, and answers when that is done.
  */
 export const Limit = z.object({
   kind: z.literal("limit"),

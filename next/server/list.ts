@@ -62,6 +62,12 @@ export class List {
     return this.#reading ??= this.#read().finally(() => { this.#reading = undefined; });
   }
 
+  /** Reads the accounts' limits again for somebody who wants to know now. */
+  async readLimits(): Promise<void> {
+    await this.limits?.again();
+    await this.refresh();
+  }
+
   async #watch(): Promise<void> {
     if (this.#watching) return;
     this.#watching = true;

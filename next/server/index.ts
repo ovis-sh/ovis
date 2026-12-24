@@ -60,6 +60,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, hidde
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
+      if (pathname === "/v1/limits") return use("POST") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
       const pane = decodeURIComponent(id!);

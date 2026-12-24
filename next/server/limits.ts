@@ -7,6 +7,8 @@ import { readJson } from "../agents/homes.ts";
 import type { Limit } from "../protocol/v1.ts";
 
 const FRESH_MS = 5 * 60_000;
+/** So soon a maker is asked again where a person wants to know. */
+const SOON_MS = 30_000;
 /** How often it is looked who is signed in on this PC. */
 const LOOK_MS = 60_000;
 
@@ -35,9 +37,9 @@ interface Source { agent: string; account: Pick<Account, "name" | "workspace">; 
  * that is five minutes old, so nobody is asked while nobody looks. An account is never asked with a key that Ovis renewed.
  */
 export class Limits {
-  #known = new Map<string, { limit: Limit; next: number; names: readonly string[]; hub: boolean }>();
+  #known = new Map<string, { limit: Limit; next: number; soonest: number; names: readonly string[]; hub: boolean }>();
   #looked = 0;
-  #reading = false;
+  #reading: Promise<void> | null = null;
   /** The hub's key as it was refused: a hub locks out who comes with it again and again. */
   #refused = "";
   /** The hub's accounts as they were told last. */
@@ -51,10 +53,18 @@ export class Limits {
     if (!hidden) return [];
     if (!this.#reading && Date.now() - this.#looked >= LOOK_MS) {
       this.#looked = Date.now();
-      this.#reading = true;
-      void this.#read().catch(() => { /* the next look finds what is wrong now */ }).finally(() => { this.#reading = false; });
+      this.#reading = this.#read().catch(() => { /* the next look finds what is wrong now */ }).finally(() => { this.#reading = null; });
     }
     return [...this.#known.values()].filter(({ names }) => !this.#isHidden(names)).map(({ limit }) => limit);
+  }
+
+  /** Somebody wants to know now, and waits for it. Who was asked a moment ago, or wants to be left alone, is not asked. */
+  async again(): Promise<void> {
+    await this.#reading;
+    for (const known of this.#known.values()) if (known.soonest <= Date.now()) known.next = 0;
+    this.#looked = 0;
+    this.now();
+    await this.#reading;
   }
 
   /** Asked anew before every use of a key: a person may hide an account while it is read. */
@@ -81,7 +91,7 @@ export class Limits {
       if (this.#isHidden(names)) return this.#known.delete(id);
       if (before && before.next > Date.now()) return;
       const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.limit, problem: null };
-      let problem: Limit["problem"] = null, wait = 0;
+      let problem: Limit["problem"] = null, wait = 0, refused = false;
       for (const source of sources) {
         try {
           const left = await agentOf(agent)!.limits!.read(async (url, headers = {}) => {
@@ -90,16 +100,17 @@ export class Limits {
             if (answer.ok) return await answer.json();
             throw new Fault(answer.status === 401 || answer.status === 403 ? "signed_out" : "failed", Math.max(FRESH_MS, waitOf(answer.headers.get("retry-after"))), answer.status === 429);
           }, source.account);
-          this.#known.set(id, { ...from, limit: { ...limit, ...left, read: Date.now() }, next: Date.now() + FRESH_MS });
+          this.#known.set(id, { ...from, limit: { ...limit, ...left, read: Date.now() }, next: Date.now() + FRESH_MS, soonest: Date.now() + SOON_MS });
           return;
         } catch (error) {
           const fault = error instanceof Fault ? error : new Fault("failed");
           problem = fault.problem;
           wait = Math.max(wait, fault.waitMs);
-          if (fault.refused) break;
+          refused = fault.refused;
+          if (refused) break;
         }
       }
-      this.#known.set(id, { ...from, limit: { ...limit, problem }, next: Date.now() + wait });
+      this.#known.set(id, { ...from, limit: { ...limit, problem }, next: Date.now() + wait, soonest: Date.now() + (refused ? wait : SOON_MS) });
     }));
   }
 

@@ -1,0 +1,75 @@
+import type { Limit } from "../protocol/v1.ts";
+import type { PcView } from "./pc.ts";
+import { pcOf } from "./pcs.ts";
+import { recall, remember, saved } from "./settings.ts";
+
+export type Window = Limit["windows"][number];
+
+/** An account as the PC tells it that read it last. `pc`: that PC's name, where it is another one than this. `off`: it is not connected now. */
+export interface Account extends Limit { pc: string | null; off: boolean }
+
+/** What people know the service of an agent by. */
+const NAMES: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", cursor: "Cursor", copilot: "GitHub Copilot", grok: "Grok", agy: "Antigravity", opencode: "OpenCode" };
+export const serviceOf = (agent: string): string => NAMES[agent] ?? agent;
+
+export const SORTS = ["manual", "remaining", "used"] as const;
+/** How a person wants to see it: what is left or what is used, in which order, and by which PC (`*`: by all, "": by this one). */
+export interface Choice { count: "left" | "used"; sort: (typeof SORTS)[number]; source: string }
+
+const CHOICE = "ovis:next-usage";
+const oneOf = <T extends string>(words: readonly T[], ...given: unknown[]): T => given.map((one) => words.find((word) => word === one)).find((word) => word !== undefined) ?? words[0]!;
+/** The settings of the old client, but for what somebody chose here since. */
+export function choice(): Choice {
+  const record = (key: string): Record<string, unknown> => { const kept = saved(key); return typeof kept === "object" && kept !== null ? kept as Record<string, unknown> : {}; };
+  const here = record(CHOICE), before = record("ovis:settings"), source = [here["source"], saved("ovis:usage-source"), before["usageSource"]].find((one) => typeof one === "string") as string | undefined;
+  return { count: oneOf(["left", "used"], here["count"], before["usageCount"]), sort: oneOf(SORTS, here["sort"], saved("ovis:usage-sort"), before["usageSort"]), source: source === "local" ? "" : source ?? "*" };
+}
+export const choose = (change: Partial<Choice>): void => remember(CHOICE, JSON.stringify({ ...JSON.parse(recall(CHOICE) ?? "{}") as Partial<Choice>, ...change }));
+/** The window that a small space shows: the session, or the week where somebody chose that. */
+export const glanceAt = (): "session" | "week" => oneOf(["session", "week"], (saved("ovis:settings") as Record<string, unknown> | null)?.["usageGlance"]);
+
+/** It has started anew since it was read: nobody knows yet what is used of it. */
+export const isOver = ({ resets }: Window, now: number): boolean => resets !== null && resets <= now;
+
+/** What is `used`, from 0 to 1, as the percentage somebody wants to see. */
+export const percentOf = (used: number, count: Choice["count"]): number => Math.min(100, Math.max(0, Math.round((count === "left" ? 1 - used : used) * 1000) / 10));
+
+export type Tone = "high" | "warn" | "ok";
+export const toneOf = (used: number): Tone => used >= .8 ? "high" : used >= .65 ? "warn" : "ok";
+
+/** The one window an account is judged by at a glance; where it has none of that kind, the one that is used most. */
+export const glanceOf = ({ windows }: Limit, glance: "session" | "week"): Window | undefined =>
+  windows.find(({ span, of }) => span === glance && of === null) ?? [...windows].sort((a, b) => b.used - a.used)[0];
+
+/** The windows for all of a plan stand open, with a model's that is nearly used up and Fable's; the other models' fold away. */
+export function foldable(windows: readonly Window[], now: number): [open: Window[], folded: Window[]] {
+  const isOpen = (window: Window): boolean => window.of === null || /^fable\b/i.test(window.of) || (!isOver(window, now) && toneOf(window.used) === "high");
+  return windows.some(({ of }) => of === null) ? [windows.filter(isOpen), windows.filter((window) => !isOpen(window))] : [[...windows], []];
+}
+
+/** The PCs whose accounts are shown. One that is not in the list any more is no choice. */
+export const sourcesOf = (pcs: readonly PcView[], source: string): readonly PcView[] => {
+  const one = pcs.filter(({ address }) => address === (source && `/pc/${encodeURIComponent(source)}`));
+  return source === "*" || one.length === 0 ? pcs : one;
+};
+
+/** Each account once, by its service, in the order somebody wants. */
+export function accountsOf(pcs: readonly PcView[], sort: Choice["sort"], glance: "session" | "week", now: number): [agent: string, accounts: Account[]][] {
+  const best = new Map<string, Account>(), here = new Set<string>();
+  // a newer reading is better, and one that went wrong is worse than any that did not
+  const worth = ({ problem, read, off }: Account): number => (read === null ? 0 : read) + (problem ? 0 : 1e15) + (off ? 0 : 1);
+  for (const pc of pcs) for (const entity of pc.entities.values()) {
+    if (entity.kind !== "limit") continue;
+    if (pc.address === "") here.add(entity.id);
+    const account = { ...entity, pc: pc.address === "" ? null : pcOf(pc)?.name ?? null, off: pc.connection !== "live" && !pc.brief }, before = best.get(entity.id);
+    best.set(entity.id, before && worth(before) >= worth(account) ? before : account);
+  }
+  const services = new Map<string, Account[]>();
+  for (const account of best.values()) services.set(account.agent, [...services.get(account.agent) ?? [], here.has(account.id) && !account.off ? { ...account, pc: null } : account]);
+  if (sort === "manual") return [...services];
+  const usedOf = (window: Window | undefined): number => !window || isOver(window, now) ? 0 : window.used;
+  // by the window that is shown at a glance, then by the fullest; what cannot be read now comes last
+  const rank = (account: Account): number[] | null => account.problem || account.windows.length === 0 ? null : [usedOf(glanceOf(account, glance)), Math.max(...account.windows.map(usedOf))];
+  return [...services].map(([agent, accounts]) => [agent, accounts.map((account) => ({ account, by: rank(account) })).sort((a, b) =>
+    !a.by || !b.by ? Number(!a.by) - Number(!b.by) : (a.by[0]! - b.by[0]! || a.by[1]! - b.by[1]!) * (sort === "remaining" ? 1 : -1)).map(({ account }) => account)]);
+}
