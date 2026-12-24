@@ -37,17 +37,21 @@ export function hasArrived({ what, state, unsure }: Sent, entries: readonly Entr
   const from = entries.findIndex(({ id }) => id === what.after) + 1;
   // what it came after is not in sight: only one that was delivered may be anywhere here
   if (from === 0 && what.after !== null && state !== "delivered") return false;
-  // files follow the words as paths
-  const mine = words(what.text), isMine = (said: string): boolean => said === mine || (what.files.length > 0 && said.startsWith(mine));
+  // files follow the words as paths, or as whatever the agent makes of them
+  const mine = words(what.text), isMine = (said: string): boolean => what.files.length === 0 ? said === mine
+    : mine ? said.startsWith(mine) : what.files.some(({ name, path }) => said.includes(words(path ?? name)));
   return entries.slice(from).some((entry) => entry.type === "user" && isMine(words(entry.text)));
 }
 
 /**
- * What of a pane's sent things the chat still shows: all that is open or went wrong, answers, and messages until the
- * record has them. One that was delivered and never shows up there, as `/model`, goes once the agent is `resting`.
+ * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
+ * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered and never shows up there, as `/model`, goes once the agent is `resting`.
  */
-export const shown = (sent: readonly Sent[], entries: readonly Entry[], resting: boolean, now = Date.now()): Sent[] => sent.filter((item) =>
-  item.what.kind === "answer" || (!hasArrived(item, entries) && !(item.state === "delivered" && resting && now - item.settled! > GONE_MS)));
+export const shown = (sent: readonly Sent[], entries: readonly Entry[], resting: boolean, now = Date.now()): Sent[] => {
+  const since = entries.find(({ at }) => at !== null)?.at ?? Infinity;
+  return sent.filter((item) => item.what.kind === "answer" ? item.state !== "delivered" || askedAt(item) >= since
+    : !hasArrived(item, entries) && !(item.state === "delivered" && resting && now - item.settled! > GONE_MS));
+};
 const GONE_MS = 20_000;
 
 export type Kind = "edit" | "command" | "read" | "other";

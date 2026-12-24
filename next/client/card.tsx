@@ -56,7 +56,8 @@ export function Card({ question, sent, answer, terminal }: {
   /** A press that began before the card could be read is none, however late the finger or the key is let go. */
   const began = useRef(true);
   const down = (event: PointerEvent): void => { began.current = !fresh; if (fresh) event.preventDefault(); };
-  const keyDown = ({ repeat }: KeyboardEvent): void => { began.current = !fresh && !repeat; };
+  // a held Enter presses again and again, a held Space once, when it is let go
+  const keyDown = ({ key, repeat }: KeyboardEvent): void => { if (key !== " " || !repeat) began.current = !fresh && !repeat; };
   const still = fresh || out !== undefined;
   const isMeant = (): boolean => { const meant = began.current && !still; began.current = true; return meant; };
   const words = own.trim() || null;

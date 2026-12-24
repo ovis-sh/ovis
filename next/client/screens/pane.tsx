@@ -5,8 +5,8 @@ import { fixed, linkToFile } from "../box/files.ts";
 import { NO_PAGE } from "../box/pages.ts";
 import { change, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
-import { Card } from "../card.tsx";
 import { copy } from "../chat/code.tsx";
+import { Chat } from "../chat/face.tsx";
 import { go } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
@@ -15,7 +15,7 @@ import { More } from "../more.tsx";
 import icon from "../icon.png";
 import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, paneOf, panesOf, pcOf, questionIn, waitingAfter, workspacesOf } from "../pcs.ts";
+import { linkTo, paneOf, panesOf, pcOf, waitingAfter, workspacesOf } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { settings } from "../settings.ts";
@@ -94,7 +94,7 @@ export function PaneScreen(props: ScreenProps) {
       { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
     ]} />;
   return (
-    <main className="pane flex h-full min-w-0 flex-col bg-panel" onClick={openBeside}>
+    <main className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
       <header className="flex-none border-b border-hair bg-chrome pt-safe">
         <div className="flex h-12.75 items-center gap-2 px-safe-3 wide:h-10.25">
           {narrow && !covered && <a className={`back ${TOOL}`} href="/next/" aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
@@ -145,20 +145,6 @@ function Strip({ pc, workspace, pane, face, read }: { pc: PcView; workspace: Wor
         </a>
       ))}
     </nav>
-  );
-}
-
-function Chat(props: FaceProps) {
-  const { pc, pane, outbox } = props, { address } = pc;
-  const all = useSyncExternalStore(outbox.subscribe, outbox.items);
-  const question = questionIn(pc, pane.id);
-  const answered = question && all.findLast((item) => item.address === address && item.pane === pane.id && item.what.kind === "answer" && item.what.question.id === question.id);
-  return (
-    <>
-      <OldTerminal {...props} />
-      {question && <Card key={question.id} question={question} sent={answered} answer={(options, text) => outbox.send(address, pane.id, { kind: "answer", question, options, text })}
-        terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
-    </>
   );
 }
 
