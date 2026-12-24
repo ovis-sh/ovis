@@ -61,7 +61,7 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await at(page, "/next/");
     await page.getByText("New screens.").waitFor();
     await session.shot(page, "new-screens-list.png");
-    assert.deepEqual(sockets, [], "today's app does not start on the way");
+    assert.deepEqual([...new Set(sockets)], ["/v1/events"], "today's app does not start on the way");
     assert.equal(await page.evaluate(() => sessionStorage.getItem("ovis:client")), "next");
     // it stood there long enough to be read
     await page.waitForFunction(() => localStorage.getItem("ovis:next-told") === "1");

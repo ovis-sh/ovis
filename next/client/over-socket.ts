@@ -5,11 +5,11 @@ let failed = false;
 
 /**
  * What a PC tells without an end, over a WebSocket, and as the answer to a request would have it. null where none opens:
- * a request then says why, or brings the same.
+ * a request then says why, or brings the same. `isThere` fails where the PC is off: a browser holds WebSockets back for
+ * seconds after some that failed, also once the PC is there again.
  */
-export async function overSocket(open: () => WebSocket, signal: AbortSignal): Promise<Response | null> {
-  // a browser holds WebSockets back for seconds after some that failed, also once the PC is there again: a request finds that out
-  if (failed) await globalThis.fetch("/api/health", { signal, cache: "no-store" });
+export async function overSocket(open: () => WebSocket, isThere: () => Promise<unknown>, signal: AbortSignal): Promise<Response | null> {
+  if (failed) await isThere();
   // an old Safari throws where the page's rules name no WebSocket
   const answer = await answered(open, signal).catch(() => null);
   failed = !answer && !signal.aborted;

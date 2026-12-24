@@ -2,8 +2,6 @@ import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
-import { carried } from "../server/carried.ts";
-import type { Wired } from "../server/terminals.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -430,7 +428,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
     // as a PC serves it (apps/host/routes/static.ts): one that opens the new screens first says so in it, and no script that stands in the page itself runs
     return new Response(first ? (await file.text()).replace("</title>", `</title><meta name="${FIRST}" content="1" />`) : file, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } });
   };
-  return Bun.serve<Viewing | Wired>({
+  return Bun.serve<Viewing | Telling>({
     port, hostname: "127.0.0.1", idleTimeout: 0,
     async fetch(request, server) {
       const { pathname, searchParams } = new URL(request.url);
@@ -438,7 +436,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       const looksAt = /^\/v1\/panes\/([^/]+)\/terminal$/.exec(path ?? "")?.[1], pc = looksAt && pcs().get(other ?? "");
       if (pc) return !pc.off && server.upgrade(request, { data: { terminal: pc.terminal(decodeURIComponent(looksAt)), query: searchParams } }) ? undefined : new Response(null, { status: 502 });
       const news = path === "/v1/events" && request.headers.has("upgrade") ? pcs().get(other ?? "") : undefined;
-      if (news && !news.hung) return !news.off && !news.requests && server.upgrade(request, { data: carried(() => news.events(searchParams, pcs())) }) ? undefined : new Response(null, { status: 502 });
+      if (news && !news.hung) return !news.off && !news.requests && server.upgrade(request, { data: telling(news.events(searchParams, pcs())) }) ? undefined : new Response(null, { status: 502 });
       if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams, pcs()) ?? new Response(null, { status: 502 });
       // the first one hands out the page too
       if (pcs().get("")!.off) return new Response(null, { status: 502 });
@@ -451,11 +449,21 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       return pathname.startsWith("/next") ? await page() : new Response(null, { status: 404 });
     },
     websocket: {
-      open: (wire) => { if (isLook(wire)) wire.data.terminal.open(wire); else (wire.data as Wired).bind(wire); },
-      message: (wire, message) => { if (isLook(wire)) wire.data.terminal.message(wire, message); else (wire.data as Wired).message(message); },
-      close: (wire, code) => { if (isLook(wire)) wire.data.terminal.close(wire); else (wire.data as Wired).close(code); },
+      open: (wire) => { if (isLook(wire)) wire.data.terminal.open(wire); else void (wire.data as Telling).tell(wire); },
+      message: (wire, message) => { if (isLook(wire)) wire.data.terminal.message(wire, message); },
+      close: (wire) => { if (isLook(wire)) wire.data.terminal.close(wire); else (wire.data as Telling).over(); },
     },
   });
 }
 
-const isLook = (wire: Bun.ServerWebSocket<Viewing | Wired>): wire is Bun.ServerWebSocket<Viewing> => "terminal" in wire.data;
+/** What a PC tells over a WebSocket, each part as it comes. */
+interface Telling { tell(wire: { send(part: Uint8Array): unknown; close(): void }): Promise<void>; over(): void }
+function telling(answer: Response): Telling {
+  const parts = answer.body!.getReader();
+  return {
+    async tell(wire) { for (let part = await parts.read(); part.value; part = await parts.read()) wire.send(part.value); wire.close(); },
+    over: () => void parts.cancel(),
+  };
+}
+
+const isLook = (wire: Bun.ServerWebSocket<Viewing | Telling>): wire is Bun.ServerWebSocket<Viewing> => "terminal" in wire.data;

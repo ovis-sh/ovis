@@ -32,28 +32,27 @@ it("connects to a terminal only who is signed in, from its own page and with an 
 }));
 
 it("tells its news over a WebSocket too, a part for each message, to who is signed in and from its own page", () => withTestServer({ token: "secret", machines: false }, async ({ port }) => {
-  const signedIn = { authorization: "Bearer secret" }, parts: string[] = [];
-  const open = (headers: Record<string, string>) => new Promise<WebSocket | null>((resolve) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/v1/events?reader=r`, { headers } as never);
+  const signedIn = { authorization: "Bearer secret" };
+  /** Its first part, or null where nobody lets it in; `leave` settles once the PC knows that it has gone. */
+  const open = (headers: Record<string, string>) => new Promise<{ part: string; leave(): Promise<void> } | null>((resolve) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/v1/events?reader=r`, { headers } as never), gone = Promise.withResolvers<void>();
     socket.binaryType = "arraybuffer";
-    socket.onmessage = ({ data }) => { parts.push(new TextDecoder().decode(data as ArrayBuffer)); };
-    socket.onopen = () => resolve(socket);
-    socket.onerror = () => resolve(null);
+    socket.onmessage = ({ data }) => resolve({ part: new TextDecoder().decode(data as ArrayBuffer), leave: () => { socket.close(); return gone.promise; } });
+    socket.onclose = () => { gone.resolve(); resolve(null); };
   });
   expect(await open({})).toBeNull();
   expect(await open({ ...signedIn, origin: "https://elsewhere.example" })).toBeNull();
-  const socket = await open(signedIn);
-  while (parts.length === 0) await Bun.sleep(5);
-  expect(parts).toEqual([expect.stringContaining('data: {"type":"all","entities":[{"kind":"pc"')]);
+  const first = await open(signedIn);
+  expect(first!.part).toContain('data: {"type":"all","entities":[{"kind":"pc"');
   // and it is the stream of that name, which is told which chats its page shows
   const look = (reader: string) => fetch(`http://127.0.0.1:${port}/v1/look`, { method: "POST", headers: signedIn, body: JSON.stringify({ reader, panes: [] }) }).then(({ status }) => status);
   expect([await look("r"), await look("another")]).toEqual([204, 404]);
   // the page comes again by that name, and only then is the first one known to be over
   const again = await open(signedIn);
-  socket!.close();
-  await Bun.sleep(100);
+  await first!.leave();
   expect(await look("r")).toBe(204);
-  again!.close();
+  await again!.leave();
+  expect(await look("r")).toBe(404);
 }));
 
 it("connects a phone that comes through the relay to a terminal", async () => {

@@ -63,7 +63,8 @@ const browsers: Way = {
   home: "/next",
   served: true,
   page: null,
-  fetch: async (url, init) => init?.signal && url.startsWith("/v1/events?") && areFew() && await overSocket(() => browsers.openSocket(url), init.signal) || globalThis.fetch(url, init),
+  fetch: async (url, init) => init?.signal && url.startsWith("/v1/events?") && areFew()
+    && await overSocket(() => browsers.openSocket(url), () => globalThis.fetch("/api/health", init), init.signal) || globalThis.fetch(url, init),
   openSocket: (url) => new WebSocket(location.origin.replace("http", "ws") + url),
   openAlone: (url) => { window.open(url, "_blank", "noopener"); },
   // with the workspace of the pane, today's Ovis has somewhere to go if the pane is closed; without it, it shows nothing
