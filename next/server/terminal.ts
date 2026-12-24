@@ -8,8 +8,8 @@ export interface Looks { text: string; back: string; cursor: string; cell: [numb
 
 /** One who looks at a terminal, and puts on a screen what it is given, in this order. */
 export interface Reader {
-  /** A whole new screen begins, of this size. What was shown until now may stand until `shown`. */
-  screen(grid: Grid): void;
+  /** A whole new screen begins, of this size. What was shown until now may stand until `shown`. `theirs`: another program gives it that size, and nobody here can. */
+  screen(grid: Grid, theirs?: boolean): void;
   print(bytes: Uint8Array): void;
   shown(): void;
   /**
@@ -44,6 +44,8 @@ export interface Terminal {
   size(wanted: Grid | null, taken?: () => void): void;
   /** What a program that asks is told of the screen of who types. */
   looks?(looks: Looks): void;
+  /** Lets another program have it, where the runtime gives it to one only, and looks on from then on. Settles once that one can take it; false where nothing was let go of. */
+  giveWay?(): Promise<boolean>;
   /** Lets go of it, once all that was typed is through. Until this settles it may be open still. */
   leave(): Promise<void>;
 }

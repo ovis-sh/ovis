@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Entry, Limit, Pane, Pc, Question, Shape, Workspace } from "../protocol/v1.ts";
+import type { Entry, Limit, Pane, Pc, Question, Shape, Tab, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -721,8 +721,12 @@ export const WAYS: Ways = {
     pc.change("pay", { status: "idle" });
     await open();
     const pill = page.locator(".composer").getByRole("button", { name: /Opus|Sonnet/ }), choice = page.getByRole("dialog", { name: "Model and reasoning" });
+    await see(pill.getByText("high", { exact: true }));
     await pill.getByText("Opus 5.6").click();
     equal(await choice.getByRole("radio", { name: "Opus 5.6" }).getAttribute("aria-checked"), "true");
+    // how hard it thinks is a word, here and there, with no bars beside it
+    equal(await page.locator(".composer [aria-haspopup=dialog] [title$=high]").innerHTML(), "high");
+    deepEqual(await choice.locator("[data-part=effort] [role=radio] > :first-child").allTextContents(), ["low", "medium", "high", "xhigh", "max"]);
     await see(choice.getByText("Claude Code may also keep what you pick as its default for new sessions."));
     // the program asks whether to switch, which its PC answers: nobody here has to
     const done = Promise.withResolvers<void>();
@@ -761,6 +765,40 @@ export const WAYS: Ways = {
     await see(page.locator(".composer").getByText("The agent has not confirmed the change. Check its terminal."));
     await see(pill.getByText("xhigh"));
     equal(pc.typed.length, 2);
+  } },
+
+  "the message box says how full the agent's memory is and that it only plans, for as long as its PC knows": { async walk({ page, pc, open }) {
+    const model = { id: "claude-opus-5-6", name: "Opus 5.6" }, ring = page.getByRole("button", { name: /^Context/ }), plans = page.getByRole("img", { name: "Plan mode" });
+    const runs = (now: object): void => { pc.runs.set("pay", { model, effort: "high", ...now }); pc.change("pay", { chat: `${Math.random()}` }); };
+    pc.gone("question:q1");
+    runs({ context: { used: 42_000, window: 258_000 }, plans: true });
+    await open();
+    await see(plans);
+    equal(await ring.getAttribute("aria-label"), "Context 84% left · 42k of 258k tokens");
+    // a finger has nothing that hovers: a press tells the number, and takes the keyboard from nobody
+    await box(page).tap();
+    await ring.tap();
+    await see(page.getByText("Context 84% left · 42k of 258k tokens"));
+    ok(await box(page).evaluate((element) => element === document.activeElement));
+    await page.locator(".scroller").first().tap({ position: { x: 3, y: 40 } });
+    await gone(page.getByText("Context 84% left · 42k of 258k tokens"));
+    // what somebody writes is not covered by it, and Escape stops no agent as long as it is open
+    const number = page.getByText("Context 84% left · 42k of 258k tokens");
+    pc.change("pay", { status: "working" });
+    await ring.tap();
+    await see(number);
+    await box(page).pressSequentially("wait");
+    await gone(number);
+    await ring.tap();
+    await see(number);
+    await box(page).press("Escape");
+    await gone(number);
+    deepEqual(pc.typed, []);
+    runs({ context: { used: 1_100_000, window: 1_000_000 }, plans: false });
+    await see(page.getByRole("button", { name: "Context 0% left · 1.1M of 1M tokens" }));
+    await gone(plans);
+    runs({ context: null });
+    await gone(ring);
   } },
 
   "many models are found by a word, and those with a star are the old client's": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
@@ -1444,14 +1482,15 @@ export const WAYS: Ways = {
   "a page that breaks as a whole says so, and is loaded anew": { async walk({ page, pc, open }) {
     await open();
     await see(box(page).or(card(page)));
-    await page.evaluate("globalThis.URL = class { constructor() { throw new Error('no address'); } }");
+    // only what is drawn breaks: whatever fetches the other parts, three seconds after the page has come, makes addresses too
+    await page.evaluate("{ const Whole = URL; globalThis.URL = function (of, by) { if (of === location.href) throw new Error('no address'); return new Whole(of, by); }; }");
     pc.change("pay", { status: "working" });
     await see(page.getByText("Ovis stopped on a mistake of its own."));
     await see(page.getByRole("link", { name: "Open in the old Ovis" }));
     await page.getByRole("button", { name: "Load again" }).tap();
     await see(page.getByRole("log", { name: "Chat" }));
-    // or before anything of it is drawn
-    await page.addInitScript("const media = matchMedia; globalThis.matchMedia = (of) => { if (of.includes('scheme')) throw new Error('no theme'); return media(of); }");
+    // or before anything of it is drawn. The small script before it, which is a `currentScript`, may ask
+    await page.addInitScript("const media = matchMedia; globalThis.matchMedia = (of) => { if (of.includes('scheme') && !document.currentScript) throw new Error('no theme'); return media(of); }");
     await page.reload();
     await see(page.getByText("Ovis stopped on a mistake of its own."));
     await see(page.getByText("no theme"));
@@ -1524,6 +1563,102 @@ export const WAYS: Ways = {
     equal(pc.looked, 1);
   } },
 
+  "a light page is light from its first picture on": { async walk({ page, open }) {
+    // the page without what draws it
+    await page.route(/\/assets\/index-[^/]*\.js$/, (route) => route.abort());
+    const colour = (): Promise<string> => page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()"), [light, dark] = ["#fbfcfd", "#15171b"];
+    await page.emulateMedia({ colorScheme: "light" });
+    await open();
+    equal(await colour(), light);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.reload();
+    equal(await colour(), dark);
+    // and not where somebody has a dark theme for the light side, their own or one of ours
+    for (const [kept, wanted] of [[{ settings: { theme: "light" } }, light], [{ themes: { lightTheme: "tokyo-night" } }, dark], [{ "custom-themes": { light: "a" }, "custom-theme-rows": { light: { id: "custom:a", mode: "dark" } } }, dark], [{ themes: {}, "custom-themes": {} }, light]] as const) {
+      await page.evaluate((kept) => { for (const [name, value] of Object.entries(kept)) localStorage.setItem(`ovis:${name}`, JSON.stringify(value)); }, kept);
+      await page.reload();
+      equal(await colour(), wanted);
+    }
+  } },
+
+  "a theme that somebody brought to the old client is here as well, also in the terminal": { async walk({ page, open }) {
+    const names = "bg bg-panel bg-elevated bg-hover bg-input border border-strong text text-dim text-strong accent accent-tint primary primary-text notice scrim shadow-card shadow-drawer status-working status-working-tint status-blocked status-blocked-tint status-done status-done-tint syntax-function syntax-keyword syntax-string syntax-number syntax-type syntax-variable syntax-meta".split(" ");
+    const vars = { ...Object.fromEntries(names.map((name) => [name, "#aabbcc"])), bg: "#102030", "bg-panel": "#203040", "shadow-card": "0 0 0 1px var(--border)" }, terminal = { background: "#112233", foreground: "#ddeeff", cursor: "#ddeeff", selectionBackground: "#33445580" };
+    const rows = (more: object): string => JSON.stringify({ dark: { id: "custom:0123abcd", mode: "dark", vars: { ...vars, ...more }, terminal } });
+    await page.addInitScript(([themes, rows]) => { localStorage.setItem("ovis:settings", '{"theme":"dark","darkTheme":"codex"}'); localStorage.setItem("ovis:custom-themes", themes!); if (!localStorage.getItem("ovis:custom-theme-rows")) localStorage.setItem("ovis:custom-theme-rows", rows!); }, [JSON.stringify({ themes: [], dark: "0123abcd", light: null }), rows({})]);
+    await open("/next/pane/pay/terminal");
+    const terminalIs = (color: string): Promise<void> => until(async () => await page.locator("section.terminal").evaluate((box) => getComputedStyle(box).backgroundColor) === color);
+    await terminalIs("rgb(17, 34, 51)");
+    equal(await page.evaluate("getComputedStyle(document.querySelector('.pane')).backgroundColor"), "rgb(32, 48, 64)");
+    equal(await page.locator('meta[name="theme-color"]').getAttribute("content"), "#0d1a27");
+    // one with something else than a colour in it is not drawn at all
+    await page.evaluate((rows) => { localStorage.setItem("ovis:custom-theme-rows", rows); }, rows({ text: "url(https://example.invalid/)" }));
+    await page.reload();
+    await see(page.locator("section.terminal"));
+    await Bun.sleep(300);
+    equal(await page.locator("html").getAttribute("data-palette"), "codex");
+    equal(await page.evaluate("document.documentElement.style.getPropertyValue('--own-bg')"), "");
+  } },
+
+  "on a PC where nothing was begun yet, the guide for the first run comes once, from today's screens": { async walk({ page, pc, first, open }) {
+    pc.gone(...[...pc.entities.keys()].filter((key) => !key.startsWith("pc")));
+    const asked: string[] = [];
+    // right after somebody was let in there
+    await page.addInitScript("sessionStorage['ovis:next-unlock'] ??= Date.now()");
+    await page.route("**/?today=*", (route) => { asked.push(new URL(route.request().url()).search); return route.fulfill({ contentType: "text/html", body: "The guide" }); });
+    await open("/next/");
+    if (first) { await see(page.getByText("The guide")); await open("/next/"); }
+    await see(page.getByText("Nothing is open on this PC."));
+    deepEqual(asked, first ? ["?today=%2F"] : []);
+  } },
+
+  "a PC that went back to an Ovis from before these screens opens its own, with what still waits here in the message box": { async walk({ page, pc, open }) {
+    await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
+    await page.context().addInitScript(`globalThis.databases = []; const open = IDBFactory.prototype.open; IDBFactory.prototype.open = function (...of) { const asked = open.apply(this, of); asked.addEventListener("success", () => { databases.push(asked.result); }); return asked; };`);
+    await open("/next/pane/export");
+    await see(box(page));
+    await until(() => page.evaluate<boolean>("localStorage['ovis:pane-lifetime:local'] === 'first'"));
+    const other = await page.context().newPage(), words = "sent while it was away\n\n[shot.png]\n\na long paste\nand more\n\n[pasted-text.txt]";
+    await other.goto(new URL("/next/pane/retry", page.url()).href);
+    await see(box(other));
+    pc.off = true;
+    pc.cut();
+    await page.locator("input[type=file]").setInputFiles([{ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") }, { name: "pasted-text.txt", mimeType: "text/plain", buffer: Buffer.from("a long paste") }]);
+    await write(page, "sent while it was away");
+    await see(page.getByText("sent while it was away"));
+    // more than the box of the earlier ones sends stays a file
+    await page.locator("input[type=file]").setInputFiles([{ name: "pasted-text.txt", mimeType: "text/plain", buffer: Buffer.from("long".repeat(5_000)) }]);
+    await write(page, "and more");
+    await see(page.getByText("and more"));
+    await write(other, "from the other window");
+    await see(other.getByText("from the other window"));
+    // as Safari does under a page that slept
+    for (const tab of [page, other]) await tab.evaluate("for (const one of databases) one.close()");
+    pc.old = true;
+    // once, though both windows hear of it
+    for (const tab of [page, other]) await see(tab.getByText("The earlier screens"));
+    equal(new URL(page.url()).searchParams.get("pane"), "export");
+    deepEqual(await page.evaluate("[localStorage['ovis:composer-draft:export'], localStorage['ovis:composer-draft:retry']]"), [words, "from the other window"]);
+    // brought up to date again, it does not send that by itself
+    pc.old = false;
+    pc.off = false;
+    await open("/next/pane/export");
+    await until(async () => await box(page).inputValue() === words);
+    // these windows of WebKit are private ones, whose disk takes no files
+    if (page.context().browser()!.browserType().name() === "chromium") await see(page.getByRole("button", { name: /shot\.png/ }));
+    await Bun.sleep(500);
+    deepEqual(pc.typed, []);
+  } },
+
+  "a link of the old client to a PC with an Ovis from before these screens opens it there": { async walk({ page, pcs, open }) {
+    pcs.get("hatch")!.old = true;
+    await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
+    await open("/next/pc/hatch/pane/flag/terminal?ws=landing");
+    await see(page.getByText("The earlier screens"));
+    const { searchParams } = new URL(page.url());
+    deepEqual(["machine", "pane", "view"].map((name) => searchParams.get(name)), ["hatch", "flag", "terminal"]);
+  } },
+
   "what somebody left in the old client goes on here, and what they leave here goes on there": { async walk({ page, open }) {
     await page.addInitScript(`if (!localStorage.seeded) Object.assign(localStorage, { seeded: "1", "ovis:pane-lifetime:local": "first", "ovis:pane-lifetime:hatch": "first", "ovis:composer-draft:pay": "half a", "ovis:composer-thread:ovis:composer-draft:pay": "x:y", "ovis:composer-draft:remote:hatch:copy": "of the other PC", "ovis:pending:pay": JSON.stringify({ version: 1, messages: [{ id: "a", text: "did it arrive?" }] }), "ovis:view:pay": "terminal", "ovis:worktree-group-collapsed:local:/home/me/shop/.git": "1", "ovis:new-session-agent": "pi" })`);
     await open("/next/");
@@ -1588,13 +1723,43 @@ export const WAYS: Ways = {
     equal(await row("brave-valley").count(), 0);
     const working = row("checkout-api").getByRole("img", { name: "Working" });
     await see(working);
-    const moves = (): Promise<string[]> => working.evaluate((sign) => sign.getAnimations().map(({ playState, startTime }) => `${playState} ${String(startTime)}`));
-    // all of them in one breath
-    await until(async () => (await moves()).join() === "running 0");
+    // bright and dim, and all of them in one breath
+    const shades = (): Promise<string[]> => page.getByRole("img", { name: "Working" }).evaluateAll((signs) => [...new Set(signs.map((sign) => sign.hasAttribute("data-out") ? "dim" : "bright"))]);
+    for (const shade of ["dim", "bright", "dim"]) await until(async () => (await shades()).join() === shade);
+    const colour = (): Promise<string> => working.evaluate((sign) => getComputedStyle(sign).backgroundColor);
+    const bright = await colour();
+    await until(async () => await colour() !== bright);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await until(async () => !(await moves()).join().includes("running"));
+    await until(async () => (await shades()).join() === "bright");
+    const still = await colour();
+    await until(async () => (await shades()).join() === "dim");
+    equal(await colour(), still);
     pc.change("count", { status: "blocked" });
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
+  } },
+
+  "however many agents work, the browser has no more layers to put together for each frame": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    const cdp = await page.context().newCDPSession(page), working = page.getByRole("img", { name: "Working" });
+    let layers = 0;
+    cdp.on("LayerTree.layerTreeDidChange", ({ layers: now }) => { layers = now?.filter(({ drawsContent }) => drawsContent).length ?? layers; });
+    await cdp.send("LayerTree.enable");
+    const ids = Array.from({ length: 12 }, (_, i) => `w${i}`), all = (status: Pane["status"]): void => { for (const id of ids) pc.change(id, { status }); };
+    pc.put({ ...pc.entities.get("pc") as Pc, workspaces: [...(pc.entities.get("pc") as Pc).workspaces, "many"] }, { kind: "workspace", id: "many", name: "many", panes: ids, tabs: ids },
+      ...ids.map((id): Pane => ({ kind: "pane", id, agent: { id: "claude", name: "Claude Code" }, status: "done", title: id, folder: "/home/me/shop" })), ...ids.map((id): Tab => ({ kind: "tab", id, name: null, shape: { pane: id }, alone: null })));
+    await see(page.getByText("w11").first());
+    await see(page.getByRole("combobox"));
+    await see(page.getByText("원인은 재시도였습니다."));
+    const before = await working.count();
+    await until(async () => { const had = layers; await Bun.sleep(500); return had > 0 && layers === had; });
+    const quiet = layers;
+    all("working");
+    await until(async () => await working.count() >= before + ids.length);
+    // over one whole breath
+    let most = 0;
+    for (let i = 0; i < 10; i += 1) { await Bun.sleep(200); most = Math.max(most, layers); }
+    ok(most <= quiet + 2, `${most} layers, and ${quiet} while they rested`);
   } },
 
   "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pc, pcs, open }) {

@@ -54,6 +54,7 @@ export class Drafts {
   #turn = new Map<string, number>();
   /** Until the old client's sending is over, which ends by itself where that client was closed over it. */
   #until = 0;
+  #saved: Promise<unknown> = Promise.resolve();
 
   private constructor(own: Map<string, Own>) {
     this.#own = own;
@@ -76,6 +77,8 @@ export class Drafts {
   static async open(): Promise<Drafts> { return new Drafts(await keptUnder<Own>("draft:")); }
 
   readonly given = (): number => this.#given;
+  /** Over once this device's disk has all that was written so far, in whose order it is written. */
+  readonly saved = (): Promise<unknown> => this.#saved;
   readonly subscribe = (changed: () => void): (() => void) => {
     this.#changed.add(changed);
     return () => { this.#changed.delete(changed); };
@@ -190,7 +193,7 @@ export class Drafts {
   }
   #save(id: string): void {
     const own = this.#own.get(id);
-    void keep(`draft:${id}`, !own?.secret ? own : own.files.length > 0 ? { files: own.files, to: own.to } : undefined);
+    this.#saved = keep(`draft:${id}`, !own?.secret ? own : own.files.length > 0 ? { files: own.files, to: own.to } : undefined);
   }
   #next(id: string): number {
     const turn = (this.#turn.get(id) ?? 0) + 1;
