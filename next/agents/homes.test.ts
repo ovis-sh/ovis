@@ -12,14 +12,15 @@ import { homesFor, inHome, toldBy } from "./homes.ts";
 const root = mkdtempSync(join(tmpdir(), "homes-")), work = join(root, "a second one"), started: Bun.Subprocess[] = [], NAMES = ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"], before = NAMES.map((name) => process.env[name]);
 beforeAll(() => { for (const name of NAMES) delete process.env[name]; process.env["HOME"] = process.env["USERPROFILE"] = root; });
 afterAll(() => {
-  for (const one of started) one.kill();
+  // with what each of them started
+  for (const { pid } of started) try { process.kill(-pid, "SIGKILL"); } catch { /* it has ended */ }
   for (const [at, name] of NAMES.entries()) if (before[at] === undefined) delete process.env[name]; else process.env[name] = before[at];
   rmSync(root, { recursive: true, force: true });
 });
 interface Process { pid: number; argv: string[] }
 /** A program that was started with this besides, once it stands there. */
 async function program(env: Record<string, string>, argv = ["sleep", "30"]): Promise<Process> {
-  const one = Bun.spawn(argv, { env: { HOME: root, PATH: process.env["PATH"], ...env } });
+  const one = Bun.spawn(argv, { env: { HOME: root, PATH: process.env["PATH"], ...env }, detached: true });
   started.push(one);
   if (process.platform === "linux") while (!readFileSync(`/proc/${one.pid}/environ`, "utf8")) await Bun.sleep(5); else await Bun.sleep(200);
   return { pid: one.pid, argv };
