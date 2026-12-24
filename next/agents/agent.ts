@@ -1,4 +1,4 @@
-import type { Answer, Entry, Limit, Question } from "../protocol/v1.ts";
+import type { Answer, Commands, Entry, Limit, Question } from "../protocol/v1.ts";
 
 /**
  * All that is known about one agent program lives in its folder here, and nowhere else. The rest of next/ asks through
@@ -48,6 +48,9 @@ export interface Agent {
    */
   stop?(screen: Screen): string | null;
 
+  /** What it does for a message that starts with `/` and one of these names, in `folder`. */
+  commands?(folder: string): Promise<Command[]>;
+
   /** Its own record of what was said. */
   records?: Records;
   /**
@@ -58,6 +61,8 @@ export interface Agent {
   /** What is left of its accounts' allowance, as the program tells it. */
   limits?(): Promise<Omit<Limit, "kind" | "id" | "agent">[]>;
 }
+
+export type Command = Commands["commands"][number];
 
 /** What a terminal shows, a line per row, with its colours (SGR) as far as the runtime gives them. */
 export type Screen = string;

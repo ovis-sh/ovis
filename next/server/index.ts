@@ -1,7 +1,8 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, type Changes, type Chat, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { Answer, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
+import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
 import { Files, MOST_EDITED, Refused } from "./files.ts";
 import { List } from "./list.ts";
@@ -36,7 +37,7 @@ function refusal(error: unknown): Response {
   return failure(500, "failed", "This could not be read or written");
 }
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|changes)|chat(?:\/([^/]+))?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands|changes)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -62,18 +63,27 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
   }
 
   /** A file or a folder of this PC. */
-  async function file(request: Request, asked: URLSearchParams, access: AbortSignal): Promise<Response> {
+  async function file(request: Request, asked: URLSearchParams, until: Until | undefined): Promise<Response> {
     // another page, also one of another port of this PC, must not even draw a file it cannot read
     if (!["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"))) return failure(403, "cross_site", "Only Ovis itself reads files here");
     const path = asked.get("path") ?? "", pane = asked.get("pane");
     try {
       const folder = pane === null ? "" : (await runtime.running(pane)).folder;
-      if (request.method === "GET") return await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download") });
+      if (request.method === "GET") return await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
       const tag = request.headers.get("if-match");
       if (!tag) return failure(428, "no_tag", "Say with If-Match which text this one follows");
-      if (Number(request.headers.get("content-length")) > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
-      const text = await request.bytes();
-      if (access.aborted) return failure(403, "revoked", "This device may not write any more");
+      const parts: Uint8Array[] = [];
+      let size = 0, allowed = true;
+      const done = until?.(() => { allowed = false; });
+      try {
+        for await (const part of request.body ?? []) {
+          size += part.length;
+          if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
+          parts.push(part);
+        }
+      } finally { done?.(); }
+      const text = Buffer.concat(parts);
+      if (!allowed) return failure(403, "revoked", "This device may not write any more");
       return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, text) } });
     } catch (error) { return refusal(error); }
   }
@@ -87,21 +97,24 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
     } catch (error) { return refusal(error); }
   }
 
+  async function commands(pane: string): Promise<Response> {
+    const known = await Promise.all([runtime.state(pane), runtime.running(pane)]).then(([state, { folder }]) => state && agentOf(state.agent)?.commands?.(folder)).catch(() => null);
+    return known ? Response.json({ commands: known } satisfies Commands) : failure(404, "not_found", `Nobody knows the commands of ${pane}`);
+  }
+
   return {
     async fetch(request, until) {
       const { pathname, searchParams } = new URL(request.url);
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
-      if (pathname === "/v1/files") {
-        const access = new AbortController(), done = until?.(() => access.abort());
-        try { return (request.method === "PUT" ? null : use("GET")) ?? await file(request, searchParams, access.signal); } finally { done?.(); }
-      }
+      if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
       const pane = decodeURIComponent(id!);
       if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
+      if (what === "commands") return use("GET") ?? commands(pane);
       const refused = use("POST");
       if (refused) return refused;
       if (what === "files") {
