@@ -1,9 +1,9 @@
+import { asksToAllow } from "../protocol/plain.ts";
 import type { Pane, Question } from "../protocol/v1.ts";
 import type { Outbox, Sent } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { isAway, type Pcs, paneOf, pcOf, questionIn } from "./pcs.ts";
 import { settings } from "./settings.ts";
-import { grants } from "./words.ts";
 
 /** Something somebody is told of a pane they do not look at: its question, or else that it finished or stopped on an error. */
 export interface Item { key: string; address: string; pane: Pane; question: Question | undefined }
@@ -125,9 +125,7 @@ export class News {
   }
 }
 
-function wantsQuestion({ options }: Question): boolean {
-  return settings.alerts?.[grants(options.map(({ label }) => label)).some((grant) => grant === "deny") ? "permission" : "question"] === true;
-}
+const wantsQuestion = (question: Question): boolean => settings.alerts?.[asksToAllow(question) ? "permission" : "question"] === true;
 
 /** Work whose beginning nobody saw counts as long. */
 function wantsRest({ failed, since, finish }: Pane, working: number | null): boolean {
