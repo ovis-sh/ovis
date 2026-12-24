@@ -126,8 +126,8 @@ function asked(on: Omit<Dialog, "asked">, head: readonly string[][], columns: nu
   // under several choices stands the row that hands them in
   const submits = many && /^\s*(?:Submit|Next)$/.test(last.more.pop() ?? "");
   if (rows.length < 2 || head.length === 0 || many !== submits || (!many && rows.some(({ ticked }) => ticked !== null))) return null;
-  // who comes back to a question finds a ✔ behind the answer
-  const taken = rows.map(({ label, more, ticked }, at) => ticked ?? / ✔$/.test(at < rows.length - 1 ? label : [label, ...more].at(-1)!)), own = taken.pop() ? ownIn(last) : null;
+  // who comes back to a question finds a ✔ behind the answer, and own words where they were, also beside another answer
+  const taken = rows.map(({ label, more, ticked }, at) => ticked ?? / ✔$/.test(at < rows.length - 1 ? label : [label, ...more].at(-1)!)), own = taken.pop() || (!many && on.cursor < rows.length - 1 && !PLACEHOLDERS.includes(joined(ownIn(last)))) ? ownIn(last) : null;
   const given = { options: taken.flatMap((is, at) => is ? [String(at + 1)] : []), text: own && joined(own) };
   return {
     ...on, cursor: onSubmit ? rows.length : on.cursor, write: rows.length - 1, submit: many ? rows.length : null,
