@@ -140,7 +140,8 @@ export function controlling(command: readonly string[], socket: string, terminal
       }
     };
     return {
-      over: Promise.allSettled([child.exited, read()]),
+      // one that says what nobody can read is held no longer
+      over: Promise.all([child.exited, read().catch(() => child.kill())]),
       type: (bytes) => say(...Buffer.from(bytes).toString("latin1").split(REPORTS).flatMap((part) => part.startsWith("\x1b[200~") ? part : inPieces(part)).flatMap((part) => said(part, grid.rows) ?? [])),
       size,
       paint: () => size(grid),

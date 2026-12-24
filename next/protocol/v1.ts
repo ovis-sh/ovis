@@ -303,8 +303,8 @@ export type Changed = z.infer<typeof Changed>;
 
 /**
  * What opens the WebSocket /v1/panes/:pane/terminal, in its address. Binary frames on it are the terminal's own bytes:
- * what it prints one way, what somebody types the other, a paste in brackets whole in one of them. Text frames are the
- * words below.
+ * what it prints one way, what somebody types the other, a key, a report of the mouse and a paste in brackets each whole
+ * in one of them. Text frames are the words below.
  *
  *   viewer         an id this viewer makes up and keeps while it shows the terminal, over every connection it needs for that
  *   seen           how many frames of the screen it has shown so far: the binary ones, `screen` and `shown`. It comes back

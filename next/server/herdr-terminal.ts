@@ -47,17 +47,19 @@ export interface Asked {
 const least = ({ columns, rows }: Grid): Grid => ({ columns: Math.max(4, columns), rows: Math.max(2, rows) });
 
 const PLACE = new RegExp(`${"\x1b"}\\[(\\d+);(\\d+)H`);
+/** Letters that may have two cells: from the Korean ones on, but for dots, lines, blocks and Braille. */
+const MAYBE_TWO = /(?![\u2010-\u2027\u2500-\u259f\u2800-\u28ff])[\u1100-\u{10ffff}]/gu;
 /**
  * Whether an update paints every cell of a screen of this size, and none beside it: it may have been painted before the
- * size it has now. A letter from the Korean ones on may have two cells, and herdr says the place of what stands after it.
+ * size it has now. herdr says the place of what stands after a letter that may have two cells.
  */
 function isWhole(update: string, { columns, rows }: Grid): boolean {
   /** For each row the first cell after those that are painted. */
   const next = new Map<number, number>(), parts = Buffer.from(update, "latin1").toString().split(PLACE);
   for (let at = 1; at < parts.length; at += 3) {
-    const row = Number(parts[at]), column = Number(parts[at + 1]), text = Bun.stripANSI(parts[at + 2]!), { length } = text.replace(/[\u1100-\u{10ffff}]/gu, "  ");
+    const row = Number(parts[at]), column = Number(parts[at + 1]), text = Bun.stripANSI(parts[at + 2]!), { length } = text.replace(MAYBE_TWO, "  ");
     if (length === 0) continue;
-    if (row > rows || column + text.replace(/[\u1100-\u{10ffff}]|\p{M}|\p{Cf}/gu, "").length > columns + 1) return false;
+    if (row > rows || column + text.replace(MAYBE_TWO, "").replace(/\p{M}|\p{Cf}/gu, "").length > columns + 1) return false;
     if (column <= (next.get(row) ?? 1)) next.set(row, column + length);
   }
   return Array.from({ length: rows }, (_, row) => next.get(row + 1) ?? 0).every((end) => end > columns);
@@ -207,6 +209,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   };
   const follow = (): void => {
     moving ??= (async () => {
+      await writing;
       await letGo();
       await Bun.sleep(LAID_OUT_MS);
       // asked again at the next look where herdr did not say
@@ -225,17 +228,19 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     place = now;
     follow();
   };
-  /** Settles once herdr has all that was typed. */
-  let typed: Promise<unknown> = Promise.resolve();
+  /** Settles once herdr has all that was typed; and all that was given to the hold there is, which goes no sooner. */
+  let typed: Promise<unknown> = Promise.resolve(), writing: Promise<unknown> = typed;
   const type = async (bytes: Uint8Array): Promise<void> => {
     do {
       await moving;
       await ready.promise;
     } while (moving);
     if (over) throw new Error("herdr's terminal is over");
-    const { promise } = letIn;
-    await hold.type(pastes(bytes));
-    if (!await promise) throw new Error("herdr did not let anybody in to type");
+    const { promise } = letIn, done = Promise.resolve(hold.type(pastes(bytes))).then(async () => {
+      if (!await promise) throw new Error("herdr did not let anybody in to type");
+    });
+    writing = done.catch(() => {});
+    await done;
   };
   const looking = setInterval(() => void seePlace(), LOOK_MS);
   const stop = (): void => {
@@ -260,7 +265,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     },
     type(bytes) {
       const done = type(bytes);
-      typed = Promise.allSettled([typed, done]);
+      typed = Promise.allSettled([typed, done]).then(() => {});
       return done;
     },
     size(next) {

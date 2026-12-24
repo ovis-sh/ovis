@@ -162,16 +162,20 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         }
       };
       /**
-       * herdr tells the rows, and the place it has for the pane, which a scrollbar and maybe borders take from. While no
-       * window of its own is open, other rows than that place has are what somebody left who looked: the place is the size
-       * to go by. With one the rows count: of two windows it tells the places in the one in front. Borders are where there
-       * are several panes, and only a window shows whether somebody wants them around a single one.
+       * herdr tells the rows, and the place it has for the pane, which a scrollbar and maybe borders take from. With a
+       * window of its own open the rows count: of two it tells the places in the one in front. While none is, they may be
+       * what somebody left who looked, and the place is the size to go by: several panes have borders, unless one has all
+       * the rows of its place. A pane that shares a border with the one under it has only its upper one.
        */
       const size = async (): Promise<Grid> => {
         const { scroll, area, rect: { width, height, panes } } = await stands(), rows = scroll?.viewport_rows ?? 0, open = hasWindow(area);
-        // a pane that shares a border with the one under it has only its upper one
-        const framed = (open || panes > 1) && (rows === height - 2 || rows === height - 1);
-        return { columns: width - (framed ? 3 : 1), rows: rows && (framed || open) ? rows : height };
+        const near = rows === height - 2 || rows === height - 1, framed = open ? near : panes > 1 && rows !== height;
+        // a full screen has no scrollbar, which nobody tells: it is as wide as what stands there
+        const shown = (await text(pane_id, { source: "visible", format: "ansi", strip_ansi: false })).split("\n").map((line) => Bun.stringWidth(line));
+        return {
+          columns: Math.min(width, Math.max(width - (framed ? 3 : 1), ...shown)),
+          rows: rows && (open || (framed && near)) ? rows : height - (framed ? 2 : 0),
+        };
       };
       return await herdrTerminal({
         hold: (windows ? controlling : attaching)(command, socket, terminal), size: () => windows ? size() : sizeOf(shell),

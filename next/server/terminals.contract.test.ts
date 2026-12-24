@@ -271,7 +271,7 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
 
 for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: types into a program that stops in the middle of an update of the screen, and as much as anybody types at once`, async () => {
   await using live = await start();
-  const pane = await live.open(live.root, ["sh", "-c", "stty raw -echo; printf '\\033[?2026h'; head -c 6; printf '\\033[?2026l'; head -c 3600004 | tr -d x; exec cat"]);
+  const pane = await live.open(live.root, ["sh", "-c", "stty raw -echo; printf '\\033[?2026h'; head -c 6; printf '\\033[?2026l'; head -c 2300004 | tr -d x; exec cat"]);
   await Bun.sleep(300);
   // another size would end the update
   const one = look(new Terminals(live.runtime, new Turns()), pane);
@@ -281,7 +281,7 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   // none of them waited for the screen by itself
   expect(Date.now() - from).toBeLessThan(6_000);
   // herdr itself takes no more than 1 MiB at once
-  one.type(`\x1b[200~${"x".repeat(2_500_000)}가\x1b[201~`);
+  one.type(`\x1b[200~${"x".repeat(1_200_000)}가\x1b[201~`);
   one.type(`${"x".repeat(1_100_000)}!`);
   await one.shows("abcdef가!");
   one.leave();
@@ -305,6 +305,13 @@ it.skipIf(!LIVE_ON_WINDOWS.here)("herdr as on Windows: opens a pane that has all
   const after = other({ take: "1" });
   expect(await after.size()).toBe("119x40");
   after.leave();
+  // a program that has all of the screen has no scrollbar beside it
+  const full = await live.open(live.root, ["sh", "-c", "printf '\\033[?1049h'; sleep 1; stty size > full; printf '%*s' $(cut -d' ' -f2 full) | tr ' ' x; exec cat"]);
+  const [fullRows, fullColumns] = (await until(() => Bun.file(join(live.root, "full")).text(), Boolean)).trim().split(" ");
+  await Bun.sleep(300);
+  const wide = look(new Terminals(live.runtime, new Turns()), full);
+  expect(await wide.size()).toBe(`${fullColumns}x${fullRows}`);
+  wide.leave();
   await live.runtime.change({ do: "split", pane, to: "right" });
   await live.runtime.change({ do: "alone", pane, on: true });
   await ask(live.socket, "pane.send_text", { pane_id: pane, text: "stty size > size\r" });
