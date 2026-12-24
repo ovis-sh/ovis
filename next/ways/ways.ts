@@ -1604,6 +1604,7 @@ export const WAYS: Ways = {
   } },
 
   "however many agents work, the browser has no more layers to put together for each frame": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
     await open("/next/pane/pay");
     const cdp = await page.context().newCDPSession(page), working = page.getByRole("img", { name: "Working" });
     let layers = 0;
@@ -1613,6 +1614,8 @@ export const WAYS: Ways = {
     pc.put({ ...pc.entities.get("pc") as Pc, workspaces: [...(pc.entities.get("pc") as Pc).workspaces, "many"] }, { kind: "workspace", id: "many", name: "many", panes: ids, tabs: ids },
       ...ids.map((id): Pane => ({ kind: "pane", id, agent: { id: "claude", name: "Claude Code" }, status: "done", title: id, folder: "/home/me/shop" })), ...ids.map((id): Tab => ({ kind: "tab", id, name: null, shape: { pane: id }, alone: null })));
     await see(page.getByText("w11").first());
+    await see(page.getByRole("combobox"));
+    await see(page.getByText("원인은 재시도였습니다."));
     const before = await working.count();
     await until(async () => { const had = layers; await Bun.sleep(500); return had > 0 && layers === had; });
     const quiet = layers;

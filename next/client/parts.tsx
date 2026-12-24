@@ -62,16 +62,19 @@ export function StatusSign({ status, failed = false, background = false }: { sta
  * a layer of its own, and with forty of them each frame of a chat that is scrolled took the browser four times as long to put together.
  */
 const breathing = new Set<HTMLElement>();
-const isOut = (): boolean => performance.now() % 2000 >= 1000;
+/** A timer may come a moment early: that is the next second already. */
+const now = (): number => performance.now() + 5;
+const isOut = (at: number): boolean => at % 2000 >= 1000;
 let turning: ReturnType<typeof setTimeout> | undefined;
 const turn = (): void => {
-  for (const sign of breathing) sign.toggleAttribute("data-out", isOut());
-  turning = breathing.size > 0 ? setTimeout(turn, 1000 - performance.now() % 1000) : undefined;
+  const at = now();
+  for (const sign of breathing) sign.toggleAttribute("data-out", isOut(at));
+  turning = breathing.size > 0 ? setTimeout(turn, 1000 - at % 1000) : undefined;
 };
 const breathe = (sign: HTMLElement): (() => void) => {
   breathing.add(sign);
-  sign.toggleAttribute("data-out", isOut());
-  turning ??= setTimeout(turn, 1000 - performance.now() % 1000);
+  sign.toggleAttribute("data-out", isOut(now()));
+  turning ??= setTimeout(turn, 1000 - now() % 1000);
   return () => { breathing.delete(sign); };
 };
 

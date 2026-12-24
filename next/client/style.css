@@ -83,9 +83,11 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 
 @keyframes spin { to { transform: rotate(1turn); } }
 /* What says that an agent works moves for hours: in steps, so that it draws a few times a second and not sixty. The signs of
-   the list are many, and take no layer each (parts.tsx); in a chat only see-through and place move, which the browser does without the page. */
+   the list are many, and take no layer each (parts.tsx); in a chat only places move, which the browser does without the page. */
 .breathes { background: var(--working); transition: background-color .2s steps(6); }
 .breathes[data-out] { background: color-mix(in srgb, var(--working) 68%, transparent); }
+/* iOS before 16.2 */
+@supports not (color: color-mix(in srgb, red, red)) { .breathes[data-out] { opacity: .68; } }
 @keyframes billow { 0%, 100% { transform: var(--at-0); } 25% { transform: var(--at-1); } 50% { transform: var(--at-2); } 75% { transform: var(--at-3); } }
 /* a band of the ground goes over the words */
 .shines { position: relative; overflow: hidden; }
@@ -179,4 +181,4 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .shadow-menu[data-open] { transform-origin: var(--transform-origin, center); animation: opens .12s ease-out; }
 @keyframes opens { from { opacity: 0; scale: .97; } }
 /* what goes round without an end would flicker instead */
-@media (prefers-reduced-motion: reduce) { .breathes[data-out] { background: var(--working); } *, ::before, ::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .breathes[data-out] { background: var(--working); opacity: 1; } *, ::before, ::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
