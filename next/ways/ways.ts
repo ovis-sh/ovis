@@ -2308,6 +2308,11 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "More", exact: true }).tap();
     await tap(page.getByRole("button", { name: "Alerts on this device Off" }));
     await see(said);
+    // on an iPad held upright it would leave the tabs no room
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await page.getByRole("button", { name: "More", exact: true }).tap();
+    await see(page.getByRole("menuitem", { name: "Alerts on this device Off" }));
+    await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 1280, height: 800 });
     await gone(said);
     await page.locator(".pane header").getByRole("button", { name: "Alerts on this device" }).click();
