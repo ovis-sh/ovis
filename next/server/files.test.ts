@@ -59,6 +59,7 @@ it("gives a folder, a file and the part of a film that is asked for", async () =
   const long = put(join(shop, "long.log"), "line\n".repeat(500_000));
   expect(await why(files.read(long, shop))).toBe("too_large");
   expect(await (await files.read(long, shop, { range: "bytes=-5" })).text()).toBe("line\n");
+  expect(await why(files.read(long, shop, { range: "all of it" }))).toBe("too_large");
 });
 
 it("writes over the text somebody read and over no other", async () => {
@@ -92,6 +93,9 @@ it("answers over /v1 with the tag to save with, refuses a stale one with the new
   const etag = (await ask()).headers.get("etag")!, save = (tag: string, body: string) => ask({ method: "PUT", headers: { "if-match": tag }, body });
   const saved = await save(etag, "new\n"), stale = await save(etag, "old\n");
   expect([saved.status, stale.status, stale.headers.get("etag"), readFileSync(pay, "utf8")]).toEqual([204, 412, saved.headers.get("etag"), "new\n"]);
+  // who lost the right to it while they waited reads and writes nothing
+  const ends = async (init: RequestInit): Promise<number> => (await next.fetch(new Request("http://pc/v1/files?pane=p&path=src/pay.ts", init), (end) => { end(); return () => {}; }))!.status;
+  expect([await ends({}), await ends({ method: "PUT", headers: { "if-match": saved.headers.get("etag")! }, body: "late\n" }), readFileSync(pay, "utf8")]).toEqual([403, 403, "new\n"]);
   expect([(await ask({ method: "PUT", body: "x" })).status, (await ask({ method: "DELETE" })).status, (await ask({ headers: { "sec-fetch-site": "same-site" } })).status]).toEqual([428, 405, 403]);
 });
 

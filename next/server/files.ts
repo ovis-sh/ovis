@@ -23,6 +23,8 @@ const SECRET = /^(?:\.env(?:\..*)?|.*\.key|devices\.json)$/i;
 const homes = (): string[] => [homedir(), process.env["HOME"]].filter((home) => home !== undefined && isAbsolute(home)) as string[];
 const WINDOWS = process.platform === "win32";
 
+/** A device whose access ended while it was answered. */
+export const revoked = (): Refused => new Refused(403, "revoked", "This device has no access any more");
 const secret = (): Refused => new Refused(403, "secret", "Ovis does not open keys, passwords and its own records");
 const inside = (folder: string, path: string): boolean => {
   const way = relative(folder, path);
@@ -53,8 +55,8 @@ export class Files {
       const info = await file.stat({ bigint: true }), size = Number(info.size);
       const start = await part(file, 0, Math.min(size, MOST_EDITED)), text = isText(start, start.length < size);
       const type = typeOf(real, text), whole = start.length === size;
-      if (type === "text/plain" && size > MOST_TEXT && !range && !download) throw new Refused(413, "too_large", "This text is too long to show at once");
       const wanted = range === null ? null : rangeOf(range, size);
+      if (type === "text/plain" && size > MOST_TEXT && !wanted && !download) throw new Refused(413, "too_large", "This text is too long to show at once");
       const headers = new Headers({
         "content-type": type === "text/plain" ? "text/plain; charset=utf-8" : type,
         "content-disposition": `${download || type === "application/octet-stream" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(basename(real)).replace(/['()*]/g, (sign) => `%${sign.charCodeAt(0).toString(16)}`)}`,
@@ -79,8 +81,9 @@ export class Files {
   /**
    * Writes `text` over the file, which must still be the one that `tag` names, and answers its new tag. Only a text below
    * the pane's folder. It is written into the file as it stands, so that its owner, its rights and its lists stay too.
+   * `access` ends when who asks may write no more: a save that still waits is then not made.
    */
-  async write(path: string, folder: string, tag: string, text: Uint8Array): Promise<string> {
+  async write(path: string, folder: string, tag: string, text: Uint8Array, access?: AbortSignal): Promise<string> {
     if (text.length > MOST_EDITED) throw new Refused(413, "too_large", "This text is too long to edit here");
     if (!isText(text)) throw new Refused(415, "no_text", "Only text can be written here");
     // one after the other: two that began with the same text would both find it unchanged
@@ -93,6 +96,7 @@ export class Files {
         const before = await part(file, 0, Math.min(size, MOST_EDITED + 1));
         if (before.length > MOST_EDITED || !isText(before)) throw new Refused(415, "no_text", "Only a short text can be edited here");
         if (tagOf(before) !== tag.replace(/^W\//, "")) throw new Refused(412, "changed", "The file has changed since it was opened", tagOf(before));
+        if (access?.aborted) throw revoked();
         try { await put(file, text); } catch (error) {
           await put(file, before).catch(() => { /* the first fault is the one to tell */ });
           throw error;
@@ -253,7 +257,11 @@ function stream(file: FileHandle, from: number, to: number, until: Until | undef
     await file.close();
   };
   return new ReadableStream<Uint8Array>({
-    start(reader) { released = until?.(() => { if (open) reader.error(new Error("The right to this file ended")); void close().catch(() => {}); }) ?? released; },
+    start(reader) {
+      released = until?.(() => { if (open) reader.error(new Error("The right to this file ended")); void close().catch(() => {}); }) ?? released;
+      // it had ended before it was heard of
+      if (!open) released();
+    },
     async pull(reader) {
       try {
         const bytes = await part(file, at, Math.min(PART, to - at));
