@@ -59,7 +59,9 @@ it("reads what pi, OmO and Antigravity run under their boxes", async () => {
   const known = { model: model("a/b", "b"), effort: "low" };
   expect([omoRuns(at("0.0%/128k (auto)", "x • high"), known), omoRuns(at("0.0%/128k (auto)", "x • high"), null)]).toEqual([known, {}]);
   // but for how full it is, which pi says there alone, and does not know after it shortened a conversation
-  expect([piRuns(at("0.0%/128k (auto)", "x • high"), known), piRuns(at("?/128k (auto)", "x • high"), null), piRuns("", known)]).toEqual([{ ...known, context }, { context: null }, known]);
+  expect([piRuns(at("0.0%/128k (auto)", "x • high"), known), piRuns(at("?/128k (auto)", "x • high"), null)]).toEqual([{ ...known, context }, { context: null }]);
+  // a narrow pane cuts the name first. What cannot be read any more, or has no model, is not as full as it was
+  expect([piRuns(at("↑12k ↓3k 62.5%/128k (auto)", "  a-long-na"), null), piRuns(at("↑12k ↓3k R1.2M W20k $0.12 62.5%/1…", ""), null), piRuns(at("0.0%/0 (auto)", "no-model"), null)]).toEqual([{ context: { used: 80_000, window: 128_000 } }, { context: null }, { context: null }]);
 });
 
 it("takes no line for its own where a question of OmO's waits for the next words, and leaves out the sign an extension of pi's puts there", async () => {

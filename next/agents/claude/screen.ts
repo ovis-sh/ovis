@@ -217,7 +217,8 @@ export function input(screen: Screen): "empty" | "draft" | null {
   return grey === undefined ? null : grey === null ? "draft" : "empty";
 }
 
-const underBox = (screen: Screen): string[] => { const lines = linesOf(screen); return lines.slice(lines.findLastIndex((line) => openingRule(line) !== null) + 1); };
+/** Without the mode of its editor, for who types as in vim. */
+const underBox = (screen: Screen): string[] => { const lines = linesOf(screen); return lines.slice(lines.findLastIndex((line) => openingRule(line) !== null) + 1).map((line) => line.replace(/^( *)-- [A-Z ]+ -- /, "$1")); };
 /** The mode it is in, which stands under its box whatever it is: "manual", "plan" or "auto mode", "accept edits". A dialog covers it. */
 export const modeOf = (screen: Screen): string | undefined => box(screen) ? underBox(screen).flatMap((line) => /^ *(?:⏸|⏵⏵) (\S.*?) on\b/.exec(line)?.[1] ?? []).at(-1) : undefined;
 

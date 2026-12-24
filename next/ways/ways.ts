@@ -739,6 +739,18 @@ export const WAYS: Ways = {
     ok(await box(page).evaluate((element) => element === document.activeElement));
     await page.locator(".scroller").first().tap({ position: { x: 3, y: 40 } });
     await gone(page.getByText("Context 84% left · 42k of 258k tokens"));
+    // what somebody writes is not covered by it, and Escape stops no agent as long as it is open
+    const number = page.getByText("Context 84% left · 42k of 258k tokens");
+    pc.change("pay", { status: "working" });
+    await ring.tap();
+    await see(number);
+    await box(page).pressSequentially("wait");
+    await gone(number);
+    await ring.tap();
+    await see(number);
+    await box(page).press("Escape");
+    await gone(number);
+    deepEqual(pc.typed, []);
     runs({ context: { used: 1_100_000, window: 1_000_000 }, plans: false });
     await see(page.getByRole("button", { name: "Context 0% left · 1.1M of 1M tokens" }));
     await gone(plans);

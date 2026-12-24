@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import * as z from "zod/mini";
+import type { Runs } from "../../protocol/v1.ts";
 import type { Records } from "../agent.ts";
 import { homedir, readJson } from "../homes.ts";
 import { modelOf, runsAfter } from "./models.ts";
@@ -74,7 +75,7 @@ function tell(line: Json): Told[] {
   const answered = (text: string): Told[] => {
     // somebody may have pasted such a line into a message
     const words = printed(text), runs = words && typeof line["permissionMode"] !== "string" && /^\s*<local-command-stdout>[^]*<\/local-command-stdout>\s*$/.test(text) ? runsAfter(Bun.stripANSI(words)) : null;
-    return [...note(words, { of: "output" }), ...runs ? [{ type: "runs" as const, runs }] : []];
+    return [...note(words, { of: "output" }), ...runs ? [{ type: "runs" as const, runs: { ...runs, ...runs.model && { context: null } } }] : []];
   };
   /** The report of a subagent. Up to three lines tell it: one waits, one is read, and a hand-back comes on its own. */
   const reported = (name: string, text: string, outcome: NoteKind, run = ""): Told[] => [{ type: "note", at, of: "task", ...outcome, text, same: `task.${name}.${Bun.hash(run + text).toString(36)}` }];
@@ -151,9 +152,9 @@ function tell(line: Json): Told[] {
   }
 }
 
-/** What an answer ran at, and how much it had to read. Claude Code signs what it says itself as `<synthetic>`. `read` below knows the window. */
+/** What an answer ran at, and how much it had to read; another model counts that anew. Claude Code signs what it says itself as `<synthetic>`. `read` below knows the window. */
 const ranOn = (line: Json): Told[] => {
-  const { model = "", usage = {} }: Json = line["message"], used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].reduce((sum, key) => sum + (Number(usage[key]) || 0), 0);
+  const { model: named, usage }: Json = line["message"], model: string = named ?? "", used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].reduce((sum, key) => sum + (Number(usage?.[key]) || 0), 0);
   return /^<|^$/.test(model) ? [] : [{ type: "runs", runs: { model: modelOf(model), ..."effort" in line && { effort: line["effort"] ?? null }, ...used > 0 && { context: { used, window: 0 } } } }];
 };
 const planning = ({ permissionMode: mode }: Json): Told[] => typeof mode === "string" ? [{ type: "runs", runs: { plans: mode === "plan" } }] : [];
@@ -196,13 +197,20 @@ const kept = jsonlRecords({
   place: (line) => typeof line["uuid"] !== "string" || line["isSidechain"] ? null
     : { id: line["uuid"], parent: line["parentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined },
 });
+/** By record, what its newest answer read and at which model: the window may be told only after it. null where there is none. */
+const newest = new Map<string, { used: number; model: string | undefined } | null>();
+async function contextOf(record: string): Promise<Runs["context"]> {
+  const last = newest.get(record), window = last ? await windowOf(record, last.model) : null;
+  return window === null ? null : { used: last!.used, window };
+}
 export const records: Records = {
   ...kept,
-  async read(record, from) {
+  mark: async (record) => `${await kept.mark(record)} ${(await contextOf(record))?.window ?? ""}`,
+  async read(record, from = {}) {
     const stretch = await kept.read(record, from), { context, model } = stretch?.runs ?? {};
-    if (!context) return stretch;
-    const window = await windowOf(record, model?.id);
-    return { ...stretch!, runs: { ...stretch!.runs, context: window === null ? null : { ...context, window } } };
+    if (!stretch || "before" in from) return stretch;
+    if (context !== undefined || !("after" in from)) newest.set(record, context ? { used: context.used, model: model?.id } : null);
+    return newest.has(record) ? { ...stretch, runs: { ...stretch.runs, context: await contextOf(record) } } : stretch;
   },
   async own({ processes }, records) {
     for (const { pid } of processes) {

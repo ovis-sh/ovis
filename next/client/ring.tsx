@@ -1,5 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { ClipboardList } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { Runs } from "../protocol/v1.ts";
 import { language } from "./words.ts";
 
@@ -20,10 +21,19 @@ export const Standing = ({ plans, context }: Pick<Runs, "plans" | "context">) =>
 /** Drawn without its number, which a press tells. */
 function Ring({ used, window }: { used: number; window: number }) {
   const left = Math.max(0, Math.min(100, Math.round((1 - used / window) * 100))), says = WORDS.left(left, short(used), short(window));
-  return <Popover.Root>
+  const [open, setOpen] = useState(false);
+  // the box keeps the keyboard: what is typed there is not covered, and Escape closes this and stops no agent
+  useEffect(() => {
+    if (!open) return;
+    const heard = new AbortController(), { signal } = heard, close = (): void => setOpen(false);
+    document.addEventListener("input", close, { signal });
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }, { signal, capture: true });
+    return () => heard.abort();
+  }, [open]);
+  return <Popover.Root open={open} onOpenChange={setOpen}>
     <Popover.Trigger className={`relative flex-none rounded-full after:absolute after:-inset-2 touch:after:-inset-x-2.5 touch:after:-inset-y-3.75 ${left <= 20 ? "text-blocked" : left <= 35 ? "text-notice" : "text-dim hover:text-strong"}`} aria-label={says} title={says}
-      // a finger leaves the keyboard of the box where it is
-      onPointerDown={(event) => { if (event.pointerType === "touch") event.preventDefault(); }}>
+      // the keyboard of the box stays where it is
+      onMouseDown={(event) => event.preventDefault()}>
       <svg viewBox="0 0 16 16" className="size-3.5" fill="none" strokeWidth={2.5} aria-hidden>
         <circle cx={8} cy={8} r={RADIUS} className="stroke-line-strong" />
         <circle cx={8} cy={8} r={RADIUS} stroke="currentColor" strokeLinecap="round" strokeDasharray={`${ROUND * (100 - left) / 100} ${ROUND}`} transform="rotate(-90 8 8)" />
