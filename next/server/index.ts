@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Counting, type Detail, type Event, type Failure, type Load, Message, ModelChange, type Models, type Receipt, Seen, Stop, Told, type Uploaded } from "../protocol/v1.ts";
+import { AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Counting, type Detail, type Event, type Failure, type Load, Message, ModelChange, type Models, type Receipt, Seen, Stop, Tapped, Told, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts } from "./alerts.ts";
@@ -44,6 +44,8 @@ export interface Host {
   access(owner: string | null): Access;
   /** Nobody wants to hear of this pane. */
   muted(pane: string): boolean;
+  /** The other PCs it passes requests on to, in the order they are listed. */
+  others(): { id: string; name: string }[];
   counts?: Counts;
 }
 
@@ -72,7 +74,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined, host ? () => host.others() : undefined)): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const turns = new Turns(), terminals = new Terminals(runtime, turns);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
@@ -167,7 +169,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   let here = -Infinity;
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
-  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS, () => counts?.alert("delivered"));
+  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS, counts);
   void alerts?.follow();
 
   async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
@@ -190,13 +192,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     const { used = [], shown, since, seen, off, opened } = told.data;
     // the word of a page that has not heard yet that somebody turned the counts off: the answer says so, and it is told again
     const stale = since !== undefined && since !== counts?.now().since;
+    if (off && !drives) return failure(403, "read_only", "This device can only watch");
     if (drives) {
       // what comes with the word that the notice was seen is from before it
       if (off) counts?.off(); else if (seen !== undefined) counts?.told(seen); else if (since !== undefined && !stale) counts?.used(request, used.filter(isPressed), shown);
     }
     if (opened !== undefined && !stale) counts?.opened(request, opened);
     const { untold, since: now } = counts?.now() ?? { untold: false, since: null };
-    return Response.json({ untold: untold && drives, since: now } satisfies Counting);
+    return Response.json({ untold: untold && drives, since: drives ? now : null } satisfies Counting);
   }
 
   return {
@@ -218,8 +221,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
       if (pathname === "/v1/alerts/opened") {
-        const refused = use("POST");
-        if (!refused) counts?.alert("opened");
+        const refused = use("POST"), tapped = refused ? null : Tapped.safeParse(await request.json().catch(() => null));
+        if (tapped?.success && tapped.data.since === counts?.now().since) counts.alert("opened");
         return refused ?? new Response(null, { status: 204 });
       }
       if (pathname === "/v1/alerts") return alert(request, searchParams.get("endpoint"), owner);

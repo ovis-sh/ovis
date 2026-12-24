@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type { Alert, AlertWishes, Entity, Event, Pane, Question } from "../protocol/v1.ts";
 import { keyOf } from "../protocol/v1.ts";
 import { plain } from "../protocol/plain.ts";
+import type { Counts } from "./counts.ts";
 import type { List } from "./list.ts";
 import { writePrivate } from "./private.ts";
 import type { Push } from "./push.ts";
@@ -33,9 +34,9 @@ export class Alerts {
   #begun = false;
 
   /**
-   * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now. `delivered` hears of each call that a device was sent.
+   * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now. `counts` hears of each call that a device was sent.
    */
-  constructor(private readonly push: Push, private readonly file: string, private readonly list: Pick<List, "listen">, private readonly busy: () => boolean, private readonly delivered = (): void => {}) {}
+  constructor(private readonly push: Push, private readonly file: string, private readonly list: Pick<List, "listen">, private readonly busy: () => boolean, private readonly counts?: Pick<Counts, "alert" | "now">) {}
 
   /** The list is listened to while a device wants alerts, and never otherwise. To be called when that may have changed. */
   follow(): Promise<void> {
@@ -106,7 +107,7 @@ export class Alerts {
         if (call.to.includes(device.endpoint) || !wants(device.wishes) || now < call.due - early) continue;
         call.to.push(device.endpoint);
         this.#keep();
-        void this.push.send(device.endpoint, alertOf(call, device), { lasting: call.kind !== "finished", still: () => this.#calls.get(call.pane.id) === call }).then((taken) => { if (taken) this.delivered(); });
+        void this.push.send(device.endpoint, { ...alertOf(call, device), since: this.counts?.now().since ?? undefined }, { lasting: call.kind !== "finished", still: () => this.#calls.get(call.pane.id) === call }).then((taken) => { if (taken) this.counts?.alert("delivered"); });
       }
     }
   }

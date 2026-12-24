@@ -67,7 +67,8 @@ test("a page tells its own presses, and none from before the counts were turned 
   await tell({ used: ["to_next"] });
   expect(today().narrow?.counts).toEqual({ usage_open: 1, view_chat_claude: 1 });
   visits.length = 0;
-  expect(await tell({ since, opened: "browser", used: ["to_next"], off: true }, false)).toEqual({ untold: false, since });
+  expect(await tell({ since, opened: "browser", used: ["to_next"] }, false)).toEqual({ untold: false, since: null });
+  expect(await tell({ off: true }, false)).toMatchObject({ error: { code: "read_only" } });
   expect([visits.length, today().narrow?.counts]).toEqual([1, { usage_open: 1, view_chat_claude: 1 }]);
   expect(await tell({ off: true })).toEqual({ untold: false, since: null });
 });

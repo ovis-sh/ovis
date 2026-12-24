@@ -1,4 +1,5 @@
 import { ownerAccess, type Access } from "./access.ts";
+import { nextPath } from "./auth.ts";
 import type { DeviceStore } from "./devices.ts";
 import type { HostTarget } from "../machines/machine-routing.ts";
 import { textEditAllowed } from "../files/file-edit.ts";
@@ -111,13 +112,15 @@ export class PermissionManager {
     const { funnel } = facts;
     const mutating = mutatingMethod(method);
     const path = target.kind === "machines" ? target.path : pathname.startsWith("/api/") ? pathname.slice(5) : "";
+    // the new Ovis of this PC or of another one behind it: a watcher here watches there too
+    const next = nextPath(pathname);
     // Watchers may change their own alert preferences and report connection metadata.
     const ownPreferences = pathname === "/api/auth" || pathname === "/api/push/subscribe" || pathname === "/api/push/status" || pathname === "/api/connection-diagnostics" || pathname === "/v1/alerts" || pathname === "/v1/here" || pathname === "/v1/counts";
     const ownLink = facts.provisional && method === "POST" && pathname === "/api/account/link";
-    if (this.readOnly && (readNeedsDrive(path) || pathname.startsWith("/v1/") && !NEXT_WATCHED.test(pathname) || mutating && !ownPreferences && !ownLink)) {
+    if (this.readOnly && (readNeedsDrive(path) || next !== null && !NEXT_WATCHED.test(next) || mutating && !ownPreferences && !ownLink)) {
       return { route: "watch-refusal", code: "read_only", message: "this device can only watch" };
     }
-    if ((path === "fs/text" || pathname === "/v1/files" && mutating) && !textEditAllowed(access)) {
+    if ((path === "fs/text" || next === "/v1/files" && mutating) && !textEditAllowed(access)) {
       return { route: "drive-refusal", code: "drive_only", message: "Only a device that drives this PC can edit its files" };
     }
     // the account's members are standing access, like devices: never an open LAN window's

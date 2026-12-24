@@ -473,7 +473,7 @@ export type AlertDevice = z.infer<typeof AlertDevice>;
  * device's own words.
  */
 export const Alert = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("call"), language, tag: z.string(), mark: z.string(), pane: id, title: z.string(), text: z.string(), question: z.optional(id), buttons: z.optional(z.array(z.object({ option: id, label: z.string() }))) }),
+  z.object({ kind: z.literal("call"), language, tag: z.string(), mark: z.string(), pane: id, title: z.string(), text: z.string(), question: z.optional(id), buttons: z.optional(z.array(z.object({ option: id, label: z.string() }))), since: z.optional(z.number()) }),
   z.object({ kind: z.literal("over"), language, tag: z.string(), mark: z.string() }),
 ]);
 export type Alert = z.infer<typeof Alert>;
@@ -482,15 +482,16 @@ export type Alert = z.infer<typeof Alert>;
  * POST /v1/counts, what a page tells for the anonymous counts, by the names in counted.ts: what was used and shown there
  * since it told last; that it was `opened` or looked at again, on which kind of screen, as today's client names it; that the
  * notice of the counts was `seen` on it, by the number of its words; or that somebody turned them `off`. A device that may
- * only watch tells only the second. Every request that is counted says with `x-ovis-screen` from how wide a window it
+ * only watch tells only the second, and hears a `since` of null. Every request that is counted says with `x-ovis-screen` from how wide a window it
  * comes, `narrow` (640 pixels at most) or `wide`; without it nothing of it is. `untold`: nothing is counted yet, as nobody
  * was shown the notice. `since` is null while nothing is counted, and another one after somebody turned the counts off:
  * what was used and shown goes with the one it was gathered under, and what a page has from before is not taken.
  *
- * POST /v1/alerts/opened, without a body: somebody tapped an alert.
+ * POST /v1/alerts/opened: somebody tapped an alert that was sent under this `since`. One without it is not told.
  */
 export const Told = z.object({ opened: z.optional(z.string()), used: z.optional(z.array(z.string()).check(z.maxLength(100))), shown: z.optional(z.array(z.string()).check(z.maxLength(100))), since: z.optional(z.number()), seen: z.optional(z.number()), off: z.optional(z.literal(true)) });
 export type Told = z.infer<typeof Told>;
+export const Tapped = z.object({ since: z.number() });
 export const Counting = z.object({ untold: z.boolean(), since: z.nullable(z.number()) });
 export type Counting = z.infer<typeof Counting>;
 
