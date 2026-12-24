@@ -6,9 +6,9 @@ import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.t
 /** Who has no device of their own here: let in because nothing on this PC is locked. */
 const OPEN = "open";
 
-/** What the owner of an alert may do now, for next/server: a device paired to watch gets the alert, never its buttons. */
-export const alertAccess = (devices: Pick<DeviceStore, "gated" | "has" | "canDrive">) => (owner: string | null): "all" | "watch" | null =>
-  owner === null || (owner === OPEN && !devices.gated) ? "all" : owner === OPEN || !devices.has(owner) ? null : devices.canDrive(owner) ? "all" : "watch";
+/** What the owner of an alert may do now, for next/server: a device paired to watch gets the alert, never its buttons. While a removal could not be written nobody knows whose it was, and only this PC itself is let in. */
+export const alertAccess = (devices: Pick<DeviceStore, "gated" | "failsClosed" | "has" | "canDrive">) => (owner: string | null): "all" | "watch" | null =>
+  owner === null || (owner === OPEN && !devices.gated) ? "all" : owner === OPEN || devices.failsClosed || !devices.has(owner) ? null : devices.canDrive(owner) ? "all" : "watch";
 
 /**
  * The one door from this host to the new Ovis (next/server). Who may come in is decided before it, as for every route

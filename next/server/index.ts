@@ -41,7 +41,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json"))), host: Host | null = null): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), host ? (pane) => host.muted(pane) : undefined)): Next {
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")));
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal) => Promise<Receipt> | null> = {
@@ -67,7 +67,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
 
   let here = -Infinity;
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
-  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS, (pane) => host!.muted(pane));
+  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS);
   void alerts?.follow();
 
   async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {

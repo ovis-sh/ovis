@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import webpush from "web-push";
 import * as z from "zod/mini";
@@ -58,9 +59,13 @@ export class Push {
     return this.#all().flatMap((device) => { const access = device.gone ? null : this.access(device.owner); return access ? [{ ...device, answers: access === "all" }] : []; });
   }
 
+  /** Whether any device wants alerts, let in now or not. */
+  known(): boolean { return this.#all().some(({ gone }) => !gone); }
+
   subscribe(device: AlertDevice, owner: string | null): "taken" | "invalid" | "gone" {
     // a browser has only addresses with https here; anything else would have this PC knock on doors in its own network
-    if (!URL.canParse(device.endpoint) || new URL(device.endpoint).protocol !== "https:") return "invalid";
+    const { protocol, hostname } = URL.canParse(device.endpoint) ? new URL(device.endpoint) : { protocol: "", hostname: "" };
+    if (protocol !== "https:" || isIP(hostname.replace(/^\[|\]$/g, "")) || !/\.(?!local$|localhost$|internal$)[a-z][a-z\d-]*$/i.test(hostname)) return "invalid";
     if (Buffer.from(device.keys.p256dh, "base64url").length !== 65 || Buffer.from(device.keys.auth, "base64url").length !== 16) return "invalid";
     if (this.#all().some(({ endpoint, gone }) => gone && endpoint === device.endpoint)) return "gone";
     this.#put([...this.#all().filter(({ endpoint }) => endpoint !== device.endpoint), { ...device, owner }]);
@@ -80,6 +85,8 @@ export class Push {
       if (!device || !still()) return;
       const status = await this.#post(device, alert, lasting ? LASTING_S : PASSING_S).catch(() => null);
       if (status === 404 || status === 410) {
+        // subscribed anew meanwhile: that one is not gone
+        if (this.#all().find((one) => one.endpoint === endpoint)?.keys.auth !== device.keys.auth) continue;
         const others = this.#all().filter((one) => one.endpoint !== endpoint), gone = others.filter((one) => one.gone);
         return this.#put([...others.filter((one) => !one.gone), ...gone.slice(1 - MOST_GONE), { ...device, gone: true }]);
       }

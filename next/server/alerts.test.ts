@@ -26,12 +26,12 @@ function browser(name: string, more: Partial<AlertDevice> = {}) {
 }
 
 let folder: string, service: Mock<typeof fetch>, status: number, posts: { to: string; headers: Record<string, string> }[], browsers: ReturnType<typeof browser>[];
-let access: (owner: string | null) => Access, busy: boolean, muted: string[], tell: (event: Event) => void, listening: boolean;
+let access: (owner: string | null) => Access, busy: boolean, tell: (event: Event) => void, listening: boolean;
 
 beforeEach(() => {
   jest.useFakeTimers();
   folder = mkdtempSync(join(tmpdir(), "next-alerts-"));
-  [status, posts, browsers, access, busy, muted, listening] = [201, [], [], () => "all", false, [], false];
+  [status, posts, browsers, access, busy, listening] = [201, [], [], () => "all", false, false];
   service = spyOn(globalThis, "fetch").mockImplementation((async (to: string, init: { headers: Record<string, string>; body: Uint8Array }) => {
     posts.push({ to, headers: init.headers });
     if (status === 201) { const one = browsers.find(({ device }) => device.endpoint === to)!; one.heard.push(one.read(Buffer.from(init.body))); }
@@ -45,7 +45,7 @@ async function start(...entities: Entity[]) {
   const push = new Push(folder, (owner) => access(owner));
   const alerts = new Alerts(push, join(folder, "next-called.json"), {
     listen: async (listener) => { listening = true; tell = listener; listener({ type: "all", entities }); return () => { listening = false; }; },
-  }, () => busy, (pane) => muted.includes(pane));
+  }, () => busy);
   await alerts.follow();
   return { push, alerts };
 }
@@ -63,7 +63,7 @@ const put = (...entities: Entity[]): void => tell({ type: "change", put: entitie
 
 const pane = (status: Pane["status"], more: Partial<Pane> = {}): Pane => ({ kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status, title: "Fix the shop", folder: "/shop", since: Date.now(), ...more });
 const question = (more: Partial<Question> = {}): Question => ({
-  kind: "question", id: "q1", pane: "p", asked: 1, text: "Do you want to proceed?", about: "bun test", many: false, write: true,
+  kind: "question", id: "q1", pane: "p", asked: 1, text: "Do you want to proceed?", about: "bun test", many: false, write: false,
   options: ["Yes", "Yes, and don't ask again for: bun *", "No, and tell Claude what to do differently"].map((label, i) => ({ id: String(i), label, detail: null })), ...more,
 });
 
@@ -109,7 +109,8 @@ it("lets nobody answer from an alert what it does not show whole, or what has no
     [options("Yes, and don't ask again for: bun *", "No"), []],
     [options("Yes", "Yes, proceed", "No"), []],
     [options("Red", "Blue"), []],
-    [{ options: [], write: false }, []],
+    [{ write: true }, []],
+    [{ options: [] }, []],
   ];
   for (const [i, [more, buttons]] of cases.entries()) {
     put(pane("blocked"), question({ id: `c${i}`, ...more }));
@@ -129,8 +130,7 @@ it("calls for the end of a long turn and for an error, not for what was there be
   await pass(12);
   expect([phone.length, always.length]).toEqual([0, 1]);
   await pass(50);
-  muted = ["muted"];
-  put(pane("done", { said: "All tests pass." }), pane("done", { id: "muted" }));
+  put(pane("done", { said: "All tests pass." }), pane("done", { id: "muted", quiet: true }));
   await pass(55);
   expect(phone).toEqual([]);
   await pass(10);
@@ -160,16 +160,18 @@ it("tries again while the push service is busy, and lets go of a device that is 
   tell({ type: "change", put: [pane("working")], gone: ["question:q1"] });
   await pass(5);
   expect(posts).toHaveLength(3);
+  // let in again, as after a list of devices that could not be read for a while
   access = () => "all";
+  await pass(60);
   ovis.push.unsubscribe("https://push.example/phone", "d2");
   expect(ovis.push.devices()).toHaveLength(1);
   status = 410;
   put(pane("blocked"), question({ about: "ls" }));
   await pass(12);
   expect(ovis.push.devices()).toEqual([]);
-  await ovis.alerts.follow();
+  await pass(1);
   expect(listening).toBe(false);
   expect(ovis.push.subscribe(browsers[0]!.device, null)).toBe("gone");
   // the way into the PC's own network
-  expect(ovis.push.subscribe({ ...browser("x").device, endpoint: "http://192.168.0.1/admin" }, null)).toBe("invalid");
+  for (const endpoint of ["http://push.example/x", "https://192.168.0.1/admin", "https://[::1]/", "https://2130706433/", "https://router/", "https://printer.local/"]) expect(ovis.push.subscribe({ ...browser("x").device, endpoint }, null)).toBe("invalid");
 });

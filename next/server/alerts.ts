@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Alert, AlertWishes, Entity, Event, Pane, Question } from "../protocol/v1.ts";
 import { keyOf } from "../protocol/v1.ts";
+import { plain } from "../protocol/plain.ts";
 import type { List } from "./list.ts";
 import { writePrivate } from "./private.ts";
 import type { Push } from "./push.ts";
@@ -13,10 +14,6 @@ const LONG_MS = 60_000;
 const HELD_MS = 5 * 60_000;
 /** An alert has room for so much. What does not fit gets no buttons: nobody may allow what they have not seen. */
 const MOST_LINES = 4, MOST_TEXT = 300;
-
-/** The answers that say yes to this once, or no, and nothing more. The others are for the card. */
-const YES = /^(?:(?:yes|allow|approve)(?: once)?|yes, (?:proceed|run command|accept this change|allow creation))$/i;
-const NO = /^(?:no|deny|reject|cancel)(?:, .*| \(.*\))?$/i;
 
 /** What a pane calls for: `mark` stays the same as long as it is the same thing, also when Ovis was started anew meanwhile. */
 interface Call { mark: string; kind: "question" | "finished" | "failed"; pane: Pane; question?: Question; due: number; to: string[]; /** It worked long enough that somebody has gone away. */ long: boolean }
@@ -36,10 +33,9 @@ export class Alerts {
   #begun = false;
 
   /**
-   * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now. `muted`: nobody wants to hear
-   * of that pane.
+   * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now.
    */
-  constructor(private readonly push: Push, private readonly file: string, private readonly list: Pick<List, "listen">, private readonly busy: () => boolean, private readonly muted: (pane: string) => boolean) {}
+  constructor(private readonly push: Push, private readonly file: string, private readonly list: Pick<List, "listen">, private readonly busy: () => boolean) {}
 
   /** The list is listened to while a device wants alerts, and never otherwise. To be called when that may have changed. */
   follow(): Promise<void> {
@@ -55,6 +51,8 @@ export class Alerts {
         this.#calls.clear();
         this.#working.clear();
       }
+      // nobody says when one that is kept out now is let in again
+      if (!wanted && this.push.known()) setTimeout(() => void this.follow(), 60_000).unref();
     }).catch((error: unknown) => console.warn("alerts:", error));
   }
 
@@ -71,7 +69,11 @@ export class Alerts {
   }
 
   #take(entity: Entity): void {
-    if (entity.kind === "pane" && entity.agent) this.#panes.set(entity.id, entity);
+    if (entity.kind === "pane") {
+      if (entity.agent) this.#panes.set(entity.id, entity);
+      // its agent ended: a terminal calls for nothing
+      else this.#panes.delete(entity.id);
+    }
     else if (entity.kind === "question") this.#questions.set(keyOf(entity), entity);
   }
 
@@ -93,11 +95,13 @@ export class Alerts {
 
   /** Sends what is due. Each device hears of a thing once. */
   #tell(): void {
-    const now = Date.now(), busy = this.busy();
+    const now = Date.now(), busy = this.busy(), devices = this.push.devices();
+    // the last one is gone, or not let in any more
+    if (devices.length === 0) return void this.follow();
     for (const call of this.#calls.values()) {
-      if (this.muted(call.pane.id) || (busy && now < call.due + HELD_MS)) continue;
+      if (call.pane.quiet || (busy && now < call.due + HELD_MS)) continue;
       const wants = ({ finished, questions, failed }: AlertWishes): boolean => call.kind === "question" ? questions : call.kind === "failed" ? failed : finished === "always" || (finished === "long" && call.long);
-      for (const device of this.push.devices()) {
+      for (const device of devices) {
         const early = call.kind === "finished" && device.wishes.finished === "always" ? LONG_MS - SHORT_MS : 0;
         if (call.to.includes(device.endpoint) || !wants(device.wishes) || now < call.due - early) continue;
         call.to.push(device.endpoint);
@@ -148,10 +152,8 @@ function alertOf({ kind, mark, pane, question }: Call, { language, answers }: { 
   if (!question) return { kind: "call", ...base, text: short(pane.said ?? (words[kind]), MOST_TEXT) };
   const whole = [question.text, question.about ?? ""].map((text) => text.trim()).filter(Boolean).join("\n");
   const fits = whole.length <= MOST_TEXT && whole.split("\n").length <= MOST_LINES && !/[\p{Cc}\p{Cf}]/u.test(whole.replaceAll("\n", ""));
-  const yes = question.options.filter(({ label }) => YES.test(label.trim())), no = question.options.filter(({ label }) => NO.test(label.trim()));
-  // to be answered here the question must have one plain yes and one plain no, and what it is about must be read whole
-  const buttons = fits && answers && !question.many && question.about !== null && yes.length === 1 && no.length === 1
-    ? [{ option: yes[0]!.id, label: words.yes }, { option: no[0]!.id, label: words.no }] : [];
+  // to be answered here it must have a plain yes and a plain no, and what it is about must be read whole
+  const answer = fits && answers ? plain(question) : null, buttons = answer ? [{ option: answer.yes, label: words.yes }, { option: answer.no, label: words.no }] : [];
   return { kind: "call", ...base, text: short(whole || words.question, MOST_TEXT), question: question.id, buttons };
 }
 

@@ -67,6 +67,8 @@ export const Pane = z.object({
   failed: z.optional(z.boolean()),
   /** The next message the program proposes by itself. */
   suggestion: z.optional(z.string()),
+  /** The person wants no alerts of it, on any device. */
+  quiet: z.optional(z.boolean()),
 });
 export type Pane = z.infer<typeof Pane>;
 
