@@ -76,7 +76,7 @@ export class Questions {
       }
       // the status changed meanwhile: this screen may show the question before or after
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
-      const first = same ? last.first : { mark: state.mark, since: state.status === "working" ? null : state.since }, kept = this.#last.get(pane);
+      const first = same ? last.first : { mark: state.mark, since: state.status === "blocked" ? state.since : null }, kept = this.#last.get(pane);
       if (told) keep(this.#last, pane, { mark: state.mark, first, asked: told, status: state.status, until: Date.now() + UNSEEN_MS });
       // what comes after a moment without one may be asked anew
       else if (kept) kept.until = 0;

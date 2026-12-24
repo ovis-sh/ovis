@@ -1,6 +1,6 @@
 import type { Agent, Picture, Records, Stretch } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
-import type { Chat, Runs } from "../protocol/v1.ts";
+import type { Chat, Detail, Runs } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
 import type { Runtime } from "./runtime.ts";
 
@@ -51,10 +51,13 @@ export class Chats {
     const { at: shown, ahead } = belongs(terminal, lines, paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS, said);
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same
     const agrees = paths[shown], stays = busy && agent?.staysAtWork === true, sameStatus = stays && status !== "unknown" && last?.mark === mark;
-    const record = agrees ?? (sameStatus || (stays && last?.busy && at - last.at < CLOSE_MS) ? known : undefined);
+    const held = agrees ?? (sameStatus ? known : undefined);
+    // such an answer can take minutes, and after a start of ours no look came before it: then the program itself may tell
+    const own = held === undefined && agent.staysAtWork && (busy || status === "unknown") ? await records.own?.(running, paths) : undefined;
+    const record = held ?? own ?? (stays && last?.busy && at - last.at < CLOSE_MS ? known : undefined);
     // one that looked later may be done before this one: what it saw stays
-    if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || !last ? mark : last.mark, busy, at });
-    return { terminal, folder: running.folder, agent, program, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, agrees: agrees !== undefined && !ahead, sure: (agrees !== undefined && !ahead) || sameStatus } : null };
+    if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || own || !last ? mark : last.mark, busy, at });
+    return { terminal, folder: running.folder, agent, program, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, agrees: agrees !== undefined && !ahead, sure: (agrees !== undefined && !ahead) || sameStatus || own !== undefined } : null };
   }
 
   async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {
@@ -86,7 +89,7 @@ export class Chats {
   }
 
   /** All of one entry; null where the pane is in another conversation by now. */
-  async detail(pane: string, conversation: string, entry: string): Promise<string | null> {
+  async detail(pane: string, conversation: string, entry: string): Promise<Detail | null> {
     const { chat } = await this.find(pane);
     return chat?.conversation === conversation ? await chat.records.detail(chat.record, entry) : null;
   }
@@ -115,7 +118,7 @@ export class Chats {
     const found = new Set<string>();
     for (const entry of (await chat.records.read(chat.record))!.entries) {
       if (entry.type !== "tool" || entry.ok !== null) continue;
-      const all = await chat.records.detail(chat.record, entry.id);
+      const all = givenOf((await chat.records.detail(chat.record, entry.id))?.given ?? {});
       if (all && holds(all, part)) found.add(all);
     }
     return found.size === 1 ? [...found][0]! : null;
@@ -132,6 +135,10 @@ export class Chats {
     } catch { return []; /* one that cannot be read is nobody's */ }
   }
 }
+
+/** Everything a tool was given, its texts as they are and not as JSON has them. */
+const givenOf = (input: Detail["given"]): string => Object.entries(input).map(([key, value]) =>
+  typeof value !== "string" ? `${key}: ${JSON.stringify(value, null, 1)}` : value.includes("\n") ? `${key}:\n${value}` : `${key}: ${value}`).join("\n");
 
 const programOf = (agent: Agent | null | undefined, pid: number | undefined): string | undefined => agent && pid !== undefined ? Bun.hash(`${agent.id} ${pid}`).toString(36) : undefined;
 

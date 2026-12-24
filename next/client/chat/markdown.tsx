@@ -27,8 +27,16 @@ function Diagram({ code, children }: { code: string; children: ReactNode }) {
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   // thousands of quotes in quotes are too deep for the stack; one such answer must not take the chat with it
-  try { return <>{blocks(reader.lexer(text))}</>; } catch { return <p className="whitespace-pre-wrap">{text}</p>; }
+  try {
+    const tokens = reader.lexer(text), links = JSON.stringify(tokens.links);
+    return tokens.map((token, i) => <Block key={i} token={token} links={links} />);
+  } catch { return <p className="whitespace-pre-wrap">{text}</p>; }
 });
+
+/** One paragraph or the like. While a text is written only its last one is drawn anew, and all of them where one more says where the links lead. */
+const Block = memo(function Block({ token }: { token: Token; links: string }) {
+  try { return block(token); } catch { return <p className="whitespace-pre-wrap">{token.raw}</p>; }
+}, (a, b) => a.token.type === b.token.type && a.token.raw === b.token.raw && a.links === b.links);
 
 const each = (tokens: readonly Token[] | undefined, show: (token: Token) => ReactNode): ReactNode => tokens?.map((token, i) => <Fragment key={i}>{show(token)}</Fragment>);
 const blocks = (tokens: readonly Token[]): ReactNode => each(tokens, block);
@@ -77,7 +85,8 @@ function list({ ordered, start, items }: Tokens.List): ReactNode {
     {item.task && <input type="checkbox" checked={item.checked ?? false} readOnly disabled />}
     {blocks(item.tokens)}
   </li>);
-  return ordered ? <ol start={start === "" ? 1 : start}>{rows}</ol> : <ul>{rows}</ul>;
+  // room for its widest number
+  return ordered ? <ol start={start === "" ? 1 : start} style={{ paddingLeft: `max(1.25rem, ${String((start || 1) + items.length - 1).length + 2}ch)` }}>{rows}</ol> : <ul>{rows}</ul>;
 }
 
 /** Only in the cell of a table, which has no other way to begin a line. */
@@ -91,7 +100,7 @@ function table(all: Tokens.Table): ReactNode {
   const { header, rows } = all;
   const cell = (Cell: "th" | "td") => ({ tokens, align }: Tokens.TableCell, i: number) => <Cell key={i} style={align ? { textAlign: align } : undefined}>{each(tokens, (token) => isBreak(token) ? <br /> : words(token))}</Cell>;
   return (
-    <div className="group/table"><div className="overflow-x-auto overscroll-x-contain"><table>
+    <div className="group/table"><div className="overflow-x-auto overscroll-x-contain rounded-lg border border-hair bg-frame"><table>
       <thead><tr>{header.map(cell("th"))}</tr></thead>
       <tbody>{rows.map((row, i) => <tr key={i}>{row.map(cell("td"))}</tr>)}</tbody>
     </table></div><Copies of={all} /></div>

@@ -1,44 +1,167 @@
-import { ChevronDown, ChevronRight, FileText, Folder as FolderIcon, FolderOpen } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, Ellipsis, Eye, EyeOff, FilePlus, FileText, Folder as FolderIcon, FolderOpen, FolderPlus, Link, Search, X } from "lucide-react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import type { Folder } from "../../protocol/v1.ts";
+import { copy } from "../copy.ts";
+import { composes } from "../keys.ts";
+import { More } from "../more.tsx";
+import { TOOL } from "../parts.tsx";
 import { t } from "../words.ts";
-import { linkToFile, nameOf, read } from "./files.ts";
+import { editOf, folderOf, linkToFile, madeNow, MOST_NAMED, make, nameOf, namedIn, read } from "./files.ts";
 import { type BoxProps, Frame, ROW } from "./frame.tsx";
 
-/** The files of a folder, each folder in it opens in its place. */
-export function FolderBox({ pc, pane, ends, folder }: BoxProps & { folder: Folder }) {
-  const above = parentOf(folder.path);
-  return <Frame icon={FolderOpen} name={nameOf(folder.path)} {...ends}>
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-2 py-2 pb-safe">
-      {above && <a className={`${ROW} pl-2 text-dim`} href={linkToFile(pc, pane.id, above)}><FolderIcon size={16} className="flex-none" />{t.folderAbove}</a>}
-      <Entries pc={pc} pane={pane} folder={folder} depth={0} />
-    </div>
+/** How somebody left a folder: a file was opened from it, and they come back. */
+interface View { words: string; /** The folders that stand open in it, the one opened last at the end. */ open: readonly string[]; /** How far down it was read. */ top: number }
+const views = new Map<string, View>();
+/** Somebody wants to see what begins with a dot, in every folder until the page is closed. */
+let dots = false;
+
+const why = (code: string, otherwise = t.noFile.failed): string => t.noFile[code as keyof typeof t.noFile] ?? otherwise;
+const signOf = (folder: string): string => folder.includes("\\") ? "\\" : "/";
+/** `path` from this folder on, which may be written with slashes on Windows too. */
+const joined = (folder: string, path: string): string => `${folder.replace(/[\\/]$/, "")}${signOf(folder)}${path.replace(/\//g, signOf(folder))}`;
+/** `path` and the folders on the way to it, from `folder` on. */
+function wayTo(folder: string, path: string): string[] {
+  const sign = signOf(folder), names = path.slice(joined(folder, "").length).split(sign);
+  return names.map((_, at) => joined(folder, names.slice(0, at + 1).join(sign)));
+}
+
+/** The files of a folder, each folder in it opens in its place; those of a name that is typed, from all folders below it. `again` reads it anew. */
+export function FolderBox({ pc, pane, ends, folder, takes, again }: BoxProps & { folder: Folder; /** New ones may be made in it. */ takes: boolean; again: () => void }) {
+  const key = `${pc.address}|${folder.path}`, [view, setView] = useState<View>(() => views.get(key) ?? { words: "", open: [], top: 0 }), now = useRef(view), [hidden, setHidden] = useState(dots);
+  const leave = (how: Partial<View>): void => { now.current = { ...now.current, ...how }; views.set(key, now.current); };
+  const change = (how: Partial<View>): void => { leave(how); setView(now.current); };
+  const show = (all: boolean): void => { dots = all; setHidden(all); };
+  const [naming, setNaming] = useState<"file" | "folder" | null>(null);
+  const field = useRef<HTMLInputElement>(null), found = useRef<HTMLUListElement>(null), entered = useRef(""), list = useRef<HTMLDivElement>(null);
+  const above = parentOf(folder.path), words = view.words.trim();
+  // its folders are read one after the other: it is as long as it was once they are there
+  useEffect(() => {
+    const box = list.current!, { top } = view;
+    if (top === 0) return;
+    const grown = new ResizeObserver(() => { box.scrollTop = top; }), end = (): void => grown.disconnect(), late = setTimeout(end, 3_000), own = ["pointerdown", "wheel", "keydown"] as const;
+    grown.observe(box.firstElementChild!);
+    for (const kind of own) addEventListener(kind, end, { passive: true, capture: true });
+    return () => { clearTimeout(late); end(); for (const kind of own) removeEventListener(kind, end, { capture: true }); };
+  }, []);
+  const turn = (path: string): void => { const { open } = now.current; change({ open: open.includes(path) ? open.filter((other) => other !== path) : [...open, path] }); };
+  const name = (what: "file" | "folder"): void => { change({ words: "" }); setNaming(what); };
+  /** Where a new one is likely meant: in the folder that was opened last, of those in sight. */
+  const last = view.open.filter((path) => wayTo(folder.path, path).every((one) => view.open.includes(one))).at(-1);
+  return <Frame icon={FolderOpen} name={nameOf(folder.path)} {...ends} tools={<More label={t.more} head={folder.path} trigger={<Ellipsis size={18} />} choices={[
+    ...takes ? [{ icon: FilePlus, label: t.newFile, act: () => name("file") }, { icon: FolderPlus, label: t.newFolder, act: () => name("folder") }] : [],
+    { icon: hidden ? EyeOff : Eye, label: hidden ? t.hideHidden : t.showHidden, act: () => show(!hidden) },
+    { icon: Link, label: t.copyPath, act: () => void copy(folder.path) },
+  ]} />}>
+    <div className="flex-none px-safe-2 pt-2"><label className="flex h-8 items-center gap-2 rounded-md border border-hair-strong bg-input px-2 text-dim focus-within:border-accent touch:h-11"><Search size={16} className="flex-none" />
+      <input ref={field} type="search" value={view.words} aria-label={t.findFile} placeholder={t.findFile} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="go" className="min-w-0 flex-1 bg-transparent text-sm text-text outline-none touch:text-lg"
+        onChange={({ target }) => { entered.current = ""; setNaming(null); change({ words: target.value }); }}
+        onKeyDown={(event) => {
+          if (composes(event.nativeEvent) || !words) return;
+          const known = found.current?.dataset["of"] === words, first = known ? found.current!.querySelector("a") : null;
+          if (event.key === "Enter") { if (known) first?.click(); else entered.current = words; }
+          if (event.key === "ArrowDown" && first) { event.preventDefault(); first.focus(); }
+          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); change({ words: "" }); }
+        }} />
+    </label></div>
+    {naming && <NewOne key={naming} pc={pc} pane={pane} ends={ends} folder={folder.path} what={naming} into={last ? `${last.slice(joined(folder.path, "").length)}${signOf(folder.path)}` : ""} onEnd={(path) => {
+      setNaming(null);
+      if (path === undefined) return field.current?.focus();
+      const way = wayTo(folder.path, path);
+      if (way.some((one) => nameOf(one).startsWith("."))) show(true);
+      if (naming === "file") way.pop();
+      change({ open: [...now.current.open.filter((one) => !way.includes(one)), ...way] });
+      again();
+    }} />}
+    <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-2 py-2 pb-safe" onScroll={({ currentTarget }) => leave({ top: currentTarget.scrollTop })}><div>
+      {words ? <Found key={String(hidden)} pc={pc} pane={pane} folder={folder} words={words} hidden={hidden} list={found} entered={entered} /> : <>
+        {above && <a className={`${ROW} pl-2 text-dim`} href={linkToFile(pc, pane.id, above)}><FolderIcon size={16} className="flex-none" />{t.folderAbove}</a>}
+        <Entries pc={pc} pane={pane} folder={folder} depth={0} open={view.open} hidden={hidden} turn={turn} />
+      </>}
+    </div></div>
   </Frame>;
 }
 
 const parentOf = (path: string): string | null => /^(.*[\\/])[^\\/]+[\\/]?$/.exec(path)?.[1] ?? null;
+const Line = ({ depth = 0, children }: { depth?: number; children: ReactNode }) => <p className="py-1 text-sm text-dim" style={{ paddingLeft: `${.5 + depth}rem` }}>{children}</p>;
 
-function Entries({ pc, pane, folder: { path, entries, cut }, depth }: Pick<BoxProps, "pc" | "pane"> & { folder: Folder; depth: number }) {
-  const at = path.includes("\\") ? "\\" : "/", room = { paddingLeft: `${.5 + depth}rem` };
-  if (entries.length === 0) return <p className="py-1 text-sm text-dim" style={room}>{t.emptyFolder}</p>;
-  return <ul>{entries.map(({ name, folder }) => {
-    const whole = `${path.replace(/[\\/]$/, "")}${at}${name}`;
-    return <li key={name}>{folder ? <Branch pc={pc} pane={pane} path={whole} depth={depth} /> : <a className={ROW} style={room} href={linkToFile(pc, pane.id, whole)}><i className="w-3.5 flex-none" /><FileText size={16} className="flex-none text-dim" /><span className="truncate">{name}</span></a>}</li>;
-  })}{cut && <li className="py-1 text-sm text-dim" style={room}>{t.andMore}</li>}</ul>;
+/** What has `words` in its name below the folder, the likeliest first. `entered`: the words that Enter was pressed for before this was known. */
+function Found({ pc, pane, folder, words, hidden, list, entered }: Pick<BoxProps, "pc" | "pane"> & { folder: Folder; words: string; hidden: boolean; list: RefObject<HTMLUListElement | null>; entered: RefObject<string> }) {
+  const [found, setFound] = useState<{ of: string; files: readonly string[] | string } | null>(null);
+  useEffect(() => {
+    const over = new AbortController(), tell = (files: readonly string[] | string): void => { if (!over.signal.aborted) setFound({ of: words, files }); };
+    const wait = setTimeout(() => void namedIn(pc.address, pane.id, folder.path, words, !hidden, over.signal).then(tell, () => tell("connection")), 150);
+    return () => { clearTimeout(wait); over.abort(); };
+  }, [pc.address, pane.id, folder, words, hidden]);
+  useEffect(() => {
+    if (found?.of !== words || entered.current !== words) return;
+    entered.current = "";
+    list.current?.querySelector("a")?.click();
+  }, [found]);
+  if (found === null) return <Line>{t.opening}</Line>;
+  const { of } = found, files = typeof found.files === "string" ? [] : found.files;
+  return <>
+    {files.length === 0 && <Line>{typeof found.files === "string" ? why(found.files) : t.noneNamed}</Line>}
+    <ul ref={list} data-of={of}>{files.map((path) => <li key={path}><a className={`${ROW} pl-2`} href={linkToFile(pc, pane.id, joined(folder.path, path))} title={path}><FileText size={16} className="flex-none text-dim" /><span className="max-w-full flex-none truncate">{nameOf(path)}</span><small className="min-w-0 truncate text-xs text-dim">{folderOf(path)}</small></a></li>)}</ul>
+    {files.length >= MOST_NAMED && <Line>{t.bestNamed(MOST_NAMED)}</Line>}
+  </>;
 }
 
-/** A folder that opens in its place. */
-function Branch({ pc, pane, path, depth }: Pick<BoxProps, "pc" | "pane"> & { path: string; depth: number }) {
-  const [open, setOpen] = useState(false), [folder, setFolder] = useState<Folder | string | null>(null), live = pc.connection === "live";
+/** The name of a new file or folder. `onEnd` is told what was made, or nothing where somebody thought better of it; a file is opened to be written. */
+function NewOne({ pc, pane, ends: { editing }, folder, what, into, onEnd }: BoxProps & { folder: string; what: "file" | "folder"; into: string; onEnd: (path?: string) => void }) {
+  const [name, setName] = useState(into), [state, setState] = useState<"making" | { why: string } | null>(null), link = useRef<HTMLAnchorElement>(null);
+  const path = joined(folder, name.trim().replace(/[\\/]+$/, "")), label = what === "file" ? t.newFile : t.newFolder;
+  // no other box takes its place meanwhile
+  useEffect(() => { editing?.(true); return () => editing?.(false); }, [editing]);
+  async function store(): Promise<void> {
+    if (state === "making" || !name.trim() || name.trim() === into) return;
+    setState("making");
+    const failed = await make(pc.address, pane.id, path, what === "folder").catch(() => "connection");
+    // whoever has gone elsewhere stays there
+    if (!link.current) return;
+    if (failed !== null) return setState({ why: failed });
+    editing?.(false);
+    onEnd(path);
+    if (what === "folder") return;
+    // the keys stay with whoever writes elsewhere meanwhile: it is only shown then
+    const { activeElement: at } = document;
+    if (!at || at === document.body || link.current.parentElement!.contains(at)) madeNow.add(editOf(pc, pane, path));
+    link.current.click();
+  }
+  return <form className="flex-none px-safe-2 pt-2" onSubmit={(event) => { event.preventDefault(); void store(); }}>
+    <div className="flex items-center gap-2 pl-2 text-dim">{what === "file" ? <FilePlus size={16} className="flex-none" /> : <FolderPlus size={16} className="flex-none" />}
+      <input autoFocus value={name} readOnly={state === "making"} aria-label={label} placeholder={t.nameOfNew} maxLength={1000} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="done"
+        className="h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-input px-1.5 text-sm text-strong outline-none focus:border-accent touch:h-11 touch:text-lg"
+        onChange={({ target }) => { setName(target.value); setState(null); }} onKeyDown={(event) => { if (event.key === "Escape" && !composes(event.nativeEvent)) { event.stopPropagation(); onEnd(); } }} />
+      <button type="button" className={TOOL} aria-label={t.cancel} title={t.cancel} onClick={() => onEnd()}><X size={16} /></button>
+    </div>
+    <a ref={link} hidden href={linkToFile(pc, pane.id, path)}>{label}</a>
+    {state && state !== "making" && <p role="alert" className="py-1 pl-8 text-sm text-blocked">{why(state.why, t.notMade)}</p>}
+  </form>;
+}
+
+type Tree = Pick<BoxProps, "pc" | "pane"> & { open: readonly string[]; hidden: boolean; turn: (path: string) => void; depth: number };
+
+function Entries({ folder: { path, entries, cut }, ...tree }: Tree & { folder: Folder }) {
+  const { pc, pane, hidden, depth } = tree, shown = hidden ? entries : entries.filter(({ name }) => !name.startsWith("."));
+  if (shown.length === 0 && !cut) return <Line depth={depth}>{entries.length > 0 ? t.onlyHidden : t.emptyFolder}</Line>;
+  return <ul>{shown.map(({ name, folder }) => {
+    const whole = joined(path, name);
+    return <li key={name}>{folder ? <Branch {...tree} path={whole} of={entries} /> : <a className={ROW} style={{ paddingLeft: `${.5 + depth}rem` }} href={linkToFile(pc, pane.id, whole)}><i className="w-3.5 flex-none" /><FileText size={16} className="flex-none text-dim" /><span className="truncate">{name}</span></a>}</li>;
+  })}{cut && <li><Line depth={depth}>{t.andMore}</Line></li>}</ul>;
+}
+
+/** A folder that opens in its place. It is read again whenever the one that has it was: `of` is another then. */
+function Branch({ path, of, ...tree }: Tree & { path: string; of: Folder["entries"] }) {
+  const { pc, pane, turn, depth } = tree, open = tree.open.includes(path), [folder, setFolder] = useState<Folder | string | null>(null);
   useEffect(() => {
     if (!open) return;
     const stop = new AbortController();
     read(pc.address, pane.id, path, stop.signal).then((opened) => setFolder(opened.kind === "folder" ? opened.folder : opened.kind === "none" ? opened.why : "failed"), () => { if (!stop.signal.aborted) setFolder("connection"); });
     return () => stop.abort();
-  }, [open, pc.address, pane.id, pane.status, path, live]);
+  }, [open, pc.address, pane.id, path, of]);
   const Turn = open ? ChevronDown : ChevronRight, Icon = open ? FolderOpen : FolderIcon;
   return <>
-    <button type="button" className={ROW} style={{ paddingLeft: `${.5 + depth}rem` }} aria-expanded={open} onClick={() => setOpen(!open)}><Turn size={14} className="flex-none text-dim" /><Icon size={16} className="flex-none text-dim" /><span className="truncate">{nameOf(path)}</span></button>
-    {open && (typeof folder === "string" ? <p className="py-1 text-sm text-dim" style={{ paddingLeft: `${1.5 + depth}rem` }}>{t.noFile[folder as keyof typeof t.noFile] ?? t.noFile.failed}</p> : folder && <Entries pc={pc} pane={pane} folder={folder} depth={depth + 1} />)}
+    <button type="button" className={ROW} style={{ paddingLeft: `${.5 + depth}rem` }} aria-expanded={open} onClick={() => turn(path)}><Turn size={14} className="flex-none text-dim" /><Icon size={16} className="flex-none text-dim" /><span className="truncate">{nameOf(path)}</span></button>
+    {open && (typeof folder === "string" ? <Line depth={depth + 1}>{why(folder)}</Line> : folder && <Entries {...tree} folder={folder} depth={depth + 1} />)}
   </>;
 }

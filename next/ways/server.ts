@@ -1,6 +1,6 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
-import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Message, type ModelChange, type Models, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace } from "../protocol/v1.ts";
+import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
@@ -8,7 +8,7 @@ export class ScriptedPc {
   readonly entities = new Map<string, Entity>();
   /** By pane, the conversation, oldest first. */
   readonly chats = new Map<string, Entry[]>();
-  readonly details = new Map<string, string>();
+  readonly details = new Map<string, Detail>();
   readonly #terminals = new Map<string, ScriptedTerminal>();
   commands: Commands["commands"] = [];
   /** What was asked beside a conversation, and what is answered to it, once `answering` is over. */
@@ -89,6 +89,12 @@ export class ScriptedPc {
   #receipts = new Map<string, Receipt>();
   #readers = new Set<{ tell(event: Event): void; end(): void }>();
   #conversation = new Map<string, number>();
+  /** By pane, what its agent writes, and who hears that; by the name of its stream, what each page looks at. */
+  readonly #words = new Map<string, Pick<Writing, "conversation" | "after" | "text">>();
+  readonly #hearers = new Map<string, Set<() => void>>();
+  readonly #pages = new Map<string, (panes: Look["panes"]) => void>();
+  /** The chats that the last page to say so had on its screen. */
+  seen: string[] = [];
 
   put(...entities: Entity[]): void {
     for (const entity of entities) this.entities.set(keyOf(entity), entity);
@@ -113,6 +119,29 @@ export class ScriptedPc {
     this.change(pane, { chat: `${this.#conversation.get(pane) ?? 0}.${chat.length}.${Math.random()}` });
   }
 
+  /** Its agent writes this now, and the record does not have it yet; nothing where that has it. */
+  writes(pane: string, text: string): void {
+    this.#words.set(pane, { conversation: this.#conversationOf(pane), after: this.chats.get(pane)?.at(-1)?.id ?? null, text });
+    for (const changed of this.#hearers.get(pane) ?? []) changed();
+  }
+  /** It does not know any more what its agent writes, as after a while in which nobody looked. */
+  forgets(pane: string): void {
+    this.#words.delete(pane);
+    for (const changed of this.#hearers.get(pane) ?? []) changed();
+  }
+  /** Tells what the agent of a pane writes, at once and as it changes, until the function it answers is called. */
+  #hears(pane: string, tell: (event: Writing) => void): () => void {
+    let had = "";
+    const say = (): void => {
+      const { text, ...where } = this.#words.get(pane) ?? { conversation: null, after: null, text: "" }, keep = text.startsWith(had) ? had.length : 0;
+      had = text;
+      tell({ type: "writing", pane, ...where, keep, text: text.slice(keep) });
+    }, all = this.#hearers.get(pane) ?? new Set();
+    this.#hearers.set(pane, all.add(say));
+    say();
+    return () => { all.delete(say); };
+  }
+
   /** The pane goes on with another conversation, as after `/clear`. */
   another(pane: string, entries: Entry[]): void {
     this.#conversation.set(pane, (this.#conversation.get(pane) ?? 0) + 1);
@@ -135,7 +164,13 @@ export class ScriptedPc {
   async fetch(request: Request, path: string, query: URLSearchParams, behind: ReadonlyMap<string, ScriptedPc>): Promise<Response> {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
-    if (path === "/v1/events") return this.#events(query.has("others") ? behind : new Map());
+    if (path === "/v1/events") return this.#events(query.has("others") ? behind : new Map(), query.get("reader") ?? "");
+    if (path === "/v1/look") {
+      const { reader, panes } = Look.parse(await request.json());
+      this.seen = panes.map(({ pc = "", pane }) => `${pc}|${pane}`);
+      this.#pages.get(reader)?.(panes);
+      return new Response(null, { status: this.#pages.has(reader) ? 204 : 404 });
+    }
     if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
     if (path === "/v1/load") return Response.json(this.load);
     if (path === "/v1/counts") {
@@ -171,7 +206,7 @@ export class ScriptedPc {
     if (this.delayMs) await Bun.sleep(this.delayMs);
     const picture = entry && /^.+\/(\d+)$/.exec(entry) && this.pictures.get(entry);
     if (picture) return new Response(Buffer.from(picture, "base64"), { headers: { "content-type": "image/png" } });
-    if (what === "chat") return entry ? Response.json({ text: this.details.get(decodeURIComponent(entry)) ?? "" }) : this.#chat(pane, query);
+    if (what === "chat") return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(pane, query);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "aside") {
       const asked = await request.json() as AsideQuestion;
@@ -179,7 +214,7 @@ export class ScriptedPc {
       await this.answering;
       return new Response(`  ${JSON.stringify(this.aside)}`, { headers: { "content-type": "application/x-ndjson" } });
     }
-    if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(); return Response.json({ files: [...this.files.keys()].map((path) => path.replace("/home/me/shop/", "")).filter((path) => path.toLowerCase().includes(named)) } satisfies NamedFiles); }
+    if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(), below = `${query.get("below") ?? "/home/me/shop"}/`; return Response.json({ files: [...this.files.keys()].filter((path) => path.startsWith(below)).map((path) => path.slice(below.length)).filter((path) => path.toLowerCase().includes(named) && !(query.has("plain") && /(?:^|\/)\./.test(path))) } satisfies NamedFiles); }
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
     if (what === "find") {
       const find = Find.parse(await request.json());
@@ -215,10 +250,16 @@ export class ScriptedPc {
   async #file(request: Request, query: URLSearchParams): Promise<Response> {
     const folder = (this.entities.get(`pane:${query.get("pane")}`) as Pane | undefined)?.folder ?? "/", path = resolve(folder, query.get("path")!), text = this.files.get(path);
     const none = (status: number, code: string): Response => Response.json({ error: { code, message: code } }, { status });
+    if (request.headers.get("if-none-match") === "*") {
+      if ([...this.files.keys()].some((file) => file === path || file.startsWith(`${path}/`) || path.startsWith(`${file}/`))) return none(409, "exists");
+      // a folder stands here by what is in it, and this is hidden
+      this.files.set(query.has("folder") ? `${path}/.made` : path, "");
+      return new Response(null, { status: 201, headers: { etag: `"${Bun.hash("")}"` } });
+    }
     if (text === undefined) {
       const below = [...this.files.keys()].filter((file) => file.startsWith(`${path}/`)).map((file) => file.slice(path.length + 1));
       const names = [...new Set(below.map((file) => file.split("/")[0]!))], entries = names.map((name) => ({ name, folder: !below.includes(name), size: 1, changed: 0 }));
-      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder) : none(404, "not_found");
+      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder, { headers: { allow: "GET, PUT" } }) : none(404, "not_found");
     }
     const tag = (text: string): string => `"${Bun.hash(text)}"`;
     if (request.method === "PUT") {
@@ -306,12 +347,19 @@ export class ScriptedPc {
   }
 
   /** What it tells, and what each PC `behind` it does. */
-  #events(behind: ReadonlyMap<string, ScriptedPc>): Response {
+  #events(behind: ReadonlyMap<string, ScriptedPc>, page: string): Response {
     const encoder = new TextEncoder(), ends: (() => void)[] = [];
     let end = (): void => {};
     return new Response(new ReadableStream<Uint8Array>({
       start: (stream) => {
-        const tell = (event: Event): void => stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        const tell = (event: Event | Writing): void => stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        let leaves: (() => void)[] = [];
+        const look = (panes: Look["panes"]): void => {
+          for (const leave of leaves) leave();
+          leaves = panes.map(({ pc, pane }) => pc ? behind.get(pc)!.#hears(pane, (event) => tell({ ...event, pc })) : this.#hears(pane, tell));
+        };
+        this.#pages.set(page, look);
+        ends.push(() => { look([]); if (this.#pages.get(page) === look) this.#pages.delete(page); });
         const pulse = setInterval(() => { if (!this.hung) stream.enqueue(encoder.encode(":\n\n")); }, 1_000);
         end = () => { clearInterval(pulse); for (const leave of ends) leave(); };
         ends.push(this.#listen({ tell, end: () => { end(); stream.close(); } }));

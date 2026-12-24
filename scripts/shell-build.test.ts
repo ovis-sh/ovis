@@ -156,6 +156,14 @@ describe("the shell's redirects", () => {
       ["/s/*", "/index.html", "200"],
     ]);
   });
+
+  it("give the new screens their page only in a build that has it", () => {
+    expect(shellRedirects() + shellHeaders()).not.toContain("next");
+    const rules = shellRedirects(true).split("\n");
+    expect(rules.indexOf("/s/:id/next/ /next 200")).toBeGreaterThan(-1);
+    expect(rules.indexOf("/s/:id/next/ /next 200")).toBeLessThan(rules.indexOf("/s/* /index.html 200"));
+    expect(headerBlocks(shellHeaders(true)).get("/next")).toEqual([`Cache-Control: ${REVALIDATE}`]);
+  });
 });
 
 describe("the shell's headers", () => {
