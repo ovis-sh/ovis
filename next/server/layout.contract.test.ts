@@ -46,9 +46,10 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
   expect(await change({ do: "alone", pane: first, on: true })).toBe("(A|60(b/30c))");
   expect(await change({ do: "alone", pane: first, on: false })).toBe("(a|60(b/30c))");
   // its worktree is known by one of its terminals, which may be closed
-  if (runtime.kind === "herdr-core") await ask(socket, "terminal.label", { terminal: made[2], labels: { "ovis.worktree": "tree" } });
+  const tree = JSON.stringify({ repo_key: "/shop/.git", checkout_path: root, is_linked_worktree: true });
+  if (runtime.kind === "herdr-core") await ask(socket, "terminal.label", { terminal: made[2], labels: { "ovis.worktree": tree } });
   expect(await change({ do: "new_tab", workspace })).toBe("(a|60(b/30c)) d");
-  if (runtime.kind === "herdr-core") expect(await ask(socket, "terminal.get", { terminal: made[3] })).toMatchObject({ labels: { "ovis.worktree": "tree", "ovis.workspace": "Shop" } });
+  if (runtime.kind === "herdr-core") expect(await ask(socket, "terminal.get", { terminal: made[3] })).toMatchObject({ labels: { "ovis.worktree": tree, "ovis.workspace": "Shop" } });
   expect(await change({ do: "name_tab", tab: (await shown()).tabs[1]!.id, name: "Logs" })).toBe("(a|60(b/30c)) Logsd");
   expect((await runtime.read()).panes.map(({ folder }) => folder)).toEqual([root, root, root, root]);
 

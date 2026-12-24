@@ -257,9 +257,10 @@ export type Detail = z.infer<typeof Detail>;
  * POST /v1/layout: a change to the tabs and to how their panes stand, for everybody who looks at this PC. The list then
  * tells what it made. It is not to be sent again when no answer came: the list says whether it was done.
  *
- *   new_tab    a shell in a tab of its own, in that folder or in the one the workspace works in
- *   split      a shell right of or under a pane, in the folder of that one. Each gets half. Where herdr 1 was set to
- *              start its shells somewhere else (`terminal.new_cwd`), both of these start there
+ *   new_tab    a shell in a tab of its own, in that folder. Without one, herdr 1 starts it where it was set to
+ *              (`terminal.new_cwd`: as a rule where the pane in front works), and herdr-core where the workspace works
+ *   split      a shell right of or under a pane, on herdr 1 again where that was set to, on herdr-core and as a rule in
+ *              the folder of that pane. Each gets half
  *   close      ends the program in a pane, close_tab all those in a tab. Not done where others would end with them
  *   name       what a pane is called; "" gives it back the name it had by itself
  *   share      another share for one split of a tab. `path` leads to it: false for `first`, true for `second`

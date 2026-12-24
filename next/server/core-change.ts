@@ -1,7 +1,7 @@
 import { panesIn, shareAt } from "../protocol/shape.ts";
 import type { Change, Tab, Workspace } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
-import { isOwn, type Kept, OTHER, ownDocument, ownId, splitAt, withPanes } from "./core-layout.ts";
+import { checkoutOf, isOwn, type Kept, OTHER, ownDocument, ownId, splitAt, withPanes } from "./core-layout.ts";
 import { folderName, type Reading } from "./runtime.ts";
 
 /** herdr-core as it was read last, with what a change of its tabs has to know. */
@@ -57,7 +57,8 @@ export async function changeCore(
   };
   /** What a terminal of the same workspace is labeled with too, so that neither its name nor its worktree goes with the first one that is closed. */
   const shared = ({ name, panes }: Workspace): Record<string, string> => {
-    const tree = panes.map((pane) => seen.terminals.find(({ address }) => address === pane)?.labels["ovis.worktree"]).find(Boolean);
+    // the same one that says where the workspace works
+    const tree = panes.map((pane) => seen.terminals.find(({ address }) => address === pane)!).find(checkoutOf)?.labels["ovis.worktree"];
     return { "ovis.workspace": name, ...tree ? { "ovis.worktree": tree } : {} };
   };
   const mayChange = (now: Seen): void => {
@@ -126,7 +127,10 @@ export async function changeCore(
       await label(panesIn(tabOf(seen, change).shape), { "ovis.tab": change.name });
       break;
     case "share": await arrange(change.tab, ({ shape }) => ({ shape: shareAt(shape, change.path, change.share) }), seen); break;
-    case "alone": await arrange(tabOf(seen, change).id, () => ({ alone: change.on ? change.pane : null }), seen); break;
+    case "alone": await arrange(tabOf(seen, change).id, (tab, now) => {
+      if (tabOf(now, change) !== tab) throw new Error("Somebody moved it meanwhile");
+      return { alone: change.on ? change.pane : null };
+    }, seen); break;
   }
   return null;
 }

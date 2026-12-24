@@ -5,7 +5,7 @@ import type { Pane, Status, Workspace } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
 import { changeCore, type Seen } from "./core-change.ts";
-import { appLayout, type Kept, OTHER, ownLayout, tabId, withPanes } from "./core-layout.ts";
+import { appLayout, checkoutOf, type Kept, OTHER, ownLayout, tabId, withPanes } from "./core-layout.ts";
 import { coreTerminal } from "./core-terminal.ts";
 import { folderName, pasted, type Reading, type Runtime, titleOf } from "./runtime.ts";
 
@@ -24,12 +24,6 @@ type Terminal = z.infer<typeof Terminal>;
 const Terminals = z.object({ terminals: z.array(Terminal) });
 /** `version` is what it is written back with: herdr-core refuses that where somebody else has written it since. */
 const Document = z.object({ value: z.optional(z.unknown()), version: z.number() });
-
-/** The checkout Ovis opened a workspace on, which it writes on the workspace's terminals. */
-const Checkout = z.object({ repo_key: z.string(), checkout_path: z.string(), is_linked_worktree: z.boolean() });
-function checkoutOf({ labels }: Terminal): z.infer<typeof Checkout> | undefined {
-  try { return Checkout.parse(JSON.parse(labels["ovis.worktree"] ?? "")); } catch { return undefined; }
-}
 
 const markOf = ({ address, turn, status_ms }: Terminal): string => `${address}.${turn ?? 0}.${status_ms ?? 0}`;
 const sinceOf = ({ status, status_ms }: Terminal): number | null => status ? status_ms ?? null : null;
