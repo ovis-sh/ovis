@@ -131,14 +131,22 @@ export const Limit = z.object({
   /** Its address, or another name to know it by. */
   account: z.string(),
   plan: z.nullable(z.string()),
+  /** Where it stands in the order somebody put the accounts in, from 0. */
+  place: z.optional(z.number()),
   /** When the numbers were read; null before the first time. */
   read: z.nullable(time),
-  /** `used` from 0 to 1. `of`: what it is about alone, a model say; null for all. Past `resets` it is used no more. */
-  windows: z.array(z.object({ span: z.enum(["session", "day", "week", "month"]), of: z.nullable(z.string()), used: z.number(), resets: z.nullable(time) })),
+  /** `used` from 0 to 1. `of`: what it is about alone, a model say; null for all. Past `resets` it is used no more. `read`: when it was read, where that was before the others. */
+  windows: z.array(z.object({ span: z.enum(["session", "day", "week", "month"]), of: z.nullable(z.string()), used: z.number(), resets: z.nullable(time), read: z.optional(time) })),
   /** What may be used beyond that: money (`currency`) or the program's own credits, spent and at most, or what is left of them. */
-  extra: z.nullable(z.object({ currency: z.nullable(z.string()), used: z.nullable(z.number()), most: z.nullable(z.number()), left: z.nullable(z.number()) })),
-  /** Why the numbers are not read now. `signed_out`: somebody has to sign in with the program itself; `locked`: this PC does not open its keychain. */
-  problem: z.nullable(z.enum(["signed_out", "locked", "failed"])),
+  extra: z.nullable(z.object({ currency: z.nullable(z.string()), used: z.nullable(z.number()), most: z.nullable(z.number()), left: z.nullable(z.number()), unlimited: z.optional(z.boolean()) })),
+  /** How many times it may be started anew before its time (0: none is left; absent: nobody says), and when the first of these ends. */
+  spare: z.optional(z.object({ count: z.number(), ends: z.nullable(time) })),
+  /**
+   * Why the numbers are not read now. `signed_out`: somebody has to sign in with the program itself; `locked`: this PC does
+   * not open its keychain; `slow_down`: the maker wants to be asked less; `down`: it has trouble itself; `offline`: this PC
+   * does not reach it; `unreadable`: what it says is not understood; `hub`: the hub does not tell.
+   */
+  problem: z.nullable(z.enum(["signed_out", "locked", "slow_down", "down", "timeout", "offline", "unreadable", "hub", "failed"])),
 });
 export type Limit = z.infer<typeof Limit>;
 
@@ -221,8 +229,15 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean() }),
   z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()) }),
-  /** What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. */
-  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)) }),
+  /**
+   * What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. `of` tells what else it is:
+   *   session  another session's message; `title` is the name of that one
+   *   task     what a task in the background came to, `title`; `ended` where it did not end well
+   *   summary  the conversation goes on from this summary of it, which may be empty
+   *   output   what a command printed that the person ran
+   *   stop     the person ended the turn
+   */
+  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(z.enum(["session", "task", "summary", "output", "stop"])), title: z.optional(z.string()), ended: z.optional(z.enum(["failed", "cancelled"])) }),
 ]);
 export type Entry = z.infer<typeof Entry>;
 

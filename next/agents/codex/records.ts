@@ -29,11 +29,11 @@ function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null, payload: Json = line["payload"] ?? {};
   const note = (text: unknown): Told[] => typeof text === "string" && text ? [{ type: "note", at, text }] : [];
   const text = (type: "text" | "thinking", words: string): Told[] => words.trim() ? [{ type, at, text: words.trim() }] : [];
-  if (line["type"] === "compacted") return note("Context compacted");
+  if (line["type"] === "compacted") return [{ type: "note", at, text: "", of: "summary" }];
   // going back to an earlier message goes on in a new file, which begins there
   if (line["type"] === "session_meta") return payload["history_base"] ? note("Conversation reverted to this point") : [];
   switch (payload["type"]) {
-    case "turn_aborted": return note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null);
+    case "turn_aborted": return note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null).map((told) => ({ ...told, of: "stop" as const }));
     case "task_complete": return note(payload["error"]?.message).map((told) => ({ ...told, failed: true }));
     case "reasoning": return text("thinking", textOf(payload["summary"]));
     case "message": return payload["role"] === "user" ? said(payload["content"], at)
@@ -57,7 +57,7 @@ function tell(line: Json): Told[] {
 function said(content: unknown, at: number | null): Told[] {
   const words = (Array.isArray(content) ? content : []).map((part) => String(part.text ?? "")).filter((part) => !CONTEXT.test(part)).join("\n").trim();
   const [, command, result] = /^<user_shell_command>\s*<command>\n([\s\S]*?)\n<\/command>\s*<result>\n([\s\S]*?)\s*<\/result>/.exec(words) ?? [];
-  if (command) return [{ type: "user", at, text: `! ${command}`, files: [] }, { type: "note", at, text: result! }];
+  if (command) return [{ type: "user", at, text: `! ${command}`, files: [] }, { type: "note", at, text: result!.replace(/^Exit code: 0\nDuration: [^\n]*\nOutput:\n/, ""), of: "output" }];
   const [, reply] = /^<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>$/.exec(words) ?? [];
   let answers = words;
   try {

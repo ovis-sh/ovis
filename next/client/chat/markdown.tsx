@@ -2,6 +2,7 @@ import { Globe } from "lucide-react";
 import { Marked, type Token, type Tokens } from "marked";
 import cjkFriendly from "marked-cjk-friendly";
 import { createContext, Fragment, memo, type ReactNode, useContext } from "react";
+import { withoutPart } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { Code } from "./code.tsx";
 import { Drawing, isDrawing } from "./drawing.tsx";
@@ -89,7 +90,7 @@ function OfThePc({ path, children }: { path: string; children: ReactNode }) {
   if (useContext(Within)) return children;
   // what else has a scheme leads to another program or another PC, and `#part` to a place in the same text; `a.ts:12` is a file
   if (!address || /^(?:(?!file:\/\/(?:localhost)?\/|[^:]+\.[a-z\d]+:\d+(?::\d+)?$)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return <span title={path}>{children}</span>;
-  let plain = path.replace(/^file:\/\/(?:localhost)?/i, "");
+  let plain = withoutPart(path).replace(/^file:\/\/(?:localhost)?/i, "");
   try { plain = decodeURIComponent(plain); } catch { /* a percent sign of its own */ }
   // file:///C:/a.ts
   plain = plain.replace(/^\/(?=[a-z]:[\\/])/i, "");

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ask } from "./ask.ts";
@@ -24,14 +24,47 @@ export interface Live extends AsyncDisposable {
   kill(): Promise<unknown>;
 }
 
+/** A socket's path has to be short, which the temp folder of a Mac is not. */
+const FOLDERS = process.platform === "win32" ? tmpdir() : "/tmp";
+// what a test left that ran out of time or was stopped: who made it stands in its name
+for (const name of readdirSync(FOLDERS)) {
+  const maker = Number(/^next-(\d+)-/.exec(name)?.[1]);
+  try {
+    if (maker) process.kill(maker, 0);
+  } catch (error) {
+    if ((error as { code?: string }).code !== "ESRCH") continue;
+    try { clear(join(FOLDERS, name)); } catch { /* somebody else's */ }
+  }
+}
+
 function place(): { root: string; env: Record<string, string | undefined> } {
-  // a socket's path has to be short, which the temp folder of a Mac is not
-  const root = realpathSync(mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "next-")));
+  const root = realpathSync(mkdtempSync(join(FOLDERS, `next-${process.pid}-`)));
+  process.on("exit", () => clear(root));
   for (const folder of ["config", "state", "run"]) mkdirSync(join(root, folder), { mode: 0o700 });
   return { root, env: {
     PATH: process.env["PATH"], HOME: root, SHELL: "/bin/sh", TERM: "xterm-256color", HC_SESSION: "next",
     XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state"), XDG_RUNTIME_DIR: join(root, "run"),
   } };
+}
+
+/**
+ * Ends all that was started in there and removes the folder. Some programs leave one of their own behind, as Codex does
+ * its daemon, which would write thousands of files there for days: each is known by its home.
+ */
+function clear(root: string): void {
+  if (!existsSync(root)) return;
+  if (process.platform !== "win32") {
+    // one may start another before its turn comes
+    for (let left = true, tries = 0; left && tries < 10; tries++) {
+      left = false;
+      for (const line of Bun.spawnSync(["ps", "axeww", "-o", "pid=,command="]).stdout.toString().split("\n")) {
+        if (!`${line} `.includes(` HOME=${root} `)) continue;
+        left = true;
+        try { process.kill(Number.parseInt(line, 10), "SIGKILL"); } catch { /* it ended by itself */ }
+      }
+    }
+  }
+  rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }
 
 /** Asks until the answer is as wanted. */
@@ -50,7 +83,7 @@ async function startHerdr(windows = false): Promise<Live> {
   const server = Bun.spawn([HERDR!, "--session", "next", "server"], { env, stdout: "ignore", stderr: "ignore" });
   const socket = join(root, "config/herdr/sessions/next/herdr.sock");
   const kill = (): Promise<unknown> => { server.kill(); return server.exited; };
-  const end = async (): Promise<void> => { await kill(); rmSync(root, { recursive: true, force: true }); };
+  const end = async (): Promise<void> => { await kill(); clear(root); };
   await until(() => ask(socket, "ping")).catch(async (error: unknown) => { await end(); throw error; });
   return {
     runtime: herdr(socket, [HERDR!], windows), root, env, socket, kill,
@@ -75,7 +108,7 @@ async function startCore(): Promise<Live> {
   const socket = join(root, "run/herdr-core/next.sock");
   const end = async (): Promise<void> => {
     await hc("server", "stop").catch(() => undefined);
-    rmSync(root, { recursive: true, force: true });
+    clear(root);
   };
   await hc("server", "start").catch(async (error: unknown) => { await end(); throw error; });
   return {
@@ -83,11 +116,7 @@ async function startCore(): Promise<Live> {
     open: async (folder, argv) => (JSON.parse(await hc("run", "--bg", "--no-parent", "--cwd", folder, ...argv)) as { address: string }).address,
     // not `server stop`, which ends the terminals first and answers for a moment that there are none
     kill: async () => process.kill((await ask(socket, "server.status") as { pid: number }).pid, "SIGKILL"),
-    async [Symbol.asyncDispose]() {
-      // the terminals live on in a process of their own: only a core that is asked to stop ends that too
-      await hc("server", "start").catch(() => undefined);
-      await end();
-    },
+    [Symbol.asyncDispose]: end,
   };
 }
 

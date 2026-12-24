@@ -30,7 +30,8 @@
    "id": "2520.0",
    "type": "note",
    "at": 1792489891775,
-   "text": "Conversation summarized\n\n# Handoff\n\nFixture handoff document: the user asked for a greeting and got one."
+   "text": "# Handoff\n\nFixture handoff document: the user asked for a greeting and got one.",
+   "of": "summary"
   }
  ],
  "shown": [

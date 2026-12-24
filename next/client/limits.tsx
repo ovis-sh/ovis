@@ -21,7 +21,7 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
   const askAgain = (): void => {
     if (asking) return;
     setAsking(true);
-    void Promise.allSettled(shown.filter(({ connection }) => connection === "live").map(({ address }) => fetch(`${address}/v1/limits`, { cache: "no-store", signal: within(20_000) }))).then(() => setAsking(false));
+    void Promise.allSettled(shown.filter(({ connection }) => connection === "live").map(({ address }) => fetch(`${address}/v1/limits`, { cache: "no-store", signal: within(45_000) }))).then(() => setAsking(false));
   };
   // it takes the place of the button that was pressed while this was loading
   const button = useRef<HTMLButtonElement>(null);
@@ -77,12 +77,12 @@ function Source({ pcs, source, change }: { pcs: readonly PcView[]; source: strin
   );
 }
 
-function Card({ account: { agent, account, plan, windows, extra, problem, pc, off, read }, chosen: { count }, now }: { account: Account; chosen: Choice; now: number }) {
+function Card({ account: { agent, account, plan, windows, extra, spare, problem, pc, off, read }, chosen: { count }, now }: { account: Account; chosen: Choice; now: number }) {
   const [open, folded] = foldable(windows, now), [unfolded, setUnfolded] = useState(false), at = account.lastIndexOf("@"), old = off;
-  const row = (window: Window, label = window.of === null ? t.spans[window.span] : `${t.spans[window.span]} · ${window.of}`): ReactNode => {
+  const row = (window: Window, label = window.of === null ? t.spans[window.span] : `${t.spans[window.span]} · ${partOf(window)}`): ReactNode => {
     const over = isOver(window, now), part = over ? 0 : percentOf(window.used, count);
     return <Row key={label} label={label} value={over ? "—" : t.counted(percent(part), count)} part={part} tone={over ? null : toneOf(window.used)} old={old}
-      back={over ? t.resetSince : window.resets !== null && <span className="flex items-center gap-0.75" title={`${t.resetsIn(until(window.resets, now))} · ${clock(window.resets)}`}><RotateCw size={9} className="flex-none opacity-65" />{until(window.resets, now)}</span>} />;
+      back={over ? t.resetSince : window.resets !== null && <Back at={window.resets} now={now} say={t.resetsIn} />} />;
   };
   return (
     <li className="flex flex-col gap-2.5 rounded-md border border-hair bg-frame px-3 py-2.5 shadow-edge" aria-label={`${serviceOf(agent)} · ${account}`}>
@@ -92,23 +92,29 @@ function Card({ account: { agent, account, plan, windows, extra, problem, pc, of
         {plan && <Badge><span className="text-text capitalize">{plan}</span></Badge>}{pc !== null && <Badge>{pc}</Badge>}
       </p>
       {off && pc !== null && read !== null && <p className="text-xs text-dim">{t.readOn(pc, since(read, now))}</p>}
-      {problem && <p className={`text-xs ${problem === "locked" ? "text-dim" : "text-blocked"}`}>{t.usageProblem[problem](serviceOf(agent))}</p>}
+      {problem && <p className={`text-xs ${problem === "locked" || problem === "slow_down" ? "text-dim" : "text-blocked"}`}>{t.usageProblem[problem](serviceOf(agent))}</p>}
       {open.map((window) => row(window))}
       {folded.length > 0 && <div className="flex flex-col gap-1.5 border-t border-hair pt-1.5">
         <button type="button" aria-expanded={unfolded} aria-label={t.modelLimits} className={`${SMALL} -mx-1 min-w-0 gap-1 px-1 text-left`} onClick={() => setUnfolded(!unfolded)}>{unfolded ? <ChevronDown size={12} className="flex-none" /> : <ChevronRight size={12} className="flex-none" />}
-          <span className="truncate font-normal">{unfolded ? t.modelLimits : folded.map((window) => `${window.of} ${isOver(window, now) ? "—" : percent(percentOf(window.used, count))}`).join(" · ")}</span></button>
-        {unfolded && <div className="ml-0.5 flex flex-col gap-2 border-l-2 border-hair pl-2.5">{folded.map((window) => row(window, folded.filter(({ of }) => of === window.of).length > 1 ? undefined : window.of!))}</div>}
+          <span className="truncate font-normal">{unfolded ? t.modelLimits : folded.map((window) => `${partOf(window)} ${isOver(window, now) ? "—" : percent(percentOf(window.used, count))}`).join(" · ")}</span></button>
+        {unfolded && <div className="ml-0.5 flex flex-col gap-2 border-l-2 border-hair pl-2.5">{folded.map((window) => row(window, folded.filter(({ of }) => of === window.of).length > 1 ? undefined : partOf(window)))}</div>}
       </div>}
       {extra && <div className={windows.length > 0 ? "border-t border-hair pt-2" : ""}><Extra extra={extra} count={count} old={old} /></div>}
-      {windows.length === 0 && !extra && !problem && <p className="text-xs text-dim">{t.noLimits}</p>}
+      {spare !== undefined && spare.count > 0 && <div className={windows.length > 0 && !extra ? "border-t border-hair pt-2" : ""}><Row label={t.spare} value={t.spareLeft(spare.count)} tone="ok" old={old} back={spare.ends !== null && spare.ends > now && <Back at={spare.ends} now={now} say={t.endsIn} />} /></div>}
+      {windows.length === 0 && !extra && !spare?.count && !problem && <p className="text-xs text-dim">{t.noLimits}</p>}
     </li>
   );
 }
 
+const partOf = ({ of }: Window): string => t.parts[of!] ?? of!;
+
+/** How long until something begins anew or ends. */
+const Back = ({ at, now, say }: { at: number; now: number; say: (time: string) => string }) => <span className="flex items-center gap-0.75" title={`${say(until(at, now))} · ${clock(at)}`}><RotateCw size={9} className="flex-none opacity-65" />{until(at, now)}</span>;
+
 const Badge = ({ children }: { children: ReactNode }) => <span className="flex h-4.5 max-w-28 flex-none items-center truncate rounded-sm bg-raised px-1.5 text-2xs/none font-medium text-dim">{children}</span>;
 
-function Extra({ extra: { currency, used, most, left }, count, old }: { extra: NonNullable<Account["extra"]>; count: Choice["count"]; old: boolean }) {
-  if (currency === null) return <Row label={t.credits} value={left === null ? t.available : t.creditsLeft(amount(left, null))} tone="ok" old={old} />;
+function Extra({ extra: { currency, used, most, left, unlimited }, count, old }: { extra: NonNullable<Account["extra"]>; count: Choice["count"]; old: boolean }) {
+  if (currency === null) return <Row label={t.credits} value={unlimited ? t.unlimited : left === null ? t.available : t.creditsLeft(amount(left, null))} tone="ok" old={old} />;
   const part = most && used !== null ? used / most : null, spent = used === null ? "—" : amount(used, currency);
   return <Row label={t.extraUse} value={most !== null ? `${spent} / ${amount(most, currency)}` : used === null ? t.unlimited : t.spent(spent)} tone={part === null ? "ok" : toneOf(part)} old={old} {...part === null ? {} : { part: percentOf(part, count) }} />;
 }
@@ -118,7 +124,7 @@ function Row({ label, back, value, part, tone, old }: { label: string; back?: Re
   // less than half a percent is an empty bar, and nearly all of it a full one
   const width = part === undefined || part < .5 ? 0 : part >= 99.5 ? 100 : part;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-2 gap-y-1.5 text-xs/tight">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-2 gap-y-1.5 text-xs/4">
       <span className={`truncate font-medium ${old ? "text-dim" : "text-text"}`}>{label}</span>
       <span className="text-2xs/none text-dim tabular-nums">{back}</span>
       <b className={`min-w-[5.2em] text-right font-semibold tracking-tight tabular-nums ${old || !tone ? "text-dim" : TEXT[tone]}`}>{value}</b>
