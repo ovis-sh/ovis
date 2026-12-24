@@ -8,7 +8,8 @@ import { SignIn } from "./signin.tsx";
 import { Mark } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { fetch } from "./way.ts";
-import { amount, clock, percent, since, t, until } from "./words.ts";
+import { amount, clock, percent, since, until } from "./words.ts";
+import { t } from "./limits-words.ts";
 
 /** What a finger presses is larger than what it sees. */
 const SMALL = "relative flex h-6 flex-none items-center rounded-sm text-xs font-medium text-dim hover:bg-hover hover:text-text touch:after:absolute touch:after:-inset-x-1 touch:after:-inset-y-2.5 touch:after:content-['']";

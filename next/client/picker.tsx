@@ -10,7 +10,7 @@ import { Mark, useNarrow } from "./parts.tsx";
 import { oldName, recall, remember } from "./remember.ts";
 import { Sheet } from "./sheet.tsx";
 import { fetch, ownAddress, PAGE, pcIn } from "./way.ts";
-import { t } from "./words.ts";
+import { t } from "./chat/words.ts";
 
 /** So many models are shown at first. */
 const SHOWN = 6;

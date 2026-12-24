@@ -1,6 +1,7 @@
 import { Bell, ChevronRight, CircleAlert, GitBranch, type LucideIcon } from "lucide-react";
 import type { Entry } from "../../protocol/v1.ts";
-import { clock, t } from "../words.ts";
+import { clock } from "../words.ts";
+import { t } from "./words.ts";
 import { Drawing, isDrawing } from "./drawing.tsx";
 import { Markdown } from "./markdown.tsx";
 

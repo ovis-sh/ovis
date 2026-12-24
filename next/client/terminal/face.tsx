@@ -13,7 +13,7 @@ import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
 import { type Use, used } from "../used.ts";
 import { fetch } from "../way.ts";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { KeyBar, NoKeys } from "./bar.tsx";
 import { fontsReady, type Shown, TerminalBox } from "./box.ts";
 import type { Line } from "./connection.ts";
