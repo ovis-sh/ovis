@@ -54,7 +54,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   const branchesOf = (pc: PcView): Branch[] => treeOf(workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0));
   /** A folder that is found by its own name or branch brings its worktrees along, and their agents. */
   const along = new Set(word ? pcs.flatMap(branchesOf).filter(({ workspace }) => [workspace.name, workspace.branch, pullOf(workspace)].some((text) => text?.toLowerCase().includes(word))).flatMap(({ under }) => under) : []);
-  const fits = ({ pc, workspace, pane }: Place): boolean => !word || along.has(workspace) || [pane.title, pane.agent?.name, workspace.name, workspace.branch, pullOf(workspace), pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
+  const fits = ({ pc, workspace, pane }: Place): boolean => !word || along.has(workspace) || [pane.title, pane.topic, pane.agent?.name, workspace.name, workspace.branch, pullOf(workspace), pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
   const placesOf = (pc: PcView, workspace: Workspace): Place[] => panesOf(pc, workspace).map((pane) => ({ pc, workspace, pane })).filter(fits);
   const places = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => placesOf(pc, workspace)));
   /** Finished and looked at on this device is as good as at rest. */
@@ -76,7 +76,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   /** A finger often comes back at once, so its rows wait a moment longer. */
   const letGo = (ms: number): void => { clearTimeout(letting.current); letting.current = setTimeout(() => setHeld(null), ms); };
   const agent = (place: Place) => <li key={keyOf(place)}><a href={linkTo(place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${OPENS} pl-2`}>
-    <Mark agent={place.pane.agent} tint="text-text" /><span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="title truncate">{place.pane.title}</span><small className="min-w-12 flex-1 truncate text-xs font-normal text-dim touch:sr-only">{nameOf(place.workspace)}</small></span>
+    <Mark agent={place.pane.agent} tint="text-text" /><span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="title truncate">{place.pane.title}</span><small className="min-w-12 flex-1 truncate text-xs font-normal text-dim touch:sr-only">{[place.pane.topic, nameOf(place.workspace)].filter((name) => name && name !== place.pane.title).join(" · ")}</small></span>
     {place.pane.since !== undefined && statusOf(place) !== "unknown" && <small className="flex-none text-xs font-normal tabular-nums">{age(now - place.pane.since)}</small>}<State place={place} status={statusOf(place)} sent={sent} />
   </a></li>;
 

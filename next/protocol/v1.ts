@@ -82,7 +82,10 @@ export const Pane = z.object({
   status: Status,
   /** Told with `working`: its turn has ended, and what it started in the background goes on, which wakes it when it ends. It has not finished before that. */
   background: z.optional(z.boolean()),
+  /** What somebody called it or its tab, else what its agent calls the conversation, else its folder's name. */
   title: z.string(),
+  /** What its agent calls the conversation, where that is not the title. */
+  topic: z.optional(z.string()),
   folder: z.string(),
   /** Another one whenever its chat has something new: read on from there. Told for the panes whose chat was read last. */
   chat: z.optional(z.string()),

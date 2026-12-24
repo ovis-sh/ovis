@@ -3,7 +3,7 @@ import { AGENTS, agentNamed } from "../agents/index.ts";
 import { type Shape, Status } from "../protocol/v1.ts";
 import { ask as askOne } from "./ask.ts";
 import { herdrTerminal } from "./herdr-terminal.ts";
-import { pasted, type Runtime, titleOf } from "./runtime.ts";
+import { pasted, type Runtime } from "./runtime.ts";
 
 const text = z.nullish(z.string());
 
@@ -122,7 +122,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           const folder = pane.foreground_cwd || pane.cwd || "";
           return {
             kind: "pane", id: pane.pane_id, agent, status: pane.agent_status, folder,
-            title: titleOf(pane.label, agent, pane.title || pane.terminal_title, folder),
+            given: pane.label || null, titled: pane.title || pane.terminal_title || null,
           };
         })),
       };

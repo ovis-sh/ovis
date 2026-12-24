@@ -1,12 +1,15 @@
 import type { Change, Pane, Pc, Status, Tab, Workspace } from "../protocol/v1.ts";
 import type { Grid, Terminal } from "./terminal.ts";
 
+/** A pane as its runtime has it: what somebody called it, and what its program calls its terminal now. Of these names.ts makes its title. */
+export type Found = Omit<Pane, "title" | "topic"> & { given: string | null; titled: string | null };
+
 /** What a runtime shows now: its workspaces, and their panes, in the order to show them. */
 export interface Reading {
   version: string;
   workspaces: Workspace[];
   tabs: Tab[];
-  panes: Pane[];
+  panes: Found[];
   /** By pane with an agent, the mark of its `State`. */
   marks: Map<string, string>;
 }
@@ -70,13 +73,7 @@ export const folderName = (path: string): string => path.split(/[\\/]/).filter(B
 
 /**
  * What a shell calls its terminal: `user@host:~/shop`, or a path. An agent that has not named its own leaves that there.
- * "/review the login" is a task, and "/tmp" may be one: only the pane's own folder tells (titleOf).
+ * "/review the login" is a task, and "/tmp" may be one: only the pane's own folder tells.
  */
 const SHELL_TITLE = /^[^:@\s]+@[^:@\s]+:|^~([\\/]|$)|^\/[^\s/]+\/|^[A-Za-z]:[\\/]/;
-
-/**
- * What a pane is called: the name somebody gave it, else what its agent says it works on, without the sign some agents
- * set before it ("✳ Fix the login"), else its folder.
- */
-export const titleOf = (given: string | null | undefined, agent: Pane["agent"], said: string | null | undefined, folder: string): string =>
-  given || (agent === null || SHELL_TITLE.test(said ?? "") || said === folder ? "" : said?.replace(/^[\p{S}\p{Po}]\s+/u, "").trim()) || folderName(folder);
+export const isShells = (title: string): boolean => SHELL_TITLE.test(title);

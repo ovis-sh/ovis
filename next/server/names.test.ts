@@ -1,0 +1,36 @@
+import { expect, it } from "bun:test";
+import { agentNamed } from "../agents/index.ts";
+import type { Shape, Tab } from "../protocol/v1.ts";
+import { Names } from "./names.ts";
+import type { Found } from "./runtime.ts";
+
+const pane = (id: string, agent: string | null, titled: string | null, given: string | null = null): Found => ({ kind: "pane", id, agent: agent ? agentNamed(agent) : null, status: "working", folder: "/home/sam/shop", titled, given });
+const tab = (name: string | null, ...panes: string[]): Tab => ({ kind: "tab", id: panes[0]!, name, shape: panes.map((pane): Shape => ({ pane })).reduce((first, second): Shape => ({ split: "right", share: 0.5, first, second })), alone: null });
+const names = (found: Found[], tabs: Tab[] = []): string[] => new Names().of(found, tabs).map(({ title, topic }) => topic ? `${title} / ${topic}` : title);
+
+it("calls a pane by what somebody called it or its tab, then what its agent calls the conversation, then its folder", () => {
+  const found = [pane("a", "claude", "✳ Fix the login"), pane("b", "claude", "✳ Fix the login", "Payments"), pane("c", "codex", "Stock | shop"), pane("d", null, "vim"), pane("e", null, "vim"), pane("f", "claude", "Claude Code"), pane("g", "claude", null)];
+  expect(names(found, [tab("Login page", "a"), tab("Money", "b"), tab("Numbers", "c", "d"), tab("Notes", "e"), tab(null, "f")]))
+    .toEqual(["Login page / Fix the login", "Payments / Fix the login", "Numbers / Stock", "shop", "Notes", "shop", "shop"]);
+});
+
+it("knows of each agent what of its title is the conversation's name", () => {
+  const says = (agent: string, ...titles: string[]): string[] => titles.map((title) => names([pane("a", agent, title)])[0]!);
+  // an agent that has not named its terminal leaves there what the shell called it
+  expect(says("claude", "✳ Fix the login", "/review the login", "sam@desk: ~/shop", "~/shop", "/home/sam/shop", "/srv/old")).toEqual(["Fix the login", "/review the login", "shop", "shop", "shop", "shop"]);
+  expect(says("codex", "⠋ Fix a | b | web", "web", "[ ! ] Action Required | web")).toEqual(["Fix a | b", "shop", "shop"]);
+  expect(says("pi", "π - Fix the login - web", "π - web")).toEqual(["Fix the login", "shop"]);
+  expect(says("omo", "OmO - Running shoes - web", "OmO - web", "OmO - Running bash: ls - la", "? Which one")).toEqual(["Running shoes", "shop", "shop", "shop"]);
+  expect(says("omp", "π > Fix the login", "π ⠋ Fix the login", "π: Fix the login", "π > shop")).toEqual(["Fix the login", "Fix the login", "Fix the login", "shop"]);
+  expect(says("opencode", "OC | Fix the login", "OpenCode")).toEqual(["Fix the login", "shop"]);
+  expect(says("grok", "Fix the login - grok", "⠋ - Waiting for response… - Fix the login - grok", "⠋ - Responding - grok", "grok")).toEqual(["Fix the login", "Fix the login", "shop", "shop"]);
+  expect(says("hermes", "⏳ Fix the login · opus-5.6 · ~/shop", "✓ opus-5.6 · ~/shop", "Hermes")).toEqual(["Fix the login", "shop", "shop"]);
+  expect(says("newcomer", "Fix the login", "newcomer")).toEqual(["Fix the login", "shop"]);
+});
+
+it("keeps the conversation's name while the title tells only what its agent does, and not for the next one", () => {
+  const all = new Names(), after = (agent: string, titled: string): string => all.of([pane("a", agent, titled)], [])[0]!.title;
+  expect(["OmO - Fix the login - shop", "OmO - Running bash: bun test", "? Which one", "OmO - shop", "OmO - Running bash: ls"].map((titled) => after("omo", titled))).toEqual(["Fix the login", "Fix the login", "Fix the login", "shop", "shop"]);
+  after("omo", "OmO - Fix the login - shop");
+  expect(after("codex", "[ ! ] Action Required")).toBe("shop");
+});

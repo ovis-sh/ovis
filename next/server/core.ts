@@ -1,17 +1,17 @@
 import * as z from "zod/mini";
 import { agentNamed, agentOf, isAgent } from "../agents/index.ts";
 import { panesIn } from "../protocol/shape.ts";
-import type { Pane, Status, Workspace } from "../protocol/v1.ts";
+import type { Status, Workspace } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
 import { changeCore, type Seen } from "./core-change.ts";
 import { appLayout, checkoutOf, type Kept, OTHER, ownLayout, tabId, withPanes } from "./core-layout.ts";
 import { coreTerminal } from "./core-terminal.ts";
-import { folderName, pasted, type Reading, type Runtime, titleOf } from "./runtime.ts";
+import { type Found, folderName, isShells, pasted, type Reading, type Runtime } from "./runtime.ts";
 
 const text = z.nullish(z.string());
 /** What a program says of itself (OSC 7501). */
-const Report = z.object({ app: text, state: text, msg: text });
+const Report = z.object({ app: text, state: text, msg: text, title: text });
 
 /** What is read of a terminal in hc's `terminal.list`; it says a lot more. */
 const Terminal = z.object({
@@ -44,7 +44,7 @@ function statusOf({ address, turn, labels }: Terminal, state: string | null | un
   return now > (first.get(address) ?? now) ? "done" : state;
 }
 
-function paneOf(terminal: Terminal, first: FirstTurns): Pane {
+function paneOf(terminal: Terminal, first: FirstTurns): Found {
   const { address: id, status, records, foreground, labels, title, name } = terminal;
   const folder = foreground?.cwd || terminal.cwd;
   // a program that waits before its first report, for a trust dialog say, says so in a record of its own
@@ -52,7 +52,9 @@ function paneOf(terminal: Terminal, first: FirstTurns): Pane {
   const program = report?.app ?? (foreground?.name && isAgent(foreground.name) ? foreground.name : null);
   const agent = program ? agentNamed(program) : null, since = agent && sinceOf(terminal);
   const background = agent && report?.state === "working" && agentOf(agent.id)?.background?.told(report.msg ?? "");
-  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder), ...background ? { background } : since ? { since } : {} };
+  // Antigravity leaves its terminal the shell's title and names its conversation in its reports
+  const titled = title && !isShells(title) ? title : agent && report?.title;
+  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, given: labels["ovis.pane"] || name || null, titled: titled || null, ...background ? { background } : since ? { since } : {} };
 }
 
 /** What the Herdr app writes on a terminal: `<workspace> / <tab>`, a tab without a name by its number among the app's own. */
