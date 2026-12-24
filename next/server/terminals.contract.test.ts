@@ -377,6 +377,19 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   }
 }, 60_000);
 
+it.skipIf(!LIVE[0].here)("herdr: gives a program its own keys and pastes while another one has the terminal", async () => {
+  await using live = await LIVE[0].start();
+  const pane = await live.open(live.root, ["sh", "-c", "printf '\\033[?1049h'; stty raw -echo; exec cat -vt"]);
+  const one = look(new Terminals(live.runtime, new Turns()), pane);
+  await one.size();
+  const two = look(new Terminals(live.runtime, new Turns()), pane);
+  await two.size();
+  // it has the whole screen, and turns its pages itself. The wheel it may not have asked for, nor the marks of a paste that is only a word
+  for (const typed of ["\x1b[6~", "\x1b[<64;4;4M", "\x1b[200~word\x1b[201~", "\x1b[200~ta\tb\x1b[201~"]) two.type(typed);
+  await two.shows("^[[6~word^[[200~ta^Ib^[[201~");
+  for (const viewer of [one, two]) viewer.leave();
+}, 30_000);
+
 for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: types into a program that stops in the middle of an update of the screen, and as much as anybody types at once`, async () => {
   await using live = await start();
   const pane = await live.open(live.root, ["sh", "-c", "stty raw -echo; printf '\\033[?2026h'; head -c 6; printf '\\033[?2026l'; head -c 2300004 | tr -d x; exec cat"]);

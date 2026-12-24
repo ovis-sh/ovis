@@ -110,10 +110,10 @@ function isWhole(update: string, { columns, rows }: Grid): boolean {
 }
 
 /** herdr takes 1 MiB at once at most. What is longer goes in several, none of which ends in the middle of a letter or of a line's end. */
-export function inPieces(text: string): string[] {
+export function inPieces(text: string, most = 1_000_000): string[] {
   const all: string[] = [];
   for (let from = 0, to: number; from < text.length; from = to) {
-    to = from + 1_000_000;
+    to = from + most;
     if (to < text.length) to -= (/(?:[\xc0-\xff][\x80-\xbf]{1,3}|\r\n)$/.exec(text.slice(to - 3, to + 1))?.[0].length ?? 1) - 1;
     all.push(text.slice(from, to));
   }
@@ -296,8 +296,9 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       if (moving) return;
       const isTaken = THEIRS.test(words);
       if (isTaken && !theirs && asked.watch) follow(true);
-      // nor could it be looked at
-      else end(isTaken || (theirs && !shows) ? "taken" : undefined);
+      // nor could it be looked at, unless there is nothing any more to look at
+      else if (theirs && !shows) void asked.place().then(() => end("taken"), () => end());
+      else end(isTaken ? "taken" : undefined);
     });
     return started;
   };
@@ -314,7 +315,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   /** All it was typed goes through first, and its last size. It is there for a moment longer where herdr does not answer. */
   const letGo = async (): Promise<void> => {
     // said before its first screen, the size it leaves behind is lost
-    await ready.promise;
+    if (!gone) await ready.promise;
     if (gone) return;
     if (!theirs && !same(grid, own)) resize(own);
     hold.leave();
@@ -353,7 +354,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   /** Whether herdr lets somebody in again: only an attach shows it. */
   const isFree = async (): Promise<boolean> => {
     const { promise, resolve } = Promise.withResolvers<boolean>();
-    const one = asked.hold(grid, false, (part, says) => { if (says || part.includes(BEGIN)) resolve(true); }), late = setTimeout(() => one.kill(), 2_000);
+    const one = asked.hold(grid, false, (part, says) => { if (says || part.includes(BEGIN)) resolve(true); }), late = setTimeout(() => one.kill(), LET_IN_MS);
     void one.over.then(() => resolve(false));
     if (await promise) one.leave();
     await one.over;
@@ -412,7 +413,8 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       for (const { text, arrow } of parts) {
         if (gone) throw new Error("herdr's terminal is over");
         if (text) {
-          await hold.type(pastes(Buffer.from(text, "latin1")));
+          const typed = Buffer.from(text, "latin1");
+          await hold.type(theirs ? typed : pastes(typed));
           if (!REPORTS.test(text)) through = Math.max(through, performance.now() + throughMs(text));
         }
         if (!arrow) continue;
@@ -426,8 +428,9 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     writing = done.catch(() => {});
     await done;
   };
-  let seeing: Promise<void> = Promise.resolve();
-  const looking = setInterval(() => { seeing = seePlace(); }, LOOK_MS);
+  let seeing: Promise<void> | undefined;
+  // herdr's program may be away for a moment: the next look finds it
+  const looking = setInterval(() => { seeing ??= seePlace().catch(() => {}).finally(() => { seeing = undefined; }); }, LOOK_MS);
   const stop = (): void => {
     clearInterval(looking);
     clearTimeout(again);

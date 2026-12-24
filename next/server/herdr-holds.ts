@@ -152,41 +152,54 @@ export function controlling(command: readonly string[], socket: string, terminal
   };
 }
 
-/** A paste of one line: without its marks it does the same, also in a program that knows none. */
-const LINE = new RegExp(`${"\x1b"}\\[200~([^\\r\\n${"\x1b"}]*)${"\x1b"}\\[201~`, "g");
+/** A paste without a line's end, a tab or another key in it: without its marks it does the same, also in a program that knows none. */
+const LINE = new RegExp(`${"\x1b"}\\[200~(\\P{Cc}*)${"\x1b"}\\[201~`, "gu");
+/** herdr takes 1 MiB at once at most, and a byte is written with up to six. */
+const AT_ONCE = 150_000;
+/** Those that look on now. They end with nobody's terminal, so not by themselves with this server. */
+const watchers = new Set<Bun.Subprocess>();
+process.on("exit", () => { for (const child of watchers) child.kill(); });
 
 /**
  * `herdr terminal session observe`, while another program holds the terminal: what that one shows, at its size. What is
  * typed goes the way of commands, as it is. Nobody says there which modes the program has asked for: a mouse only turns
- * the pages, and several lines stay marked as one paste, or a shell would run each.
+ * the pages, and several lines stay marked as one paste, or a shell would run each. `scroll` answers whether there was
+ * anything to turn: where a program has the whole screen, a key for that is its own.
  */
-export function watching(command: readonly string[], socket: string, terminal: string, type: (text: string) => Promise<unknown>, scroll: (lines: number) => Promise<unknown>): Holds {
+export function watching(command: readonly string[], socket: string, terminal: string, type: (text: string) => Promise<unknown>, scroll: (lines: number) => Promise<boolean>): Holds {
   return (grid, _take, took) => {
     const over = Promise.withResolvers<void>(), decoder = new TextDecoder();
     let child: Bun.Subprocess<"pipe", "pipe", "ignore">, drawn = false;
     /** Its first screen is a whole one, and no other is for certain. */
     const begin = (): void => {
       const before = child, one = child = Bun.spawn([...command, "terminal", "session", "observe", terminal, "--cols", String(grid.columns), "--rows", String(grid.rows)], { env: environment(socket.replace(/^\\\\\.\\pipe\\/, "")), stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+      watchers.add(one);
       drawn = false;
       before?.kill();
       void screens(one.stdout, (part, says) => {
         if (child !== one) return;
         drawn ||= says !== undefined;
         took(part, says);
-      }).catch(() => one.kill()).then(() => one.exited).then(() => { if (child === one) over.resolve(); });
+      }).catch(() => one.kill()).then(() => one.exited).then(() => {
+        watchers.delete(one);
+        if (child === one) over.resolve();
+      });
     };
+    /** Without herdr's program, which may be away for a moment, it is over: who looks comes again. */
+    const anew = (): void => { try { begin(); } catch { child.kill(); over.resolve(); } };
     begin();
     return {
       over: over.promise,
       async type(bytes) {
         for (const part of decoder.decode(bytes, { stream: true }).replace(LINE, "$1").split(REPORTS)) {
-          const what = said(part, grid.rows) as { type: string; direction?: string; lines?: number } | null;
-          if (what?.type === "terminal.scroll") await scroll(what.direction === "up" ? what.lines! : -what.lines!);
-          else if (what?.type === "terminal.input" && part) await type(part);
+          const what = said(part, grid.rows) as { type: string; direction?: string; lines?: number; source?: string } | null;
+          const turned = what?.type === "terminal.scroll" && await scroll(what.direction === "up" ? what.lines! : -what.lines!);
+          if (what?.type !== "terminal.input" && (turned || what?.source !== "page_key")) continue;
+          for (const piece of inPieces(Buffer.from(part).toString("latin1"), AT_ONCE)) await type(Buffer.from(piece, "latin1").toString());
         }
       },
-      size(to) { grid = to; begin(); },
-      paint() { if (drawn) begin(); },
+      size(to) { grid = to; anew(); },
+      paint() { if (drawn) anew(); },
       leave: () => child.kill(),
       kill: () => child.kill(),
     };
