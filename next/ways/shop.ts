@@ -72,7 +72,7 @@ export function shop(): Map<string, ScriptedPc> {
   const desk = new ScriptedPc(), mini = new ScriptedPc(), hatch = new ScriptedPc();
   desk.put(
     { kind: "pc", name: "쓰래드리퍼", runtime: "herdr", version: "1.0", problem: null, workspaces: ["checkout", "stock", "refund"], others: [{ id: "mini", name: "맥미니" }, { id: "hatch", name: "호스트해치" }] },
-    ...workspace("checkout", "checkout-api", ["pay", "export", "retry"], { repo: { id: "/home/me/shop/.git", linked: false }, branch: "main" }),
+    ...workspace("checkout", "checkout-api", ["pay", "export", "retry"], { folder: "/home/me/shop", repo: { id: "/home/me/shop/.git", linked: false }, branch: "main" }),
     ...workspace("stock", "worktree-brave-valley-7fc6", ["count", "log"], { front: "count", repo: { id: "/home/me/shop/.git", linked: true }, branch: "worktree/brave-valley-7fc6" }),
     ...workspace("refund", "환불 화면", ["refund"], { repo: { id: "/home/me/shop/.git", linked: true }, branch: "feat/refund-page", pull: { number: 482, url: "https://github.com/me/shop/pull/482", state: "failing" } }),
     pane("pay", claude, "blocked", "결제 중복 막기", { since: now - 20_000 }),
@@ -100,6 +100,10 @@ export function shop(): Map<string, ScriptedPc> {
     ...workspace("landing", "landing", ["copy"]),
     pane("copy", agy, "idle", "첫 화면 문구", { since: now - 25 * 60 * MINUTE }),
   );
+  desk.agents = [claude, codex, agy, pi];
+  desk.earlier.set("/home/me/shop", [
+    { agent: claude, resume: "7f1c", title: "결제 중복 막기", at: now - MINUTE, pane: "pay" }, { agent: codex, resume: "a2b4", title: "환불 메일 문구", at: now - 26 * 60 * MINUTE, pane: null }, { agent: claude, resume: "c3d9", title: "결제 화면의 느린 첫 그림", at: now - 90 * 60 * MINUTE, pane: null },
+  ]);
   desk.commands = [{ name: "clear", about: "대화를 비우고 새로 시작" }, { name: "compact", about: "대화를 줄여 이어 가기" }, { name: "model", about: "모델 고르기" }, { name: "resume", about: "지난 대화 이어 가기" }];
   for (const [path, text] of Object.entries(FILES)) desk.files.set(`/home/me/shop/${path}`, text);
   desk.changes = { root: "/home/me/shop", branch: "feat/idempotency", main: null, from: "4a1c9e0", cut: false, files: [

@@ -1,6 +1,6 @@
-import { CircleHelp, Columns2, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, GitPullRequest, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
-import { type ComponentType, type MouseEvent, useEffect, useRef, useSyncExternalStore } from "react";
-import type { Pane, Workspace } from "../../protocol/v1.ts";
+import { CircleHelp, Columns2, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, GitPullRequest, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, X } from "lucide-react";
+import { type ComponentType, lazy, type MouseEvent, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { Change, Failure, Pane, Workspace } from "../../protocol/v1.ts";
 import { fixed, linkToFile } from "../box/files.ts";
 import { NO_PAGE } from "../box/pages.ts";
 import { change, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
@@ -15,12 +15,13 @@ import { More } from "../more.tsx";
 import icon from "../icon.png";
 import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, paneOf, panesOf, pcOf, waitingAfter, workspacesOf } from "../pcs.ts";
+import { linkTo, linkToNew, paneOf, panesOf, pcOf, waitingAfter, workspacesOf } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { settings } from "../settings.ts";
 import { t } from "../words.ts";
 
+const Sure = lazy(() => import("../sure.tsx"));
 const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
 
@@ -72,6 +73,16 @@ export function PaneScreen(props: ScreenProps) {
     change(home, (all) => withOpen(all, { pane: place.pane, at: of ? fixed(of, at) : at }, { from: from === undefined ? undefined : Number(from), busy: [...busy.current], instead: link.dataset["replace"] !== undefined }));
   }
 
+  const [closing, setClosing] = useState<{ id: string; failed?: string } | null>(null);
+  /** Ends all that runs in the workspace. Nobody stays at a pane that is gone. */
+  async function close(id: string): Promise<void> {
+    const why = await fetch(`${address}/v1/layout`, { method: "POST", body: JSON.stringify({ do: "close_workspace", workspace: id } satisfies Change) })
+      .then(async (answer) => answer.ok ? null : (await answer.json() as Failure).error.message).catch(() => t.noConnection);
+    if (why !== null) return setClosing({ id, failed: why });
+    setClosing(null);
+    go("/next/", true);
+  }
+
   const changes = useChanges(pc, narrow ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!, faced = open.some(({ at }) => at === "face");
   const boxed = !narrow && open.length > 0 && loaded;
@@ -90,8 +101,10 @@ export function PaneScreen(props: ScreenProps) {
       ],
       ...narrow && pull ? [{ icon: GitPullRequest, label: t.openPull(pull.number), hint: t.pullState[pull.state], act: () => { window.open(pull.url, "_blank", "noopener"); } }] : [],
       { icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, `web/${NO_PAGE}`) },
+      ...workspace ? [{ icon: Plus, label: t.newHere, href: linkToNew(pc, workspace.id) }] : [],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
       { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
+      ...workspace ? [{ icon: X, label: t.closeWorkspace, act: () => setClosing({ id: workspace.id }) }] : [],
     ]} />;
   return (
     <main className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
@@ -113,6 +126,7 @@ export function PaneScreen(props: ScreenProps) {
           {more}
         </div>
       </header>
+      {closing && workspace && <Suspense><Sure title={t.closeWhat(workspace.name)} text={closing.failed ? `${t.notDone} ${closing.failed}` : t.closesAll(workspace.panes.length)} yes={t.close} act={() => void close(closing.id)} onClose={() => setClosing(null)} /></Suspense>}
       {narrow && strip}
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col"><Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /></div>

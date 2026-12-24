@@ -699,6 +699,45 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(strip.getByText("90%"));
   } },
 
+  "new work: an agent in a folder, an earlier conversation in a new tab, and all of it closed again": { async walk({ page, pc, open }) {
+    await open("/next/");
+    await page.getByRole("link", { name: "New work" }).tap();
+    await see(page.getByRole("heading", { name: "New work" }));
+    // the folder is found by going into the ones above it
+    await page.getByRole("button", { name: "Browse" }).tap();
+    await page.getByRole("button", { name: "src", exact: true }).tap();
+    equal(await page.getByRole("textbox", { name: "Folder" }).inputValue(), "/home/me/shop/src");
+    await page.getByRole("button", { name: "Codex" }).tap();
+    // what the PC says went wrong is read here, and nothing that was chosen is lost
+    pc.refuses = "There is no folder /home/me/shop/src";
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByText("There is no folder /home/me/shop/src"));
+    pc.refuses = null;
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByRole("heading", { name: "Codex" }));
+    equal(pc.typed.at(-1), JSON.stringify({ do: "new_workspace", folder: "/home/me/shop/src", start: { agent: "codex" } }));
+    // a phone's own back leads to where one was, and not to the form that is done with
+    await page.goBack();
+    equal(new URL(page.url()).pathname, "/next/");
+
+    await open("/next/pane/pay");
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("button", { name: "New tab here" }).or(page.getByRole("link", { name: "New tab here" })).tap();
+    await see(page.getByRole("heading", { name: "New tab in checkout-api" }));
+    // one that is open now is gone to, not opened twice
+    equal(await page.getByRole("link", { name: /결제 중복 막기/ }).last().getAttribute("href"), "/next/pane/pay");
+    await page.getByRole("button", { name: /환불 메일 문구/ }).tap();
+    await see(page.getByRole("heading", { name: "Codex" }));
+    equal(pc.typed.at(-1), JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4" } }));
+
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("button", { name: "Close the workspace" }).tap();
+    await see(page.getByText(/All 4 terminals in it end/));
+    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await see(page.getByRole("link", { name: /cli-tools/ }));
+    equal(await page.getByRole("link", { name: /checkout-api/ }).count(), 0);
+  } },
+
   "a PC that is off stays readable, with the time it was seen": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("cli-tools"));

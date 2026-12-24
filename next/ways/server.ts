@@ -1,4 +1,4 @@
-import { Answer, type Changes, type Commands, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
+import { type Agents, Answer, Change, type Changed, type Changes, type Commands, type Conversations, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type Pane, type Pc, type Question, type Receipt, type Workspace } from "../protocol/v1.ts";
 import { join, normalize, resolve } from "node:path";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
@@ -13,6 +13,11 @@ export class ScriptedPc {
   /** A save is answered only after this. */
   saving: Promise<void> = Promise.resolve();
   changes: Changes | null = null;
+  agents: Agents["agents"] = [];
+  /** By folder, the earlier conversations. */
+  readonly earlier = new Map<string, Conversations["conversations"]>();
+  /** Why nothing new can be opened. */
+  refuses: string | null = null;
   readonly patches = new Map<string, string>();
   load: Load = { cpu: .124, cores: 64, memory: { used: 71 * 1024 ** 3, size: 184 * 1024 ** 3 }, waiting: [3.2, 4, 4.4], since: Date.now() - 5 * 24 * 60 * 60_000, disks: [{ path: "/", used: 1.62 * 1024 ** 4, size: 1.8 * 1024 ** 4 }] };
   /** So many entries a page of a chat has. */
@@ -83,6 +88,9 @@ export class ScriptedPc {
     if (path === "/v1/files") return this.#file(request, query);
     if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
     if (path === "/v1/load") return Response.json(this.load);
+    if (path === "/v1/agents") return Response.json({ agents: this.agents } satisfies Agents);
+    if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
+    if (path === "/v1/layout") return this.#layout(Change.parse(await request.json()));
     const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen|changes)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
@@ -107,7 +115,7 @@ export class ScriptedPc {
   }
 
   async #file(request: Request, query: URLSearchParams): Promise<Response> {
-    const { folder } = this.entities.get(`pane:${query.get("pane")}`) as Pane, path = resolve(folder, query.get("path")!), text = this.files.get(path);
+    const folder = (this.entities.get(`pane:${query.get("pane")}`) as Pane | undefined)?.folder ?? "/", path = resolve(folder, query.get("path")!), text = this.files.get(path);
     const none = (status: number, code: string): Response => Response.json({ error: { code, message: code } }, { status });
     if (text === undefined) {
       const below = [...this.files.keys()].filter((file) => file.startsWith(`${path}/`)).map((file) => file.slice(path.length + 1));
@@ -122,6 +130,25 @@ export class ScriptedPc {
       return new Response(null, { status: 204, headers: { etag: tag(this.files.get(path)!) } });
     }
     return new Response(text, { headers: { "content-type": "text/plain; charset=utf-8", etag: tag(text), allow: "GET, PUT" } });
+  }
+
+  /** Does what new work needs, and writes down the rest. */
+  #layout(change: Change): Response {
+    this.typed.push(JSON.stringify(change));
+    const pc = this.entities.get("pc") as Pc, id = `new${this.typed.length}`;
+    if (change.do === "close_workspace") {
+      const { panes } = this.entities.get(`workspace:${change.workspace}`) as Workspace;
+      this.put({ ...pc, workspaces: pc.workspaces.filter((one) => one !== change.workspace) });
+      for (const pane of panes) this.gone(`pane:${pane}`);
+      return Response.json({ pane: null } satisfies Changed);
+    }
+    if (change.do !== "new_workspace" && change.do !== "new_tab") return Response.json({ pane: null } satisfies Changed);
+    if (this.refuses) return Response.json({ error: { code: "not_done", message: this.refuses } }, { status: 409 });
+    const before = change.do === "new_tab" ? this.entities.get(`workspace:${change.workspace}`) as Workspace : null, folder = change.folder ?? before?.folder ?? "";
+    const agent = this.agents.find((one) => one.id === change.start?.agent) ?? null, tab = { kind: "tab" as const, id: `${id}-tab`, name: null, shape: { pane: id }, alone: null };
+    const home: Workspace = before ? { ...before, panes: [...before.panes, id], tabs: [...before.tabs, tab.id] } : { kind: "workspace", id: `${id}-home`, name: folder.split("/").at(-1)!, folder, panes: [id], tabs: [tab.id] };
+    this.put({ kind: "pane", id, agent, status: "idle", title: agent?.name ?? "sh", folder }, tab, home, before ? pc : { ...pc, workspaces: [...pc.workspaces, home.id] });
+    return Response.json({ pane: id } satisfies Changed);
   }
 
   #act(pane: string, what: string, body: { request: string }): Receipt {
