@@ -29,13 +29,13 @@ function Entries({ pc, pane, folder: { path, entries, cut }, depth }: Pick<BoxPr
 
 /** A folder that opens in its place. */
 function Branch({ pc, pane, path, depth }: Pick<BoxProps, "pc" | "pane"> & { path: string; depth: number }) {
-  const [open, setOpen] = useState(false), [folder, setFolder] = useState<Folder | string | null>(null);
+  const [open, setOpen] = useState(false), [folder, setFolder] = useState<Folder | string | null>(null), live = pc.connection === "live";
   useEffect(() => {
     if (!open) return;
     const stop = new AbortController();
     read(pc.address, pane.id, path, stop.signal).then((opened) => setFolder(opened.kind === "folder" ? opened.folder : opened.kind === "none" ? opened.why : "failed"), () => { if (!stop.signal.aborted) setFolder("connection"); });
     return () => stop.abort();
-  }, [open, pc.address, pane.id, pane.status, path]);
+  }, [open, pc.address, pane.id, pane.status, path, live]);
   const Turn = open ? ChevronDown : ChevronRight, Icon = open ? FolderOpen : FolderIcon;
   return <>
     <button type="button" className={ROW} style={{ paddingLeft: `${.5 + depth}rem` }} aria-expanded={open} onClick={() => setOpen(!open)}><Turn size={14} className="flex-none text-dim" /><Icon size={16} className="flex-none text-dim" /><span className="truncate">{nameOf(path)}</span></button>

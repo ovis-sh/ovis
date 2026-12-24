@@ -11,7 +11,7 @@ export const linkToFile = (pc: PcView, pane: string, path: string): string => li
 
 /** The address of the box for what a text of the pane names: a page the PC serves, or a file from `folder`. */
 export const addressOf = (pc: PcView, pane: string, named: string, folder = ""): string =>
-  isLocalPage(named) ? linkTo(pc, pane, `web/${encodeURIComponent(named)}`) : linkToNamed(pc, pane, folder && !WHOLE.test(named) ? `${folder}/${named}` : named);
+  isLocalPage(named) ? linkTo(pc, pane, `web/${encodeURIComponent(named)}`) : linkToNamed(pc, pane, folder && !WHOLE.test(named) ? `${folder.replace(/[\\/]$/, "")}/${named}` : named);
 
 /** `a.ts:12`, `a.ts:12:5` and `a.ts#L12` are a file and the line in it. */
 export function placed(at: string): { path: string; line: number | null } {
@@ -19,7 +19,7 @@ export function placed(at: string): { path: string; line: number | null } {
   return path === undefined ? { path: at, line: null } : { path, line: Number(colon ?? hash) };
 }
 export const nameOf = (path: string): string => path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || path;
-export const folderOf = (path: string): string => path.slice(0, -nameOf(path).length).replace(/[\\/]+$/, "");
+export const folderOf = (path: string): string => path.slice(0, -nameOf(path).length).replace(/(.)[\\/]+$/, "$1");
 /** The same for each way to write a path from this pane. */
 export const wholePath = (pane: Pane, path: string): string => WHOLE.test(path) ? path : `${pane.folder}/${path.replace(/^(?:\.\/)+/, "")}`;
 

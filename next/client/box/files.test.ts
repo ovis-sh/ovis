@@ -1,5 +1,5 @@
 import { afterEach, expect, it, spyOn } from "bun:test";
-import { placed, read } from "./files.ts";
+import { folderOf, placed, read } from "./files.ts";
 
 const asked = spyOn(globalThis, "fetch");
 afterEach(() => { asked.mockReset(); });
@@ -8,6 +8,10 @@ it("tells a file from the line in it", () => {
   expect(["a/b.ts:12", "a/b.ts:12:5", "a/b.ts#L12-L20", "C:\\a\\b.ts", "a/12"].map(placed)).toEqual([
     { path: "a/b.ts", line: 12 }, { path: "a/b.ts", line: 12 }, { path: "a/b.ts", line: 12 }, { path: "C:\\a\\b.ts", line: null }, { path: "a/12", line: null },
   ]);
+});
+
+it("tells the folder of a file, also of one that stands at the root", () => {
+  expect(["/README.md", "/a/b.ts", "a.ts", "C:\\a.ts", "C:\\x\\a.ts"].map(folderOf)).toEqual(["/", "/a", "", "C:", "C:\\x"]);
 });
 
 it("lets nobody edit a text whose lines end in more than one way, as saving it would change them all, and keeps the mark at its start", async () => {

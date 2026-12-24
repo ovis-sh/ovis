@@ -35,7 +35,7 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
 
   if (opened?.kind === "folder") return <FolderBox pc={pc} pane={pane} ends={ends} folder={opened.folder} />;
   const given = { pc, pane, path, ends };
-  if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => write({ tag: opened.tag, text: opened.text })} />;
+  if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} onSaved={setOpened} saved={async (text) => { if ((await kept<Edit>(key))?.text === text) await keep(key, undefined); }} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => write({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
   const none = !opened || opened.kind === "text" || opened.kind === "none", shown = !none ? url({ v: opened.tag }) : "", name = nameOf(path);
   const download = <a className="text-accent" href={url({ download: "" })} download>{t.download}</a>;
@@ -74,15 +74,17 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
   </Frame>;
 }
 
-function Editor({ opened, edit, write, onSaved, ...given }: Given & { opened: Text; edit: Edit; write: (edit: Edit | null) => void; onSaved: (opened: Text) => void }) {
+function Editor({ opened, edit, write, onSaved, saved, ...given }: Given & { opened: Text; edit: Edit; write: (edit: Edit | null) => void; onSaved: (opened: Text) => void; /** Lets go of the kept edit if it is still this text. */ saved: (text: string) => Promise<void> }) {
   const { pc, pane, path, ends } = given, narrow = useNarrow();
   const [state, setState] = useState<"saving" | { why: string } | null>(null), [theirs, setTheirs] = useState<Text | null>(null);
   const changed = edit.text !== opened.text, { editing } = ends;
   useEffect(() => { editing?.(true); return () => editing?.(false); }, [editing]);
 
-  const latest = useRef(edit);
-  useEffect(() => { latest.current = edit; }, [edit]);
+  /** null once this box is closed, which stops no save. */
+  const latest = useRef<Edit | null>(edit);
+  useEffect(() => { latest.current = edit; return () => { latest.current = null; }; }, [edit]);
   const done = (text: string, tag: string): void => {
+    if (!latest.current) return void saved(text);
     const { text: now } = latest.current;
     // what was typed while this was on its way is an edit of its own
     write(now === text ? null : { tag, text: now });

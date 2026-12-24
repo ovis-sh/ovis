@@ -84,7 +84,7 @@ function OfThePc({ path, children }: { path: string; children: ReactNode }) {
   const address = useContext(BoxAddress);
   // what else has a scheme leads to another program, and `#part` to a place in the same text
   if (!address || /^(?:(?!file:)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return <span title={path}>{children}</span>;
-  let plain = path.replace(/^file:\/\//i, "");
+  let plain = path.replace(/^file:\/\/(?:localhost(?=\/))?/i, "");
   try { plain = decodeURIComponent(plain); } catch { /* a percent sign of its own */ }
   // file:///C:/a.ts
   plain = plain.replace(/^\/(?=[a-z]:[\\/])/i, "");

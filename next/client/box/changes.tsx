@@ -70,7 +70,7 @@ function Hunks({ path, patch, whole }: { path: string; patch: string; whole: (()
   const colours = useColours(path, texts);
   if (hunks.length === 0) return <Note>{t.notShown}</Note>;
   return <Lines most={Math.max(...hunks.map(({ after }) => after))} wrap label={nameOf(path)}>
-    {hunks.map((hunk, i) => <OneHunk key={hunk.from} hunk={hunk} before={hunks[i - 1]?.after ?? 1} now={colours?.[2 * i]} old={colours?.[2 * i + 1]} whole={whole} />)}
+    {hunks.map((hunk, i) => <OneHunk key={`${hunks[i - 1]?.after} ${hunk.from}`} hunk={hunk} before={hunks[i - 1]?.after ?? 1} now={colours?.[2 * i]} old={colours?.[2 * i + 1]} whole={whole} />)}
   </Lines>;
 }
 
@@ -89,7 +89,11 @@ function OneHunk({ hunk: { from, lines }, before, now, old, whole }: { hunk: Hun
   }, [lines, now, old]);
   const above = useCallback((at: number): Line => ({ n: before + at, text: between?.[at] ?? "" }), [between, before]);
   return <>
-    {between ? <Parts count={between.length} line={above} /> : whole && from > before && <button type="button" className="my-1 flex h-7 w-full items-center gap-2 bg-chrome px-3 font-sans text-xs text-dim hover:text-text touch:h-11" onClick={() => { whole().then((text) => { if (text !== null) setBetween(text.split("\n").slice(before - 1, from - 1)); }, () => {}); }}><ChevronRight size={13} />{t.unchanged(from - before)}</button>}
+    {between ? <Parts count={between.length} line={above} /> : whole && from > before && <button type="button" className="my-1 flex h-7 w-full items-center gap-2 bg-chrome px-3 font-sans text-xs text-dim hover:text-text touch:h-11" onClick={() => { whole().then((text) => {
+      const all = text?.split("\n"), now = lines.flatMap(({ sign, text }) => sign === "-" ? [] : [text]);
+      // written again since: its lines stand elsewhere now, and the list is about to tell
+      if (all && now.every((line, i) => all[from - 1 + i] === line)) setBetween(all.slice(before - 1, from - 1));
+    }, () => {}); }}><ChevronRight size={13} />{t.unchanged(from - before)}</button>}
     <Parts count={lines.length} line={line} />
   </>;
 }

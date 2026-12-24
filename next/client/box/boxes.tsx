@@ -9,14 +9,14 @@ import { t } from "../words.ts";
 import { FileBox } from "./file.tsx";
 import { ChangesBox } from "./changes.tsx";
 import type { BoxProps } from "./frame.tsx";
-import { change, type Open, type Place, withBack, withOpen } from "./open.ts";
+import { change, type Open, type Place, withBack } from "./open.ts";
 import { WebBox } from "./web.tsx";
 
 /** What stands at a place: a file or a folder, what changed, or a page. */
 export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
   const [kind, name] = at.split("/"), what = decodeURIComponent(name ?? "");
   // each stands for one thing alone: what it holds is not to be taken for that of another
-  const key = `${given.pane.folder}|${at}`;
+  const key = `${given.pc.address}|${given.pane.folder}|${at}`;
   return kind === "file" ? <FileBox key={key} {...given} at={what} /> : kind === "web" ? <WebBox key={key} {...given} at={what} /> : <ChangesBox key={key} {...given} />;
 }
 
@@ -38,7 +38,7 @@ function OneBox({ pc, pane, workspace, box: { id, at, pinned, was }, busy }: { p
   const pin = pinned ? t.unpin : t.pin;
   return <div data-box={id} className="min-h-48 flex-1 basis-0 overflow-hidden">
     <Box pc={pc} pane={pane} at={at} ends={{
-      editing, show: (at) => change(workspace, (all) => withOpen(all, { pane: pane.id, at }, { from: id, instead: true })),
+      editing, show: (at) => change(workspace, (all) => all.map((box) => box.id === id ? { ...box, at } : box)),
       before: was.length > 0 && <button type="button" className={`${TOOL} -ml-2`} aria-label={t.back} title={t.back} onClick={() => change(workspace, (all) => withBack(all, id))}><ChevronLeft size={18} /></button>,
       after: <>
         <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={pin} title={pin} aria-pressed={!!pinned} onClick={() => change(workspace, (all) => all.map((box) => box.id === id ? { ...box, pinned: !pinned } : box))}><Pin size={16} className={pinned ? "fill-current" : ""} /></button>

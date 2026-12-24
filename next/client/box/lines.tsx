@@ -41,7 +41,7 @@ const Part = memo(function Part({ from, to, line, late, mark }: { from: number; 
   }, [near]);
   const height = `${(to - from) * 1.25}rem`;
   if (!near) return <div ref={own} style={{ height }} />;
-  return <div className="part" style={{ containIntrinsicSize: `auto 100% auto ${height}` }}>{Array.from({ length: to - from }, (_, i) => {
+  return <div className="part" style={{ containIntrinsicBlockSize: `auto ${height}` }}>{Array.from({ length: to - from }, (_, i) => {
     const { n, text, sign } = line(from + i);
     return <div key={i} data-n={n} data-s={sign} className={n === mark ? "bg-accent-soft" : undefined}>{typeof text === "string" ? text : text.map(({ text, type }, i) => type ? <span key={i} className={`c-${type}`}>{text}</span> : text)}{"\n"}</div>;
   })}</div>;
