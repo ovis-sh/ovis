@@ -5,6 +5,8 @@ import { change, type Outcome } from "./layout.ts";
 const TOLD_MS = 5_000;
 /** The orders somebody has given the tabs of a workspace that its PC may not have told yet, each going on from the one before it. */
 const given = new Map<string, readonly (readonly string[])[]>(), queues = new Map<string, Promise<unknown>>();
+/** Those of them that the PC has answered. */
+const done = new WeakSet<readonly string[]>();
 const readers = new Set<() => void>();
 let times = 0;
 export const placings = { subscribe: (reader: () => void): (() => void) => { readers.add(reader); return () => readers.delete(reader); }, now: () => times };
@@ -18,6 +20,8 @@ function put(where: string, orders: readonly (readonly string[])[]): void {
 export function standing(where: string, told: Tab[]): Tab[] {
   const order = given.get(where)?.at(-1);
   if (!order) return told;
+  // once the PC has told it, the order is the PC's alone, and shows at once what somebody else moves
+  if (done.has(order) && order.join() === told.map(({ id }) => id).join()) { given.delete(where); return told; }
   const now = order.flatMap((id) => told.find((tab) => tab.id === id) ?? []);
   // one that has come since stands behind the same one as on the PC
   told.forEach((tab, at) => { if (!order.includes(tab.id)) now.splice(at && now.indexOf(told[at - 1]!) + 1, 0, tab); });
@@ -41,9 +45,10 @@ export function place(address: string, where: string, tabs: readonly Tab[], tab:
   put(where, [...all(), order]);
   const asked = (queues.get(where) ?? Promise.resolve()).then(async () => {
     if (!all().includes(order)) return null;
-    const outcome = await change(address, { do: "place_tab", tab, before });
-    if ("pane" in outcome) setTimeout(() => put(where, all().filter((one) => one !== order)), TOLD_MS);
-    else put(where, all().slice(0, all().indexOf(order)));
+    // whatever goes wrong here must not hold up all that comes after it
+    const outcome = await change(address, { do: "place_tab", tab, before }).catch((): Outcome => ({ unsure: true }));
+    if ("pane" in outcome) { done.add(order); setTimeout(() => put(where, all().filter((one) => one !== order)), TOLD_MS); }
+    else put(where, all().slice(0, Math.max(0, all().indexOf(order))));
     return outcome;
   });
   queues.set(where, asked);
