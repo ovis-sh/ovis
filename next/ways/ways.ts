@@ -1703,6 +1703,29 @@ export const WAYS: Ways = {
     await until(() => inView(page.getByText("The very last")));
   } },
 
+  "who sends something from further up is with it at the end, and what another window sends moves nobody": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 40 }, (_, i) => ({ type: i === 30 ? "user" as const : "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    await open();
+    await see(page.getByText("Line 39."));
+    const line = page.getByText("Line 10.");
+    await show(line);
+    await rest(line);
+    await page.getByRole("combobox").fill("And from me");
+    await page.getByRole("button", { name: "Send" }).tap();
+    await until(() => inView(page.locator(".mine", { hasText: "And from me" })));
+    await show(line);
+    const mine = await rest(line), other = await page.context().newPage();
+    await other.goto(page.url());
+    await other.getByRole("combobox").fill("From over there");
+    await other.getByRole("button", { name: "Send" }).tap();
+    await page.locator(".mine", { hasText: "From over there" }).waitFor({ state: "attached" });
+    // WebKit draws nothing in a window behind another
+    await page.bringToFront();
+    const still = await rest(line);
+    ok(Math.abs(still - mine) <= 2, `${mine}, and after the other window ${still}`);
+  } },
+
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const code = "// see https://example.com/guide에서\nconst at = 'https://example.com/a?b=1';\nopen(`https://${host}/`);";
@@ -4158,6 +4181,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/pay");
     await line.getByRole("button", { name: "2 pull requests, first: Checks are running" }).click();
     await see(page.getByRole("menuitem", { name: /#479 A retry waits longer each time.*Merged/ }));
+  } },
+
+  "a list that was folded while Ovis was updated has what is left of the accounts": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-list-folded", "1"); });
+    // no worker keeps the files, as at an address without https, and what nobody waits for comes without the wait of a first visit
+    await page.addInitScript("Object.defineProperty(navigator, 'serviceWorker', { value: { controller: {}, addEventListener() {}, register: () => new Promise(() => {}) } })");
+    await open();
+    // it is listed there once it has come
+    await until(() => page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => name.includes("/usage-"))));
+    pc.lacks = /\/usage-/;
+    await page.getByRole("button", { name: "Show workspace list" }).click();
+    await page.getByRole("button", { name: /^Subscription usage/ }).click();
+    await see(page.getByRole("dialog", { name: "Subscription usage" }));
   } },
 
   "the list beside the chat keeps the sizes it was drawn to, and folds to a strip": { size: { width: 1280, height: 700 }, async walk({ page, open }) {
