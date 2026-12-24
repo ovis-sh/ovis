@@ -1051,10 +1051,10 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.type("a \n");
     await page.keyboard.press("ArrowUp");
     await at("new1");
-    await until(() => pc.terminal("new1").typed === "ls -lx\x7fa \r\x1b[A");
+    await until(() => pc.terminal("new1").typed === "ls -la \r\x1b[A");
     // it goes on in the terminal itself
     await page.keyboard.type("more");
-    await until(() => pc.terminal("new1").typed === "ls -lx\x7fa \r\x1b[Amore");
+    await until(() => pc.terminal("new1").typed === "ls -la \r\x1b[Amore");
     equal(pc.layouts.length, 1);
     // from a menu, which gives the keyboard back to where it was: the one of a right click, by a click and by a key, and the one of a button
     const split = page.getByRole("menuitem", { name: "Split right" }), tab = page.locator(".pane nav [data-on]");
@@ -1099,7 +1099,7 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.type("g");
     await Bun.sleep(400);
     equal(await search.inputValue(), "log");
-    deepEqual([before, ...[1, 2, 3, 4, 5, 6].map((which) => pc.terminal(`new${which}`))].map(({ typed }) => typed), ["", "ls -lx\x7fa \r\x1b[Amore", "pwd\r", "who\r", "id\r", "a한", ""]);
+    deepEqual([before, ...[1, 2, 3, 4, 5, 6].map((which) => pc.terminal(`new${which}`))].map(({ typed }) => typed), ["", "ls -la \r\x1b[Amore", "pwd\r", "who\r", "id\r", "a한", ""]);
   } },
 
   "what is typed ahead finds a pane that the PC told of before it answered, and the one of two that it was meant for": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -1117,24 +1117,28 @@ export const TERMINAL_WAYS: Ways = {
       await split.click();
     };
     // the PC refuses: who has typed nothing goes on where they were
+    const plus = page.getByRole("button", { name: "New tab" });
     pc.onChange = () => null;
     await choose();
     await until(() => pc.layouts.length === 1);
     await until(has);
     await page.keyboard.type("a");
     await until(() => typed("one") === "a");
+    await plus.click();
+    await until(() => pc.layouts.length === 2);
+    await until(has);
     // a split is drawn beside the first one before its answer leads there; the keys go as the terminal would give them
     pc.onChange = async () => { add("half", { ...alone("one"), shape: { split: "right", share: 0.5, first: { pane: "one" }, second: { pane: "half" } } }); await Bun.sleep(600); return "half"; };
     await choose();
     await page.keyboard.type("ls");
-    for (const key of ["Shift+Tab", "Control+C", "Alt+Backspace"]) await page.keyboard.press(key);
+    for (const key of ["Shift+Tab", "Control+C", "Alt+Backspace", "Control+Backspace"]) await page.keyboard.press(key);
     await see(page.locator("section.terminal").nth(1));
     await at("half");
-    await until(() => typed("half") === "ls\x1b[Z\x03\x1b\x7f");
+    await until(() => typed("half") === "ls\x1b[Z\x03\x1b\x7f\x17");
     await page.keyboard.type("b");
     await until(() => typed("half").endsWith("b"));
     // one asked for at another tab first, whose answer comes in between
-    const plus = page.getByRole("button", { name: "New tab" }), answers = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
+    const answers = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
     let asked = 0;
     pc.onChange = () => answers[asked++]!.promise;
     await plus.click();
@@ -1147,7 +1151,7 @@ export const TERMINAL_WAYS: Ways = {
     add("late", alone("late"));
     answers[0]!.resolve("late");
     await Bun.sleep(400);
-    // Safari writes a syllable without a word that it does, and replaces it
+    // Safari writes a syllable without a word that it does, and replaces it. It deletes in one before it tells of the key
     await page.keyboard.insertText("하");
     add("next", alone("next"));
     answers[1]!.resolve("next");
@@ -1155,9 +1159,63 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => pc.terminal("next").opened === 1);
     await Bun.sleep(200);
     equal(typed("next"), "");
-    await page.evaluate(() => { const field = document.activeElement as HTMLTextAreaElement; field.setRangeText("한", field.value.length - 1, field.value.length, "end"); field.dispatchEvent(new InputEvent("input", { bubbles: true })); });
-    await until(() => typed("next") === "c한");
-    deepEqual(["one", "two", "late"].map(typed), ["a", "", ""]);
+    await page.evaluate(() => {
+      const field = document.activeElement as HTMLTextAreaElement;
+      for (const [syllable, inputType] of [["한", "insertText"], ["하", "deleteContentBackward"]] as const) {
+        field.setRangeText(syllable, field.value.length - 1, field.value.length, "end");
+        field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType }));
+      }
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", keyCode: 8, bubbles: true, cancelable: true } as KeyboardEventInit));
+    });
+    // whoever presses into the new terminal meanwhile has it there, and once
+    await page.locator("section.terminal").click();
+    await until(() => typed("next") === "c하");
+    await page.keyboard.type("d");
+    await until(() => typed("next") === "c하d");
+    // one that ends before it has the keyboard takes along what was meant for it, and holds no key back
+    pc.onChange = () => { add("brief", alone("brief")); return "brief"; };
+    await plus.click();
+    await page.keyboard.insertText("한");
+    await at("brief");
+    await until(() => pc.terminal("brief").opened === 1);
+    pc.put(home());
+    pc.gone("tab:brief-tab", "pane:brief");
+    await until(() => !page.url().includes("/pane/brief"));
+    await until(async () => await page.locator("body > textarea").count() === 0);
+    deepEqual(["one", "two", "late", "next", "brief"].map(typed), ["a", "", "", "c하d", ""]);
+  } },
+
+  "what is typed ahead answers no question for a password, and nobody waits for a terminal that ended at once": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const home = pc.entities.get("workspace:checkout") as Workspace, has = (): Promise<boolean> => page.evaluate("document.activeElement?.matches('.terminal textarea') === true");
+    await page.clock.install();
+    await open("/next/pane/pay/terminal");
+    await until(has);
+    const plus = page.getByRole("button", { name: "New tab" }), before = pc.terminal("pay").typed;
+    // the PC made one that it never tells of
+    pc.onChange = () => "ended";
+    await plus.click();
+    await until(() => pc.layouts.length === 1);
+    await page.keyboard.type("ls");
+    // a PC that says nothing for eight seconds is asked anew, and the wait begins again
+    await page.clock.fastForward(6_000);
+    pc.change("retry", { title: "hey" });
+    await see(page.getByText("hey").first());
+    await page.clock.fastForward(5_000);
+    await see(page.getByRole("alert").getByText("It started, but its terminal is not there. It may have ended at once."));
+    equal(await page.locator("body > textarea").count(), 0);
+    equal(pc.terminal("pay").typed, before);
+    // a word may still be going on when the shell asks
+    pc.terminal("asks").print("[sudo] password for one: ");
+    pc.onChange = () => { pc.put({ kind: "pane", id: "asks", title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { kind: "tab", id: "asks-tab", name: null, shape: { pane: "asks" }, alone: null }, { ...home, panes: [...home.panes, "asks"], tabs: [...home.tabs, "asks-tab"] }); return "asks"; };
+    await plus.click();
+    await page.keyboard.insertText("한");
+    await until(() => page.url().endsWith("/pane/asks/terminal"));
+    await until(() => pc.terminal("asks").opened === 1);
+    await Bun.sleep(300);
+    await page.clock.runFor(2_000);
+    await see(page.getByText("Not typed: the terminal asks for a password"));
+    equal(pc.terminal("asks").typed, "");
     equal(await page.locator("body > textarea").count(), 0);
   } },
 
@@ -1170,10 +1228,10 @@ export const TERMINAL_WAYS: Ways = {
     await page.getByRole("button", { name: "New tab" }).click();
     await page.keyboard.type("ls -lx");
     await page.keyboard.press("Backspace");
-    await page.keyboard.type("a\n");
+    await page.keyboard.type("a\nset ");
     await until(() => page.url().includes("/pane/new"));
     const id = decodeURIComponent(new URL(page.url()).pathname.split("/").at(-2)!);
-    await until(() => page.evaluate("document.activeElement?.closest('.terminal') && document.activeElement.value === 'ls -la'"));
+    await until(() => page.evaluate("document.activeElement?.closest('.terminal') && document.activeElement.value === 'ls -la\\nset '"));
     equal(pc.terminal(id).typed, "");
   } },
 

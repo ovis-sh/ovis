@@ -8,7 +8,7 @@ import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
-import { handOver, typesAhead } from "../typed-ahead.ts";
+import { handOver, leave, typesAhead } from "../typed-ahead.ts";
 import { pcOf } from "../pcs.ts";
 import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
@@ -195,16 +195,20 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
     else (document.activeElement as HTMLElement | null)?.blur();
   }, [where]);
   // on a PC a terminal is opened to type in it; not by who has gone elsewhere until it is there
-  const before = useRef<Element | null>(null), arrive = useRef<(typed: string) => void>(() => {});
-  arrive.current = (typed) => {
-    if (!touch || typed || keyboardIsUp()) enter();
-    if (typed && where === "screen") box!.view.type(typed.replaceAll("\n", "\r")); else if (typed) put.current(asText([new TextEncoder().encode(typed)]), asked.current.turn);
+  const before = useRef<Element | null>(null), arrive = useRef<(typed: string, keyboard: boolean) => void>(() => {});
+  arrive.current = (typed, keyboard) => {
+    if ((keyboard || document.activeElement === document.body) && (!touch || typed || keyboardIsUp())) enter();
+    if (!typed) return;
+    // nobody typed it for a question for a password, which a shell may begin with
+    if (where === "screen" && shown.question === null) box!.view.type(typed.replaceAll("\n", "\r"));
+    else put.current(asText([new TextEncoder().encode(typed)]) + (/ *$/.exec(typed)![0]), shown.question === null ? asked.current.turn : -1);
   };
   /** Takes the keyboard, and what somebody typed while the terminal was made. */
   const take = (): (() => void) | undefined => {
-    if (typesAhead(at)) return handOver((typed) => arrive.current(typed));
+    if (typesAhead(at)) return handOver((typed, keyboard) => arrive.current(typed, keyboard));
     enter();
   };
+  useEffect(() => () => leave(at), [at]);
   useEffect(() => {
     before.current = document.activeElement;
     // with its keyboard up, so does a tablet that shows several
