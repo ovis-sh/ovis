@@ -1,0 +1,386 @@
+import "./terminal.css";
+import { fileUriPath } from "../protocol/fileUri.ts";
+import { parseOsc52 } from "../protocol/osc52.ts";
+import { isWebLink } from "../protocol/terminal-links.ts";
+import { unwrapAgentRows } from "./agentCopy.ts";
+import { hyperlinkProvider } from "./ghostty/hyperlinks.ts";
+import type { RendererTheme } from "./ghostty/renderer.ts";
+import { SettledCursor } from "./ghostty/settledCursor.ts";
+import { GhosttyTerminal } from "./ghostty/terminal.ts";
+import { layoutScroll } from "./layoutScroll.ts";
+import { isMacPlatform } from "./platform.ts";
+import { createSecretScreen, throttledReads } from "./secretScreen.ts";
+import { createTerminalFold } from "./terminalFold.ts";
+import { fitLineHeight } from "./terminalLineHeight.ts";
+import { terminalScreen, viewRows } from "./terminalScreen.ts";
+import { bareNameLinks, terminalFileLinkProvider, terminalFileLinks } from "./terminalSelection/fileLinks.ts";
+import { webLinkProvider } from "./terminalSelection/webLinks.ts";
+import { attachTerminalWheel, canPanTerminalGrid, oneRowWheel } from "./terminalWheel.ts";
+import { computeHandleRects, extractNativeSelectText, touchSelectionLength, touchWord, type TouchCell, type TouchSelectionHandles, type TouchSelectionRange } from "./touchSelection.ts";
+import { trimCopiedText } from "./trimCopiedText.ts";
+import { attachTyping, type TypingOptions } from "./viewTyping.ts";
+import { HERDR_MOUSE_SCROLL_LINES } from "./wheelSteps.ts";
+
+/*
+ * A terminal on a page, as the new client (next/) uses it: a program's output goes in, what the person types comes out.
+ * This file is all it may import from here. The engine behind it is libghostty with our own drawing and input; another one
+ * can take its place behind this interface. The old client uses the files beside this one directly.
+ */
+
+export { extendTouchRange, edgeScrollDelta } from "./touchSelection.ts";
+export { createTouchFling, createVelocityTracker } from "./touchFling.ts";
+export { createTouchWheelPacer } from "./touchWheelPacer.ts";
+export { finalStep, wheelSteps } from "./wheelSteps.ts";
+export { type KeyBarItem, keyBarFloats, keyBarItemId, keyBarItemLabel, keyBarStepItems, recordedKeyBar, storedKeyBar } from "./keyBar.ts";
+export { createKeyRepeat, isRepeatableKeyBarItem } from "./keyRepeat.ts";
+export { KeyboardControlStore } from "./keyboardControl.ts";
+export { clearSentHistory, sentHistory, setSentHistoryRecording, subscribeSentHistory } from "./sentHistory.ts";
+export { hasModifiers, type ModifierLatch, NO_MODIFIER_LATCH, releaseLatched, stepModifier, type StickyModifiers } from "./keys.ts";
+/** a cell by its row, counted from the oldest kept line, and its column */
+export type Cell = TouchCell;
+export type Range = TouchSelectionRange;
+export type Handles = TouchSelectionHandles;
+export type Colors = RendererTheme;
+export type Link = { url: string } | { file: string };
+
+export interface Look { font: string; size: number; lineHeight: number; colors: Colors }
+
+export interface TerminalOptions extends Look, TypingOptions {
+  pictures: boolean;
+  /** how far a wheel's turn goes, 1 as the program has it */
+  wheelSpeed: number;
+  /** the agent in the pane: some draw one line as several rows, and some read the wheel by the row */
+  agent: () => string | null;
+  /** whether the program marks text under the mouse by itself (OpenCode, within the panel a drag begins in) */
+  marksItself: () => boolean;
+  link: (target: Link) => void;
+  /** the person marked `text` with the mouse and let go */
+  marked: (text: string) => void;
+  /** the program copies `text` (OSC 52) */
+  copies: (text: string) => void;
+  /** the question for a password on the screen, whose answer is not shown; null once it is answered */
+  secret: (question: string | null) => void;
+  /** something was drawn: new output, another part of the history, another mark */
+  drawn: () => void;
+}
+
+export interface Screen {
+  columns: number;
+  rows: number;
+  bytes: Uint8Array;
+  /** bytes of old lines to keep here; 0 where the runtime keeps them and the wheel moves them there */
+  history: number;
+}
+
+/** pictures the program may draw: a phone has less memory */
+const PICTURES = {
+  touch: { pixelLimit: 2048 * 2048, sixelSizeLimit: 8_000_000, sizeLimit: 8_000_000 },
+  mouse: { pixelLimit: 4096 * 4096, sixelSizeLimit: 25_000_000, sizeLimit: 20_000_000 },
+};
+
+export type TerminalView = ReturnType<typeof openTerminal>;
+
+/** Opens a terminal in `host`, which has the class `pane-terminal` and a height of its own. */
+export function openTerminal(host: HTMLElement, options: TerminalOptions) {
+  const off: (() => void)[] = [];
+  const on = <K extends keyof WindowEventMap>(target: EventTarget, type: K, listener: (event: WindowEventMap[K]) => void, how?: AddEventListenerOptions): void => {
+    target.addEventListener(type, listener as EventListener, how);
+    off.push(() => target.removeEventListener(type, listener as EventListener, how));
+  };
+  let secret: string | null = null;
+  let inputs = 0;
+  const term = new GhosttyTerminal({
+    fontFamily: options.font, fontSize: options.size, theme: options.colors, cursorStyle: "block", cursorBlink: true,
+    minimumContrastRatio: 4.5, macOptionClickForcesSelection: true, secretUp: () => secret !== null,
+  });
+  // the runtime answers what a program asks of its terminal; a second answer from here would be typed into it
+  term.replyGate = () => false;
+  term.pictureLimits = options.pictures ? PICTURES[options.touch ? "touch" : "mouse"] : null;
+  let lineHeight = options.lineHeight;
+  fitLineHeight(term, lineHeight);
+
+  const text = terminalScreen(term);
+  const plainPress = (event: MouseEvent): boolean => event.button === 0 && !text.hasSelection();
+  const opens = (uri: string): boolean => isWebLink(uri) || fileUriPath(uri) !== null;
+  const open = (event: MouseEvent, uri: string): void => {
+    if (!plainPress(event)) return;
+    const file = fileUriPath(uri);
+    options.link(file === null ? { url: uri } : { file });
+  };
+  term.registerLinkProvider(hyperlinkProvider(() => viewRows(term), opens, open));
+  term.registerLinkProvider(webLinkProvider(() => viewRows(term), open));
+  const openFile = (file: string, event: MouseEvent): void => { if (plainPress(event)) options.link({ file }); };
+  // `design.md` without a folder is a link only while Ctrl is held, or Cmd on a Mac
+  const names = bareNameLinks(isMacPlatform());
+  term.registerLinkProvider(terminalFileLinkProvider(() => viewRows(term), openFile, names));
+  for (const type of ["keydown", "keyup", "mousemove"] as const) on(window, type, names.update, { capture: true });
+  on(window, "blur", names.reset);
+  term.open(host);
+  // an Android keyboard shows its strip of words unless the field says this
+  term.textarea?.setAttribute("autocomplete", "off");
+  // a prompt that was printed and not read yet counts for the key that is typed now
+  const isSecret = (): boolean => { reads.now(); return secret !== null; };
+  const typing = attachTyping(term, host, isSecret, { ...options, typed: (bytes) => { inputs++; options.typed(bytes); } });
+  off.push(typing.detach);
+  const grid = term.element!.querySelector<HTMLElement>(".xterm-screen")!;
+
+  // ── The part of a grid larger than its box that shows ──
+  let folds = false;
+  /** the person moved the view: it stays until they type or ask for the end */
+  let moved = false;
+  const larger = (): boolean => grid.offsetHeight > host.clientHeight + 1 || grid.offsetWidth > host.clientWidth + 1;
+  const boundInput = (): void => {
+    const box = host.getBoundingClientRect(), at = grid.getBoundingClientRect();
+    const within = (value: number, max: number): number => Math.min(max, Math.max(0, value));
+    const left = within(box.left - at.left, at.width), top = within(box.top - at.top, at.height);
+    // the field the keyboard types in stays within what shows, or the browser scrolls the page to it
+    term.setTextAreaViewportBounds({ left, top, right: Math.max(left, within(box.left + host.clientWidth - at.left, at.width)), bottom: Math.max(top, within(box.top + host.clientHeight - at.top, at.height)) });
+  };
+  const follow = (): void => {
+    const loose = !fold.active && larger();
+    host.toggleAttribute("data-adopted-grid", loose);
+    term.setNativeScroll(options.touch && !loose && !fold.active);
+    if (moved || !settled.ready()) return;
+    let top = 0;
+    if (fold.active) {
+      const bottom = fold.cursorBottom();
+      if (bottom === null) return;
+      top = bottom - host.clientHeight;
+    } else if (loose) {
+      const row = grid.offsetHeight / term.rows;
+      const line = grid.offsetTop + text.cursorY * row;
+      const shown = line >= host.scrollTop && line + row <= host.scrollTop + host.clientHeight;
+      top = shown ? host.scrollTop : line + row - host.clientHeight;
+    }
+    if (Math.abs(host.scrollTop - Math.max(0, top)) >= 1) layoutScroll(host, () => { host.scrollTop = Math.max(0, top); });
+    boundInput();
+  };
+  const settled = new SettledCursor(term, () => follow());
+  const fold = createTerminalFold(term, host, {
+    shapes: true, foreign: () => folds, wrap: () => true, onWide: () => {},
+    onDrawn: () => follow(),
+    onTap: () => term.focus(),
+    onLink: (target, event) => {
+      const rows = viewRows(term), uri = "url" in target ? target.url : text.hyperlinkAt(rows.viewportY + target.row, target.col);
+      if (uri !== null && opens(uri)) { open(event, uri); return true; }
+      if ("url" in target) return false;
+      const y = rows.viewportY + target.row + 1, x = target.col + 1;
+      const file = terminalFileLinks(rows, y, openFile, names.pressed(event) ? names : undefined, () => viewRows(term)).find(({ range: { start, end } }) => (y > start.y || x >= start.x) && (y < end.y || x <= end.x));
+      file?.activate(event);
+      return file !== undefined;
+    },
+    onPan: () => { moved = true; },
+  });
+  const boxes = new ResizeObserver(() => follow());
+  boxes.observe(host);
+  boxes.observe(grid);
+  on(host, "scroll", boundInput, { passive: true });
+
+  // ── The wheel ──
+  /** a step that is for the program, whatever part of the grid shows */
+  let past = false;
+  attachTerminalWheel(term, { current: { speed: options.wheelSpeed, omoQuestion: false } }, {
+    drag: () => false, adopted: () => false, mirrored: () => false, scroll: () => {},
+    oneRow: (mouse) => oneRowWheel(options.agent(), term.options.scrollback > 0, term.isAlternate, mouse),
+    pan: (event) => {
+      if (past || !larger() || !canPanTerminalGrid(host, event.deltaY)) return false;
+      moved = true;
+      return true;
+    },
+  });
+
+  // ── The mouse marks text, also where the program reads the mouse: herdr's attachment always does ──
+  const mac = isMacPlatform();
+  const cellAt = (at: { clientX: number; clientY: number }): Cell => {
+    // a touched history is scrolled by the browser and may rest between two lines
+    const scroller = term.nativeScrollActive ? grid.querySelector<HTMLElement>(".ghostty-text") : null;
+    const box = (scroller ?? grid).getBoundingClientRect();
+    const count = (part: number, whole: number, cells: number): number => Math.floor(part / (whole / cells));
+    let column = Math.max(0, Math.min(term.cols - 1, count(at.clientX - box.left, box.width, term.cols)));
+    const line = count(at.clientY - box.top + (scroller?.scrollTop ?? 0), box.height, term.rows);
+    const row = scroller ? Math.max(0, Math.min(text.length - 1, line)) : text.viewportY + Math.max(0, Math.min(term.rows - 1, line));
+    if (column > 0 && text.getLine(row)?.getCell(column)?.getWidth() === 0) column--;
+    return { row, col: column };
+  };
+  const marked = (): string => {
+    const agent = options.agent();
+    const raw = text.getSelection();
+    return trimCopiedText(agent ? unwrapAgentRows(raw, term.cols, text.getSelectionPosition()?.start.x ?? 0, []) : raw);
+  };
+  let pressed: { cell: Cell; click: MouseEventInit | null } | null = null;
+  on(host, "mousedown", (event) => {
+    if (event.button !== 0 || !event.isTrusted || !term.element!.contains(event.target as Node)) return;
+    const { ctrlKey, metaKey, altKey, shiftKey } = event;
+    const link = grid.classList.contains("xterm-cursor-pointer");
+    const reads = term.modes.mouseTrackingMode !== "none";
+    if (reads && options.marksItself() && !shiftKey && !altKey && !link) {
+      term.clearSelection();
+      return;
+    }
+    const forced = mac ? altKey : shiftKey;
+    pressed = { cell: cellAt(event), click: reads && !forced && !link && !text.hasSelection() ? { ctrlKey, metaKey, altKey, shiftKey } : null };
+    if (reads) Object.defineProperty(event, mac ? "altKey" : "shiftKey", { value: true });
+  }, { capture: true });
+  on(window, "blur", () => { pressed = null; });
+  on(window, "mouseup", (event) => {
+    const press = pressed;
+    if (event.button !== 0 || !press) return;
+    pressed = null;
+    if (text.hasSelection()) { options.marked(marked()); return; }
+    const cell = cellAt(event);
+    // let go where it was pressed it was a click, which the program gets as it would have without us
+    if (!press.click || !(event.target instanceof Element) || !term.element!.contains(event.target) || cell.row !== press.cell.row || cell.col !== press.cell.col) return;
+    const click = { ...press.click, bubbles: true, cancelable: true, view: window, detail: 1, clientX: event.clientX, clientY: event.clientY, screenX: event.screenX, screenY: event.screenY };
+    event.target.dispatchEvent(new MouseEvent("mousedown", { ...click, buttons: 1 }));
+    event.target.dispatchEvent(new MouseEvent("mouseup", click));
+  });
+  on(host, "copy", (event) => {
+    if (!text.hasSelection()) return;
+    event.clipboardData?.setData("text/plain", marked());
+    event.preventDefault();
+  });
+  term.onSelectionChange(options.drawn);
+
+  // ── What the program says besides its output ──
+  /** a screen shown again holds copies the program made long ago */
+  let again = false;
+  term.parser.registerOscHandler(52, (payload) => {
+    const copy = again ? null : parseOsc52(payload);
+    if (copy !== null) options.copies(copy);
+    return true;
+  });
+  const asking = createSecretScreen(term, () => true, { now: () => performance.now(), inputs: () => inputs });
+  const reads = throttledReads(50);
+  const readSecret = (): void => {
+    const now = asking.read("", !term.synchronizedOutput);
+    if (now === secret) return;
+    secret = now;
+    options.secret(now);
+  };
+  term.onWriteParsed(() => {
+    settled.observe();
+    if (asking.idle()) reads.read(readSecret);
+    else { reads.cancel(); readSecret(); }
+    follow();
+  });
+  term.onRender(options.drawn);
+  term.onResize(() => { fold.sync(); follow(); });
+
+  const swipes = (): "browser" | "wheel" | "here" | "nothing" =>
+    term.nativeScrollActive ? "browser" : term.modes.mouseTrackingMode !== "none" ? "wheel" : text.baseY > 0 ? "here" : "nothing";
+
+  return {
+    /** Shows `screen` in place of what is there, without an empty frame between. */
+    show: ({ columns, rows, bytes, history }: Screen): Promise<void> => new Promise((done) => {
+      term.write("", () => {
+        term.reset();
+        typing.reset();
+        term.options.scrollback = history;
+        term.resize(columns, rows);
+        again = true;
+      });
+      term.write(bytes, () => {
+        again = false;
+        done();
+      });
+    }),
+    write: (bytes: Uint8Array): Promise<void> => new Promise((done) => term.write(bytes, done)),
+    /** the grid shown now */
+    get columns() { return term.cols; },
+    get rows() { return term.rows; },
+    /** the pixels of a cell on this device, across and down */
+    get cell(): [number, number] { const { width, height } = term.pixelCell(); return [width, height]; },
+    /** the grid that would fill the box with letters of this size */
+    room: (): { columns: number; rows: number } | null => {
+      const room = term.proposeDimensions();
+      return room ? { columns: room.cols, rows: room.rows } : null;
+    },
+    look: (look: Partial<Look>): void => {
+      if (look.font !== undefined) term.options.fontFamily = look.font;
+      if (look.size !== undefined) term.options.fontSize = look.size;
+      if (look.colors !== undefined) term.options.theme = look.colors;
+      if (look.lineHeight !== undefined) lineHeight = look.lineHeight;
+      fitLineHeight(term, lineHeight);
+      fold.sync();
+      follow();
+    },
+    /** Whether a grid wider than the box is drawn with its lines broken to the box's width. */
+    fold: (wanted: boolean): void => {
+      folds = wanted;
+      fold.sync();
+      follow();
+    },
+
+    /** Types text as it is. */
+    type: typing.type,
+    /** Presses a key of the key bar with the modifiers it is pressed with. */
+    press: typing.press,
+    /** Pastes, in brackets where the program asked for them. */
+    paste: typing.paste,
+    /** Types a whole line and ends it with Enter. */
+    send: typing.send,
+    focus: (): void => term.focus(),
+    blur: (): void => term.blur(),
+    /** the field the keyboard types in */
+    field: term.textarea!,
+
+    /** who moves the old lines under a finger: the browser itself, `wheel`, `scroll` (`here`), or nobody */
+    get swipes() { return swipes(); },
+    /** Turns the wheel by one step at a place on the page, up when `step` is -1. It is for the program: `pan` moves what does not fit. */
+    wheel: (step: -1 | 1, at: { clientX: number; clientY: number }): void => {
+      past = true;
+      grid.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: step, deltaMode: WheelEvent.DOM_DELTA_LINE, clientX: at.clientX, clientY: at.clientY }));
+      past = false;
+    },
+    /** how far a finger goes for one step of the wheel */
+    get wheelStep() {
+      const lines = oneRowWheel(options.agent(), term.options.scrollback > 0, term.isAlternate, term.mouseTrackingMode) ? 1 : HERDR_MOUSE_SCROLL_LINES;
+      return lines * grid.offsetHeight / term.rows;
+    },
+    /** Moves the old lines kept here, down when positive; false at their end. */
+    scroll: (pixels: number): boolean => {
+      term.scrollPixels(pixels);
+      return pixels < 0 ? text.viewportY > 0 : text.viewportY < text.baseY;
+    },
+    /** Moves the part of a larger grid that shows; false when it was at its end. */
+    pan: (across: number, down: number): boolean => {
+      const { scrollLeft, scrollTop } = host;
+      host.scrollBy(across, down);
+      const changed = host.scrollLeft !== scrollLeft || host.scrollTop !== scrollTop;
+      moved ||= changed;
+      return changed;
+    },
+    /** lines between the last one and the view, of those kept here */
+    get behind() { return text.baseY - text.viewportY; },
+    /** Back to the last line and the cursor. */
+    toEnd: (): void => {
+      moved = false;
+      term.scrollToBottom();
+      follow();
+    },
+
+    cellAt,
+    word: (cell: Cell): Range => touchWord(text.active(), term.cols, term.options.wordSeparator, cell),
+    mark: (range: Range | null): void => {
+      if (!range) { term.clearSelection(); return; }
+      const width = text.getLine(range.end.row)?.getCell(range.end.col)?.getWidth() === 2 ? 2 : 1;
+      term.select(range.start.col, range.start.row, touchSelectionLength(range, term.cols, width));
+    },
+    /** the marked text as it is copied, "" with none */
+    marked: (): string => text.hasSelection() ? marked() : "",
+    /** what shows and up to 600 lines above it as plain text, for a phone to mark by itself */
+    plain: (): string => extractNativeSelectText(text, term.cols, { endRow: Math.max(text.getSelectionPosition()?.end.y ?? 0, text.viewportY + term.rows - 1), agent: options.agent() !== null }),
+    /** where the marked text begins and ends within `box`, null when that is out of sight */
+    handles: (box: HTMLElement): Handles | null =>
+      computeHandleRects([...host.querySelectorAll(".xterm-selection div")].map((node) => node.getBoundingClientRect()), box.getBoundingClientRect()),
+
+    dispose: (): void => {
+      reads.cancel();
+      settled.dispose();
+      boxes.disconnect();
+      fold.dispose();
+      for (const undo of off) undo();
+      term.dispose();
+    },
+  };
+}
