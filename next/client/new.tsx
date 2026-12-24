@@ -1,7 +1,8 @@
 import { Check, ChevronLeft, ExternalLink, Eye, EyeOff, Folder as FolderIcon, FolderOpen, FolderPlus, GitBranchPlus, History, X } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Start, type Workspace } from "../protocol/v1.ts";
-import { make, nameOf, read } from "./box/files.ts";
+import { make, nameOf } from "./box/files.ts";
+import { read } from "./box/read.ts";
 import { ROW } from "./box/frame.tsx";
 import { t as files } from "./box/words.ts";
 import { cameFrom, go } from "./go.ts";
@@ -269,7 +270,7 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
     // what is seen stays while a cut is short
     if (pc.brief && folder) return;
     const stop = new AbortController(), timer = setTimeout(() => {
-      read(pc.address, null, at || "~", within(PATIENCE_MS, stop.signal)).then((opened) => {
+      read(pc.address, null, at || "~", { signal: within(PATIENCE_MS, stop.signal) }).then((opened) => {
         setWhy(opened.kind === "folder" ? null : opened.kind === "none" ? opened.why : "failed");
         if (opened.kind === "folder") { setFolder({ of: at, folder: opened.folder }); setMay(opened.takes); }
         if (opened.kind !== "folder" || !opened.takes) unname(() => null);

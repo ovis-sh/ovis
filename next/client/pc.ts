@@ -16,6 +16,9 @@ export interface PcView extends Pick<OtherPc, "server" | "way" | "update" | "cut
   name: string;
   /** `lost`: this device does not reach it. The last three are mostly of another PC: the one the page came from does not reach it, cannot show it as its Ovis is too old, or is not let in there any more. One this device reaches by itself can be too old as well. */
   connection: "connecting" | "live" | "lost" | "signed_out" | "off" | "update" | "refused";
+  /** Of one that this device reaches by itself, as `Reached` has it. */
+  cause?: Reached["cause"];
+  again?: Reached["again"];
   /** Lost only just now, which mostly is over before anybody could read of it: nothing is said yet. */
   brief: boolean;
   entities: ReadonlyMap<string, Entity>;
@@ -107,11 +110,11 @@ export class PcConnection {
   }
 
   #place(): void {
-    const { id, name, server } = this.of, pc = this.#at(this.of.address).entities.get("pc") as Pc | undefined;
-    this.#views = [{ id, name: name || pc?.name || "", server: server ?? pc?.server }, ...id === null && pc?.others || []].map(({ id, name, server, way, update, cut }: Omit<OtherPc, "id"> & { id: string | null }) => {
+    const { id, name, server, cause, again } = this.of, pc = this.#at(this.of.address).entities.get("pc") as Pc | undefined;
+    this.#views = [{ id, name: name || pc?.name || "", server: server ?? pc?.server, cause, again }, ...id === null && pc?.others || []].map(({ id, name, server, way, update, cut, cause, again }: Omit<OtherPc, "id"> & Pick<PcView, "id" | "cause" | "again">) => {
       const address = id === this.of.id ? this.of.address : this.#behind(id!), known = this.#at(address);
-      if (known.id === id && known.name === name && known.server === server && known.way === way && known.update === update && known.cut === cut) return known;
-      const now = { ...known, id, name, server, way, update, cut };
+      if (known.id === id && known.name === name && known.server === server && known.way === way && known.update === update && known.cut === cut && known.cause === cause && known.again === again) return known;
+      const now = { ...known, id, name, server, way, update, cut, cause, again };
       this.#known.set(address, now);
       return now;
     });
