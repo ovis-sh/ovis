@@ -54,7 +54,7 @@ interface Known {
 
 /** What the program showed last goes before an older reading, or none, while its maker does not answer. */
 async function standIn(sources: readonly Source[], limit: Limit, problem: NonNullable<Limit["problem"]>): Promise<Limit> {
-  const shown = (await Promise.all(sources.map(({ account }) => account.shown?.()))).find((told) => told && told.read >= (limit.read ?? 0));
+  const shown = (await Promise.all(sources.flatMap(({ account }) => account.shown ? [account.shown()] : []))).find((told) => told && told.read >= (limit.read ?? 0));
   if (!shown) return { ...limit, problem };
   const rest = limit.windows.filter(({ span, of, resets }) => (resets === null || resets > Date.now()) && !shown.windows.some((window) => window.span === span && window.of === of));
   return { ...limit, windows: [...shown.windows, ...rest], read: shown.read, problem: null };
