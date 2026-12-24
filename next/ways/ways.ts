@@ -1263,42 +1263,18 @@ export const WAYS: Ways = {
   } },
 
   "what was found far up is there at once, and what is left out in between comes from both sides": { async walk({ page, pc, open }) {
-    pc.gone("question:q1");
-    pc.chats.set("pay", talk(...Array.from({ length: 800 }, (_, i) => ({ type: i % 10 === 0 ? "user" as const : "text" as const, text: `Line ${i}. ${i === 312 ? "The cause of it." : "More words of it. ".repeat(1 + i % 5)}` }))));
-    let read = 0, pages = 0, gate = Promise.withResolvers<void>();
-    gate.resolve();
-    const fetch = pc.fetch.bind(pc);
-    pc.fetch = async (request, path, query, behind) => {
-      if (!path.endsWith("/chat") || !query.has("before")) return fetch(request, path, query, behind);
-      pages += 1;
-      await gate.promise;
-      return (read += 1) === 1 ? new Response(null, { status: 502 }) : fetch(request, path, query, behind);
-    };
-    await open();
-    await see(page.getByText("Line 799."));
-    const line = (i: number): Locator => page.getByText(`Line ${i}.`, { exact: false }).first(), gap = page.locator("[data-gap]");
-    const find = async (): Promise<void> => {
-      await page.keyboard.press("ControlOrMeta+Shift+KeyF");
-      const field = page.getByRole("combobox", { name: "Search conversation" });
-      await field.fill("the cause");
-      await see(page.getByRole("option"));
-      await field.press("Enter");
-      await gone(field);
-      await until(() => inView(line(312)));
-    };
+    const { line, all, holes, find, held, read } = await farUp(page, pc, open);
     await find();
-    await see(page.getByRole("button", { name: /left out/ }).or(gap.getByText("Loading…")));
+    await see(page.getByRole("button", { name: /left out/ }).or(page.locator("[data-gap]").getByText("Loading…")));
     // the line was cut once, and not all of the nine pages on the way were read
-    ok(read >= 2 && read <= 5, `${read} pages`);
-    const all = async (): Promise<number[]> => (await page.locator(".row").allTextContents()).flatMap((text) => /Line (\d+)\./.exec(text)?.slice(1).map(Number) ?? []);
-    const holes = (lines: number[]): number => lines.filter((line, i) => i > 0 && line !== lines[i - 1]! + 1).length;
+    ok(read.pages >= 2 && read.pages <= 5, `${read.pages} pages`);
     equal(holes(await all()), 1);
     pc.say("pay", { type: "text", id: "news", at: Date.now(), text: "Said meanwhile" });
     await until(async () => await page.getByText("Said meanwhile").count() === 1);
     ok(await inView(line(312)));
     // down from what was found, and up from the end, more comes in without a jump
-    const next = async (side: "above" | "below"): Promise<void> => {
-      gate = Promise.withResolvers<void>();
+    for (const side of ["above", "below"]) {
+      const release = held();
       // what was on its way
       for (let had = NaN; had !== (had = (await all()).length);) await Bun.sleep(500);
       const lines = await all(), hole = lines.findIndex((line, i) => i > 0 && line !== lines[i - 1]! + 1);
@@ -1310,31 +1286,29 @@ export const WAYS: Ways = {
       await show(at);
       const before = await rest(at);
       equal((await all()).length, lines.length);
-      gate.resolve();
+      release();
       await until(async () => (await all()).length > lines.length);
       const then = await rest(at);
       ok(Math.abs(then - before) <= 2, `from ${side} ${before}, and then ${then}`);
-    };
-    await next("above");
-    await next("below");
-    equal(holes(await all()), 1);
+    }
+  } },
+
+  "what was found far up is one with the rest once all in between was read, and is left behind by who goes to the newest": { async walk({ page, pc, open }) {
+    const { line, all, holes, find, held, read } = await farUp(page, pc, open);
+    await find();
+    // left while the page before that part is on its way
+    const release = held(), { pages } = read;
+    await page.evaluate("document.querySelector('.row').scrollIntoView()");
+    await until(() => read.pages > pages);
+    await page.getByRole("button", { name: "To the newest" }).tap();
+    await until(() => inView(line(799)));
+    release();
+    await Bun.sleep(500);
+    deepEqual([holes(await all()), await line(312).count()], [0, 0]);
+    await find();
     await until(() => page.evaluate<boolean>("(() => { const gap = document.querySelector('[data-gap]'); gap?.scrollIntoView({ block: 'center' }); return !gap; })()"));
     const lines = await all();
     deepEqual([holes(lines), lines.at(-1)], [0, 799]);
-    // whoever goes to the newest leaves it behind
-    await open();
-    await see(page.getByText("Said meanwhile"));
-    await find();
-    // also while the page before that part is on its way
-    gate = Promise.withResolvers<void>();
-    const asked = pages;
-    await page.evaluate("document.querySelector('.row').scrollIntoView()");
-    await until(() => pages > asked);
-    await page.getByRole("button", { name: "To the newest" }).tap();
-    await until(() => inView(page.getByText("Said meanwhile")));
-    gate.resolve();
-    await Bun.sleep(500);
-    deepEqual([holes(await all()), await line(312).count()], [0, 0]);
   } },
 
   "an answer is seen while it is written, and the record's takes its place without a jump or a line twice": { async walk({ page, pc, pcs, open }) {
@@ -3581,6 +3555,38 @@ async function rest(line: Locator): Promise<number> {
   let at = NaN;
   await until(async () => { const was = at; at = await top(); await Bun.sleep(300); return was === at && at === await top(); });
   return at;
+}
+
+/** A chat of 800 lines with "The cause" in line 312. The first page before the newest is not answered; `held` keeps all of them back until its answer is called. */
+async function farUp(page: Page, pc: ScriptedPc, open: Way["open"]) {
+  pc.gone("question:q1");
+  pc.chats.set("pay", talk(...Array.from({ length: 800 }, (_, i) => ({ type: i % 10 === 0 ? "user" as const : "text" as const, text: `Line ${i}. ${i === 312 ? "The cause of it." : "More words of it. ".repeat(1 + i % 5)}` }))));
+  const read = { pages: 0 }, fetch = pc.fetch.bind(pc);
+  let gate = Promise.resolve();
+  pc.fetch = async (request, path, query, behind) => {
+    if (!path.endsWith("/chat") || !query.has("before")) return fetch(request, path, query, behind);
+    const first = (read.pages += 1) === 1;
+    await gate;
+    return first ? new Response(null, { status: 502 }) : fetch(request, path, query, behind);
+  };
+  await open();
+  const line = (i: number): Locator => page.getByText(`Line ${i}.`, { exact: false }).first();
+  await see(line(799));
+  return {
+    read, line,
+    held: (): (() => void) => { const { promise, resolve } = Promise.withResolvers<void>(); gate = promise; return resolve; },
+    all: async (): Promise<number[]> => (await page.locator(".row").allTextContents()).flatMap((text) => /Line (\d+)\./.exec(text)?.slice(1).map(Number) ?? []),
+    holes: (lines: readonly number[]): number => lines.filter((line, i) => i > 0 && line !== lines[i - 1]! + 1).length,
+    find: async (): Promise<void> => {
+      await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+      const field = page.getByRole("combobox", { name: "Search conversation" });
+      await field.fill("the cause");
+      await see(page.getByRole("option"));
+      await field.press("Enter");
+      await gone(field);
+      await until(() => inView(line(312)));
+    },
+  };
 }
 
 /** Until the device has kept something by this name that has all these words. */
