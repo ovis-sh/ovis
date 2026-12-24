@@ -61,7 +61,7 @@ function paneOf(terminal: Terminal, first: FirstTurns): Found {
 const whereOf = ({ labels }: Terminal): string[] => (labels["where"] ?? "").split(" / ").map((part, at) => at === 1 && /^\d+$/.test(part.trim()) ? "" : part.trim());
 const letters = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 /** Whether a tab's name is only the agent's in it, which the app gives every tab until somebody names it. */
-const isAgentsName = (name: string, { agent }: Pick<Pane, "agent">): boolean =>
+const isAgentsName = (name: string, { agent }: Pick<Found, "agent">): boolean =>
   agent !== null && [agent.id, agent.name, ...agentOf(agent.id)?.reportedAs ?? []].some((called) => letters(called) === letters(name));
 
 /** A terminal of another machine this core reaches (`vps/t14`) is not this PC's. */
