@@ -148,15 +148,12 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
   const hint = !asked ? t.messageTo(pane.agent ? shortOf(pane.agent) : t.terminal) : asked.question.options.length === 0 ? t.typeAnswer
     : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
 
-  /** When something was sent: a double tap does so once, also where another chip or the way to stop has come under the finger. */
-  const tapped = useRef(0);
   const reply = ({ question, answered, answer }: Asked): void => {
     const field = box.current!, picked = numbered(question, field.value);
     if ((answered && !isTrouble(answered)) || !field.value.trim()) return;
     // begun before the question came, or put here to be mended: it is a message, and no answer to it
     if (drafts.of(draftKey).to !== question.id) return setRefused(t.why.question);
     if (!picked && !question.write) return setRefused(t.chooseFirst(range!));
-    tapped.current = Date.now();
     answer(picked ?? [], picked ? null : field.value.trim());
     field.value = "";
     write("");
@@ -175,8 +172,6 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
     if (Date.now() - since.current < FRESH_MS) return;
     const field = box.current!;
     if (composing.current) return composed(submit);
-    // whatever it was: with an empty box the way to stop comes in place of this one
-    tapped.current = Date.now();
     if (asked) return reply(asked);
     const { files, to } = drafts.of(draftKey);
     if (!field.value.trim() && files.length === 0 && carried.length === 0) return;
@@ -219,7 +214,7 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
 
   /** Ends what the agent does now. It is worth nothing later, so without a connection it only says so. */
   const [stopped, setStopped] = useState<string | null>(null), turn = useRef(0);
-  useEffect(() => { turn.current += 1; setStopped(null); }, [working]);
+  useEffect(() => { turn.current = performance.now(); setStopped(null); }, [working]);
   const stop = async (): Promise<void> => {
     if (stopped === t.stopping) return;
     const of = turn.current;
@@ -233,6 +228,8 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
     if (turn.current === of) setStopped(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
   };
 
+  /** A double tap sends one of them once, also where another one has come under the finger. */
+  const tapped = useRef(0);
   const chip = (text: string): void => {
     if (Date.now() - tapped.current < 1_000) return;
     tapped.current = Date.now();
@@ -313,7 +310,6 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
   const replies = unsaid ? [] : settings.quickReplies ?? t.quickReplies, left = MOST - withComments(carried, draft.text).length;
   const offers = empty && !asked && (suggestion || replies.length > 0);
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
-  const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
   return (
     <div className={`composer relative mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrop}
       // held on a button, Enter would press it again and again
@@ -346,9 +342,11 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
           <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{stopped ?? (left > FEW_LEFT ? null : left > 0 ? t.signsLeft(left) : t.noneLeft(MOST))}</span>
           <span className="flex min-w-0 flex-1 justify-end"><ModelPill control={model} pane={pane} /></span>
-          {/* one of the two, as before: with something to send Escape still stops */}
-          {working && nothing ? <button type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} aria-disabled={stopped === t.stopping} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (Date.now() - tapped.current >= 1_000) void stop(); }}><i className={`${round} group-aria-disabled:opacity-70`}><Square size={16} /></i></button>
-            : <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i className={`${round} group-disabled:opacity-70`}><ArrowUp size={16} /></i></button>}
+          {/* beside the other one and never in its place: what one is writing need not go before the agent can be stopped */}
+          {working && <button type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} aria-disabled={stopped === t.stopping} onMouseDown={(event) => event.preventDefault()}
+            // it comes to where the model stood, maybe under a finger that is on its way there
+            onClick={() => { if (performance.now() - turn.current >= 500) void stop(); }}><i className="grid size-8 place-items-center rounded-full bg-pill text-strong group-hover:bg-hover group-aria-disabled:opacity-70"><Square size={14} fill="currentColor" /></i></button>}
+          <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i className="grid size-8 place-items-center rounded-full bg-primary text-on-primary group-disabled:opacity-70"><ArrowUp size={16} /></i></button>
         </div>
       </form>
     </div>

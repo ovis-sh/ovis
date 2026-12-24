@@ -492,8 +492,10 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);
     pc.change("pay", { status: "working" });
-    // the way to stop comes where the other button was, and a double tap on that one is none on this
-    await Bun.sleep(1_000);
+    // it comes to where the model stood: a tap that was on its way there is none on this
+    await page.getByRole("button", { name: "Stop" }).evaluate((stop: HTMLElement) => stop.click());
+    await Bun.sleep(600);
+    deepEqual(pc.typed.length, 2);
     await page.getByRole("button", { name: "Stop" }).tap();
     await until(() => pc.typed.length === 3);
     deepEqual(pc.typed, ["pay gets continue", "pay gets look /shop/.ovis/shot.png", "pay stops"]);
@@ -656,17 +658,10 @@ export const WAYS: Ways = {
     await write(page, "/btw");
     await see(page.getByText("Write your question after /btw."));
     await box(page).fill("/btw 몇 번?");
-    const stop = page.getByRole("button", { name: "Stop" });
-    await page.getByRole("button", { name: "Send", exact: true }).evaluate(async (send: HTMLElement) => {
-      send.click();
-      let second: HTMLElement | null;
-      while (!(second = document.querySelector("[aria-label=Stop]"))) await new Promise(requestAnimationFrame);
-      second.click();
-    });
+    const stop = page.getByRole("button", { name: "Stop" }), { x, y } = (await page.getByRole("button", { name: "Send", exact: true }).boundingBox())!;
+    for (let i = 0; i < 2; i++) await page.touchscreen.tap(x + 20, y + 20);
     await see(page.getByText("세 번."));
     deepEqual(pc.typed, []);
-    // a double tap is over by then
-    await Bun.sleep(1_000);
     await page.getByRole("button", { name: "continue" }).focus();
     await page.keyboard.down("Enter");
     await until(() => pc.typed.length === 1);
@@ -734,12 +729,23 @@ export const WAYS: Ways = {
     pc.change("pay", { status: "idle" });
     await box(page).fill("");
     pc.change("pay", { status: "working" });
-    await see(page.getByRole("button", { name: "Stop" }));
+    // it stands beside the other one: what somebody writes takes neither of them away, and stopping leaves it there
+    const stop = page.getByRole("button", { name: "Stop" }), both = () => Promise.all([stop, page.getByRole("button", { name: "Send", exact: true })].map((button) => button.boundingBox()));
+    await see(stop);
+    const [left, right] = await both();
+    ok(left!.x + left!.width <= right!.x && Math.min(left!.width, left!.height, right!.width, right!.height) >= 44, "two buttons, each large enough for a finger");
     await box(page).fill("wait");
-    await gone(page.getByRole("button", { name: "Stop" }));
-    await box(page).press("Escape");
+    deepEqual(await both(), [left, right]);
+    await Bun.sleep(600);
+    await stop.tap();
     await until(() => pc.typed.length === 1);
-    deepEqual(pc.typed, ["pay stops"]);
+    await gone(stop);
+    equal(await box(page).inputValue(), "wait");
+    pc.change("pay", { status: "working" });
+    await see(stop);
+    await box(page).press("Escape");
+    await until(() => pc.typed.length === 2);
+    deepEqual(pc.typed, ["pay stops", "pay stops"]);
     equal(await box(page).inputValue(), "wait");
   } },
 
