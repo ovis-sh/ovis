@@ -71,7 +71,8 @@ function dialogOn(screen: Screen): Dialog | null {
   const list = one >= 0 ? numbered(block) : null, indent = list?.[0]?.indent ?? 0;
   const rows = one >= 0 ? list?.map(ticked) ?? null : bare(block, width, keys);
   const under = body.slice(start + block.length).some(Boolean);
-  const above = plain.slice(0, start).map((line) => line.replace(/^\s*│ ?/, ""));
+  // a bar stands before what it quotes, but in a plan, which its keys name the file of, before a row of a table
+  const isPlan = keys.some((key) => key.endsWith(".md")), above = plain.slice(0, start).map((line) => isPlan ? line : line.replace(/^\s*│ ?/, ""));
   const head = paragraphs(above.map((line) => /^\s*[╌─]{8,}$/.test(line) ? "" : line.replace(/ {2,}[↑↓]$/, "")));
   if (!rows || marked.length !== 1 || marked[0]! < start || head.length === 0) return null;
 

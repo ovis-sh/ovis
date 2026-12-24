@@ -1,9 +1,10 @@
 import { constants } from "node:fs";
 import { type FileHandle, lstat, mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path";
 import type { Folder } from "../protocol/v1.ts";
 import type { Until } from "./index.ts";
+import type { Named } from "./named.ts";
 
 /** Why a file is not given or not written; `message` names no path. */
 export class Refused extends Error {
@@ -15,6 +16,8 @@ export const MOST_EDITED = 1024 * 1024;
 const MOST_TEXT = 2 * 1024 * 1024;
 const MOST_ENTRIES = 2_000;
 const PART = 256 * 1024;
+/** So many ways one path may be written, and so many files are told that a name may mean. */
+const MOST_WAYS = 10, MOST_MEANT = 10;
 
 /** Where programs keep their keys and records, in the person's own folder. */
 const KEYS = [".ssh", ".aws", ".gnupg", ".claude", ".codex"];
@@ -141,6 +144,28 @@ export class Files {
     }
   }
 
+  /**
+   * What may be meant by a `path` where nothing is: the same letters as the disk writes them, or else the files further
+   * below the pane's folder that end in `named` (`ending`), the path as an agent wrote it, who leaves out folders. That
+   * is a file of this folder: a pane that has gone elsewhere since has none for it. None that a person may not open.
+   * `more`: there are more.
+   */
+  async meant(path: string, folder: string, named: string | null, ending: Named["ending"]): Promise<{ files: string[]; more: boolean }> {
+    const place = placeOf(path, folder), end = named === null || isAbsolute(named) || named.startsWith("~") ? "." : normalize(named);
+    let files = await inOtherLetters(place, folder);
+    if (files.length === 0 && isAbsolute(folder) && inside(folder, place) && end !== "." && !end.startsWith("..")) files = (await ending(await this.reach(folder, folder), end.split(sep).join("/"))).map((one) => join(folder, one));
+    const opens = await Promise.all(files.map((one) => this.#opens(one, folder)));
+    files = files.filter((_, at) => opens[at]);
+    return { files: files.slice(0, MOST_MEANT), more: files.length > MOST_MEANT };
+  }
+  async #opens(path: string, folder: string): Promise<boolean> {
+    try {
+      const real = await this.reach(path, folder);
+      if (!(await lstat(real)).isDirectory()) await (await this.#open(real, constants.O_RDONLY)).close();
+      return true;
+    } catch { return false; }
+  }
+
   /** Where `path` really leads, if a person may go there. */
   async reach(path: string, folder: string): Promise<string> {
     const named = placeOf(path, folder);
@@ -211,6 +236,23 @@ function placeOf(path: string, folder: string): string {
   const written = path === "~" ? homedir() : /^~[\\/]/.test(path) ? join(homedir(), path.slice(2)) : path;
   if (!written || /\p{Cc}/u.test(written) || (!isAbsolute(written) && !isAbsolute(folder))) throw new Refused(400, "invalid", "This is no path");
   return resolve(folder, written);
+}
+
+/** The ways this disk has `path` written, whose letters may each be one or taken apart, as a Mac writes them: none where they are the same in both, or where nothing is. */
+async function inOtherLetters(path: string, folder: string): Promise<string[]> {
+  const { root } = parse(path), other = (name: string): boolean => name.normalize("NFC") !== name.normalize("NFD");
+  if (!other(path)) return [];
+  let found = [root];
+  for (const name of path.slice(root.length).split(sep).filter(Boolean)) {
+    const next = await Promise.all(found.map(async (at) => {
+      const same = join(at, name);
+      if (WINDOWS) await onThisPc(same, folder);
+      if (await lstat(same).catch(() => null)) return [same];
+      return other(name) ? (await readdir(at).catch(() => [])).filter((one) => one.normalize("NFC") === name.normalize("NFC")).map((one) => join(at, one)) : [];
+    }));
+    found = next.flat().slice(0, MOST_WAYS);
+  }
+  return found;
 }
 
 /** What stands at `path`, by the disk's own numbers; null for nothing. */
