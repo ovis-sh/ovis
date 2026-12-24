@@ -10,6 +10,12 @@ import { tells } from "./tells.ts";
 export const codex: Agent = {
   id: "codex", name: "Codex",
   start: ({ model, resume }) => ["codex", ...model ? ["--model", model] : [], ...resume ? ["resume", resume] : []],
+  permissions: {
+    readOnly: ["--sandbox", "read-only", "--ask-for-approval", "on-request"],
+    auto: ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"],
+    fullAccess: ["--sandbox", "danger-full-access", "--ask-for-approval", "never"],
+  },
+  efforts: Object.fromEntries(["low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => [effort, ["-c", `model_reasoning_effort=${effort}`]])),
   signIn: ["codex", "login"],
   question, press, input,
   runs, models, commands, limits, aside, records, tells, staysAtWork: true,

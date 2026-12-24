@@ -1,6 +1,9 @@
 import type { Answer, Commands, Detail, Entry, Limit, Question, Runs } from "../protocol/v1.ts";
 import type { ModelChoice } from "./models.ts";
 
+/** What one option of a command takes, each with its words. */
+export const option = (name: string, ...values: string[]): Readonly<Record<string, readonly string[]>> => Object.fromEntries(values.map((value) => [value, [name, value]]));
+
 /**
  * All that is known about one agent program lives in its folder here, and nowhere else. The rest of next/ asks through
  * this shape, and does without what an agent leaves out: its terminal's text is the chat, and a question is answered in
@@ -18,6 +21,12 @@ export interface Agent {
 
   /** The command that starts it, or goes on with the conversation `resume` names. */
   start?(how: { model?: string; resume?: string }): string[];
+  /**
+   * What it may do without asking, and how hard it thinks, each by the name its own command has for it (or today's
+   * Settings, which keep the choice), with the words that say so on its command. Read from its `--help`.
+   */
+  permissions?: Readonly<Record<string, readonly string[]>>;
+  efforts?: Readonly<Record<string, readonly string[]>>;
   /** The command that signs in, for a terminal of its own. */
   signIn?: readonly string[];
 
