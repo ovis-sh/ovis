@@ -126,6 +126,8 @@ it("shows a dialog in which an agent waits that the runtime calls at rest, also 
   expect(await asks(list)).toBe(false);
   screen = dialog;
   expect(await asks(list)).toBe(true);
+  // whoever looks at the list alone, or counts who waits, has to see it too
+  expect(list.pane("p")).toMatchObject({ status: "blocked", since: expect.any(Number) });
   end();
 
   up = false;
