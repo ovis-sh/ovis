@@ -408,7 +408,11 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle", suggestion: "run the load test" });
     await open();
-    const { x, y } = (await page.getByRole("button", { name: "run the load test" }).boundingBox())!;
+    // what the agent proposes is somebody's only once they send it; what they wrote themselves goes at once, and once
+    await page.getByRole("button", { name: "run the load test" }).tap();
+    equal(await box(page).inputValue(), "run the load test");
+    await box(page).fill("");
+    const { x, y } = (await page.getByRole("button", { name: "continue" }).boundingBox())!;
     for (let i = 0; i < 2; i++) await page.touchscreen.tap(x + 20, y + 10);
     await until(() => pc.typed.length === 1);
     await box(page).fill("/mo");
@@ -424,11 +428,34 @@ export const WAYS: Ways = {
     await Bun.sleep(1_000);
     await page.getByRole("button", { name: "Stop" }).tap();
     await until(() => pc.typed.length === 3);
-    deepEqual(pc.typed, ["pay gets run the load test", "pay gets look /shop/.ovis/shot.png", "pay stops"]);
+    deepEqual(pc.typed, ["pay gets continue", "pay gets look /shop/.ovis/shot.png", "pay stops"]);
     deepEqual(pc.uploads, [{ name: "shot.png", size: 5 }]);
     // its turn is over, and only what it started goes on
     pc.change("pay", { background: true });
     await gone(page.getByRole("button", { name: "Stop" }));
+  } },
+
+  "a key that is held sends no command it took from the list, and stops nobody": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.commands = [{ name: "clear", about: "Start anew" }];
+    pc.change("pay", { status: "working" });
+    await open();
+    const hold = async (key: string): Promise<void> => { for (let i = 0; i < 4; i++) await page.keyboard.down(key); await page.keyboard.up(key); };
+    const row = page.getByRole("option", { name: /clear/ });
+    await box(page).fill("/cl");
+    await see(row);
+    await hold("Enter");
+    equal(await box(page).inputValue(), "/clear ");
+    await box(page).fill("/cl");
+    await see(row);
+    await hold("Escape");
+    await gone(row);
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    await box(page).fill("/clear");
+    await hold("Enter");
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay gets /clear"]);
   } },
 
   "a file is found behind @ by a few letters, anywhere in a message": { async walk({ page, pc, open }) {
@@ -511,7 +538,6 @@ export const WAYS: Ways = {
     await notice.getByRole("button", { name: "Dismiss" }).tap();
     await gone(notice);
     await page.getByRole("button", { name: "run the load test" }).tap();
-    await until(() => pc.typed.length > 0);
     await page.getByRole("link", { name: "Terminal", exact: true }).tap();
     // a name somebody gave their agent goes nowhere, and what was done in the narrow window stays that
     pc.change("pay", { agent: { id: "acme-bot", name: "Acme" } });

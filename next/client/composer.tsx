@@ -207,6 +207,9 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   const onKeyDown = (event: KeyboardEvent): void => {
     // Enter that ends a syllable or picks a Chinese character. Safari says so only by the number
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const sends = event.key === "Enter" && !event.shiftKey && !event.altKey && (settings.enterSends || event.metaKey || event.ctrlKey);
+    // held, a key does no more than its first press did: Enter that took a command from the list, or Escape that closed it
+    if (event.repeat && (sends || event.key === "Escape")) return event.preventDefault();
     if (menu.length > 0) {
       const picks = event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && menu[chosen]!.words !== draft.text.slice(word!.from, word!.to));
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -219,8 +222,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     if (event.key === "Escape" && working && !nothing) { event.preventDefault(); void stop(); return; }
     const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
     if (plain && (event.key === "Tab" || event.key === "ArrowRight") && suggestion && empty && !asked && event.currentTarget instanceof HTMLTextAreaElement && event.currentTarget.value === "") { event.preventDefault(); put(suggestion); return; }
-    if (event.key !== "Enter" || event.shiftKey || event.altKey) return;
-    if (settings.enterSends || event.metaKey || event.ctrlKey) { event.preventDefault(); submit(); }
+    if (sends) { event.preventDefault(); submit(); }
   };
   const onPaste = (event: ClipboardEvent): void => {
     const files = event.clipboardData.files, text = event.clipboardData.getData("text/plain");
@@ -267,7 +269,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
       ))}</ul>}
       {unknown && <p className="absolute inset-x-3 bottom-full z-10 mb-1 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-xs text-dim shadow-menu" role="status">{t.noCommand}</p>}
       {offers && <div className="flex gap-2 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
-        {suggestion && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => chip(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
+        {suggestion && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => put(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
         {replies.map((text, i) => <button key={i} type="button" {...use("composer_quick_reply")} className={chips} onClick={() => chip(text)}>{text}</button>)}
       </div>}
       {comments.length > 0 && passage && <div className="px-1 pb-2"><passage.Comments chat={draftKey} comments={comments} wait={carried.length === 0} /></div>}
