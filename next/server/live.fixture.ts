@@ -37,13 +37,18 @@ function place(): { root: string; env: Record<string, string | undefined> } {
 
 /**
  * Ends all that was started in there and removes the folder. Some programs leave one of their own behind, as Codex does
- * its daemon, which would write thousands of files there for days: each is known by its environment.
+ * its daemon, which would write thousands of files there for days: each is known by its home.
  */
 function clear(root: string): void {
   if (process.platform !== "win32") {
-    for (const line of Bun.spawnSync(["ps", "axeww", "-o", "pid=,command="]).stdout.toString().split("\n")) {
-      if (!line.includes(`=${root}`)) continue;
-      try { process.kill(Number.parseInt(line, 10), "SIGKILL"); } catch { /* it ended by itself */ }
+    // one may start another before its turn comes
+    for (let left = true, tries = 0; left && tries < 10; tries++) {
+      left = false;
+      for (const line of Bun.spawnSync(["ps", "axeww", "-o", "pid=,command="]).stdout.toString().split("\n")) {
+        if (!`${line} `.includes(` HOME=${root} `)) continue;
+        left = true;
+        try { process.kill(Number.parseInt(line, 10), "SIGKILL"); } catch { /* it ended by itself */ }
+      }
     }
   }
   rmSync(root, { recursive: true, force: true, maxRetries: 5 });
