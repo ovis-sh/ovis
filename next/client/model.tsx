@@ -32,10 +32,12 @@ export interface ModelControl {
 }
 
 const NOTHING: Runs = {};
+/** What its program asks about a change its PC answers at once. A question that stays longer is for a person. */
+const STAYS_MS = 2_000;
 
 export function useModel(address: string, pane: Pane, reader: ChatReader, waits: string | undefined): ModelControl {
   const view = useSyncExternalStore(reader.subscribe, reader.view), at = `${address}/v1/panes/${encodeURIComponent(pane.id)}/model`;
-  const [now, setNow] = useState<{ part: Part; waited: string | undefined } | null>(null), [trouble, setTrouble] = useState<string | null>(null), [open, setOpen] = useState<Part | null>(null);
+  const [now, setNow] = useState<{ part: Part; waited: string | undefined; told?: true } | null>(null), [trouble, setTrouble] = useState<string | null>(null), [open, setOpen] = useState<Part | null>(null);
   const look = useCallback((part: Part | null) => { setOpen(part); if (!part) setTrouble(null); }, []);
   const program = view?.program ?? null, asked = useRef(waits);
   useEffect(() => { asked.current = waits; });
@@ -44,12 +46,19 @@ export function useModel(address: string, pane: Pane, reader: ChatReader, waits:
     setTrouble(null);
     setNow({ part: "model" in to ? "model" : "effort", waited: asked.current });
     const receipt = await act(at, { request: uuid(), program, ...to }).catch(() => ({ result: "unclear" as const }));
+    setNow((now) => now && { ...now, told: true });
     // what it runs now is told with the chat
     if (receipt?.result === "delivered") await reader.read();
     else setTrouble(!receipt ? t.noConnection : receipt.result === "refused" ? t.notChanged[receipt.why] : t.changeUnclear);
     setNow(null);
   }, [at, program, reader]);
-  return { at, runs: view?.runs ?? NOTHING, program, changing: now?.part ?? null, asks: (question) => now !== null && question !== now.waited, trouble, open, look, change };
+  const came = now && !now.told && waits !== now.waited ? waits : undefined, [stays, setStays] = useState<string>();
+  useEffect(() => {
+    if (came === undefined) return;
+    const timer = setTimeout(() => setStays(came), STAYS_MS);
+    return () => clearTimeout(timer);
+  }, [came]);
+  return { at, runs: view?.runs ?? NOTHING, program, changing: now?.part ?? null, asks: (question) => question === came && question !== stays, trouble, open, look, change };
 }
 
 /** The maker of a model, where its name tells one that has a mark. */
