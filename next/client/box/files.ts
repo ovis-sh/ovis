@@ -5,7 +5,7 @@ import { isLocalPage } from "./pages.ts";
 
 const WHOLE = /^(?:[\\/~]|[a-z]:)/i;
 
-const linkToNamed = (pc: PcView, pane: string, named: string): string => linkTo(pc, pane, `file/${encodeURIComponent(/^\.{1,2}$/.test(named) ? `./${named}` : named)}`);
+const linkToNamed = (pc: PcView, pane: string, named: string): string => linkTo(pc, pane, `file/${encodeURIComponent((/^\.{1,2}$/.test(named) ? `./${named}` : named).replace(/\p{Surrogate}/gu, "\uFFFD"))}`);
 /** The address of the box that shows `path`; one that begins nowhere is from the folder of the pane. A file may be named `notes:12`, which is no line of `notes`. */
 export const linkToFile = (pc: PcView, pane: string, path: string): string => linkToNamed(pc, pane, placed(path).line === null ? path : `${path}#L1`);
 
@@ -18,8 +18,14 @@ export function placed(at: string): { path: string; line: number | null } {
   const [, path, colon, hash] = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(at) ?? [];
   return path === undefined ? { path: at, line: null } : { path, line: Number(colon ?? hash) };
 }
-export const nameOf = (path: string): string => path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || path;
-export const folderOf = (path: string): string => path.slice(0, -nameOf(path).length).replace(/(.)[\\/]+$/, "$1");
+/** Without the slashes at its end, but for one that is all there is. A pattern would take minutes over a name of a hundred thousand slashes. */
+function bare(path: string): string {
+  let end = path.length;
+  while (end > 1 && (path[end - 1] === "/" || path[end - 1] === "\\")) end--;
+  return path.slice(0, end);
+}
+export const nameOf = (path: string): string => bare(path).split(/[\\/]/).at(-1) || path;
+export const folderOf = (path: string): string => bare(path.slice(0, -nameOf(path).length));
 /** The same for each way to write a path from this pane. */
 export const wholePath = (pane: Pane, path: string): string => WHOLE.test(path) ? path : `${pane.folder}/${path.replace(/^(?:\.\/)+/, "")}`;
 
