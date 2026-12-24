@@ -46,11 +46,9 @@ function start(card: HTMLElement, from: Place, to: Place): void {
   moves.set(card, { from, to, size: { width: to.width + right, height: to.height + down }, shown, end });
 }
 
-/** Where a card on its way is seen now. */
-const seenAt = ({ from, to, shown }: Move): Place => between(from, to, shown.effect?.getComputedTiming().progress ?? 1);
-/** How much lower `inside` is seen than it stands, while the card it is in is on its way. */
+/** How much lower `inside` is seen than it stands, while the card it is in is on its way: by the same look as where it is seen, as WebKit's clock runs ahead of what it shows. */
 export function offBy(inside: Element): number {
-  for (const [card, it] of moves) if (card.contains(inside)) return seenAt(it).y - it.to.y;
+  for (const [card, { to }] of moves) if (card.contains(inside)) return card.getBoundingClientRect().y - to.y;
   return 0;
 }
 
@@ -58,7 +56,7 @@ let due = false;
 /** Cards came or went: those that stay go from where they are seen to where they stand now. */
 function move(): void {
   due = false;
-  const seen = new Map([...cards].map(([card, place]) => { const it = moves.get(card); return [card, it ? seenAt(it) : place]; }));
+  const seen = new Map([...cards].map(([card, place]) => { const it = moves.get(card); return [card, it ? between(it.from, it.to, it.shown.effect?.getComputedTiming().progress ?? 1) : place]; }));
   for (const { end } of [...moves.values()]) end();
   look();
   if (document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
