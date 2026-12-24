@@ -1,5 +1,5 @@
 import { Check, Circle, LoaderCircle, X } from "lucide-react";
-import { Fragment, type ReactNode, useContext, useRef, useState } from "react";
+import { type ReactNode, useContext, useRef, useState } from "react";
 import type { Detail } from "../../protocol/v1.ts";
 import { withoutPart } from "../box/files.ts";
 import { t } from "./words.ts";
@@ -13,6 +13,8 @@ type Given = Detail["given"];
 /** Of an answer with more lines than this so many are shown. */
 const LONG = 30, HEAD = 20;
 const TEXT = "break-words whitespace-pre-wrap px-3 py-2";
+/** A command and its answer, or two changes, lie on one ground: the page is seen between them. */
+const APART = "border-t-2 border-panel";
 
 /** The file a step worked on, at the head of what it did there. */
 function File({ path, more = "" }: { path: string; more?: string }) {
@@ -75,7 +77,7 @@ function Patch({ text }: { text: string }) {
     // the first place needs no sign that another one begins
     else if (!/^\*\*\* End/.test(line) && !(line.trim() === "@@" && files[files.length - 1]!.lines.length === 0)) files[files.length - 1]!.lines.push(/^[+-]/.test(line) ? [line[0] as Sign, line.slice(1)] : /^(?:@@|\*\*\*)/.test(line) ? ["@", line] : ["", line.slice(1)]);
   }
-  return <>{files.map(({ path, more, lines }, i) => <Fragment key={i}><File path={path} more={more} />{lines.some(([, line]) => line) && <Lines lines={lines} />}</Fragment>)}</>;
+  return <>{files.map(({ path, more, lines }, i) => <div key={i} className={i > 0 ? APART : ""}><File path={path} more={more} />{lines.some(([, line]) => line) && <Lines lines={lines} />}</div>)}</>;
 }
 
 /** The steps of a plan, by how far each is. */
@@ -97,7 +99,7 @@ function given(input: Given, summary: string): { shown: ReactNode; change?: bool
   const file = named(["file_path", "path", "filePath", "notebook_path", "target_file", "TargetFile", "AbsolutePath", "Path"]), head = file && <File path={file} />;
   const was = ["old_string", "oldText", "old_str", "oldString", "Target"], is = ["new_string", "newText", "new_str", "newString", "Replacement"];
   const edits = (list(input["edits"]) ?? [input]).filter((edit) => [...was, ...is].some((name) => typeof edit[name] === "string"));
-  if (edits.length > 0) return { shown: <>{head}{edits.map((edit, i) => <Lines key={i} lines={linesOf(named(was, edit) ?? "", named(is, edit) ?? "")} />)}</>, change: true };
+  if (edits.length > 0) return { shown: <>{head}{edits.map((edit, i) => <div key={i} className={i > 0 ? APART : ""}><Lines lines={linesOf(named(was, edit) ?? "", named(is, edit) ?? "")} /></div>)}</>, change: true };
   const steps = list(input["todos"]) ?? list(input["plan"]);
   if (steps) return { shown: <Plan steps={steps} /> };
   // a script says more than the first command it runs
@@ -113,5 +115,5 @@ function given(input: Given, summary: string): { shown: ReactNode; change?: bool
 export function Step({ detail: { given: input, answer }, ok, summary }: { detail: Detail; ok: boolean | null; summary: string }) {
   const { shown, change } = given(input, summary), said = answer?.trim() && !(change && ok) ? answer : null;
   if (!shown && said === null) return <p className="px-3 pb-2 text-xs text-dim">{t.nothingMore}</p>;
-  return <div className="mb-2 overflow-hidden rounded-lg bg-code font-mono text-xs/normal">{shown}{said !== null && <Long text={said} />}</div>;
+  return <div className="mb-2 overflow-hidden rounded-lg bg-code font-mono text-xs/normal forced-colors:border">{shown}{said !== null && <div className={shown ? APART : ""}><Long text={said} /></div>}</div>;
 }

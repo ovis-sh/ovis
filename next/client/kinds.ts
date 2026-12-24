@@ -3,11 +3,11 @@ import { marksOf } from "./marks-of.ts";
 /** The signs of the kinds of files: Pierre's, the set T3 Code has, and three of Lucide's (THIRD_PARTY_NOTICES.md). */
 const SIGNS = marksOf(import.meta.glob<string>("./kinds/*.svg", { query: "?raw", import: "default", eager: true }));
 
-/** One colour, as it is on a light ground and on a dark one. */
+/** One colour, as it is on a light ground and on a dark one: the set's own, darker on the light one where it would hardly be seen (themes.test.ts). */
 type Tint = Record<string, string>;
 const tint = (light: string, dark: string): Tint => ({ "--light": light, "--dark": dark });
-const BLUE = tint("#1a85d4", "#69b1ff"), CYAN = tint("#1ca1c7", "#68cdf2"), TEAL = tint("#17a5af", "#64d1db"), GREEN = tint("#199f43", "#5ecc71"), YELLOW = tint("#d5a910", "#ffd452"), ORANGE = tint("#d47628", "#ffa359"),
-  RED = tint("#d52c36", "#ff6762"), PINK = tint("#d32a61", "#ff678d"), VIOLET = tint("#a631be", "#d568ea"), PURPLE = tint("#693acf", "#9d6afb"), GREY = tint("#84848a", "#adadb1");
+const BLUE = tint("#187cc5", "#69b1ff"), CYAN = tint("#1782a1", "#68cdf2"), TEAL = tint("#12848c", "#64d1db"), GREEN = tint("#168a3a", "#5ecc71"), YELLOW = tint("#92740b", "#ffd452"), ORANGE = tint("#b36322", "#ffa359"),
+  RED = tint("#d52c36", "#ff6762"), PINK = tint("#d32a61", "#ff678d"), VIOLET = tint("#a631be", "#d568ea"), PURPLE = tint("#693acf", "#9d6afb"), GREY = tint("#77777d", "#adadb1");
 
 /** By the ends of their names, whole names, and what people call the language of a piece of code. */
 const KINDS: readonly (readonly [sign: string, tint: Tint, names: string])[] = [
@@ -28,4 +28,9 @@ export const FOLDER = made("folder", BLUE), PLAIN = made("default", GREY);
 export function signOf(name: string): Sign | null {
   const last = name.toLowerCase().replace(/(?::\d+)+$|#l[\d-l]+$/, "").split(/[\\/]/).at(-1)!, ends = last.split(".");
   return BY_NAME.get(last) ?? BY_NAME.get(ends.at(-1)!) ?? null;
+}
+/** The sign of a language of code; null where others have the same one, as C++ has that of C: its word says more. */
+export function languageSign(name: string): Sign | null {
+  const sign = signOf(name);
+  return sign && (/^(?:te?xt|plaintext|log)$/.test(name) || ![SIGNS.get("c"), SIGNS.get("text")].includes(sign.svg)) ? sign : null;
 }

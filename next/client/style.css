@@ -125,8 +125,9 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* what takes two cells of a terminal does so here */
 .wide { display: inline-block; width: 2ch; text-align: center; }
 
-/* on the ground of a message, code has that of the page */
-.me { --code: var(--panel); }
+/* What has a ground of its own is told from the page by it. There code goes the other way, darker in the dark and lighter in the light: it is told from that ground, and its words are read as well as on the page (themes.test.ts). */
+.me, .side, .says [role=note] { --code: #0000003d; }
+[data-theme="light"] :is(.me, .side, .says [role=note]) { --code: #ffffff80; }
 
 /* what an agent writes: its elements come from the Markdown and carry no classes */
 .says { font-size: var(--chat-size); line-height: 1.65; }

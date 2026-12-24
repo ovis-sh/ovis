@@ -1,7 +1,7 @@
 import { Check, Copy, WrapText } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { copy } from "../copy.ts";
-import { Kind } from "../kind.tsx";
+import { Kind, Language } from "../kind.tsx";
 import { SMALL } from "../parts.tsx";
 import { t } from "./words.ts";
 import { later } from "../later.ts";
@@ -75,9 +75,9 @@ function Listing({ code: whole, language, title }: Written) {
     return () => { here = false; };
   }, [code, language, drawn]);
   return (
-    <figure ref={box} className="overflow-hidden rounded-lg bg-code">
+    <figure ref={box} className="overflow-hidden rounded-lg bg-code forced-colors:border">
       <figcaption className="flex min-h-8 items-center gap-1.5 pt-1 pr-1 pl-3 text-xs text-dim select-none touch:pt-0">
-        {title ? <><Kind of={title} other={<Kind of={language} />} /><span className="truncate font-mono">{title}</span></> : language && <span className="flex font-mono" role="img" aria-label={language} title={language}><Kind of={language} other={language} /></span>}
+        {title ? <><Kind of={title} other={language && !title.toLowerCase().endsWith(language) ? <Language of={language} /> : undefined} /><span className="truncate font-mono text-text">{title}</span></> : language && <Language of={language} />}
         <button type="button" className={`${SMALL} ml-auto aria-pressed:text-accent`} aria-label={t.wrap} title={t.wrap} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={14} /></button><CopyButton text={whole} />
       </figcaption>
       <pre className={`overflow-x-auto overscroll-x-contain px-3 pt-0.5 pb-3 text-sm/[1.6] ${wrap ? "break-words whitespace-pre-wrap" : ""}`}><code>{tokens ? tokens.map(({ text, type }, i) => type ? <span key={i} className={`c-${type}`}>{text}</span> : text) : <Drawing text={code} />}</code></pre>
