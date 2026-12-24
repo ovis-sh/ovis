@@ -76,6 +76,8 @@ export interface Host {
   others(): OtherPc[];
   /** Asks one of them for `path` of its /v1. `waits`: somebody waits for it, so one that is off is tried again now. */
   ask(pc: string, path: string, signal: AbortSignal, waits: boolean): Promise<Response>;
+  /** Says of each that is reached again that it is. */
+  onBack?(listener: (pc: string) => void): void;
   counts?: Counts;
   /** Whether this agent, which does everything without asking by itself, is to ask. Where nobody says so it is. */
   asks?(agent: string): boolean;
@@ -285,6 +287,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     lists.set(id + usage, known);
     return known;
   };
+  host?.onBack?.((pc) => { for (const usage of ["", "?usage"]) lists.get(pc + usage)?.wake(); });
 
   /** Whether somebody wants to hear of a pane, which everybody is told at once. */
   async function mute(request: Request): Promise<Response> {
