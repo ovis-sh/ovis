@@ -8,9 +8,9 @@ export function PcMenu({ button, choices, row, inside, tapped }: { tapped: boole
     <Menu.Root defaultOpen={tapped}>
       <Menu.Trigger render={button} />
       <Menu.Portal>
-        <Menu.Positioner align="end" sideOffset={4}>
-          <Menu.Popup className="min-w-52 rounded-lg border border-hair-strong bg-raised p-1 shadow-menu outline-none">
-            {choices.map((choice) => <Menu.Item key={choice.label} className={`${row} min-h-8 px-2 text-sm data-highlighted:bg-hover`} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Menu.Item>)}
+        <Menu.Positioner align="end" sideOffset={1}>
+          <Menu.Popup className="min-w-52 rounded-lg border border-hair-strong bg-pop p-1 shadow-menu outline-none">
+            {choices.map((choice) => <Menu.Item key={choice.label} className={`${row} min-h-8.5 gap-2 text-sm data-highlighted:bg-hover`} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Menu.Item>)}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

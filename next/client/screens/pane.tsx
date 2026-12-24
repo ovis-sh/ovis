@@ -1,4 +1,4 @@
-import { ChevronsRight, CircleHelp, Ellipsis, ExternalLink, Link, type LucideIcon, Menu, MessageCircle, Monitor, SquareTerminal } from "lucide-react";
+import { CircleHelp, Ellipsis, ExternalLink, Link, type LucideIcon, Menu, MessageCircle, Monitor, SquareTerminal } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
 import { copy } from "../chat/code.tsx";
@@ -49,7 +49,7 @@ export function PaneScreen(props: ScreenProps) {
   const strip = pc && pane && workspace && <Strip pc={pc} workspace={workspace} pane={pane} face={shown} read={read} />;
   const more = pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
-      ...elsewhere[0] ? [{ icon: ChevronsRight, label: t.nextWaiting, hint: String(elsewhere.length), href: elsewhere[0] }] : [],
+      ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), href: elsewhere[0] }] : [],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
       { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
     ]} />;
