@@ -4233,18 +4233,21 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await top(), before);
   } },
 
-  "the line at the bottom and the sign of a PC say nothing of a cut while it is short": { size: { width: 1280, height: 800 }, async walk({ page, pcs, open }) {
+  "the line at the bottom and the row of a PC stay as they are while a cut is short": { size: { width: 1280, height: 800 }, async walk({ page, pcs, open }) {
     await open("/next/pane/refund");
-    const line = page.locator("main footer"), sign = (said: string) => page.getByRole("region", { name: "맥미니" }).getByRole("img", { name: said });
+    const line = page.locator("main footer"), row = page.getByRole("region", { name: "맥미니" }), sign = (said: string) => row.getByRole("img", { name: said }), begins = row.getByRole("link", { name: /· 맥미니$/ });
     await see(line.getByText("Connected"));
     await see(line.getByText("CPU 12%"));
     await see(sign("Connected"));
+    equal(await begins.count(), 1);
     // what comes and goes in between counts, too
     await line.evaluate((line) => { new MutationObserver(() => { line.setAttribute("data-moved", ""); }).observe(line, { subtree: true, childList: true, characterData: true }); });
-    for (const pc of pcs.values()) { pc.off = true; pc.cut(); }
-    await Bun.sleep(1_500);
-    equal(await line.getAttribute("data-moved"), null);
-    equal(await sign("Connected").count(), 1);
+    // first the one behind the PC of the page, then all
+    for (const some of [[pcs.get("mini")!], pcs.values()]) {
+      for (const pc of some) { pc.off = true; pc.cut(); }
+      await Bun.sleep(700);
+      deepEqual([await line.getAttribute("data-moved"), await sign("Connected").count(), await begins.count()], [null, 1, 1]);
+    }
     await see(line.getByText("No connection"));
     await see(sign("No connection"));
   } },
