@@ -2,8 +2,8 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { Workspace } from "../protocol/v1.ts";
 
-/** A checkout as git's own files tell it: `git` is the folder of its HEAD. They are read in less than a millisecond, and git need not be started. */
-interface Checkout { git: string; repo: NonNullable<Workspace["repo"]> }
+/** A checkout as git's own files tell it: `top` is its own folder, and `git` that of its HEAD. They are read in less than a millisecond, and git need not be started. */
+interface Checkout { top: string; git: string; repo: NonNullable<Workspace["repo"]> }
 
 /** A folder that answers slower, on a disk that is gone say, must not hold up the list. */
 const LIMIT_MS = 500;
@@ -29,9 +29,10 @@ export class Repos {
     clearTimeout(timer);
     // git's word comes before the runtime's, so that one repository has one id
     return workspaces.map(({ worktrees, ...workspace }) => {
-      const repo = this.#repos.get(workspace.id) ?? workspace.repo, can = repo && (repo.linked ? "deletes" : "starts");
+      const repo = this.#repos.get(workspace.id) ?? workspace.repo, checkout = workspace.checkout ?? this.#checkouts.get(workspace.id)?.checkout?.top;
       // the runtime said the most it does there
-      return { ...workspace, repo, branch: this.#branches.get(workspace.id), ...can && worktrees && (can === "starts" || worktrees === "deletes") && { worktrees: can } };
+      const can = !worktrees || !repo ? {} : !repo.linked ? { worktrees: "starts" as const } : worktrees === "deletes" && checkout ? { worktrees, checkout } : {};
+      return { ...workspace, repo, branch: this.#branches.get(workspace.id), ...can };
     });
   }
 
@@ -55,7 +56,7 @@ export async function checkoutOf(folder: string): Promise<Checkout | null> {
     for (const git of [join(top, ".git"), await named(top)]) {
       if (!git || await firstLine(join(git, "HEAD")) === null) continue;
       const common = await firstLine(join(git, "commondir")), own = common === null ? git : resolve(git, common);
-      return { git, repo: { id: await realpath(own).catch(() => own), linked: common !== null } };
+      return { top, git, repo: { id: await realpath(own).catch(() => own), linked: common !== null } };
     }
     if (top === dirname(top)) return null;
   }

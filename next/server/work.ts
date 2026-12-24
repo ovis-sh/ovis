@@ -41,8 +41,10 @@ export async function change(runtime: Runtime, wanted: Change, turns: Turns, acc
   const [program, ...rest] = argv ?? [], path = program && (await places()).get(program);
   if (program && !path) throw new Error(`There is no ${program} on this PC`);
   const pane = await runtime.change(wanted, access);
+  // a worktree's folder is known only by now
+  const folder = async (): Promise<string | undefined> => "folder" in wanted ? wanted.folder : (await runtime.read()).workspaces.find(({ panes }) => panes.includes(pane!))?.folder;
   // what somebody else types there already comes after it, and not into the same line
-  if (pane && path) await turns.take(pane, () => begin(runtime, pane, (shell) => typed(shell, path, rest), "folder" in wanted ? wanted.folder : undefined, access));
+  if (pane && path) await turns.take(pane, async () => await begin(runtime, pane, (shell) => typed(shell, path, rest), await folder(), access));
   return pane;
 }
 

@@ -86,7 +86,7 @@ function refusal(error: unknown): Response {
 
 /** What is read or written on this PC's own disk. */
 /** Why git makes or deletes no worktree, by its own words in English, for what a person is told in theirs. */
-const BY_GIT = [["no_commits", /invalid reference: HEAD\b/], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files/]] as const;
+const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
 const DISK = /^\/v1\/(?:worktrees|files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
 const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing)|chat(?:\/([^/]+))?)$/;
 
@@ -159,7 +159,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   let changing: Promise<unknown> = Promise.resolve();
   /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts, nor for git. */
   const inOrder: Runtime = { ...runtime, change(wanted, access) {
-    if (wanted.do === "new_worktree" || wanted.do === "open_worktree" || wanted.do === "delete_worktree") return runtime.change(wanted, access);
+    if (wanted.do === "new_worktree" || wanted.do === "delete_worktree") return runtime.change(wanted, access);
     const done = changing.then(() => { if (access?.aborted) throw revoked(); return runtime.change(wanted, access); });
     changing = done.catch(() => {});
     return done;
@@ -177,8 +177,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     } catch (error) {
       if (error instanceof Refused) return refusal(error);
       if (error instanceof Refusal && error.kind === "unsure") return failure(504, "unsure", error.message);
-      const why = error instanceof Error ? error.message : String(error);
-      return failure(409, BY_GIT.find(([, words]) => words.test(why))?.[0] ?? "not_done", why);
+      const why = (error instanceof Error ? error.message : String(error)).replace(/^worktree\.\w+: /, ""), kind = error instanceof Refusal ? error.kind : undefined;
+      return failure(409, BY_GIT.find(([, words]) => words.test(why) || (kind && words.test(kind)))?.[0] ?? "not_done", why);
     } finally {
       over?.();
       void list.refresh();
