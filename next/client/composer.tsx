@@ -222,6 +222,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   /** Ends what the agent does now. It is worth nothing later, so without a connection it only says so. */
   const [stopped, setStopped] = useState<string | null>(null), stopping = stopped === t.stopping, turn = useRef(0);
   useEffect(() => { turn.current += 1; setStopped(null); }, [working]);
+  useEffect(() => { if (live) setStopped((now) => now === t.connection.lost ? null : now); }, [live]);
   const stop = async (): Promise<void> => {
     if (stopping) return;
     const of = turn.current;
