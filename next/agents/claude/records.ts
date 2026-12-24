@@ -119,7 +119,14 @@ function tell(line: Json): Told[] {
     if (line["isMeta"]) return [];
     // only what begins a turn says how much may be done in it: not `/model`, nor a command of the person's own
     const during = line["type"] !== "user" || typeof line["permissionMode"] !== "string";
-    const user = (words: string): Told[] => words.trim() || held.pictures ? written({ type: "user", at, text: words.trim(), files: [], ...held, ...during && { during } }) : [];
+    const user = (words: string): Told[] => words.trim() || held.pictures ? [{ type: "user", at, text: words.trim(), files: [], ...held, ...during && { during } }] : [];
+    // in a message of the person's own, pasted, they are the person's words
+    const team = !origin && during && line["type"] === "user" ? fromTeam(text) : null;
+    // who leads the team says what to do, and the others only tell something
+    if (team) return team.flatMap(({ who, words }): Told[] => {
+      const program = toldByProgram(words);
+      return program ? note(program.text, { of: "task", title: who, ...program.ended && { ended: program.ended } }) : who === "team-lead" ? user(words) : note(words, { of: "session", title: who });
+    });
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
     if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return answered(text);
@@ -217,15 +224,18 @@ const printed = (text: string): string | null =>
 
 /** A helper's conversation lies in a file of its own beside that of the agent that started it, and each line of it says that it is one. */
 const helpers = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => tell({ ...line, isSidechain: false }).map((told) => told.type === "user" ? { ...told, text: told.text.replace(/^<fork-boilerplate>[^]*?<\/fork-boilerplate>\s*/, "") } : told) });
-/** What the agents of a team wrote to one of them, without its frame; as it is where it is somebody's own message. Who leads the team says what to do, and the others only tell something. */
-function written(told: Extract<Told, { type: "user" }>): Told[] {
-  const { text } = told;
-  if (!/^(?:Another Claude session sent a message[^\n]*:\s*)?<teammate-message [^]*<\/teammate-message>\s*(?:This came from another Claude session\b[^]*)?$/.test(text)) return [told];
-  return [...text.matchAll(/<teammate-message teammate_id="([^"]*)"[^>]*>([^]*?)<\/teammate-message>/g)].flatMap(([, who, framed]): Told[] => {
-    const words = framed!.trim();
-    // what only the programs say to each other
-    return !words || words.startsWith('{"type":') ? [] : who === "team-lead" ? [{ ...told, text: words }] : [{ type: "note", at: told.at, of: "session", title: who, text: words }];
-  });
+const TEAM = /^(?:Another Claude session sent a message[^\n:]*:\s*)?(<teammate-message teammate_id="[^]*)<\/teammate-message>\s*(?:This came from another Claude session\b[^]*)?$/;
+/** What the agents of a team wrote to one of them, by who did: null where it is no such message, or one that cannot be read whole. */
+function fromTeam(text: string): { who: string; words: string }[] | null {
+  const all = TEAM.exec(text)?.[1]?.split(/<\/teammate-message>\s*(?=<teammate-message teammate_id=")/).map((one) => /^<teammate-message teammate_id="([^"]*)"(?: [\w-]+="[^"]*")*\s*>([^]*)$/.exec(one));
+  return all?.every((one) => one !== null) ? all.map(([, who, words]) => ({ who: who!, words: words!.trim() })) : null;
+}
+/** What their programs tell each other: of that a person reads the last answer of one that rests, and why it failed, is to stop or does not. */
+function toldByProgram(words: string): { text: string; ended?: "failed" } | null {
+  if (!words.startsWith("{")) return null;
+  let told: Json;
+  try { told = JSON.parse(words); } catch { return null; }
+  return /^(?:idle_notification|teammate_terminated|shutdown_(?:request|approved|rejected))$/.test(told["type"]) ? { text: [told["result"], told["failureReason"], told["reason"]].filter(Boolean).join("\n\n"), ...told["failureReason"] && { ended: "failed" } } : null;
 }
 const isHelper = (record: string): boolean => basename(dirname(record)) === "subagents";
 const kept = jsonlRecords({

@@ -166,9 +166,15 @@ it("tells the words of a team's agents without what frames them, in the chat of 
     ["user", undefined, "Read the till."], ["note", "tax", "I have the tax."], ["user", undefined, "And the tax."], ["user", undefined, "Read the rest."],
   ]);
   const lead = join(folder, "lead.jsonl"), framed = (words: string): string => `Another Claude session sent a message:\n${words}\n\nThis came from another Claude session — not typed by your user, but very likely working on their behalf.`;
-  const asked = `What is this?\n${from("tax", "Hm.")}`;
-  writeFileSync(lead, [framed(`${from("tax", "The tax is <b>right</b>.")}\n\n${from("till", "So is the till.")}`), framed(from("tax", '{"type":"idle_notification","from":"tax"}')), asked].map((words) => `${JSON.stringify(user(words))}\n`).join(""));
-  expect((await records.read(lead))!.entries.map((entry) => [entry.type, "title" in entry ? entry.title : undefined, "text" in entry && entry.text])).toEqual([
-    ["note", "tax", "The tax is <b>right</b>."], ["note", "till", "So is the till."], ["user", undefined, asked],
+  const program = (type: string, more: Json = {}): string => framed(from("tax", JSON.stringify({ type, from: "tax", ...more }))), pasted = framed(from("tax", "Hm."));
+  writeFileSync(lead, [
+    framed(`${from("tax", "The tax is <b>right</b>.")}\n\n${from("till", "It wrote </teammate-message> into the till.")}`), program("idle_notification", { result: "All is **counted**." }), program("idle_notification"),
+    program("idle_notification", { idleReason: "failed", failureReason: "Overloaded" }), program("shutdown_rejected", { reason: "Not done yet." }), program("shutdown_approved"), from("tax", '{"type":"report","sum":3}'),
+  ].map((words) => `${JSON.stringify(user(words))}\n`).concat(`${JSON.stringify(user(pasted, { permissionMode: "default" }))}\n`).join(""));
+  expect((await records.read(lead))!.entries.map((entry) => entry.type === "note" ? [entry.of, entry.title, entry.text, ...entry.ended ? [entry.ended] : []] : [entry.type, "text" in entry && entry.text])).toEqual([
+    ["session", "tax", "The tax is <b>right</b>."], ["session", "till", "It wrote </teammate-message> into the till."], ["task", "tax", "All is **counted**."],
+    ["task", "tax", "Overloaded", "failed"], ["task", "tax", "Not done yet."], ["session", "tax", '{"type":"report","sum":3}'],
+    // somebody's own message is theirs, whatever they pasted into it
+    ["user", pasted],
   ]);
 });
