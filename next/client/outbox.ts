@@ -1,6 +1,6 @@
-import { Failure, Piece, Receipt, type Question, Uploaded } from "../protocol/v1.ts";
+import { Failure, Receipt, type Question } from "../protocol/v1.ts";
 import { keep, keptUnder, onKept } from "./kept.ts";
-import { numberedPictures, photo } from "./photo.ts";
+import { numberedPictures } from "./photo.ts";
 import { fetch } from "./way.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
@@ -40,7 +40,7 @@ export interface Sent {
 const ANSWER_LIVES_MS = 15 * 60_000;
 const AGAIN_MS = 3_000;
 /** The PC types and looks for some seconds; one silent for this long was lost on the way. */
-const PATIENCE_MS = 30_000;
+export const PATIENCE_MS = 30_000;
 /** Settled ones are kept this long, for the line in the chat that says what was answered. */
 const REMEMBERED_MS = 7 * 24 * 60 * 60_000;
 
@@ -198,7 +198,7 @@ export const stops = new Map<string, string>();
 async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void, far: (part: number) => void, goes: () => Promise<void>): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
   if (what.kind === "message" && what.files.some(({ path }) => path === undefined)) {
-    const done = await uploadTo(at, what.files, request, open, far);
+    const done = await import("./upload.ts").then(({ uploadTo }) => uploadTo(at, what.files, request, open, far)).catch(() => null);
     if (done === null) { never(); return null; }
     if (!done) return { request, result: "refused", why: "failed" };
     await goes();
@@ -211,57 +211,6 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
     : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }, i) => numbers[i] ? `Image ${numbers[i]}: ${path}` : path), over: what.over, stop: stops.get(`${address}|${pane}`) });
   if (!receipt) never();
   return receipt;
-}
-
-/** So many bytes go at a time: as many as the line carried in two seconds before, so that a slow one loses little with a cut, and a fast one waits seldom. */
-const LEAST = 16 * 1024, MOST = 1024 * 1024, PIECE_MS = 2_000;
-
-/**
- * Sends the files that have no path yet, one after another, and says whether the PC has them all: false where it does not
- * take one, null where it was not reached twice in turn or nobody wants it any more (`wanted`). With the same `id` another
- * try goes on where the last one ended, also one after the page was loaded again. `far` hears which part of all is there.
- */
-export async function uploadTo(at: string, files: readonly Attached[], id: string, wanted: () => boolean, far: (part: number) => void): Promise<boolean | null> {
-  const bodies = await Promise.all(files.map(({ file, path }) => path === undefined ? photo(file) : file)), all = bodies.reduce((sum, { size }) => sum + size, 0) || 1;
-  let before = 0;
-  for (const [i, attached] of files.entries()) {
-    const body = bodies[i]!;
-    if (attached.path === undefined) {
-      // a photo that another browser has drawn anew has other bytes, and mixes with none
-      const path = await inPieces(at, body === attached.file ? attached.name : body.name, body, `${id}-${i}-${body.size}`, wanted, (there) => far((before + there) / all));
-      if (!path) return path === null ? null : false;
-      attached.path = path;
-    }
-    before += body.size;
-  }
-  return true;
-}
-
-/** Where the PC keeps it; "" where it does not take it, null as above. */
-async function inPieces(at: string, name: string, file: File, id: string, wanted: () => boolean, far: (there: number) => void): Promise<string | null> {
-  let there = 0, size = LEAST, missed = false;
-  while (wanted()) {
-    const from = Date.now(), piece = file.slice(there, there + size);
-    let answer = await post(`${at}/pieces?${new URLSearchParams({ name, of: id, at: String(there), size: String(file.size) })}`, piece, PATIENCE_MS).catch(() => null);
-    if (!answer) {
-      if (missed) return null;
-      missed = true;
-      size = LEAST;
-      continue;
-    }
-    if (answer.status === 404) {
-      // an Ovis from before the pieces takes it as a whole
-      answer = await post(`${at}/files?name=${encodeURIComponent(name)}`, file, 10 * PATIENCE_MS).catch(() => null);
-      return answer && (Uploaded.safeParse(answer.said).data?.path ?? "");
-    }
-    const now = Piece.safeParse(answer.said).data;
-    if (!now) return "";
-    far(there = now.there);
-    if (now.path !== undefined) return now.path;
-    missed = false;
-    size = Math.round(Math.min(MOST, Math.max(LEAST, piece.size / (Date.now() - from || 1) * PIECE_MS)));
-  }
-  return null;
 }
 
 /** Asks a PC for something that types, and gives its receipt; null where the PC was not reached, an error where nobody knows. */
@@ -282,7 +231,7 @@ export function within(ms: number, left?: AbortSignal): AbortSignal {
 }
 
 /** The whole answer, within `patience`; null where another answered in the PC's place, that could not reach it or wants a sign-in first. */
-async function post(url: string, body: BodyInit, patience: number): Promise<{ ok: boolean; status: number; said: unknown } | null> {
+export async function post(url: string, body: BodyInit, patience: number): Promise<{ ok: boolean; status: number; said: unknown } | null> {
   const over = new AbortController();
   const timer = setTimeout(() => over.abort(), patience);
   try {

@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from "bun:test";
-import { type Attached, Outbox, type Sent, uploadTo } from "./outbox.ts";
+import { type Attached, Outbox, type Sent } from "./outbox.ts";
+import { uploadTo } from "./upload.ts";
 
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
 
@@ -44,7 +45,7 @@ it("says how far the files are until the words go, which nobody can take back", 
   outbox.subscribe(() => { far.push(outbox.items()[0]?.far); });
   await outbox.send(url, "p", message("look", [attached("a.png"), attached("b.png")]));
   expect(typed).toMatchObject([{ state: "sending", far: undefined, went: true }]);
-  expect(far.filter((now) => now !== undefined)).toEqual([8, 50, 58, 100]);
+  expect(far.filter((now) => now !== undefined)).toEqual([8, 40, 50, 58, 90, 100]);
   expect(outbox.items()[0]).toMatchObject({ state: "delivered" });
 });
 

@@ -64,7 +64,7 @@ export class ScriptedPc {
   readonly typed: string[] = [];
   readonly uploads: { name: string; size: number }[] = [];
   /** What is there of each file that comes in pieces. `takes`: whether the piece that begins there arrives. */
-  readonly #pieces = new Map<string, Buffer>();
+  readonly #pieces = new Map<string, Buffer<ArrayBuffer>>();
   takes?: (at: number) => Promise<boolean>;
   /** The last of them. */
   uploaded = Buffer.alloc(0);
