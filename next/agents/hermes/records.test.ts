@@ -34,6 +34,24 @@ it("tells a call again once its answer has come, and nothing of what was taken b
   expect((await records.read(record))!.entries.map(({ id }) => id)).toEqual(["1.0", "2.0", "2.1"]);
 });
 
+it("tells which files a turn changed once it is over, wherever reading began", async () => {
+  const edit = (id: string, name: string, path: string): string => JSON.stringify([{ id, function: { name, arguments: JSON.stringify({ path }) } }]);
+  row("user", "build it");
+  row("assistant", "", null, edit("a", "write_file", "/shop/a.ts"));
+  row("tool", JSON.stringify({ bytes_written: 3 }), "a");
+  row("assistant", "", null, edit("b", "patch", "/shop/not.ts"));
+  row("tool", `${JSON.stringify({ error: "no match" })}\n\n[Subdirectory context discovered: shop/AGENTS.md]\nUse tabs`, "b");
+  row("assistant", "", null, edit("c", "patch", "b.ts"));
+  row("tool", JSON.stringify({ success: true, files_modified: ["/shop/b.ts"] }), "c");
+  // it stood there already
+  row("assistant", "", null, edit("d", "patch", "/shop/not.ts"));
+  row("tool", JSON.stringify({ success: true, no_change: true, files_modified: ["/shop/not.ts"] }), "d");
+  const { entries, after } = (await records.read(record, { files: true }))!;
+  expect(entries.some(({ type }) => type === "files")).toBe(false);
+  row("assistant", "Done");
+  expect((await records.read(record, { after, files: true }))!.entries).toMatchObject([{ text: "Done" }, { type: "files", changed: ["/shop/a.ts", "/shop/b.ts"] }]);
+});
+
 it("reads a long conversation page by page, no call apart from its answer", async () => {
   for (let at = 0; at < 100; at++) {
     row("assistant", "", null, terminal(`${at}`, `step ${at}`));

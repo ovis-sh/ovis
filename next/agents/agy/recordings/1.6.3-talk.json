@@ -77,6 +77,14 @@
    "text": "Done."
   },
   {
+   "type": "files",
+   "id": "5975.1f",
+   "at": 1798063843000,
+   "changed": [
+    "/home/user/projects/my-garden-shop/notes.txt"
+   ]
+  },
+  {
    "id": "6201.0",
    "type": "user",
    "at": 1798063850000,

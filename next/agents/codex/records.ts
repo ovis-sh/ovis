@@ -25,6 +25,7 @@ function newest({ folder, processes, session }: Running): string[] {
 const CONTEXT = /^\s*(?:# AGENTS\.md instructions[^]*<\/INSTRUCTIONS>\s*$|<(?:environment_context|permissions instructions|turn_aborted|subagent_notification|skill|image|\/image|user_instructions)\b)/;
 
 const ASIDE = "request_user_input_async";
+const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", edits: Object.entries(changes).map(([path, change]) => change["move_path"] ?? path) }];
 
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null, payload: Json = line["payload"] ?? {};
@@ -35,13 +36,19 @@ function tell(line: Json): Told[] {
   if (line["type"] === "session_meta") return payload["history_base"] ? note("Conversation reverted to this point") : [];
   if (line["type"] === "turn_context") return [{ type: "runs", runs: { model: modelOf(payload["model"]), effort: payload["effort"] ?? null } }];
   switch (payload["type"]) {
-    case "turn_aborted": return note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null).map((told) => ({ ...told, of: "stop" as const }));
-    case "task_complete": return note(payload["error"]?.message).map((told) => ({ ...told, failed: true }));
+    case "turn_aborted": return [...note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null).map((told) => ({ ...told, of: "stop" as const })), { type: "over" }];
+    case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }];
     case "reasoning": return text("thinking", textOf(payload["summary"]));
     case "message": return payload["role"] === "user" ? said(payload["content"], at)
       : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", textOf(payload["content"])) : [];
-    // what it says while its turn goes on. What it asks then is told with the call
-    case "item_completed": return payload["item"]?.delivery === "async" && !payload["item"].questions ? text("text", textOf(payload["item"].content)) : [];
+    case "item_completed": {
+      const item: Json = payload["item"] ?? {};
+      if (item["type"] === "FileChange" && item["status"] === "completed") return editedBy(item["changes"]);
+      // what it says while its turn goes on. What it asks then is told with the call
+      return item["delivery"] === "async" && !item["questions"] ? text("text", textOf(item["content"])) : [];
+    }
+    // the same in a conversation that an older Codex began
+    case "patch_apply_end": return payload["success"] ? editedBy(payload["changes"]) : [];
     case "function_call": case "custom_tool_call": {
       const input = inputOf(payload["arguments"] ?? payload["input"]);
       // a question it goes on without: a message answers it
@@ -65,7 +72,8 @@ function said(content: unknown, at: number | null): Told[] {
   try {
     if (reply) answers = (JSON.parse(reply) as { answer?: string }[]).map(({ answer }) => answer ?? "").join("\n");
   } catch { /* somebody's own words after all */ }
-  return answers ? [{ type: "user", at, text: answers, files: [] }] : [];
+  // the answer to what it asked by the way begins no turn
+  return answers ? [{ type: "user", at, text: answers, files: [], ...reply && { during: true } }] : [];
 }
 
 /** What a tool was given: JSON, or a script or a patch as it is. */

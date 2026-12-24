@@ -24,8 +24,8 @@ export const named = (name: string | null | undefined): string | null => name?.t
 export function eachKey(found: readonly (readonly [key: string, account: Account])[]): Account[] {
   const all = new Map<string, Account>();
   for (const [key, account] of found) {
-    const first = all.get(key);
-    all.set(key, first ? { ...first, ids: [...new Set([...first.ids, ...account.ids])], key: async () => { const own = await first.key(); return "none" in own ? await account.key() : own; } } : account);
+    const first = all.get(key), renew = first?.renew ?? account.renew;
+    all.set(key, first ? { ...first, ids: [...new Set([...first.ids, ...account.ids])], ...renew ? { renew } : {}, key: async () => { const own = await first.key(); return "none" in own ? await account.key() : own; } } : account);
   }
   return [...all.values()];
 }
