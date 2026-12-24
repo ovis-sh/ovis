@@ -52,15 +52,16 @@ export function Composer({ address, pane, drafts, draftKey, asked, send }: { add
     let here = true;
     // an agent without a list has no menu; the command is typed as before
     fetch(`${at}/commands`).then(async (answer) => { if (answer.ok && here) setCommands(Commands.parse(await answer.json()).commands); }).catch(() => {});
-    return () => { here = false; };
-  }, [at, slash]);
+    return () => { here = false; setCommands([]); };
+  }, [at, slash, pane.agent?.id]);
   const menu = useMemo(() => closed === draft.text ? [] : matching(commands, draft.text), [commands, draft.text, closed]);
   const chosen = Math.min(marked, menu.length - 1);
 
-  // what came from elsewhere is put into the box; what was typed there already stands in it
+  const composing = useRef(false);
+  // what came from elsewhere is put into the box; what was typed there already stands in it, and what is being composed wins
   useLayoutEffect(() => {
     const { text } = drafts.of(draftKey);
-    if (box.current!.value !== text) box.current!.value = text;
+    if (!composing.current && box.current!.value !== text) box.current!.value = text;
   }, [given, drafts, draftKey]);
   // grows with its words where the browser does not do so by itself
   useLayoutEffect(() => {
@@ -96,15 +97,16 @@ export function Composer({ address, pane, drafts, draftKey, asked, send }: { add
     write("");
   };
 
-  const composing = useRef(false);
   const submit = (): void => {
     if (Date.now() - since.current < FRESH_MS) return;
     const field = box.current!;
     // a syllable still being put together goes into the box first; else the keyboard would write it into the emptied one
     if (composing.current) { composing.current = false; field.blur(); field.focus(); setTimeout(submit); return; }
     if (asked) return reply(asked);
-    const { files } = drafts.of(draftKey);
+    const { files, to } = drafts.of(draftKey);
     if (!field.value.trim() && files.length === 0) return;
+    // an answer whose question is gone: said once, and then it is a message for whoever sends it again
+    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); return setRefused(t.answerGone); }
     send(field.value, files);
     field.value = "";
     write("", []);
@@ -145,6 +147,8 @@ export function Composer({ address, pane, drafts, draftKey, asked, send }: { add
     attach(event.dataTransfer.files);
   };
 
+  // what goes on in the background is no turn, and nothing here ends it
+  const working = pane.status === "working" && !pane.background;
   const { suggestion } = pane, replies = settings.quickReplies ?? t.quickReplies;
   const offers = empty && !asked && (suggestion || replies.length > 0);
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
@@ -173,8 +177,8 @@ export function Composer({ address, pane, drafts, draftKey, asked, send }: { add
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
           {/* the plan, the model and its effort stand here once a PC tells them */}
           <span className="flex-1" />
-          {pane.status === "working" && <Stop at={at} round={round} />}
-          {(!empty || pane.status !== "working") && <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} disabled={empty} onMouseDown={(event) => event.preventDefault()}><i className={`${round} group-disabled:opacity-70`}><ArrowUp size={16} /></i></button>}
+          {working && <Stop at={at} round={round} />}
+          {(!empty || !working) && <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} disabled={empty} onMouseDown={(event) => event.preventDefault()}><i className={`${round} group-disabled:opacity-70`}><ArrowUp size={16} /></i></button>}
         </div>
       </div>
     </form>

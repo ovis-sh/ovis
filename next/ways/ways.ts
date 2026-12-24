@@ -18,10 +18,10 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     pc.gone("question:q1");
     await open();
     await see(box(page));
-    // pressed in the frame it comes in: a busy runner is too slow for a tap from outside
-    const pressed = page.evaluate(`new Promise((done) => { const look = () => { const yes = document.querySelector(".option"); if (!yes) return requestAnimationFrame(look); yes.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); yes.click(); done(); }; look(); })`);
+    // pressed as it comes: a busy runner is too slow for a tap from outside
+    await page.evaluate(`globalThis.pressed = new Promise((done) => { const comes = new MutationObserver(() => { const yes = document.querySelector(".option"); if (!yes) return; comes.disconnect(); yes.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); yes.click(); done(); }); comes.observe(document.body, { childList: true, subtree: true }); }), 0`);
     pc.put(push());
-    await pressed;
+    await page.evaluate("pressed");
     await Bun.sleep(300);
     deepEqual(pc.typed, []);
     await tap(option(page, 1));
@@ -170,7 +170,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(card(page).locator(".option[aria-pressed=true]").nth(1));
   } },
 
-  "a message begun before the question is no answer to it": { async walk({ page, pc, open }) {
+  "a message begun before the question is no answer to it, nor an answer a message once the question is gone": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
     await box(page).fill("1");
@@ -186,6 +186,18 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await write(page, "2");
     await gone(card(page));
     deepEqual(pc.typed, ["pay answers q1: 2"]);
+    pc.put({ ...push(), id: "q2", write: true });
+    await see(card(page));
+    await box(page).fill("the second one");
+    pc.gone("question:q2");
+    await gone(card(page));
+    await Bun.sleep(700);
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await see(page.getByText("Too late: the question was gone."));
+    equal(pc.typed.length, 1);
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 2);
+    deepEqual(pc.typed[1], "pay gets the second one");
   } },
 
   "a dialog Ovis cannot read leads to the terminal": { async walk({ page, pc, open }) {
@@ -333,6 +345,9 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await until(() => pc.typed.length === 3);
     deepEqual(pc.typed, ["pay gets run the load test", "pay gets look /shop/.ovis/shot.png", "pay stops"]);
     deepEqual(pc.uploads, [{ name: "shot.png", size: 5 }]);
+    // its turn is over, and only what it started goes on
+    pc.change("pay", { background: true });
+    await gone(page.getByRole("button", { name: "Stop" }));
   } },
 
   "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
