@@ -6,8 +6,8 @@ import { TOOL, useNarrow } from "./parts.tsx";
 const useSheet = later(() => import("./sheet.tsx"));
 const useMenu = later(() => import("./menu.tsx"));
 
-/** One thing a menu does: go somewhere, or `act`. */
-export interface Choice { icon: LucideIcon; label: string; hint?: string; /** The key that does it too. */ keys?: string | undefined; href?: string; act?: () => void; /** What it is counted as. */ uses?: { "data-use": string } | false }
+/** One thing a menu does: go somewhere, with `replace` as to another face of the same place, or `act`. */
+export interface Choice { icon: LucideIcon; label: string; hint?: string; /** The key that does it too. */ keys?: string | undefined; href?: string; replace?: boolean; act?: () => void; /** What it is counted as. */ uses?: { "data-use": string } | false }
 
 /** A button with a list of things to do: a menu at the button with a mouse, a sheet from below on a phone. */
 export const More = (props: MoreProps) => useNarrow() ? <OnPhone {...props} /> : <OnPc {...props} />;
