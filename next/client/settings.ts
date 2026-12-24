@@ -160,7 +160,7 @@ export const brought: { terminal?: Readonly<Record<string, string>> } = {};
 /** Both halves of a pair have one name in palettes.css. */
 const paletteOf = (theme: string): string => theme.replace(/-(?:latte|day)$/, "");
 
-const dark = matchMedia("(prefers-color-scheme: dark)");
+let dark: MediaQueryList;
 /** Which picture of the page is the last: one that comes late does not take the place of a later one. */
 let picture = 0;
 /** Light or dark, as chosen or as the device is, and the colours chosen. Over once the page has them. */
@@ -190,6 +190,8 @@ async function paint(): Promise<void> {
 
 /** Light or dark, the colours, and the sizes and fonts chosen. Over once the page has its colours. */
 export function followTheme(): Promise<void> {
+  // no sooner, as only from here on somebody says it where it goes wrong
+  dark = matchMedia("(prefers-color-scheme: dark)");
   // the colours of the other side are here before the device turns to it
   if (!settings.theme && (["dark", "light"] as const).some((mode) => paletteOf(chosen(mode)) !== "codex")) import("./palettes.css").catch(() => {});
   dark.addEventListener?.("change", () => void paint());
