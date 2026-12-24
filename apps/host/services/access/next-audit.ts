@@ -14,7 +14,7 @@ interface NextAction {
 
 const ASKED = /^(?:\/pc\/([^/]+))?\/v1\/(?:panes\/([^/]+)\/)?(.+)$/;
 /** The page's own bookkeeping, and where a pane's view is scrolled to. */
-const QUIET = new Set(["look", "here", "counts", "alerts/opened", "seen", "find"]);
+const QUIET = new Set(["look", "here", "counts", "alerts/opened", "seen", "find", "lines"]);
 /** Read as the route reads them: what else somebody puts there means nothing, and is not to stand in the log as if it did. */
 const SAYS = new Map<string, typeof Change | typeof Again | typeof Answer | typeof Mute | typeof PinChange>([["layout", Change], ["stopped", Again], ["answer", Answer], ["mute", Mute], ["pin", PinChange]]);
 const HANDLED = new Set(["answer", "message", "stop", "model", "stopped", "aside"]);

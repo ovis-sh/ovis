@@ -2407,7 +2407,7 @@ export const WAYS: Ways = {
     equal(await isGlass(), false);
   } },
 
-  "a theme that somebody brought to the old client is here as well, also in the terminal": { async walk({ page, open }) {
+  "a theme that somebody brought to the old client is here as well, also in the terminal": { async walk({ page, pc, open }) {
     const names = "bg bg-panel bg-elevated bg-hover bg-input border border-strong text text-dim text-strong accent accent-tint primary primary-text notice scrim shadow-card shadow-drawer status-working status-working-tint status-blocked status-blocked-tint status-done status-done-tint syntax-function syntax-keyword syntax-string syntax-number syntax-type syntax-variable syntax-meta".split(" ");
     const vars = { ...Object.fromEntries(names.map((name) => [name, "#aabbcc"])), bg: "#102030", "bg-panel": "#203040", "shadow-card": "0 0 0 1px var(--border)" }, terminal = { background: "#112233", foreground: "#ddeeff", cursor: "#ddeeff", selectionBackground: "#33445580" };
     const rows = (more: object): string => JSON.stringify({ dark: { id: "custom:0123abcd", mode: "dark", vars: { ...vars, ...more }, terminal } });
@@ -2417,6 +2417,12 @@ export const WAYS: Ways = {
     await terminalIs("rgb(17, 34, 51)");
     equal(await page.evaluate("getComputedStyle(document.querySelector('.pane')).backgroundColor"), "rgb(32, 48, 64)");
     equal(await page.locator('meta[name="theme-color"]').getAttribute("content"), "#0d1a27");
+    // until another is chosen, on whichever device
+    const kept = pc.entities.get("pc") as Pc;
+    pc.put({ ...kept, settings: { darkTheme: "tokyo-night", customThemes: { dark: null, light: null } } });
+    await see(page.locator('html[data-palette="tokyo-night"]'));
+    await until(async () => await page.locator("section.terminal").evaluate((box) => getComputedStyle(box).backgroundColor) !== "rgb(17, 34, 51)");
+    pc.put(kept);
     // one with something else than a colour in it is not drawn at all
     await page.evaluate((rows) => { localStorage.setItem("ovis:custom-theme-rows", rows); }, rows({ text: "url(https://example.invalid/)" }));
     await page.reload();
@@ -3739,6 +3745,60 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("button", { name: "Codex" }).tap();
     await page.getByRole("button", { name: "Start", exact: true }).tap();
     await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder: "/home/me/shop/새 가게/api", start: { agent: "codex" } }));
+  } },
+
+  "the theme, the language and the quick replies chosen on another device are here on a new phone, and later ones come too": { async walk({ page, pc, open }) {
+    const chosen = (settings: NonNullable<Pc["settings"]>): void => { pc.put({ ...pc.entities.get("pc") as Pc, settings }); }, looks = (lang: string, theme: string, palette: string) => see(page.locator(`html[lang="${lang}"][data-theme="${theme}"][data-palette="${palette}"]`));
+    const here = { theme: "light", darkTheme: "tokyo-night", lightTheme: "catppuccin-latte", language: "ko", quickReplies: ["continue", "yes", "no", "commit and push", "retry"] };
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    chosen(here);
+    // whatever Playwright asks a page counts as somebody's touch of it
+    await page.addInitScript(`{ let touched = false; for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, () => { touched = true; }, true); Object.defineProperty(navigator, "userActivation", { value: { get hasBeenActive() { return touched; } } }); }`);
+    await open();
+    await looks("ko", "light", "catppuccin");
+    // five in English that nobody chose stand in every record of today's client
+    await see(page.getByRole("button", { name: "계속", exact: true }));
+    // the next page has them from the first thing it draws, also while the PC is away
+    await page.addInitScript(`new MutationObserver((_, seen) => { if (document.getElementById("root")?.firstChild) { const { lang, dataset } = document.documentElement; window.first = [lang, dataset.theme, dataset.palette].join(" "); seen.disconnect(); } }).observe(document, { childList: true, subtree: true })`);
+    await page.reload();
+    await see(page.getByRole("button", { name: "계속", exact: true }));
+    equal(await page.evaluate("window.first"), "ko light catppuccin");
+
+    // what this phone kept holds until the PC answers, whatever that said the last time; then its word does
+    const keeps = (theme: string) => page.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings")), theme: "${theme}" }))`);
+    pc.off = true;
+    for (const does of [() => keeps("dark"), () => looks("ko", "dark", "tokyo-night")]) {
+      await page.reload();
+      await page.getByText(/^대답이 없어요/).first().waitFor({ state: "attached" });
+      await does();
+    }
+    pc.off = false;
+    await looks("ko", "light", "catppuccin");
+    // another window of this phone may have kept it before this one hears of it
+    await keeps("dark");
+    chosen({ ...here, theme: "dark" });
+    await looks("ko", "dark", "tokyo-night");
+
+    // one is chosen elsewhere while somebody writes here: nothing of theirs is lost to it
+    await box(page).fill("반쯤 쓴 말");
+    await box(page).tap();
+    await page.evaluate("window.same = true");
+    chosen({ ...here, theme: "light", lightTheme: "amber", language: "en", quickReplies: ["ship it"] });
+    await looks("ko", "light", "amber");
+    await box(page).fill("");
+    await see(page.getByRole("button", { name: "ship it" }));
+    equal(await page.evaluate("window.same"), true);
+    await page.reload();
+    await looks("en", "light", "amber");
+  } },
+
+  "a phone keeps the colours it has where only something else was chosen for all devices": { async walk({ page, pc, open }) {
+    pc.put({ ...pc.entities.get("pc") as Pc, settings: { showThinking: true } });
+    await open();
+    await until(() => page.evaluate<boolean>(`!!JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").showThinking`));
+    await page.emulateMedia({ colorScheme: "dark" });
+    await see(page.locator('html[data-theme="dark"][data-palette="codex"]'));
   } },
 
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {
