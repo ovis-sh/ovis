@@ -1294,6 +1294,8 @@ async function ready(what: Locator): Promise<void> {
 
 /** Taps once the card has been there long enough to be read. */
 async function tap(what: Locator): Promise<void> {
+  await see(what);
+  await Bun.sleep(700);
   await ready(what);
   await what.tap();
 }
