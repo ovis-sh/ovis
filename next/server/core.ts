@@ -5,13 +5,13 @@ import type { Pane, Status, Workspace } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
 import { changeCore, type Seen } from "./core-change.ts";
-import { appLayout, type Kept, OTHER, ownLayout, tabId, withPanes } from "./core-layout.ts";
+import { appLayout, checkoutOf, type Kept, OTHER, ownLayout, tabId, withPanes } from "./core-layout.ts";
 import { coreTerminal } from "./core-terminal.ts";
 import { folderName, pasted, type Reading, type Runtime, titleOf } from "./runtime.ts";
 
 const text = z.nullish(z.string());
 /** What a program says of itself (OSC 7501). */
-const Report = z.object({ app: text, state: text });
+const Report = z.object({ app: text, state: text, msg: text });
 
 /** What is read of a terminal in hc's `terminal.list`; it says a lot more. */
 const Terminal = z.object({
@@ -24,12 +24,6 @@ type Terminal = z.infer<typeof Terminal>;
 const Terminals = z.object({ terminals: z.array(Terminal) });
 /** `version` is what it is written back with: herdr-core refuses that where somebody else has written it since. */
 const Document = z.object({ value: z.optional(z.unknown()), version: z.number() });
-
-/** The checkout Ovis opened a workspace on, which it writes on the workspace's terminals. */
-const Checkout = z.object({ repo_key: z.string(), checkout_path: z.string(), is_linked_worktree: z.boolean() });
-function checkoutOf({ labels }: Terminal): z.infer<typeof Checkout> | undefined {
-  try { return Checkout.parse(JSON.parse(labels["ovis.worktree"] ?? "")); } catch { return undefined; }
-}
 
 const markOf = ({ address, turn, status_ms }: Terminal): string => `${address}.${turn ?? 0}.${status_ms ?? 0}`;
 const sinceOf = ({ status, status_ms }: Terminal): number | null => status ? status_ms ?? null : null;
@@ -57,7 +51,8 @@ function paneOf(terminal: Terminal, first: FirstTurns): Pane {
   const report = status ?? Object.values(records).find((record) => record.state === "blocked");
   const program = report?.app ?? (foreground?.name && isAgent(foreground.name) ? foreground.name : null);
   const agent = program ? agentNamed(program) : null, since = agent && sinceOf(terminal);
-  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder), ...since ? { since } : {} };
+  const background = agent && report?.state === "working" && agentOf(agent.id)?.background?.told(report.msg ?? "");
+  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder), ...background ? { background } : since ? { since } : {} };
 }
 
 /** What the Herdr app writes on a terminal: `<workspace> / <tab>`, a tab without a name by its number among the app's own. */
@@ -75,6 +70,7 @@ const isAgentsName = (name: string, { agent }: Pick<Pane, "agent">): boolean =>
 export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own: Kept[] | null, first: FirstTurns = new Map()): Omit<Reading, "version"> {
   // a terminal of another machine this core reaches (`vps/t14`) is not this PC's
   const live = new Map(terminals.filter(({ state, address }) => state === "live" && !address.includes("/")).map((terminal) => [terminal.address, terminal]));
+  const panes = new Map([...live].map(([address, terminal]) => [address, paneOf(terminal, first)]));
   const placed = new Map((app ?? []).flatMap(({ id, tabs }) => tabs.flatMap((tab) => tab.shape ? panesIn(tab.shape).map((pane) => [pane, { workspace: id, tab: tab.id }] as const) : [])));
   const workspaceOf = (terminal: Terminal, from: readonly string[] = []): string => {
     const parent = terminal.parent && !from.includes(terminal.parent) ? live.get(terminal.parent) : undefined;
@@ -106,15 +102,15 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
   /** The app's word goes first where it runs: what it wrote on the terminals stays there after it, and names given here come then. */
   const called = (byApp: string | null | undefined, given: string | undefined): string | null => (app ? byApp || given : given || byApp) || null;
   const tabs = [...inOrder].map(({ workspace, tab: { id, name, shape, alone }, members, loose }) => {
-    const addresses = members.map(({ address }) => address), pane = members.map((terminal) => paneOf(terminal, first)).find(({ agent }) => agent);
+    const addresses = members.map(({ address }) => address), stands = withPanes(shape, addresses), pane = panesIn(stands).map((id) => panes.get(id)!).find(({ agent }) => agent);
     const byApp = name || members.map((terminal) => whereOf(terminal)[1]).find(Boolean), given = members.map(({ labels }) => labels["ovis.tab"]).find(Boolean);
-    return { workspace, members, tab: { kind: "tab" as const, id, name: called(byApp && !(pane && isAgentsName(byApp, pane)) ? byApp : null, given), shape: withPanes(shape, addresses), alone: alone && addresses.length > 1 && addresses.includes(alone) ? alone : null, ...app || !own || loose || workspace === OTHER ? { fixed: true as const } : {} } };
+    return { workspace, members, tab: { kind: "tab" as const, id, name: called(byApp && !(pane && isAgentsName(byApp, pane)) ? byApp : null, given), shape: stands, alone: alone && addresses.length > 1 && addresses.includes(alone) ? alone : null, ...app || !own || loose || workspace === OTHER ? { fixed: true as const } : {} } };
   });
   const nameOf = (id: string, members: readonly Terminal[]): string => {
     if (id === OTHER) return "Other terminals";
     const space = app?.find((candidate) => candidate.id === id);
     const byApp = space?.name || members.map((terminal) => whereOf(terminal)[0]).find(Boolean), given = members.map(({ labels }) => labels["ovis.workspace"]).find(Boolean);
-    return called(byApp, given) ?? folderName(space?.folder || paneOf(members[0]!, first).folder);
+    return called(byApp, given) ?? folderName(space?.folder || panes.get(members[0]!.address)!.folder);
   };
   /** Where a workspace works. The other terminals have nothing in common. */
   const placeOf = (id: string, members: readonly Terminal[]): Pick<Workspace, "folder" | "repo"> => {
@@ -127,11 +123,11 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
   const others = ids.delete(OTHER) ? [OTHER] : [];
   return {
     workspaces: [...ids, ...others].flatMap((id) => {
-      const own = tabs.filter(({ workspace }) => workspace === id), panes = own.flatMap(({ tab }) => panesIn(tab.shape)), members = panes.map((pane) => live.get(pane)!);
-      return own.length ? [{ kind: "workspace" as const, id, name: nameOf(id, members), panes, tabs: own.map(({ tab }) => tab.id), ...placeOf(id, members) }] : [];
+      const own = tabs.filter(({ workspace }) => workspace === id), ids = own.flatMap(({ tab }) => panesIn(tab.shape)), members = ids.map((pane) => live.get(pane)!);
+      return own.length ? [{ kind: "workspace" as const, id, name: nameOf(id, members), panes: ids, tabs: own.map(({ tab }) => tab.id), ...placeOf(id, members) }] : [];
     }),
     tabs: tabs.map(({ tab }) => tab),
-    panes: [...live.values()].map((terminal) => paneOf(terminal, first)),
+    panes: [...panes.values()],
     marks: new Map([...live].map(([address, terminal]) => [address, markOf(terminal)])),
   };
 }
@@ -157,7 +153,7 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
   };
   const single = async (terminal: string) => Single.parse(await ask(socket, "terminal.get", { terminal }));
   return {
-    kind: "herdr-core",
+    kind: "herdr-core", tellsBackground: true,
     async read() {
       const [{ workspaces, tabs, panes, marks }, status] = await Promise.all([look(), ask(socket, "server.status")]);
       return { version: (status as { version: string }).version, workspaces, tabs, panes, marks };
@@ -165,8 +161,8 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
     change: (change, access) => changeCore((method, params) => { access?.throwIfAborted(); return ask(socket, method, params); }, look, env, change),
     async state(pane) {
       const terminal = await single(pane);
-      const { agent, status } = paneOf(terminal, first);
-      return agent && terminal.state === "live" ? { agent: agent.id, status, mark: markOf(terminal), since: sinceOf(terminal) } : null;
+      const { agent, status, background } = paneOf(terminal, first);
+      return agent && terminal.state === "live" ? { agent: agent.id, status, background, mark: markOf(terminal), since: sinceOf(terminal) } : null;
     },
     screen: async (pane) => (await attach(socket, await single(pane))).screen,
     async history(terminal, lines) {

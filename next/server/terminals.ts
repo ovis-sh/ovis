@@ -1,7 +1,7 @@
 import type * as z from "zod/mini";
 import { TerminalQuery, type TerminalWord, ViewerWord } from "../protocol/v1.ts";
 import type { Runtime } from "./runtime.ts";
-import type { Grid, Look, Looks, Terminal } from "./terminal.ts";
+import { focusOf, type Grid, type Look, type Looks, type Terminal } from "./terminal.ts";
 import type { Turns } from "./turns.ts";
 
 /** A connection, as who is handed it uses it. */
@@ -172,9 +172,11 @@ export class Terminals {
       const terminal = await room.terminal.catch(() => null);
       // not typed and not counted, so it is sent again. After a part that may be typed or not, nothing goes on
       if (!terminal || this.#viewers.get(viewer.key) !== viewer) return;
-      if (room.sizing.includes(place) && room.sizing.at(-1) !== place) this.#size(place, true);
-      room.typist = place;
-      paint(room, terminal);
+      if (focusOf(own) === null) {
+        if (room.sizing.includes(place) && room.sizing.at(-1) !== place) this.#size(place, true);
+        room.typist = place;
+        paint(room, terminal);
+      }
       try { await terminal.type(own); } catch {
         this.#viewers.delete(viewer.key);
         const { wire } = viewer;
