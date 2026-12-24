@@ -1088,7 +1088,7 @@ export const WAYS: Ways = {
     await chip.click();
     await all.getByRole("link", { name: "Read the till" }).click();
     await see(beside.getByRole("alert"));
-    equal(await beside.getByText("It rounds each line.").count(), 0);
+    equal(await beside.getByText("테스트 14개가 모두 통과했습니다").count(), 0);
     pc.knowsHelpers = true;
     await beside.getByRole("button", { name: "Try again" }).click();
     for (const [title, text] of [["Read the till", "It rounds each line."], ["Read the tax", /It rounds the sum/]] as const) {
