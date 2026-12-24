@@ -128,6 +128,19 @@ it("tells the pages and the snapshot whose finish it is, and pushes the finish o
   ws.close();
 }, 20_000);
 
+it("knows whose helper a pane is that was opened for a task, also once it has moved, until either has ended", async () => {
+  const { core, ws } = await twoAgents();
+  core.nativeTasks.onOpened!(WORKER, LEAD);
+  const moved = { ...rows.get(WORKER)!, pane_id: "w2:p1", workspace_id: "w2", tab_id: "w2:t1" };
+  rows.delete(WORKER);
+  rows.set(moved.pane_id, moved);
+  handlers.onPaneMoved!(WORKER, moved.pane_id, "working");
+  expect([LEAD, WORKER, moved.pane_id].map((id) => core.started.starterOf(id))).toEqual([undefined, undefined, LEAD]);
+  handlers.onPaneEnded(LEAD);
+  expect(core.started.starterOf(moved.pane_id)).toBeUndefined();
+  ws.close();
+}, 20_000);
+
 it("tells them after the frame that brought it about, when the agent that gave the task went on and finishes", async () => {
   const { ws, task, is, reports, heard, pushed } = await twoAgents();
   is(LEAD, "done");

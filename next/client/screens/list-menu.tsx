@@ -11,6 +11,7 @@ import { t } from "../words.ts";
 import { nameOf, treeOf } from "../workspaces.ts";
 import { CloseWorkspace } from "./close.tsx";
 import { words } from "./menu-words.ts";
+import { toWorkspace } from "./moves.tsx";
 import { useLayout } from "./tabs.tsx";
 
 /** The menu of a row of the list: a workspace, an agent or a PC. `isOpen` says whether the worktrees under a row show, and nothing while somebody looks for something. */
@@ -36,7 +37,7 @@ export function ListMenu({ pcs, chosen, isOpen, fold }: { pcs: readonly PcView[]
       ...under.length > 0 && isOpen ? [{ icon: isOpen(key) ? ChevronDown : ChevronRight, label: isOpen(key) ? words.fold : words.unfold, act: () => fold(key, !isOpen(key)) }] : [],
     ] };
     const panes = tab ? panesIn(tab.shape).length : 0;
-    return pane ? { title: pane.title, place: nameOf(workspace), choices: [begin, ...tab ? [
+    return pane ? { title: pane.title, place: nameOf(workspace), choices: [...tab ? toWorkspace(pc, layout, workspace, tab, pane.title) : [], begin, ...tab ? [
       { icon: Pencil, label: t.renameTab, act: () => rename(tab) },
       { icon: X, label: panes > 1 ? words.closePanes(panes) : t.closeTab, ends: true as const, act: () => layout.close(tab) },
     ] : []] } : null;
