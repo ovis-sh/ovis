@@ -608,18 +608,28 @@ export const MENU_WAYS: Ways = {
   } },
 
   "a PC is hidden and another one removed from its row, and one that is hidden is shown again by today's Ovis": { ...PC, async walk({ page, pc, open }) {
-    const mini = row(page, "pc", "/pc/mini|"), hatch = row(page, "pc", "/pc/hatch|");
+    const mini = row(page, "pc", "/pc/mini|"), hatch = row(page, "pc", "/pc/hatch|"), desk = pc.entities.get("pc") as Pc;
+    const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path);
     await open("/next/pc/mini/pane/flag");
-    // nobody stays at a pane of one that goes from the list
+    // nobody stays at a pane of one that goes from the list, nor is led back to it as what was looked at last
     await menuOf(page, mini);
     await entry(page, "Hide on this device").click();
     await gone(mini);
-    await until(() => new URL(page.url()).pathname === "/next/");
+    await stands("/next/pane/pay/terminal");
+    await open("/next/pc/hatch/pane/copy/terminal");
+    await see(hatch);
     await menuOf(page, hatch);
     await entry(page, "Remove PC…").click();
     await asks(page).getByRole("button", { name: "Remove PC" }).click();
     await until(() => pc.keeps.length === 1);
     deepEqual(pc.keeps, [["hatch", "DELETE", null]]);
+    // the list is told a moment later
+    await Bun.sleep(300);
+    pc.put({ ...desk, others: desk.others!.filter(({ id }) => id !== "hatch") });
+    await gone(hatch);
+    await stands("/next/pane/pay/terminal");
+    // it is added again
+    pc.put(desk);
     await page.reload();
     await see(hatch);
     equal(await mini.count(), 0);
