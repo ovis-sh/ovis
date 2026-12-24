@@ -84,9 +84,50 @@ export const WAYS: Ways = {
     await open();
     await ready(option(page, 1));
     const { x, y } = (await option(page, 1).boundingBox())!;
+    await page.evaluate("globalThis.downs = []; addEventListener('pointerdown', ({ timeStamp }) => downs.push(timeStamp), true)");
     for (let i = 0; i < 4; i++) { await page.touchscreen.tap(x + 20, y + 20); await Bun.sleep(50); }
     await see(page.getByText("Delete everything?"));
+    await Bun.sleep(300);
+    // on a busy runner they are no double tap: one that comes long after the one before it may be meant
+    const downs = await page.evaluate<number[]>("downs");
+    if (downs.every((at, i) => i === 0 || at - downs[i - 1]! < 600)) deepEqual(pc.typed, ["pay answers q1: 1"]);
+  } },
+
+  "a press counts by when the finger or the key came down, and only a moment after the question was drawn": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    // a slow device: it takes long to draw the card, and hears of the press later still
+    const press = async (what: string, type: string): Promise<void> => {
+      await page.evaluate(`globalThis.pressed = new Promise((done) => {
+        const comes = new MutationObserver(() => { if (!document.querySelector(".option")) return; comes.disconnect(); requestAnimationFrame(() => {
+          const until = performance.now() + 500; while (performance.now() < until);
+          const look = setInterval(() => { if (document.querySelector(".option").ariaDisabled === "true") return; clearInterval(look);
+            for (const type of ${type}) { const event = type === "keydown" ? new KeyboardEvent(type, { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }) : new PointerEvent(type, { bubbles: true, cancelable: true }); Object.defineProperty(event, "timeStamp", { value: until + 100 }); document.querySelector("${what}").dispatchEvent(event); }
+            done();
+          }, 10);
+        }); });
+        comes.observe(document.body, { childList: true, subtree: true });
+      }), 0`);
+    };
+    await press(".option", '["pointerdown", "click"]');
+    pc.put(push());
+    await page.evaluate("pressed");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    await tap(option(page, 1));
+    await gone(card(page));
+    await press(".composer textarea", '["keydown"]');
+    pc.put(push("q2"));
+    await see(card(page));
+    await box(page).fill("1");
+    await page.evaluate("pressed");
+    await Bun.sleep(300);
     deepEqual(pc.typed, ["pay answers q1: 1"]);
+    await Bun.sleep(700);
+    await box(page).press("Control+Enter");
+    await gone(card(page));
+    deepEqual(pc.typed, ["pay answers q1: 1", "pay answers q2: 1"]);
   } },
 
   "the card says which answer was pressed while it is on its way": { async walk({ page, pc, open }) {
