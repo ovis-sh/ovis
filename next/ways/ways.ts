@@ -84,9 +84,15 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     pc.change("export", { status: "idle" });
     pc.change("retry", { status: "idle" });
     await until(async () => await row("checkout-api").getByRole("img").count() === 0);
+    // the one that is open behind the list stays in sight
     await page.getByRole("button", { name: "Worktrees of checkout-api" }).tap();
-    equal(await row("brave-valley").count(), 0);
+    await see(row("checkout-api").getByText("+1"));
+    equal(await row("brave-valley").count(), 1);
+    await open("/next/pane/pay");
+    await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+    await open("/next/");
     await see(row("checkout-api").getByText("+2"));
+    equal(await row("brave-valley").count(), 0);
     await see(row("checkout-api").getByRole("img", { name: "Working" }));
     pc.change("count", { status: "blocked" });
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
