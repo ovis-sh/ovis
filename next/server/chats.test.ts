@@ -47,8 +47,8 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     }
     expect(found).toEqual(["record", "record", "record", "screen"]);
     // one that may leave its conversation at work is known by the words that it tells itself
-    chats.writes.set(join(home, "projects/-shop/a.jsonl"), "The first paragraph.\n\nThe second one.");
-    terminal = "paragraph.\nThe second one.";
+    chats.writes.set(join(home, "projects/-shop/a.jsonl"), "One reason.\n\nAnother reason.\n\nThe last reason.");
+    terminal = "Another reason.\nThe last reason.";
     expect((await chats.read("p")).from).toBe("record");
   } finally {
     Object.assign(claude, { staysAtWork: stays });
