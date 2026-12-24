@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { closed, givenOf, type Json, type Line, PAGE, rowsBefore, stretch, titled, type Told } from "../jsonl.ts";
+import { closed, givenOf, type Json, type Line, PAGE, patched, rowsBefore, stretch, titled, type Told } from "../jsonl.ts";
 
 /** Hermes keeps all conversations in one database, a row for each message. A record is named `<database>#<conversation>`. */
 const STORE = join(process.env["HERMES_HOME"] || (process.platform === "win32" ? join(process.env["LOCALAPPDATA"] ?? homedir(), "hermes") : join(homedir(), ".hermes")), "state.db");
@@ -25,6 +25,12 @@ const parsed = (json: string): Json | null => {
 const inputOf = (given: string | Json): Json => typeof given === "string" ? parsed(given) ?? { arguments: given } : given;
 
 const EDITS = /^(?:write_file|patch)$/;
+/** A patch says in its first list all that it touched, in the others which of those it made or took away, and what it moved among the changes. */
+const editedBy = ({ no_change, files_modified: all, files_created: created = [], files_deleted: gone = [], diff = "" }: Json): unknown[] | undefined => {
+  if (no_change || !Array.isArray(all)) return no_change ? [] : undefined;
+  const moves = Array.from(String(diff).matchAll(/^# Moved: (.+) -> (.+)$/gm), ([, from, to]) => [from, to]), told = [...created, ...gone, ...moves.flat()];
+  return [...all.filter((path) => !told.includes(path)), ...gone.map((deleted: unknown) => ({ deleted })), ...moves.flatMap(([from, to]) => patched("move", from, to)), ...created.map((added: unknown) => ({ added }))];
+};
 
 /** What a row says to a person. One of a shape that is not known says nothing, and keeps nobody from reading the others. */
 const tell = (row: Json): Told[] => { try { return saidBy(row); } catch { return []; } };
@@ -52,7 +58,7 @@ function saidBy(row: Json): Told[] {
     case "tool": {
       // under the answer, one line of JSON, Hermes may write what else the model should know. A service that is connected answers with a list
       const said = parsed(text) ?? parsed(text.split("\n")[0]!), code = said?.["exit_code"], failed = [said, ...Array.isArray(said?.["results"]) ? said["results"] as (Json | null)[] : []].some((one) => one?.["error"]);
-      return [{ type: "answer", call: row["tool_call_id"], ok: !code && !failed && !/^\[Tool execution (?:cancelled|skipped)/.test(text), text: typeof code === "number" ? [said!["output"], said!["error"]].filter(Boolean).join("\n") : text, edits: said?.["no_change"] ? [] : Array.isArray(said?.["files_modified"]) ? said["files_modified"] : undefined }];
+      return [{ type: "answer", call: row["tool_call_id"], ok: !code && !failed && !/^\[Tool execution (?:cancelled|skipped)/.test(text), text: typeof code === "number" ? [said!["output"], said!["error"]].filter(Boolean).join("\n") : text, edits: editedBy(said ?? {}) }];
     }
     default: return [];
   }

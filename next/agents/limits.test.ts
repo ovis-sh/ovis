@@ -136,7 +136,11 @@ there("OpenCode: the key and the console's sign-in it uses, not one of before no
 
 there("Claude and Codex: by every name they may have been hidden by", async () => {
   await write(".claude.json", { oauthAccount: { accountUuid: "me", emailAddress: "me@example.com" }, more: "x".repeat(1 << 20) });
-  expect((await claude.accounts()).map(({ ids }) => ids)).toEqual([["claude:me", placeOf("claude", "default")]]);
+  // a folder without a key is nobody's
+  await write(".claude/.credentials.json", {});
+  expect(await claude.accounts()).toEqual([]);
+  await write(".claude/.credentials.json", { claudeAiOauth: { accessToken: "key" } });
+  expect((await claude.accounts()).map(({ ids, renew }) => [ids, renew])).toEqual([[["claude:me", placeOf("claude", "default")], placeOf("claude", "default")]]);
   const tokens = { access_token: token({ "https://api.openai.com/auth": { chatgpt_user_id: "u", chatgpt_account_id: "w" } }), account_id: "" };
   await write(".codex/auth.json", { tokens });
   await write(".codex-two/auth.json", { tokens: { access_token: "same", account_id: "w" } });
@@ -160,6 +164,8 @@ it("reads a key from the next place that has it where the first is locked", asyn
   const all = eachKey([["same", at("one", { none: "locked" })], ["same", at("two", { key: "two" })], ["same", at("three", { key: "three" })]]);
   expect(all.map(({ ids }) => ids)).toEqual([["one", "two", "three"]]);
   expect(await all[0]!.key()).toEqual({ key: "two" });
+  // and it is signed in to again where any of them can be
+  expect(eachKey([["same", at("one", { none: "locked" })], ["same", { ...at("two", { key: "two" }), renew: "two" }]])[0]!.renew).toBe("two");
 });
 
 there("waits for no program that does not end, also where it does not listen", async () => {

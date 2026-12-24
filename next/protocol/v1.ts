@@ -82,7 +82,10 @@ export const Pane = z.object({
   status: Status,
   /** Told with `working`: its turn has ended, and what it started in the background goes on, which wakes it when it ends. It has not finished before that. */
   background: z.optional(z.boolean()),
+  /** What somebody called it or its tab, else what its agent calls the conversation, else its folder's name. */
   title: z.string(),
+  /** What its agent calls the conversation, where that is not the title. */
+  topic: z.optional(z.string()),
   folder: z.string(),
   /** Another one whenever its chat has something new: read on from there. Told for the panes whose chat was read last. */
   chat: z.optional(z.string()),
@@ -147,6 +150,8 @@ export const Limit = z.object({
    * does not reach it; `unreadable`: what it says is not understood; `hub`: the hub does not tell.
    */
   problem: z.nullable(z.enum(["signed_out", "locked", "slow_down", "down", "timeout", "offline", "unreadable", "hub", "failed"])),
+  /** By this name the program on this PC can be signed in to it again. */
+  renew: z.optional(z.string()),
 });
 export type Limit = z.infer<typeof Limit>;
 
@@ -228,8 +233,8 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean() }),
-  // at the end of a turn, the files its tools changed, each by its whole path. What a command changed no record tells
-  z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()) }),
+  // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells
+  z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())) }),
   /**
    * What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. `of` tells what else it is:
    *   session  another session's message; `title` is the name of that one

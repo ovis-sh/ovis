@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { join, resolve } from "node:path";
 import type { Records, Stretch } from "../agent.ts";
 import { homedir } from "../homes.ts";
-import { endedOf, givenOf, type Json, type Line, type NoteKind, PAGE, rowsBefore, stretch, titled, type Told } from "../jsonl.ts";
+import { endedOf, givenOf, type Json, type Line, type NoteKind, PAGE, patched, rowsBefore, stretch, titled, type Told } from "../jsonl.ts";
 
 /**
  * OpenCode 2 keeps all conversations in one database. A message is a row, counted up in `seq`, which is never given
@@ -40,7 +40,7 @@ function tell(line: Json): Told[] {
         ...content.map((block): Told => block["type"] === "tool"
           ? { type: "call", at: block["time"]?.created ?? at, call: block["id"], name: block["name"], input: block["state"]?.input ?? {}, edits: editedBy(block, line["folder"]) }
           : { type: block["type"] === "reasoning" ? "thinking" : "text", at, text: block["text"] ?? "" }),
-        ...content.flatMap(({ id, state }): Told[] => state?.status === "completed" ? [{ type: "answer", call: id, ok: !state.metadata?.exit, text: outputOf(state) }]
+        ...content.flatMap(({ id, name, state }): Told[] => state?.status === "completed" ? [{ type: "answer", call: id, ok: !state.metadata?.exit, text: outputOf(state), ...name === "write" && outputOf(state).startsWith("Created file ") && { edits: "added" as const } }]
           : state?.status === "error" ? [{ type: "answer", call: id, ok: false, text: state.error?.message ?? "" }] : []),
         ...line["error"]?.type === "aborted" ? [] : note(line["error"]?.message).map((told) => ({ ...told, failed: true as const })),
         ...line["time"]?.completed && line["finish"] !== "tool-calls" ? [{ type: "over" as const }] : [],
@@ -55,11 +55,15 @@ function tell(line: Json): Told[] {
     default: return [];
   }
 }
-/** Its patch names the files as seen from the conversation's folder; an edit names them as the model did. */
+/** Its patch names the files as seen from the conversation's folder, one that moved only by where it is now; an edit names them as the model did. */
 const editedBy = ({ name, state }: Json, folder: string): unknown[] | undefined => {
-  const paths: unknown[] = /^(?:edit|write|multiedit)$/.test(name) ? [state?.input?.path ?? state?.input?.filePath]
-    : /patch$/.test(name) ? ((state?.metadata?.files ?? []) as Json[]).map((file) => file["movePath"] ?? file["filePath"] ?? file["file"]) : [];
-  return paths.map((path) => typeof path === "string" ? resolve(folder, path) : path);
+  const whole = (path: unknown): unknown => typeof path === "string" ? resolve(folder, path) : path;
+  if (!/patch$/.test(name)) return /^(?:edit|write|multiedit)$/.test(name) ? [whole(state?.input?.path ?? state?.input?.filePath)] : undefined;
+  const moves = new Map(Array.from(String(state?.input?.patchText).matchAll(/^\*\*\* Update File: (.+)\r?\n\*\*\* Move to: (.+)$/gm), ([, from, to]) => [whole(to!.trim()), whole(from!.trim())]));
+  return ((state?.metadata?.files ?? []) as Json[]).flatMap(({ type, status, movePath, filePath, file }) => {
+    const now = whole(movePath ?? file ?? filePath);
+    return patched(status ?? type, status === "modified" && moves.get(now) || whole(filePath ?? file), now);
+  });
 };
 const outputOf = (state: Json): string => ((state["content"] ?? []) as Json[]).map((item) => item["type"] === "text" ? item["text"] : `[${item["type"]}]`).join("\n");
 

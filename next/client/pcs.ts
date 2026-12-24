@@ -1,4 +1,5 @@
-import type { Pane, Pc, Question, Workspace } from "../protocol/v1.ts";
+import { panesIn } from "../protocol/shape.ts";
+import type { Pane, Pc, Question, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { PcConnection, type PcKept, type PcView } from "./pc.ts";
 
@@ -63,6 +64,7 @@ export const paneOf = ({ entities }: PcView, id: string): Pane | undefined => en
 export const panesOf = (pc: PcView, workspace: Workspace): Pane[] => workspace.panes.flatMap((id) => paneOf(pc, id) ?? []);
 export const workspacesOf = (pc: PcView): Workspace[] =>
   (pcOf(pc)?.workspaces ?? []).flatMap((id) => pc.entities.get(`workspace:${id}`) as Workspace | undefined ?? []);
+export const tabOf = ({ entities }: PcView, { id }: Pane): Tab | undefined => [...entities.values()].find((entity): entity is Tab => entity.kind === "tab" && panesIn(entity.shape).includes(id));
 export const questionIn = ({ entities }: PcView, pane: string): Question | undefined =>
   [...entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane);
 /** Where new work begins on this PC, in a new tab of `workspace` or in a workspace of its own. */

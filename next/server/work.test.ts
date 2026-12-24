@@ -2,9 +2,8 @@ import { expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Pane } from "../protocol/v1.ts";
 import { Chats } from "./chats.ts";
-import type { Runtime } from "./runtime.ts";
+import type { Found, Runtime } from "./runtime.ts";
 import { conversations } from "./work.ts";
 
 it("offers the conversations of a folder by what they were about, and says which is open", async () => {
@@ -25,7 +24,7 @@ it("offers the conversations of a folder by what they were about, and says which
     talk("silent", shop, null);
     talk("elsewhere", other, "Something else");
     const none = (): never => { throw new Error("Only looks"); };
-    const pane: Pane = { kind: "pane", id: "p1", agent: { id: "claude", name: "Claude Code" }, status: "idle", folder: shop, title: "" };
+    const pane: Found = { kind: "pane", id: "p1", agent: { id: "claude", name: "Claude Code" }, status: "idle", folder: shop, given: null, titled: null, terminal: "1" };
     const runtime: Runtime = {
       kind: "herdr", type: none, open: none, change: none, watched: none, seen: none, screen: none,
       read: async () => ({ version: "1", workspaces: [], tabs: [], marks: new Map(), panes: [pane] }),
