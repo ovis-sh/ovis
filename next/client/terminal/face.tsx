@@ -8,6 +8,7 @@ import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
+import { handOver, typesAhead } from "../typed-ahead.ts";
 import { pcOf } from "../pcs.ts";
 import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
@@ -204,7 +205,14 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
     if (sought.current && !finding && !touch) enter();
     sought.current = finding;
   }, [finding]);
-  useEffect(() => { if (front && !touch && box && !cameAlone() && [document.body, before.current].includes(document.activeElement)) enter(); }, [box]);
+  useEffect(() => {
+    if (!front || !box || cameAlone()) return;
+    if (typesAhead(at)) handOver((typed) => {
+      if (!touch || typed || keyboardIsUp()) enter();
+      if (typed && where === "screen") box.view.type(typed); else if (typed) put.current(typed, asked.current.turn);
+    });
+    else if (!touch && [document.body, before.current].includes(document.activeElement)) enter();
+  }, [box]);
 
   // ── What is put there ──
   /** Where it goes. What was asked for in another place, or before there was a question for a password or after it, goes nowhere. */

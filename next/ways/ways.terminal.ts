@@ -1,7 +1,7 @@
 import { deepEqual, equal, notEqual, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import { panesIn } from "../protocol/shape.ts";
-import type { Shape } from "../protocol/v1.ts";
+import type { Shape, Workspace } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
 import type { ScriptedTerminal } from "./terminal.ts";
 import { box, gone, see, show, tap, until, type Ways } from "./ways.ts";
@@ -1000,6 +1000,65 @@ export const TERMINAL_WAYS: Ways = {
     await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
     await see(page.getByRole("alert"));
     ok(/\/pane\/(pay|export)/.test(page.url()), page.url());
+  } },
+
+  "what is typed while a new tab or a split is made goes into that, and nowhere else": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    let made = 0;
+    pc.onChange = () => {
+      const id = `new${made += 1}`, home = pc.entities.get("workspace:checkout") as Workspace;
+      pc.terminal(id).print("$ ");
+      pc.put({ kind: "pane", id, title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { ...home, panes: [...home.panes, id], tabs: [...home.tabs, `${id}-tab`] }, { kind: "tab", id: `${id}-tab`, name: null, shape: { pane: id }, alone: null });
+      return id;
+    };
+    const before = pc.terminal("pay"), at = (id: string): Promise<void> => until(() => page.url().endsWith(`/pane/${id}/terminal`));
+    before.print("$ ");
+    await open("/next/pane/pay/terminal");
+    await until(() => page.evaluate("document.activeElement?.matches('.terminal textarea') === true"));
+    pc.delayMs = 700;
+    await page.getByRole("button", { name: "New tab" }).click();
+    await page.keyboard.type("ls -lx");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("a \n");
+    await page.keyboard.press("ArrowUp");
+    await at("new1");
+    await until(() => pc.terminal("new1").typed === "ls -la \r\x1b[A");
+    // it goes on in the terminal itself
+    await page.keyboard.type("more");
+    await until(() => pc.terminal("new1").typed === "ls -la \r\x1b[Amore");
+    equal(pc.layouts.length, 1);
+    // from a menu, which gives the keyboard back to where it was: the one of a right click, by a click and by a key, and the one of a button
+    const split = page.getByRole("menuitem", { name: "Split right" }), tab = page.locator(".pane nav [data-on]");
+    const menu = async (opens: () => Promise<void>): Promise<void> => { while (await split.count() === 0) { await opens(); await Bun.sleep(300); } };
+    await menu(() => page.locator(".pane-canvas").click({ button: "right" }));
+    await split.click();
+    await page.keyboard.type("pwd\n");
+    await at("new2");
+    await until(() => pc.terminal("new2").typed === "pwd\r");
+    await menu(() => page.locator(".pane-canvas").click({ button: "right" }));
+    await split.focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("who\n");
+    await at("new3");
+    await until(() => pc.terminal("new3").typed === "who\r");
+    await menu(async () => { await tab.hover(); await tab.locator("[aria-haspopup=menu]").click(); });
+    await split.click();
+    await page.keyboard.type("id\n");
+    await at("new4");
+    await until(() => pc.terminal("new4").typed === "id\r");
+    // whoever goes elsewhere meanwhile has let go of it
+    await page.getByRole("button", { name: "New tab" }).click();
+    await page.keyboard.type("rm");
+    await page.getByRole("button", { name: "Search" }).first().click();
+    const search = page.getByRole("searchbox", { name: "Search" });
+    await until(() => search.evaluate((field) => field === document.activeElement));
+    await page.keyboard.type("lo");
+    await at("new5");
+    await until(() => pc.terminal("new5").opened === 1);
+    await page.keyboard.type("g");
+    await Bun.sleep(400);
+    equal(await search.inputValue(), "log");
+    deepEqual([before, ...[1, 2, 3, 4, 5].map((which) => pc.terminal(`new${which}`))].map(({ typed }) => typed), ["", "ls -la \r\x1b[Amore", "pwd\r", "who\r", "id\r", ""]);
   } },
 
   "from a tab that is new, and from the one beside a closed one, a phone's own back leads to the list": { async walk({ page, pc, open }) {
