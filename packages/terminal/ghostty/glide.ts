@@ -39,7 +39,7 @@ export class Glide {
       this.left = 0;
     } else this.glide();
     if (this.settleTimer !== null) clearTimeout(this.settleTimer);
-    this.settleTimer = setTimeout(() => this.settle(), SETTLE_MS);
+    this.settleTimer = atOnce ? null : setTimeout(() => this.settle(), SETTLE_MS);
     this.markMoving();
   }
 

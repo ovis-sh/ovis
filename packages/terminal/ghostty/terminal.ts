@@ -969,7 +969,7 @@ export class GhosttyTerminal {
 
   /**
    * Scrolls the history by pixels, toward the bottom when positive: the rows move with it between whole rows (glide.ts).
-   * `atOnce`: under a finger, which nothing glides after.
+   * `atOnce`: under a finger, after which nothing glides. It may rest between two rows, as where the browser scrolls.
    */
   scrollPixels(pixels: number, atOnce = false): void {
     if (!this.vt || this.vt.alternate() || !(pixels !== 0) || !Number.isFinite(pixels)) return;

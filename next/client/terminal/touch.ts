@@ -19,8 +19,8 @@ export interface TouchDoes {
 
 interface At { clientX: number; clientY: number }
 
-/** One finger: where it was put down and is now, and what it does. `caught`: it stopped a glide, and is no tap. `swipes`: what a swipe does there now. */
-interface Stroke { id: number; x: number; y: number; at: At; swipes: TerminalView["swipes"]; way: "none" | "down" | "across" | "native"; hold?: ReturnType<typeof setTimeout>; caught: boolean; grabbed?: { anchor: Cell; off: At } }
+/** One finger: where it was put down and is now, and what it does. `caught`: it stopped a glide, and is no tap. `into`: what a swipe goes to there now. */
+interface Stroke { id: number; x: number; y: number; at: At; into: string; way: "none" | "down" | "across" | "native"; hold?: ReturnType<typeof setTimeout>; caught: boolean; grabbed?: { anchor: Cell; off: At } }
 
 /**
  * Fingers on a terminal: a swipe moves the old lines and what does not fit, one held marks words, two change the size.
@@ -36,7 +36,10 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
   /** `off`: how far the finger is from the letter it moves the mark by. */
   let mark: { anchor: Range | Cell; at: At; off: At; edge?: ReturnType<typeof setTimeout> | undefined } | null = null;
 
-  const turn = (steps: number, at: At): void => pacer.push(steps, { emit: (step) => view.wheel(step, at), allowed: () => view.swipes === "wheel" });
+  const turn = (steps: number, at: At): void => {
+    const into = view.swipesIn;
+    pacer.push(steps, { emit: (step) => view.wheel(step, at), allowed: () => view.swipesIn === into });
+  };
   /** Moves what is under the finger by so many pixels, down when positive; false when nothing can. */
   const move = (down: number, at: At): boolean => {
     if (view.pan(0, -down)) return true;
@@ -134,7 +137,7 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
     speed.reset();
     speed.add(event.timeStamp, 0);
     rest = 0;
-    stroke = { id, x: clientX, y: clientY, at, swipes: view.swipes, way: "none", caught };
+    stroke = { id, x: clientX, y: clientY, at, into: view.swipesIn, way: "none", caught };
     const side = target.closest<HTMLElement>("[data-mark]")?.dataset["mark"];
     if (side) {
       take(event);
@@ -178,8 +181,8 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
     if (mark) { mark.at = at; return follow(); }
     if (stroke.way === "across") { view.pan(before.clientX - clientX, 0); return; }
     // what was swiped in one program is not for the next one
-    if (stroke.swipes !== view.swipes) {
-      stroke.swipes = view.swipes;
+    if (stroke.into !== view.swipesIn) {
+      stroke.into = view.swipesIn;
       rest = 0;
       pacer.cancel();
       speed.reset();
@@ -198,25 +201,25 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
       pinch = null;
     }
     if (stroke && gone(stroke.id)) {
-      const { way, at, hold, caught, grabbed, swipes } = stroke;
+      const { way, at, hold, caught, grabbed, into } = stroke;
       clearTimeout(hold);
       stroke = null;
       if (mark) { take(event); letGo(); }
       else if (way === "none" && !caught && !grabbed) { if (does.tapped()) take(event); }
-      else if (way === "down" && view.swipes === swipes) throwOn(speed.release(event.timeStamp), at);
+      else if (way === "down" && view.swipesIn === into) throwOn(speed.release(event.timeStamp), at);
     }
     if (![...event.touches].some(({ target }) => followed.has(target))) followOn(null);
   };
   const throwOn = (velocity: number, at: At): void => {
-    const { swipes } = view;
+    const into = view.swipesIn;
     let glided = false;
     fling.start(velocity, (pixels) => {
       glided ||= pixels !== 0;
       // thrown in one program, it does not go on in the next one
-      return view.swipes === swipes && move(pixels, at);
+      return view.swipesIn === into && move(pixels, at);
     }, () => {
       // what is left of a step is rounded, but no single line comes late after a glide of them
-      if (view.swipes === "wheel" && !(glided && view.oneRow)) turn(finalStep(rest, view.wheelStep), at);
+      if (view.swipes === "wheel" && view.swipesIn === into && !(glided && view.oneRow)) turn(finalStep(rest, view.wheelStep), at);
     }, view.swipes === "wheel" && view.oneRow ? view.wheelStep / TOUCH_GLIDE_STEP_INTERVAL_MS : undefined);
   };
 
@@ -252,10 +255,11 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
     stop,
     /** Another screen is there, with other lines where the finger marked. */
     replaced: (): void => {
-      if (!mark) return;
+      marked = null;
+      if (!mark && !stroke?.grabbed) return;
       view.mark(null);
-      letGo();
-      if (stroke) stroke.way = "native";
+      if (mark) letGo();
+      if (stroke) { stroke.way = "native"; delete stroke.grabbed; }
     },
     detach: (): void => {
       cancel();

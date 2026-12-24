@@ -4,7 +4,7 @@ import { all, saved, touch } from "../settings.ts";
 
 /** The settings of the terminal a person made in the old client, from where it keeps them, and read as it reads them (its lib/settings.ts). */
 const within = (value: unknown, least: number, most: number): number | null => typeof value === "number" && Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : null;
-const chosen = (key: string, otherwise: boolean): boolean => { const value = saved(key); return typeof value === "boolean" ? value : otherwise; };
+const chosen = <T,>(key: string, otherwise: T): boolean | T => { const value = saved(key); return typeof value === "boolean" ? value : otherwise; };
 const isKept = (stored: unknown): stored is Record<string, unknown> => typeof stored === "object" && stored !== null && "value" in stored;
 
 const SIZE_KEY = "ovis:terminal-font-size";
@@ -42,7 +42,8 @@ export const terminalSettings = {
   get size(): number { return size ?? (smallScreen.matches ? 13 : 14); },
   get lineHeight(): number { return lineHeight ?? (smallScreen.matches ? 1 : 1.1); },
   wheelSpeed: Math.round(speed ?? 1),
-  pictures: chosen("ovis:terminal-pictures", true),
+  /** null: nobody chose, and only herdr-core brings any. A true in the older key was a choice, a false was none. */
+  pictures: chosen("ovis:terminal-pictures", saved("ovis:terminal-images") === true || null),
   /** Whether a program may put something on the clipboard. */
   copies: all["paneClipboard"] !== false,
   history: (HISTORY_MB.find((size) => size === saved("ovis:terminal-scrollback-mb")) ?? 10) * 1_000_000,

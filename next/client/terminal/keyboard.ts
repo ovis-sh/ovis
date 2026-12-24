@@ -23,10 +23,19 @@ const ask = (now: boolean): void => {
 /** The fields of a terminal bring no keyboard for now, as somebody wants it who opens it with the key bar alone. */
 export const useKeyboardHeld = (): boolean => useSyncExternalStore((changed) => { heard.add(changed); return () => { heard.delete(changed); }; }, () => touch && settings.keyboardOnRequest && !asked);
 
-let wasUp = false;
+/** How tall the window is without a keyboard, by its width: an iPhone's takes a part of what shows, and Android's makes the page itself shorter. */
+const whole = new Map<number, number>();
+let wasUp = false, takes = 0;
+/** How much of the window's height the keyboard takes. */
+export const keyboardTakes = (): number => takes;
 const measure = (): void => {
-  if (!view || view.scale > 1.01) return;
-  const up = window.innerHeight - view.height > LEAST_PX;
+  if (!touch || !view || view.scale > 1.01) return;
+  const { innerWidth: width, innerHeight: height } = window, before = whole.get(width);
+  // it goes a moment after its field has lost the focus, and stays when the phone is turned
+  const types = document.activeElement?.matches("input, textarea, [contenteditable]"), hidden = types || wasUp ? Math.max(before ?? 0, height) - view.height : 0;
+  const up = hidden > LEAST_PX || (wasUp && types === true && before === undefined);
+  takes = up ? hidden : 0;
+  if (!up) whole.set(width, height);
   keyboard.measure(up);
   // the engine reads it there
   document.documentElement.toggleAttribute("data-keyboard", up);

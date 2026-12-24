@@ -125,13 +125,19 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   term.textarea?.setAttribute("autocomplete", "off");
   /** the person moved the view: it stays until they type or ask for the end */
   let moved = false;
+  /** Back to the cursor, as far to the left as it still shows. */
+  const back = (): void => {
+    if (!moved) return;
+    moved = false;
+    const width = grid.offsetWidth / term.cols, at = grid.offsetLeft + text.cursorX * width;
+    if (!fold.active && (at < host.scrollLeft || at + width > host.scrollLeft + host.clientWidth)) host.scrollLeft = at + width - host.clientWidth;
+  };
   // a prompt that was printed and not read yet counts for the key that is typed now
   const isSecret = (): boolean => { reads.now(); return secret !== null; };
-  const typing = attachTyping(term, host, isSecret, { ...options, typed: (bytes) => {
+  const typing = attachTyping(term, host, isSecret, { ...options, typed: (bytes, mouse) => {
     inputs++;
-    // a report of the mouse is no typing
-    if (!(bytes[0] === 27 && bytes[1] === 91 && (bytes[2] === 60 || bytes[2] === 77))) moved = false;
-    options.typed(bytes);
+    if (!mouse) back();
+    options.typed(bytes, mouse);
   } });
   off.push(typing.detach);
   const grid = term.element!.querySelector<HTMLElement>(".xterm-screen")!;
@@ -211,8 +217,9 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     const box = (scroller ?? grid).getBoundingClientRect();
     const count = (part: number, whole: number, cells: number): number => Math.floor(part / (whole / cells));
     let column = Math.max(0, Math.min(term.cols - 1, count(at.clientX - box.left, box.width, term.cols)));
-    const line = count(at.clientY - box.top + (scroller?.scrollTop ?? 0), box.height, term.rows);
-    const row = scroller ? Math.max(0, Math.min(text.length - 1, line)) : text.viewportY + Math.max(0, Math.min(term.rows - 1, line));
+    // here they may, with a part of the row before the first one over it
+    const cut = scroller ? 0 : term.scrollOffsetPixels, line = count(at.clientY - box.top + (scroller?.scrollTop ?? -cut), box.height, term.rows);
+    const row = Math.max(0, Math.min(text.length - 1, scroller ? line : text.viewportY + Math.max(cut > 0 ? -1 : 0, Math.min(term.rows - 1, line))));
     if (column > 0 && text.getLine(row)?.getCell(column)?.getWidth() === 0) column--;
     return { row, col: column };
   };
@@ -347,6 +354,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
 
     /** who moves the old lines under a finger: the browser itself, `wheel`, `scroll` (`here`), or nobody */
     get swipes() { return swipes(); },
+    /** What a swipe goes to: another one once another program has the terminal, or another part of one. */
+    get swipesIn() { return [swipes(), options.agent(), term.isAlternate, term.modes.mouseTrackingMode].join(" "); },
     /** Turns the wheel by one step at a place on the page, up when `step` is -1. It is for the program: `pan` moves what does not fit. */
     wheel: (step: -1 | 1, { clientX, clientY }: { clientX: number; clientY: number }): void => {
       if (oneRow() && options.agent() === "codex") {
@@ -386,7 +395,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     get behind() { return text.baseY - text.viewportY; },
     /** Back to the last line and the cursor. */
     toEnd: (): void => {
-      moved = false;
+      back();
       term.scrollToBottom();
       follow();
     },

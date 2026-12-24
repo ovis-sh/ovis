@@ -52,7 +52,8 @@ export interface TypingOptions {
   touch: boolean;
   agent: () => string | null;
   /** what the person typed, pasted or clicked, as the program is to read it */
-  typed: (bytes: Uint8Array<ArrayBuffer>) => void;
+  /** `mouse`: it is a report of the mouse */
+  typed: (bytes: Uint8Array<ArrayBuffer>, mouse: boolean) => void;
   /** a key pressed on the terminal: false keeps it from the program */
   key: (event: KeyboardEvent) => boolean;
   /** Ctrl, Alt and Shift held on a key bar for the next key; `used` when that was pressed */
@@ -79,7 +80,7 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
 
   // ── What comes out of the engine, and what is said for it ──
   /** the terminal reports by itself too, as that it got the focus: another viewer of the pane has it at the same time */
-  let byPerson = false;
+  let byPerson = false, byMouse = false;
   let pasting = false;
   /** goes out as it is */
   let raw = false;
@@ -105,19 +106,19 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     if (HANGUL.test(data)) syllable = now;
     return burst ? bracketTextForPaste(data, true) : data;
   };
-  term.onUserInput(() => { byPerson = true; });
+  term.onUserInput((mouse) => { byPerson = true; byMouse = mouse; });
   term.onData((data) => {
     if (!byPerson) return;
     byPerson = false;
     const typed = said(data);
     if (typed === null) return;
     if (!mouse(typed)) noteTyped(options.pc, options.pane, typed, secret(), (line) => echoed(beforeCursor(text.active()), line));
-    options.typed(utf8.encode(typed));
+    options.typed(utf8.encode(typed), byMouse);
   });
   // a mouse report in the old encoding: one byte a character
   term.onBinary((data) => {
     byPerson = false;
-    options.typed(Uint8Array.from(data, (letter) => letter.charCodeAt(0)));
+    options.typed(Uint8Array.from(data, (letter) => letter.charCodeAt(0)), true);
   });
 
   // ── Keys the engine types as less than they are ──
@@ -158,6 +159,8 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     type(to);
   });
   on("paste", () => {
+    // a word whose end is still to come would be lost with what stands in the field
+    commit();
     pasting = true;
     queueMicrotask(() => { pasting = false; });
   }, true);
