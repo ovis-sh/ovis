@@ -63,6 +63,24 @@ describe("the list of a real runtime", () => {
     end();
   }, 60_000);
 
+  for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: says which workspaces are of one repository, on which branch, and what stands in front`, async () => {
+    await using live = await start();
+    const { root, runtime } = live, git = (...args: string[]) => Bun.spawnSync(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+    git("init", "-q", "-b", "main", "shop");
+    git("-C", "shop", "commit", "-q", "--allow-empty", "-m", "one");
+    git("-C", "shop", "worktree", "add", "-q", "-b", "retry", "../retry");
+    mkdirSync(join(root, "plain"));
+    const panes: string[] = [];
+    for (const folder of ["shop", "retry", "plain"]) panes.push(await live.open(join(root, folder), ["sleep", "60"]));
+    if (runtime.kind === "herdr-core") for (const [i, terminal] of panes.entries()) await ask(live.socket, "terminal.label", { terminal, labels: { "herdr.space": String(i) } });
+    const list = new List(runtime, "test");
+    await list.refresh();
+    const id = join(root, "shop/.git"), front = (i: number) => runtime.kind === "herdr" ? panes[i] : undefined;
+    expect((list.all() as { entities: Entity[] }).entities.flatMap((entity) => entity.kind === "workspace" ? [[entity.repo, entity.branch, entity.front]] : [])).toEqual([
+      [{ id, linked: false }, "main", front(0)], [{ id, linked: true }, "retry", front(1)], [undefined, undefined, front(2)],
+    ]);
+  }, 60_000);
+
   const [herdr] = LIVE;
   it.skipIf(!herdr!.here)("herdr: knows OmO, which it calls pi, by its process", async () => {
     await using live = await herdr!.start();

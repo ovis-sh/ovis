@@ -58,4 +58,41 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 @keyframes spin { to { transform: rotate(1turn); } }
 @keyframes pulse { 50% { opacity: .5; } }
 
+/* ── The chat ── */
+.scroller { overflow-anchor: none; }
+/* what is far off the screen costs nothing until it comes near; its last height is remembered */
+.row { content-visibility: auto; contain-intrinsic-size: auto 7rem; }
+/* what takes two cells of a terminal does so here */
+.wide { display: inline-block; width: 2ch; text-align: center; }
+
+/* what an agent writes: its elements come from the Markdown and carry no classes */
+.says { font-size: var(--chat-size); line-height: 1.65; }
+.says > * + *, .says blockquote > * + * { margin-top: .75rem; }
+.says li > * + *, .says li + li, .says li > :is(ul, ol) { margin-top: .25rem; }
+.says :is(h3, h4, h5, h6) { color: var(--strong); font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
+.says * + :is(h3, h4, h5, h6) { margin-top: 1.25rem; }
+.says h3 { font-size: 1.5rem; }
+.says h4 { font-size: 1.1875rem; }
+.says :is(ul, ol) { padding-left: 1.25rem; }
+.says ol { padding-left: 3ch; list-style: decimal; }
+.says ul { list-style: disc; }
+.says ul > li::marker { color: var(--accent); }
+.says .task { margin-left: -1.25rem; list-style: none; }
+.says strong { color: var(--strong); font-weight: 600; }
+/* in the room before the first word, so that no line ends between the two */
+.says .web { position: relative; padding-left: 1.18em; }
+.web > svg { position: absolute; top: .16em; left: 0; width: .9em; height: .9em; color: var(--dim); }
+.says a { color: var(--accent); text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 4px; }
+.says hr { width: 32%; margin: 1rem auto; border-top: 1px solid var(--line); }
+.says blockquote { padding: .5rem .75rem; border-left: 3px solid var(--line-strong); border-radius: 0 6px 6px 0; color: var(--dim); }
+:is(.says :not(pre), .me) > code { padding: 2px 6px; border-radius: 6px; background: var(--code-word); color: var(--strong); font-size: .87em; -webkit-box-decoration-break: slice; }
+.me > code { background: var(--hover); }
+.says table { width: 100%; border-collapse: collapse; font-size: .8125rem; }
+.says :is(th, td) { min-width: 5rem; padding: .5rem; border-bottom: 1px solid var(--line); overflow-wrap: normal; text-align: left; vertical-align: top; }
+.says th { background: var(--raised); color: var(--strong); font-weight: 600; }
+.says img { max-width: 100%; max-height: 60vh; }
+
+.c-cmnt { color: var(--dim); } .c-kwd, .c-esc { color: var(--s-keyword); } .c-str { color: var(--s-string); } .c-num, .c-bool { color: var(--s-number); } .c-func { color: var(--s-function); } .c-class, .c-type { color: var(--s-type); }
+.c-var { color: var(--s-variable); } .c-section { color: var(--s-meta); } .c-insert { color: var(--done); } .c-deleted, .c-err { color: var(--blocked); }
+
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 1ms !important; transition: none !important; } }

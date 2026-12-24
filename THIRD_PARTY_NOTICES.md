@@ -1929,6 +1929,7 @@ See [./licenses](./licenses) for licenses of code being used in the repo:
 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) v2.304 release, unchanged. They draw the
 terminal's Latin and the code in the chat and the interface (the stylesheet loads them under the family
 name "JetBrains Mono Web"), under the SIL Open Font License 1.1 below (the release's `OFL.txt`).
+`next/client/fonts/JetBrainsMono-Regular.woff2` is the same file; it draws the boxes and lines agents write in the new client.
 
 ```
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
@@ -2116,6 +2117,14 @@ Redistributions in binary form must reproduce the above copyright notice, this l
 THIS IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS,
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## The new client's Markdown and code
+
+The new client (`next/client`) reads an agent's Markdown with [marked](https://github.com/markedjs/marked) 18.4.4, under
+the license printed in full under "marked" below, and
+[marked-cjk-friendly](https://github.com/tats-u/markdown-cjk-friendly) 0.1.4, under the MIT license printed above, with this
+copyright notice: `Copyright (c) 2024 Tatsunori Uchino, and authors and contributors of original packages`. It colours code
+with [@speed-highlight/core](https://github.com/speed-highlight/core) 2.2.3, which is in the public domain (CC0 1.0).
 
 ## PDF.js
 
