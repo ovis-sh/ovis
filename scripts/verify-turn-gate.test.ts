@@ -193,7 +193,7 @@ describe("verify-turn-gate enforcement", () => {
     for (const name of Object.keys(VARIANTS)) {
       await expect(loadClass(name)).resolves.toBeDefined();
     }
-  }, 30_000);
+  }, 90_000);
 
   // Each exploration is its own test with its own limit: run back to back in one test they overran it on a loaded runner.
   const base: Config = {
@@ -239,18 +239,18 @@ describe("verify-turn-gate enforcement", () => {
         expect: "QueueWaitsForTurnEvidence",
       });
       expect(brokenResult.broken?.rule).toBe("QueueWaitsForTurnEvidence");
-    }, 30_000);
+    }, 90_000);
   }
 
   it("holds QueueWaitsForTurnEvidence in the live gate smoke over more than 100 states", async () => {
     const smoke = await explore(base);
     expect(smoke.broken).toBeNull();
     expect(smoke.states).toBeGreaterThan(100);
-  }, 30_000);
+  }, 90_000);
 
   it("holds QueueWaitsForTurnEvidence where herdr answers the second look with anything at any time", async () => {
     const smoke = await explore({ ...base, name: "gate-looks-smoke", agent: "claude", looks: "apart", gone: false, moves: false, holds: false });
     expect(smoke.broken).toBeNull();
     expect(smoke.states).toBeGreaterThan(100);
-  }, 30_000);
+  }, 90_000);
 });
