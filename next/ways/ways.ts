@@ -503,6 +503,45 @@ export const WAYS: Ways = {
     await gone(page.getByRole("button", { name: "Stop" }));
   } },
 
+  "what was said in a long turn stands where it was said, and never comes back at the end": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const step = (n: number): Entry => ({ type: "tool", id: `step${n}`, at: Date.now(), name: "Bash", summary: `Step ${n}`, ok: true, detail: true });
+    pc.chats.set("pay", talk({ type: "user", text: "Go through all of it" }, ...Array.from({ length: 80 }, (_, i) => ({ type: "text" as const, text: `Part ${i}.` }))));
+    pc.change("pay", { status: "working" });
+    let steps = 0;
+    // it comes to each of them after a while, and goes on for longer than a page; to these two not yet
+    const last = ["Not yet", "Nor to this"];
+    pc.onMessage = (pane, { text }) => {
+      if (!last.includes(text)) setTimeout(() => pc.say(pane, { type: "user", id: text, at: Date.now(), text, files: [] }, ...Array.from({ length: 12 }, () => step(++steps))), 100);
+    };
+    await open();
+    for (let n = 1; n <= 10; n++) { await write(page, `Word ${n}`); await until(() => steps === 12 * n); }
+    await write(page, "Not yet");
+    const waits = page.getByText("Delivered");
+    const alone = async (): Promise<void> => { await see(page.locator(".mine", { hasText: "Not yet" })); await until(async () => await waits.count() === 1); };
+    await alone();
+    await page.reload();
+    await alone();
+    // one that it comes to while nobody looks stands further up than what is read then: the record is read back to there, and tells it from the one that waits
+    await write(page, "Nor to this");
+    await until(async () => await waits.count() === 2);
+    // the device keeps one page of a chat, and what goes on after that only while no more of it was read
+    pc.say("pay", { type: "text", id: "more", at: Date.now(), text: "Still at it." });
+    await see(page.getByText("Still at it."));
+    await Bun.sleep(300);
+    await page.goto("about:blank");
+    pc.say("pay", { type: "user", id: "unseen", at: Date.now(), text: "Not yet", files: [] }, ...Array.from({ length: 120 }, (_, i): Entry => ({ type: "text", id: `on${i}`, at: Date.now(), text: `On ${i}.` })));
+    await open();
+    await see(page.locator(".mine", { hasText: "Nor to this" }));
+    await until(async () => await waits.count() === 1);
+    pc.say("pay", { type: "user", id: "last", at: Date.now(), text: "Nor to this", files: [] });
+    await until(async () => await waits.count() === 0);
+    for (const status of ["done", "working"] as const) { pc.change("pay", { status }); await Bun.sleep(300); equal(await waits.count(), 0); }
+    await page.reload();
+    await see(page.getByText("Nor to this"));
+    equal(await waits.count(), 0);
+  } },
+
   "a key that is held sends no command it took from the list, and stops nobody": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.commands = [{ name: "clear", about: "Start anew" }];
@@ -1521,6 +1560,8 @@ export const WAYS: Ways = {
 
   "a folder has its worktrees under it and no agents, and speaks for those that are folded away": { async walk({ page, pc, open }) {
     await open("/next/");
+    // with nothing open below it the list of a phone takes all the width
+    await until(async () => (await page.locator(".list").boundingBox())?.width === 390);
     const row = (name: string): Locator => page.locator(".workspace a", { hasText: name });
     await see(row("brave-valley"));
     equal(await page.locator(".workspace").getByText(/재고 세기|로그|환불 단추/).count(), 0);
@@ -3108,6 +3149,33 @@ export const WAYS: Ways = {
     await page.locator(".pane header").getByRole("button", { name: "Alerts on this device" }).click();
     await see(said);
     equal(await page.locator(".list").getByRole("button", { name: "Alerts" }).count(), 0);
+  } },
+
+  "a press on a button counts though its menu comes in the middle of it": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
+    let bring = (): void => {};
+    const asked = new Promise<void>((done) => { bring = done; });
+    await page.context().route(({ pathname }) => /\/assets\/menu-(?!words)/.test(pathname), async (route) => { await asked; await route.continue(); });
+    // the page is not all there before its menu is
+    const opened = open("/next/pane/export");
+    const pcs = page.getByRole("button", { name: "PCs: 쓰래드리퍼" });
+    // one that ended elsewhere just before counts for nothing
+    await pcs.hover();
+    await page.mouse.down();
+    await page.mouse.move(700, 300);
+    await page.mouse.up();
+    await pcs.hover();
+    await page.mouse.down();
+    bring();
+    await opened;
+    await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd }) => /\\/assets\\/menu-(?!words)/.test(name) && responseEnd > 0)`));
+    await Bun.sleep(600);
+    await page.mouse.up();
+    await see(page.getByRole("menuitem", { name: "맥미니" }));
+    // and one that comes later opens and closes it as ever
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("menuitem", { name: "맥미니" }));
+    await pcs.click();
+    await see(page.getByRole("menuitem", { name: "맥미니" }));
   } },
 
   "what somebody turned off is not told": { async walk({ page, pc, open }) {
