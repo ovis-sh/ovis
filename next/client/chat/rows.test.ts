@@ -38,6 +38,8 @@ it("shows no word of a conversation that /clear has emptied, and one that nobody
   expect(left(first)).toEqual(["1"]);
   expect(left(first, clear)).toEqual([]);
   expect(left(first, clear, next)).toEqual(["3"]);
+  // the empty one has another name by now, and the agent is at work
+  expect(shown([first, clear, { ...next, what: { ...next.what, conversation: "b" } } as Sent], [], false, "c", 2).map(({ request }) => request)).toEqual(["1", "3"]);
   // said while the agent was still starting, and its screen stood there
   expect(left(said("4", "count the bolts", "terminal"))).toEqual(["4"]);
 });

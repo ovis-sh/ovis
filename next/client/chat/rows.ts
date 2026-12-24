@@ -84,8 +84,8 @@ export function shown(sent: readonly Sent[], entries: readonly Entry[], resting:
   const cleared = entries.length > 0 ? -1 : sent.findLastIndex(({ state, what }) => state === "delivered" && what.kind === "message" && what.after !== null && what.after !== SCREEN);
   return sent.filter((item, i) => {
     if (item.what.kind === "answer") return item.what.question.screen ? isTrouble(item) : item.state !== "delivered" || askedAt(item) >= since;
-    // what arrived in another conversation stands there, and is not the same words said again in this one
-    if (item.state === "delivered" && conversation !== null && item.what.conversation !== null && item.what.conversation !== conversation) return false;
+    // what arrived in another conversation stands there, and is not the same words said again in this one; the first words of one that is still empty may have been said before it had a name
+    if (item.state === "delivered" && (entries.length > 0 || i <= cleared) && conversation !== null && item.what.conversation !== null && item.what.conversation !== conversation) return false;
     const entry = arrived(item, entries, taken);
     if (entry) taken.add(entry);
     return !entry && !(item.state === "delivered" && resting && (now - item.settled! > GONE_MS || i <= cleared));
