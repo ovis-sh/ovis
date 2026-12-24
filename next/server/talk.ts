@@ -191,14 +191,15 @@ export class Talk {
       typed = true;
       await this.runtime.type(pane, { text: change.words });
       // Enter only for these words and nothing else in the line of this program, while it still rests
+      const still = async (): Promise<boolean> => await this.chats.program(pane) === to.program;
       const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && rests(now!.state) && line(now!) === "draft" && squeeze(models.written(now!.screen)) === squeeze(change.words);
-      if (!(await this.#see(pane, stands, 1)).seen || await this.chats.program(pane) !== to.program) return { result: "unclear" };
+      if (!(await this.#see(pane, stands, 1)).seen || !await still()) return { result: "unclear" };
       await this.#press(pane, "enter", access);
 
       let last: { press: Press; at: number } | undefined, lost = 0;
       for (let end = Date.now() + CHANGE_MS, read = 0; Date.now() < end; await Bun.sleep(LOOK_MS)) {
         if (Date.now() - read >= TOLD_MS) {
-          if (await told() > before) return { result: "delivered" };
+          if (await told() > before) return { result: await still() ? "delivered" : "unclear" };
           read = Date.now();
         }
         const now = await this.questions.look(pane), press = now && change.press?.(now.screen);
@@ -209,13 +210,14 @@ export class Talk {
         if (press?.at === "none") break;
         if (!press || !("key" in press) || (last && JSON.stringify(last.press) === JSON.stringify(press) && Date.now() - last.at < DRAWN_MS)) continue;
         if (now.question && this.questions.shownFor(now.question.id) < FRESH_MS) continue;
+        if (!await still()) return { result: "unclear" };
         last = { press, at: Date.now() };
         await this.#press(pane, press.key, access);
       }
       // what it opened and cannot go on in is closed again
       for (let tries = 0; tries < 3; tries++) {
         const now = await this.questions.look(pane);
-        if (now?.agent !== agent || !change.press?.(now!.screen)) break;
+        if (now?.agent !== agent || !change.press?.(now!.screen) || !await still()) break;
         await this.#press(pane, "esc", access);
         await Bun.sleep(DRAWN_MS / 2);
       }

@@ -76,6 +76,9 @@ function dialogOn(screen: Screen): Dialog | null {
   return options && text ? { ...on, asked: { text, about: told, ...cut ? { cut } : {}, many: false, write: false, options } } : null;
 }
 
+/** The number of the answer that `›` stands at. */
+export const chosen = (screen: Screen): string | null => { const on = dialogOn(screen); return on && String(on.cursor + 1); };
+
 /** Words that Codex wrapped at `width`: at a space, and after a hyphen within a word too. */
 const whole = (lines: readonly string[], width: number, within = /[\p{L}\p{N}]-$/u): string =>
   joined(lines.map((line) => line.trimEnd().replace(within, "$&\0")), width).replace(/\0 (?=[\p{L}\p{N}])|\0/gu, "");

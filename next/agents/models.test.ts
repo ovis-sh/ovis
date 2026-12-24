@@ -22,16 +22,21 @@ it.each([
   // Enter would make it the default for all that comes after
   ["to the one it stands at, for this conversation alone", "advanced", { effort: "max" }, "s"],
 ] as const)("goes through the menus of Codex %s", async (_, menu, to, key) => {
-  const press = codex.change({ ...TO, ...to }, { model: { id: "gpt-6.3-astra", name: "GPT-6.3-Astra" }, effort: "max" }, LISTED).press!(await recorded(`codex/recordings/0.179.0-models-${menu}.ansi`));
-  expect(press).toMatchObject({ key });
+  const effort = await recorded("codex/recordings/0.179.0-models-effort.ansi"), { press } = codex.change({ ...TO, ...to }, { model: { id: "gpt-6.3-astra", name: "GPT-6.3-Astra" }, effort: "max" }, LISTED);
+  // the second list says not whose it is: only by way of the first one
+  if (menu === "advanced") { expect(press!(await recorded("codex/recordings/0.179.0-models-advanced.ansi"))).toBeNull(); press!(effort); }
+  expect(press!(await recorded(`codex/recordings/0.179.0-models-${menu}.ansi`))).toMatchObject({ key });
 });
 
 it("leaves a menu of Codex that has not what is wanted", async () => {
   const change = codex.change({ ...TO, effort: "none" }, {}, LISTED), advanced = Bun.stripANSI(await recorded("codex/recordings/0.179.0-models-advanced.ansi"));
+  const effort = await recorded("codex/recordings/0.179.0-models-effort.ansi");
+  change.press!(effort);
   expect(change.press!(advanced)).toMatchObject({ key: "esc" });
   expect(change.press!(await recorded("codex/recordings/0.179.0-input-idle.ansi"))).toBeNull();
   // without its key for this conversation alone, Enter would make it the default
   const max = codex.change({ ...TO, effort: "max" }, {}, LISTED).press!;
+  max(effort);
   expect([max(advanced), max(advanced.replace(" · s session", "")), max(advanced.replace("default · s session", "session"))]).toMatchObject([{ key: "s" }, { key: "esc" }, { key: "enter" }]);
 });
 
@@ -42,6 +47,9 @@ it("presses nothing in a menu of Codex about another model, nor in one that is o
   const to = (model: string) => codex.change({ ...TO, model }, { effort: "medium" }, LISTED).press!;
   expect(to("gpt-5.6-sol")(narrow)).toMatchObject({ key: "s" });
   expect(to("gpt-5.6-luna")(narrow)).toBeNull();
+  expect(to("gpt-5.6-sol")(`${narrow}\n› hi\n\n  GPT-5.6-Sol low · ~/work\n`)).toBeNull();
+  // without an effort to keep it takes the row the list stands at, whatever was said before
+  expect(codex.change({ ...TO, model: "gpt-5.6-sol" }, {}, LISTED).press!(`› 3. Run the tests\n\n${narrow}`)).toMatchObject({ key: "s" });
   // one with a single effort is taken in the first list
   expect([to("gpt-5.6-sol")(only), to("gpt-5.6-luna")(only), to("gpt-5.6-sol")(only.replace(" · s session", ""))]).toMatchObject([{ key: "s" }, { key: "down" }, { key: "esc" }]);
   expect(to("gpt-5.6-luna")(`${only}\n› hi\n\n  GPT-5.6-Sol low · ~/work\n`)).toBeNull();
@@ -50,10 +58,10 @@ it("presses nothing in a menu of Codex about another model, nor in one that is o
 it("says yes to Claude's question only about the model that was asked for", async () => {
   const asked = await recorded("claude/recordings/2.1.356-model-switch.txt"), to = (model: string) => claude.change({ ...TO, model }, {}, []);
   expect(to("claude-fable-5-2").press!(asked)).toMatchObject({ key: "enter" });
-  expect([to("claude-sonnet-5-6").press!(asked), to("claude-fable-5").press!(asked), claude.change({ ...TO, effort: "high" }, {}, []).press]).toEqual([null, null, undefined]);
+  expect([to("claude-sonnet-5-6").press!(asked), to("claude-fable-5").press!(asked), to("claude-fable-5-2[1m]").press!(asked), claude.change({ ...TO, effort: "high" }, {}, []).press]).toEqual([null, null, null, undefined]);
   const done = (model: string, line: string): boolean => to(model).done.test(`⎿ Set model to ${line}`);
   expect([done("claude-sonnet-5-6", "Sonnet 5.6 and saved"), done("claude-sonnet-5-6[1m]", "Sonnet 5.6 (1M context) for this session"), done("us.anthropic.x", "`us.anthropic.x` with")]).toEqual([true, true, true]);
-  expect([done("claude-sonnet-5-6", "Fable 5.2 and saved"), done("claude-fable-5", "Fable 5.2 and saved"), done("claude-opus-5-5", "Opus 5.56")]).toEqual([false, false, false]);
+  expect([done("claude-sonnet-5-6", "Fable 5.2 and saved"), done("claude-fable-5", "Fable 5.2 and saved"), done("claude-opus-5-5", "Opus 5.56"), done("claude-sonnet-5-6[1m]", "Sonnet 5.6 and saved"), done("claude-sonnet-5-6", "Sonnet 5.6 (1M context) and saved")]).toEqual([false, false, false, false, false]);
 });
 
 it("knows by its box alone what stands in an agent's line", async () => {

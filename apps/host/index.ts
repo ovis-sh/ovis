@@ -707,6 +707,10 @@ export function createServer(
         const skipped = skippedAccounts();
         return removedReadable ? skipped : null;
       },
+      order: () => {
+        const saved: unknown = preferences.get().settings.usageOrder;
+        return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : [];
+      },
       access: alertAccess(devices),
       muted: (pane) => paneAlertsMuted(preferences.get().muted_panes, LOCAL_MACHINE, pane),
     }),
