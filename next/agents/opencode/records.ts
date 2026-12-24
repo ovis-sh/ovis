@@ -43,7 +43,7 @@ function tell(line: Json): Told[] {
           : { type: block["type"] === "reasoning" ? "thinking" : "text", at, text: block["text"] ?? "" }),
         ...content.flatMap(({ id, name, state }): Told[] => state?.status === "completed" ? [{ type: "answer", call: id, ok: !state.metadata?.exit, text: outputOf(state), background: startedBy(state), ...name === "write" && outputOf(state).startsWith("Created file ") && { edits: "added" as const } }]
           : state?.status === "error" ? [{ type: "answer", call: id, ok: false, text: state.error?.message ?? "" }] : []),
-        ...line["error"]?.type === "aborted" ? [] : note(line["error"]?.message).map((told) => ({ ...told, failed: true as const })),
+        ...line["error"]?.type === "aborted" ? note("Interrupted", { of: "stop" }) : note(line["error"]?.message).map((told) => ({ ...told, failed: true as const })),
         ...line["time"]?.completed && line["finish"] !== "tool-calls" ? [{ type: "over" as const }] : [],
       ];
     }
@@ -143,6 +143,11 @@ export const records: Records = {
     followed.set(record, { mark, undone, work, next: open < 0 ? lines.at(-1)?.end ?? last?.next ?? 0 : lines[open]!.at, far: far || last?.far === true });
     return work;
   })),
+  helper(record, task) {
+    const cut = record.lastIndexOf("#"), path = record.slice(0, cut);
+    using store = new Database(path, { readonly: true });
+    return Promise.resolve(store.query("SELECT 1 FROM session_v2 WHERE id = ? AND parent_id = ?").get(task, record.slice(cut + 1)) ? `${path}#${task}` : null);
+  },
   detail: (record, entry) => Promise.resolve(conversation(record, (rows) => {
     const [at, index] = entry.split(".").map(Number) as [number, number];
     const told = rows(at, at + 1, 1).flatMap(({ value }) => tell(value)), call = told[index];

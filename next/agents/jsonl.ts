@@ -24,10 +24,11 @@ export type Told =
    */
   | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined; hands?: string | undefined }
   /**
-   * `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of
+   * `background`: it started this, which goes on until it is told as `ended`. `makes`: that is a new helper with a
+   * conversation of its own, and not only one it wrote to. `edits`: what it says it changed, in place of
    * what was asked for; or only that this was a file that was not there before.
    */
-  | { type: "answer"; call: string; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined }
+  | { type: "answer"; call: string; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; makes?: boolean; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined }
   /** It started these too. */
   | { type: "began"; at: number | null; tasks: { id: string; title: string }[] }
   | { type: "edited"; edits: unknown[] }

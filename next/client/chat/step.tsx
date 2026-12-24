@@ -2,6 +2,7 @@ import { Check, Circle, LoaderCircle, X } from "lucide-react";
 import { type ReactNode, useContext, useRef, useState } from "react";
 import type { Detail } from "../../protocol/v1.ts";
 import { withoutPart } from "../box/files.ts";
+import { Kind } from "../kind.tsx";
 import { t } from "./words.ts";
 import { type Asked, askedIn, chosenIn, NOTED } from "./asked.ts";
 import { CopyButton } from "./code.tsx";
@@ -17,10 +18,10 @@ const TEXT = "break-words whitespace-pre-wrap px-3 py-2";
 /** A command and its answer, or two changes, lie on one ground: the page is seen between them. */
 const APART = "border-t-2 border-panel";
 
-/** The file a step worked on, at the head of what it did there. */
+/** The file a step worked on, by its whole path, at the head of what it did there. */
 function File({ path, more = "" }: { path: string; more?: string }) {
-  const address = useContext(BoxAddress)(withoutPart(path));
-  return <p className="px-3 py-2 break-all text-strong">{address === null ? path : <a className="underline decoration-dim decoration-dotted underline-offset-3 hover:text-accent" href={address}>{path}</a>}<span className="text-dim">{more}</span></p>;
+  const address = useContext(BoxAddress)(withoutPart(path)), said = <><Kind of={path} />{path}</>;
+  return <p className="px-3 py-2 break-all">{address === null ? <span className="file">{said}</span> : <a className="file hover:underline" href={address}>{said}</a>}<span className="text-dim">{more}</span></p>;
 }
 
 /** What a step shows by its beginning: a press shows all of it, and one more the beginning again. */

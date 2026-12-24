@@ -61,13 +61,10 @@ export class Rests {
     if (known?.told.has(since)) known.seen = true;
   }
 
-  /** Whether somebody looked at it, which is forgotten with its next work. */
+  /** Whether somebody looked at it: at the end of this work, and not of one before. */
   #wasSeen(pane: string, status: Pane["status"], { seen, mark }: Known, since: number | undefined): boolean {
     const kept = this.#seen.get(pane), end = since ?? mark;
-    if (status !== "done") {
-      if (this.#seen.delete(pane)) this.#write();
-      return false;
-    }
+    if (status !== "done") return false;
     if (seen && end !== kept) {
       this.#seen.set(pane, end);
       this.#write();
