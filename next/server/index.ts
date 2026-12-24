@@ -1,6 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Writing as Written } from "../protocol/v1.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
@@ -100,8 +100,10 @@ function refusal(error: unknown): Response {
 /** Another page, also one of another port of this PC, must not even draw what it cannot read. */
 const isForeign = (request: Request): boolean => !["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"));
 
+/** Why git makes or deletes no worktree, by its own words in English, for what a person is told in theirs. */
+const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
 /** What is read or written on this PC's own disk. */
-const DISK = /^\/v1\/(?:files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
+const DISK = /^\/v1\/(?:worktrees|files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
 const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
@@ -184,8 +186,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   let changing: Promise<unknown> = Promise.resolve();
-  /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts. */
+  /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts, nor for git. */
   const inOrder: Runtime = { ...runtime, change(wanted, access) {
+    if (wanted.do === "new_worktree" || wanted.do === "delete_worktree") return runtime.change(wanted, access);
     const done = changing.then(() => { if (access?.aborted) throw revoked(); return runtime.change(wanted, access); });
     changing = done.catch(() => {});
     return done;
@@ -202,11 +205,19 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       return Response.json({ pane } satisfies Changed);
     } catch (error) {
       if (error instanceof Refused) return refusal(error);
-      return error instanceof Refusal && error.kind === "unsure" ? failure(504, "unsure", error.message) : failure(409, "not_done", error instanceof Error ? error.message : String(error));
+      if (error instanceof Refusal && error.kind === "unsure") return failure(504, "unsure", error.message);
+      const why = (error instanceof Error ? error.message : String(error)).replace(/^worktree\.\w+: /, ""), kind = error instanceof Refusal ? error.kind : undefined;
+      return failure(409, BY_GIT.find(([, words]) => words.test(why) || (kind && words.test(kind)))?.[0] ?? "not_done", why);
     } finally {
       over?.();
       void list.refresh();
     }
+  }
+
+  async function worktrees(workspace: string | null): Promise<Response> {
+    if (!workspace || !runtime.worktrees) return failure(400, "invalid", "Say of which workspace");
+    try { return Response.json({ worktrees: await runtime.worktrees(workspace) } satisfies Worktrees, { headers: { "cache-control": "no-store" } }); }
+    catch (error) { return failure(409, "not_done", error instanceof Error ? error.message : String(error)); }
   }
 
   /** Starts agents again that a restart ended, or lets them be. */
@@ -357,6 +368,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         const of = searchParams.get("folder");
         return use("GET") ?? (of ? Response.json(await conversations(runtime, chats, of) satisfies Conversations) : failure(400, "invalid", "Say of which folder"));
       }
+      if (pathname === "/v1/worktrees") return use("GET") ?? worktrees(searchParams.get("workspace"));
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
       if (pathname === "/v1/alerts/opened") {
