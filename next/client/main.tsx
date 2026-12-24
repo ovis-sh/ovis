@@ -217,6 +217,7 @@ async function start(): Promise<void> {
       void (waiting > 0 ? navigator.setAppBadge?.(waiting) : navigator.clearAppBadge?.())?.catch(() => {});
     }
   });
+  shows?.(all.views());
   read.subscribe(() => read.follow(all.views()));
   document.addEventListener("visibilitychange", () => { say(); if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
   window.addEventListener("pagehide", all.keepNow);
