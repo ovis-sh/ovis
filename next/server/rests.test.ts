@@ -181,6 +181,9 @@ it("keeps what somebody looked at, also after a restart, until the agent worked 
     expect(await status("done")).toBe("idle");
     rests = start();
     expect(await status("done")).toBe("idle");
+    // somebody opened a page of its own and closed it, and it did nothing
+    for (const now of ["blocked", "working"] as const) expect(await status(now)).toBe(now);
+    expect(await status("done")).toBe("idle");
     expect(await status("working")).toBe("working");
     entries = [...entries, { ...said, id: "3", at: 5_000 }];
     expect(await status("done")).toBe("done");

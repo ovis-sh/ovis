@@ -1,5 +1,5 @@
 import * as z from "zod/mini";
-import type { Find, Found } from "../protocol/v1.ts";
+import type { Find, Found, Lined, Lines } from "../protocol/old-lines.ts";
 
 const Scrolled = z.object({ pane: z.object({ scroll: z.object({ offset_from_bottom: z.number(), max_offset_from_bottom: z.number(), viewport_rows: z.number() }) }) });
 const Selection = z.object({ text: z.string() });
@@ -22,6 +22,17 @@ function cellOf(line: string, index: number, columns: number): Cell & { to: numb
   return { row, col, to };
 }
 const rowsOf = (line: string, columns: number): number => line.length * 2 <= columns ? 1 : cellOf(line, line.length - 1, columns).row + 1;
+
+/** How far down a pane shows its lines, once it has gone `by` so many, and what stands in some of them. */
+export async function lines(ask: (method: string, params: object) => Promise<unknown>, pane_id: string, { by, read }: Lines): Promise<Lined> {
+  const showsAt = async (method: string, more = {}) => Scrolled.parse(await ask(method, { pane_id, ...more })).pane.scroll;
+  // before the text: what somebody scrolls after they have marked it is not part of that
+  let now = await showsAt("pane.get");
+  const text = read && Selection.parse(await ask("pane.selection.read", { pane_id, anchor: read.start, cursor: read.end })).text;
+  // from where it is by now: herdr counts from the newest line, and a program that prints has pushed all others up
+  if (by) now = await showsAt("pane.scroll", { offset_from_bottom: Math.max(0, Math.min(now.max_offset_from_bottom, now.offset_from_bottom - by)) });
+  return { behind: now.offset_from_bottom, above: now.max_offset_from_bottom, ...text !== undefined && { text } };
+}
 
 /**
  * Finds a text in all lines herdr has of a pane, and has it show them there. herdr has a search of its own, which keeps it

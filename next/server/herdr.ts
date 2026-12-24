@@ -3,8 +3,8 @@ import { dirname, join } from "node:path";
 import * as z from "zod/mini";
 import { AGENTS, agentNamed } from "../agents/index.ts";
 import { type Shape, Status } from "../protocol/v1.ts";
-import { ask as askOne } from "./ask.ts";
-import { find } from "./herdr-find.ts";
+import { ask as askOne, Refusal } from "./ask.ts";
+import { find, lines } from "./herdr-find.ts";
 import { Ends } from "./herdr-ends.ts";
 import { PaneIds } from "./herdr-ids.ts";
 import { attaching, controlling, sizeOf, watching } from "./herdr-holds.ts";
@@ -31,7 +31,7 @@ const Snapshot = z.object({
     })),
     panes: z.array(z.object({
       pane_id: z.string(), terminal_id: z.string(), workspace_id: z.string(), tab_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"),
-      label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text,
+      label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text, restore_error: text,
       scroll: z.nullish(z.object({ max_offset_from_bottom: z.number() })),
     })),
     agents: z._default(z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0), completion_seq: z.nullish(z.number()), agent_session: Session })), []),
@@ -44,9 +44,8 @@ const Info = z.object({
     scroll: z.nullish(z.object({ offset_from_bottom: z.number(), max_offset_from_bottom: z.number(), viewport_rows: z.number() })),
   }),
 });
-const Agents = z.object({
-  agents: z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0) })),
-});
+const Agent = z.object({ pane_id: z.string(), terminal_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"), state_change_seq: z._default(z.number(), 0) });
+const Agents = z.object({ agents: z.array(Agent) }), OneAgent = z.object({ agent: Agent });
 const Processes = z.object({
   process_info: z.object({ shell_pid: z.nullish(z.number()), foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
 });
@@ -163,13 +162,16 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           return {
             kind: "pane", id: pane.pane_id, ...own !== pane.pane_id ? { own } : {}, agent, status: ended.has(pane.pane_id) ? "done" : pane.agent_status, folder,
             given: pane.label || null, ...pane.label ? { named: true as const } : {}, titled: pane.title || pane.terminal_title || null, terminal: `${runs?.terminal_id}.${runs?.agent_session?.value}`,
-            ...agent && pane.scroll?.max_offset_from_bottom === 0 ? { whole: true } : {},
+            ...agent && pane.scroll?.max_offset_from_bottom === 0 ? { whole: true } : {}, ...pane.restore_error ? { unrestored: pane.restore_error } : {},
           };
         })),
       };
     },
     async state(pane) {
-      const found = Agents.parse(await ask("agent.list")).agents.find((agent) => ids.told(agent) === pane);
+      const isIt = (agent: z.infer<typeof Agent>): boolean => ids.told(agent) === pane;
+      const one = await ask("agent.get", { target: ids.own(pane) }).then((said) => OneAgent.parse(said).agent, (error: unknown) => { if (error instanceof Refusal && error.kind === "agent_not_found") return null; throw error; });
+      // none is there, or another one by now, as herdr gives ids again; or it went to another workspace since all panes were read: then herdr knows it by another id, and its terminal tells which it is
+      const found = one && isIt(one) ? one : Agents.parse(await ask("agent.list")).agents.find(isIt);
       return found?.agent ? { agent: await named(pane, found.agent), status: found.agent_status, mark: markOf(found), since: null } : null;
     },
     async screen(pane) {
@@ -322,5 +324,6 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     // only a look in its own window counts for herdr
     seen: async () => false,
     find: (pane, asked, access) => find((method, params) => ask(method, params, access), pane, asked),
+    lines: (pane, asked, access) => lines((method, params) => ask(method, params, access), pane, asked),
   };
 }

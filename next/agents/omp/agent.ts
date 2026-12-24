@@ -1,13 +1,13 @@
 import { type Agent, option } from "../agent.ts";
 import { commands } from "./commands.ts";
 import { records } from "./records.ts";
-import { input, press, question } from "./screen.ts";
+import { input, press, question, queued } from "./screen.ts";
 
 export const omp: Agent = {
   id: "omp", name: "omp", reportedAs: ["oh-my-pi"],
   start: ({ model, resume }) => ["omp", ...model ? ["--model", model] : [], ...resume ? ["--resume", resume] : []],
   permissions: option("--approval-mode", "always-ask", "always-ask-cached", "write", "yolo"),
-  question, press, input, commands, queueKey: "ctrl+q", records,
+  question, press, input, commands, queueKey: "ctrl+q", queued, records,
   // "π > <name>" at rest, a turning sign in place of the ">" at work, and the folder for want of a name
   topic: (title) => /^π(?::| \S) (.+)$/.exec(title)?.[1] ?? null,
 };

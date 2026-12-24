@@ -35,6 +35,21 @@ async function menuOf(page: Page, on: Locator): Promise<string[]> {
   await has(menu(page));
   return menu(page).getByRole("menuitem").locator("span").allInnerTexts();
 }
+/** Until one is there. */
+const stands = (page: Page, path: string): Promise<void> => until(() => new URL(page.url()).pathname === path);
+/** Until a phone has this pane behind its list, or none. */
+const remembers = (page: Page, path: string | null): Promise<void> => until(async () => await page.evaluate("localStorage.getItem('ovis:next-last')") === path);
+async function removes(page: Page, pc: Locator): Promise<void> {
+  await menuOf(page, pc);
+  await entry(page, "Remove PC…").click();
+  await asks(page).getByRole("button", { name: "Remove PC" }).click();
+  await gone(asks(page));
+}
+/** The list is told that this one is no more. */
+function without(own: ScriptedPc, id: string): void {
+  const pc = own.entities.get("pc") as Pc;
+  own.put({ ...pc, others: pc.others!.filter((other) => other.id !== id) });
+}
 /** What the browser itself does with a right click there: its own menu comes only where the page did not take it. */
 const taken = (page: Page): Promise<boolean> => page.evaluate("new Promise((done) => addEventListener('contextmenu', (event) => setTimeout(() => done(event.defaultPrevented)), { capture: true, once: true }))");
 
@@ -213,7 +228,7 @@ export const MENU_WAYS: Ways = {
     await see(asks(page).getByRole("alert"));
     equal(pc.layouts.length, 1);
     await asks(page).getByRole("button", { name: "Delete anyway" }).click();
-    await until(() => new URL(page.url()).pathname === "/next/");
+    await until(() => new URL(page.url()).pathname !== "/next/pane/refund");
     deepEqual(pc.layouts, [{ do: "delete_worktree", workspace: "refund", folder: FOLDER }, { do: "delete_worktree", workspace: "refund", folder: FOLDER, force: true }]);
   } },
 
@@ -607,31 +622,47 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.keeps, [["mini", "PATCH", { enabled: false }], ["mini", "PATCH", { enabled: true }]]);
   } },
 
-  "a PC is hidden and another one removed from its row, and one that is hidden is shown again by today's Ovis": { ...PC, async walk({ page, pc, open }) {
-    const mini = row(page, "pc", "/pc/mini|"), hatch = row(page, "pc", "/pc/hatch|");
+  "a PC is hidden from its row, nobody stays at it, and it is shown again by today's Ovis": { ...PC, async walk({ page, open }) {
+    const mini = row(page, "pc", "/pc/mini|");
     await open("/next/pc/mini/pane/flag");
-    // nobody stays at a pane of one that goes from the list
     await menuOf(page, mini);
     await entry(page, "Hide on this device").click();
     await gone(mini);
-    await until(() => new URL(page.url()).pathname === "/next/");
-    await menuOf(page, hatch);
-    await entry(page, "Remove PC…").click();
-    await asks(page).getByRole("button", { name: "Remove PC" }).click();
-    await until(() => pc.keeps.length === 1);
-    deepEqual(pc.keeps, [["hatch", "DELETE", null]]);
+    // nor is one led back to it as what was looked at last
+    await stands(page, "/next/pane/pay/terminal");
     await page.reload();
-    await see(hatch);
+    await see(row(page, "pc", "/pc/hatch|"));
     equal(await mini.count(), 0);
     // today's Ovis has PCs of its own in what is kept; there, or in another tab, one is shown again
     await page.evaluate("localStorage.setItem('ovis:hidden-pcs', '[\"shell-pc-1\"]'); dispatchEvent(new Event('pageshow'))");
     await see(mini);
   } },
 
+  "whoever removes the PC they look at goes on to what they looked at before, once it is gone from the list": { ...PC, async walk({ page, pc, open }) {
+    const hatch = row(page, "pc", "/pc/hatch|"), went: string[] = [];
+    await open("/next/pane/count/terminal");
+    await see(hatch);
+    await open("/next/pc/hatch/pane/copy/terminal");
+    page.on("framenavigated", (frame) => { went.push(new URL(frame.url()).pathname); });
+    await removes(page, hatch);
+    await until(() => pc.keeps.length === 1);
+    deepEqual(pc.keeps, [["hatch", "DELETE", null]]);
+    // which is a moment later, and until then nobody is led anywhere
+    await Bun.sleep(300);
+    deepEqual(went, []);
+    without(pc, "hatch");
+    await gone(hatch);
+    await stands(page, "/next/pane/count/terminal");
+    // who opens it later, as from an alert, is told
+    await page.evaluate("document.body.append(Object.assign(document.createElement('a'), { id: 'to', href: '/next/pc/hatch/pane/copy/terminal' })); document.getElementById('to').click()");
+    await see(page.getByText("This terminal is not open any more."));
+    await stands(page, "/next/pc/hatch/pane/copy/terminal");
+  } },
+
   "a PC that is hidden on a phone takes the pane behind the list with it": { ...PC, size: { width: 390, height: 800 }, async walk({ page, open }) {
     const mini = row(page, "pc", "/pc/mini|");
     await open("/next/pc/mini/pane/flag/terminal");
-    await until(() => page.evaluate<boolean>("localStorage.getItem('ovis:next-last') === '/pc/mini/pane/flag/terminal'"));
+    await remembers(page, "/pc/mini/pane/flag/terminal");
     await page.evaluate("localStorage.setItem('ovis:hidden-pcs', '[\"shell-pc-1\"]')");
     await open("/next/");
     await menuOf(page, mini);
@@ -639,6 +670,23 @@ export const MENU_WAYS: Ways = {
     await gone(mini);
     equal(await page.evaluate("localStorage.getItem('ovis:hidden-pcs')"), '["shell-pc-1","mini"]');
     equal(await page.evaluate("localStorage.getItem('ovis:next-last')"), null);
+  } },
+
+  "a PC that is removed on a phone takes the pane behind the list with it, also from who has closed the list": { ...PC, size: { width: 390, height: 800 }, async walk({ page, pc, open }) {
+    const hatch = row(page, "pc", "/pc/hatch|"), desk = pc.entities.get("pc") as Pc;
+    for (const closes of [false, true]) {
+      pc.put(desk);
+      await open("/next/pc/hatch/pane/copy/terminal");
+      await remembers(page, "/pc/hatch/pane/copy/terminal");
+      await open("/next/");
+      await removes(page, hatch);
+      if (closes) { await page.mouse.click(380, 500); await stands(page, "/next/pc/hatch/pane/copy/terminal"); }
+      without(pc, "hatch");
+      await stands(page, "/next/");
+      await gone(hatch);
+      await remembers(page, null);
+      equal(await page.getByText("This terminal is not open any more.").count(), 0);
+    }
   } },
 
   "a workspace and an agent are pinned from their row and stand first, one of another PC too, until they are not": { ...PC, async walk({ page, pc, open }) {

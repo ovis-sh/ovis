@@ -2888,6 +2888,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Pierre's file icons
+
+The new client's signs for kinds of files (`next/client/kinds/`) are the VS Code Icons that
+[`@pierre/trees`](https://github.com/pierrecomputer/pierre) 1.5.0 carries, under the MIT license printed above, with this
+copyright notice: `Copyright (c) 2026 The Pierre Computer Company`. `diff.svg`, `pdf.svg` and `video.svg` are
+[Lucide](#lucide)'s.
+
 ## web-push
 
 The server sends Web Push notifications with [web-push](https://github.com/web-push-libs/web-push)

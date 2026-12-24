@@ -1,9 +1,10 @@
-import { ChevronLeft, Pin, X } from "lucide-react";
+import { Bot, ChevronLeft, Pin, X } from "lucide-react";
 import { type RefObject, useCallback } from "react";
 import type { Pane } from "../../protocol/v1.ts";
 import { Broken } from "../broken.tsx";
 import { Edge, useSize } from "../edge.tsx";
 import { Held } from "../held.tsx";
+import { later } from "../later.ts";
 import { stands } from "../moves.ts";
 import { CARD } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
@@ -12,17 +13,25 @@ import { t } from "./words.ts";
 import { FileBox } from "./file.tsx";
 import { fixed } from "./files.ts";
 import { ChangesBox } from "./changes.tsx";
-import { type BoxProps, TOOL } from "./frame.tsx";
+import { Awaited } from "../awaited.tsx";
+import { type BoxProps, Frame, Note, TOOL } from "./frame.tsx";
 import { change, type Open, type Place, thingAt, withBack, withMeant } from "./open.ts";
 import { WebBox } from "./web.tsx";
 
+const useHelper = later(() => import("../chat/helper.tsx"));
+/** It comes with all that shows a chat, which a file needs nothing of. */
+function HelperBox(given: BoxProps & { at: string }) {
+  const helper = useHelper();
+  return helper ? <helper.HelperBox {...given} /> : <Frame icon={Bot} name={t.helper} {...given.ends}><Note><Awaited part={useHelper} /></Note></Frame>;
+}
+
 /** Each stands for one thing alone: what it holds is not to be taken for that of another. */
-const nameOf = ({ at, pc, pane }: Pick<BoxProps, "pc" | "pane"> & Pick<Place, "at">): string => [pc.address, thingAt(fixed(pane, at)), at === "changes" && pane.folder].join("|");
-/** What stands at a place: a file or a folder, what changed, or a page. */
+const nameOf = ({ at, pc, pane }: Pick<BoxProps, "pc" | "pane"> & Pick<Place, "at">): string => [pc.address, thingAt(fixed(pane, at)), at === "changes" ? pane.folder : at.startsWith("helper/") && pane.id].join("|");
+/** What stands at a place: a file or a folder, what changed, a page, or what a helper says. */
 export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
   const [kind, name = ""] = at.split("/"), [what = "", named] = name.split(";").map(decodeURIComponent);
   const key = nameOf({ at, ...given });
-  return kind === "file" ? <FileBox key={key} {...given} at={what} named={named} /> : kind === "web" ? <WebBox key={key} {...given} at={what} /> : <ChangesBox key={key} {...given} />;
+  return kind === "file" ? <FileBox key={key} {...given} at={what} named={named} /> : kind === "web" ? <WebBox key={key} {...given} at={what} /> : kind === "helper" ? <HelperBox key={key} {...given} at={what} /> : <ChangesBox key={key} {...given} />;
 }
 
 /** The boxes beside a pane, one under the other, and the edge between them and it. */

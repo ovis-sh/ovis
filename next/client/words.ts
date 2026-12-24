@@ -4,8 +4,10 @@ import type { words } from "./words/en.ts";
 
 /** Each language is a file of its own: a page fetches the one it shows, and beside the entry (vite.config.ts). */
 const LANGUAGES = { en: () => import("./words/en.ts"), ko: () => import("./words/ko.ts") };
-const wanted = (settings.language ?? navigator.language).slice(0, 2);
-export const language = wanted in LANGUAGES ? wanted as keyof typeof LANGUAGES : "en";
+const chosen = (): keyof typeof LANGUAGES => { const wanted = (settings.language ?? navigator.language).slice(0, 2); return wanted in LANGUAGES ? wanted as keyof typeof LANGUAGES : "en"; };
+export const language = chosen();
+/** Whether somebody chose another since: a page has the words of one language for good. */
+export const isOutdated = (): boolean => chosen() !== language;
 
 export type Words = typeof words;
 /**

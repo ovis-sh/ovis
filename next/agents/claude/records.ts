@@ -120,6 +120,13 @@ function tell(line: Json): Told[] {
     // only what begins a turn says how much may be done in it: not `/model`, nor a command of the person's own
     const during = line["type"] !== "user" || typeof line["permissionMode"] !== "string";
     const user = (words: string): Told[] => words.trim() || held.pictures ? [{ type: "user", at, text: words.trim(), files: [], ...held, ...during && { during } }] : [];
+    // in a message of the person's own, pasted, they are the person's words
+    const team = !origin && during && line["type"] === "user" ? fromTeam(text) : null;
+    // who leads the team says what to do, and the others only tell something
+    if (team) return team.flatMap(({ who, words }): Told[] => {
+      const program = toldByProgram(words);
+      return program ? note(program.text, { of: "task", title: who, ...program.ended && { ended: program.ended } }) : who === "team-lead" ? user(words) : note(words, { of: "session", title: who });
+    });
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
     if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return answered(text);
@@ -215,6 +222,22 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 const printed = (text: string): string | null =>
   /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
 
+/** A helper's conversation lies in a file of its own beside that of the agent that started it, and each line of it says that it is one. */
+const helpers = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => tell({ ...line, isSidechain: false }).map((told) => told.type === "user" ? { ...told, text: told.text.replace(/^<fork-boilerplate>[^]*?<\/fork-boilerplate>\s*/, "") } : told) });
+const TEAM = /^(?:Another Claude session sent a message[^\n:]*:\s*)?(<teammate-message teammate_id="[^]*)<\/teammate-message>\s*(?:This came from another Claude session\b[^]*)?$/;
+/** What the agents of a team wrote to one of them, by who did: null where it is no such message, or one that cannot be read whole. */
+function fromTeam(text: string): { who: string; words: string }[] | null {
+  const all = TEAM.exec(text)?.[1]?.split(/<\/teammate-message>\s*(?=<teammate-message teammate_id=")/).map((one) => /^<teammate-message teammate_id="([^"]*)"(?: [\w-]+="[^"]*")*\s*>([^]*)$/.exec(one));
+  return all?.every((one) => one !== null) ? all.map(([, who, words]) => ({ who: who!, words: words!.trim() })) : null;
+}
+/** What their programs tell each other: of that a person reads the last answer of one that rests, and why it failed, is to stop or does not. */
+function toldByProgram(words: string): { text: string; ended?: "failed" } | null {
+  if (!words.startsWith("{")) return null;
+  let told: Json;
+  try { told = JSON.parse(words); } catch { return null; }
+  return /^(?:idle_notification|teammate_terminated|shutdown_(?:request|approved|rejected))$/.test(told["type"]) ? { text: [told["result"], told["failureReason"], told["reason"]].filter(Boolean).join("\n\n"), ...told["failureReason"] && { ended: "failed" } } : null;
+}
+const isHelper = (record: string): boolean => basename(dirname(record)) === "subagents";
 const kept = jsonlRecords({
   of, tell: (line) => line["isSidechain"] ? [] : [...tell(line), ...planning(line)],
   about(record, lines) {
@@ -236,7 +259,14 @@ export const records: Records = {
   ...kept,
   pages: pagesIn,
   mark: async (record) => `${await kept.mark(record)} ${(await contextOf(record))?.window ?? ""}`,
+  async helper(record, task) {
+    const path = join(record.slice(0, -".jsonl".length), "subagents", `agent-${task}.jsonl`);
+    return /^[\w-]+$/.test(task) && await stat(path).then((file) => file.isFile(), () => false) ? path : null;
+  },
+  detail: (record, entry) => (isHelper(record) ? helpers : kept).detail(record, entry),
+  picture: (record, entry, n) => (isHelper(record) ? helpers : kept).picture!(record, entry, n),
   async read(record, from = {}) {
+    if (isHelper(record)) return await helpers.read(record, from);
     const stretch = await kept.read(record, from), { context, model } = stretch?.runs ?? {};
     if (!stretch || "before" in from) return stretch;
     if (context !== undefined || !("after" in from)) newest.set(record, context ? { used: context.used, model: model?.id } : null);

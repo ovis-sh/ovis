@@ -1,6 +1,7 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Finds, type Found, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Pc, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
+import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Pc, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
@@ -118,7 +119,7 @@ const isForeign = (request: Request): boolean => !["same-origin", "none", null].
 const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:worktrees|files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing|work)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|lines|commands|changes|model|aside|writing|work)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -128,7 +129,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const writing = new Writing(runtime, chats, list);
   const asides = new Asides(chats), named = new Named(files.closed);
-  const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane));
+  const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane), folder && join(folder, "next-sizes.json"));
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns, (pane) => host?.typed(pane));
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request) => Promise<Receipt> | null> = {
@@ -140,19 +141,23 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const answered = (pane: string): Begins => () => { const ends = counts?.answering(pane); return ({ result }) => ends?.(result === "delivered"); };
 
   /** A picture out of a record, which stays what it is: the browser asks for it once. */
-  async function picture(request: Request, pane: string, entry: string, n: number, conversation: string): Promise<Response> {
+  async function picture(request: Request, pane: string, entry: string, n: number, asked: URLSearchParams): Promise<Response> {
     if (isForeign(request)) return failure(403, "cross_site", "Only Ovis itself reads pictures here");
-    const found = await chats.picture(pane, conversation, entry, n).catch(() => null);
+    const found = await chats.picture(pane, asked.get("conversation") ?? "", entry, n, asked.get("helper") ?? undefined).catch(() => null);
     return !found ? failure(404, "not_found", "This entry has no such picture") : new Response(Buffer.from(found.data, "base64"), {
       headers: { "content-type": found.type, "cache-control": "private, max-age=86400, immutable", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin", "content-security-policy": "sandbox; default-src 'none'" },
     });
   }
 
+  /** What is said in a pane, or by a helper of its agent. */
   async function chat(pane: string, entry: string | undefined, asked: URLSearchParams): Promise<Response> {
-    const [conversation, before, after] = ["conversation", "before", "after"].map((name) => asked.get(name) ?? undefined);
+    const [conversation, before, after, helper] = ["conversation", "before", "after", "helper"].map((name) => asked.get(name) ?? undefined);
     try {
-      if (!entry) return Response.json(await chats.read(pane, { conversation, before, after }) satisfies Chat);
-      const detail = await chats.detail(pane, conversation ?? "", entry);
+      if (!entry) {
+        const from = { conversation, before, after, once: asked.has("once") }, read = helper === undefined ? await chats.read(pane, from) : await chats.helper(pane, helper, from);
+        return read ? Response.json(read satisfies Chat) : failure(404, "not_found", `The agent of ${pane} has no such helper, or is in another conversation`);
+      }
+      const detail = await chats.detail(pane, conversation ?? "", entry, helper);
       if (detail) return Response.json(detail satisfies Detail);
     } catch { /* no such pane, or a place that is none */ }
     return failure(404, "not_found", entry ? "This entry is not in the pane's conversation" : `There is no chat of ${pane}`);
@@ -165,7 +170,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     try {
       const folder = pane === null ? null : (await runtime.running(pane)).folder;
       if (request.method === "GET") {
-        const read = (path: string): Promise<Response> => files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
+        const read = (path: string): Promise<Response> => files.read(path, folder, { range: request.headers.get("range"), known: request.headers.get("if-none-match"), download: asked.has("download"), anyLetters: asked.has("letters"), until });
         const answer = await read(path).catch(async (error: unknown) => {
           if (folder === null || !isMissing(error)) throw error;
           const meant = await files.meant(path, folder, asked.get("named"), (below, end) => named.ending(below, end)), [one] = meant.files;
@@ -261,13 +266,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return Response.json(done satisfies Begun);
   }
 
-  /** Scrolls the pane for everybody, and so ends with the right to that. */
-  async function find(pane: string, request: Request, until: Until | undefined): Promise<Response> {
-    if (!runtime.find) return failure(404, "not_found", "Whoever looks at a terminal of this runtime has its old lines, and finds it there");
+  /** Both scroll the pane for everybody, and so end with the right to that. */
+  async function old(what: "find" | "lines", pane: string, request: Request, until: Until | undefined): Promise<Response> {
+    if (!runtime.find || !runtime.lines) return failure(404, "not_found", "Whoever looks at a terminal of this runtime has its old lines, and finds it there");
     const access = new AbortController(), over = until?.(() => access.abort());
     try {
-      const asked = Find.safeParse(await request.json().catch(() => null));
-      return asked.success ? Response.json(await runtime.find(pane, asked.data, AbortSignal.any([access.signal, request.signal])) satisfies Found) : failure(400, "invalid", "This is nothing to find");
+      const said = await request.json().catch(() => null), signal = AbortSignal.any([access.signal, request.signal]), find = what === "find" ? Find.safeParse(said).data : undefined, lines = what === "lines" ? Lines.safeParse(said).data : undefined;
+      if (find) return Response.json(await runtime.find(pane, find, signal) satisfies Found);
+      return lines ? Response.json(await runtime.lines(pane, lines, signal) satisfies Lined) : failure(400, "invalid", "This is nothing to look for there");
     } catch { return access.signal.aborted ? refusal(revoked()) : failure(409, "not_done", `${pane} could not be searched now`); } finally { over?.(); }
   }
 
@@ -393,7 +399,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   return {
     alerts: { tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
-    stop() { alerts?.end(); return asides.stop(); },
+    stop() { alerts?.end(); terminals.stop(); return asides.stop(); },
     giveWay: (own) => terminals.giveWay(own),
     socket({ pathname, searchParams }, types, until, owner = null) {
       if (pathname === "/v1/events") return carried(() => news(searchParams, until, owner, types));
@@ -437,11 +443,11 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (what === "terminal") return failure(426, "upgrade_required", "This is a WebSocket, whose address says who looks and with what room");
       const pane = decodeURIComponent(id!);
       if (what === "changes") return use("GET") ?? changed(pane, searchParams);
-      if (n !== undefined) return use("GET") ?? picture(request, pane, entry!, Number(n), searchParams.get("conversation") ?? "");
+      if (n !== undefined) return use("GET") ?? picture(request, pane, entry!, Number(n), searchParams);
       if (entry === "search") return use("GET") ?? search(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
-      if (what === "work") return use("GET") ?? chats.work(pane, { pages: searchParams.has("pages") }).then((work) => Response.json(work satisfies Work), () => failure(500, "failed", `What the agent of ${pane} works on cannot be read now`));
+      if (what === "work") return use("GET") ?? chats.work(pane, { pages: searchParams.has("pages"), steps: searchParams.has("steps") }).then((work) => Response.json(work satisfies Work), () => failure(500, "failed", `What the agent of ${pane} works on cannot be read now`));
       if (what === "writing") return use("GET") ?? streamed(until, ({ tell, atEnd }) => atEnd(follow(writing, pane, undefined, tell)));
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
       if (what === "files" && request.method === "GET") {
@@ -462,7 +468,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         try { if (await list.seen(pane, given.data.since)) host?.seen(pane); } catch { return failure(500, "failed", "Nobody could be told that it was seen"); }
         return new Response(null, { status: 204 });
       }
-      if (what === "find") return find(pane, request, until);
+      if (what === "find" || what === "lines") return old(what, pane, request, until);
       const access = new AbortController(), done = until?.(() => access.abort());
       if (what === "aside") {
         const given = AsideQuestion.safeParse(await request.json().catch(() => null));

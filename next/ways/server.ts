@@ -1,7 +1,8 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, Find, type Finds, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
+import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -21,10 +22,18 @@ export class ScriptedPc {
   /** By pane, what goes on beside the answer, and how often somebody asked. */
   readonly work = new Map<string, Work>();
   worked = 0;
+  /** How often the conversation of a helper was asked for, which `chats` has as `<pane>/<task>`. */
+  helped = 0;
+  /** A PC from before does not, and tells what is said in the pane. */
+  knowsHelpers = true;
   /** What was asked beside a conversation, and what is answered to it, once `answering` is over. */
   readonly asides: AsideQuestion[] = [];
   aside: AsideAnswer = { failed: "failed" };
   answering: Promise<void> = Promise.resolve();
+  /** The panes in whose queue messages wait. */
+  readonly waits = new Set<string>();
+  /** Those of which no record is found: their terminal is the chat. */
+  readonly unread = new Set<string>();
   /** By pane, what its program runs and offers. */
   readonly runs = new Map<string, Runs>();
   readonly models = new Map<string, Models>();
@@ -32,6 +41,11 @@ export class ScriptedPc {
   changing: Promise<void> = Promise.resolve();
   /** By whole path, the texts on its disk. A path that begins nowhere is from the folder of its pane. */
   readonly files = new Map<string, string>();
+  /** By their path, how often it sent a file or a folder, and how often it said of one that it is the same. */
+  readonly sent = new Map<string, number>();
+  same = 0;
+  /** Whether a question for a file gets no answer. */
+  unanswered: ((asked: URLSearchParams) => boolean) | null = null;
   /** By entry and number, `e1/0`, a PNG in base64. */
   readonly pictures = new Map<string, string>();
   /** A save is answered only after this. */
@@ -61,6 +75,8 @@ export class ScriptedPc {
   /** Everything that was typed into a terminal, in order: one line for each time, so that twice shows. */
   readonly typed: string[] = [];
   readonly uploads: { name: string; size: number }[] = [];
+  /** The last of them. */
+  uploaded = Buffer.alloc(0);
   /** How often it was told that somebody looked at a pane. */
   looked = 0;
   /** What was asked of it that a device which may only watch is refused. */
@@ -98,7 +114,7 @@ export class ScriptedPc {
   requests = false;
   /** Loses the next so many: the answer to one that types or opens something, after it was carried out, or the word that a pane was looked at. */
   loseNext = 0;
-  /** Before every answer. */
+  /** Before every answer, and before another PC says what it has. */
   delayMs = 0;
   /** What the next answer or message comes to instead of being taken. */
   next: ((request: string) => Receipt) | null = null;
@@ -134,6 +150,9 @@ export class ScriptedPc {
   /** What was looked for in the old lines of its terminals, and what the runtime finds. */
   readonly finds: Find[] = [];
   onFind: (find: Find) => Found = () => ({ total: 0, at: null, behind: 0 });
+  /** What was asked of those lines for a mark, and what the runtime says. */
+  readonly reached: Lines[] = [];
+  onReach: (asked: Lines) => Lined = () => ({ behind: 0, above: 0 });
 
   #receipts = new Map<string, Receipt>();
   #readers = new Set<{ tell(event: Event): void; end(): void }>();
@@ -274,7 +293,7 @@ export class ScriptedPc {
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|aside|seen|changes|model|find|work)(?:\/(.+))?$/.exec(path) ?? [];
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|aside|seen|changes|model|find|work|lines)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
@@ -288,7 +307,12 @@ export class ScriptedPc {
       });
       return Response.json({ conversation: this.#conversationOf(pane), before: start > 0 ? String(start) : null, ends: query.has("before") ? [query.get("before")!] : [], finds } satisfies Finds);
     }
-    if (what === "chat") return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(pane, query);
+    if (what === "chat") {
+      const helper = this.knowsHelpers ? query.get("helper") : null, task = helper === null ? undefined : this.work.get(pane)?.tasks.find(({ id }) => id === helper);
+      if (helper !== null) this.helped += 1;
+      if (helper !== null && !this.chats.has(`${pane}/${helper}`)) return new Response(null, { status: 404 });
+      return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(helper === null ? pane : `${pane}/${helper}`, query, helper, task);
+    }
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "aside") {
       const asked = await request.json() as AsideQuestion;
@@ -298,15 +322,20 @@ export class ScriptedPc {
     }
     if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(), below = `${query.get("below") ?? "/home/me/shop"}/`; return Response.json({ files: [...this.files.keys()].filter((path) => path.startsWith(below)).map((path) => path.slice(below.length)).filter((path) => path.toLowerCase().includes(named) && !(query.has("plain") && /(?:^|\/)\./.test(path))) } satisfies NamedFiles); }
     if (what === "work") {
-      const { pages, ...work } = this.work.get(pane) ?? { tasks: [], plan: [] };
+      const { pages, plan, tasks } = this.work.get(pane) ?? { tasks: [], plan: [] };
       this.worked += 1;
-      return Response.json({ ...work, ...query.has("pages") && { pages } } satisfies Work);
+      return Response.json({ plan, tasks: tasks.map(({ step, ...task }) => ({ ...task, ...query.has("steps") && { step } })), ...query.has("pages") && { pages } } satisfies Work);
     }
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
     if (what === "find") {
       const find = Find.parse(await request.json());
       this.finds.push(find);
       return Response.json(this.onFind(find) satisfies Found);
+    }
+    if (what === "lines") {
+      const lines = Lines.parse(await request.json());
+      this.reached.push(lines);
+      return Response.json(this.onReach(lines) satisfies Lined);
     }
     if (what === "model" && request.method === "GET") return this.models.has(pane) ? Response.json(this.models.get(pane)) : new Response(null, { status: 502 });
     if (what === "seen") {
@@ -317,7 +346,8 @@ export class ScriptedPc {
       return new Response(null, { status: 204 });
     }
     if (what === "files") {
-      const file = { name: query.get("name") ?? "", size: (await request.arrayBuffer()).byteLength };
+      this.uploaded = Buffer.from(await request.arrayBuffer());
+      const file = { name: query.get("name") ?? "", size: this.uploaded.byteLength };
       this.uploads.push(file);
       return Response.json({ path: `/shop/.ovis/${file.name}` });
     }
@@ -335,8 +365,17 @@ export class ScriptedPc {
   }
 
   async #file(request: Request, query: URLSearchParams): Promise<Response> {
+    if (this.unanswered?.(query)) return Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 503 });
     const folder = (this.entities.get(`pane:${query.get("pane")}`) as Pane | undefined)?.folder ?? "/", path = resolve(folder, query.get("path")!), text = this.files.get(path);
     const none = (status: number, code: string): Response => Response.json({ error: { code, message: code } }, { status });
+    // as a PC: no browser keeps it, and what was packed on its way has a weak tag
+    const strong = (tag: string | null | undefined): string | undefined => tag?.replace(/^W\//, "");
+    const send = (given: Record<string, string>, body: string, status = 200): Response => {
+      const headers = { ...given, "cache-control": "no-store", etag: status === 200 && body.length >= 1024 ? `W/${strong(given["etag"])}` : given["etag"]! };
+      if (strong(request.headers.get("if-none-match")) === strong(headers.etag)) { this.same += 1; return new Response(null, { status: 304, headers }); }
+      this.sent.set(path, (this.sent.get(path) ?? 0) + 1);
+      return new Response(body, { status, headers });
+    };
     if (request.headers.get("if-none-match") === "*") {
       this.made += 1;
       await this.making;
@@ -350,18 +389,20 @@ export class ScriptedPc {
       const files = letters.length || !named ? letters : all.filter((file) => file.startsWith(`${folder}/`) && file.normalize("NFC").endsWith(`/${named.normalize("NFC")}`));
       const below = [...this.files.keys()].filter((file) => file.startsWith(`${path}/`)).map((file) => file.slice(path.length + 1));
       const names = [...new Set(below.map((file) => file.split("/")[0]!))], entries = names.map((name) => ({ name, folder: !below.includes(name), size: 1, changed: 0 }));
-      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder, { headers: { allow: this.locked.has(path) ? "GET" : "GET, PUT" } })
+      return names.length > 0 ? send({ "content-type": "application/json", allow: this.locked.has(path) ? "GET" : "GET, PUT", etag: `W/"${Bun.hash(names.join("/"))}"` }, JSON.stringify({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder))
         : files.length === 1 && query.has("meant") ? await this.#file(request, new URLSearchParams({ pane: query.get("pane") ?? "", path: files[0]! }))
         : Response.json({ error: { code: "not_found", message: "not_found", files: files.slice(0, 10), ...files.length > 10 && { more: true } } } satisfies Failure, { status: 404 });
     }
     const tag = (text: string): string => `"${Bun.hash(text)}"`;
     if (request.method === "PUT") {
-      if (request.headers.get("if-match") !== tag(text)) return none(412, "changed");
+      if (strong(request.headers.get("if-match")) !== tag(text)) return none(412, "changed");
       this.files.set(path, await request.text());
       await this.saving;
       return new Response(null, { status: 204, headers: { etag: tag(this.files.get(path)!) } });
     }
-    return new Response(text, { headers: { "content-type": path.endsWith(".svg") ? "image/svg+xml" : "text/plain; charset=utf-8", etag: tag(text), allow: "GET, PUT" } });
+    const part = Number(/^bytes=0-(\d+)$/.exec(request.headers.get("range") ?? "")?.[1] ?? NaN) + 1, long = text.length > 8 * 1024 * 1024;
+    if (long && !part) return none(413, "too_large");
+    return send({ "content-type": path.endsWith(".svg") ? "image/svg+xml" : "text/plain; charset=utf-8", etag: tag(text), allow: long ? "GET" : "GET, PUT", ...long && { "content-range": `bytes 0-${part - 1}/${text.length}` } }, long ? text.slice(0, part) : text, long ? 206 : 200);
   }
 
   /** Does what new work needs, and writes down the rest. */
@@ -437,9 +478,12 @@ export class ScriptedPc {
 
   #conversationOf(pane: string): string { return `c${this.#conversation.get(pane) ?? 0}`; }
 
-  #chat(pane: string, query: URLSearchParams): Response {
+  /** Of a pane, or of a `helper` of its agent, who works on a `task`. */
+  #chat(pane: string, query: URLSearchParams, helper: string | null, task?: Task): Response {
+    if (this.unread.has(pane)) return Response.json({ from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: "Only the terminal" }], before: null, after: null } satisfies Chat);
     const all = this.chats.get(pane) ?? [], conversation = this.#conversationOf(pane);
-    const same = query.get("conversation") === conversation, before = same ? query.get("before") : null, after = same ? query.get("after") : null;
+    // of one that has become shorter it tells all anew
+    const same = query.get("conversation") === conversation && Number(query.get("after")) <= all.length, before = same ? query.get("before") : null, after = same ? query.get("after") : null;
     const end = before === null ? all.length : Number(before);
     // a call without an answer yet is told again until it has one
     const open = all.findIndex((entry) => entry.type === "tool" && entry.ok === null);
@@ -447,14 +491,14 @@ export class ScriptedPc {
     return Response.json({
       from: "record", conversation, fresh: before === null && after === null, entries: all.slice(start, end),
       before: after === null && start > 0 ? String(start) : null, after: before === null ? String(open < 0 ? all.length : open) : null,
-      ...this.runs.has(pane) && { runs: this.runs.get(pane) }, ...this.models.has(pane) && { program: `p${this.entities.has(`pane:${pane}`) ? (this.entities.get(`pane:${pane}`) as Pane).agent?.id : ""}` },
+      ...this.waits.has(pane) && { waits: true }, ...this.runs.has(pane) && { runs: this.runs.get(pane) }, ...this.models.has(pane) && { program: `p${this.entities.has(`pane:${pane}`) ? (this.entities.get(`pane:${pane}`) as Pane).agent?.id : ""}` }, ...helper !== null && { helper }, ...task && { task },
     });
   }
 
   /** What it tells, and what each PC `behind` it does. */
   events(query: URLSearchParams, all: ReadonlyMap<string, ScriptedPc>): Response {
     const behind = query.has("others") ? all : new Map<string, ScriptedPc>(), page = query.get("reader") ?? "";
-    const encoder = new TextEncoder(), ends: (() => void)[] = [];
+    const encoder = new TextEncoder(), ends: (() => void)[] = [], since = performance.now();
     let end = (): void => {};
     return new Response(new ReadableStream<Uint8Array>({
       start: (stream) => {
@@ -473,7 +517,7 @@ export class ScriptedPc {
           let away: "" | "on" | "off" | "update" = "", leave = (): void => {};
           const look = (): void => {
             const now = pc.old ? "update" as const : pc.off || pc.hung ? "off" as const : "on" as const;
-            if (now === away) return;
+            if (now === away || performance.now() - since < pc.delayMs) return;
             away = now;
             leave();
             if (now === "on") leave = pc.#listen({ tell: (event) => tell({ ...event, pc: id, ...event.type === "all" && this.watch && { watch: true } } as Event), end: () => { leave(); tell({ type: "away", pc: id, why: away = "off" }); } });

@@ -3,8 +3,11 @@ import type { Entity } from "../protocol/v1.ts";
 import { overSocket } from "./over-socket.ts";
 import { remember } from "./remember.ts";
 
-/** A PC this device reaches by itself. `id` is what today's Ovis keeps of it on this device under; null for the one the page belongs to. `name` is what somebody called it on this device or for their account; empty: as it calls itself. */
-export interface Reached { readonly address: string; readonly id: string | null; readonly name: string; readonly server?: string }
+/**
+ * A PC this device reaches by itself. `id` is what today's Ovis keeps of it on this device under; null for the one the page belongs to. `name` is what somebody called it on this device or for their account; empty: as it calls itself.
+ * `cause`: why it is not reached just now, where that is known: the PC is not there, no relay was reached, newer windows of this device have its place there, or something else, which today's Ovis tells. `again` tries it at once, where one try after another waits longer.
+ */
+export interface Reached { readonly address: string; readonly id: string | null; readonly name: string; readonly server?: string; readonly cause?: "pc" | "relay" | "places" | "other" | undefined; readonly again?: (() => void) | undefined }
 
 /**
  * The way from this client to its PCs, and the only one: whatever asks a PC for something goes through here. On a page

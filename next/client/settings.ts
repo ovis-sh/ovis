@@ -4,9 +4,9 @@ import { recall, remember } from "./remember.ts";
 import { PAGE, styleIn } from "./way.ts";
 
 /**
- * The settings a person made in the old client, read where it keeps them. Nothing but whether alerts are on
- * and which PCs are hidden is written: the window for the others is still being designed. What is missing or broken there
- * is the old client's default.
+ * The settings a person made in the old client, read where it keeps them. Nothing is written but whether alerts are on,
+ * which PCs are hidden, and how the PC says a page is to look (taken.ts): the window for the others is still being designed.
+ * What is missing or broken there is the old client's default.
  */
 export function saved(key: string): unknown {
   try { return JSON.parse(recall(key) ?? "null"); } catch { return null; }
@@ -21,10 +21,6 @@ const sized = (name: string, least: number, most: number): number | null => Numb
 const small = all["density"] === "compact", body = small ? 13 : 14, ui = sized("uiFontSize", 9, 20) ?? body;
 /** One the browser cannot read would take the fonts behind it along. */
 const font = (name: unknown): string | null => typeof name === "string" && name !== "" && CSS.supports("font-family", name) ? name : null;
-const replies = all["quickReplies"];
-// a key of its own: `true` in the record was the old default, and only `false` was somebody's choice
-const enter = saved("ovis:enter-sends");
-
 const heard = fields(saved("ovis:alert-filters"));
 const own = all["shortcutOverrides"];
 const ids = (key: string): readonly string[] => { const kept = saved(key); return Array.isArray(kept) ? kept.filter((id) => typeof id === "string") : []; };
@@ -42,8 +38,9 @@ export const alertsOf = {
 
 export const settings = {
   // the oldest records name a palette and no theme: Ovis was dark then
-  theme: oneOf("theme", ["dark", "light"]) ?? ("palette" in all && !("theme" in all || "darkTheme" in all || "lightTheme" in all) ? "dark" : null),
-  language: oneOf("language", ["en", "ko", "ja", "zh"]),
+  get theme() { return oneOf("theme", ["dark", "light"]) ?? ("palette" in all && !("theme" in all || "darkTheme" in all || "lightTheme" in all) ? "dark" : null); },
+  /** As it is kept: a page has its words for good, and is begun anew for others only where the next one will find them. */
+  get language() { const kept = fields(saved("ovis:settings"))["language"]; return ["en", "ko", "ja", "zh"].find((one) => one === kept) ?? null; },
   /** What is left of the accounts is shown on this device, where nobody said it for all of them. */
   usage: all["showUsage"] === true,
   pcLoad: saved("ovis:pc-load") !== false,
@@ -53,15 +50,6 @@ export const settings = {
   pcOrder: ids(`ovis:pc-order${PAGE === null ? "" : `:${PAGE}`}`), hiddenPcs: ids("ovis:hidden-pcs"),
   /** The PCs somebody wants to hear nothing of on this device, each by what it is by itself or, where that was not known, by its name. */
   silentPcs: Array.isArray(heard["pcsOff"]) ? heard["pcsOff"].filter((pc): pc is string => typeof pc === "string") : [],
-  enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
-  longPaste: saved("ovis:composer-attach-long-paste") !== false,
-  /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
-  quickReplies: Array.isArray(replies) ? replies.filter((text): text is string => typeof text === "string" && text.trim() !== "") : null,
-  /** What the models thought is shown among their work, and opened at once. */
-  thinking: all["showThinking"] === true,
-  thoughtsOpen: saved("ovis:expand-thinking") === true,
-  /** The pages that Claude put on the web are listed at the message box. */
-  artifacts: saved("ovis:composer-artifacts") === true,
   /** The same while the page is open; null where the alerts are off, which another window may have done. */
   get alerts() { return alertsOff() ? null : alertsOf; },
   /** An open page sounds for the same, also while nobody looks at it. */
@@ -81,11 +69,14 @@ export const settings = {
 /** Whether somebody turned the alerts of this device off, in either client and in whichever window. */
 export const alertsOff = (): boolean => fields(saved("ovis:settings"))["alertsOn"] === false;
 
-/** One switch for both clients. The old one takes a record without a theme for one from before there were any, and paints its own colours then. */
-export function setAlerts(on: boolean): void {
-  const kept = saved("ovis:settings");
-  if (on === alertsOff()) remember("ovis:settings", JSON.stringify({ ...kept === null ? { darkTheme: "codex", lightTheme: "codex" } : fields(kept), alertsOn: on }));
+/** For both clients. A record without its two themes is one from before there were any: it gets those it stood for, or a theme alone would change them. */
+export function change(news: Record<string, unknown>): void {
+  const kept = fields(saved("ovis:settings")), { theme } = settings, stood = "darkTheme" in kept || "lightTheme" in kept ? {} : { ...theme && { theme }, darkTheme: chosen("dark"), lightTheme: chosen("light") };
+  remember("ovis:settings", JSON.stringify({ ...stood, ...kept, ...news }));
+  // for this page too: now that there is a record, one without them would have others
+  Object.assign(all, stood);
 }
+export function setAlerts(on: boolean): void { if (on === alertsOff()) change({ alertsOn: on }); }
 
 const told = new Set<() => void>();
 /** Hears when other PCs are hidden than before, for as long as the page is open. */
@@ -142,38 +133,44 @@ const palettes = (): Promise<void> => added ??= styleIn(palettesAt).then(addColo
 /** Both halves of a pair have one name there. */
 const paletteOf = (theme: string): string => theme.replace(/-(?:latte|day)$/, "");
 
-/** Light or dark, as chosen or as the device is, and the colours, sizes and fonts chosen. Over once the page has its colours. */
+/** A phone's own bars, or that of the installed app's window, take the colour of the header beside them, and their signs what stands out on it. */
+const bars = (): void => { document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim()); };
+let dark: MediaQueryList;
+/** Which picture of the page is the last: one that comes late does not take the place of a later one. */
+let picture = 0;
+/** Light or dark, as chosen or as the device is, and the colours chosen. Over once the page has them. */
+export async function paint(): Promise<void> {
+  const mine = ++picture, mode = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode), palette = paletteOf(name);
+  const own = (saved("ovis:custom-themes") as Record<string, unknown> | null)?.[mode], theme = ONE_SIDED[name] ?? mode, { dataset } = document.documentElement;
+  // the style that every page has knows Codex alone: a page that opens has at least its right side, and an open one turns once it has all of the other
+  const plain = (): void => { Object.assign(dataset, { theme, palette: "codex" }); bars(); };
+  if (mine === 1) plain();
+  try {
+    if (palette !== "codex") await palettes();
+    // a theme file somebody brought along
+    const brings = typeof own === "string" ? await import("./own-theme.ts") : null;
+    if (mine !== picture) return;
+    Object.assign(dataset, { theme, palette });
+    brings?.draw(mode, String(own));
+    bars();
+  } catch (error) {
+    if (mine !== picture) return;
+    plain();
+    console.warn(error);
+    setTimeout(() => { if (mine === picture) void paint(); }, 10_000);
+  }
+}
+
+/** Light or dark, the colours, and the sizes and fonts chosen. Over once the page has its colours. */
 export function followTheme(): Promise<void> {
-  const dark = matchMedia("(prefers-color-scheme: dark)"), { style, dataset } = document.documentElement;
-  let shown: "dark" | "light" | undefined;
-  // a phone's own bars, or that of the installed app's window, take the colour of the header beside them, and their signs what stands out on it
-  const bars = (): void => { document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim()); };
-  const paint = async (): Promise<void> => {
-    const first = !shown, mode = shown = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode), palette = paletteOf(name);
-    const own = (saved("ovis:custom-themes") as Record<string, unknown> | null)?.[mode], theme = ONE_SIDED[name] ?? mode;
-    // the style that every page has knows Codex alone: a page that opens has at least its right side, and an open one turns once it has all of the other
-    const plain = (): void => { Object.assign(dataset, { theme, palette: "codex" }); bars(); };
-    if (first) plain();
-    try {
-      if (palette !== "codex") await palettes();
-      // a theme file somebody brought along
-      const brings = typeof own === "string" ? await import("./own-theme.ts") : null;
-      if (shown !== mode) return;
-      Object.assign(dataset, { theme, palette });
-      brings?.draw(mode, String(own));
-      bars();
-    } catch (error) {
-      if (shown !== mode) return;
-      plain();
-      console.warn(error);
-      setTimeout(() => { if (shown === mode) void paint(); }, 10_000);
-    }
-  };
+  // no sooner, as only from here on somebody says it where it goes wrong
+  dark = matchMedia("(prefers-color-scheme: dark)");
+  // before 16.4 Safari has only the `<style>`, which counts once the last sheet on its way is here
+  if (!("adoptedStyleSheets" in Document.prototype)) document.head.addEventListener("load", bars, true);
   // the colours of the other side are here before the device turns to it
   if (!settings.theme && (["dark", "light"] as const).some((mode) => paletteOf(chosen(mode)) !== "codex")) palettes().catch(() => {});
   dark.addEventListener?.("change", () => void paint());
-  const drawn = paint();
-  const { uiFont, chatFont } = settings;
+  const drawn = paint(), { uiFont, chatFont } = settings, { style, dataset } = document.documentElement;
   // ours draw the letters that a chosen font has not
   const withOurs = (font: string): string => `${font}, ${getComputedStyle(document.body).fontFamily}`;
   if (settings.uiScale !== 1) style.setProperty("--ui", String(settings.uiScale));

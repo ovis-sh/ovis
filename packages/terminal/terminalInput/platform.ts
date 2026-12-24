@@ -9,10 +9,12 @@ export interface InputPlatform {
   readonly isChromeOS: boolean;
   readonly isFirefox: boolean;
   readonly isAppleWebKit: boolean;
+  /** An iPad calls itself a Mac, and only this tells the two apart. */
+  readonly isTouch: boolean;
 }
 
-export function detectInputPlatform(navigator: { readonly userAgent: string; readonly platform: string } | undefined): InputPlatform {
-  const { userAgent = "", platform = "" } = navigator ?? {};
+export function detectInputPlatform(navigator: { readonly userAgent: string; readonly platform: string; readonly maxTouchPoints?: number } | undefined): InputPlatform {
+  const { userAgent = "", platform = "", maxTouchPoints = 0 } = navigator ?? {};
   const isMac = ["Macintosh", "MacIntel", "MacPPC", "Mac68K"].includes(platform);
   const isIOS = platform === "iPad" || platform === "iPhone";
   const isSafari = /^((?!chrome|android).)*safari/i.test(userAgent);
@@ -21,5 +23,6 @@ export function detectInputPlatform(navigator: { readonly userAgent: string; rea
     isLinux: platform.includes("Linux"), isAndroid: /\bAndroid\b/.test(userAgent), isChromeOS: /\bCrOS\b/.test(userAgent),
     isFirefox: userAgent.includes("Firefox"),
     isAppleWebKit: (isMac || isIOS) && (isSafari || (/AppleWebKit\//.test(userAgent) && !/chrome|android/i.test(userAgent))),
+    isTouch: maxTouchPoints > 1,
   };
 }

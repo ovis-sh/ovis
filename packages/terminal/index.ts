@@ -52,6 +52,8 @@ export type Link = { url: string } | { file: string };
 
 export interface Look { font: string; size: number; lineHeight: number; colors: Colors }
 
+export type Taken = (said: readonly string[]) => string;
+
 export interface TerminalOptions extends Look, TypingOptions {
   pictures: boolean;
   /** how far a wheel's turn goes, 1 as the program has it */
@@ -63,8 +65,12 @@ export interface TerminalOptions extends Look, TypingOptions {
   /** whether the program marks text under the mouse by itself (OpenCode, within the panel a drag begins in) */
   marksItself: () => boolean;
   link: (target: Link) => void;
-  /** the person marked `text` with the mouse and let go */
-  marked: (text: string) => void;
+  /** what the agent has said, as far as that is known: where a copy ends a line that goes on there, it was only the edge of the screen */
+  said: () => readonly string[];
+  /** the text of a mark that is longer than the screen, as it was copied; "" with none, null where only a part of it is here */
+  longer: () => string | null;
+  /** the person marked `text` with the mouse and let go; `as` is how it is copied once it is known what the agent has said */
+  marked: (text: string, as: Taken, copying?: boolean) => void;
   /** the program copies `text` (OSC 52) */
   copies: (text: string) => void;
   /** the question for a password on the screen, whose answer is not shown; null once it is answered */
@@ -232,14 +238,17 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     if (column > 0 && text.getLine(row)?.getCell(column)?.getWidth() === 0) column--;
     return { row, col: column };
   };
-  const marked = (): string => {
-    const agent = options.agent();
-    const raw = text.getSelection();
-    return trimCopiedText(agent ? unwrapAgentRows(raw, term.cols, text.getSelectionPosition()?.start.x ?? 0, []) : raw);
+  /** What is marked now, whatever becomes of the mark, or a text of this terminal that begins in `from`, as a copy has it: lines that the agent said as one are one. */
+  const taken = (raw = text.getSelection(), from = text.getSelectionPosition()?.start.x ?? 0): Taken => {
+    const agent = options.agent(), columns = term.cols;
+    return (said) => trimCopiedText(agent ? unwrapAgentRows(raw, columns, from, said) : raw);
   };
+  const marked = (): string => options.longer() || taken()(options.said());
+  /** Whether it is of the letters themselves: rows folded to the width of the box lie beside them, and so does the bar that moves them. */
+  const holds = ({ target }: Event): boolean => term.element!.contains(target as Node);
   let pressed: { cell: Cell; click: MouseEventInit | null } | null = null;
   on(host, "mousedown", (event) => {
-    if (event.button !== 0 || !event.isTrusted || !term.element!.contains(event.target as Node)) return;
+    if (event.button !== 0 || !event.isTrusted || !holds(event)) return;
     const { ctrlKey, metaKey, altKey, shiftKey } = event;
     const link = grid.classList.contains("xterm-cursor-pointer");
     const reads = term.modes.mouseTrackingMode !== "none";
@@ -259,7 +268,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     if (text.hasSelection()) {
       // two presses on an empty place mark blanks alone: what was copied before stays
       const words = marked();
-      if (words) options.marked(words);
+      if (words) options.marked(words, taken());
       return;
     }
     const cell = cellAt(event);
@@ -270,7 +279,10 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     event.target.dispatchEvent(new MouseEvent("mouseup", click));
   });
   on(host, "copy", (event) => {
-    if (text.hasSelection()) copyMarked(event, marked());
+    if (!text.hasSelection()) return;
+    if (options.longer() !== null) return copyMarked(event, marked());
+    event.preventDefault();
+    options.marked(marked(), taken(), true);
   });
   term.onSelectionChange(options.drawn);
 
@@ -470,6 +482,22 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     },
 
     cellAt,
+    holds,
+    /** What stands in each cell that shows: a blank in an empty one, and nothing in the second one of a wide letter. */
+    cells: (): string[][] => Array.from({ length: term.rows }, (_, row) => {
+      const line = text.getLine(text.viewportY + row);
+      return Array.from({ length: term.cols }, (_, col) => { const cell = line?.getCell(col); return cell?.getWidth() === 0 ? "" : cell?.getChars() || " "; });
+    }),
+    /** where on the page its rows show, and how high one is */
+    get place(): { top: number; bottom: number; row: number } {
+      const box = grid.getBoundingClientRect(), room = host.getBoundingClientRect();
+      return { top: Math.max(box.top, room.top), bottom: Math.min(box.bottom, room.bottom), row: box.height / term.rows };
+    },
+    /** What is marked now, both ends included; null with nothing marked. */
+    get range(): Range | null {
+      const { start, end } = text.getSelectionPosition() ?? {};
+      return start && end ? { start: { row: start.y, col: start.x }, end: end.x > 0 ? { row: end.y, col: end.x - 1 } : { row: end.y - 1, col: term.cols - 1 } } : null;
+    },
     word: (cell: Cell): Range => touchWord(text.active(), term.cols, term.options.wordSeparator, cell),
     mark: (range: Range | null): void => {
       if (!range) { term.clearSelection(); return; }
@@ -498,8 +526,9 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     get markEnds() { return text.getSelectionPosition()?.end.y ?? null; },
     /** the marked text as it is copied, "" with none */
     marked: (): string => text.hasSelection() ? marked() : "",
+    taken,
     /** what shows and up to 600 lines above it as plain text, for a phone to mark by itself */
-    plain: (): string => extractNativeSelectText(text, term.cols, { endRow: Math.max(text.getSelectionPosition()?.end.y ?? 0, text.viewportY + term.rows - 1), agent: options.agent() !== null }),
+    plain: (): string => extractNativeSelectText(text, term.cols, { endRow: Math.max(text.getSelectionPosition()?.end.y ?? 0, text.viewportY + term.rows - 1), agent: options.agent() !== null, assistantTexts: options.said() }),
     /** where the marked text begins and ends within `box`, null when that is out of sight */
     handles: (box: HTMLElement): Handles | null =>
       computeHandleRects([...host.querySelectorAll(".xterm-selection div")].map((node) => node.getBoundingClientRect()), box.getBoundingClientRect()),

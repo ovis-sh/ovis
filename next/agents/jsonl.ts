@@ -24,10 +24,11 @@ export type Told =
    */
   | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined; hands?: string | undefined }
   /**
-   * `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of
+   * `background`: it started this, which goes on until it is told as `ended`. `makes`: that is a new helper with a
+   * conversation of its own, and not only one it wrote to. `edits`: what it says it changed, in place of
    * what was asked for; or only that this was a file that was not there before.
    */
-  | { type: "answer"; call: string; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined }
+  | { type: "answer"; call: string; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; makes?: boolean; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined }
   /** It started these too. */
   | { type: "began"; at: number | null; tasks: { id: string; title: string }[] }
   | { type: "edited"; edits: unknown[] }
@@ -231,9 +232,12 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
   const edits = new Edits();
   for (const item of earlier ?? []) edits.take(item);
   for (const line of lines) {
+    // only by the line itself: whoever reads on from here has none of the entries before it
+    let words: Extract<Entry, { type: "text" }> | null = null;
     for (const [index, item] of tell(line.value).entries()) {
       const id = `${line.at}.${index}`, changed = edits.take(item);
       if (earlier && changed) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, ...changed });
+      if (item.type === "over" && words) words.ends = true;
       if (item.type === "over" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
       // its place is there before its words are
       if (item.type === "text" && !item.text.trim() && !item.pictures) continue;
@@ -248,6 +252,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       } else if (item.type === "call") {
         const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };
         entries.push(entry);
+        words = null;
         open.set(item.call, { entry, line: line.at, opens: opens(item.input), hands: item.hands });
         shown.push(shownOf(item.input) ?? "");
       } else {
@@ -255,7 +260,9 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         if (told >= 0) { entries[told] = { id: same!, ...entry }; continue; }
         // it begins a turn as a person's words do, and is drawn as what it is
         const notes = entry.type === "user" && !entry.pictures ? typedByCore(entry.text) : null;
-        entries.push(...notes?.map((note, n): Entry => ({ type: "note", id: n ? `${id}n${n}` : id, at: entry.at, ...note })) ?? [{ id: same ?? id, ...entry }]);
+        const own: Entry = { id: same ?? id, ...entry };
+        entries.push(...notes?.map((note, n): Entry => ({ type: "note", id: n ? `${id}n${n}` : id, at: entry.at, ...note })) ?? [own]);
+        words = own.type === "text" ? own : null;
         // a person ran it in the agent's own shell, which may answer much later
         if (ran && entry.type === "note" && entry.of === "output") opened.push({ at: entry.at, text: entry.text });
         ran = entry.type === "user" && entry.text.startsWith("!") && isOpening(entry.text) ? line : null;
@@ -414,6 +421,9 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
 }
 
 export type Named = Omit<About, "title" | "at"> & { title?: string | null | undefined };
+
+/** What a program put between tags of its own. */
+export const unescaped = (text: string): string => text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
 
 /** A title in one line, as long as one is read. */
 export const titled = (text: string): string => text.trim().replace(/\s+/g, " ").slice(0, 200);
