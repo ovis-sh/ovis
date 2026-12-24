@@ -2,6 +2,7 @@ import { CircleDot, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Info,
 import { Marked, type Token, type Tokens } from "marked";
 import cjkFriendly from "marked-cjk-friendly";
 import { createContext, Fragment, memo, type ReactNode, useContext } from "react";
+import { addressIn } from "../address.ts";
 import { later } from "../later.ts";
 import { withoutPart } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
@@ -13,6 +14,7 @@ import { isPath, pathsIn } from "./paths.ts";
 
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
 const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas });
+const read = (text: string): ReactNode => inline(reader.Lexer.lexInline(text, reader.defaults));
 
 // what draws comes with the first thing to draw, and until then its text stands there
 const useShots = later(() => import("./shots.tsx"));
@@ -130,7 +132,12 @@ function words(token: Token): ReactNode {
     // the list draws its own
     case "checkbox": return null;
     case "image": return <Image href={token["href"]} label={token["text"]}><Link href={token["href"]} written={token["text"]}>{token["text"] || token["href"]}</Link></Image>;
-    case "link": return <Link href={token["href"]} written={token["text"]}><Within.Provider value>{inline(token.tokens)}</Within.Provider></Link>;
+    case "link": {
+      // an address that stands there as it is takes along what a sentence goes on with right behind it
+      const own = token.raw === token["text"] ? addressIn(token.raw) : token.raw;
+      if (own !== token.raw) return <>{read(own)}{read(token.raw.slice(own.length))}</>;
+      return <Link href={token["href"]} written={token["text"]}><Within.Provider value>{inline(token.tokens)}</Within.Provider></Link>;
+    }
     default: return isBreak(token) ? <Break raw={token.raw} /> : token.raw;
   }
 }
@@ -142,9 +149,11 @@ function Image({ href, label, children }: { href: string; label: string; childre
   return part && url ? <part.Shot url={url} label={plain(label)} look="h-auto max-w-full">{children}</part.Shot> : <>{children}</>;
 }
 
+/** A page of the PC as an agent names it in the target of a link, where a file would stand by itself. */
+const PAGE = /^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0):\d+(?:[/?#]|$)/i;
 /** `written`: its words, where they are nothing but words. */
-function Link({ href, written, children }: { href: string; written?: string | undefined; children: ReactNode }) {
-  const address = useContext(BoxAddress);
+function Link({ href: named, written, children }: { href: string; written?: string | undefined; children: ReactNode }) {
+  const address = useContext(BoxAddress), href = PAGE.test(named) ? `http://${named}` : named;
   if (useContext(Within)) return children;
   if (!/^(?:https?:|mailto:)/i.test(href)) return <OfThePc path={href}>{children}</OfThePc>;
   const box = isLocalPage(href) ? address(href) : null;
