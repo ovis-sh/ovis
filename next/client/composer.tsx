@@ -7,6 +7,7 @@ import { goWith, MOST, useComments, usePassage, went, withComments } from "./cha
 import { isPicture } from "./chat/rows.ts";
 import { type Drafts, useLeft } from "./drafts.ts";
 import { cameAlone } from "./go.ts";
+import { Kind } from "./kind.tsx";
 import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, PASTED, type Sent, stops, uuid } from "./outbox.ts";
@@ -46,7 +47,7 @@ function fits(path: string, letters: string): boolean {
   return true;
 }
 /** One row of the menu, and the words it puts into the box. */
-interface Offer { words: string; name: string; about: string }
+interface Offer { words: string; name: string; about: string; /** Its path, where it is a file. */ file?: string }
 /** The commands that begin with that word, and after them, where it begins the message, those that only contain it. */
 function matching(commands: readonly Command[], { typed, from }: { typed: string; from: number }): Command[] {
   const [sign, name] = [typed[0], typed.slice(1).toLowerCase()], at = (command: Command): number => (command.sign ?? "/") === sign ? command.name.toLowerCase().indexOf(name) : -1;
@@ -108,7 +109,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     }, 80);
     return () => { clearTimeout(wait); over.abort(); };
   }, [at, meant]);
-  const menu: readonly Offer[] = !word ? [] : meant !== null ? files.map((path) => ({ words: `@${path}`, name: nameOf(path), about: path.slice(0, -nameOf(path).length) }))
+  const menu: readonly Offer[] = !word ? [] : meant !== null ? files.map((path) => ({ words: `@${path}`, name: nameOf(path), about: path.slice(0, -nameOf(path).length), file: path }))
     : matching(commands, word).map((command) => ({ words: written(command), name: written(command), about: command.about }));
   const chosen = Math.min(marked, menu.length - 1);
   // a path is no command, and `/btw` is Ovis's own
@@ -331,7 +332,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
       {menu.length > 0 && <div className="absolute inset-x-3 bottom-full z-10 mb-1 overflow-hidden rounded-xl border border-hair-strong bg-pop shadow-menu"><ul className="max-h-[40vh] overflow-y-auto overscroll-contain p-1" role="listbox" id="commands">{menu.map((offer, i) => (
         <li key={offer.words} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
           className="flex min-h-8.5 cursor-pointer items-center gap-x-3 rounded-lg pr-10 pl-3 aria-selected:bg-hover touch:min-h-11 touch:pr-13 max-wide:flex-wrap max-wide:content-center max-wide:py-1.5"
-          onMouseDown={(event) => event.preventDefault()} onClick={() => choose(offer)}><b className="max-w-full flex-none truncate text-sm font-medium text-strong touch:text-lg wide:min-w-[min(12em,38%)]">{offer.name}</b><span className="truncate text-xs text-dim max-wide:basis-full touch:text-base">{offer.about}</span></li>
+          onMouseDown={(event) => event.preventDefault()} onClick={() => choose(offer)}><b className="max-w-full flex-none truncate text-sm font-medium text-strong touch:text-lg wide:min-w-[min(12em,38%)]">{offer.file && <><Kind of={offer.file} /> </>}{offer.name}</b><span className="truncate text-xs text-dim max-wide:basis-full touch:text-base">{offer.about}</span></li>
       ))}</ul><button type="button" className={`${TOOL} absolute! top-1 right-1 bg-pop text-dim`} aria-label={t.closeList} title={t.closeList} onMouseDown={(event) => event.preventDefault()} onClick={() => setClosed(draft.text)}><X size={14} /></button></div>}
       {/* it is there before its words are, or nobody hears them */}
       <p className={unknown ? "absolute inset-x-3 bottom-full z-10 mb-1 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-xs text-dim shadow-menu" : "sr-only"} role="status">{unknown && t.noCommand}</p>

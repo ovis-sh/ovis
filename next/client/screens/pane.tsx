@@ -21,7 +21,7 @@ import { stands } from "../moves.ts";
 import icon from "../icon.png?no-inline";
 import { Mark, TOOL, useNarrow, useRoomy } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, ownOf, paneOf, tabsOf, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
+import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { remember } from "../remember.ts";
@@ -29,6 +29,7 @@ import { Restarted } from "../restarted.tsx";
 import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
 import { FIRST_HERE, HOME, isOwn, screenAt, today } from "../way.ts";
+import { None, useAway } from "../why.tsx";
 import { t } from "../words.ts";
 import { Head } from "./head.tsx";
 import { Panes } from "./split.tsx";
@@ -67,7 +68,7 @@ export function PaneScreen(props: ScreenProps) {
   const address = at["pc"]!;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown } = named(at["face"]);
-  const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
+  const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]);
 
@@ -171,6 +172,7 @@ export function PaneScreen(props: ScreenProps) {
       {menu && pc && pane && workspace && <menu.PaneMenu key={`menu ${home}`} {...{ pc, workspace, layout, offered }} shown={pane} />}
       <Restarted pcs={pcs} />
       {narrow && strip}
+      {narrow && pc && pane && shown !== "terminal" && why && <why.Trouble pcs={pcs} pc={pc} />}
       {layout.said}
       {pc && pane && <Restarted key={`stopped ${address}|${pane.id}`} pcs={[pc]} pane={pane.id} />}
       {gone && left && <left.Gone href={today(address, at["pane"], shown || "chat")} close={() => drafts.readLeft(address)} />}
@@ -178,9 +180,9 @@ export function PaneScreen(props: ScreenProps) {
         <div className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
           head={several ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} faces={switchOf(one, false)}
             status={!one.agent || away ? null : isRead(seen, `${address}|${one.id}`, one) ? "idle" : one.status} /> : undefined}
-          face={(one) => <Faces {...props} pc={pc} pane={one} shown={faceShown(one)} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
+          face={(one) => one.unrestored ? why ? <why.Unrestored pane={one} /> : <Awaited part={useAway} /> : <Faces {...props} pc={pc} pane={one} shown={faceShown(one)} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} />}
-      </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}{last && <> <a className="text-accent" href={last} data-replace>{t.toLast}</a></>}</p>}
+      </div> : <p className="m-auto p-8 text-center text-dim"><None pcs={pcs} pc={pc} />{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}{last && <> <a className="text-accent" href={last} data-replace>{t.toLast}</a></>}</p>}
       {!narrow && pc && <footer ref={stands} {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pc.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
         {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span></span>}

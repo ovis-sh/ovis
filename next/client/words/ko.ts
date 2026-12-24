@@ -1,9 +1,9 @@
 import type { Words } from "../words.ts";
 
 export const words: Words = {
-  connection: { connecting: "연결하는 중…", live: "연결됨", lost: "연결 안 됨", signed_out: "연결 안 됨", off: "연결 안 됨", update: "여기서 보려면 그 PC의 Ovis를 업데이트하세요", refused: "이 PC를 더는 들여보내지 않아요" }, cut: "연결 끊김", tooOld: "그 PC의 Ovis가 오래돼서 할 수 없어요. 먼저 업데이트하세요.", lastSeen: (when) => `${when}에 마지막으로 봄`,
-  host: "호스트", ways: { address: "주소" }, updateOvis: "Ovis 업데이트", updatesOvis: "그 PC의 Ovis를 업데이트하는 중…", notUpdated: "그 PC의 Ovis를 업데이트하지 못했어요.",
-  signIn: "먼저 이 PC에 로그인하세요.", openOvis: "Ovis 열기", runtimeSilent: (what) => `${what}가 대답하지 않아요. 다시 해 보는 중이에요.`,
+  connection: { connecting: "연결하는 중…", live: "연결됨", lost: "연결 안 됨", signed_out: "연결 안 됨", off: "연결 안 됨", update: "여기서 보려면 그 PC의 Ovis를 업데이트하세요", refused: "이 PC를 더는 들여보내지 않아요" }, tooOld: "그 PC의 Ovis가 오래돼서 할 수 없어요. 먼저 업데이트하세요.",
+  host: "호스트", ways: { address: "주소" }, updateOvis: "Ovis 업데이트", updatesOvis: "그 PC의 Ovis를 업데이트하는 중…",
+  signIn: "먼저 이 PC에 로그인하세요.", openOvis: "Ovis 열기",
   workspaces: "워크스페이스", worktreesOf: (name) => `${name}의 워크트리`, agents: "에이전트", hideList: "워크스페이스 목록 숨기기", showList: "워크스페이스 목록 보이기", listWidth: "목록 너비. 끌어서 바꾸고, 두 번 누르면 처음대로", agentsHeight: "에이전트 칸 높이. 끌어서 바꾸고, 두 번 누르면 처음대로", nothingOpen: "이 PC에 열린 것이 없어요.",
   nothingFound: "찾은 것이 없어요.", search: "찾기", searchOvis: "Ovis에서 찾기", settings: "설정", back: "뒤로", backWaiting: (n) => `뒤로, 다른 곳에서 ${n}개가 기다려요`,
   question: "질문", done: "끝남", stopped: "오류로 멈춤", terminal: "터미널", chat: "채팅", notHandedOver: "전달 안 됨", unsent: "아직 안 보냄",
@@ -30,7 +30,7 @@ export const words: Words = {
   seconds: (n) => `${n}초`, needsYou: "응답 필요", wrap: "줄 바꿈",
   copy: "복사", copied: "복사함",
   attach: "파일 붙이기", send: "보내기",
-  messageWaits: "연결이 없어요. 연결되면 바로 보내요.", messageUnsure: "PC의 답이 없어요. 이미 도착했을 수도 있어요. 다시 물어보는 중이에요.", messageUnclear: "입력했지만 받아들여졌는지 알 수 없어요. 터미널을 보세요.",
+  messageWaits: "연결이 없어요. 연결되면 바로 보내요.", messageUnsure: "PC의 답이 없어요. 이미 도착했을 수도 있어요. 다시 물어보는 중이에요.", messageUnclear: "입력했지만 받아들여졌는지 알 수 없어요. 터미널을 보세요.", messageMissing: "대화에 기록되지 않았어요. 에이전트가 오류를 보였다면 터미널에 있어요.",
   showMore: "더 보기",
   edit: "고치기", cancel: "취소",
   alerts: "이 기기의 알림", alertsNow: (on) => on ? "켜짐" : "꺼짐", alertsOn: "알림을 켰어요.", alertsOff: "알림을 껐어요.", alertsBlocked: "이 브라우저가 Ovis의 알림을 막고 있어요.", alertsFailed: "알림을 켜지 못했어요.",
