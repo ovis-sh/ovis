@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { type Cell, cells, joined, linesOf, showsText } from "../screen.ts";
+import { type Cell, cells, joined, linesOf, showsText, unsaidUnder } from "../screen.ts";
 
 /** The last line of the screen names the keys, and by that who has them: the line to write on, or a card over it. */
 const footOf = (lines: readonly string[]): string => (lines.findLast(Boolean) ?? "").trim();
@@ -146,4 +146,4 @@ export function suggestion(screen: Screen): string | null {
 }
 
 /** Its first page has its name and what is new in a frame, which goes with the first message. */
-export const unsaid = (terminal: string): boolean => /^ *│.* Grok Build +\d.*│$/m.test(terminal);
+export const unsaid = (terminal: string): string | null => unsaidUnder(terminal, /^ *│.* Grok Build +\d[\d.]* *│$/, /^ *(?:│ *)?❯/);

@@ -202,8 +202,10 @@ export const WAYS: Ways = {
     pc.gone("question:q2");
     await gone(card(page));
     await Bun.sleep(700);
-    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    // the second tap of two comes before anybody could read what the first came to
+    await page.getByRole("button", { name: "Send", exact: true }).evaluate((send: HTMLElement) => { send.click(); send.click(); });
     await see(page.getByText("Too late: the question was gone."));
+    await Bun.sleep(700);
     equal(pc.typed.length, 1);
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);
@@ -415,7 +417,11 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle", suggestion: "run the load test" });
     await open();
-    const { x, y } = (await page.getByRole("button", { name: "run the load test" }).boundingBox())!;
+    // what the agent proposes is somebody's only once they send it; what they wrote themselves goes at once, and once
+    await page.getByRole("button", { name: "run the load test" }).tap();
+    equal(await box(page).inputValue(), "run the load test");
+    await box(page).fill("");
+    const { x, y } = (await page.getByRole("button", { name: "continue" }).boundingBox())!;
     for (let i = 0; i < 2; i++) await page.touchscreen.tap(x + 20, y + 10);
     await until(() => pc.typed.length === 1);
     await box(page).fill("/mo");
@@ -431,11 +437,67 @@ export const WAYS: Ways = {
     await Bun.sleep(1_000);
     await page.getByRole("button", { name: "Stop" }).tap();
     await until(() => pc.typed.length === 3);
-    deepEqual(pc.typed, ["pay gets run the load test", "pay gets look /shop/.ovis/shot.png", "pay stops"]);
+    deepEqual(pc.typed, ["pay gets continue", "pay gets look /shop/.ovis/shot.png", "pay stops"]);
     deepEqual(pc.uploads, [{ name: "shot.png", size: 5 }]);
     // its turn is over, and only what it started goes on
     pc.change("pay", { background: true });
     await gone(page.getByRole("button", { name: "Stop" }));
+  } },
+
+  "a key that is held sends no command it took from the list, and stops nobody": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.commands = [{ name: "clear", about: "Start anew" }];
+    pc.change("pay", { status: "working" });
+    await open();
+    const hold = async (key: string): Promise<void> => { for (let i = 0; i < 4; i++) await page.keyboard.down(key); await page.keyboard.up(key); };
+    const row = page.getByRole("option", { name: /clear/ });
+    await box(page).fill("/cl");
+    await see(row);
+    await hold("Enter");
+    equal(await box(page).inputValue(), "/clear ");
+    await box(page).fill("/cl");
+    await see(row);
+    await hold("Escape");
+    await gone(row);
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    await box(page).fill("/clear");
+    await hold("Enter");
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay gets /clear"]);
+  } },
+
+  "what sends no message leaves no way to stop under the second tap, and a held button is pressed once": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", talk({ type: "user", text: "왜 두 번?" }, { type: "text", text: "고쳤습니다." }));
+    pc.change("pay", { status: "working" });
+    pc.aside = { answer: "세 번." };
+    await open();
+    await see(page.getByText("고쳤습니다."));
+    // the part that asks is there from here on
+    await write(page, "/btw");
+    await see(page.getByText("Write your question after /btw."));
+    await box(page).fill("/btw 몇 번?");
+    const stop = page.getByRole("button", { name: "Stop" });
+    await page.getByRole("button", { name: "Send", exact: true }).evaluate(async (send: HTMLElement) => {
+      send.click();
+      let second: HTMLElement | null;
+      while (!(second = document.querySelector("[aria-label=Stop]"))) await new Promise(requestAnimationFrame);
+      second.click();
+    });
+    await see(page.getByText("세 번."));
+    deepEqual(pc.typed, []);
+    // a double tap is over by then
+    await Bun.sleep(1_000);
+    await page.getByRole("button", { name: "continue" }).focus();
+    await page.keyboard.down("Enter");
+    await until(() => pc.typed.length === 1);
+    await Bun.sleep(1_100);
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await stop.tap();
+    await until(() => pc.typed.length > 1);
+    deepEqual(pc.typed, ["pay gets continue", "pay stops"]);
   } },
 
   "a file is found behind @ by a few letters, anywhere in a message": { async walk({ page, pc, open }) {
@@ -518,7 +580,6 @@ export const WAYS: Ways = {
     await notice.getByRole("button", { name: "Dismiss" }).tap();
     await gone(notice);
     await page.getByRole("button", { name: "run the load test" }).tap();
-    await until(() => pc.typed.length > 0);
     await page.getByRole("link", { name: "Terminal", exact: true }).tap();
     // a name somebody gave their agent goes nowhere, and what was done in the narrow window stays that
     pc.change("pay", { agent: { id: "acme-bot", name: "Acme" } });
@@ -1765,7 +1826,9 @@ export const WAYS: Ways = {
     await open("/next/pane/count");
     await see(replies);
     equal(await asks.count(), 0);
-    pc.another("count", []);
+    pc.onMessage = () => pc.another("count", []);
+    await page.getByRole("combobox").fill("/clear");
+    await page.getByRole("button", { name: "Send" }).tap();
     await see(asks);
     await see(page.getByText("/home/me/stock"));
     equal(await replies.count(), 0);

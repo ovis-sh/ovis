@@ -1,0 +1,60 @@
+import { language, t as all } from "../words.ts";
+
+/** The words of the chat and its composer, fetched with it. */
+const en = {
+  typeNumber: (range: string) => `Type ${range} to choose…`, typeNumberOrWords: (range: string) => `Type ${range} or your own reply…`, typeNumbers: "Type the numbers you choose, e.g. 1 3", typeAnswer: "Type your reply…",
+  chooseFirst: (range: string) => `Choose one of the options above: type ${range}.`, seeTerminal: "See the terminal", empty: "Nothing said yet.", begins: (agent: string, folder: string) => `What should ${agent} do in ${folder}?`, older: "Show earlier messages",
+  chatFailed: "The conversation could not be read.", fromScreen: "No record of this conversation was found. This is the terminal's text.", newBelow: "New below", workingNow: "Working…", cutOff: "Can't reach the PC. Reconnecting…",
+  did: { edit: "Edited", write: "Wrote", read: "Read", command: "Ran" }, does: { edit: "Editing", write: "Writing", read: "Reading", command: "Running" }, worked: "Worked", workedFor: (time: string) => `Worked ${time}`,
+  edits: (n: number) => n === 1 ? "1 edit" : `${n} edits`, commands: (n: number) => n === 1 ? "1 command" : `${n} commands`, reads: (n: number) => n === 1 ? "1 read" : `${n} reads`,
+  tools: (n: number) => n === 1 ? "1 other tool" : `${n} other tools`, thought: "Thought", filesChanged: (n: number) => n === 1 ? "1 file changed" : `${n} files changed`, failedTool: "failed",
+  nothingMore: "There is nothing more.", fromSession: (name?: string) => name ? `Message from another session: ${name}` : "Message from another session", taskEnded: "Background task ended",
+  noReport: "The task reported no result.", endedAs: { failed: "failed", cancelled: "cancelled" }, stoppedHere: "Stopped", compacted: "Conversation compacted", showSummary: "Show summary", hideSummary: "Hide summary",
+  requestFailed: "Request failed", messageTo: (name: string) => `Message ${name}…`, removeFile: (name: string) => `Remove ${name}`, asText: "Paste as text",
+  noCommand: "No command matches. Keep typing, or change the word.", signsLeft: (n: number) => `${n} characters left`, noneLeft: (most: number) => `${most.toLocaleString()}-character limit`,
+  tooMuch: (most: number) => `This does not fit: a message has ${most.toLocaleString()} characters at most.`, stop: "Stop", stopping: "Stopping…", stopUnclear: "It may still be working. Look at the terminal.",
+  delivered: "Delivered",
+  why: {
+    question: "Not sent: a question waits for an answer.", draft: "Not sent: somebody's words stand in the terminal's input line.", no_input: "Not sent: the terminal shows another view.",
+    no_agent: "Not sent: no agent runs here.", conversation: "Not sent: the terminal went on to another conversation.", working: "Not done: the agent works. Try again when it rests.", failed: "Not sent.",
+  },
+  modelAndEffort: "Model and reasoning", changeModel: "Change the model", chooseModel: "Select model", effort: (level: string) => `Reasoning effort: ${level}`,
+  changing: { model: "Changing the model…", effort: "Changing the reasoning level…" }, model: "Model", reasoning: "Reasoning", searchModels: "Search models", clearSearch: "Clear model search", allModels: "All models",
+  favorites: "Favorites", filterModels: "Filter models", noFavorites: "Star a model to find it here.", star: (name: string) => `Add ${name} to favorites`, unstar: (name: string) => `Remove ${name} from favorites`,
+  showLess: "Show less", lines: (n: number) => n === 1 ? "1 line" : `${n} lines`, allLines: (n: number) => `Show all ${n} lines`, wholeMessage: "Show full message", failedOnes: (n: number) => `${n} failed`,
+  thinking: "Thinking", told: { note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution" }, usual: "Default",
+  keepsModel: (agent: string) => `${agent} may also keep what you pick as its default for new sessions.`, readingModels: "Reading the models…", modelsUnread: "Could not read the agent's models.",
+  changeUnclear: "The agent has not confirmed the change. Check its terminal.",
+  notChanged: {
+    question: "Not changed: a question waits for an answer.", draft: "Not changed: somebody's words stand in the terminal's input line.", no_input: "Not changed: the terminal shows another view.",
+    no_agent: "Not changed: no agent runs here.", conversation: "Not changed: the terminal went on to another conversation.", working: "Not changed: the agent works. Try again when it rests.", failed: "Not changed.",
+  },
+};
+type Words = typeof en;
+
+const ko: Words = {
+  typeNumber: (range) => `${range} 중 하나를 입력…`, typeNumberOrWords: (range) => `${range} 또는 직접 답변 입력…`, typeNumbers: "고른 번호를 입력하세요. 예: 1 3", typeAnswer: "답변 입력…",
+  chooseFirst: (range) => `위 선택지 중 하나를 고르세요. ${range}를 입력하세요.`, seeTerminal: "터미널에서 보기", empty: "아직 나눈 말이 없어요.", begins: (agent, folder) => `${folder}에서 ${agent}에게 무엇을 맡길까요?`, older: "이전 대화 보기", chatFailed: "대화를 읽지 못했어요.", fromScreen: "이 대화의 기록을 찾지 못해 터미널의 글을 보여 줘요.",
+  newBelow: "새 메시지", workingNow: "작업 중…", cutOff: "PC에 닿지 않아요. 다시 연결하는 중…", did: { edit: "편집함", write: "작성함", read: "읽음", command: "실행함" }, does: { edit: "편집 중", write: "작성 중", read: "읽는 중", command: "실행 중" }, worked: "작업함",
+  workedFor: (time) => `${time} 작업`, edits: (n) => `편집 ${n}개`, commands: (n) => `명령 ${n}개`, reads: (n) => `파일 읽기 ${n}개`, tools: (n) => `다른 도구 ${n}개`, thought: "생각함", filesChanged: (n) => `파일 ${n}개 변경됨`, failedTool: "실패",
+  nothingMore: "더 볼 것이 없어요.", fromSession: (name) => name ? `다른 세션에서 온 메시지: ${name}` : "다른 세션에서 온 메시지", taskEnded: "백그라운드 작업 끝남", noReport: "작업이 결과를 남기지 않았어요.", endedAs: { failed: "실패", cancelled: "취소됨" },
+  stoppedHere: "중지됨", compacted: "대화가 압축됨", showSummary: "요약 펼치기", hideSummary: "요약 접기", requestFailed: "요청 실패", messageTo: (name) => `${name}에게 메시지…`, removeFile: (name) => `${name} 빼기`, asText: "텍스트로 붙여넣기",
+  noCommand: "일치하는 명령이 없습니다. 계속 입력하거나 단어를 바꿔 보세요.", signsLeft: (n) => `${n}자 남음`, noneLeft: (most) => `${most.toLocaleString()}자 한도`, tooMuch: (most) => `다 들어가지 않아요. 메시지는 ${most.toLocaleString()}자까지 쓸 수 있어요.`,
+  stop: "멈추기", stopping: "멈추는 중…", stopUnclear: "아직 일하고 있을 수 있어요. 터미널을 보세요.", delivered: "전달됨",
+  why: {
+    question: "못 보냈어요. 답을 기다리는 질문이 있어요.", draft: "못 보냈어요. 터미널 입력 줄에 누가 쓰던 글이 있어요.", no_input: "못 보냈어요. 터미널에 다른 화면이 떠 있어요.",
+    no_agent: "못 보냈어요. 여기에 에이전트가 없어요.", conversation: "못 보냈어요. 터미널이 다른 대화로 넘어갔어요.", working: "못 바꿨어요. 에이전트가 일하는 중이에요. 쉴 때 다시 하세요.", failed: "못 보냈어요.",
+  },
+  modelAndEffort: "모델과 추론", changeModel: "모델 바꾸기", chooseModel: "모델 고르기", effort: (level) => `추론 강도: ${level}`, changing: { model: "모델 바꾸는 중…", effort: "추론 강도 바꾸는 중…" }, model: "모델", reasoning: "추론 강도",
+  searchModels: "모델 검색", clearSearch: "모델 검색어 지우기", allModels: "모든 모델", favorites: "즐겨찾기", filterModels: "모델 필터", noFavorites: "모델 옆의 별표를 누르면 여기에 나와요.", star: (name) => `${name} 즐겨찾기에 추가`,
+  unstar: (name) => `${name} 즐겨찾기에서 빼기`, showLess: "접기", lines: (n) => `${n}줄`, allLines: (n) => `${n}줄 모두 보기`, wholeMessage: "전체 메시지 보기", failedOnes: (n) => `실패 ${n}개`, thinking: "생각",
+  told: { note: "참고", tip: "팁", important: "중요", warning: "경고", caution: "주의" }, usual: "기본", keepsModel: (agent) => `${agent}는 고른 값을 새 세션의 기본값으로도 저장할 수 있어요.`, readingModels: "모델 목록을 읽는 중…",
+  modelsUnread: "에이전트의 모델 목록을 읽지 못했어요.", changeUnclear: "바뀌었는지 확인하지 못했어요. 터미널을 확인하세요.",
+  notChanged: {
+    question: "못 바꿨어요. 답을 기다리는 질문이 있어요.", draft: "못 바꿨어요. 터미널 입력 줄에 누가 쓰던 글이 있어요.", no_input: "못 바꿨어요. 터미널에 다른 화면이 떠 있어요.",
+    no_agent: "못 바꿨어요. 여기에 에이전트가 없어요.", conversation: "못 바꿨어요. 터미널이 다른 대화로 넘어갔어요.", working: "못 바꿨어요. 에이전트가 일하는 중이에요. 쉴 때 다시 하세요.", failed: "못 바꿨어요.",
+  },
+};
+
+/** Every word this part says: its own, and those all of Ovis has. */
+export const t = { ...all, ...language === "ko" ? ko : en };
