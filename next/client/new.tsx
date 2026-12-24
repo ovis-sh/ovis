@@ -1,6 +1,6 @@
 import { ChevronLeft, ExternalLink, Folder as FolderIcon, FolderOpen, History } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { type Agents, type Change, Changed, type Conversations, Failure, type Folder } from "../protocol/v1.ts";
+import { type Agents, type Change, Changed, type Conversations, Failure, type Folder, type Workspace } from "../protocol/v1.ts";
 import { nameOf, read } from "./box/files.ts";
 import { ROW } from "./box/frame.tsx";
 import { cameFrom, go } from "./go.ts";
@@ -44,26 +44,26 @@ const CHOICE = "flex min-h-9 max-w-full items-center gap-2 rounded-md border bor
 
 const Field = ({ label, children }: { label: string; children: ReactNode }) => <section className="flex min-w-0 flex-col gap-2"><h2 className="text-sm text-dim">{label}</h2>{children}</section>;
 
-function Form({ pc, workspace, children }: { pc: PcView; workspace: { id: string; folder?: string | undefined } | undefined; children: ReactNode }) {
+function Form({ pc, workspace, children }: { pc: PcView; workspace: Workspace | undefined; children: ReactNode }) {
   const known = recent(pc);
-  const [folder, setFolder] = useState(workspace?.folder ?? known[0] ?? "~"), [browsing, setBrowsing] = useState(false);
+  const [folder, setFolder] = useState(workspace ? workFolder(pc, workspace) : known[0] ?? "~"), [browsing, setBrowsing] = useState(false);
   const agents = useAgents(pc), [picked, setPicked] = useState(() => recall(AGENT));
   // the one that was started last may not be on this PC
   const agent = picked === "" ? "" : agents?.some(({ id }) => id === picked) ? picked : agents?.[0]?.id ?? "";
-  const [state, setState] = useState<"" | "starting" | { failed: string }>(""), [made, setMade] = useState<string | null>(null);
+  const [state, setState] = useState<"" | "starting" | { failed: string; unsure?: boolean }>(""), [made, setMade] = useState<string | null>(null);
   const live = pc.connection === "live", starting = state === "starting" || made !== null;
   // the terminal is shown as soon as the PC tells of it
   useEffect(() => { if (made !== null && paneOf(pc, made)) go(linkTo(pc, made), true); });
 
   const start = async (earlier?: Earlier): Promise<void> => {
     const chosen = earlier ? { agent: earlier.agent.id, resume: earlier.resume } : agent ? { agent } : undefined;
-    const change: Change = { ...workspace ? { do: "new_tab", workspace: workspace.id, folder } : { do: "new_workspace", folder }, ...chosen ? { start: chosen } : {} };
+    const change: Change = { ...workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...chosen ? { start: chosen } : {} };
     setState("starting");
     if (!earlier) remember(AGENT, agent!);
     try {
       const answer = await fetch(`${pc.address}/v1/layout`, { method: "POST", body: JSON.stringify(change) }), said: unknown = await answer.json().catch(() => null);
       if (answer.ok) setMade(Changed.parse(said).pane); else setState({ failed: Failure.safeParse(said).data?.error.message ?? t.notDone });
-    } catch { setState({ failed: t.maybeStarted }); }
+    } catch { setState({ failed: t.maybeStarted, unsure: true }); }
   };
 
   return (
@@ -92,17 +92,20 @@ function Form({ pc, workspace, children }: { pc: PcView; workspace: { id: string
       <footer className="flex-none border-t border-hair bg-chrome pb-safe">
         <div className="mx-auto flex max-w-176 items-center gap-3 px-safe-4 py-2.5">
           <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? t.starting : typeof state === "object" ? <span className="text-blocked">{state.failed}</span> : !live && t.noConnection}</p>
-          <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || !folder || agents === null}>{t.start}</button>
+          <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || (!folder && !workspace) || agents === null}>{typeof state === "object" && state.unsure ? t.startAnyway : t.start}</button>
         </div>
       </footer>
     </form>
   );
 }
 
+/** Where a workspace works; "" where neither it nor a terminal in it says so. */
+const workFolder = (pc: PcView, workspace: Workspace): string => workspace.folder ?? panesOf(pc, workspace)[0]?.folder ?? "";
+
 /** The folders that are open on a PC, the one that was looked at last first. */
 function recent(pc: PcView): string[] {
   const seen = viewed(), rank = (panes: readonly string[]): number => { const at = seen.findIndex((key) => panes.some((pane) => key === `${pc.address}|${pane}`)); return at < 0 ? seen.length : at; };
-  const all = workspacesOf(pc).map((one) => ({ folder: one.folder ?? panesOf(pc, one)[0]?.folder, rank: rank(one.panes) })).sort((a, b) => a.rank - b.rank);
+  const all = workspacesOf(pc).map((one) => ({ folder: workFolder(pc, one), rank: rank(one.panes) })).sort((a, b) => a.rank - b.rank);
   return [...new Set(all.flatMap(({ folder }) => folder ? [folder] : []))];
 }
 
@@ -138,7 +141,7 @@ function Talks({ pc, folder, onPick }: { pc: PcView; folder: string; onPick: (ea
 
 /** The folders in a folder: a tap goes into one, which is then the one that is meant. */
 function Browse({ pc, at, onPick }: { pc: PcView; at: string; onPick: (folder: string) => void }) {
-  const [folder, setFolder] = useState<Folder | null>(null), [why, setWhy] = useState<string | null>(null);
+  const [folder, setFolder] = useState<Folder | null>(null), [why, setWhy] = useState<string | null>(null), live = pc.connection === "live";
   useEffect(() => {
     const stop = new AbortController(), timer = setTimeout(() => {
       read(pc.address, null, at || "~", stop.signal).then((opened) => {
@@ -147,7 +150,7 @@ function Browse({ pc, at, onPick }: { pc: PcView; at: string; onPick: (folder: s
       }, () => { if (!stop.signal.aborted) setWhy("connection"); });
     }, folder ? 200 : 0);
     return () => { clearTimeout(timer); stop.abort(); };
-  }, [pc.address, at]);
+  }, [pc.address, at, live]);
   const above = folder && /^(.*[\\/])[^\\/]+[\\/]?$/.exec(folder.path)?.[1], slash = folder?.path.includes("\\") ? "\\" : "/";
   return <div className="max-h-72 overflow-y-auto overscroll-contain rounded-md border border-line p-1">
     {why && <p className="p-2 text-sm text-dim" role="alert">{t.noFile[why as keyof typeof t.noFile] ?? t.noFile.failed}</p>}

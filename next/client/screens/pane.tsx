@@ -73,14 +73,17 @@ export function PaneScreen(props: ScreenProps) {
     change(home, (all) => withOpen(all, { pane: place.pane, at: of ? fixed(of, at) : at }, { from: from === undefined ? undefined : Number(from), busy: [...busy.current], instead: link.dataset["replace"] !== undefined }));
   }
 
-  const [closing, setClosing] = useState<{ id: string; failed?: string } | null>(null);
+  const [closing, setClosing] = useState<{ id: string; failed?: string; sent?: true } | null>(null);
   /** Ends all that runs in the workspace. Nobody stays at a pane that is gone. */
   async function close(id: string): Promise<void> {
+    if (closing?.sent) return;
+    const from = location.pathname;
+    setClosing({ id, sent: true });
     const why = await fetch(`${address}/v1/layout`, { method: "POST", body: JSON.stringify({ do: "close_workspace", workspace: id } satisfies Change) })
       .then(async (answer) => answer.ok ? null : (await answer.json() as Failure).error.message).catch(() => t.noConnection);
-    if (why !== null) return setClosing({ id, failed: why });
-    setClosing(null);
-    go("/next/", true);
+    // whoever did not wait for it is elsewhere, or asked about another one since
+    setClosing((now) => now?.sent && now.id === id ? why === null ? null : { id, failed: why } : now);
+    if (why === null && location.pathname === from) go("/next/", true);
   }
 
   const changes = useChanges(pc, narrow ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
