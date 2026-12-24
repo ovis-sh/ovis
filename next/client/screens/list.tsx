@@ -1,7 +1,6 @@
-import { Bell, BellRing, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Plus, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Plus, Search } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
-import { alertsOn, canAlert, turnOff, turnOn } from "../alerts.ts";
 import { Edge, useSize } from "../edge.tsx";
 import { go } from "../go.ts";
 import { useKey } from "../keys.ts";
@@ -179,10 +178,9 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
       </section>}
       {newHere && !away && <newHere.NewHere />}
       <footer className="flex-none px-safe-3 pb-safe">
-        <div className="relative flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
+        <div className="flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
           <SettingsLink size={18} on={all.some(({ connection }) => connection === "live")} />
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
-          <AlertSwitch />
           {wanted !== null ? <input ref={field} autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={({ target: { value } }) => { if (wanted === "" && value !== "") used("sidebar_filter"); setWanted(value); }}
             onKeyDown={({ key, nativeEvent }) => {
               if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
@@ -195,25 +193,6 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
       </footer>
     </section>
   );
-}
-
-/** Turns the alerts on or off, on this device. It stands here until the settings have their window. */
-function AlertSwitch() {
-  const [on, setOn] = useState(alertsOn), [said, setSaid] = useState("");
-  useEffect(() => { const timer = setTimeout(() => setSaid(""), 4_000); return () => clearTimeout(timer); }, [said]);
-  // another window turned them on or off, perhaps one of the old client
-  useEffect(() => { const heard = (): void => setOn(alertsOn()); window.addEventListener("storage", heard); return () => window.removeEventListener("storage", heard); }, []);
-  const turn = async (): Promise<void> => {
-    try {
-      const now = on ? (await turnOff(), false) : await turnOn();
-      setOn(now);
-      setSaid(now ? t.alertsOn : on ? t.alertsOff : t.alertsBlocked);
-    } catch (error) { console.warn(error); setSaid(t.alertsFailed); }
-  };
-  return canAlert() && <>
-    <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.alerts} title={t.alerts} aria-pressed={on} onClick={() => void turn()}>{on ? <BellRing size={18} /> : <Bell size={18} />}</button>
-    <p role="status" className="absolute right-3 z-2 bg-chrome py-2 text-xs text-dim empty:hidden">{said}</p>
-  </>;
 }
 
 /** A head that folds what stands under it. */
