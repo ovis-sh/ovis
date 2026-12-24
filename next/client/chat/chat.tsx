@@ -48,7 +48,7 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
   // what the browser did to the place is only to be told from a finger before other rows come in
   const settled = useRef((): unknown => null), subscribe = useCallback((changed: () => void) => reader.subscribe(() => { settled.current(); changed(); }), [reader]);
   const view = useSyncExternalStore(subscribe, reader.view);
-  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow, under } = useReading(scroller, content, key), passage = usePassage();
+  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow, under, marking } = useReading(scroller, content, key), passage = usePassage();
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
 
   // what goes on in the background is no turn any more
@@ -80,7 +80,7 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
   // where somebody went to what they had found: its last turn goes on in what is left out
   const apart = view?.apart, rows = useMemo(() => apart ? [...rowsOf(apart.entries, [], { resting: false, thinking: settings.thinking, begun: apart.before === null }), GAP, ...own] : own, [apart, own]);
   const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, newest = rows.findLast(({ kind }) => kind !== "foot");
-  if (key !== null && newest && (atEnd || !seen.has(key))) seen.set(key, newest.id);
+  if (key !== null && newest && ((atEnd && !marking.current) || !seen.has(key))) seen.set(key, newest.id);
 
   const read = useCallback((what: "older" | "between", how: Promise<void>): void => { setReading(what); void how.finally(() => setReading(null)); }, []);
   const readOlder = useCallback((): void => read("older", reader.older()), [reader, read]);

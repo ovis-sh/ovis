@@ -1290,13 +1290,26 @@ export const WAYS: Ways = {
     await until(() => inView(page.getByText("News 3")));
     await more(4);
     await until(() => inView(page.getByText("News 7")));
+    // the way down is one, though the words stay marked
+    await page.getByText("News 7").evaluate((element) => { getSelection()!.selectAllChildren(element); });
+    await more(20);
+    await page.getByRole("button", { name: "New below" }).evaluate((button) => { (button as unknown as { click(): void }).click(); });
+    await until(() => inView(page.getByText("News 23")));
+    await more(24);
+    await until(() => inView(page.getByText("News 27")));
+    // whoever goes away with words marked at the end comes back to it
+    await page.getByText("News 27").evaluate((element) => { getSelection()!.selectAllChildren(element); });
+    for (const pane of ["export", "pay"]) { await page.getByRole("link", { name: /^Back/ }).tap(); await page.locator(`.agents a[href='/next/pane/${pane}']`).first().tap(); await page.waitForURL(`**/pane/${pane}`); }
+    await more(28);
+    await until(() => inView(page.getByText("News 31")));
+    await page.evaluate(() => getSelection()!.removeAllRanges());
     // who went elsewhere meanwhile stays there
-    const other = page.getByText("News 6");
+    const other = page.getByText("News 30");
     await other.evaluate((element) => { getSelection()!.selectAllChildren(element); });
     await show(page.getByText("Line 20."));
     const there = await rest(page.getByText("Line 20."));
     await page.evaluate(() => getSelection()!.removeAllRanges());
-    await more(8);
+    await more(32);
     const still = await rest(page.getByText("Line 20."));
     ok(Math.abs(still - there) <= 2, `${there}, and after the news ${still}`);
   } },

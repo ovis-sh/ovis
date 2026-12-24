@@ -1,6 +1,6 @@
 import type { Records } from "../agents/agent.ts";
 import { runProgram } from "../agents/models.ts";
-import type { AsideAnswer, AsideQuestion } from "../protocol/v1.ts";
+import { type AsideAnswer, type AsideQuestion, isSaid } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 
 /** Each is a whole agent at work. */
@@ -75,7 +75,7 @@ export class Asides {
 /** How a conversation ends, in the words of both. */
 async function ended(records: Records, record: string): Promise<string> {
   const { entries } = (await records.read(record))!;
-  return newest(entries.flatMap((entry) => (entry.type === "user" || entry.type === "text") && entry.text !== "" ? [`${entry.type === "user" ? "User" : "Assistant"}: ${entry.text.length > 3_000 ? `${entry.text.slice(0, 3_000)}…` : entry.text}`] : []));
+  return newest(entries.flatMap((entry) => isSaid(entry) && entry.text !== "" ? [`${entry.type === "user" ? "User" : entry.type === "text" ? "Assistant" : "Message from another session"}: ${entry.text.length > 3_000 ? `${entry.text.slice(0, 3_000)}…` : entry.text}`] : []));
 }
 /** The last of `parts` that there is room for. */
 function newest(parts: readonly string[]): string {

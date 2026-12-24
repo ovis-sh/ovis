@@ -3,6 +3,7 @@ import { Fragment, type ReactNode, useContext, useEffect, useRef, useState } fro
 import type { Detail } from "../../protocol/v1.ts";
 import { withoutPart } from "../box/files.ts";
 import { t } from "./words.ts";
+import { type Asked, askedIn, chosenIn, NOTED } from "./asked.ts";
 import { copy } from "../copy.ts";
 import { Drawing, isDrawing } from "./drawing.tsx";
 import { BoxAddress } from "./markdown.tsx";
@@ -93,30 +94,12 @@ function Plan({ steps }: { steps: readonly Record<string, unknown>[] }) {
   })}</ul>;
 }
 
-interface Asked { header: string; question: string; options: { label: string; description: string; preview: string }[]; /** null where the answer does not say. */ answer: string[] | null }
-/** What an agent asked with its tool for that, and what was answered: Claude Code writes `"question"="answer"`, Codex the answers by the id of each. */
-export function askedIn(input: Given, answer: string): Asked[] | null {
-  const list: unknown[] = Array.isArray(input["questions"]) ? input["questions"] : Array.isArray(input["choices"]) ? [{ question: input["question"], options: input["choices"] }] : [], text = (value: unknown): string => typeof value === "string" ? value : "";
-  let byId: Record<string, { answers?: unknown } | undefined> = {};
-  try { byId = Object(JSON.parse(answer)?.answers); } catch { /* words */ }
-  const asked = list.map((one): Asked => {
-    const { id, header, question, options } = Object(one), own = byId[text(id)]?.answers, head = `"${text(question)}"="`, at = answer.indexOf(head);
-    const [, said] = at < 0 ? [] : /^([^]*?)"(?=, "|\. |\.?$| (?:user notes|selected preview):)/.exec(answer.slice(at + head.length)) ?? [];
-    return {
-      header: text(header), question: text(question), answer: Array.isArray(own) ? own.map(String) : said === undefined ? null : [said],
-      options: (Array.isArray(options) ? options : []).map((option) => typeof option === "string" ? { label: option, description: "", preview: "" } : { label: text(option?.label), description: text(option?.description), preview: text(option?.preview) }),
-    };
-  });
-  return asked.length > 0 && asked.every(({ question, options }) => question && options.every(({ label }) => label)) ? asked : null;
-}
-
-/** Each question with its choices. Several that were chosen stand in one answer, with somebody's own words among them. */
-const Questions = ({ asked }: { asked: readonly Asked[] }) => <ol className="flex flex-col gap-3 px-3 py-2 font-sans text-sm">{asked.map(({ header, question, options, answer }, i) => {
-  const all = answer?.map((said) => `, ${said}, `) ?? [], isChosen = (label: string): boolean => all.some((said) => said.includes(`, ${label}, `));
-  const own = options.reduce((left, { label }) => left.replace(`, ${label}, `, ", "), all.join("").replaceAll(", , ", ", ")).replace(/^[, ]+|[, ]+$/g, "").replace(/^user_note: /, "");
+/** Each question with its choices, and what somebody said to it. */
+const Questions = ({ asked }: { asked: readonly Asked[] }) => <ol className="flex flex-col gap-3 px-3 py-2 font-sans text-sm">{asked.map((one, i) => {
+  const { header, question, options } = one, { labels, own } = chosenIn(one);
   const line = (label: string, chosen: boolean, more?: ReactNode): ReactNode => <li key={label} className={`flex gap-2 ${chosen ? "" : "text-dim"}`}>{chosen ? <Check size={13} className="mt-1 flex-none text-done" /> : <Circle size={13} className="mt-1 flex-none" />}<div className="min-w-0 flex-1 wrap-anywhere">{chosen && <span className="sr-only">{words.answer} </span>}{label}{more}</div></li>;
   return <li key={i}>{header && <p className="text-xs text-dim">{header}</p>}<p className="font-medium wrap-anywhere whitespace-pre-wrap text-strong">{question}</p>
-    <ul className="mt-1.5 flex flex-col gap-1">{options.map(({ label, description, preview }) => line(label, isChosen(label), <>{description && <p className="text-xs text-dim">{description}</p>}{preview && <pre className="mt-1 overflow-x-auto overscroll-x-contain rounded-sm bg-raised p-2 text-xs/normal"><Drawing text={preview} /></pre>}</>))}{own && line(own, true)}</ul></li>;
+    <ul className="mt-1.5 flex flex-col gap-1">{options.map(({ label, description, preview }) => line(label, labels.includes(label), <>{description && <p className="text-xs text-dim">{description}</p>}{preview && <pre className="mt-1 overflow-x-auto overscroll-x-contain rounded-sm bg-raised p-2 text-xs/normal"><Drawing text={preview} /></pre>}</>))}{own && line(own, true)}</ul></li>;
 })}</ol>;
 
 /** What a tool was given, the way a person reads it: a command, a change, a question, a plan, a file, or else each thing by its name. null where its line said all of it. `whole`: what came of it stands there too. */
@@ -131,7 +114,7 @@ function given(input: Given, summary: string, answer: string, ok: boolean | null
   const edits = (list(input["edits"]) ?? [input]).filter((edit) => [...was, ...is].some((name) => typeof edit[name] === "string"));
   if (edits.length > 0) return { shown: <>{head}{edits.map((edit, i) => <Lines key={i} lines={linesOf(named(was, edit) ?? "", named(is, edit) ?? "")} />)}</>, whole: ok === true };
   const asked = askedIn(input, answer);
-  if (asked) return { shown: <Questions asked={asked} />, whole: asked.every(({ answer }) => answer) && !/" (?:user notes|selected preview):/.test(answer) };
+  if (asked) return { shown: <Questions asked={asked} />, whole: asked.every(({ answer }) => answer) && !NOTED.test(answer) };
   const steps = list(input["todos"]) ?? list(input["plan"]);
   if (steps) return { shown: <Plan steps={steps} /> };
   // a script says more than the first command it runs
