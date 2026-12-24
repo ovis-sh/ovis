@@ -173,7 +173,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
       {newHere && !away && <newHere.NewHere />}
       <footer className="flex-none border-t border-line pb-safe">
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">
-          <SettingsLink size={16} />
+          <SettingsLink size={16} on={all.some(({ connection }) => connection === "live")} />
           <PcButton {...{ all, pcs, on, own }} backAt={(pc) => lastOf(workspacesOf(pc).flatMap((workspace) => allOf(pc, workspace)))} />
           <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} /><Usage pcs={all.filter(({ twin }) => !twin)} /></div>
         </div>

@@ -1,6 +1,7 @@
 import { Entity, Event, keyOf, known, type OtherPc, type Pc } from "../protocol/v1.ts";
 import { Stream } from "../protocol/stream.ts";
 import { fetch, type Reached } from "./way.ts";
+import { Writings } from "./writing.ts";
 
 /** What the client knows of a PC, and what the list of the PC the page came from says of it. A lost connection leaves `entities` as they were, and `seen` says of when they are. */
 export interface PcView extends Pick<OtherPc, "server" | "way" | "update"> {
@@ -46,16 +47,19 @@ export class PcConnection {
   #brief = new Map<string, ReturnType<typeof setTimeout>>();
   #changed = new Set<() => void>();
   readonly #stream: Stream;
+  readonly #writings: Writings;
 
   /** `before` is what was kept of each PC, by its address. */
   constructor(private of: Reached = HERE, retryMs?: number, private readonly before = new Map<string, PcKept>(), /** The accounts are shown on this device. */ usage = false) {
     this.#place();
+    this.#writings = new Writings(of.address);
     // of the PCs this device reaches by itself only the first is asked for others: the same ones may stand behind each
-    const asked = [...of.id === null ? ["others"] : [], ...usage ? ["usage"] : []].join("&");
-    this.#stream = new Stream((signal) => fetch(`${of.address}/v1/events${asked && `?${asked}`}`, { signal }), {
+    const asked = `${of.id === null ? "others&" : ""}${usage ? "usage&" : ""}`;
+    this.#stream = new Stream((signal) => fetch(`${of.address}/v1/events?${asked}${this.#writings.begins()}`, { signal }), {
       word: () => { for (const view of this.#known.values()) if (view.connection === "live") view.seen = Date.now(); },
-      event: (said) => this.#hear(said),
+      event: (said) => { this.#writings.opened(); this.#hear(said); },
       end: (answer) => {
+        this.#writings.ended();
         const out = answer?.status === 401 || answer?.status === 403;
         for (const view of [...this.#known.values()]) {
           if (view.address === of.address && answer?.status === 409) this.#lose(view.address, "update");
@@ -80,6 +84,7 @@ export class PcConnection {
 
   close(): void {
     this.#stream.close();
+    this.#writings.ended();
     for (const timer of this.#brief.values()) clearTimeout(timer);
   }
 
@@ -119,8 +124,7 @@ export class PcConnection {
 
   #hear(said: unknown): void {
     const event = Event.safeParse(said);
-    // a newer PC's event of a kind this client does not know
-    if (!event.success) return;
+    if (!event.success) return this.#writings.hear(said);
     const { data } = event, address = data.pc === undefined ? this.of.address : this.#behind(data.pc);
     if (data.type === "away") return this.#lose(address, data.why);
     const before = this.#at(address).entities, told = byKey(data.type === "all" ? data.entities : data.put), pc = told.get("pc") as Pc | undefined;
