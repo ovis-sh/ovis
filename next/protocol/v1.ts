@@ -222,7 +222,8 @@ export type Detail = z.infer<typeof Detail>;
  *
  *   viewer         an id this viewer makes up and keeps while it shows the terminal, over every connection it needs for that
  *   seen           how many frames of the screen it has shown so far: the binary ones, `screen` and `shown`. It comes back
- *   columns, rows  what it has room for. `fit`: the terminal is to have that size, "always", or only where nobody else looks
+ *   columns, rows  what it has room for. `fit`: the terminal is to have that size, "always", or "alone": where nobody
+ *                  else looks when it is opened, and as long as nobody does on the PC itself
  *   history        so many lines of what is above the screen, where the runtime has them
  *   take           from whoever has the terminal open, where the runtime gives it to one only (`end`, "taken")
  */
