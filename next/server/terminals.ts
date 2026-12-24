@@ -63,6 +63,11 @@ const REPORTS = ["[<", "[M", "[?", "[I", "[O", "]1"].map((start) => `\x1b${start
 /** A mouse on its way over the terminal, or its wheel, 32 and 64 in its report: nobody has done anything there yet. */
 const passes = (bytes: Uint8Array): boolean => (Number(/^\p{Cc}\[<(\d+);/u.exec(new TextDecoder().decode(bytes.subarray(0, 8)))?.[1]) & 96) > 0;
 
+/** The focus, and what a mouse on its way or its wheel leaves, as `passes` says. */
+const BY_ITSELF = new RegExp(`${"\x1b"}\\[(?:[IO]|<(\\d+);\\d+;\\d+[Mm])`, "g");
+/** Whether somebody did something with that: typed, or pressed the mouse. All of it counts, not how it begins. */
+export const isDone = (bytes: Uint8Array): boolean => Buffer.from(bytes).toString("latin1").replace(BY_ITSELF, (report, button?: string) => button === undefined || (Number(button) & 96) > 0 ? "" : report) !== "";
+
 /** The terminals people look at and type into, each open once for all of them. */
 export class Terminals {
   readonly #rooms = new Map<string, Room>();
