@@ -17,7 +17,7 @@ export function runs(screen: Screen, recorded: Runs | null): Runs {
   const [, name, effort] = [...Bun.stripANSI(screen).matchAll(/^ {2}(\S[^·\n]*?) (default|none|minimal|low|medium|high|xhigh|max|ultra|persistent)(?: Fast)? · /gm)].at(-1) ?? [];
   if (!name) return recorded ?? {};
   const id = name.toLowerCase().replaceAll(" ", "-");
-  return { model: { id, name: modelOf(id).name === id ? name : name.replace(/^gpt/, "GPT") }, effort: effort === "default" ? null : effort! };
+  return { ...recorded, model: { id, name: modelOf(id).name === id ? name : name.replace(/^gpt/, "GPT") }, effort: effort === "default" ? null : effort! };
 }
 
 /** A row's name, without what stands behind it. */

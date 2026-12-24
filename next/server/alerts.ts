@@ -253,8 +253,8 @@ const WORDS = {
   ko: { finished: "다 끝났어요.", failed: "오류로 멈췄어요", question: "답을 기다려요", yes: "예", no: "아니요" },
 };
 
-function alertOf(of: Source, { kind, mark, pane, question }: Call, { language, answers }: { language: "en" | "ko"; answers: boolean }, since: number | undefined): Alert {
-  const words = WORDS[language], title = [...of.id === null ? [] : [of.name], pane.title || pane.agent?.name || "Ovis"].join(" · ");
+function alertOf(of: Source, { kind, mark, pane, question }: Call, { language, answers }: { language: string; answers: boolean }, since: number | undefined): Alert {
+  const words = language === "ko" ? WORDS.ko : WORDS.en, title = [...of.id === null ? [] : [of.name], pane.title || pane.agent?.name || "Ovis"].join(" · ");
   const base = { language, tag: tagOf(of, pane), mark, ...of.id !== null && { pc: of.id }, pane: pane.id, title: short(title, 200), since };
   if (!question) return { kind: "call", ...base, text: short(pane.said ?? (words[kind]), MOST_TEXT) };
   const whole = [question.text, question.about ?? ""].map((text) => text.trim()).filter(Boolean).join("\n");
