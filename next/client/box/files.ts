@@ -1,4 +1,4 @@
-import type { Changes, Failure, Folder, NamedFiles, Pane } from "../../protocol/v1.ts";
+import type { Changes, Failure, NamedFiles, Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 import { linkTo } from "../pcs.ts";
 import { fetch } from "../way.ts";
@@ -29,9 +29,9 @@ export function addressOf(pc: PcView, pane: string, named: string, folder = ""):
 export const pictureOf = (pc: string, pane: string, named: string, folder = ""): string | null =>
   /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(named) ? urlOf(pc, pane, from(folder, named), { meant: "", ...!WHOLE.test(named) && { named } }) : null;
 
-/** `a.ts:12`, `a.ts:12:5` and `a.ts#L12` are a file and the line in it. */
+/** `a.ts:12`, `a.ts:12:5`, `a.ts:12-20` and `a.ts#L12` are a file and the line in it. */
 export function placed(at: string): { path: string; line: number | null } {
-  const [, path, colon, hash] = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(at) ?? [];
+  const [, path, colon, hash] = /^(.+?)(?::(\d+)(?:[:-]\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(at) ?? [];
   return path === undefined ? { path: at, line: null } : { path, line: Number(colon ?? hash) };
 }
 /** The file a link leads to, without the heading in it. What stays: a line, `a.ts#L12`, and names with the sign in them, `C#/a.md` and `notes#1.md`. */
@@ -68,34 +68,8 @@ export function fixed(pane: Pane, at: string): string {
 /** Without a `pane` the path has to begin somewhere. */
 export const urlOf = (pc: string, pane: string | null, path: string, more: Record<string, string> = {}): string => `${pc}/v1/files?${new URLSearchParams({ path, ...pane === null ? {} : { pane }, ...more })}`;
 
-export type Opened =
-  /** `takes`: new files and folders may be made in it from this pane. */
-  | { kind: "folder"; folder: Folder; takes: boolean }
-  /** `ends`: how its lines end on the PC; here each ends in "\n", as in the field where it is edited. */
-  | { kind: "text"; text: string; tag: string; ends: "\n" | "\r\n"; editable: boolean }
-  | { kind: "image" | "video" | "audio" | "pdf" | "other"; tag: string }
-  /** `files`: those that may be meant by a name where nothing is; `more`: there may be more of them. */
-  | { kind: "none"; why: string; files?: readonly string[]; more?: boolean };
-
-const refusalOf = async (answer: Response): Promise<Partial<Failure["error"]>> => ((await answer.json().catch(() => null)) as Failure | null)?.error ?? {};
+export const refusalOf = async (answer: Response): Promise<Partial<Failure["error"]>> => ((await answer.json().catch(() => null)) as Failure | null)?.error ?? {};
 const whyOf = async (answer: Response): Promise<string> => (await refusalOf(answer)).code ?? "failed";
-
-/** `named`: the path as a text of the pane has it, by which the PC looks for it where nothing is. */
-export async function read(pc: string, pane: string | null, path: string, signal?: AbortSignal, named?: string): Promise<Opened> {
-  const answer = await fetch(urlOf(pc, pane, path, named === undefined ? {} : { named }), signal ? { signal } : {});
-  if (!answer.ok) { const { code = "failed", files = [], more = false } = await refusalOf(answer); return { kind: "none", why: code, files, more }; }
-  const type = answer.headers.get("content-type")?.split(";")[0] ?? "", tag = answer.headers.get("etag") ?? "", puts = (answer.headers.get("allow") ?? "").includes("PUT");
-  if (type === "application/json") return { kind: "folder", folder: await answer.json() as Folder, takes: puts };
-  if (type !== "text/plain") {
-    void answer.body?.cancel();
-    const [kind] = type.split("/");
-    return { kind: type === "application/pdf" ? "pdf" : kind === "image" || kind === "video" || kind === "audio" ? kind : "other", tag };
-  }
-  // the mark some programs begin a text with is part of it: `text()` would lose it
-  const raw = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await answer.arrayBuffer()), text = raw.replace(/\r\n?/g, "\n"), ends = raw.includes("\r\n") ? "\r\n" : "\n";
-  // with ends of both kinds every line would change by one that is edited
-  return { kind: "text", text, tag, ends, editable: puts && raw === text.replace(/\n/g, ends) };
-}
 
 /** Saves `text` over the one with `tag`, and answers the new tag, or why not. */
 export async function save(pc: string, pane: string, path: string, text: string, tag: string): Promise<{ tag: string } | { why: string }> {

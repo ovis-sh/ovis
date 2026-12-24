@@ -7,7 +7,6 @@ import { oldName, oldPane, recall, remember } from "./remember.ts";
 import { fits, runOf } from "./run.ts";
 import { onHidden, saved, settings, touch } from "./settings.ts";
 import { HOME, isElsewhere, isReached, type Reached, reached } from "./way.ts";
-import { t } from "./words.ts";
 import { lastOf, viewed } from "./workspaces.ts";
 
 const KEEP_EVERY_MS = 1_000;
@@ -30,6 +29,8 @@ export class Pcs {
     this.#open();
     reached?.follow(this.#open);
     onHidden(this.#tell);
+    // why a PC is not reached is another matter then
+    for (const turned of ["online", "offline"]) window.addEventListener(turned, this.#tell);
   }
 
   readonly views = (): readonly PcView[] => this.#views ??= arranged(this.#known());
@@ -111,8 +112,6 @@ export function shownOf(pcs: readonly PcView[]): readonly PcView[] {
 export const isOn = ({ connection, brief }: PcView): boolean => connection === "live" || brief;
 /** It does not answer, and that is not for this device having no connection: what stood there last asks nobody now. */
 export const isAway = (pcs: readonly PcView[], pc: PcView): boolean => !isOn(pc) && pc.connection !== "connecting" && (isSaid(pc) || pcs.some(isOn));
-/** Why there is nothing to see of a pane of `pc`, which may not be in the list. */
-export const whyNone = (pcs: readonly PcView[], pc = ownOf(pcs)): string => isOn(pc) ? t.gone : t.connection[pc.connection];
 
 /** What is pinned, in its order, each with the PC it is on: the one the page belongs to keeps that for all of them, as in today's Ovis. */
 export const pinsIn = (pcs: readonly PcView[]): (Pin & { on: PcView })[] => (pcOf(ownOf(pcs))?.pins ?? []).flatMap((pin) => {
