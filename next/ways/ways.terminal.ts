@@ -918,7 +918,7 @@ export const TERMINAL_WAYS: Ways = {
     await Bun.sleep(300);
     const told = pay.sizes.length, beside = side.sizes.length;
     // it is caught on its way
-    await page.evaluate(() => { const own = Element.prototype.animate; Element.prototype.animate = function (...given) { const move = own.apply(this, given); move.playbackRate = 0.1; return move; }; });
+    await page.evaluate(() => { const own = Reflect.get(Element.prototype, "animate") as (this: Element, ...given: Parameters<Element["animate"]>) => Animation; Element.prototype.animate = function (...given) { const move = own.apply(this, given); move.playbackRate = 0.1; return move; }; });
     await left.getByRole("button", { name: "Split down" }).click();
     await see(added);
     await until(() => added.evaluate((card) => card.contains(document.activeElement)));
