@@ -134,23 +134,27 @@ export const brought: { terminal?: Readonly<Record<string, string>> } = {};
 
 /** Light or dark, as chosen or as the device is, and the colours, sizes and fonts chosen. Over once the page has its colours. */
 export function followTheme(): Promise<void> {
-  const dark = matchMedia("(prefers-color-scheme: dark)");
-  let shown: "dark" | "light", drawn = Promise.resolve();
-  // a phone's own bars, or that of the installed app's window, take the colour of the header beside them, and their signs what stands out on it
-  const bar = (): void => document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim());
-  const paint = (): void => {
+  const dark = matchMedia("(prefers-color-scheme: dark)"), { style, dataset } = document.documentElement;
+  let shown: "dark" | "light";
+  const paint = async (): Promise<void> => {
     const mode = shown = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode);
     // both halves of a pair have one name here
-    Object.assign(document.documentElement.dataset, { theme: ONE_SIDED[name] ?? mode, palette: name.replace(/-(?:latte|day)$/, "") });
-    bar();
-    // a theme file somebody brought along
-    const own = (saved("ovis:custom-themes") as Record<string, unknown> | null)?.[mode];
-    if (typeof own === "string") drawn = import("./own-theme.ts").then(({ draw }) => { if (shown === mode) { draw(mode, own); bar(); } })
-      .catch((error: unknown) => { console.warn(error); setTimeout(() => { if (shown === mode) paint(); }, 10_000); });
+    const palette = name.replace(/-(?:latte|day)$/, ""), own = (saved("ovis:custom-themes") as Record<string, unknown> | null)?.[mode];
+    dataset["theme"] = ONE_SIDED[name] ?? mode;
+    try {
+      // the style that every page has knows Codex alone
+      if (palette !== "codex") await import("./palettes.css");
+      if (shown !== mode) return;
+      dataset["palette"] = palette;
+      // a theme file somebody brought along
+      if (typeof own === "string") { const { draw } = await import("./own-theme.ts"); if (shown !== mode) return; draw(mode, own); }
+    } catch (error) { console.warn(error); setTimeout(() => { if (shown === mode) void paint(); }, 10_000); }
+    // a phone's own bars, or that of the installed app's window, take the colour of the header beside them, and their signs what stands out on it
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim());
   };
-  dark.addEventListener?.("change", paint);
-  paint();
-  const { style, dataset } = document.documentElement, { uiFont, chatFont } = settings;
+  dark.addEventListener?.("change", () => void paint());
+  const drawn = paint();
+  const { uiFont, chatFont } = settings;
   // ours draw the letters that a chosen font has not
   const withOurs = (font: string): string => `${font}, ${getComputedStyle(document.body).fontFamily}`;
   if (settings.uiScale !== 1) style.setProperty("--ui", String(settings.uiScale));
