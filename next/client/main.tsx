@@ -17,13 +17,14 @@ import type { PcKept, PcView } from "./pc.ts";
 import { ownOf, Pcs, seenWith, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
-import { List } from "./screens/list.tsx";
+import { List, useListMenu } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
-import { PaneScreen, useChat } from "./screens/pane.tsx";
+import { PaneScreen, useChat, usePaneMenu } from "./screens/pane.tsx";
 import { recall, remember } from "./remember.ts";
 import { followTheme, settings } from "./settings.ts";
 import { FIRST_HERE, HOME, screenAt, SERVED, unlock } from "./way.ts";
 import { language, t } from "./words.ts";
+import { worker } from "./worker.ts";
 import { view } from "./workspaces.ts";
 import "./style.css";
 
@@ -33,7 +34,7 @@ export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string
 /** Every screen beside the list and the path it stands at, after /next. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
   ...["/pane/:pane/file/:path", "/pane/:pane/web/:page", "/pane/:pane/changes"].flatMap((path) => [[path, BoxScreen], [`/pc/:pc${path}`, BoxScreen]] as const),
-  ["/new", NewScreen], ["/new/:workspace", NewScreen], ["/pc/:pc/new", NewScreen], ["/pc/:pc/new/:workspace", NewScreen],
+  ["/new", NewScreen], ["/pc/:pc/new", NewScreen], ...["/new/:workspace", "/new/:workspace/:earlier"].flatMap((path) => [[path, NewScreen], [`/pc/:pc${path}`, NewScreen]] as const),
   ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen], ["/pc/:pc/pane/:pane", PaneScreen], ["/pc/:pc/pane/:pane/:face", PaneScreen],
 ];
 
@@ -154,5 +155,7 @@ void start();
 setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
+  for (const menu of [useListMenu, usePaneMenu]) menu.want();
 }, navigator.serviceWorker?.controller ? 0 : 3_000);
-if (import.meta.env.PROD && SERVED) void navigator.serviceWorker?.register("/next/sw.js").catch((error: unknown) => { console.warn(error); });
+// it keeps this page for a time without a connection
+if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(({ active }) => active?.postMessage({ keep: `${HOME}/` })).catch((error: unknown) => { console.warn(error); });

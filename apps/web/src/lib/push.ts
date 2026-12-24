@@ -2,6 +2,7 @@ import type { AlertPrefs } from "../../../../packages/protocol/notify-policy.ts"
 import { ApiError } from "@ovis/sdk/host";
 import { fetchPushKey, registerPushSubscription, sendTestPush, unregisterPushSubscription } from "./api.ts";
 import { callNative, hasNativePlugin, PUSH_PLUGIN } from "./nativeApp.ts";
+import { visiting } from "./newScreens.ts";
 import { notificationState } from "./notifications.ts";
 import { recordConfirmation, recordTestFailure } from "./pushConfirm.ts";
 import { endOtherSubscriptions } from "./pushElsewhere.ts";
@@ -160,6 +161,15 @@ export function ensurePushSubscription(alerts?: AlertPrefs): Promise<string | nu
   return request;
 }
 
+/**
+ * The new screens (next/client/alerts.ts) subscribe with the same worker, so a device has one endpoint, and the PC alerts it
+ * for those that did so last. That is this app now, unless it was opened from them for something: the worker's own part for
+ * them tells the PC no new endpoint any more.
+ */
+async function fromNewScreens(): Promise<void> {
+  try { if (await caches.has("ovis-next")) await (await caches.open("ovis-next")).delete("/v1/alerts"); } catch {}
+}
+
 async function subscribeDevice(alerts?: AlertPrefs, handedOver: Recovered | null = null): Promise<string | null> {
   if (!pushSupported() || notificationState() !== "granted") return null;
   if (appPush()) return subscribeApp(alerts);
@@ -175,8 +185,10 @@ async function subscribeDevice(alerts?: AlertPrefs, handedOver: Recovered | null
   }
   subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
   if (handedOver !== null && handedOver.endpoint === subscription.endpoint && handedOver.alerts === alertsKey(alerts)) return subscription.endpoint;
+  const stays = visiting();
+  if (!stays) await fromNewScreens();
   try {
-    await registerPushSubscription(subscription.toJSON(), alerts);
+    await registerPushSubscription(subscription.toJSON(), alerts, stays);
   } catch (error) {
     if (!(error instanceof ApiError && error.code === "subscription_gone")) throw error;
     const retired = subscription.endpoint;
@@ -296,6 +308,7 @@ async function unsubscribeDevice(): Promise<void> {
     return;
   }
   if (!pushSupported()) return;
+  await fromNewScreens();
   const registration = await navigator.serviceWorker.getRegistration();
   const subscription = await registration?.pushManager.getSubscription();
   if (!subscription) return;
