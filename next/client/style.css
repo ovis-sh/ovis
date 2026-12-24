@@ -93,6 +93,8 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* what is far off the screen costs nothing until it comes near; its last height is remembered */
 /* a diagram that is measured in the page has words of this class */
 .row:not(tspan) { content-visibility: auto; contain-intrinsic-size: auto 7rem; }
+/* with a finger this one has no height at all, and coming near it would take all above it along */
+.row.ends { content-visibility: visible; }
 /* with a mouse the time and the copies of what it is on, with a finger those of what was tapped */
 .foot { opacity: 0; pointer-events: none; }
 .row[data-over] .foot, .foot:focus-within { opacity: 1; pointer-events: auto; }
