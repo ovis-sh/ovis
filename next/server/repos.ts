@@ -10,8 +10,8 @@ const LIMIT_MS = 500;
 
 /** Which repository each workspace is in, and on which branch. */
 export class Repos {
-  /** By workspace, the checkout its folder was in when it was first seen: a shell that goes elsewhere moves no row of anybody's list. */
-  #checkouts = new Map<string, Promise<Checkout | null>>();
+  /** By workspace, its folder when it was first seen, and the checkout that is in: a shell that goes elsewhere moves no row of anybody's list. */
+  #checkouts = new Map<string, { folder: string; checkout: Checkout | null }>();
   #branches = new Map<string, string | undefined>();
   /** The repositories that are known by now. */
   #repos = new Map<string, Workspace["repo"]>();
@@ -32,9 +32,10 @@ export class Repos {
   }
 
   async #read(id: string, folder: string): Promise<void> {
-    const looked = this.#checkouts.get(id) ?? checkoutOf(folder);
+    const looked = this.#checkouts.get(id) ?? { folder, checkout: null };
     this.#checkouts.set(id, looked);
-    const checkout = await looked, branch = checkout ? await branchOf(checkout.git) : undefined;
+    // one that is in none may be made one
+    const checkout = looked.checkout ??= await checkoutOf(looked.folder), branch = checkout ? await branchOf(checkout.git) : undefined;
     // closed meanwhile
     if (this.#checkouts.get(id) !== looked) return;
     this.#repos.set(id, checkout?.repo);

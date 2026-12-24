@@ -115,7 +115,7 @@ export class Terminals {
     if (there) this.#size(place, place.sizes && (fit === "always" || first));
     // herdr-core gives the size to whoever types. A window of herdr 1 would show the pane as small as it is here
     if (place.sizes && fit === "alone" && this.runtime.kind === "herdr") place.alone = setInterval(() => {
-      if (room.sizing.at(-1) === place) void this.runtime.watched(pane).then((watched) => { if (watched && place.alone) this.#size(place, false); }, () => {});
+      if (room.sizing.at(-1) === place) void this.runtime.watched(pane).then((watched) => { if (watched && place.alone) { stopWatching(place); this.#size(place, false); } }, () => {});
     }, WATCH_MS);
     return place;
   }
