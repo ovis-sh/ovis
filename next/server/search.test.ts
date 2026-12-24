@@ -12,6 +12,8 @@ it("finds words in the whole of a record, newest first, as they are read and not
   };
   const of = async (words: string): Promise<string[]> => (await search({ read } as Records, "", words)).finds.map(({ entry, mine, lead, words, rest }) => `${entry} ${mine} ${lead}[${words}]${rest}`);
   expect(await of(" retry\nloop")).toEqual(["3 false …word word word word word The [Retry loop] is gone.", "1 false It was the [retry loop], see the log."]);
+  // each says on which page of the chat it stands, and which pages come after that
+  expect(await search({ read } as Records, "", "retry loop")).toMatchObject({ ends: ["3", "2", "1"], finds: [{ entry: "3", end: null }, { entry: "1", end: "2" }] });
   expect(await of("(again)?")).toEqual(["0 true Why does the *login* fail [(again)?]"]);
   expect(await of("/tmp")).toEqual([]);
   entries.push({ id: "4", ...said("text", "- Then:\n```sh\n# re-run it\n```") } as typeof entries[number]);
