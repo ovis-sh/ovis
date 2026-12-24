@@ -983,7 +983,7 @@ export const TERMINAL_WAYS: Ways = {
     equal(pc.layouts.length, 1);
     /** Where the PC was last told that the line is, of a hundred. */
     const told = (): number => { const last = pc.layouts.at(-1)!; return last.do === "share" ? Math.round(last.share * 100) : NaN; };
-    ok(told() < 40, `${told()}`);
+    ok(told() < 33, `${told()}`);
     // who goes to another tab before the key has come to rest finds the line where the PC has it
     const strip = page.getByRole("navigation", { name: "checkout-api" }).getByRole("link");
     await handle.press("ArrowRight");
