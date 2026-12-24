@@ -75,12 +75,12 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
   };
   const kept = app ?? own;
   type Home = { workspace: string; tab: Kept["tabs"][number]; members: Terminal[]; starter?: string | null | undefined };
-  const homes = new Map(kept.flatMap(({ id: workspace, tabs }) => tabs.map((tab): [string, Home] => [tab.id, { workspace, tab, members: [] }]))), homeOf = new Map<string, Home>();
+  // a tab's id has its workspace in it: two of them may have a tab 1 each
+  const homes = new Map(kept.flatMap(({ id: workspace, tabs }) => tabs.map((tab) => ({ ...tab, id: `${workspace}:${tab.id}` })).map((tab): [string, Home] => [tab.id, { workspace, tab, members: [] }]))), homeOf = new Map<string, Home>();
   for (const terminal of live.values()) {
     const { address, labels, parent } = terminal, workspace = workspaceOf(terminal);
     const named = placed.get(address)?.tab ?? (labels["herdr.space"] === workspace ? labels["herdr.tab"] : undefined);
-    // an id another workspace has already is one more tab here, of all that name it
-    const id = named && (homes.get(named)?.workspace ?? workspace) === workspace ? named : `${workspace}:${named ?? address}`;
+    const id = `${workspace}:${named ?? address}`;
     const home = homes.get(id) ?? { workspace, tab: { id, name: null, shape: null, alone: null }, members: [], starter: labels["herdr.space"] ? null : parent };
     homes.set(id, home);
     homeOf.set(address, home);

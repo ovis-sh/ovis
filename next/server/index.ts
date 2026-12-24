@@ -112,6 +112,24 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     } catch (error) { return refusal(error); }
   }
 
+  let changing: Promise<unknown> = Promise.resolve();
+  /** A change of the tabs, one after the other: each finds what the last one left. */
+  async function change(request: Request, until: Until | undefined): Promise<Response> {
+    const access = new AbortController(), over = until?.(() => access.abort());
+    try {
+      const wanted = Change.safeParse(await request.json().catch(() => null));
+      if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
+      const done = changing.then(() => { if (access.signal.aborted) throw revoked(); return runtime.change(wanted.data); });
+      changing = done.catch(() => {});
+      return Response.json({ pane: await done } satisfies Changed);
+    } catch (error) {
+      return error instanceof Refused ? refusal(error) : failure(409, "not_done", error instanceof Error ? error.message : String(error));
+    } finally {
+      over?.();
+      void list.refresh();
+    }
+  }
+
   async function commands(pane: string): Promise<Response> {
     const known = await Promise.all([runtime.state(pane), runtime.running(pane)]).then(([state, { folder }]) => state && agentOf(state.agent)?.commands?.(folder)).catch(() => null);
     return known ? Response.json({ commands: known } satisfies Commands) : failure(404, "not_found", `Nobody knows the commands of ${pane}`);
@@ -127,13 +145,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
-      if (pathname === "/v1/layout") {
-        const change = Change.safeParse(await request.json().catch(() => null));
-        if (request.method !== "POST" || !change.success) return use("POST") ?? failure(400, "invalid", "This is no change of a layout");
-        try { return Response.json({ pane: await runtime.change(change.data) } satisfies Changed); } catch (error) {
-          return failure(409, "not_done", error instanceof Error ? error.message : String(error));
-        } finally { void list.refresh(); }
-      }
+      if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
