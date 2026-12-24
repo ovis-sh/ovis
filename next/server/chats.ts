@@ -17,6 +17,8 @@ export interface From { conversation?: string | undefined; before?: string | und
 
 /** So many lines of a terminal a record is looked for in, and are the chat where there is none. */
 const LINES = 300;
+/** So many of them surely hold the line for messages, and what waits over it. */
+const END = 40;
 /** For so many panes, those whose chat was read last, the list tells when it has something new. */
 const WATCHED = 8;
 /** So long somebody may want to see how something ended. */
@@ -78,11 +80,12 @@ export class Chats {
 
   async read(pane: string, { conversation, before, after, once }: From = {}): Promise<Chat> {
     if (!once) this.#watch(pane);
-    const { terminal, agent, unsaid, chat, ...found } = await this.find(pane), program = agent?.models && found.program && { program: found.program };
-    if (unsaid) return { from: "record", conversation: null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...program };
-    if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...program };
+    const { terminal, agent, unsaid, chat, ...found } = await this.find(pane);
+    const beside = { ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(terminal.trimEnd().split("\n").slice(-END).join("\n")) && { waits: true as const } };
+    if (unsaid) return { from: "record", conversation: null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...beside };
+    if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...beside };
     const { runs, ...told } = await page(chat.records, chat.record, { conversation, before, after });
-    return { ...told, ...before === undefined || told.fresh ? ran(agent, terminal, runs, told.fresh) : {}, ...program };
+    return { ...told, ...before === undefined || told.fresh ? ran(agent, terminal, runs, told.fresh) : {}, ...beside };
   }
 
   #watch(pane: string): void { this.#watched = [pane, ...this.#watched.filter((other) => other !== pane)].slice(0, WATCHED); }

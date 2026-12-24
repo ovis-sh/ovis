@@ -26,7 +26,8 @@
    "id": "4618.0",
    "type": "text",
    "at": 1798136154071,
-   "text": "waiting now"
+   "text": "waiting now",
+   "ends": true
   }
  ],
  "shown": [
