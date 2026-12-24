@@ -31,8 +31,10 @@ export const SHOWN = "ovis:next-pcs", LISTED = "ovis:next-account-pcs";
 export const forgetShown = (): void => { try { for (const key of [SHOWN, LISTED]) localStorage.removeItem(key); } catch { /* nothing was kept */ } };
 const OTHER_PC = "shell-pc-";
 
-/** This page is on its way to the new one, which it is told to more than once while that loads; or it stays, as somebody uses it by now, or the new one did not show anything the last time. */
+/** This page is on its way to the new one, which it is told to more than once while that loads; or it stays, as somebody uses it by now. */
 let gone = false, stayed = false;
+/** Or it stays as the new one did not show anything the last time. The first script finds that and the app is to know, each with a copy of this file: it stands on the page. */
+const FAILED = "nextFailed";
 
 /** Whether this build has the new screens. */
 export const inBuild = (): boolean => document.querySelector(`meta[name="${NEXT_META}"]`) !== null;
@@ -119,7 +121,7 @@ export function openNext(): void {
   }
   if (stays()) return;
   const opened = (() => { try { return Number(localStorage.getItem(OPENED)); } catch { return 0; } })();
-  if (opened && Date.now() - opened > OPENS_MS) { nextShows(); stayed = true; return; }
+  if (opened && Date.now() - opened > OPENS_MS) { nextShows(); document.documentElement.dataset[FAILED] = "1"; return; }
   const known = ready().map(([id]) => id), last = known.at(-1);
   // a launch opens the PC that was open last, and shows the others beside it, whether that one is on or not
   const next = location.href === `${location.origin}/` && last !== undefined && firstTabVisit() ? `${nextHome(last)}/` : nextAddress(location.href, (id) => known.includes(id));
@@ -143,7 +145,7 @@ export async function goOnToNext(serverId: string, pc: Pick<Transport, "fetch">,
   if (worker && !await workerAnswers(worker, NEXT_META)) return;
   const round = back(serverId) >= ROUNDS;
   setReady(serverId, has && !round ? signIn : null);
-  const next = stays() || round || gone || stayed ? null : nextAddress(location.href, () => has === true), picked = forPane === false;
+  const next = stays() || round || gone || stayed || document.documentElement.dataset[FAILED] ? null : nextAddress(location.href, () => has === true), picked = forPane === false;
   if (has !== undefined) forPane = null;
   if (next === null) return;
   // the pane that today's page picked by itself while it came up is nobody's wish: the list is
