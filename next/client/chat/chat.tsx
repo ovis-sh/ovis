@@ -3,7 +3,7 @@ import { type ClipboardEvent, type MouseEvent, type PointerEvent, useCallback, u
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import { nameOf as lastOf } from "../box/files.ts";
 import type { Drafts } from "../drafts.ts";
-import type { Sent } from "../outbox.ts";
+import { isOpen, type Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
 import { useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
@@ -15,7 +15,7 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Revealed } from "./search.tsx";
-import { isPersons, type Row, rowsOf, shown } from "./rows.ts";
+import { found, GONE_MS, isAbove, isPersons, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 
@@ -23,7 +23,7 @@ const useSearch = later(() => import("./search.tsx"));
 
 /** So near its beginning, the chat reads on by itself. */
 const EARLY = 400;
-/** So far back it looks for the beginning of a turn by itself. */
+/** So far back it looks by itself for the beginning of a turn, and for what became of a message. */
 const MANY = 400;
 const NONE: readonly Entry[] = [];
 /** Whether a person said it, or ran it. */
@@ -53,26 +53,43 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
   useLayoutEffect(() => { if (resting) reader.rest(); }, [reader, resting, view?.unsure, view?.writing]);
   const writing = view?.writing, record = view?.entries ?? NONE, entries = useMemo(() => writing ? [...record, writing] : record, [record, writing]);
+  // between two messages that wait for it an agent rests for a moment too
+  const [rested, setRested] = useState(false);
+  useEffect(() => {
+    if (!resting || !known) return;
+    const timer = setTimeout(() => setRested(true), GONE_MS);
+    return () => { clearTimeout(timer); setRested(false); };
+  }, [resting, known]);
+  // what was seen in the record once, or is over without it, is never shown as sent again: not when the agent goes on, nor when it stands further up than what is here
+  useEffect(() => {
+    if (!view) return;
+    const has = found(sent, view), done = spent(sent, view, rested);
+    for (const item of sent) {
+      const entry = has.get(item.request);
+      if (entry !== undefined && !isOpen(item)) act.recorded(item, entry); else if (done.has(item.request)) act.forget(item);
+    }
+  }, [sent, view, act, rested]);
   // cut short on the device, it does not tell what came before
   const begun = view?.before === null && view.after !== null, end = entries.at(-1);
   // its last answer stands, and what it works on now began after it
   const over = resting || ((end?.type === "text" || end?.type === "files") && end.at !== null && pane.since !== undefined && pane.since > end.at);
   // what is written now is no answer yet that somebody copies
-  const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting, conversation).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: over && !writing && view?.from === "record", thinking: settings.thinking, begun }), [entries, sent, resting, conversation, over, writing, begun, carded, view?.from]);
+  const rows = useMemo(() => rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: over && !writing && view?.from === "record", thinking: settings.thinking, begun }), [entries, sent, view, resting, over, writing, begun, carded]);
   const nameOf = ({ id }: Row): string => reader.names.get(id) ?? id, newest = rows.findLast(({ kind }) => kind !== "foot");
   if (key !== null && newest && (atEnd || !seen.has(key))) seen.set(key, newest.id);
 
   const readOlder = useCallback((): void => { setOlder(true); void reader.older().finally(() => setOlder(false)); }, [reader]);
   // told by the browser: to measure it at each scroll moves what is read in WebKit
   const before = view?.before, unbegun = entries.length > 0 && entries.length < MANY && !rows.some((row) => row.kind === "entry" && (isPersons(row.entry) || row.begins)), more = useRef<HTMLButtonElement>(null);
+  const isLost = !resting && entries.length < MANY && view !== null && sent.some((item) => isAbove(item, view));
   useEffect(() => {
     if (before == null || !connected || failed) return;
-    // what the newest turn said is copied whole, and its time counts from its beginning
-    if (unbegun) return readOlder();
+    // what the newest turn said is copied whole, and its time counts from its beginning. What was sent further up is there, or still waits
+    if (unbegun || isLost) return readOlder();
     const watch = new IntersectionObserver((seen) => { if (seen.some(({ isIntersecting }) => isIntersecting)) readOlder(); }, { root: scroller.current, rootMargin: `${EARLY}px 0px 0px` });
     watch.observe(more.current!);
     return () => watch.disconnect();
-  }, [before, connected, failed, unbegun, readOlder]);
+  }, [before, connected, failed, unbegun, isLost, readOlder]);
   /** What somebody found in it: older ones are read until it is here. */
   const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching);
   useKey("find", offer && front ? () => setSearching(true) : undefined);
