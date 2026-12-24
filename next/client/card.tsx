@@ -1,10 +1,11 @@
 import { Check, ChevronDown, ChevronUp, LoaderCircle } from "lucide-react";
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { grants } from "../protocol/plain.ts";
 import type { Question } from "../protocol/v1.ts";
 import { Drawing } from "./chat/drawing.tsx";
 import { isOpen, isTrouble, type Sent } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
-import { grants, t } from "./words.ts";
+import { t } from "./words.ts";
 
 /** So long a new card takes no tap: nobody has read it, and the thumb may have meant what stood there before. */
 export const FRESH_MS = 600;
@@ -90,7 +91,7 @@ export function Card({ question, behind, sent, answer, watch, terminal }: {
   const kinds = grants(options.map(({ label }) => label));
   const panel = "flex-none rounded-xl border border-hair bg-frame shadow-edge";
   return (
-    <section className="card mx-auto mb-2 flex max-h-[60%] w-[calc(100%-1.5rem)] max-w-205 flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} {...begins}>
+    <section className="card mx-auto mb-2 flex max-h-[60%] w-[calc(100%-1.5rem)] max-w-(--chat-width) flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} {...begins}>
       <header className="flex flex-none items-center gap-2 pl-2">
         <i className="size-1.75 flex-none rounded-full bg-accent" />
         <h2 className={`min-w-0 flex-1 text-sm font-semibold whitespace-pre-wrap text-strong ${folded ? "truncate" : ""}`}>{text}</h2>

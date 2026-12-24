@@ -1,4 +1,4 @@
-import { ArrowRightToLine, Bot, Copy, CopyX, ExternalLink, Maximize2, Minimize2, Pencil, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowRightToLine, Bot, Copy, CopyX, Eraser, ExternalLink, Maximize2, Minimize2, Pencil, X } from "lucide-react";
 import { useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Pane, Tab, Workspace } from "../../protocol/v1.ts";
@@ -26,7 +26,11 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
     if (!tab || !layout.may) return null;
     if (kind === "tab") {
       const several = (label: string, icon: Choice["icon"], those: Tab[]): Choice[] => those.length === 0 ? [] : [{ icon, label, ends: true, act: () => end({ tabs: those.map(({ id }) => id), stays: tab }) }];
+      // where somebody else says which tab a terminal is in, there is no order to change here
+      const moved = tabs.filter(({ fixed }) => !fixed), from = moved.indexOf(tab);
+      const place = (icon: Choice["icon"], label: string, to: number): Choice[] => from < 0 || !moved[to] ? [] : [{ icon, label, act: () => void layout.change({ do: "place_tab", tab: id, before: moved[to > from ? to + 1 : to]?.id ?? null }) }];
       return { title: nameOfTab(pc, tab, at), choices: [
+        ...place(ArrowLeft, words.moveLeft, from - 1), ...place(ArrowRight, words.moveRight, from + 1),
         { icon: Bot, label: words.newAgentTab, href: linkToNew(pc, workspace.id) },
         { icon: Pencil, label: t.renameTab, act: () => rename(tab) },
         { icon: X, label: t.closeTab, ends: true, act: () => layout.close(tab) },
@@ -39,6 +43,7 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
       ...link ? [{ icon: ExternalLink, label: words.openLink, act: () => link.click() }, { icon: Copy, label: words.copyLink, act: () => void copy(link.href) }] : [],
       ...pane.id === shown.id ? offered : [],
       { icon: Pencil, label: t.renamePane, act: () => rename(pane) },
+      ...pane.named ? [{ icon: Eraser, label: words.clearName, act: () => void layout.change({ do: "name", pane: pane.id, name: "" }) }] : [],
       ...tab.fixed ? [] : splits(pane.id, layout),
       ...tab.fixed || panesIn(tab.shape).length < 2 ? [] : [{ icon: whole ? Minimize2 : Maximize2, label: whole ? t.unzoomPane : t.zoomPane, act: () => void zoom(pane.id, !whole) }],
       { icon: X, label: t.closePane, ends: true, act: () => layout.close(tab, pane.id) },

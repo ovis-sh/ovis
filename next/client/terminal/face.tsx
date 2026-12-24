@@ -7,6 +7,7 @@ import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { press, useKey, written } from "../keys.ts";
 import { pcOf } from "../pcs.ts";
+import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
 import { type Use, used } from "../used.ts";
@@ -31,10 +32,10 @@ onKeysShown(keepSent);
 keepSent();
 
 /** The face of a pane that is its terminal. */
-export function TerminalFace({ pc, pane, at, drafts, front, offer }: FaceProps) {
+export function TerminalFace({ pc, pane, drafts, front, offer }: FaceProps) {
   const room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null);
   // the old client keeps what was sent by the PC's id
-  const { address } = pc, { id } = pane, keeps = pcOf(pc)?.runtime === "herdr-core", machine = at["pc"] ?? "local", draftKey = `${address}|${id}|line`;
+  const { address } = pc, { id } = pane, keeps = pcOf(pc)?.runtime === "herdr-core", machine = oldName(address), draftKey = `${address}|${id}|line`;
   const agent = useRef(pane.agent?.id ?? null), whole = useRef(pane.whole ?? false), watch = useRef(pc.watch);
   agent.current = pane.agent?.id ?? null;
   whole.current = pane.whole ?? false;
