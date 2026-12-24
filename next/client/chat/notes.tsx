@@ -21,14 +21,14 @@ export function NoteRow({ note }: { note: Note }) {
   if (of === "output") return <pre className={`${WORDS} ml-auto max-h-[60vh] w-fit max-w-full rounded-md border border-hair bg-code px-3 py-2 wide:max-w-[80%]`} tabIndex={0}><Drawing text={text} /></pre>;
   if (of === "summary" && text) return (
     <details className="group my-2">
-      <summary className={`${RULED} cursor-pointer list-none touch:min-h-11`}>{t.compacted}{time && <>· {time}</>}<span className="flex-none text-text group-open:hidden">{t.showSummary}</span><span className="flex-none text-text not-group-open:hidden">{t.hideSummary}</span></summary>
+      <summary className={`${RULED} cursor-pointer list-none touch:min-h-11`}><span>{t.compacted}{time && <> · {time}</>}</span><span className="flex-none text-text group-open:hidden">{t.showSummary}</span><span className="flex-none text-text not-group-open:hidden">{t.hideSummary}</span></summary>
       <div className="says py-1 text-dim [--chat-size:.8125rem]"><Markdown text={text} /></div>
     </details>
   );
   if (of === "stop" || of === "summary" || (!of && !text.includes("\n") && text.length <= 160))
     return <p className={RULED}><span className="min-w-0 text-center">{of === "stop" ? t.stoppedHere : of ? t.compacted : text}{time && <> · {time}</>}</span></p>;
 
-  const lines = text.split("\n").map((line) => line.trim()).filter((line) => /[\p{L}\p{N}]/u.test(line));
+  const lines = text.split("\n").map((line) => line.replace(/^\s*(?:#+|[-*+>])\s+|\*\*|`/g, "").trim()).filter((line) => /[\p{L}\p{N}]/u.test(line));
   const [name, icon, about]: [string, LucideIcon, string | undefined] = of === "task" ? [title ?? t.taskEnded, GitBranch, lines[0]]
     : of === "session" ? [t.fromSession(title), Bell, lines[0]] : [lines[0] ?? text, Bell, lines[1]];
   const Icon = ended === "failed" ? CircleAlert : icon;
