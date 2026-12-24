@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import * as os from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import * as z from "zod/mini";
 import type { Account } from "./agent.ts";
 
@@ -49,8 +49,8 @@ async function askShell(): Promise<string> {
 
 /** Where a program of the person's is, and the surroundings that let it find what it needs itself; null where it is not on this PC. */
 export async function locate(program: string, ms = 5_000): Promise<{ path: string; env: Record<string, string | undefined> } | null> {
-  // also where it is found without: a script needs its `node`
-  const PATH = [process.env["PATH"], join(homedir(), ".local", "bin"), await Promise.race([ofShell(), Bun.sleep(ms).then(() => "")])].filter(Boolean).join(delimiter), path = Bun.which(program, { PATH });
+  // also where it is found without: a script needs its `node`. A place like `node_modules/.bin` is another one in each folder
+  const PATH = [process.env["PATH"], join(homedir(), ".local", "bin"), await Promise.race([ofShell(), Bun.sleep(ms).then(() => "")])].flatMap((all) => all?.split(delimiter) ?? []).filter((place) => isAbsolute(place)).join(delimiter), path = Bun.which(program, { PATH });
   return path ? { path, env: { ...process.env, PATH } } : null;
 }
 
