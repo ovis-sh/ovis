@@ -1,15 +1,15 @@
-import { PanelLeft, PanelLeftOpen, Plus, Search, Settings, Terminal } from "lucide-react";
+import { PanelLeft, PanelLeftOpen, Plus, Search, Terminal } from "lucide-react";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Edge, useSize } from "./edge.tsx";
 import { press, useKey, written } from "./keys.ts";
-import { Logo, Mark, StatusSign, TOOL } from "./parts.tsx";
+import { Logo, Mark, SettingsLink, StatusSign, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { canBegin, isAway, isOn, linkTo, ownOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { isRead, type ReadMarks } from "./read.ts";
 import { recall, remember } from "./remember.ts";
 import { use } from "./used.ts";
-import { HOME, today } from "./way.ts";
+import { HOME } from "./way.ts";
 import { t } from "./words.ts";
 
 interface StripProps { pcs: readonly PcView[]; read: ReadMarks; chosen: string | undefined }
@@ -64,7 +64,7 @@ function Strip({ pcs, read, chosen, plus, unfold }: StripProps & { plus: ReactNo
       </ul>
       {line}
       <button type="button" className={`${TOOL} text-dim`} aria-label={t.search} title={[t.search, written("search")].filter(Boolean).join(" ")} onClick={find}><Search size={16} /></button>
-      <a className={`${TOOL} text-dim`} href={today()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}><Settings size={16} /></a>
+      <SettingsLink size={16} />
     </nav>
   );
 }
