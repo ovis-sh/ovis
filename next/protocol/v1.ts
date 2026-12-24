@@ -400,6 +400,8 @@ export const Chat = z.object({
   runs: z.optional(Runs),
   /** Its model can be changed at /v1/panes/:pane/model, by who names this: another one as soon as another program runs in the pane. */
   program: z.optional(z.string()),
+  /** Its screen shows messages that wait in the agent's own queue. */
+  waits: z.optional(z.literal(true)),
   /** Whose it is: with `?helper=` the id of a task that `talks`, all that is at /v1/panes/:pane/chat but the search is of its conversation. A PC that knows no helpers tells that of the pane. */
   helper: z.optional(z.string()),
   /** What that one works on, where that is not long ago. */
