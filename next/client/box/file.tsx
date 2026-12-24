@@ -44,7 +44,7 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
       : opened.kind === "image" ? <div className="grid min-h-0 flex-1 place-items-center overflow-auto p-4"><img className="max-h-full max-w-full object-contain" src={shown} alt={name} /></div>
       : opened.kind === "video" ? <video className="min-h-0 w-full flex-1" src={shown} controls playsInline />
       : opened.kind === "audio" ? <audio className="m-auto w-4/5" src={shown} controls />
-      : opened.kind === "pdf" ? <iframe className="min-h-0 w-full flex-1 bg-white" src={shown} title={name} />
+      : opened.kind === "pdf" ? <iframe className="min-h-0 w-full flex-1 bg-[#fff]" src={shown} title={name} />
       : <Note>{t.notShown}<br />{download}</Note>}
   </Frame>;
 }

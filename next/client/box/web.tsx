@@ -23,7 +23,7 @@ export function WebBox({ pc, at, ends }: BoxProps & { at: string }) {
     {page.framed && <button type="button" className={TOOL} aria-label={t.reload} title={t.reload} onClick={() => setLoads(loads + 1)}><RotateCw size={16} /></button>}
     <a className={TOOL} href={page.url} target="_blank" rel="noreferrer" aria-label={t.openAlone} title={t.openAlone}><ExternalLink size={16} /></a>
   </>}>
-    {page?.framed ? <iframe key={loads} className="min-h-0 w-full flex-1 bg-white" src={page.url} title={name} sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads" />
+    {page?.framed ? <iframe key={loads} className="min-h-0 w-full flex-1 bg-[#fff]" src={page.url} title={name} sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads" />
       : <Note>{page ? <>{t.notFramed}<br />{alone}</> : pc.address === "" ? t.onlyLocalPages : t.onOtherPc(pcOf(pc)?.name ?? "")}</Note>}
   </Frame>;
 }
