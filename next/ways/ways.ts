@@ -2217,6 +2217,69 @@ export const WAYS: Ways = {
     ok(Math.abs(after - before) <= 2, `${before}, and with the older ones ${after}`);
   } },
 
+  "where a chat was left holds over a reload, also further up than what comes first": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // the last word of a person comes at once: nothing but the place asks for what is older
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => i === 110 ? { type: "user" as const, text: "Go on." } : { type: "text" as const, text: `Line ${i}.` })));
+    await open();
+    await see(page.getByText("Line 119."));
+    // the first of what comes at once, and with that the older ones are read
+    await page.getByText("Line 70.").evaluate((line) => line.scrollIntoView());
+    const left = page.getByText("Line 40.", { exact: true });
+    await left.waitFor({ state: "attached" });
+    await left.evaluate((line) => line.scrollIntoView());
+    // one on the screen: of those above it WebKit only guesses how high they are
+    const line = page.getByText("Line 46.", { exact: true }), at = await rest(line);
+    ok(await inView(line));
+    // and over the next one too, where nobody scrolled meanwhile
+    for (let times = 0; times < 2; times += 1) {
+      await page.reload();
+      await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+    }
+    // who went to the end is there again
+    await page.getByRole("button", { name: "To the newest" }).tap();
+    await until(() => inView(page.getByText("Line 119.")));
+    await page.reload();
+    await see(page.getByText("Line 119."));
+    await Bun.sleep(1_000);
+    ok(await inView(page.getByText("Line 119.")));
+  } },
+
+  "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => i === 110 ? { type: "user" as const, text: "Go on." } : { type: "text" as const, text: `Line ${i}.` })));
+    await page.addInitScript(() => { sessionStorage.setItem("ovis:next-places", '[["|pay|c0",{"row":"e40","below":8}]]'); });
+    pc.delayMs = 500;
+    await open();
+    await see(page.getByText("Line 119."));
+    const { width, height } = page.viewportSize()!, line = page.getByText("Line 40.", { exact: true });
+    await page.setViewportSize({ width, height: height - 60 });
+    await page.setViewportSize({ width, height });
+    await line.waitFor();
+    await until(() => inView(line));
+  } },
+
+  "an answer that was read while it was written is where it was after a reload": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    const lines = Array.from({ length: 80 }, (_, i) => `Step ${i}.`).join("\n\n");
+    await open();
+    await see(page.getByText("원인은 재시도였습니다."));
+    pc.writes("pay", lines);
+    const line = page.getByText("Step 40.", { exact: true });
+    await line.waitFor({ state: "attached" });
+    await line.evaluate((line) => line.scrollIntoView());
+    const at = await rest(line);
+    // the record has it now
+    pc.say("pay", { type: "text", id: "whole", at: Date.now(), text: lines });
+    pc.writes("pay", "");
+    pc.change("pay", { status: "idle" });
+    await until(async () => await page.locator(".row[data-id=whole]").count() === 1);
+    await Bun.sleep(300);
+    await page.reload();
+    await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+  } },
+
   "what is read in a chat stays where it is when the pane above it goes": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     const tab = (shape: Shape) => ({ kind: "tab" as const, id: "pay-tab", name: "Both", shape, alone: null });
@@ -4517,6 +4580,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const says = (count: number): Promise<void> => until(async () => await page.locator("html").getAttribute("data-badge") === String(count) && await page.title() === (count ? `(${count}) Ovis` : "Ovis"));
     await open("/next/");
     await says(1);
+    // each of several windows is known by what it shows
+    await page.locator(".workspace a", { hasText: "checkout-api" }).first().tap();
+    await until(async () => /^\(1\) .+ · Ovis$/.test(await page.title()));
+    // also where one of its files lies over it
+    await open("/next/pane/pay/file/README.md");
+    await until(async () => await page.title() === "(1) 결제 중복 막기 · Ovis");
+    await open("/next/");
+    await says(1);
     pc.change("count", { failed: true });
     await says(2);
     pc.change("pay", { status: "working" });
@@ -4978,7 +5049,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const [i, one] of windows.entries()) await write(one, `from ${i}`);
     await until(() => windows.every((_, i) => pc.typed.includes(`pay gets from ${i}`)));
     pc.change("pay", { status: "blocked" });
-    await until(async () => (await Promise.all(windows.map((one) => one.title()))).every((title) => title === "(1) Ovis"));
+    await until(async () => (await Promise.all(windows.map((one) => one.title()))).every((title) => title === "(1) 결제 중복 막기 · Ovis"));
   } },
 
   "where no WebSocket opens, what a PC tells comes over a request": { async walk({ page, pc, open }) {

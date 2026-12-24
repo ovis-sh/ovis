@@ -138,6 +138,8 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
   useEffect(() => { news.look(looked); });
+  const needs = inNeed(views), title = here && of && at["pane"] !== undefined && paneOf(of, at["pane"])?.title;
+  useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   // before the list is drawn, whose link to this pane leads to the face one sees
   if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
@@ -238,7 +240,6 @@ async function start(): Promise<void> {
       root.render(<p className="p-8 text-dim">{t.connection.connecting}</p>);
       withOld().then(({ leave }) => leave(outbox, drafts)).catch(() => { location.replace("/"); });
     }
-    document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
     // the icon of the installed app says the same. Other windows write it too: one that has no list yet does not
     if (waiting !== onIcon && (now || onIcon !== undefined)) {
       onIcon = waiting;
