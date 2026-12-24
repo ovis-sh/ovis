@@ -63,7 +63,7 @@ it("takes no line for its own where a question of OmO's waits for the next words
   expect(omo.written(await recorded("omo/recordings/5.1.188-pending-56.ansi"))).toBeNull();
   expect(omo.written(await recorded("omo/recordings/5.1.188-changed.ansi"))).toBe("");
   const line = Bun.stripANSI(await recorded("pi/recordings/powerline-empty.ansi"));
-  expect([line, line.replace(/^ >/m, " >/model a/b")].map(pi.written)).toEqual(["", "/model a/b"]);
+  expect([line, line.replace(/^ >/m, " >/model a/b")].map((screen) => pi.written(screen))).toEqual(["", "/model a/b"]);
 });
 
 it("makes one model of Antigravity's rows for each effort, and none of what nothing tells apart", () => {
