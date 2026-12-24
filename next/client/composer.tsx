@@ -141,7 +141,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
     useAside.get().then(({ ask }) => {
       const why = ask(draftKey, `${at}/aside`, of, { text, question: question[1] ?? "" }, files, drafts), draft = drafts.of(draftKey);
       if (why) setRefused(why); else if (draft.text === text) drafts.put(draftKey, { ...draft, text: "" });
-    }, () => setRefused(t.noConnection)).finally(() => { asking.current = false; });
+    }, () => setRefused(t.connection.lost)).finally(() => { asking.current = false; });
     return true;
   };
   const say = (text: string, files: readonly File[]): void => {
