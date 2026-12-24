@@ -344,7 +344,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await strip.tap();
     await again.tap();
     await dialog.getByRole("button", { name: "Open terminal" }).tap();
-    await page.waitForURL(/\/next\/pane\/pay$/);
+    await page.waitForURL(/\/next\/pane\/pay\/terminal$/);
     deepEqual(pc.signIns.slice(-3), ["claude claude:one true", "/cancel one", "claude claude:one"]);
   } },
 

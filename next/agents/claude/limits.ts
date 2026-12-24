@@ -35,14 +35,16 @@ const time = (text: string | null | undefined): number | null => Date.parse(text
 
 export const limits: Limits = {
   inHub: true,
-  renews: true,
   async accounts() {
     const homes = await homesOf(".claude", process.env["CLAUDE_CONFIG_DIR"]);
     const found = await Promise.all(homes.map(async (home) => {
       const path = join(home === usual() ? homedir() : home, ".claude.json"), signedIn = async () => (await readJson(path, Owner))?.oauthAccount;
       const owner = await signedIn();
-      return owner && {
-        ids: [`claude:${owner.accountUuid}`, ...Bun.file(path).size > MOST ? [placeOf("claude", home === usual() ? "default" : home)] : []], name: owner.emailAddress, workspace: null,
+      // a folder without a key is of nobody; the keychain is not asked for that
+      if (!owner || process.platform !== "darwin" && !await Bun.file(join(home, ".credentials.json")).exists()) return null;
+      const ids = [`claude:${owner.accountUuid}`, ...Bun.file(path).size > MOST ? [placeOf("claude", home === usual() ? "default" : home)] : []];
+      return {
+        ids, renew: ids.at(-1)!, name: owner.emailAddress, workspace: null,
         async key(): ReturnType<Account["key"]> {
           const [item, file] = await Promise.all([fromKeychain(itemOf(home), Keys), readJson(join(home, ".credentials.json"), Keys)]);
           // somebody else may have signed in since

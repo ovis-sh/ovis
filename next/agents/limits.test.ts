@@ -25,7 +25,10 @@ const there = it.skipIf(process.platform !== "linux");
 
 there("Claude and Codex: by every name they may have been hidden by", async () => {
   await write(".claude.json", { oauthAccount: { accountUuid: "me", emailAddress: "me@example.com" }, more: "x".repeat(1 << 20) });
-  expect((await claude.accounts()).map(({ ids }) => ids)).toEqual([["claude:me", placeOf("claude", "default")]]);
+  // a folder without a key is nobody's
+  expect(await claude.accounts()).toEqual([]);
+  await write(".claude/.credentials.json", {});
+  expect((await claude.accounts()).map(({ ids, renew }) => [ids, renew])).toEqual([[["claude:me", placeOf("claude", "default")], placeOf("claude", "default")]]);
   const tokens = { access_token: token({ "https://api.openai.com/auth": { chatgpt_user_id: "u", chatgpt_account_id: "w" } }), account_id: "" };
   await write(".codex/auth.json", { tokens });
   await write(".codex-two/auth.json", { tokens: { access_token: "same", account_id: "w" } });

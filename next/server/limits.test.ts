@@ -50,6 +50,7 @@ there("reads each account that is signed in here, not a hidden one, and not agai
   const all = ["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05", "claude|three@example.com|, signed_out", "codex|me@example.com|shop, session 0.4, week 0.1"];
   expect(await read(limits)).toEqual(all);
   expect(asked.map((ask) => ask.split(" ")[0]!).sort()).toEqual(["key-one", codex].sort());
+  expect(limits.now().flatMap(({ renew }) => renew ?? [])).toEqual(["claude:three"]);
   expect(limits.now().find(({ agent }) => agent === "codex")).toMatchObject({ plan: "pro", windows: [{ resets: 1_800_000_000_000 }, { resets: null }] });
 
   asked = [];

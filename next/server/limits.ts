@@ -32,7 +32,7 @@ const waitOf = (said: string | null): number => said === null ? 0 : (/^\s*\d+\s*
 
 /** An account, the `names` it may be hidden by, and how it is asked: with the key on this PC, or through the hub, which has the key and tells it to nobody. */
 interface Source {
-  agent: string; account: Pick<Account, "name" | "workspace" | "here" | "shown">; names: readonly string[]; hub: boolean;
+  agent: string; account: Pick<Account, "name" | "workspace" | "here" | "shown" | "renew">; names: readonly string[]; hub: boolean;
   /** By any of these it is still the same one, where its names are others now. */
   whose: readonly string[];
   /** Its plan, as it stood beside the key that was used. */
@@ -155,7 +155,7 @@ export class Limits {
         return;
       }
       const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.limit, problem: null, renew: undefined };
-      let problem: Limit["problem"] = null, wait = 0, quiet = 0, hasNone = false;
+      let problem: Limit["problem"] = null, wait = 0, quiet = 0, hasNone = false, renew: string | undefined;
       for (const source of sources) {
         try {
           const left = await agentOf(agent)!.limits!.read(async (url, headers = {}, body) => {
@@ -183,14 +183,14 @@ export class Limits {
         } catch (error) {
           const fault = error instanceof Fault ? error : new Fault("unreadable");
           problem = fault.problem;
+          if (problem === "signed_out") renew ??= source.account.renew;
           wait = Math.max(wait, fault.wait);
           // its maker has had enough, by whichever key
           if (fault.quiet > 0) break;
         }
       }
-      const renew = problem === "signed_out" && agentOf(agent)!.limits!.renews ? sources.find((source) => !source.hub)?.names[0] : undefined;
       if (hasNone) this.#known.set(id, { ...from, limit: null, problem: null, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet });
-      else this.#known.set(id, { ...from, limit: { ...await standIn(sources, limit, problem!), ...renew === undefined ? {} : { renew } }, problem, next: Date.now() + wait, soonest: Date.now() + quiet });
+      else this.#known.set(id, { ...from, limit: { ...await standIn(sources, limit, problem!), ...problem === "signed_out" && renew ? { renew } : {} }, problem, next: Date.now() + wait, soonest: Date.now() + quiet });
     }));
   }
 
