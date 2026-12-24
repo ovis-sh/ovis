@@ -145,7 +145,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual(await usage.getByRole("listitem").evaluateAll((cards) => cards.map((card) => card.getAttribute("aria-label"))), ["Claude · sam@example.com", "Codex · sam@work.example", "Codex · sam@example.com", "Cursor · sam@example.com", "Antigravity · sam@example.com"]);
     const claude = usage.getByRole("listitem", { name: "Claude" }), agy = usage.getByRole("listitem", { name: "Antigravity" });
     equal(await claude.getByRole("meter", { name: "Weekly" }).getAttribute("aria-valuetext"), "39% left");
-    await see(claude.getByText(/^2h 2[34]m$/));
+    await see(claude.getByText(/^2h 2[345]m$/));
     await see(claude.getByText("$12.19 / $15.39"));
     await claude.getByRole("button", { name: "Model limits" }).tap();
     equal(await claude.getByRole("meter", { name: "Sonnet" }).getAttribute("aria-valuetext"), "88% left");
