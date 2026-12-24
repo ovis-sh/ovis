@@ -26,6 +26,8 @@ export async function download(pc: PhonePc, target: string): Promise<Saved> {
   const url = pc.candidate.server_id + target, file = held?.url === url && Date.now() < held.until ? held.file : await fileFromResponse(await pc.fetch(target), name, "").catch(tooLarge);
   held = undefined;
   if (!file) return "too_large";
+  // another press would not help
+  if (route === "share" && navigator.canShare?.({ files: [file] }) === false) return "failed";
   const end = route === "app" ? await saveInApp(file, "saveFile") : await shareFile(file);
   if (end === "saved" || end === "shared" || end === "cancelled") return end === "saved" ? "saved" : null;
   if (route === "app") return "failed";
