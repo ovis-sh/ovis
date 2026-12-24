@@ -357,6 +357,8 @@ const BASE: Record<string, string> = {
   "Send now": "지금 보내기",
 
   "Copied": "복사됨",
+  "Copy image": "이미지 복사",
+  "Couldn't copy the image. Download it instead.": "이미지를 복사하지 못했습니다. 대신 내려받으세요.",
   "Worked for {duration}": "{duration} 작업",
   "Copy message": "메시지 복사",
   "terminal ended": "터미널 종료됨",

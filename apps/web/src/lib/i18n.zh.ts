@@ -362,6 +362,8 @@ const BASE: Record<string, string> = {
   "Send now": "立即发送",
 
   "Copied": "已复制",
+  "Copy image": "复制图片",
+  "Couldn't copy the image. Download it instead.": "无法复制图片。请改为下载。",
   "Worked for {duration}": "工作了 {duration}",
   "Copy message": "复制消息",
   "terminal ended": "终端已结束",
