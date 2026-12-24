@@ -2,6 +2,7 @@ import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Pin, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
+import { standing } from "./placing.ts";
 import { oldName, oldPane, recall, remember } from "./remember.ts";
 import { fits, runOf } from "./run.ts";
 import { onHidden, saved, settings, touch } from "./settings.ts";
@@ -131,7 +132,9 @@ export const workspacesOf = (pc: PcView): Workspace[] =>
 export const tabOf = ({ entities }: PcView, { id }: Pane): Tab | undefined => [...entities.values()].find((entity): entity is Tab => entity.kind === "tab" && panesIn(entity.shape).includes(id));
 export const questionIn = ({ entities }: PcView, pane: string): Question | undefined =>
   [...entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane);
-export const tabsOf = (pc: PcView, workspace: Workspace): Tab[] => workspace.tabs.flatMap((id) => pc.entities.get(`tab:${id}`) as Tab | undefined ?? []);
+/** Under which its tabs are given another order. */
+export const orderOf = (pc: PcView, workspace: Workspace): string => `${pc.address}|${workspace.id}`;
+export const tabsOf = (pc: PcView, workspace: Workspace): Tab[] => standing(orderOf(pc, workspace), workspace.tabs.flatMap((id) => pc.entities.get(`tab:${id}`) as Tab | undefined ?? []));
 /** What is left beside `pane`, which ended: in its tab, or else in the next one or the one before, as they stood while it `was` there, or in a newer one. undefined: nothing in its workspace. */
 export function besideOf(was: PcView, now: PcView, pane: string): string | undefined {
   const workspace = workspacesOf(was).find(({ panes }) => panes.includes(pane)), tabs = workspace ? tabsOf(was, workspace).map(({ shape }) => panesIn(shape)) : [];

@@ -272,6 +272,7 @@ export const MENU_WAYS: Ways = {
     await page.keyboard.press("Enter");
     await menuOf(page, row(page, "tab", "pay-tab"));
     await entry(page, "Move tab right").click();
+    // the next goes on from there, though this PC has not told of it
     await menuOf(page, row(page, "tab", "retry-tab"));
     await entry(page, "Move tab left").click();
     // a tab that stands beside the one that started it has no place of its own
@@ -292,7 +293,7 @@ export const MENU_WAYS: Ways = {
     await row(page, "tab", "retry-tab").getByRole("link").click({ button: "middle", clickCount: 2 });
     await until(() => pc.layouts.length === 6);
     deepEqual(pc.layouts, [
-      { do: "name_workspace", workspace: "checkout", name: "till" }, { do: "place_tab", tab: "pay-tab", before: "retry-tab" }, { do: "place_tab", tab: "retry-tab", before: "export-tab" }, { do: "place_tab", tab: "pay-tab", before: null },
+      { do: "name_workspace", workspace: "checkout", name: "till" }, { do: "place_tab", tab: "pay-tab", before: "retry-tab" }, { do: "place_tab", tab: "retry-tab", before: "pay-tab" }, { do: "place_tab", tab: "pay-tab", before: null },
       { do: "name", pane: "retry", name: "" }, { do: "close_tab", tab: "retry-tab" },
     ]);
     equal(page.context().pages().length, 1);
@@ -381,13 +382,28 @@ export const MENU_WAYS: Ways = {
     await Bun.sleep(1_500);
     equal(await order(), "export retry one pay two");
     deepEqual((pc.entities.get("workspace:checkout") as Workspace).tabs, ["export", "retry", "one", "pay", "two"].map((id) => `${id}-tab`));
-    // where it is not known to be done, they stand as the PC has them
+    // its menu counts them as they stand there, and a tab that comes meanwhile changes nothing
+    pc.delayMs = 1_500;
+    await row(page, "tab", "two-tab").getByRole("link").focus();
+    for (let n = 0; n < 2; n++) await page.keyboard.press("Alt+Shift+ArrowLeft");
+    await until(async () => await order() === "export retry two one pay");
+    pc.put({ kind: "pane", id: "new", agent: null, status: "unknown", title: "new", folder: "/home/me/shop" }, { kind: "tab", id: "new-tab", name: "new", shape: { pane: "new" }, alone: null },
+      { ...pc.entities.get("workspace:checkout") as Workspace, panes: [...ids, "new"], tabs: ["export", "retry", "one", "pay", "new", "two"].map((id) => `${id}-tab`) });
+    await until(async () => await order() === "export retry two one pay new");
+    await menuOf(page, row(page, "tab", "pay-tab"));
+    await entry(page, "Close tabs to the right").click();
+    await see(asks(page).getByText("Close 1 tab?"));
+    await asks(page).getByRole("button", { name: "Cancel" }).click();
+    await until(() => pc.layouts.length === 5);
+    // where it is not known to be done, those behind it are not asked for, it is said, and they stand as the PC has them
     pc.loseNext = 1;
     pc.onChange = () => null;
-    await page.keyboard.press("Alt+Shift+ArrowLeft");
-    await until(async () => await order() === "export retry pay one two");
-    await until(async () => await order() === "export retry one pay two");
+    await row(page, "tab", "pay-tab").getByRole("link").focus();
+    for (let n = 0; n < 2; n++) await page.keyboard.press("Alt+Shift+ArrowLeft");
+    await until(async () => await order() === "export retry pay two one new");
     await see(page.getByRole("alert"));
+    await until(async () => await order() === "export retry two one pay new");
+    equal(pc.layouts.length, 6);
   } },
 
   "a tab is drawn to another place with a mouse, or goes there by the keys": { ...PC, async walk({ page, pc, open }) {
@@ -647,7 +663,8 @@ export const MENU_WAYS: Ways = {
     await menuOf(page, mini);
     await entry(page, "Hide on this device").click();
     await gone(mini);
-    await until(() => new URL(page.url()).pathname === "/next/");
+    // but what stood there last of those that are left
+    await page.waitForURL("**/next/pane/pay/terminal");
     await menuOf(page, hatch);
     await entry(page, "Remove PC…").click();
     await asks(page).getByRole("button", { name: "Remove PC" }).click();

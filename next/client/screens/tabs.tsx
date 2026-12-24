@@ -5,13 +5,14 @@ import type { Change, Pane, Tab, Workspace } from "../../protocol/v1.ts";
 import { go } from "../go.ts";
 import { composes } from "../keys.ts";
 import { later } from "../later.ts";
-import { change as ask } from "../layout.ts";
+import { change as ask, type Outcome } from "../layout.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import { joins } from "../moves.ts";
 import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, paneOf, tabsOf } from "../pcs.ts";
+import { linkTo, orderOf, paneOf, tabsOf } from "../pcs.ts";
+import { place, placings } from "../placing.ts";
 import { isRead } from "../read.ts";
 import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
@@ -34,6 +35,8 @@ export interface Layout {
   may: boolean;
   /** Whether it was done. null: nobody can say. */
   change(what: Change): Promise<boolean | null>;
+  /** Puts a tab before another one, or behind them all. */
+  place(tab: string, before: string | null): void;
   /** Closes a tab, or one pane of it. Asked first where an agent ends with it, or the workspace. */
   close(tab: Tab, pane?: string): void;
   /** The tab or the pane whose name is written now, by its key. */
@@ -48,6 +51,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   const [failed, setFailed] = useState<string | null>(null), [asked, setAsked] = useState<{ tab: Tab; pane: string | undefined; ending: string } | null>(null);
   /** What is being closed, tabs and panes, until the PC says that it is gone: it does not count for what is left. */
   const [going, setGoing] = useState<readonly string[]>([]), ahead = useAhead();
+  useSyncExternalStore(placings.subscribe, placings.now);
   // the pane it made is opened as soon as the PC tells of it, for somebody who still is where it was asked for
   useEffect(() => {
     if (!made || !pc || (made.from === screenAt(location.href) && !paneOf(pc, made.pane))) return;
@@ -71,11 +75,11 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
     if (makes) ahead?.typeAhead(from);
     const outcome = await ask(pc!.address, what);
     if (makes && !("pane" in outcome && outcome.pane)) ahead?.letGo(from);
-    if ("unsure" in outcome) setFailed(t.maybeDone);
-    else if ("failed" in outcome) setFailed(`${t.notDone} ${outcome.failed}`);
-    else if (outcome.pane !== null) setMade({ pane: outcome.pane, from });
+    say(outcome);
+    if ("pane" in outcome && outcome.pane !== null) setMade({ pane: outcome.pane, from });
     return "unsure" in outcome ? null : "pane" in outcome;
   };
+  const say = (outcome: Outcome): void => { if ("unsure" in outcome) setFailed(t.maybeDone); else if ("failed" in outcome) setFailed(`${t.notDone} ${outcome.failed}`); };
   /** What closing it does as things are now. null: there is no such tab any more. `text`: what is to be asked first. */
   const closing = (id: string, pane?: string) => {
     const tabs = pc && workspace ? tabsOf(pc, workspace).filter((tab) => tab.id === id || !going.includes(tab.id)) : [], at = tabs.findIndex((tab) => tab.id === id), tab = tabs[at];
@@ -109,7 +113,11 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   // another pane or agent came to it while it was asked: that is another question
   const stale = asked !== null && (sureOf?.text ?? null) === null || asked !== null && sureOf?.ending.join() !== asked.ending;
   useEffect(() => { if (stale) setAsked(null); }, [stale]);
-  return { may: pc?.watch === false, change, close, naming, name, said: <>
+  const move = (tab: string, before: string | null): void => {
+    setFailed(null);
+    void place(pc!.address, orderOf(pc!, workspace!), tabsOf(pc!, workspace!), tab, before).then((outcome) => { if (outcome) say(outcome); });
+  };
+  return { may: pc?.watch === false, change, place: move, close, naming, name, said: <>
     {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}
     {asked && sureOf?.text && !stale && <Ask title={sureOf.title} text={sureOf.text} yes={t.close} act={() => void end(asked.tab.id, asked.pane)} onClose={() => setAsked(null)} />}
   </> };
@@ -143,10 +151,7 @@ const useOrder = later(() => import("./order.ts"));
 /** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
 export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout }) {
   const seen = useSyncExternalStore(read.subscribe, read.panes), narrow = useNarrow(), row = useRef<HTMLDivElement>(null), were = viewed(), part = useOrder(false);
-  /** The order somebody gave them here, until the PC tells it: over a slow line the next press goes on from there. It is of these tabs only. */
-  const [given, give] = useState<readonly string[]>([]), told = tabsOf(pc, workspace), place = (tab: Tab): number => given.indexOf(`${pc.address} ${tab.id}`), asked = useRef<Promise<void>>(Promise.resolve());
-  const stand = given.length === told.length && told.every((tab) => place(tab) >= 0) ? [...told].sort((a, b) => place(a) - place(b)) : told;
-  const tabs = stand.flatMap((tab, place) => {
+  const tabs = tabsOf(pc, workspace).flatMap((tab, place) => {
     const ids = panesIn(tab.shape), on = ids.includes(pane.id), panes = ids.flatMap((id) => paneOf(pc, id) ?? []), front = on ? pane : paneOf(pc, lastOf(pc.address, ids, were)!);
     if (!front) return [];
     const states = panes.filter(({ agent }) => agent).map((one) => isRead(seen, `${pc.address}|${one.id}`, one) ? "idle" : one.status);
@@ -172,7 +177,7 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
     const sizes = new ResizeObserver(() => {
       const { left, right } = on.getBoundingClientRect(), before = left + width + 1;
       width = on.clientWidth;
-      // what stands beside the row takes room of it, be it for a longer number: the last tab that was in sight is not cut
+      // what stands beside the row takes room of it, be it for a longer number: where somebody has moved it, the last tab that was in sight is not cut
       if (on.scrollLeft > 0) bring([...on.children].findLast((tab) => { const at = tab.getBoundingClientRect(); return at.right > right + 1 && at.right <= before; }) ?? null);
       if (!looks.current) bring();
       measure();
@@ -192,14 +197,7 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
     return () => { stop.abort(); sizes.disconnect(); };
   }, []);
   const put = useRef<(tab: string, before: string | null, keys: boolean) => void>(undefined);
-  put.current = (tab, before, keys) => {
-    const others = stand.flatMap(({ id }) => id === tab ? [] : id), at = before === null ? others.length : others.indexOf(before), now = [...others.slice(0, at), tab, ...others.slice(at)].map((id) => `${pc.address} ${id}`);
-    const over = (): void => give((last) => last === now ? [] : last);
-    byKeys.current = keys;
-    give(now);
-    // one after the other, as each goes on from the one before. The PC tells the order beside its answer, and maybe a moment after it
-    asked.current = asked.current.then(async () => { if (await layout.change({ do: "place_tab", tab, before })) setTimeout(over, 1_000); else over(); });
-  };
+  put.current = (tab, before, keys) => { byKeys.current = keys; layout.place(tab, before); };
   useEffect(() => part?.orders(row.current!, layout.may && ((...given) => put.current!(...given))), [part, layout.may]);
   return (
     <nav className="flex bg-chrome max-wide:flex-none max-wide:border-b max-wide:border-line wide:items-center" aria-label={workspace.name}>
