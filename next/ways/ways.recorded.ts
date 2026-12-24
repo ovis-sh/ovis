@@ -1,4 +1,4 @@
-import { deepEqual, equal } from "node:assert/strict";
+import { deepEqual } from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -50,8 +50,8 @@ export const RECORDED_WAYS: Ways = Object.fromEntries(readdirSync(FOLDER).map((f
     const pictures = file.startsWith("pictures"), said = linesOf(herdr1 ? screen.replace("हिन्दी", "हि  ") : screen, pictures);
     const wrong = async () => {
       const shown = await page.locator("section.terminal .ghostty-text .ghostty-row").allTextContents();
-      equal(shown.length, rows);
-      return differ(linesOf(shown.join("\n"), pictures), said, !herdr1);
+      // it has another size until the first word of the PC
+      return shown.length !== rows ? [{ shown: `${shown.length} rows`, said: `${rows} rows` }] : differ(linesOf(shown.join("\n"), pictures), said, !herdr1);
     };
     await until(async () => (await wrong()).length === 0).catch(() => {});
     deepEqual(await wrong(), []);
