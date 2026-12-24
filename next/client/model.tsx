@@ -42,15 +42,17 @@ export function useModel(address: string, pane: Pane, reader: ChatReader, waits:
   const look = useCallback((part: Part | null) => { setOpen(part); if (!part) setFailed(null); }, []);
   const program = view?.program ?? null, asked = useRef(waits);
   useEffect(() => { asked.current = waits; });
+  const latest = useRef(0);
   const change = useCallback(async (to: Pick) => {
     if (!program) return;
+    const mine = ++latest.current;
     setFailed(null);
     setNow({ of: program, part: "model" in to ? "model" : "effort", waited: asked.current });
     const receipt = await act(at, { request: uuid(), program, ...to }).catch(() => ({ result: "unclear" as const }));
     setNow((now) => now?.of === program ? { ...now, told: true } : now);
     // what it runs now is told with the chat
     if (receipt?.result === "delivered") await reader.read();
-    else setFailed({ of: program, why: !receipt ? t.noConnection : receipt.result === "refused" ? t.notChanged[receipt.why] : t.changeUnclear });
+    else if (mine === latest.current) setFailed({ of: program, why: !receipt ? t.noConnection : receipt.result === "refused" ? t.notChanged[receipt.why] : t.changeUnclear });
     setNow((now) => now?.of === program ? null : now);
   }, [at, program, reader]);
   // what was changed in the program before says nothing about this one

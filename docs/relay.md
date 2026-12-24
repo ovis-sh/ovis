@@ -780,15 +780,16 @@ For reviewers and other clients: `FrameType` and the payload types in
 ### Requests through the mux
 
 - **Headers.** A request keeps only `content-type`, `accept`, `range`, `if-none-match`,
-  `if-modified-since`, `content-length`, `x-request-id`, `x-herdr-machine`, `x-herdr-update` and
-  `last-event-id`; the PC drops any other. It gives every request the origin
+  `if-modified-since`, `content-length`, `x-request-id`, `x-herdr-machine`, `x-herdr-update`,
+  `last-event-id`, `if-match` and `x-ovis-screen`; the PC drops any other. It gives every request the origin
   `https://relay.ovis.invalid`, marks it same-origin and asks for an unencoded body. A response keeps
   only `content-type`, `content-length`, `content-range`, `accept-ranges`, `etag`, `last-modified`,
   `cache-control`, `content-disposition`, `retry-after`, `x-request-id` and the security headers
   `content-security-policy`, `x-content-type-options`, `cross-origin-resource-policy` and
   `referrer-policy`, exactly as the handler set them, and `x-server-time` (the PC's clock as it
   answered a chat's read) to a phone that offered the `server-time-header` feature in HELLO: an
-  older phone refuses a header it does not list. No cookie is ever set.
+  older phone refuses a header it does not list. For the same reason `allow` goes only with an answer
+  of the new API (`/v1/…`), which no older phone asks for. No cookie is ever set.
 - **Bodies and event streams.** A request body may be up to 64 MiB. Responses stream as they're
   read, and an event stream such as the PC list's (`/api/machines/events`) is a response that stays
   open. A request gets the same time budget as on a direct connection: 60 seconds unless its route
@@ -816,10 +817,10 @@ scope, `/s/<server_id>/~/api/…`, which that PC's service worker answers
   so a video can skip ahead. Nothing is cached. The worker adds a policy of its own to every file:
   it runs in a sandbox with no scripts, and a PDF, which the browser's viewer won't open in a
   sandbox, still gets the no-script policy. The app's address is shared by every PC it's paired
-  with, so a file from one PC can't reach the others or the app's keys. The worker answers GET requests for three read-only
+  with, so a file from one PC can't reach the others or the app's keys. The worker answers GET requests for a few read-only
   routes only, `fs/file`, `fs/favicon` and `pane/conversation/image`, on this PC or on a remote PC
-  behind it (`/api/machines/<id>/…`), from one list (`RELAY_RESOURCE_ROUTES` in
-  [`packages/mux/relay-mux.ts`](../packages/mux/relay-mux.ts)). With no window of that PC connected, it answers
+  behind it (`/api/machines/<id>/…`), and the new API's `/v1/files` (`/pc/<id>/v1/files`), from one
+  pattern (`RELAY_RESOURCE_TARGET` in [`packages/mux/relay-mux.ts`](../packages/mux/relay-mux.ts)). With no window of that PC connected, it answers
   503 ("Open this PC in Ovis to load its files."). It answers only this PC's own app window, as
   the PC's own server does through its `SameSite=Strict` cookie: a navigation by its referrer, any
   other request by the window that made it. Another site's frame or link, a typed address, another
