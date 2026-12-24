@@ -22,8 +22,8 @@ let pressed: number | undefined;
 const presses = ({ key }: KeyboardEvent): boolean => key === "Enter" || key === " ";
 document.addEventListener("pointerdown", ({ timeStamp }) => { pressed = timeStamp; }, true);
 document.addEventListener("keydown", (event) => { if (presses(event)) pressed = !event.repeat ? event.timeStamp : event.key === "Enter" ? -Infinity : pressed; }, true);
-// it is over once everybody has heard of its end
-for (const end of ["click", "keyup", "pointercancel"] as const) document.addEventListener(end, (event) => { if (!(event instanceof KeyboardEvent) || presses(event)) setTimeout(() => { pressed = undefined; }); }, true);
+// it is over once everybody has heard of its end, by when the next one may have begun
+for (const end of ["click", "keyup", "pointercancel"] as const) document.addEventListener(end, (event) => { if (event instanceof KeyboardEvent && !presses(event)) return; const over = pressed; setTimeout(() => { if (pressed === over) pressed = undefined; }); }, true);
 
 /**
  * Whether the press that is under way is meant for `what`: that was on the screen, and stood there for a moment, before the
@@ -31,9 +31,9 @@ for (const end of ["click", "keyup", "pointercancel"] as const) document.addEven
  * `read` is told once somebody can have read it. Undefined is nothing, and not new where one begins with it.
  */
 export function useMeant(what: unknown, read?: () => void): { isMeant: () => boolean; anew: () => void } {
-  const since = useRef(what === undefined ? 0 : Infinity), anew = (): void => { since.current = performance.now(); };
+  const since = useRef(what === undefined ? -Infinity : Infinity), anew = (): void => { since.current = performance.now(); };
   useLayoutEffect(() => {
-    if (what === undefined && since.current === 0) return;
+    if (what === undefined && since.current === -Infinity) return;
     since.current = Infinity;
     // the second frame begins once the first is drawn: a slow device takes long for that, and a hidden page does it not at all
     let timer: ReturnType<typeof setTimeout> | undefined, frame = requestAnimationFrame(() => {
@@ -41,7 +41,7 @@ export function useMeant(what: unknown, read?: () => void): { isMeant: () => boo
     });
     return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
   }, [what]);
-  return { anew, isMeant: () => { const is = (pressed ?? performance.now()) - since.current >= FRESH_MS; if (!is) anew(); return is; } };
+  return { anew, isMeant: () => { const is = (pressed ?? performance.now()) - since.current >= FRESH_MS; if (!is && since.current < Infinity) anew(); return is; } };
 }
 
 /** The same for `content` that is shown as `fresh` until it can have been read. */
@@ -94,7 +94,7 @@ export function Card({ question, behind, sent, answer, watch, terminal }: {
   const out = sent && !isTrouble(sent) && given?.question.screen?.id === screen?.id ? given : undefined;
   const [chosen, setChosen] = useState<readonly string[]>(given?.options ?? []);
   const [own, setOwn] = useState(screen ? "" : given?.text ?? "");
-  const { fresh, anew, begins, isMeant } = useRead(`${askedIn(question)}${sent && isTrouble(sent) ? sent.request : ""}${behind}`);
+  const { fresh, anew, begins, isMeant } = useRead(`${askedIn(question)}${sent && isTrouble(sent) ? sent.request : ""}${behind}${screen !== undefined && !keyed}`);
   /** Down to one line, so that what the answer depends on can be read above it. */
   const [folded, setFolded] = useState(false);
   const still = fresh || watch || out !== undefined;
