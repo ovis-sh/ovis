@@ -50,6 +50,9 @@ export class AddressPcRefused extends Error {
   }
 }
 
+/** What the new Ovis edits files with (next/protocol/v1.ts), beside what the relay carries. */
+const FORWARDED = [...REQUEST_HEADERS, "if-match"], ANSWERED = [...RESPONSE_HEADERS, "allow"];
+
 const PAIR_MS = 15_000;
 const WAITING_BYTES = 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -177,7 +180,7 @@ export function openAddressPcForward(origin: string, deviceToken: string, onLost
   };
   const upstreamHeaders = (from: Headers): Headers => {
     const headers = new Headers();
-    for (const name of REQUEST_HEADERS) {
+    for (const name of FORWARDED) {
       const value = from.get(name);
       if (value !== null && name !== "content-length") headers.set(name, value);
     }
@@ -228,7 +231,7 @@ export function openAddressPcForward(origin: string, deviceToken: string, onLost
       if (response.status === 401) await checkRefused();
       // the body arrives decoded, so its encoding and length are this server's to frame again
       const headers = new Headers();
-      for (const name of RESPONSE_HEADERS) {
+      for (const name of ANSWERED) {
         const value = response.headers.get(name);
         if (value !== null && name !== "content-length") headers.set(name, value);
       }
