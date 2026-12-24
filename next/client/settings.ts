@@ -50,12 +50,12 @@ export const settings = {
   /** The PCs somebody wants to hear nothing of on this device, each by what it is by itself or, where that was not known, by its name. */
   silentPcs: Array.isArray(heard["pcsOff"]) ? heard["pcsOff"].filter((pc): pc is string => typeof pc === "string") : [],
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
-  longPaste: all["composerAttachLongPaste"] !== false,
+  longPaste: saved("ovis:composer-attach-long-paste") !== false,
   /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
   quickReplies: Array.isArray(replies) ? replies.filter((text): text is string => typeof text === "string" && text.trim() !== "") : null,
   /** What the models thought is shown among their work, and opened at once. */
   thinking: all["showThinking"] === true,
-  thoughtsOpen: all["expandThinking"] === true,
+  thoughtsOpen: saved("ovis:expand-thinking") === true,
   /** The same while the page is open; null where the alerts are off, which another window may have done. */
   get alerts() { return alertsOff() ? null : alertsOf; },
   /** An open page sounds for the same, also while nobody looks at it. */

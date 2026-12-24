@@ -38,6 +38,8 @@ export const Pc = z.object({
   runtime: z.enum(["herdr", "herdr-core"]),
   /** The runtime's version, null until it answered once. */
   version: z.nullable(z.string()),
+  /** Another one whenever the runtime was started anew: it gives the ids of its panes out again then. */
+  run: z.optional(z.string()),
   /** Why the runtime does not answer now; what it said last stays in the list. */
   problem: z.nullable(z.string()),
   /** The workspaces in the order to show them. */

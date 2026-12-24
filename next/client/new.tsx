@@ -67,7 +67,7 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => <
 function Form({ pc, workspace, covered, earlier, children }: { pc: PcView; workspace: Workspace | undefined; covered: boolean; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
   const known = recent(pc);
   const [folder, pickFolder] = useState(workspace ? workFolder(pc, workspace) : known[0] ?? "~"), [browsing, setBrowsing] = useState(false);
-  const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, [picked, pickAgent] = useState(() => recall(AGENT));
+  const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, [picked, pickAgent] = useState(() => recall(AGENT) ?? recall("ovis:new-session-agent"));
   const [name, setName] = useState(""), [may, setMay] = useState<{ agent: string; permission: string } | null>(null);
   // the one that was started last may not be on this PC; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";

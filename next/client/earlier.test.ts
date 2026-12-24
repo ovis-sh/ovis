@@ -1,0 +1,17 @@
+import { expect, it } from "bun:test";
+
+it("writes down no line that looks like a key, as its terminal is gone", async () => {
+  const kept: Record<string, string> = { "ovis:pane-lifetime:local": "first", "ovis:terminal-line:w1:p1": "export TOKEN=ghp_0123456789abcdefghijklmnopqrstuvwxyz" };
+  const storage = Object.create({
+    getItem: (key: string) => kept[key] ?? null, setItem: (key: string, value: string) => { kept[key] = value; storage[key] = value; }, removeItem: (key: string) => { delete kept[key]; delete storage[key]; },
+  }) as Record<string, string>;
+  Object.assign(storage, kept);
+  Object.assign(globalThis, { localStorage: storage, window: { addEventListener() {} } });
+  try {
+    const { settle } = await import("./earlier.ts"), left: string[] = [];
+    const line = (text: string) => ({ pane: "w1:p2", text: { kind: "line" as const, text }, left: () => left.push(text) }), key = "curl -H 'Authorization: Bearer sk-ant-REDACTED'";
+    expect(await settle("", "second", [line(key), line("npm test")], () => undefined)).toBe(1);
+    expect(left).toEqual([key, "npm test"]);
+    expect(kept).toEqual({ "ovis:pane-lifetime:local": "second", "ovis:pane-lifetimes-retired:local": '["first"]', [Object.keys(kept).find((name) => name.startsWith("ovis:unsent:"))!]: expect.stringContaining('"npm test"') });
+  } finally { for (const name of ["localStorage", "window"]) Reflect.deleteProperty(globalThis, name); }
+});

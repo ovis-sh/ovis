@@ -5,14 +5,15 @@ import { nameOf } from "./box/files.ts";
 import { askedIn, FRESH_MS } from "./card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import { isPicture } from "./chat/rows.ts";
-import type { Drafts } from "./drafts.ts";
+import { type Drafts, useLeft } from "./drafts.ts";
 import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
 import { shortOf } from "./parts.tsx";
-import { settings } from "./settings.ts";
+import { isTaken, oldPane } from "./remember.ts";
+import { saved, settings } from "./settings.ts";
 import { shows, use, used } from "./used.ts";
-import { fetch, isOwn } from "./way.ts";
+import { fetch, isOwn, today } from "./way.ts";
 import { t } from "./words.ts";
 
 const useAside = later(() => import("./chat/aside.tsx")), useShots = later(() => import("./chat/shots.tsx"));
@@ -21,6 +22,9 @@ const useAside = later(() => import("./chat/aside.tsx")), useShots = later(() =>
 const LONG_SIGNS = 1_500, LONG_LINES = 25, NAMED = /^pasted-text(?:-\d+)?\.txt$/;
 /** So near the limit the box says how much fits. */
 const FEW_LEFT = 200;
+
+/** How many messages of this pane the old client could not send, or does not know to have arrived. */
+const leftIn = (chat: string): number => ["pending", "queue"].flatMap((name) => (saved(`ovis:${name}:${oldPane(chat)}`) as { messages?: unknown[] } | null)?.messages ?? []).length + (isTaken(`ovis:composer-draft:${oldPane(chat)}`) ? 1 : 0);
 
 /** Where a keyboard is at hand a pane is opened to write to it. */
 const typing = matchMedia("(pointer: fine) and (min-width: 769px)");
@@ -69,6 +73,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   // none goes before somebody could see that it waits
   const waiting = (text: string) => asked || !passage ? [] : goWith(draftKey, text), carried = waiting(draft.text), nothing = empty && carried.length === 0;
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
+  const many = leftIn(draftKey), old = useLeft(many > 0);
 
   useEffect(() => { if (front && typing.matches) box.current!.focus(); }, [front]);
   const [commands, setCommands] = useState<readonly Command[]>([]);
@@ -270,6 +275,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
         {suggestion && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => chip(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
         {replies.map((text, i) => <button key={i} type="button" {...use("composer_quick_reply")} className={chips} onClick={() => chip(text)}>{text}</button>)}
       </div>}
+      {many > 0 && old && <old.Left many={many} href={today(address, pane.id, "chat")} />}
       {comments.length > 0 && passage && <div className="px-1 pb-2"><passage.Comments chat={draftKey} comments={comments} wait={carried.length === 0} /></div>}
       {(refused ?? (model.open ? null : model.trouble)) && <p className="px-3 pb-2 text-xs text-notice" role="alert">{refused ?? model.trouble}</p>}
       {aside && <aside.Sides chat={draftKey} drafts={drafts} />}

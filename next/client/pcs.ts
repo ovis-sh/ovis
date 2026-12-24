@@ -2,6 +2,8 @@ import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
+import { oldPane, recall, remember } from "./remember.ts";
+import { fits, runOf } from "./run.ts";
 import { settings, touch } from "./settings.ts";
 import { HOME, isElsewhere, isReached, type Reached, reached } from "./way.ts";
 import { t } from "./words.ts";
@@ -119,12 +121,16 @@ export const tabsOf = (pc: PcView, workspace: Workspace): Tab[] => workspace.tab
 /** What a restart ended there, and this device may start again: a terminal that is gone, or in which an agent runs again, offers none. */
 export const stoppedIn = (pc: PcView): Stopped["panes"] => pc.watch || !isOn(pc) ? [] : (pcOf(pc)?.stopped?.panes ?? []).filter(({ pane }) => paneOf(pc, pane)?.agent === null);
 
-/** The face each pane was looked at with last, since the page was opened. */
-const faces = new Map<string, string>();
-export function seenWith(address: string, pane: string, face: string): void { faces.set(`${address}|${pane}`, face); }
-/** As the old client opens one that was not looked at yet: by its setting, or an agent's chat on a phone and the terminal on a PC. */
-export const agentsFace = (): string => (settings.opensWith ?? (touch ? "chat" : "terminal")) === "chat" ? "" : "terminal";
-const firstFace = (pc: PcView, pane: string): string => paneOf(pc, pane)?.agent !== null ? agentsFace() : "terminal";
+/** The face each pane was looked at with last, since the page was opened. Another one is somebody's choice, and kept where the old client keeps it. */
+const faces = new Map<string, string>(), CHOSEN = "ovis:view:";
+export function seenWith(address: string, pane: string, face: string): void {
+  const chat = `${address}|${pane}`;
+  if ((faces.get(chat) ?? face) !== face) remember(CHOSEN + oldPane(chat), face || "chat");
+  faces.set(chat, face);
+}
+/** As the old client opens one that was not looked at yet: with what was `chosen` for it, by the setting, or an agent's chat on a phone and the terminal on a PC. */
+export const agentsFace = (chosen: string | null = null): string => (chosen ?? settings.opensWith ?? (touch ? "chat" : "terminal")) === "chat" ? "" : "terminal";
+const firstFace = (pc: PcView, pane: string): string => paneOf(pc, pane)?.agent !== null ? agentsFace(fits(pc.address, runOf(pc)) ? recall(CHOSEN + oldPane(`${pc.address}|${pane}`)) : null) : "terminal";
 
 export const faceOf = (pc: PcView, pane: string): string => faces.get(`${pc.address}|${pane}`) ?? firstFace(pc, pane);
 

@@ -84,6 +84,8 @@ const opened = "location" in globalThis ? new URL(location.href) : null;
 /** Whether this page was opened to let a device in, or had to do that first. */
 let lets = opened?.hash.startsWith("#auth=") === true;
 if (opened !== null) { opened.searchParams.delete("pair"); if (lets) opened.hash = ""; }
+// Back from the new screens may show this page as it was left: its boxes have words then that were sent or changed there
+if (opened !== null) window.addEventListener("pageshow", ({ persisted }) => { if (persisted && newFirst()) location.reload(); });
 /** What this page was opened for, beside letting a device in, only these screens can show. */
 const holds = opened !== null && newAddress(opened) === null;
 /** This page was opened to pair, and has: back to the new screens, unless it was opened for something else as well. */

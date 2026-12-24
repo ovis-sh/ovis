@@ -10,7 +10,6 @@ import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
 import { later } from "./later.ts";
 import { News } from "./news.ts";
-import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
@@ -45,7 +44,7 @@ function match(pattern: string, path: string): Record<string, string> | null {
   try { return Object.fromEntries([["pc", pc] as const, ...wanted!.flatMap((part, i) => part.startsWith(":") ? [[part.slice(1), decodeURIComponent(given![i]!)]] : [])]); } catch { return null; }
 }
 
-const useSheet = later(() => import("./sheet.tsx"));
+const useSheet = later(() => import("./sheet.tsx")), useNote = later(() => import("./note.tsx"));
 
 /** The last screen beside the list, on this device: what a phone shows behind its list. */
 const LAST = "ovis:next-last";
@@ -72,7 +71,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const list = <List {...given} chosen={chosen} />;
   const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
-  const note = (here || !narrow) && <Note pcs={pcs} news={news} outbox={outbox} />;
+  const Note = useNote()?.Note, note = Note && (here || !narrow) && <Note pcs={pcs} news={news} outbox={outbox} />;
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
   return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
@@ -91,23 +90,6 @@ function Over({ open, onClose, children }: { open: boolean; onClose: () => void;
   if (sheet) return <sheet.Side label={t.workspaces} open={open} onClose={onClose}>{children}</sheet.Side>;
   return open && <div role="dialog" aria-modal aria-label={t.workspaces} tabIndex={-1} ref={focus} className={`fixed inset-0 bg-scrim outline-none ${UNDER}`} onKeyDown={({ key }) => { if (key === "Escape") onClose(); }}
     onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose(); }}><div className="h-full w-75 max-w-[85vw]">{children}</div></div>;
-}
-
-/**
- * An app of an iPad's home screen that stands in a window has the buttons of that window over its top left corner, since
- * iPadOS 26, and nothing tells the page. It is one when it is narrower than the screen; that Safari knows anchors tells
- * the version. The buttons keep their size at any zoom of the page.
- */
-function leaveWindowButtons(): void {
-  const view = window.visualViewport, alone = matchMedia("(display-mode: standalone)");
-  if (!view || !("ongesturestart" in window) || navigator.maxTouchPoints < 2 || !CSS.supports("anchor-name: --a")) return;
-  const fit = (): void => {
-    const upright = screen.orientation?.type.startsWith("portrait") ?? innerHeight > innerWidth, across = (upright ? Math.min : Math.max)(screen.width, screen.height);
-    const inWindow = alone.matches && view.width * view.scale < across - Math.max(1, view.scale) - 1;
-    if (inWindow) document.documentElement.style.setProperty("--top", `${Math.ceil(36 / view.scale)}px`); else document.documentElement.style.removeProperty("--top");
-  };
-  view.addEventListener("resize", fit);
-  fit();
 }
 
 /** The part of the window a keyboard leaves free, which a phone's browser does not take off the page by itself. */
@@ -131,7 +113,8 @@ async function start(): Promise<void> {
   document.documentElement.lang = language;
   followTheme();
   followKeyboard();
-  leaveWindowButtons();
+  // an iPad, which may have an app in a window
+  if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});
   // somebody tapped an alert, which may be while this still starts
   navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) go(data.open); });
   // and a phone app that shows this page says it so, as it does to today's. Whoever hands in the way hears it themselves
@@ -142,11 +125,13 @@ async function start(): Promise<void> {
   });
   const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open()]);
   const all = new Pcs(before, settings.usage);
+  drafts.follow(all.views());
 
   let live = "", onIcon: number | undefined;
   all.subscribe(() => {
     const pcs = all.views();
     read.follow(pcs);
+    drafts.follow(pcs);
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); fetchChat(); }

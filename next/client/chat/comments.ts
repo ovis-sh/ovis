@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { later } from "../later.ts";
-import { oldName, recall, remember } from "../remember.ts";
+import { isTaken, leased, LEASE_MS, oldPane, recall, remember, SENDING } from "../remember.ts";
 
 /** What selects, writes and shows them. */
 export const usePassage = later(() => import("./passage.tsx"));
@@ -9,16 +9,8 @@ export const usePassage = later(() => import("./passage.tsx"));
 export interface Comment { id: string; quote: string; comment: string; source?: "diff"; /** The old client is sending it. */ heldFor?: { draft: string; at: number } }
 
 /** The old client's, under its keys: what waits in one waits in the other. */
-const KEPT = "ovis:reply-comments:", SENDING = "ovis:composer-sending:", DRAFT = "ovis:composer-draft:", LEASE_MS = 120_000;
-/**
- * `chat` names a pane as its draft does: the address of its PC, `|`, its id. A PC with a name of its own keeps them under
- * that, though the old client calls it `local` on the PC's own page: every such page is of one origin, and what is said
- * to an agent of one PC must not go to that of another.
- */
-export function keyOf(chat: string): string {
-  const [, address, pane] = /^([^|]*)\|(.*)$/s.exec(chat)!;
-  return KEPT + (address ? `remote:${encodeURIComponent(oldName(address))}:${encodeURIComponent(pane!)}` : pane);
-}
+const KEPT = "ovis:reply-comments:", DRAFT = "ovis:composer-draft:";
+export const keyOf = (chat: string): string => KEPT + oldPane(chat);
 
 const NONE: readonly Comment[] = [];
 const isComment = (value: Comment | null): value is Comment => typeof value?.id === "string" && typeof value.quote === "string" && typeof value.comment === "string" && value.quote.trim() !== "" && value.comment.trim() !== "";
@@ -26,10 +18,13 @@ const read = new Map<string, { raw: string | null; comments: readonly Comment[] 
 export function commentsOf(chat: string): readonly Comment[] {
   const raw = recall(keyOf(chat)), known = read.get(chat);
   if (known?.raw === raw) return known.comments;
-  let comments = NONE;
-  try { const all: unknown = JSON.parse(raw ?? "[]"); if (Array.isArray(all)) comments = all.filter(isComment); } catch { /* none that can be read */ }
+  const comments = commentsIn(raw);
   read.set(chat, { raw, comments });
   return comments;
+}
+export function commentsIn(raw: string | null): readonly Comment[] {
+  try { const all: unknown = JSON.parse(raw ?? "[]"); if (Array.isArray(all)) return all.filter(isComment); } catch { /* none that can be read */ }
+  return NONE;
 }
 
 const changed = new Set<() => void>(), tell = (): void => { for (const told of changed) told(); };
@@ -62,15 +57,11 @@ export const behind = (draft: string, words: string): string => `${draft}${!draf
 /** As many characters as the old client lets a message have. */
 export const MOST = 20_000;
 
-/** When the old client began to send this draft, if that is still on its way: the comments with it are still written here. */
-function leased(draft: string): number | null {
-  try { const { at } = JSON.parse(recall(SENDING + draft) ?? "{}"); return Date.now() - at < LEASE_MS ? at : null; } catch { return null; }
-}
 /** On their way in a message that is not written down yet. */
 const going = new Set<string>();
 export const isCommand = (text: string): boolean => /^\s*[/!]/.test(text);
 /** Those that go out with `text`. A command is no command any more after a quote. */
-export const goWith = (chat: string, text: string): readonly Comment[] => isCommand(text) || leased(keyOf(chat).replace(KEPT, DRAFT)) !== null ? NONE
+export const goWith = (chat: string, text: string): readonly Comment[] => isCommand(text) || isTaken(DRAFT + oldPane(chat)) ? NONE
   : commentsOf(chat).filter(({ id, heldFor }) => !going.has(id) && !(heldFor && leased(heldFor.draft) === heldFor.at));
 /** They leave once the message they went with is kept. */
 export function went(chat: string, comments: readonly Comment[], kept: Promise<void>): void {

@@ -69,7 +69,7 @@ export function TerminalFace({ pc, pane, drafts, front, offer }: FaceProps) {
     return () => {
       left = true;
       // what was typed without a connection is to be found again
-      void open?.close().then((text) => { if (text) drafts.add(draftKey, { text, files: [] }, !looksLikeKey(text)); });
+      void open?.close().then((text) => { if (text) drafts.add(draftKey, { text, files: [] }, (all) => !looksLikeKey(all)); });
       setBox(null);
     };
   }, [address, id, keeps, round]);

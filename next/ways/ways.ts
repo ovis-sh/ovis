@@ -44,7 +44,7 @@ export const WAYS: Ways = {
   } },
 
   "the card says which answer was pressed while it is on its way": { async walk({ page, pc, open }) {
-    pc.delayMs = 1_500;
+    pc.delayMs = 6_000;
     await open();
     await tap(option(page, 2));
     await see(card(page).getByText("Sending…"));
@@ -623,7 +623,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.another("pay", talk({ type: "user", text: "왜 두 번?" }, { type: "text", text: "원인은 재시도였습니다.\n\n한 번 더 보냅니다." }, { type: "text", text: "고쳤습니다." }));
     // left waiting by the old client
-    await page.addInitScript(`localStorage.seeded ??= localStorage["ovis:reply-comments:pay"] = JSON.stringify([{ id: "a", quote: "an old one", comment: "still there" }])`);
+    await page.addInitScript(`localStorage["ovis:pane-lifetime:local"] = "first"; localStorage.seeded ??= localStorage["ovis:reply-comments:pay"] = JSON.stringify([{ id: "a", quote: "an old one", comment: "still there" }])`);
     await open();
     const chip = page.getByRole("button", { name: /comments? / }), select = (from: string, to = from): Promise<void> => page.evaluate(`{
       const [from, to] = ${JSON.stringify([from, to])}.map((text) => { const all = document.createTreeWalker(document.querySelector(".scroller"), NodeFilter.SHOW_TEXT); while (all.nextNode()) if (all.currentNode.data.includes(text)) return all.currentNode; });
@@ -1130,6 +1130,40 @@ export const WAYS: Ways = {
     equal(pc.looked, 1);
   } },
 
+  "what somebody left in the old client goes on here, and what they leave here goes on there": { async walk({ page, open }) {
+    await page.addInitScript(`if (!localStorage.seeded) Object.assign(localStorage, { seeded: "1", "ovis:pane-lifetime:local": "first", "ovis:pane-lifetime:hatch": "first", "ovis:composer-draft:pay": "half a", "ovis:composer-thread:ovis:composer-draft:pay": "x:y", "ovis:composer-draft:remote:hatch:copy": "of the other PC", "ovis:pending:pay": JSON.stringify({ version: 1, messages: [{ id: "a", text: "did it arrive?" }] }), "ovis:view:pay": "terminal", "ovis:worktree-group-collapsed:local:/home/me/shop/.git": "1", "ovis:new-session-agent": "pi" })`);
+    await open("/next/");
+    await see(page.getByRole("link", { name: /checkout-api/ }));
+    equal(await page.getByRole("link", { name: /환불 화면/ }).count(), 0);
+    equal(await page.getByRole("link", { name: /checkout-api/ }).first().getAttribute("href"), "/next/pane/pay/terminal");
+    await open("/next/pc/hatch/pane/copy");
+    equal(await box(page).inputValue(), "of the other PC");
+    await open("/next/pane/export");
+    await write(page, "sent at once");
+    await open("/next/pane/pay");
+    await tap(option(page, 1));
+    await gone(card(page));
+    equal(await box(page).inputValue(), "half a");
+    ok((await page.locator("p", { hasText: "may not have arrived" }).getByRole("link", { name: "Look there" }).getAttribute("href"))!.includes("pane=pay"));
+    const kept = (): Promise<unknown> => page.evaluate("[localStorage['ovis:composer-draft:pay'], localStorage['ovis:composer-thread:ovis:composer-draft:pay'], localStorage['ovis:composer-draft:export'], localStorage['ovis:view:pay']].map((text) => text ?? null)");
+    await box(page).fill("half a sentence");
+    deepEqual(await kept(), ["half a sentence", null, null, "terminal"]);
+    // a tab of the old client writes on, and sends
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await see(box(other));
+    await other.evaluate("localStorage['ovis:composer-draft:pay'] = 'a whole sentence'");
+    await until(async () => await box(page).inputValue() === "a whole sentence");
+    await other.evaluate("localStorage.removeItem('ovis:composer-draft:pay')");
+    await until(async () => await box(page).inputValue() === "");
+    // the other face, chosen here
+    await page.goto(new URL("/next/pane/pay/terminal", page.url()).href);
+    await page.getByRole("link", { name: "Chat" }).tap();
+    await until(async () => (await kept() as unknown[])[3] === "chat");
+    await open("/next/new");
+    await until(() => page.getByRole("button", { name: "Pi", exact: true }).getAttribute("aria-pressed").then((on) => on === "true"));
+  } },
+
   "a folder has its worktrees under it and no agents, and speaks for those that are folded away": { async walk({ page, pc, open }) {
     await open("/next/");
     const row = (name: string): Locator => page.locator(".workspace a", { hasText: name });
@@ -1513,6 +1547,7 @@ export const WAYS: Ways = {
         localStorage.seeded = "1";
         for (const [of, comment] of [["copy", "of some page"], ["remote:own:copy", "for the desk"], ["remote:hatch:copy", "for the hatch"]])
           localStorage["ovis:reply-comments:" + of] = JSON.stringify([{ id: of, quote: "a word", comment }]);
+        for (const pc of ["own", "hatch"]) localStorage["ovis:pane-lifetime:" + pc] = "first";
       }
     }`);
     for (const [at, to, said] of [["/pc/own/pc/hatch", pcs.get("hatch")!, "for the hatch"], ["/pc/own", pc, "for the desk"]] as const) {
@@ -1974,6 +2009,73 @@ export const WAYS: Ways = {
     await see(page.getByText("cli-tools").first());
   } },
 
+  "what the old client sends, and an answer, stand in no second box": { async walk({ page, open }) {
+    await page.addInitScript(`if (!localStorage.seeded) Object.assign(localStorage, { seeded: "1", "ovis:pane-lifetime:local": "first", "ovis:composer-draft:export": "did it go?", "ovis:composer-command:ovis:composer-draft:export": "x:1", "ovis:composer-draft:retry": "on its way", "ovis:composer-sending:ovis:composer-draft:retry": JSON.stringify({ sent: "on its way", at: Date.now() }) })`);
+    const old = (pane: string): Promise<unknown> => page.evaluate(`localStorage["ovis:composer-draft:${pane}"] ?? null`);
+    for (const [pane, words] of [["export", "did it go?"], ["retry", "on its way"]] as const) {
+      await open(`/next/pane/${pane}`);
+      await see(page.getByText("may not have arrived"));
+      equal(await box(page).inputValue(), "");
+      await box(page).fill("and this");
+      equal(await old(pane), words);
+      await holds(page, `draft:|${pane}`, "and this");
+      await page.reload();
+      await until(async () => await box(page).inputValue() === "and this");
+    }
+    // it has arrived there
+    const other = await page.context().newPage();
+    await other.goto(new URL("/next/", page.url()).href);
+    await other.evaluate("localStorage.removeItem('ovis:composer-draft:retry'); localStorage.removeItem('ovis:composer-sending:ovis:composer-draft:retry')");
+    await until(async () => { await box(page).fill("and this too"); return await old("retry") === "and this too"; });
+    await open("/next/pane/pay");
+    await box(page).fill("an answer");
+    equal(await old("pay"), null);
+    await holds(page, "draft:|pay", "an answer");
+    await page.reload();
+    await until(async () => await box(page).inputValue() === "an answer");
+    // what is begun there meanwhile waits until that is given
+    await other.evaluate("localStorage['ovis:composer-draft:pay'] = 'from there'");
+    await Bun.sleep(700);
+    await write(page, "1");
+    await until(async () => await box(page).inputValue() === "from there");
+    equal(await old("pay"), "from there");
+  } },
+
+  "words for terminals of an earlier run leave them, and stand where the old client keeps such": { async walk({ page, pc, open }) {
+    await page.addInitScript(`if (!localStorage.seeded) Object.assign(localStorage, { seeded: "1", "ovis:pane-lifetime:local": "zeroth", "ovis:pane-lifetime:hatch": "first", "ovis:composer-draft:export": "> a quote\\n\\nof before", "ovis:composer-agent-only:export": "1", "ovis:terminal-line:log": "npm test", "ovis:view:export": "terminal", "ovis:composer-draft:remote:hatch:copy": "of the other PC", "ovis:pending:retry": JSON.stringify({ version: 1, messages: [{ id: "a", text: "did it arrive?" }, { id: "b", text: "put away" }], dismissed: ["b"] }) })`);
+    const kept = async (): Promise<unknown[]> => (await page.evaluate("Object.entries(localStorage).filter(([key]) => key.startsWith('ovis:unsent:')).map(([, text]) => JSON.parse(text))") as { at?: number; text: string }[])
+      .map(({ at, ...rest }) => { equal(typeof at, "number"); return rest; }).sort((a, b) => a.text < b.text ? -1 : 1);
+    await open("/next/pane/export");
+    const line = page.getByText(/Recover unsent text/);
+    await see(line);
+    equal(await box(page).inputValue(), "");
+    const before = [
+      { machine_id: "local", pane_id: "export", kind: "message", text: "> a quote\n\nof before", agent_only: true },
+      { machine_id: "local", pane_id: "retry", kind: "pending", text: "did it arrive?", message_id: "a" },
+      { machine_id: "local", pane_id: "log", kind: "line", text: "npm test" },
+    ];
+    deepEqual(await kept(), before);
+    deepEqual(await page.evaluate("['ovis:pane-lifetime:local', 'ovis:pane-lifetimes-retired:local', 'ovis:composer-draft:export', 'ovis:view:export', 'ovis:composer-draft:remote:hatch:copy'].map((key) => localStorage[key] ?? null)"), ["first", '["zeroth"]', null, null, "of the other PC"]);
+    await page.getByRole("button", { name: "Dismiss" }).tap();
+    await gone(line);
+    // and so do those that were written here
+    await box(page).fill("of now");
+    equal(await page.evaluate("localStorage['ovis:composer-draft:export']"), "of now");
+    await open("/next/pane/pay");
+    await box(page).fill("an answer of now");
+    await holds(page, "draft:|pay", "an answer of now");
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await until(async () => await box(other).inputValue() === "an answer of now");
+    pc.put({ ...pc.entities.get("pc") as Pc, run: "second" });
+    // once, however many tabs there are, and each of them says so
+    for (const tab of [page, other]) {
+      await see(tab.getByText(/Recover unsent text/));
+      equal(await box(tab).inputValue(), "");
+    }
+    deepEqual(await kept(), [before[0], { machine_id: "local", pane_id: "pay", pane_title: "결제 중복 막기", kind: "message", text: "an answer of now" }, before[1], before[2], { machine_id: "local", pane_id: "export", pane_title: "내보내기 버튼", kind: "message", text: "of now" }]);
+  } },
+
   "with one PC as well, the title and the icon of the app say how many agents need somebody: that ask, or whose turn failed": { async walk({ page, pc, open }) {
     pc.put({ ...pc.entities.get("pc") as Pc, others: [] });
     await page.addInitScript(() => {
@@ -1999,7 +2101,7 @@ export const WAYS: Ways = {
 
   "where the browser keeps no message, the comments it takes along stay until it is there": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    await page.addInitScript(`Object.defineProperty(globalThis, "indexedDB", { get() { throw new Error("denied"); } }); localStorage.seeded ??= localStorage["ovis:reply-comments:pay"] = JSON.stringify([{ id: "a", quote: "a passage", comment: "why?" }])`);
+    await page.addInitScript(`Object.defineProperty(globalThis, "indexedDB", { get() { throw new Error("denied"); } }); localStorage["ovis:pane-lifetime:local"] = "first"; localStorage.seeded ??= localStorage["ovis:reply-comments:pay"] = JSON.stringify([{ id: "a", quote: "a passage", comment: "why?" }])`);
     await open();
     await see(page.getByText("1 comment on the reply"));
     pc.loseNext = Infinity;
@@ -2411,6 +2513,12 @@ const fonted = (page: Page): Promise<void> => until(() => page.evaluate(() => {
   const states = [...document.fonts].filter(({ family }) => family.includes("Pretendard")).map(({ status }) => status);
   return states.includes("loaded") && !states.includes("loading");
 }));
+
+/** Until the device has kept something by this name that has all these words. */
+const holds = (page: Page, key: string, words: string): Promise<void> => until(() => page.evaluate<boolean>(`new Promise((done) => {
+  const asked = indexedDB.open("ovis-next");
+  asked.onsuccess = () => { const got = asked.result.transaction("kept").objectStore("kept").get(${JSON.stringify(key)}); got.onsuccess = () => { asked.result.close(); done(got.result?.text === ${JSON.stringify(words)}); }; };
+})`));
 
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
 export const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
