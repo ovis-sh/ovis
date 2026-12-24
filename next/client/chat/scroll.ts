@@ -70,3 +70,11 @@ function firstBelow(rows: HTMLCollection, top: number): Element | undefined {
   }
   return rows[low];
 }
+
+/** Back to the beginning of what was folded, where that has gone out above: once the chat has put its rows where they were. */
+export function upTo(folded: HTMLElement): void {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const box = folded.closest(".scroller");
+    if (box && folded.getBoundingClientRect().top < box.getBoundingClientRect().top) folded.scrollIntoView({ block: "start" });
+  }));
+}
