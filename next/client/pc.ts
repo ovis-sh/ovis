@@ -104,11 +104,10 @@ export class PcConnection {
     const { data } = event, address = data.pc === undefined ? this.address : this.#behind(data.pc);
     if (data.type === "away") return this.#lose(address, data.why === "off" ? "lost" : data.why);
     const before = this.#at(address).entities, told = byKey(data.type === "all" ? data.entities : data.put), pc = told.get("pc") as Pc | undefined;
-    // a runtime that has not answered since its Ovis was started does not say that nothing is open: once it has, all that is there comes as one change
-    const unread = data.type === "all" && pc?.version === null, was = unread && before.get("pc") as Pc | undefined;
-    if (was) told.set("pc", { ...pc!, workspaces: was.workspaces });
-    const afresh = data.type === "all" ? !unread : (before.get("pc") as Pc | undefined)?.version === null && pc !== undefined && pc.version !== null;
-    const entities = afresh ? told : new Map([...before, ...told]);
+    // a runtime that has not answered since its Ovis was started does not say that nothing is open: once it has, all that is there is told
+    const unread = pc?.version === null, was = before.get("pc") as Pc | undefined;
+    if (unread && was) told.set("pc", { ...pc, workspaces: was.workspaces });
+    const entities = data.type === "all" && !unread ? told : new Map([...before, ...told]);
     if (data.type === "change") for (const key of data.gone) entities.delete(key);
     clearTimeout(this.#brief.get(address));
     this.#brief.delete(address);

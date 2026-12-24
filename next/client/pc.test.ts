@@ -58,8 +58,10 @@ it("keeps what is known of a PC whose runtime has not answered since its Ovis wa
   say({ type: "all", entities: [{ ...pc, version: null, problem: "no answer yet" }] });
   const { entities } = await until(({ entities }) => (entities.get("pc") as Pc).problem !== null);
   expect([...entities.values()]).toEqual([{ ...pc, version: null, problem: "no answer yet", workspaces: ["w"] }, pane]);
+  say({ type: "change", put: [{ ...pc, version: null, problem: "gone" }], gone: [] });
+  expect((await until(({ entities }) => (entities.get("pc") as Pc).problem === "gone")).entities.get("pc")).toMatchObject({ workspaces: ["w"] });
   // the pane was closed meanwhile
-  say({ type: "change", put: [pc], gone: [] });
+  say({ type: "all", entities: [pc] });
   expect([...(await until(({ entities }) => (entities.get("pc") as Pc).problem === null)).entities.values()]).toEqual([pc]);
 });
 
