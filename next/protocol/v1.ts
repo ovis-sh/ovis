@@ -54,7 +54,7 @@ export const Pc = z.object({
   usage: z.optional(z.nullable(z.boolean())),
   stopped: z.optional(Stopped),
   /** What somebody chose there for all their devices, by the names today's settings have. What nobody chose is not among it. */
-  settings: z.optional(z.record(z.string(), z.unknown())),
+  settings: z.optional(z.looseObject({})),
   /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
   pins: z.optional(z.array(Pin)),
 });
@@ -422,6 +422,16 @@ export type Finds = z.infer<typeof Finds>;
  */
 export const NamedFiles = z.object({ files: z.array(z.string()) });
 export type NamedFiles = z.infer<typeof NamedFiles>;
+
+/** Something an agent started that goes on beside its answer: a command, a helper. `lost`: its program is another one by now, and took it along. */
+export const Task = z.object({ id, title: z.string(), state: z.enum(["runs", "done", "failed", "cancelled", "lost"]), began: z.nullable(time), ended: z.nullable(time) });
+export type Task = z.infer<typeof Task>;
+/** A step of the plan an agent keeps: still open, what it does now, or done. */
+export const Step = z.object({ title: z.string(), state: z.enum(["open", "now", "done"]), began: z.nullable(time), ended: z.nullable(time) });
+export type Step = z.infer<typeof Step>;
+/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan. Both empty where nothing says so. */
+export const Work = z.object({ tasks: z.array(Task), plan: z.array(Step) });
+export type Work = z.infer<typeof Work>;
 
 /** GET /v1/panes/:pane/chat/:entry/:n?conversation= is the picture `n` of an entry that has `pictures`: a PNG, a JPEG, a GIF or a WebP. */
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */

@@ -721,8 +721,12 @@ export const WAYS: Ways = {
     pc.change("pay", { status: "idle" });
     await open();
     const pill = page.locator(".composer").getByRole("button", { name: /Opus|Sonnet/ }), choice = page.getByRole("dialog", { name: "Model and reasoning" });
+    await see(pill.getByText("high", { exact: true }));
     await pill.getByText("Opus 5.6").click();
     equal(await choice.getByRole("radio", { name: "Opus 5.6" }).getAttribute("aria-checked"), "true");
+    // how hard it thinks is a word, here and there, with no bars beside it
+    equal(await page.locator(".composer [aria-haspopup=dialog] [title$=high]").innerHTML(), "high");
+    deepEqual(await choice.locator("[data-part=effort] [role=radio] > :first-child").allTextContents(), ["low", "medium", "high", "xhigh", "max"]);
     await see(choice.getByText("Claude Code may also keep what you pick as its default for new sessions."));
     // the program asks whether to switch, which its PC answers: nobody here has to
     const done = Promise.withResolvers<void>();

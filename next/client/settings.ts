@@ -1,4 +1,3 @@
-import type { Pc } from "../protocol/v1.ts";
 import { ONE_SIDED } from "./one-sided.ts";
 import { recall, remember } from "./remember.ts";
 import { PAGE } from "./way.ts";
@@ -13,7 +12,7 @@ export function saved(key: string): unknown {
 }
 
 const record = saved("ovis:settings");
-const fields = (kept: unknown): Record<string, unknown> => typeof kept === "object" && kept !== null ? kept as Record<string, unknown> : {};
+export const fields = (kept: unknown): Record<string, unknown> => typeof kept === "object" && kept !== null ? kept as Record<string, unknown> : {};
 export const all = fields(record);
 const oneOf = <T extends string>(name: string, words: readonly T[]): T | null => words.find((word) => word === all[name]) ?? null;
 const sized = (name: string, least: number, most: number): number | null => Number.isFinite(all[name]) ? Math.min(most, Math.max(least, Math.round(all[name] as number))) : null;
@@ -75,27 +74,6 @@ export const settings = {
   chatFont: font(all["chatFontFamily"]),
   chatWidth: oneOf("chatWidth", ["narrow", "wide", "full"]),
 };
-
-/** What `all` says of how an agent is started; nothing of what stands nowhere in it. */
-function startIn(all: Record<string, unknown>, agent: string): Partial<Record<"permission" | "model" | "effort", string>> {
-  // the choices of all others stand in one map: whoever is not in it was left at, or put back to, what the agent does by itself
-  const of = (key: string): unknown => all[key] === undefined ? undefined : fields(all[key])[agent] ?? "";
-  // the two that today's client knew first have keys of their own, and a word for no choice
-  const first = agent === "claude" || agent === "codex", { model, effort } = first ? { model: all[`${agent}LaunchModel`], effort: all[`${agent}LaunchEffort`] } : all["agentModels"] === undefined ? {} : { model: "", effort: "", ...fields(of("agentModels")) };
-  const mode = all[`${agent}LaunchMode`], permission = !first ? of("agentPermissions") : mode === "default" ? "" : mode;
-  return Object.fromEntries(Object.entries({ permission, model, effort }).filter(([, word]) => typeof word === "string"));
-}
-/**
- * How somebody has an agent started: what it may do without asking, its model, and how hard it thinks; "" where they chose
- * nothing. The settings of the page's `own` PC are the ones that open here, and lie over what this device kept of them, as in
- * today's client. What nobody chose in either is as the PC `there` was told, on which the agent runs.
- */
-export function startsWith(agent: string, own: Pc["settings"], there: Pc["settings"]): Record<"permission" | "model" | "effort", string> {
-  const said = startIn(own ?? {}, agent), kept = startIn({ ...fields(saved("ovis:settings")), ...own }, agent), far = startIn(there ?? {}, agent);
-  // an effort is one of its model, and not mixed with another one
-  const { model = "", effort = "" } = said.model !== undefined || said.effort !== undefined ? said : kept.model || kept.effort ? kept : far;
-  return { permission: said.permission ?? (kept.permission || far.permission || ""), model, effort };
-}
 
 /** Whether somebody turned the alerts of this device off, in either client and in whichever window. */
 export const alertsOff = (): boolean => fields(saved("ovis:settings"))["alertsOn"] === false;
