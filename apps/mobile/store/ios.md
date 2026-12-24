@@ -208,7 +208,8 @@ sends to the developer's telemetry Worker (`apps/host/services/telemetry.ts`, st
 They are on by default (opt-out), start only after the client has shown its notice, and stop when
 turned off under Settings > About > Anonymous usage counts (in the app or on the PC), or with
 `OVIS_TELEMETRY=0` on the PC. They hold a random ID made on the PC, the settings snapshot, which settings were changed and
-whether they were kept, how often the app's buttons and features were used (never what was typed or which pane),
+whether they were kept, how often the app's buttons and features were used (never what was typed or which pane), on the
+new Ovis screens and the old ones apart, how often the user changed over between them,
 and the country the receiver reads from the PC's address (the address is not stored); the full list is in
 [the guide](../../../docs/guide.md#anonymous-usage-counts).
 A second route reaches the developer only once the user signs in (signing in is optional): the
