@@ -27,12 +27,12 @@ it("puts what was chosen before the conversation, and takes no word it does not 
 });
 
 it("has Pi ask before each command as today's does, unless the setting says not to", async () => {
-  const folder = mkdtempSync(join(tmpdir(), "next starts-")), pi = { agent: "pi", resume: "a2" };
+  const folder = mkdtempSync(join(tmpdir(), "next starts-")), pi = { agent: "pi", resume: "a2" }, yes = () => true, no = () => false;
   try {
-    expect(argvOf(pi, asking(folder, () => false))).toEqual(["pi", "--session", "a2"]);
-    expect(() => argvOf(pi, asking(null))).toThrow("no place");
-    expect(argvOf({ agent: "codex" }, asking(folder))).toEqual(["codex"]);
-    const [program, load, path, ...rest] = argvOf(pi, asking(folder));
+    expect(argvOf(pi, asking(folder, no))).toEqual(["pi", "--session", "a2"]);
+    expect(() => argvOf(pi, asking(null, yes))).toThrow("no place");
+    expect(argvOf({ agent: "codex" }, asking(folder, yes))).toEqual(["codex"]);
+    const [program, load, path, ...rest] = argvOf(pi, asking(folder, yes));
     expect([program, load, rest]).toEqual(["pi", "-e", ["--session", "a2"]]);
 
     type Call = (event: object, ctx: object) => Promise<object | undefined>;
@@ -40,9 +40,9 @@ it("has Pi ask before each command as today's does, unless the setting says not 
     const asked: unknown[] = [];
     (await import(path!) as { default(pi: object): void }).default({ on: (name: string, does: Call) => { if (name === "tool_call") call = does; } });
     const runs = async (answer?: string, toolName = "bash", mode = "tui") => { said = answer; return await call({ toolName, input: { command: "ls" } }, { mode, ui: { select: async (...words: unknown[]) => { asked.push(words.slice(0, 2)); return said; } } }); };
-    const no = { block: true, reason: "The user declined this command." };
+    const declined = { block: true, reason: "The user declined this command." };
     // Escape is no answer
-    expect([await runs(ALLOW_LABEL), await runs(DENY_LABEL), await runs()]).toEqual([undefined, no, no]);
+    expect([await runs(ALLOW_LABEL), await runs(DENY_LABEL), await runs()]).toEqual([undefined, declined, declined]);
     expect(asked).toEqual(Array(3).fill(["Permission required: bash\n\nCommand: $ ls", [ALLOW_LABEL, ALLOW_SESSION_LABEL, DENY_LABEL]]));
     // reading a file needs no leave, and nobody could give it without the terminal
     expect([await runs(DENY_LABEL, "read"), await runs(DENY_LABEL, "bash", "print")]).toEqual([undefined, undefined]);

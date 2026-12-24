@@ -95,7 +95,7 @@ async function isHeld(shell: number): Promise<boolean> {
 type Asking = (agent: Agent) => readonly string[];
 
 /** `wanted`: whether this agent is to ask. The file is written anew each time: another Ovis may have written the one there. */
-export const asking = (folder: string | null, wanted: (agent: string) => boolean = () => true): Asking => ({ id, name, asks }) => {
+export const asking = (folder: string | null, wanted: (agent: string) => boolean): Asking => ({ id, name, asks }) => {
   if (!asks || !wanted(id)) return [];
   if (!folder) throw new Error(`There is no place for what makes ${name} ask first`);
   const path = resolve(folder, asks.file);
