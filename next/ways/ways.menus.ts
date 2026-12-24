@@ -77,8 +77,8 @@ const field = (page: Page, name: string): Locator => page.getByRole("textbox", {
 /** What moves the tabs has come. */
 const movable = async (page: Page): Promise<void> => {
   await page.locator("[data-tab]").first().hover();
-  await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/order-') && responseEnd > 0)"));
-  await Bun.sleep(200);
+  // the first one takes the key that would lead further to the left, and stays where it is
+  await until(() => page.evaluate<boolean>("!document.querySelector('[data-tab] a').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))"));
 };
 /** A tab goes where it is asked to. */
 function places(pc: ScriptedPc): void {
@@ -384,21 +384,23 @@ export const MENU_WAYS: Ways = {
     pc.put(...more.flatMap((id) => [{ kind: "pane" as const, id, agent: null, status: "unknown" as const, title: id, folder: "/home/me/shop" }, { kind: "tab" as const, id: `${id}-tab`, name: id, shape: { pane: id }, alone: null }]),
       { ...SHOP, panes: ids, tabs: ids.map((id) => `${id}-tab`) });
     places(pc);
-    pc.delayMs = 700;
+    const hold = () => pc.hold(/^\/v1\/layout$/);
     await open("/next/pane/pay/terminal");
     const order = (): Promise<string> => page.locator("[data-tab]").evaluateAll((tabs) => tabs.map((tab) => (tab as HTMLElement).dataset["tab"]!.replace("-tab", "")).join(" "));
     await movable(page);
     await row(page, "tab", "pay-tab").getByRole("link").focus();
+    let answers = hold();
     for (let n = 0; n < 3; n++) await page.keyboard.press("Alt+Shift+ArrowRight");
     // it stands there at once, and the PC hears of each, one after the other
     await until(async () => await order() === "export retry one pay two");
     equal(pc.layouts.length, 0);
+    answers();
     await until(() => pc.layouts.length === 3);
     await Bun.sleep(1_500);
     equal(await order(), "export retry one pay two");
     deepEqual((pc.entities.get("workspace:checkout") as Workspace).tabs, ["export", "retry", "one", "pay", "two"].map((id) => `${id}-tab`));
     // its menu counts them as they stand there, and a tab that comes meanwhile changes nothing
-    pc.delayMs = 1_500;
+    answers = hold();
     await row(page, "tab", "two-tab").getByRole("link").focus();
     for (let n = 0; n < 2; n++) await page.keyboard.press("Alt+Shift+ArrowLeft");
     await until(async () => await order() === "export retry two one pay");
@@ -409,13 +411,17 @@ export const MENU_WAYS: Ways = {
     await entry(page, "Close tabs to the right").click();
     await see(asks(page).getByText("Close 1 tab?"));
     await asks(page).getByRole("button", { name: "Cancel" }).click();
+    equal(pc.layouts.length, 3);
+    answers();
     await until(() => pc.layouts.length === 5);
     // where it is not known to be done, those behind it are not asked for, it is said, and they stand as the PC has them
     pc.loseNext = 1;
     pc.onChange = () => null;
+    answers = hold();
     await row(page, "tab", "pay-tab").getByRole("link").focus();
     for (let n = 0; n < 2; n++) await page.keyboard.press("Alt+Shift+ArrowLeft");
     await until(async () => await order() === "export retry pay two one new");
+    answers();
     await see(page.getByRole("alert"));
     await until(async () => await order() === "export retry two one pay new");
     equal(pc.layouts.length, 6);
