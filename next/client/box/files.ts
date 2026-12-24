@@ -1,0 +1,78 @@
+import type { Changes, Failure, Folder, Pane } from "../../protocol/v1.ts";
+import type { PcView } from "../pc.ts";
+import { linkTo } from "../pcs.ts";
+import { isLocalPage } from "./pages.ts";
+
+const WHOLE = /^(?:[\\/~]|[a-z]:)/i;
+
+const linkToNamed = (pc: PcView, pane: string, named: string): string => linkTo(pc, pane, `file/${encodeURIComponent((/^\.{1,2}$/.test(named) ? `./${named}` : named).replace(/\p{Surrogate}/gu, "\uFFFD"))}`);
+/** The address of the box that shows `path`; one that begins nowhere is from the folder of the pane. A file may be named `notes:12`, which is no line of `notes`. */
+export const linkToFile = (pc: PcView, pane: string, path: string): string => linkToNamed(pc, pane, placed(path).line === null ? path : `${path}#L1`);
+
+/** The address of the box for what a text of the pane names: a page the PC serves, or a file from `folder`. */
+export const addressOf = (pc: PcView, pane: string, named: string, folder = ""): string =>
+  isLocalPage(named) ? linkTo(pc, pane, `web/${encodeURIComponent(named)}`) : linkToNamed(pc, pane, folder && !WHOLE.test(named) ? `${folder.replace(/[\\/]$/, "")}/${named}` : named);
+
+/** `a.ts:12`, `a.ts:12:5` and `a.ts#L12` are a file and the line in it. */
+export function placed(at: string): { path: string; line: number | null } {
+  const [, path, colon, hash] = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(at) ?? [];
+  return path === undefined ? { path: at, line: null } : { path, line: Number(colon ?? hash) };
+}
+/** Without the slashes at its end, but for one that is all there is. A pattern would take minutes over a name of a hundred thousand slashes. */
+function bare(path: string): string {
+  let end = path.length;
+  while (end > 1 && (path[end - 1] === "/" || path[end - 1] === "\\")) end--;
+  return path.slice(0, end);
+}
+export const nameOf = (path: string): string => bare(path).split(/[\\/]/).at(-1) || path;
+export const folderOf = (path: string): string => bare(path.slice(0, -nameOf(path).length));
+/** The same for each way to write a path from this pane. */
+export const wholePath = (pane: Pane, path: string): string => WHOLE.test(path) ? path : `${pane.folder}/${path.replace(/^(?:\.\/)+/, "")}`;
+
+/** The folder of a file as its pane sees it: without what is before the pane's own. */
+export const placeIn = (pane: Pane, path: string): string => { const folder = folderOf(path); return folder === pane.folder ? "" : pane.folder && folder.startsWith(`${pane.folder}/`) ? folder.slice(pane.folder.length + 1) : folder; };
+/** The end of a box's address, as it leads to the same file from any pane and after a `cd`. */
+export const fixed = (pane: Pane, at: string): string => at.startsWith("file/") && pane.folder ? `file/${encodeURIComponent(wholePath(pane, decodeURIComponent(at.slice("file/".length))))}` : at;
+
+export const urlOf = (pc: string, pane: string, path: string, more: Record<string, string> = {}): string => `${pc}/v1/files?${new URLSearchParams({ path, pane, ...more })}`;
+
+export type Opened =
+  | { kind: "folder"; folder: Folder }
+  /** `ends`: how its lines end on the PC; here each ends in "\n", as in the field where it is edited. */
+  | { kind: "text"; text: string; tag: string; ends: "\n" | "\r\n"; editable: boolean }
+  | { kind: "image" | "video" | "audio" | "pdf" | "other"; tag: string }
+  | { kind: "none"; why: string };
+
+const whyOf = async (answer: Response): Promise<string> => ((await answer.json().catch(() => null)) as Failure | null)?.error.code ?? "failed";
+
+export async function read(pc: string, pane: string, path: string, signal?: AbortSignal): Promise<Opened> {
+  const answer = await fetch(urlOf(pc, pane, path), signal ? { signal } : {});
+  if (!answer.ok) return { kind: "none", why: await whyOf(answer) };
+  const type = answer.headers.get("content-type")?.split(";")[0] ?? "", tag = answer.headers.get("etag") ?? "";
+  if (type === "application/json") return { kind: "folder", folder: await answer.json() as Folder };
+  if (type !== "text/plain") {
+    void answer.body?.cancel();
+    const [kind] = type.split("/");
+    return { kind: type === "application/pdf" ? "pdf" : kind === "image" || kind === "video" || kind === "audio" ? kind : "other", tag };
+  }
+  // the mark some programs begin a text with is part of it: `text()` would lose it
+  const raw = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await answer.arrayBuffer()), text = raw.replace(/\r\n?/g, "\n"), ends = raw.includes("\r\n") ? "\r\n" : "\n";
+  // with ends of both kinds every line would change by one that is edited
+  return { kind: "text", text, tag, ends, editable: (answer.headers.get("allow") ?? "").includes("PUT") && raw === text.replace(/\n/g, ends) };
+}
+
+/** Saves `text` over the one with `tag`, and answers the new tag, or why not. */
+export async function save(pc: string, pane: string, path: string, text: string, tag: string): Promise<{ tag: string } | { why: string }> {
+  const answer = await fetch(urlOf(pc, pane, path), { method: "PUT", headers: { "if-match": tag, "content-type": "text/plain" }, body: text });
+  return answer.ok ? { tag: answer.headers.get("etag") ?? "" } : { why: await whyOf(answer) };
+}
+
+export async function changesOf(pc: string, pane: string, branch: boolean, signal: AbortSignal): Promise<Changes | { why: string }> {
+  const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/changes${branch ? "?of=branch" : ""}`, { signal });
+  return answer.ok ? await answer.json() as Changes : { why: await whyOf(answer) };
+}
+export async function patchOf(pc: string, pane: string, from: string, { path, was }: Changes["files"][number], signal: AbortSignal): Promise<string> {
+  const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/changes?${new URLSearchParams({ from, path, ...was === null ? {} : { was } })}`, { signal });
+  if (!answer.ok) throw new Error(await whyOf(answer));
+  return answer.text();
+}

@@ -64,7 +64,7 @@ export const Shape: z.ZodMiniType<Shape> = z.union([
 export const Tab = z.object({
   kind: z.literal("tab"),
   id,
-  /** What somebody called it; null while nobody has. */
+  /** What somebody called it; null while nobody has, or on herdr 1 while it is called the number of its place, which that calls it too. */
   name: z.nullable(z.string()),
   shape: Shape,
   /** The one of its panes that has all of the tab for now. */
@@ -261,13 +261,17 @@ export type Detail = z.infer<typeof Detail>;
  *              (`terminal.new_cwd`: as a rule where the pane in front works), and herdr-core where the workspace works
  *   split      a shell right of or under a pane, on herdr 1 again where that was set to, on herdr-core and as a rule in
  *              the folder of that pane. Each gets half
- *   close      ends the program in a pane, close_tab all those in a tab. Not done where others would end with them
+ *   close      ends the program in a pane, close_tab all those in a tab. Not done where others would end with them, as
+ *              far as the runtime tells: herdr-core knows nothing of one on a machine it has lost, and neither checks
+ *              again as it closes, so what happens in that same moment is not seen
  *   name       what a pane is called; "" gives it back the name it had by itself
  *   share      another share for one split of a tab. `path` leads to it: false for `first`, true for `second`
  *   alone      a pane gets all of its tab, or the others are shown again
  */
+/** It is typed into a shell: no letter in it means anything there. */
+const Resume = z.string().check(z.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/));
 /** An agent to start in the new terminal, or to go on with an earlier conversation: `resume` of one of `Conversations`. */
-export const Start = z.object({ agent: id, resume: z.optional(z.string().check(z.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/))) });
+export const Start = z.object({ agent: id, resume: z.optional(Resume) });
 export type Start = z.infer<typeof Start>;
 export const Change = z.discriminatedUnion("do", [
   z.object({ do: z.literal("new_workspace"), folder: z.string().check(z.minLength(1)), start: z.optional(Start) }),
@@ -291,9 +295,8 @@ export const Agents = z.object({ agents: z.array(z.object({ id, name: z.string()
 export type Agents = z.infer<typeof Agents>;
 
 /** `GET /v1/conversations?folder=`: the earlier conversations of a folder, the newest first. `pane`: where it is open now. */
-export const Conversations = z.object({
-  conversations: z.array(z.object({ agent: z.object({ id, name: z.string() }), resume: z.string(), title: z.string(), at: z.number(), pane: z.nullable(id) })),
-});
+export const Conversation = z.object({ agent: z.object({ id, name: z.string() }), resume: Resume, title: z.string(), at: z.number(), pane: z.nullable(id) });
+export const Conversations = z.object({ conversations: z.array(Conversation) });
 export type Conversations = z.infer<typeof Conversations>;
 
 /**

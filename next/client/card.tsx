@@ -12,6 +12,38 @@ export const FRESH_MS = 600;
 /** All that is asked, as one text: the same question may be drawn anew with other words, and is then as new as another one. */
 export const askedIn = ({ id, text, about, options }: Question): string => JSON.stringify([id, text, about, options]);
 
+/**
+ * Whether `content` has stood long enough to be read. A press before that is none, and so is one that began before it or
+ * on other words, however late the finger or the key is let go: `begins` hears on the box where a press begins, `isMeant` says at its end
+ * whether it counts.
+ */
+export function useRead(content: string) {
+  const [stands, setStands] = useState({ content, read: false });
+  // at once: words that come back are as new as others
+  if (stands.content !== content) setStands({ content, read: false });
+  const fresh = stands.content !== content || !stands.read;
+  useEffect(() => {
+    if (stands.read) return;
+    // from the picture on: a slow device draws it long after it was made, a hidden page not at all
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => { timer = setTimeout(() => setStands({ ...stands, read: true }), FRESH_MS); });
+    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
+  }, [stands]);
+  /** What stood there when the press began; null where that could not be read, undefined where nobody heard it begin. */
+  const began = useRef<typeof stands | null>(undefined);
+  return {
+    fresh,
+    /** The same words are new again, as where they came to stand under the finger. */
+    anew: (): void => setStands({ content, read: false }),
+    begins: {
+      onPointerDownCapture: (event: PointerEvent): void => { began.current = fresh ? null : stands; if (fresh) event.preventDefault(); },
+      // any other key, pressed while one of these is held, begins nothing; a held Enter presses again and again, a held Space once
+      onKeyDownCapture: ({ key, repeat }: KeyboardEvent): void => { if (key === "Enter" || (key === " " && !repeat)) began.current = fresh || repeat ? null : stands; },
+    },
+    isMeant: (): boolean => { const on = began.current; began.current = undefined; return !fresh && (on === undefined || on === stands); },
+  };
+}
+
 /** What became of an answer, in words; null while there is nothing to say. */
 export function saidOf({ state, what, unsure }: Sent): string | null {
   const answer = what.kind === "answer";
@@ -43,26 +75,13 @@ export function Card({ question, sent, answer, terminal }: {
   const out = sent && !isTrouble(sent) ? given : undefined;
   const [chosen, setChosen] = useState<readonly string[]>(given?.options ?? []);
   const [own, setOwn] = useState(given?.text ?? "");
-  const content = askedIn(question);
-  const [read, setRead] = useState<string | null>(null);
-  const fresh = read !== content;
+  const { fresh, anew, begins, isMeant } = useRead(askedIn(question) + (sent && isTrouble(sent) ? sent.request : ""));
   /** Down to one line, so that what the answer depends on can be read above it. */
   const [folded, setFolded] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setRead(content), FRESH_MS);
-    return () => clearTimeout(timer);
-  }, [content, folded]);
-
-  /** A press that began before the card could be read is none, however late the finger or the key is let go. */
-  const began = useRef(true);
-  const down = (event: PointerEvent): void => { began.current = !fresh; if (fresh) event.preventDefault(); };
-  // a held Enter presses again and again, a held Space once, when it is let go
-  const keyDown = ({ key, repeat }: KeyboardEvent): void => { if (key !== " " || !repeat) began.current = !fresh && !repeat; };
   const still = fresh || out !== undefined;
-  const isMeant = (): boolean => { const meant = began.current && !still; began.current = true; return meant; };
   const words = own.trim() || null;
   const press = (id: string): void => {
-    if (!isMeant()) return;
+    if (!isMeant() || still) return;
     if (!many) return answer([id], null);
     setChosen((now) => now.includes(id) ? now.filter((other) => other !== id) : [...now, id]);
   };
@@ -71,12 +90,12 @@ export function Card({ question, sent, answer, terminal }: {
   const kinds = grants(options.map(({ label }) => label));
   const panel = "flex-none rounded-xl border border-hair bg-frame shadow-edge";
   return (
-    <section className="card mx-auto mb-2 flex max-h-[60%] w-[calc(100%-1.5rem)] max-w-205 flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} onPointerDownCapture={down} onKeyDownCapture={keyDown}>
+    <section className="card mx-auto mb-2 flex max-h-[60%] w-[calc(100%-1.5rem)] max-w-205 flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} {...begins}>
       <header className="flex flex-none items-center gap-2 pl-2">
         <i className="size-1.75 flex-none rounded-full bg-accent" />
         <h2 className={`min-w-0 flex-1 text-sm font-semibold whitespace-pre-wrap text-strong ${folded ? "truncate" : ""}`}>{text}</h2>
         {/* unfolded, the answers come to stand under the finger: they are new again */}
-        <button type="button" className={`${TOOL} mr-1 self-start text-dim`} aria-label={t.wholeQuestion} aria-expanded={!folded} onClick={() => { setFolded(!folded); setRead(null); }}>{folded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button>
+        <button type="button" className={`${TOOL} mr-1 self-start text-dim`} aria-label={t.wholeQuestion} aria-expanded={!folded} onClick={() => { setFolded(!folded); anew(); }}>{folded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button>
       </header>
       {!folded && <>
         {about && <pre className={`${panel} px-3 py-2 text-xs/normal break-words whitespace-pre-wrap`} tabIndex={0}><Drawing text={about} /></pre>}
@@ -102,7 +121,7 @@ export function Card({ question, sent, answer, terminal }: {
           <textarea className="max-h-36 min-h-8.5 w-full resize-none rounded-md border border-line-strong bg-input px-3 py-1.5 text-text [field-sizing:content] touch:min-h-11 touch:py-2.5 text-chat/6" rows={1} value={out ? out.text ?? "" : own} placeholder={t.ownWords} aria-label={t.ownWords} readOnly={out !== undefined} onChange={(event) => setOwn(event.target.value)} />
         </label>}
         {(many || words) && <button type="button" className="mx-2 mb-1 min-h-8.5 flex-none self-start rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!words && chosen.length === 0)} onClick={() => {
-          if (isMeant() && (words || chosen.length > 0)) answer(many ? chosen.filter((id) => options.some((option) => option.id === id)) : [], words);
+          if (isMeant() && !still && (words || chosen.length > 0)) answer(many ? chosen.filter((id) => options.some((option) => option.id === id)) : [], words);
         }}>{t.submit}</button>}
       </>}
       <p className={`px-2 text-xs/normal empty:hidden ${sent && isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}</p>

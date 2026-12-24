@@ -32,6 +32,8 @@ export interface Next {
 
 /** What the host knows that next/ does not. Without it no allowance is read and nobody is alerted. */
 export interface Host {
+  /** Whether the accounts' allowance is to be read and shown; null while nobody said so for all devices: each says it for itself then. */
+  usage(): boolean | null;
   /** The ids of accounts whose allowance is not to be read, null for all. */
   hidden(): ReadonlySet<string> | null;
   /** Folders with the host's records, beside its own one: nobody reaches into them. */
@@ -67,7 +69,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.hidden()) : null, host ? (pane) => host.muted(pane) : undefined)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null) : null, host ? (pane) => host.muted(pane) : undefined)): Next {
   const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const turns = new Turns(), terminals = new Terminals(runtime, turns);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
@@ -130,11 +132,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
-      return Response.json({ pane: await begin(runtime, wanted.data, access.signal, (one) => {
-        const done = changing.then(() => { if (access.signal.aborted) throw revoked(); return runtime.change(one, access.signal); });
-        changing = done.catch(() => {});
-        return done;
-      }) } satisfies Changed);
+      const done = changing.then(() => { if (access.signal.aborted) throw revoked(); return begin(runtime, wanted.data, turns, access.signal); });
+      changing = done.catch(() => {});
+      return Response.json({ pane: await done } satisfies Changed);
     } catch (error) {
       return error instanceof Refused ? refusal(error) : failure(409, "not_done", error instanceof Error ? error.message : String(error));
     } finally {
@@ -175,7 +175,10 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const { pathname, searchParams } = new URL(request.url);
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
-      if (pathname === "/v1/events") return use("GET") ?? events(list, until);
+      if (pathname === "/v1/events") {
+        const wanted = searchParams.has("usage");
+        return use("GET") ?? events(list, until, { wanted, shown: () => host?.usage() ?? wanted });
+      }
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
@@ -230,7 +233,7 @@ const PULSE_MS = 3_000;
  * The list, as it changes. Nothing is kept for a reader: what is told is written when it reads, and who was slower than
  * the changes is told everything afresh. So a reader that stops reading costs nothing, however long the list is.
  */
-function events(list: List, until: Until | undefined): Response {
+function events(list: List, until: Until | undefined, limits: { wanted: boolean; shown: () => boolean }): Response {
   const encoder = new TextEncoder();
   const ends: (() => void)[] = [];
   let open = true;
@@ -242,6 +245,8 @@ function events(list: List, until: Until | undefined): Response {
     wake();
     for (const stop of ends.splice(0)) stop();
   };
+  let shown = limits.shown();
+  const all = (): Event => only(list.all(), shown = limits.shown());
   /** Undone at the end, or at once where the end came first. */
   const atEnd = (stop: () => void): void => { if (open) ends.push(stop); else stop(); };
   const tell = (text: () => string): void => {
@@ -251,10 +256,13 @@ function events(list: List, until: Until | undefined): Response {
   };
   const body = new ReadableStream<Uint8Array>({
     async start(stream) {
-      const pulse = setInterval(() => { if (!due) tell(() => ":\n\n"); }, PULSE_MS);
+      const pulse = setInterval(() => {
+        // somebody turned it on or off for all: nothing of that is news of the list
+        if (!due) tell(shown === limits.shown() ? () => ":\n\n" : () => line(all()));
+      }, PULSE_MS);
       atEnd(() => clearInterval(pulse));
       if (until) atEnd(until(() => { if (open) stream.close(); end(); }));
-      atEnd(await list.listen((event) => tell(due ? () => line(list.all()) : () => line(event))));
+      atEnd(await list.listen((event) => tell(due ? () => line(all()) : () => line(only(event, shown))), limits.wanted));
     },
     async pull(stream) {
       while (open && !due) await new Promise<void>((resolve) => { wake = resolve; });
@@ -264,6 +272,12 @@ function events(list: List, until: Until | undefined): Response {
     cancel: end,
   }, { highWaterMark: 0 });
   return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
+}
+
+/** The same without the accounts, where they are not `shown`. */
+function only(event: Event, shown: boolean): Event {
+  if (shown) return event;
+  return event.type === "all" ? { ...event, entities: event.entities.filter(({ kind }) => kind !== "limit") } : { ...event, put: event.put.filter(({ kind }) => kind !== "limit"), gone: event.gone.filter((key) => !key.startsWith("limit:")) };
 }
 
 const line = (event: Event): string => `data: ${JSON.stringify(event)}\n\n`;

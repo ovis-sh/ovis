@@ -13,9 +13,11 @@ const NAMES: Record<string, string> = {
 /** Longer code stays plain: colours are not worth a phone standing still. */
 const MOST = 60_000;
 
-interface Token { text: string; type: string | undefined }
+export interface Token { text: string; type: string | undefined }
 
-async function coloured(code: string, language: string): Promise<Token[]> {
+/** Null for code that is too long for colours. */
+export async function coloured(code: string, language: string): Promise<Token[] | null> {
+  if (code.length > MOST) return null;
   // comes with the first code on the screen, after the page itself
   const { tokenize } = await import("@speed-highlight/core");
   const tokens: Token[] = [];
@@ -51,10 +53,10 @@ export const Code = memo(function Code({ code, language }: { code: string; langu
   const drawn = isDrawing(code);
   const [wrap, setWrap] = useState(false);
   useEffect(() => {
-    if (!language || drawn || code.length > MOST) return;
+    if (!language || drawn) return;
     let here = true;
     // a language it does not know stays plain
-    coloured(code, language).then((tokens) => { if (here) setDone({ code, tokens }); }, () => {});
+    coloured(code, language).then((tokens) => { if (here && tokens) setDone({ code, tokens }); }, () => {});
     return () => { here = false; };
   }, [code, language, drawn]);
   // a picture somebody drew as SVG is shown as one; an image runs none of its scripts

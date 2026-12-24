@@ -2,23 +2,30 @@ import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { AGENTS, agentOf } from "../agents/index.ts";
-import type { Agents, Change, Conversations, Start } from "../protocol/v1.ts";
+import { type Agents, type Change, Conversation, type Conversations, type Start } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import type { Runtime } from "./runtime.ts";
+import type { Turns } from "./turns.ts";
 
 /** How long a shell may take to come up, with all its owner has it do first. */
 const SHELL_MS = 10_000;
 
 /** Makes a change, and starts the agent it names in the new terminal: typed there as a person would, so that the shell finds it as it does for them. */
-export async function change(runtime: Runtime, wanted: Change, access: AbortSignal, make: Runtime["change"] = (one) => runtime.change(one, access)): Promise<string | null> {
+export async function change(runtime: Runtime, wanted: Change, turns: Turns, access: AbortSignal): Promise<string | null> {
   const start = "start" in wanted ? wanted.start : undefined, command = start && commandOf(start);
   if (wanted.do === "new_workspace") {
     const folder = wanted.folder.replace(/^~(?=[\\/]|$)/, homedir());
     if (!(await stat(folder).catch(() => null))?.isDirectory()) throw new Error(`There is no folder ${wanted.folder}`);
     wanted = { ...wanted, folder };
   }
-  const pane = await make(wanted);
-  if (!pane || !command) return pane;
+  const pane = await runtime.change(wanted, access);
+  // what somebody else types there already comes after it, and not into the same line
+  if (pane && command) await turns.take(pane, () => begin(runtime, pane, command, access));
+  return pane;
+}
+
+async function begin(runtime: Runtime, pane: string, command: string, access: AbortSignal): Promise<void> {
+  let typing = false;
   try {
     let before = "";
     for (const end = Date.now() + SHELL_MS; Date.now() < end; await Bun.sleep(300)) {
@@ -27,11 +34,12 @@ export async function change(runtime: Runtime, wanted: Change, access: AbortSign
       before = screen;
     }
     if (access.aborted) throw new Error("this device has no access any more");
-    await runtime.type(pane, { command });
+    typing = true;
+    await runtime.type(pane, { command }, access);
   } catch (error) {
-    throw new Error(`The new terminal is open, but nothing was started in it: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    const why = error instanceof Error ? error.message : String(error);
+    throw new Error(typing && !access.aborted ? `The new terminal is open, and the agent may have started in it or not: ${why}` : `The new terminal is open, but nothing was started in it: ${why}`, { cause: error });
   }
-  return pane;
 }
 
 function commandOf({ agent, resume }: Start): string {
@@ -65,13 +73,15 @@ async function said(script: string): Promise<string> {
   try {
     // in a session of its own: an interactive shell takes the terminal it was started from
     const shell = Bun.spawn([process.env["SHELL"] || "/bin/sh", "-lic", `${script}; echo; echo done`], { stdin: "ignore", stdout: "pipe", stderr: "ignore", detached: true });
-    const read = (async () => {
-      const text = new TextDecoder();
-      // what the shell left running in the background may keep this open
-      for await (const part of shell.stdout) if (/^done$/m.test(out += text.decode(part, { stream: true }))) break;
-    })();
-    await Promise.race([read, Bun.sleep(5_000)]);
+    const parts = shell.stdout.getReader(), text = new TextDecoder(), late = Bun.sleep(5_000);
+    while (!/^done$/m.test(out) && out.length < 1_000_000) {
+      const part = await Promise.race([parts.read(), late]);
+      if (!part?.value) break;
+      out += text.decode(part.value, { stream: true });
+    }
     shell.kill("SIGKILL");
+    // what the shell left running in the background may keep it open
+    await parts.cancel();
   } catch { /* no such shell */ }
   return out;
 }
@@ -80,20 +90,23 @@ const MOST = 50;
 
 /** What was talked about in a folder before, with every agent that can go on with it. */
 export async function conversations(runtime: Runtime, chats: Chats, folder: string): Promise<Conversations> {
-  const real = (path: string): Promise<string> => realpath(path).catch(() => path);
+  // Windows signs in to whatever PC a path names, and what a record says is not to be trusted with that
+  const real = async (path: string): Promise<string> => process.platform === "win32" && !/^[a-z]:[\\/]/i.test(path) ? path : await realpath(path).catch(() => path);
   const here = await real(folder.replace(/^~(?=[\\/]|$)/, homedir()));
   const found = (await Promise.all(AGENTS.flatMap(({ id, name, records, ...agent }) => agent.start && records ? [(async () => {
-    const all = await records.of({ folder: here, processes: [], session: null }).catch(() => []);
+    const all = await (async () => await records.of({ folder: here, processes: [], session: null }))().catch(() => []);
     return await Promise.all(all.map(async (record) => {
       // one that cannot be read is not offered
       const about = await (async () => await records.about(record))().catch(() => null);
-      return about && await real(about.folder) === here ? [{ record, agent: { id, name }, resume: about.resume, title: about.title, at: about.at }] : [];
+      if (!about || await real(about.folder) !== here) return [];
+      const { data } = Conversation.safeParse({ ...about, agent: { id, name }, pane: null });
+      return data ? [{ ...data, record }] : [];
     }));
   })()] : []))).flat(2).sort((a, b) => b.at - a.at).slice(0, MOST);
   const { panes } = await runtime.read(), open = new Map<string, string>();
-  await Promise.all(panes.filter(({ agent }) => agent).map(async ({ id, folder }) => {
+  await Promise.all(panes.map(async ({ id, agent, folder }) => {
     // a shell names a folder by the link it came through
-    if (!join(await real(folder), sep).startsWith(join(here, sep))) return;
+    if (!agent || (!agentOf(agent.id)?.records?.anywhere && !join(await real(folder), sep).startsWith(join(here, sep)))) return;
     const { chat } = await chats.find(id).catch(() => ({ chat: null }));
     if (chat) open.set(chat.record, id);
   }));

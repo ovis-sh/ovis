@@ -2,7 +2,7 @@ import { expect, it, setSystemTime } from "bun:test";
 import { join } from "node:path";
 import { Event, type Pane } from "../protocol/v1.ts";
 import { arrange } from "./core.ts";
-import { appLayout, ownLayout } from "./core-layout.ts";
+import { appLayout as layoutOf, ownLayout } from "./core-layout.ts";
 import { createNext } from "./index.ts";
 import { List } from "./list.ts";
 import { type Reading, type Runtime, titleOf } from "./runtime.ts";
@@ -12,6 +12,7 @@ const reading: Reading = {
   panes: [{ kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status: "working", title: "Fix", folder: "/shop" }],
   marks: new Map([["p", "1"]]),
 };
+const appLayout = (document: unknown) => layoutOf(document, (terminal) => !terminal.includes("/"));
 /** A runtime that shows what `now` holds, and does not answer while it holds null. */
 function fake(now: { reading: Reading | null }): Runtime {
   const none = (): never => { throw new Error("The list only reads"); };
@@ -39,6 +40,14 @@ it("shows the question of an agent that has just started, while the runtime does
   const list = new List(runtime, "desk");
   await list.refresh();
   expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane" }, { kind: "question", pane: "p", options: [{ label: expect.stringMatching(/^No/) }, { label: expect.stringMatching(/^Yes/) }] }] });
+});
+
+it("tells an agent as working that the runtime calls blocked for a question it goes on without", async () => {
+  const screen = await Bun.file(join(import.meta.dir, "../agents/codex/recordings/0.179.0-aside.ansi")).text();
+  const panes = [{ ...reading.panes[0]!, agent: { id: "codex", name: "Codex" }, status: "blocked" as const }];
+  const list = new List({ ...fake({ reading: { ...reading, panes } }), state: async () => ({ agent: "codex", status: "blocked", mark: "1", since: null }), screen: async () => screen }, "desk");
+  await list.refresh();
+  expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane", status: "working" }] });
 });
 
 it("shows a dialog that a message opened, however long the agent worked before, also when nobody listened meanwhile", async () => {
@@ -162,7 +171,13 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   // a height in pixels is one of about a window's, and the rest is shared by weight
   const beside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "column", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { size: { weight: 1 }, content: { terminal: "t2" } }] } }] }] });
   expect(beside![0]!.tabs[0]!.shape).toEqual({ split: "down", share: 0.3, first: { pane: "t1" }, second: { pane: "t2" } });
-  // and inside such a part, of that part
+  // those without any are as large as each other
+  const none = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "row", children: ["t1", "t2", "t3"].map((terminal) => ({ size: { weight: 0 }, content: { terminal } })) } }] }] });
+  expect(none![0]!.tabs[0]!.shape).toMatchObject({ share: 1 / 3, second: { share: 0.5 } });
+  // and one that is not here has no part in it
+  const local = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "row", children: [["t1", 1], ["t2", 1], ["vps/t3", 8]].map(([terminal, weight]) => ({ size: { weight }, content: { terminal } })) } }] }] });
+  expect(local![0]!.tabs[0]!.shape).toEqual({ split: "right", share: 0.5, first: { pane: "t1" }, second: { pane: "t2" } });
+  // inside a part it is one of that part
   const inside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "row", children: [{ size: { px: 500 }, type: "row", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { content: { terminal: "t2" } }] }, { content: { terminal: "t3" } }] } }] }] });
   expect(inside![0]!.tabs[0]!.shape).toEqual({ split: "right", share: 0.5, first: { split: "right", share: 0.6, first: { pane: "t1" }, second: { pane: "t2" } }, second: { pane: "t3" } });
   // two workspaces may each have a tab of that name

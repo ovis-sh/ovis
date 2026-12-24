@@ -62,14 +62,16 @@ const letters = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{
 const isAgentsName = (name: string, { agent }: Pick<Pane, "agent">): boolean =>
   agent !== null && [agent.id, agent.name, ...agentOf(agent.id)?.reportedAs ?? []].some((called) => letters(called) === letters(name));
 
+/** A terminal of another machine this core reaches (`vps/t14`) is not this PC's. */
+const isShown = ({ state, address }: Terminal): boolean => state === "live" && !address.includes("/");
+
 /**
  * hc has terminals and no workspaces or tabs: where a terminal stands says the Herdr app's document, then the terminal's
  * labels, then the terminal that started it. The documents give the order and the shapes, and what neither names comes
  * after, a terminal without a tab in one of its own.
  */
 export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own: Kept[] | null, first: FirstTurns = new Map()): Omit<Reading, "version"> {
-  // a terminal of another machine this core reaches (`vps/t14`) is not this PC's
-  const live = new Map(terminals.filter(({ state, address }) => state === "live" && !address.includes("/")).map((terminal) => [terminal.address, terminal]));
+  const live = new Map(terminals.filter(isShown).map((terminal) => [terminal.address, terminal]));
   const panes = new Map([...live].map(([address, terminal]) => [address, paneOf(terminal, first)]));
   const placed = new Map((app ?? []).flatMap(({ id, tabs }) => tabs.flatMap((tab) => tab.shape ? panesIn(tab.shape).map((pane) => [pane, { workspace: id, tab: tab.id }] as const) : [])));
   const workspaceOf = (terminal: Terminal, from: readonly string[] = []): string => {
@@ -148,7 +150,7 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
     const [app, own] = await Promise.all(["herdr-app", "ovis-layout"].map(async (name) => Document.parse(await ask(socket, "doc.get", { name }))));
     const { terminals } = Terminals.parse(await ask(socket, "terminal.list"));
     first = new Map(terminals.map(({ address, turn }) => [address, first.get(address) ?? turn ?? 0]));
-    const layout = appLayout(app!.value);
+    const shown = new Set(terminals.filter(isShown).map(({ address }) => address)), layout = appLayout(app!.value, (terminal) => shown.has(terminal));
     return { ...arrange(terminals, layout, ownLayout(own!.value), first), terminals, byApp: layout !== null, document: own! };
   };
   const single = async (terminal: string) => Single.parse(await ask(socket, "terminal.get", { terminal }));
@@ -173,8 +175,11 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
       const { text } = z.object({ text: z.string() }).parse(await ask(socket, "terminal.read", { terminal, lines }));
       return text.trimEnd().split("\n").slice(-lines).join("\n");
     },
-    async type(pane, input) {
-      await attach(socket, await single(pane), (keys) => "text" in input ? pasted(input.text) : "command" in input ? `${input.command}\r` : keys(input.key));
+    async type(pane, input, access) {
+      await attach(socket, await single(pane), (keys) => {
+        access?.throwIfAborted();
+        return "text" in input ? pasted(input.text) : "command" in input ? `${input.command}\r` : keys(input.key);
+      });
     },
     async running(pane) {
       const { cwd, foreground } = await single(pane);
