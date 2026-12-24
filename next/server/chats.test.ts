@@ -12,7 +12,7 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     const words = ["Fix the login", "The login works again."];
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
     writeFileSync(join(home, "projects/-shop/a.jsonl"), words.map((text, at) => `${JSON.stringify({ type: at ? "assistant" : "user", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
-    let terminal = "", background = false, status: "working" | "unknown" = "working", mark = "1";
+    let terminal = "", background = false, status: "working" | "unknown" | "idle" = "working", mark = "1";
     const none = (): never => { throw new Error("Only looks"); };
     const runtime: Runtime = {
       kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
@@ -36,11 +36,16 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     terminal = words.join("\n");
     await chats.read("p");
     terminal = "The third paragraph.";
-    for (const [says, at] of [["unknown", "2"], ["working", "3"]] as const) {
-      [status, mark] = [says, at];
+    for (const says of ["unknown", "working"] as const) {
+      [status, mark] = [says, says];
       found.push((await chats.read("p")).from);
     }
-    expect(found).toEqual(["record", "record"]);
+    // so it says of one at rest too, which may go to another conversation
+    for (const [says, shows] of [["idle", words.join("\n")], ["unknown", "Ask anything…"]] as const) {
+      [status, mark, terminal] = [says, says, shows];
+      found.push((await chats.read("p")).from);
+    }
+    expect(found).toEqual(["record", "record", "record", "screen"]);
   } finally {
     Object.assign(claude, { staysAtWork: stays });
     rmSync(home, { recursive: true, force: true });

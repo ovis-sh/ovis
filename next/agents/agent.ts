@@ -71,6 +71,9 @@ export interface Agent {
   runs?(screen: Screen, recorded: Runs | null): Runs;
   models?: ModelChoice;
 
+  /** How it is asked something beside its conversation. */
+  aside?: Aside;
+
   /** What it does for a message that starts with `/` and one of these names, in `folder`. */
   commands?(folder: string): Promise<Command[]>;
 
@@ -83,6 +86,19 @@ export interface Agent {
   staysAtWork?: true;
   /** What is left of its accounts' allowance. */
   limits?: Limits;
+}
+
+interface Run { argv: readonly string[]; input: string; folder: string; env?: Readonly<Record<string, string>>; /** What it keeps all the same, where that is known before. */ left?: string }
+/** A run of its own command without a terminal, that may only read, starts nothing of the person's own that it can do without, answers once and leaves nothing behind: neither in the conversation nor beside it. */
+export interface Aside {
+  /** The run has the whole conversation. Without this it is told the end of it in words. */
+  copies?: true;
+  /** `record` is the conversation, `folder` where its pane works. What `words` says goes to the standard input as `input`: everybody on this PC can read the arguments of a command. */
+  run(record: string, folder: string, words: string, signal: AbortSignal): Run | Promise<Run>;
+  /** What one line of its output says: the last `text` is the answer, unless it `failed` or the run did not end well. `left` names what the run keeps all the same. */
+  read(line: string): { text?: string; failed?: true; left?: string } | undefined;
+  /** Takes that away; `signal` when there is no more time for it. */
+  clear?(left: string, signal: AbortSignal): Promise<unknown>;
 }
 
 export interface Limits {
@@ -117,8 +133,8 @@ export type Ask = (url: string, headers?: Record<string, string>, body?: unknown
 
 export type Command = Commands["commands"][number];
 
-/** The words an agent has written since its last call of a tool, as Markdown; `part` is another number for others. */
-export interface Written { part: number; text: string }
+/** The words an agent has written since its last call of a tool, as Markdown; `part` is another number for others. `over`: it writes no more of them, and its record has them soon, if it does not yet. */
+export interface Written { part: number; text: string; over?: boolean }
 
 /** What a terminal shows, a line per row, with its colours (SGR) as far as the runtime gives them. */
 export type Screen = string;
