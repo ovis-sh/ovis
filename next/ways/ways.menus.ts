@@ -1,6 +1,7 @@
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Pane, Workspace } from "../protocol/v1.ts";
+import type { Pane, Pc, Workspace } from "../protocol/v1.ts";
+import type { ScriptedPc } from "./server.ts";
 import { gone, see, tap, until, type Ways } from "./ways.ts";
 import { fingers, middle } from "./ways.terminal.ts";
 
@@ -38,6 +39,16 @@ async function rest(page: Page, on: Locator, ms: number, by = 0): Promise<void> 
   await Bun.sleep(ms);
   await own.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }
+
+const FOLDER = "/home/me/.herdr/worktrees/shop/feat-refund-page";
+const SHOP = { kind: "workspace" as const, id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"], folder: "/home/me/shop", repo: { id: "/home/me/shop/.git", linked: false }, worktrees: "starts" as const };
+/** A repository with a worktree that is open and others that are not. */
+function withTrees(pc: ScriptedPc): void {
+  pc.put(SHOP, { kind: "workspace", id: "refund", name: "환불 화면", panes: ["refund"], tabs: ["refund-tab"], folder: `${FOLDER}/web`, checkout: FOLDER, repo: { id: "/home/me/shop/.git", linked: true }, worktrees: "deletes" });
+  pc.trees = [{ path: "/home/me/shop", branch: "main", open: "checkout" }, { path: FOLDER, branch: "feat/refund-page", open: "refund" }, { path: "/home/me/old", branch: null, detached: true }, { path: "/home/me/lost", branch: "lost", gone: true }];
+}
+const make = (page: Page): Locator => page.getByRole("button", { name: "Create worktree" });
+const field = (page: Page, name: string): Locator => page.getByRole("textbox", { name, exact: true });
 
 export const MENU_WAYS: Ways = {
   "a right click on a workspace has what can be done with it, and a group closes with its worktrees first": { ...PC, async walk({ page, pc, open }) {
@@ -80,15 +91,128 @@ export const MENU_WAYS: Ways = {
     await until(() => new URL(page.url()).pathname === "/next/");
   } },
 
+  "a worktree is made and opened from the menu of its workspace, and what was written waits for whoever looks something up": { ...PC, async walk({ page, pc, open }) {
+    withTrees(pc);
+    await open("/next/pane/pay");
+    const checkout = row(page, "workspace", "|checkout");
+    deepEqual(await menuOf(page, checkout), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close group", "New worktree", "Open worktree…", "Collapse"]);
+    await entry(page, "New worktree").click();
+    await see(page.getByRole("heading", { name: "New worktree · checkout-api" }));
+    ok(/^worktree\/[a-z]+-[a-z]+-[0-9a-f]{4}$/.test(await field(page, "Branch").inputValue()));
+    // the proposed name is typed over
+    await has(field(page, "Branch"));
+    await page.keyboard.type("fix/pay twice");
+    equal(await field(page, "Name").inputValue(), "fix-pay twice");
+    pc.refuses = "fatal: 'fix/pay twice' is not a valid branch name";
+    pc.because = "bad_branch";
+    await make(page).click();
+    await see(page.getByText("Git can't use this branch name."));
+    pc.refuses = null;
+    await field(page, "Branch").fill("fix/pay");
+    await field(page, "Start from").fill("v1.2");
+    await make(page).click();
+    await until(() => /\/pane\/new\d+/.test(page.url()));
+    deepEqual(pc.layouts.at(-1), { do: "new_worktree", workspace: "checkout", branch: "fix/pay", base: "v1.2", name: "fix-pay", start: { agent: "claude" } });
+    // what was written waits for whoever looks something up in between
+    await menuOf(page, checkout);
+    await entry(page, "New worktree").click();
+    await field(page, "Branch").fill("fix/later");
+    await row(page, "agent", "|export").click();
+    await gone(make(page));
+    await menuOf(page, checkout);
+    await entry(page, "New worktree").click();
+    await see(make(page));
+    equal(await field(page, "Branch").inputValue(), "fix/later");
+    // where that is not to be had for a while, the form stays what it is and begins nothing else
+    pc.put({ ...SHOP, worktrees: undefined });
+    await see(page.getByText("Worktrees cannot be made or opened here just now."));
+    ok(await make(page).isDisabled());
+    pc.put(SHOP);
+    await until(() => make(page).isEnabled());
+    await page.getByRole("group", { name: "Worktree" }).getByRole("button", { name: "Open worktree…" }).click();
+    await gone(make(page));
+    await menuOf(page, checkout);
+    await entry(page, "New worktree").click();
+    await see(make(page));
+    await menuOf(page, checkout);
+    await entry(page, "Open worktree…").click();
+    await gone(make(page));
+    ok(await page.getByRole("button", { name: /^lost/ }).isDisabled());
+    equal(await page.getByRole("button", { name: /^main/ }).count(), 0);
+    await page.getByRole("button", { name: /^Detached HEAD/ }).click();
+    await until(() => pc.layouts.length === 3);
+    deepEqual(pc.layouts[2], { do: "open_worktree", workspace: "checkout", path: "/home/me/old" });
+  } },
+
+  "new work becomes a worktree of the folder that is typed, and nothing begins but what was meant": { ...PC, async walk({ page, pc, open }) {
+    withTrees(pc);
+    const checkout = row(page, "workspace", "|checkout");
+    // a folder whose name goes on after that of an open one is typed to its end
+    await open("/next/new");
+    const at = page.getByRole("textbox", { name: "Folder" });
+    await at.fill("/home/me/shop");
+    await page.getByRole("button", { name: "New worktree" }).click();
+    await has(field(page, "Branch"));
+    // a shell that goes elsewhere takes nobody's form away
+    pc.put({ ...SHOP, folder: "/home/me/shop/web" });
+    await Bun.sleep(300);
+    ok(await make(page).isEnabled());
+    pc.put(SHOP);
+    await at.fill("");
+    await at.pressSequentially("/home/me/shop-site");
+    equal(await at.inputValue(), "/home/me/shop-site");
+    // who was chosen for the one is chosen for the other
+    await open("/next/new/checkout");
+    await page.getByRole("button", { name: "Codex", exact: true }).click();
+    await page.getByRole("button", { name: "New worktree" }).click();
+    await see(make(page));
+    equal(await page.getByRole("button", { name: "Codex", exact: true }).getAttribute("aria-pressed"), "true");
+    // and what nobody answered for in the one is not begun from the other
+    pc.loseNext = 1;
+    pc.onChange = () => null;
+    await make(page).click();
+    await see(page.getByRole("button", { name: "Start all the same" }));
+    pc.onChange = null;
+    await menuOf(page, checkout);
+    await entry(page, "New tab with agent…").click();
+    await see(page.getByRole("button", { name: "Start", exact: true }));
+  } },
+
+  "the checkout of a worktree is deleted with its changes only when somebody says so twice": { ...PC, async walk({ page, pc, open }) {
+    withTrees(pc);
+    await open("/next/pane/refund");
+    pc.dirty.add("refund");
+    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close workspace", "Delete worktree checkout…"]);
+    await entry(page, "Delete worktree checkout…").click();
+    await see(asks(page).getByText(`The folder at ${FOLDER} is deleted`));
+    await asks(page).getByRole("button", { name: "Delete", exact: true }).dblclick();
+    await see(asks(page).getByRole("alert"));
+    equal(pc.layouts.length, 1);
+    await asks(page).getByRole("button", { name: "Delete anyway" }).click();
+    await until(() => new URL(page.url()).pathname === "/next/");
+    deepEqual(pc.layouts, [{ do: "delete_worktree", workspace: "refund", folder: FOLDER }, { do: "delete_worktree", workspace: "refund", folder: FOLDER, force: true }]);
+  } },
+
   "earlier sessions of a workspace, and new work on another PC, are one right click away": { ...PC, async walk({ page, open }) {
     await open("/next/pane/pay");
     await menuOf(page, row(page, "workspace", "|checkout"));
     await entry(page, "Earlier sessions…").click();
     await see(page.getByRole("heading", { name: "Go on with an earlier conversation" }));
     await see(page.getByRole("button", { name: /환불 메일 문구/ }));
-    deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["New workspace"]);
+    deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["New workspace", "Rename…", "Disconnect", "Hide on this device", "Remove PC…"]);
     await entry(page, "New workspace").click();
     await until(() => new URL(page.url()).pathname === "/next/pc/mini/new");
+  } },
+
+  "an agent is muted from its row, one of another PC too, and heard again": { ...PC, async walk({ page, pcs, open }) {
+    await open("/next/pane/pay");
+    for (const [address, pane, pc] of [["", "export", ""], ["/pc/mini", "flag", "mini"]] as const) for (const [does, undoes] of [["Mute alerts", "Unmute alerts"], ["Unmute alerts", "Mute alerts"]] as const) {
+      const agent = row(page, "agent", `${address}|${pane}`);
+      await menuOf(page, agent);
+      await entry(page, does).click();
+      await until(() => ((pcs.get(pc)!.entities.get(`pane:${pane}`) as Pane).quiet ?? false) === (does === "Mute alerts"));
+      await until(async () => { const said = await menuOf(page, agent); await page.keyboard.press("Escape"); return said[0] === undoes; });
+    }
   } },
 
   "the tab of an agent in the list is renamed and closed from there": { ...PC, async walk({ page, pc, open }) {
@@ -97,7 +221,7 @@ export const MENU_WAYS: Ways = {
     await come(page);
     await page.locator("section.terminal .pane-canvas").first().click();
     const agent = row(page, "agent", "|export");
-    deepEqual(await menuOf(page, agent), ["Move to workspace…", "New tab with agent…", "Rename tab", "Close tab"]);
+    deepEqual(await menuOf(page, agent), ["Mute alerts", "Move to workspace…", "New tab with agent…", "Rename tab", "Close tab"]);
     await entry(page, "Rename tab").click();
     const name = page.getByRole("dialog").getByRole("textbox", { name: "Tab name" });
     equal(await name.inputValue(), "내보내기 버튼");
@@ -292,6 +416,56 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.layouts, [{ do: "alone", pane: "retry", on: true }]);
   } },
 
+  "a PC is renamed, disconnected, hidden and removed from its row, and its workspaces are put in order": { ...PC, async walk({ page, pc, pcs, open }) {
+    pc.onChange = () => null;
+    const desk = pc.entities.get("pc") as Pc, mini = row(page, "pc", "/pc/mini|"), hatch = row(page, "pc", "/pc/hatch|");
+    await open("/next/pc/mini/pane/flag");
+    deepEqual(await menuOf(page, row(page, "pc", "|")), ["New workspace", "Sort workspaces by name"]);
+    await entry(page, "Sort workspaces by name").click();
+    await until(() => pc.layouts.length === 1);
+    // a worktree stays under its repository
+    deepEqual(pc.layouts, [{ do: "order_workspaces", workspaces: ["checkout", "stock", "refund"] }]);
+    await menuOf(page, mini);
+    await entry(page, "Rename…").click();
+    await page.getByRole("dialog").getByRole("textbox", { name: "PC name" }).fill("Desk");
+    await page.keyboard.press("Enter");
+    await menuOf(page, mini);
+    await entry(page, "Disconnect").click();
+    await until(() => pc.keeps.length === 2);
+    pcs.get("mini")!.off = true;
+    pc.put({ ...desk, others: desk.others!.map((other) => other.id === "mini" ? { ...other, cut: true } : other) });
+    await see(page.getByText("Disconnected"));
+    await until(async () => (await menuOf(page, mini)).includes("Connect") || (await page.keyboard.press("Escape"), false));
+    await entry(page, "Connect").click();
+    await until(() => pc.keeps.length === 3);
+    // nobody stays at a pane of one that goes from the list
+    await menuOf(page, mini);
+    await entry(page, "Hide on this device").click();
+    await gone(mini);
+    await until(() => new URL(page.url()).pathname === "/next/");
+    await menuOf(page, hatch);
+    await entry(page, "Remove PC…").click();
+    await asks(page).getByRole("button", { name: "Remove PC" }).click();
+    await until(() => pc.keeps.length === 4);
+    deepEqual(pc.keeps, [["mini", "PATCH", { name: "Desk" }], ["mini", "PATCH", { enabled: false }], ["mini", "PATCH", { enabled: true }], ["hatch", "DELETE", null]]);
+    await page.reload();
+    await see(hatch);
+    equal(await mini.count(), 0);
+    // today's Ovis has PCs of its own in what is kept; there, or in another tab, one is shown again
+    const keeps = (ids: string[]) => page.evaluate(`localStorage.setItem("ovis:hidden-pcs", ${JSON.stringify(JSON.stringify(ids))}); dispatchEvent(new Event("pageshow"))`);
+    await keeps(["shell-pc-1"]);
+    await see(mini);
+    // on a phone the pane behind the list goes with it
+    await page.setViewportSize({ width: 390, height: 800 });
+    await open("/next/pc/mini/pane/flag/terminal");
+    await open("/next/");
+    await menuOf(page, mini);
+    await entry(page, "Hide on this device").click();
+    await gone(mini);
+    equal(await page.evaluate("localStorage.getItem('ovis:hidden-pcs')"), '["shell-pc-1","mini"]');
+    equal(await page.evaluate("localStorage.getItem('ovis:next-last')"), null);
+  } },
+
   "a link in a chat opens and is copied from its own menu, beside that of the pane": { ...PC, async walk({ page, open }) {
     await open("/next/pane/pay");
     const link = page.locator(".scroller a[href*=\"/file/\"]").first();
@@ -329,6 +503,9 @@ export const MENU_WAYS: Ways = {
     await open("/next/pane/pay");
     await see(page.getByRole("link", { name: /checkout-api/ }));
     await Bun.sleep(4_000);
-    equal(await page.locator("[data-menu]").count(), 0);
+    equal(await page.locator("[data-menu]:not([data-menu^='pc:'])").count(), 0);
+    // which PCs this device lists is its own affair
+    deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["Hide on this device"]);
+    equal(await row(page, "pc", "|").count(), 0);
   } },
 };

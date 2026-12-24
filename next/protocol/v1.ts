@@ -23,8 +23,9 @@ export type Status = z.infer<typeof Status>;
  * Another PC, which this one passes requests on to: it answers all of /v1 under /pc/:id. `server` is what a PC is by
  * itself, whatever it is called and whoever names it. `way`: how it is reached, `address` where somebody typed its
  * address. `update`: a newer Ovis can be put on it from here, by today's /api/machines/:id/update; that was `offered`, `runs`, or `failed` the last time.
+ * `cut`: somebody disconnected it there, by today's /api/machines/:id, where it is renamed and removed too; not one of `way` "hc", which herdr-core has.
  */
-export const OtherPc = z.object({ id, name: z.string(), server: z.optional(z.string()), way: z.optional(z.string()), update: z.optional(z.enum(["offered", "runs", "failed"])) });
+export const OtherPc = z.object({ id, name: z.string(), server: z.optional(z.string()), way: z.optional(z.string()), update: z.optional(z.enum(["offered", "runs", "failed"])), cut: z.optional(z.literal(true)) });
 export type OtherPc = z.infer<typeof OtherPc>;
 
 /** The agents a restart of the PC or of its runtime ended, each while its terminal stands there again with only a shell: `at` is when it last ran. What the runtime brings back by itself is not among them. */
@@ -149,12 +150,14 @@ export const Question = z.object({
   text: z.string(),
   /** The whole command, file or plan it is about, never shortened. */
   about: z.nullable(z.string()),
-  /** Empty together with `write: false`: this dialog cannot be read, and is answered in the terminal. */
+  /** Empty together with `write: false`: this dialog cannot be read, and is answered key by key where `screen` is told, else in the terminal. */
   options: z.array(z.object({ id, label: z.string(), detail: z.nullable(z.string()) })),
   /** More than one option may be chosen. */
   many: z.boolean(),
   /** An answer in one's own words is possible. */
   write: z.boolean(),
+  /** What the terminal shows of a dialog that cannot be read. `id` is another one whenever that is, but for a time that runs on: the question stays the same one while somebody moves in it. */
+  screen: z.optional(z.object({ id, text: z.string() })),
 });
 export type Question = z.infer<typeof Question>;
 
@@ -248,8 +251,13 @@ export const known = <Schema extends z.ZodMiniType>(schema: Schema, items: reado
  */
 const request = z.uuid();
 
-/** POST /v1/panes/:pane/answer. `options` in the order they were chosen, `text` where the question takes one. */
-export const Answer = z.object({ request, question: id, options: z.array(id), text: z.nullable(z.string()) });
+/**
+ * POST /v1/panes/:pane/answer. `options` in the order they were chosen, `text` where the question takes one. With `screen`,
+ * for a dialog that cannot be read: one of the `KEYS`, or else `text`, which goes in without Enter; and only while the
+ * terminal shows the screen of this `id` still.
+ */
+export const Answer = z.object({ request, question: id, options: z.array(id), text: z.nullable(z.string()), screen: z.optional(id) });
+export const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "up", "down", "left", "right", "space", "tab", "esc", "enter"] as const;
 export type Answer = z.infer<typeof Answer>;
 
 /**
@@ -271,6 +279,10 @@ export type Stop = z.infer<typeof Stop>;
 /** POST /v1/panes/:pane/seen, of a pane that is `done`: somebody looked at the work that ended at its `since`. It is `idle` then, on every device. */
 export const Seen = z.object({ since: z.nullable(time) });
 export type Seen = z.infer<typeof Seen>;
+
+/** POST /v1/mute, of a PC this device reaches by itself, which calls for its own panes and for those of the PCs behind it: whether nobody wants to hear of `pane`, by the id today's Ovis has for it, of the PC `pc` where it is not its own. The pane is `quiet` then. */
+export const Mute = z.object({ pane: id, pc: z.optional(id), on: z.boolean() });
+export type Mute = z.infer<typeof Mute>;
 
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
@@ -403,6 +415,7 @@ export type Detail = z.infer<typeof Detail>;
  *              again as it closes, so what happens in that same moment is not seen
  *   name       what a pane is called; "" gives it back the name it had by itself
  *   place_tab  a tab goes before another one of its workspace; null: behind them all
+ *   order_workspaces  the workspaces stand in this order; one that is not named, after them
  *   to_workspace  a pane goes into a tab of its own in another workspace, with what runs in it. The name of its tab goes
  *              along where it was alone there. The pane keeps its id
  *   bring      a pane of another tab comes right of the pane `beside`, and keeps its id too
@@ -436,6 +449,7 @@ export const Change = z.discriminatedUnion("do", [
   z.object({ do: z.literal("name_tab"), tab: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
   z.object({ do: z.literal("name_workspace"), workspace: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
   z.object({ do: z.literal("place_tab"), tab: id, before: z.nullable(id) }),
+  z.object({ do: z.literal("order_workspaces"), workspaces: z.array(id) }),
   z.object({ do: z.literal("to_workspace"), pane: id, workspace: id }),
   z.object({ do: z.literal("bring"), pane: id, beside: id }),
   z.object({ do: z.literal("swap"), pane: id, with: id }),
@@ -481,7 +495,8 @@ export type Begun = z.infer<typeof Begun>;
  *   seen           how many frames of the screen it has shown so far: the binary ones, `screen` and `shown`. It comes back
  *   mark           and what it was told with the last `here`: only then do both count the same
  *   columns, rows  what it has room for. `fit`: the terminal is to have that size, "always", or "alone": where nobody
- *                  else looks when it is opened, and as long as nobody does on the PC itself. Without it no size is wanted.
+ *                  else looks when it is opened, or once the last who had it on the same terms has gone, and as long as nobody
+ *                  does on the PC itself. Without it no size is wanted.
  *                  `wish`: how often it has said another word on that (ViewerWord), as the last one may be lost with its
  *                  connection
  *   history        so many lines of what is above the screen, where whoever looks keeps them (herdr-core). herdr 1 keeps them

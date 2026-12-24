@@ -172,6 +172,35 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     for (const one of [left, right]) one.leave();
   }, 30_000);
 
+  it("hands the size on from who has it only as long as nobody else does to who wants it so too, and from nobody else", async () => {
+    // a page that is loaded again is somebody else, and comes while the connection it had before still counts
+    const pane = await shell(), query = { columns: "50", rows: "20", fit: "alone" } as const, before = look(terminals, pane, query), page = look(terminals, pane, query);
+    const sizes = ({ words }: typeof page): string[] => words.flatMap((word) => word.type === "screen" ? [`${word.columns}x${word.rows}`] : []);
+    expect(await page.size()).toBe("50x20");
+    before.leave();
+    page.type("stty size\r");
+    await page.shows("20 50");
+    expect(sizes(page)).toEqual(["50x20"]);
+    // from then on it is its own
+    page.say({ type: "size", columns: 45, rows: 22 });
+    expect(await until(page.size, (size) => size === "45x22")).toBe("45x22");
+    // who said since then to want none gets none, nor does who is not there
+    const [other, not, lost] = [["70", "25"], ["60", "24"], ["80", "24"]].map(([columns, rows]) => look(terminals, pane, { columns: columns!, rows: rows!, fit: "alone" })) as [typeof page, typeof page, typeof page];
+    expect(await Promise.all([other.size(), not.size(), lost.size()])).toEqual(["45x22", "45x22", "45x22"]);
+    not.say({ type: "own", wish: 1 });
+    lost.lose();
+    page.leave();
+    expect(await until(not.size, (size) => size === "70x25")).toBe("70x25");
+    for (const one of [other, not]) one.leave();
+    // a window on the PC that is as large as it wants may stand behind one of its Ovis, and gets it back from that
+    const shared = await shell(), wide = look(terminals, shared, { columns: "90", rows: "30", fit: "always" }), phone = look(terminals, shared, query);
+    expect(await phone.size()).toBe("90x30");
+    wide.leave();
+    await until(phone.size, (size) => size !== "90x30");
+    expect(sizes(phone)).not.toContain("50x20");
+    phone.leave();
+  }, 30_000);
+
   it("goes on where a lost connection was: types what that sent once, tells how much that is, and shows only what is new", async () => {
     const pane = await shell(), viewer = "phone-1";
     const one = look(terminals, pane, { viewer, fit: "always" });
@@ -536,6 +565,39 @@ it.skipIf(!core.here)("herdr-core: tells a program that asks the colours and the
   one.leave();
   two.leave();
 }, 30_000);
+
+for (const [at, { name, here, start }] of [LIVE[0], LIVE_ON_WINDOWS].entries()) it.skipIf(!here)(`${name}: shows what is in reverse in the colours of who looks, also where a window of herdr told its own, and a program's colours as they are`, async () => {
+  await using live = await start();
+  const pane = await live.open(live.root, ["sh"]), one = look(new Terminals(live.runtime, new Turns()), pane, { fit: "always" });
+  await one.size();
+  const blank = "38;2;3;2;1;48;2;6;5;4m";
+  const draws = async (letter: string, own: string): Promise<void> => {
+    one.type(`clear; printf '\\033[7m${letter}\\033[0;1m\\033[7m${letter}\\033[0;${own}${letter}\\033[${blank}   \\033[0m\\n'\r`);
+    await until(() => one.text.includes(`\x1b[0;7m${letter}`) && one.text.includes(`\x1b[0;1;7m${letter}`));
+    // by now it is known what the others are: they are looked up once a second
+    await Bun.sleep(1_300);
+    expect(one.text).toContain(`${own}${letter}`);
+    expect(one.text).toContain(blank);
+  };
+  await draws("a", "38;2;1;2;3;48;2;4;5;6m");
+  const told = [`1e1e/1e1e/2e2${at}`, `cdcd/d6d6/f4f${at}`];
+  const window = Bun.spawn([HERDR!, "--session", "next"], { env: live.env, terminal: { cols: 90, rows: 30, data(terminal, data) {
+    for (const [i, color] of [told[1], told[0]].entries()) if (Buffer.from(data).includes(`\x1b]1${i};?`)) terminal.write(`\x1b]1${i};rgb:${color}\x1b\\`);
+  } } });
+  await until(() => live.runtime.watched(pane));
+  // what stood for reverse before the window came is only a program's own now
+  await draws("b", "38;2;0;0;0;48;2;255;255;255m");
+  window.kill();
+  await window.exited;
+  await draws("c", "38;2;0;0;0;48;2;255;255;255m");
+  // a program that sets the colours of all of its screen has them, and what is in reverse among them
+  one.type("clear; printf '\\033]10;#657b83\\007\\033]11;#fdf6e3\\007\\033[7md\\033[0me\\n'\r");
+  await until(() => one.text.includes("38;2;101;123;131;48;2;253;246;227me"));
+  await Bun.sleep(1_300);
+  expect(one.text).toContain("38;2;253;246;227;48;2;101;123;131md");
+  expect(one.text).not.toContain("\x1b[0;7md");
+  one.leave();
+}, 60_000);
 
 for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: gives a pane back its size when a window of herdr is opened, unless the size is wanted whoever looks`, async () => {
   await using live = await start();

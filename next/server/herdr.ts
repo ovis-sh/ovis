@@ -174,6 +174,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     async open(pane_id, wanted, take) {
       const [{ terminal_id: terminal }, shell] = await Promise.all([info(pane_id), windows ? null : processes(pane_id).then(({ shell }) => shell)]);
+      const screen = (): Promise<string> => text(pane_id, { source: "visible", format: "ansi", strip_ansi: false });
       const stands = async () => {
         for (let tries = 1; ; tries++) {
           const { pane_id: own, scroll } = await info(pane_id), { zoomed, focused_pane_id, area, panes } = await layout(pane_id);
@@ -195,7 +196,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         // what somebody left who looked at it wider goes no further than its borders
         const most = width - (framed && !open ? 2 : 0);
         // a full screen has no scrollbar, which nobody tells: it is as wide as what stands there
-        const shown = (await text(pane_id, { source: "visible", format: "ansi", strip_ansi: false })).split("\n").map((line) => Bun.stringWidth(line));
+        const shown = (await screen()).split("\n").map((line) => Bun.stringWidth(line));
         return {
           columns: Math.min(most, Math.max(width - (framed ? 3 : 1), ...shown)),
           rows: rows && (open || (framed && near)) ? rows : height - (framed ? 2 : 0),
@@ -203,7 +204,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       };
       return await herdrTerminal({
         hold: windows ? controlling(command, socket, terminal) : attaching(command, socket, terminal, size), size,
-        place: async () => JSON.stringify((await stands()).rect),
+        place: async () => JSON.stringify((await stands()).rect), screen,
         arrow: async (key) => { await ask("pane.scroll", { pane_id, offset_from_bottom: 0 }); await ask("pane.send_keys", { pane_id, keys: [key] }); },
       }, wanted, take);
     },
@@ -261,6 +262,16 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           await act("tab.move", { tab_id: change.tab, insert_index: at });
           break;
         }
+        case "order_workspaces": {
+          const order = (await snapshot()).workspaces.map(({ workspace_id }) => workspace_id);
+          for (const [at, workspace_id] of [...new Set(change.workspaces)].filter((id) => order.includes(id)).entries()) {
+            const from = order.indexOf(workspace_id);
+            if (from === at) continue;
+            await act("workspace.move", { workspace_id, insert_index: at });
+            order.splice(at, 0, ...order.splice(from, 1));
+          }
+          break;
+        }
         case "to_workspace": {
           const { tabs } = await snapshot();
           await move([change.pane], ({ tab_id, panes }) => ({ type: "new_tab", workspace_id: change.workspace, label: panes.length === 1 ? nameOf(tabs, tabs.find((tab) => tab.tab_id === tab_id)!) : null }));
@@ -275,6 +286,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     watched: async (pane) => hasWindow((await layout(pane)).area),
     own: (pane) => ids.own(pane),
+    told: (own) => ids.told({ pane_id: own, terminal_id: "" }),
     // only a look in its own window counts for herdr
     seen: async () => false,
     find: (pane, asked, access) => find((method, params) => ask(method, params, access), pane, asked),
