@@ -19,8 +19,10 @@ it("knows of each agent what of its title is the conversation's name", () => {
   // an agent that has not named its terminal leaves there what the shell called it
   expect(says("claude", "✳ Fix the login", "/review the login", "sam@desk: ~/shop", "~/shop", "/home/sam/shop", "/srv/old")).toEqual(["Fix the login", "/review the login", "shop", "shop", "shop", "shop"]);
   expect(says("agy", "agy --conversation 1", "cd '/home/sam/web' && agy", "agy")).toEqual(["shop", "shop", "shop"]);
-  expect(says("newcomer", "cd '/home/sam/web' && newcomer resume 12345", "newcomer guide")).toEqual(["shop", "newcomer guide"]);
+  expect(says("newcomer", "cd '/home/sam/web' && newcomer resume 12345", "newcomer resume 12345", "/usr/bin/newcomer run --model x", "✳ newcomer guide")).toEqual(["shop", "shop", "shop", "newcomer guide"]);
   expect(says("codex", "⠋ Fix a | b | web", "web", "Fix it", "[ ! ] Action Required | web")).toEqual(["Fix a | b", "shop", "Fix it", "shop"]);
+  // a file sent along is no part of it
+  expect(says("codex", "@/home/sam/My Shop/.ovis/paste-20261104-101500-0a1b2c3d.png Fix it | web", "Look at @/srv/a.txt again | web", "@/srv/a.txt @/srv/b.txt | web")).toEqual(["Fix it", "Look at again", "shop"]);
   expect(says("pi", "π - Fix the login - web", "π - web")).toEqual(["Fix the login", "shop"]);
   expect(says("omo", "OmO - Running shoes - web", "OmO - web", "OmO - Running bash: ls - la", "? Which one")).toEqual(["Running shoes", "shop", "shop", "shop"]);
   expect(says("omp", "π > Fix the login", "π ⠋ Fix the login", "π: Fix the login", "π > shop")).toEqual(["Fix the login", "Fix the login", "Fix the login", "shop"]);

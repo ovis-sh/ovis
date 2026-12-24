@@ -437,7 +437,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual(await names(), all);
     // by its name, its branch, and the agents in it; a worktree is found below its folder
     await page.getByRole("button", { name: "Search" }).tap();
-    for (const [word, found] of [["landing", ["landing"]], ["refund-page", ["checkout-api", "환불 화면"]], ["재고", ["checkout-api", "brave-valley"]], ["재시도", ["checkout-api"]], ["backoff", ["checkout-api"]]] as const) {
+    for (const [word, found] of [["landing", ["landing"]], ["refund-page", ["checkout-api", "환불 화면"]], ["재고", ["checkout-api", "brave-valley"]], ["재시도", ["checkout-api"]], ["backoff", ["checkout-api"]], ["영수증", ["checkout-api", "환불 화면"]]] as const) {
       await page.getByRole("searchbox").fill(word);
       deepEqual(await names(), found);
     }

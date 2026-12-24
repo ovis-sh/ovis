@@ -3,6 +3,9 @@ import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Tab } from "../protocol/v1.ts";
 import { type Found, folderName, isShells } from "./runtime.ts";
 
+/** A file a person sent along, as today's Ovis writes it into the message by which some agents call the conversation. */
+const ATTACHED = /(?<=^|\s)@(?:[\\/]|~[\\/]|[A-Za-z]:[\\/])(?:[^@]*?-\d{8}-\d{6}-[\da-f]{8}(?:\.\w{1,10})?|\S*)(?:\s+|$)/g;
+
 /**
  * What panes are called: what a person called one, or the tab of an agent, before what the agent calls its conversation,
  * and that before the folder. A person finds their own word again, while a program changes its title as it works.
@@ -29,11 +32,12 @@ export class Names {
   #topicOf({ id, agent, titled, terminal, folder }: Found): string | null {
     if (!agent || !titled || isShells(titled)) return null;
     // many set a sign before it for how they stand ("✳ Fix the login")
-    const bare = titled.replace(/^[\p{S}\p{Po}]\s+/u, "").trim(), known = agentOf(agent.id), topic = known?.topic ? known.topic(bare) : bare, before = this.#topics.get(id);
-    if (topic === undefined) return before?.agent === agent.id && before.terminal === terminal ? before.topic : null;
+    const bare = titled.replace(/^[\p{S}\p{Po}]\s+/u, "").trim(), known = agentOf(agent.id), said = known?.topic ? known.topic(bare) : bare, before = this.#topics.get(id);
+    if (said === undefined) return before?.agent === agent.id && before.terminal === terminal ? before.topic : null;
+    const topic = said?.replace(ATTACHED, "").trim();
     if (!topic || [folder, folderName(folder), agent.name].includes(topic)) return null;
-    // some shells call the terminal by the command they run: `cd /shop && codex resume 1`, `agy --conversation 1`
-    const [command = "", ...first] = topic.split("&&").reverse(), [program = "", next = "-"] = command.trim().split(/\s+/);
-    return folderName(program) === agent.id && (first.length > 0 || next.startsWith("-")) ? null : topic;
+    // some shells call the terminal by the command they run: `cd /shop && codex resume 1`. What the agent itself has written is in its own form
+    const [program = ""] = titled.split("&&").at(-1)!.trim().split(/\s+/);
+    return said === titled && folderName(program) === agent.id ? null : topic;
   }
 }

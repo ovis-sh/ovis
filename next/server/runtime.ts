@@ -3,7 +3,8 @@ import type { Grid, Terminal } from "./terminal.ts";
 
 /**
  * A pane as its runtime has it: what somebody called it, and what its program calls its terminal now. Of these names.ts
- * makes its title. `terminal` is another one where a pane's id was given again.
+ * makes its title. `terminal` is another one where a pane's id was given again, and where its agent went to another
+ * conversation, as far as the runtime tells.
  */
 export type Found = Omit<Pane, "title" | "topic"> & { given: string | null; titled: string | null; terminal: string };
 
