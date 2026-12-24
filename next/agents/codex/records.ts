@@ -23,6 +23,8 @@ function newest({ folder, processes, session }: Running): string[] {
 /** What Codex tells the model in the person's place. */
 const CONTEXT = /^\s*(?:# AGENTS\.md instructions[^]*<\/INSTRUCTIONS>\s*$|<(?:environment_context|permissions instructions|turn_aborted|subagent_notification|skill|image|\/image|user_instructions)\b)/;
 
+const ASIDE = "request_user_input_async";
+
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null, payload: Json = line["payload"] ?? {};
   const note = (text: unknown): Told[] => typeof text === "string" && text ? [{ type: "note", at, text }] : [];
@@ -36,8 +38,12 @@ function tell(line: Json): Told[] {
     case "reasoning": return text("thinking", textOf(payload["summary"]));
     case "message": return payload["role"] === "user" ? said(payload["content"], at)
       : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", textOf(payload["content"])) : [];
+    // what it says while its turn goes on. What it asks then is told with the call
+    case "item_completed": return payload["item"]?.delivery === "async" && !payload["item"].questions ? text("text", textOf(payload["item"].content)) : [];
     case "function_call": case "custom_tool_call": {
       const input = inputOf(payload["arguments"] ?? payload["input"]);
+      // a question it goes on without: a message answers it
+      if (payload["name"] === ASIDE) return text("text", ((input["questions"] ?? []) as Json[]).map(({ title, options }) => [title, ...(options ?? []).map((option: string) => `- ${option}`)].join("\n")).join("\n\n")).map((told) => ({ ...told, call: payload["call_id"] }));
       return [{ type: "call", at, call: payload["call_id"], name: payload["name"], input }];
     }
     case "function_call_output": case "custom_tool_call_output": {

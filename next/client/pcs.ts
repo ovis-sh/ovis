@@ -14,7 +14,7 @@ export class Pcs {
   #written = new Map<string, number>();
 
   /** `before` is what was kept of each PC, by its address. The PC the page came from leads, and names the others. */
-  constructor(private readonly before: Map<string, PcKept>) { this.#look(); }
+  constructor(private readonly before: Map<string, PcKept>, private readonly usage = false) { this.#look(); }
 
   readonly views = (): readonly PcView[] => this.#views;
   readonly subscribe = (changed: () => void): (() => void) => {
@@ -51,7 +51,7 @@ export class Pcs {
   #open(address: string): PcConnection {
     const open = this.#connections.get(address);
     if (open) return open;
-    const connection = new PcConnection(address, undefined, this.before.get(address));
+    const connection = new PcConnection(address, undefined, this.before.get(address), this.usage);
     this.#connections.set(address, connection);
     connection.subscribe(this.#look);
     return connection;
