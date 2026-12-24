@@ -394,6 +394,46 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await gone(page.getByRole("button", { name: "Stop" }));
   } },
 
+  "what is counted is said before anything is, where somebody can read it, and then only names are told": { async walk({ page, pc, open }) {
+    pc.counting = { untold: true, since: 1 };
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle", suggestion: "run the load test" });
+    await open();
+    await page.locator("main > header").getByRole("button", { name: "More" }).tap();
+    const notice = page.getByRole("status", { name: "Anonymous usage counts" }), used = (): string[] => pc.told.flatMap(({ used }) => used ?? []);
+    await until(() => pc.told.length > 0);
+    // under the open menu nobody reads it
+    await Bun.sleep(1_500);
+    deepEqual(pc.told, [{ opened: "browser", width: "narrow" }]);
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await see(notice);
+    await until(() => pc.told.some(({ seen }) => seen === 7));
+    deepEqual(used(), []);
+    await notice.getByRole("button", { name: "Dismiss" }).tap();
+    await gone(notice);
+    await page.getByRole("button", { name: "run the load test" }).tap();
+    await until(() => pc.typed.length > 0);
+    await page.getByRole("link", { name: "Terminal", exact: true }).tap();
+    // as somebody leaves
+    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+    await until(() => used().length > 0);
+    deepEqual(used(), ["composer_suggestion", "view_terminal_by_header", "view_terminal_claude"]);
+    ok(!JSON.stringify(pc.told).includes("load test"));
+  } },
+
+  "the counts are turned off where they are told of, and a pane of another PC is not counted": { async walk({ page, pc, open }) {
+    pc.counting = { untold: true, since: 1 };
+    await open("/next/pc/mini/pane/flag");
+    const notice = page.getByRole("status", { name: "Anonymous usage counts" });
+    await see(notice);
+    await page.getByRole("link", { name: "Terminal", exact: true }).tap();
+    await until(() => pc.told.some(({ seen }) => seen === 7));
+    await notice.getByRole("button", { name: "Turn off" }).tap();
+    await gone(notice);
+    equal(pc.told.at(-1)!.off, true);
+    deepEqual(pc.told.flatMap(({ used }) => used ?? []), []);
+  } },
+
   "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
     pc.details.set("e1", "the whole file");
     await open();

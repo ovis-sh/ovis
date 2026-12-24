@@ -91,9 +91,9 @@ export function PaneScreen(props: ScreenProps) {
       // on a phone both have their buttons in sight, and no keys
       ...narrow ? [] : [
         { icon: other.icon, label: shown ? t.toFace.chat : t.toFace.terminal, keys: written("face"), act: () => { if (toOther) go(toOther, true); }, uses: !address && use(...viewed(kind(other.face), "header", pane.agent)) },
-        { icon: Search, label: t.search, keys: written("search"), act: () => press("search"), uses: use("sidebar_filter") },
+        { icon: Search, label: t.search, keys: written("search"), act: () => press("search") },
       ],
-      ...narrow && pull ? [{ icon: GitPullRequest, label: t.openPull(pull.number), hint: t.pullState[pull.state], act: () => { window.open(pull.url, "_blank", "noopener"); }, uses: !address && use("pull_requests_open") }] : [],
+      ...narrow && pull ? [{ icon: GitPullRequest, label: t.openPull(pull.number), hint: t.pullState[pull.state], act: () => { window.open(pull.url, "_blank", "noopener"); } }] : [],
       { icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, `web/${NO_PAGE}`) },
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
       { icon: ExternalLink, label: t.openInOld, href: today(address, pane.id, shown || "chat") },
@@ -126,7 +126,7 @@ export function PaneScreen(props: ScreenProps) {
       {!narrow && pc && <footer {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pcOf(pc)?.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
         {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span>
-          {pull && <a href={pull.url} target="_blank" rel="noreferrer" {...use("pull_requests_open")} className="rounded-sm px-1 hover:bg-hover"><PullMark pull={pull} /></a>}</span>}
+          {pull && <a href={pull.url} target="_blank" rel="noreferrer" className="rounded-sm px-1 hover:bg-hover"><PullMark pull={pull} /></a>}</span>}
         {settings.pcLoad && load && <load.PcLoad pc={pc} />}
         {waiting > 0 && <a className="ml-auto flex h-6 flex-none items-center gap-1 rounded-full bg-blocked-soft px-2 font-medium text-strong" href={elsewhere[0]} {...elsewhere[0] && use("status_bar_waiting")} title={elsewhere[0] && t.nextWaiting}><CircleHelp size={12} className="text-blocked" />{t.needYou(waiting)}</a>}
         <span className={`flex flex-none items-center gap-1 text-dim ${waiting ? "before:mr-2 before:h-3 before:w-px before:bg-hair" : "ml-auto"}`}><i className={`size-1.5 rounded-full ${pc.connection === "live" ? "bg-done" : "bg-notice"}`} />{pc.connection === "live" ? t.connected : pc.connection === "connecting" ? t.connecting : t.noConnection}</span>

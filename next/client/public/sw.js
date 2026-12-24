@@ -76,7 +76,8 @@ self.addEventListener("push", (event) => { event.waitUntil(event.data.json().kin
 self.addEventListener("notificationclick", (event) => {
   const { data } = event.notification, option = event.action;
   event.notification.close();
-  event.waitUntil(option ? answer(data, option) : open(data));
+  // that it was tapped is for the anonymous counts, which the PC keeps only where somebody lets it
+  event.waitUntil(option ? answer(data, option) : Promise.all([open(data), fetch("/v1/alerts/opened", { method: "POST" }).catch(() => {})]));
 });
 
 /** The browser gave this device a new address, perhaps while no page is open: the PC is told as the page told it (next/client/alerts.ts). */

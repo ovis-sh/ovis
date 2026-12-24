@@ -35,7 +35,6 @@ window.addEventListener("keydown", (event) => {
   event.stopPropagation();
   if (event.repeat) return;
   act();
-  if (key === "search") used("sidebar_filter");
   // one somebody chose for themselves
   const [, name] = KEYS[key];
   if (name !== null && settings.keys[name] !== undefined) used("own_shortcut");

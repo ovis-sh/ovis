@@ -67,13 +67,15 @@ async function tell(more: Pick<Told, "seen" | "off"> = {}): Promise<boolean> {
   const answer = await fetch("/v1/counts", { method: "POST", body: JSON.stringify(body), keepalive: true, signal: within(20_000) }).catch(() => null);
   // a device that may do nothing here, or a PC from before this
   if (answer?.status === 403 || answer?.status === 404) over = true;
-  const counting = answer?.ok ? await answer.json().catch(() => null) as Counting | null : null, first = since === null;
+  const counting = answer?.ok ? await answer.json().catch(() => null) as Counting | null : null, first = since === null, stale = !first && counting !== null && counting.since !== since && more.off === undefined;
   if (!counting) return false;
   // what is here from before the notice, or from before somebody turned the counts off, is told to nobody
   if (since !== counting.since || more.seen !== undefined) { uses.length = 0; known = new Set(); } else for (const name of now) known.add(name);
   since = counting.since;
   if (first && cameFromToday() && !counting.untold) used("to_next");
   if (counting.untold) show();
+  // it took nothing by the old one
+  if (stale) return tell(more);
   return true;
 }
 

@@ -81,8 +81,10 @@ it("opens the pane in the window that is there, and never in one of today's Ovis
   const page = (url: string) => ({ url, visibilityState: "hidden", focused: false, heard: [] as unknown[], postMessage(said: unknown) { this.heard.push(said); }, focus: async () => {} });
   pages = [page("https://pc/")];
   await push(call("a", "1"));
+  answer = () => new Response(null, { status: 204 });
   await tap(0);
   expect(opened).toEqual(["/next/pane/a"]);
+  expect(asked.at(-1)?.path).toBe("/v1/alerts/opened");
   pages.push(page("https://pc/next"));
   await push(call("a", "2"));
   await tap(1);
