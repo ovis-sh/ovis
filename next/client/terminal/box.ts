@@ -66,9 +66,11 @@ const SETTLED_MS = 100, NOTE_MS = 2_000;
 const isHere = (): boolean => !document.hidden && document.hasFocus();
 const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
 
-/** The fonts it is measured with; a slow line must not hold the terminal back for long. */
-export const fontsReady = (): Promise<unknown> =>
-  Promise.race([Promise.all(["400", "700"].map((weight) => document.fonts.load(`${weight} ${settings.size}px "Ovis Mono"`))).catch(() => {}), new Promise((done) => setTimeout(done, 1_500))]);
+/** The fonts it is measured with. */
+const FONTS = ["400", "700"].map((weight) => `${weight} 16px "Ovis Mono"`);
+const fonts = (): Promise<unknown> => Promise.all(FONTS.map((font) => document.fonts.load(font))).catch(() => {});
+/** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
+export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
 
 /** One terminal on the page: the engine that draws it, its connection, the fingers on it, and how it fits the room there is. */
 export class TerminalBox {
@@ -151,6 +153,7 @@ export class TerminalBox {
     // turned, or in a window made narrow, it has other letters where nobody chose them
     const turned = (): void => { this.#wanted = settings.size; this.view.look({ lineHeight: settings.lineHeight }); this.#fit(); };
     smallScreen.addEventListener("change", turned);
+    if (!FONTS.every((font) => document.fonts.check(font))) void fonts().then(() => { if (!this.#closed) turned(); });
     this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned));
     if (touch) this.#touch = attachTouch(box, this.view, {
       size: () => this.#wanted,

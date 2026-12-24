@@ -89,16 +89,34 @@ const chosen = (page: Page, all: Record<string, unknown>): Promise<unknown> => p
 const hold = async (page: Page, word: string): Promise<void> => fingers(page, [{ 1: await wordAt(page, word) }], 700);
 
 export const TERMINAL_WAYS: Ways = {
-  "opened at a terminal, a page asks for what draws that first, and for the chat and the menus once it is here": { async walk({ pc, open }) {
-    const rest = () => pc.parts.filter((path) => /\/(?:comments|pane-menu|count|pretendard)/.test(path));
-    let here!: () => void;
-    pc.engine = new Promise((done) => { here = done; });
-    await open(TERMINAL);
+  "opened at a terminal, a page asks for what draws that beside its own start, and for the chat and the menus once it is here": { async walk({ page, pc, open }) {
+    const asked = (file: RegExp) => new Set(pc.parts.filter((path) => file.test(path))), face = /\/face-.*\.js$/, rest = /\/(?:comments|pane-menu|count|pretendard)/;
+    // from the second visit on they come at once after what draws the page
+    await page.addInitScript("Object.defineProperty(navigator.serviceWorker, 'controller', { value: {} })");
+    const start = pc.hold(/\/index-.*\.js$/), engine = pc.hold(/\.wasm$/), opened = open(TERMINAL);
+    await until(() => asked(face).size > 0);
+    start();
+    await opened;
     // the chat would come as soon as the PC is there, which is before anybody can look at a terminal of it
     await until(() => pc.terminal("pay").opened > 0);
-    deepEqual(rest(), []);
-    here();
-    await until(() => rest().length > 0);
+    deepEqual([...asked(rest)], []);
+    // it was the terminal's, and not the chat's
+    equal(asked(face).size, 1);
+    engine();
+    await until(() => asked(rest).size > 0);
+  } },
+
+  "a terminal that is there before its letters gets the size they have": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), letters = pc.hold(/\/JetBrainsMono-/);
+    await open(TERMINAL);
+    await until(() => terminal.opened > 0);
+    const [others] = terminal.sizes;
+    letters();
+    await until(() => terminal.sizes.at(-1) !== others);
+    const size = terminal.sizes.at(-1), { opened } = terminal;
+    await page.reload();
+    await until(() => terminal.opened > opened);
+    equal(terminal.sizes.at(-1), size);
   } },
 
   "the terminal opens from a chat, and back is where one was in it": { async walk({ page, pc, open }) {

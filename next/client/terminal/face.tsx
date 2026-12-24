@@ -5,6 +5,7 @@ import { fetchEngine, looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording }
 import { Uploaded } from "../../protocol/v1.ts";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
+import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { pcOf } from "../pcs.ts";
 import { oldName } from "../remember.ts";
@@ -197,14 +198,14 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
   useEffect(() => {
     before.current = document.activeElement;
     // with its keyboard up, so does a tablet that shows several
-    if (front && box && (!touch || (keyboardIsUp() && document.activeElement?.closest(".terminal")))) enter();
+    if (front && box && !cameAlone() && (!touch || (keyboardIsUp() && document.activeElement?.closest(".terminal")))) enter();
   }, [front]);
   const sought = useRef(false);
   useEffect(() => {
     if (sought.current && !finding && !touch) enter();
     sought.current = finding;
   }, [finding]);
-  useEffect(() => { if (front && !touch && box && [document.body, before.current].includes(document.activeElement)) enter(); }, [box]);
+  useEffect(() => { if (front && !touch && box && !cameAlone() && [document.body, before.current].includes(document.activeElement)) enter(); }, [box]);
 
   // ── What is put there ──
   /** Where it goes. What was asked for in another place, or before there was a question for a password or after it, goes nowhere. */

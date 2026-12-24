@@ -6,9 +6,12 @@ import { defineConfig, type Plugin } from "vite";
  * What draws a chat or a terminal is no part of the entry. A page that opens at one asks for it by itself, beside the
  * entry: a question is not to wait for one after the other. The page names those files, so public/sw.js keeps them with
  * it, and a script asks for them, a file of its own because a PC lets no other run (`script-src` in
- * apps/host/routes/static.ts).
+ * apps/host/routes/static.ts). It takes the others out: Vite asks for no part ahead that a link names already, and the
+ * first tap on a terminal would wait for one of them after the other.
  */
-const EARLY = `const at = /\\/pane\\/[^/]+(\\/terminal)?$/.exec(location.pathname + location.hash);\nif (at) for (const link of document.querySelectorAll(at[1] ? "link[rel~=terminal]" : "link[rel~=chat]")) link.rel = "modulepreload";\n`;
+const EARLY = `const at = /\\/pane\\/[^/]+(\\/terminal)?$/.exec(location.pathname + location.hash), face = at && (at[1] ? "terminal" : "chat");
+for (const link of document.querySelectorAll("link[rel~=chat], link[rel~=terminal]")) if (link.relList.contains(face)) link.rel = "modulepreload"; else link.remove();
+`;
 let base = "";
 const facesEarly: Plugin = {
   name: "next-faces-early", apply: "build",
