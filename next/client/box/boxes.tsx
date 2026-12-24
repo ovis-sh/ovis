@@ -1,5 +1,5 @@
 import { ChevronLeft, Pin, X } from "lucide-react";
-import { type ReactNode, type RefObject, useCallback } from "react";
+import { type RefObject, useCallback } from "react";
 import type { Pane } from "../../protocol/v1.ts";
 import { Edge, useSize } from "../edge.tsx";
 import { TOOL } from "../parts.tsx";
@@ -22,14 +22,14 @@ export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
 }
 
 /** The boxes beside a pane, one under the other, and the edge between them and it. */
-export function Boxes({ pc, pane: beside, workspace, boxes, face, busy }: { pc: PcView; pane: Pane; workspace: string; boxes: readonly Open[]; /** The other face of the pane. */ face: ReactNode; busy: RefObject<Set<number>> }) {
+export function Boxes({ pc, pane: beside, workspace, boxes, busy }: { pc: PcView; pane: Pane; workspace: string; boxes: readonly Open[]; busy: RefObject<Set<number>> }) {
   const [size, resize] = useSize("ovis:next-beside-boxes");
   return <>
     <Edge way="across" label={t.widthOfBoxes} size={size} least={280} most={(room) => room * 3 / 4} resize={resize}
       className="peer relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-0.5 before:w-2 after:absolute after:inset-y-0 after:-left-px after:w-px after:bg-hair hover:after:bg-line-strong focus-visible:after:bg-accent active:after:bg-accent" />
     {/* a page in a box would take the pointer from the edge */}
     <div style={{ width: size === null ? "50%" : `clamp(25%, 100% - ${size}px, 75%)` }} className="flex flex-none flex-col divide-y divide-hair overflow-y-auto peer-active:pointer-events-none">
-      {boxes.map((box) => box.at === "face" ? <div key={box.id} className="flex min-h-48 flex-1 basis-0 flex-col">{face}</div> : <OneBox key={`${workspace}|${box.id}`} pc={pc} pane={paneOf(pc, box.pane) ?? beside} workspace={workspace} box={box} busy={busy} />)}
+      {boxes.map((box) => <OneBox key={`${workspace}|${box.id}`} pc={pc} pane={paneOf(pc, box.pane) ?? beside} workspace={workspace} box={box} busy={busy} />)}
     </div>
   </>;
 }
