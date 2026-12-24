@@ -117,6 +117,8 @@ export const Pane = z.object({
    * gave work to, as after a long turn however short it was.
    */
   finish: z.optional(z.enum(["held", "told", "long"])),
+  /** herdr 1: nothing is above what its agent shows. The wheel goes to the agent then, and does not move old lines of herdr's. */
+  whole: z.optional(z.boolean()),
 });
 export type Pane = z.infer<typeof Pane>;
 
@@ -472,8 +474,9 @@ export type Found = z.infer<typeof Found>;
  *          seen, nothing more comes until it has; and so much again where it was so far behind that a whole new screen begins
  *   size   what the viewer has room for now. The terminal gets that size too where it has the one of this viewer. With `wish`
  *          it is to have it from now on, whoever looks, until the viewer leaves or says "own", or another one that wants a
- *          size types or says so. By looking alone, or by typing alone, nobody changes it
+ *          size types, presses the mouse or says so. By looking alone, or by typing alone, nobody changes it
  *   own    this viewer wants no size any more
+ *   alone  it wants the one it has only as long as nobody looks on the PC itself: for a viewer that nobody uses just now
  *   there  asks a PC that has been quiet for long whether it is there. `typed` is the answer
  *   looks  the colours here and the pixels of a cell, for a program that asks: it is told those of who typed last, where
  *          the runtime knows how
@@ -482,7 +485,7 @@ const colour = z.string().check(z.regex(/^#[0-9a-f]{6}$/i)), pixels = z.int().ch
 export const ViewerWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("seen"), frames: z.int() }),
   z.object({ type: z.literal("size"), columns: cells, rows: cells, wish: z.optional(z.int()) }),
-  z.object({ type: z.literal("own"), wish: z.int() }),
+  z.object({ type: z.enum(["own", "alone"]), wish: z.int() }),
   z.object({ type: z.literal("there") }),
   z.object({ type: z.literal("looks"), text: colour, back: colour, cursor: colour, cell: z.tuple([pixels, pixels]) }),
 ]);

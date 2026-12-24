@@ -2,6 +2,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ClipboardPaste, Corn
 import { type MouseEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { clearSentHistory, createKeyRepeat, isRepeatableKeyBarItem, type KeyBarItem, keyBarItemId, keyBarItemLabel, sentHistory, type StickyModifiers, subscribeSentHistory } from "../../../packages/terminal/index.ts";
 import { settings } from "../settings.ts";
+import { type Use, use } from "../used.ts";
 import { t } from "../words.ts";
 import type { Shown, TerminalBox } from "./box.ts";
 import { keepKeyboard, useKeyboardUp } from "./keyboard.ts";
@@ -19,6 +20,9 @@ const CTRL = { ctrl: true, alt: false, shift: false };
 /** Keys with a name that type a letter all the same. */
 const LETTERS: ReadonlySet<string> = new Set(["pipe", "tilde", "slash"]);
 
+/** One somebody made, as every text and every row of keys is: a letter, or a key with what it holds. */
+const isOwn = ({ key, modifiers }: Extract<KeyBarItem, { type: "key" }>): boolean => modifiers !== undefined || key.length === 1;
+
 /** A key leaves the focus, and with it the keyboard, where they are. */
 const stay = (event: MouseEvent | PointerEvent): void => event.preventDefault();
 
@@ -26,7 +30,7 @@ const KEY = "relative inline-flex h-11 min-w-11 flex-none select-none items-cent
 const LOOK = floats ? "rounded-full bg-panel active:bg-accent-soft active:text-strong" : "h-9 rounded-sm border border-hair bg-raised px-1 shadow-edge active:border-accent active:bg-hover active:text-strong aria-pressed:border-accent";
 
 /** `again`: held down it is pressed again and again, as on a keyboard, and `ended` once it is let go of. */
-function Key({ name, label, act, again, ended, pressed, className = LOOK, children }: { name: string; label?: string | undefined; act: () => void; again?: (() => void) | undefined; ended?: (() => void) | undefined; pressed?: boolean; className?: string; children: ReactNode }) {
+function Key({ name, label, act, again, ended, pressed, uses, className = LOOK, children }: { name: string; label?: string | undefined; /** What it is counted as. */ uses?: Use | false; act: () => void; again?: (() => void) | undefined; ended?: (() => void) | undefined; pressed?: boolean; className?: string; children: ReactNode }) {
   const now = useRef({ again, ended });
   now.current = { again, ended };
   const repeat = useRef<ReturnType<typeof createKeyRepeat> | null>(null), away = useRef(false);
@@ -45,7 +49,7 @@ function Key({ name, label, act, again, ended, pressed, className = LOOK, childr
     };
   }, []);
   return (
-    <button type="button" className={`${KEY} ${className}`} data-key={name} aria-label={label} title={label} aria-pressed={pressed} tabIndex={-1}
+    <button type="button" className={`${KEY} ${className}`} {...uses && use(uses)} data-key={name} aria-label={label} title={label} aria-pressed={pressed} tabIndex={-1}
       onPointerDown={(event) => {
         stay(event);
         if (event.pointerType === "touch") { keepKeyboard(event.pointerId); if (haptics) navigator.vibrate?.(8); }
@@ -133,14 +137,14 @@ export function KeyBar({ box, shown, pc, does }: { box: TerminalBox; shown: Show
     const id = keyBarItemId(item), named = "label" in item && item.label !== undefined;
     const cap = named ? <span className="max-w-36 truncate px-1">{item.label}</span> : null;
     switch (item.type) {
-      case "key": return <Key key={id} name={id} label={named || t.keys[item.key] ? t.pressKey(item.modifiers ? keyBarItemLabel({ type: "key", key: item.key, modifiers: item.modifiers }) : t.keys[item.key] ?? item.key) : undefined}
+      case "key": return <Key key={id} name={id} uses={isOwn(item) && "key_bar_own_key"} label={named || t.keys[item.key] ? t.pressKey(item.modifiers ? keyBarItemLabel({ type: "key", key: item.key, modifiers: item.modifiers }) : t.keys[item.key] ?? item.key) : undefined}
         act={() => { if (item.key === "Enter" && !item.modifiers) enter(); else press(item); }} {...again(item)}>{cap ?? (item.modifiers ? null : ICONS[item.key]) ?? keyBarItemLabel(item)}</Key>;
       case "modifier": {
         const { modifier } = item, held = shown.latch.held[modifier], locked = shown.latch.locked[modifier], name = { ctrl: "Ctrl", alt: "Alt", shift: "Shift" }[modifier];
         return <Key key={id} name={id} label={locked ? t.keyLocked(name) : name} pressed={held} act={() => box.hold(modifier)}>{name}{locked && <Lock size={8} className="absolute bottom-0.5 text-accent" />}</Key>;
       }
-      case "steps": return <Key key={id} name={id} label={t.pressKey(keyBarItemLabel({ type: "steps", steps: item.steps }))} act={() => press(...item.steps)}>{cap ?? keyBarItemLabel(item)}</Key>;
-      case "text": return <Key key={id} name={id} label={item.enter ? t.sendText(item.text) : t.typeText(item.text)} act={say(() => { if (item.enter) box.view.send(item.text); else if (does.line) does.toWrite(item.text); else box.view.type(item.text); })}>{cap ?? <span className="max-w-36 truncate px-1">{keyBarItemLabel(item)}</span>}</Key>;
+      case "steps": return <Key key={id} name={id} uses="key_bar_own_key" label={t.pressKey(keyBarItemLabel({ type: "steps", steps: item.steps }))} act={() => press(...item.steps)}>{cap ?? keyBarItemLabel(item)}</Key>;
+      case "text": return <Key key={id} name={id} uses="key_bar_own_key" label={item.enter ? t.sendText(item.text) : t.typeText(item.text)} act={say(() => { if (item.enter) box.view.send(item.text); else if (does.line) does.toWrite(item.text); else box.view.type(item.text); })}>{cap ?? <span className="max-w-36 truncate px-1">{keyBarItemLabel(item)}</span>}</Key>;
       case "panel": {
         const [icon, label] = { arrows: [<Move size={18} />, t.arrowPad] as const, replies: [<TextQuote size={18} />, t.replies] as const, history: [<History size={18} />, t.sentBefore] as const }[item.panel];
         return <Key key={id} name={id} label={label} pressed={open === item.panel} act={() => setOpen(open === item.panel ? null : item.panel)}>{icon}</Key>;
@@ -148,7 +152,7 @@ export function KeyBar({ box, shown, pc, does }: { box: TerminalBox; shown: Show
       case "control": switch (item.control) {
         case "direct": return <Key key={id} name={id} label={t.inputLine} pressed={does.line} act={does.toLine}><TextCursorInput size={18} /></Key>;
         case "paste": return <Key key={id} name={id} label={t.paste} act={does.paste}><ClipboardPaste size={18} /></Key>;
-        case "attach": return <Key key={id} name={id} label={t.attach} act={does.attach}><Paperclip size={18} /></Key>;
+        case "attach": return <Key key={id} name={id} uses="terminal_attach" label={t.attach} act={does.attach}><Paperclip size={18} /></Key>;
         case "send": return !does.line && <Key key={id} name={id} label={t.enterKey} className="group" act={enter}><i className="grid size-8 place-items-center rounded-full bg-primary text-on-primary group-active:opacity-80"><CornerDownLeft size={16} /></i></Key>;
       }
     }
