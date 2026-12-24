@@ -31,6 +31,7 @@ const DEVICES: Record<string, { on: "chromium" | "webkit"; device: Device; size:
     "한, Enter": [[...safari(...HAN), "Enter"], "한⏎"],
     "Backspace inside a syllable": [[...safari(...HAN), safariBack("하"), safariBack("ㅎ"), safariBack(""), "a"], "a"],
     "dictation corrects itself": [[...dictation(true), "Enter"], "This is a test.⏎"],
+    "전환, the key to the chat": [[...safari("ㅈ", "저", "전"), ...safari("ㅎ", "호", "화", "환"), "Shift+Meta+J"], "전환"],
   } },
   "iPad Safari": { on: "webkit", device: { platform: "MacIntel", touch: 5, userAgent: mac("27.2") }, size: { width: 1000, height: 700 }, types: {
     "abc한글, space": [["a", "b", "c", ...jamo("ㅎㅏㄴ", HAN, false), ...jamo("ㄱㅡㄹ", GEUL, false), "Space"], "abc한글 "],
