@@ -384,9 +384,10 @@ export type Changed = z.infer<typeof Changed>;
 
 /**
  * POST /v1/stopped: starts agents that `Pc.stopped` offers, each anew in its own terminal, or offers them no more. Each
- * is started once, whoever asks: `refused` says `why` and stays offered, and of one that is `unsure` nobody knows.
+ * is started once, whoever asks: `refused` says `why` and stays offered, and of one that is `unsure` nobody knows. A start
+ * can take a minute, so a device asks for one after the other; `counted`: one of the same press has started already.
  */
-export const Again = z.object({ restart: id, do: z.enum(["start", "leave"]), panes: z.array(id).check(z.minLength(1), z.maxLength(256)) });
+export const Again = z.object({ restart: id, do: z.enum(["start", "leave"]), panes: z.array(id).check(z.minLength(1), z.maxLength(256)), counted: z.optional(z.literal(true)) });
 export type Again = z.infer<typeof Again>;
 export const Begun = z.object({ panes: z.array(z.object({ pane: id, result: z.enum(["started", "left", "refused", "unsure"]), why: z.optional(z.string()) })) });
 export type Begun = z.infer<typeof Begun>;

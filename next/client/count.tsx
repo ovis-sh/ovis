@@ -57,7 +57,7 @@ const newly = (): string[] => [...shown].filter((name) => SHOWN.some((other) => 
 /** What stands on the page now and does not always stand there. */
 function look(): void {
   for (const element of document.querySelectorAll<HTMLElement>("[data-shown], [data-use]")) {
-    if (element.closest("[data-away]") || element.getClientRects().length === 0) continue;
+    if (element.closest("[data-away], [data-own]")?.matches("[data-away]") || element.getClientRects().length === 0) continue;
     for (const name of namesOf(element)) shown.add(name);
   }
 }

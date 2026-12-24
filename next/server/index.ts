@@ -184,7 +184,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     if (!asked.success) return failure(400, "invalid", "This names no agents to start again");
     if (!host?.stopped) return failure(404, "not_found", "Nobody here knows what a restart ended");
     const done = await host.stopped.again(asked.data);
-    if (done.panes.some(({ result }) => result === "started")) counts?.used(request, ["stopped_restore"]);
+    if (!asked.data.counted && done.panes.some(({ result }) => result === "started")) counts?.used(request, ["stopped_restore"]);
     void list.refresh();
     return Response.json(done satisfies Begun);
   }

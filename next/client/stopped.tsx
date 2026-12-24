@@ -26,51 +26,67 @@ const WORDS = {
 
 type Offer = Told["panes"][number] & { pc: PcView; restart: string };
 const offersOf = (pc: PcView): Offer[] => stoppedIn(pc).map((one) => ({ ...one, pc, restart: pcOf(pc)!.stopped!.restart }));
+const keyOf = ({ pc, restart, pane }: Offer): string => `${pc.address}|${restart}|${pane}`;
+type Result = Begun["panes"][number];
 
-/** Each start waits for the shell of its terminal, one after the other. */
-const PATIENCE_MS = 120_000;
+/** A start waits for the shell of its terminal, and then for its agent. */
+const PATIENCE_MS = 90_000;
 
 /** Asks a PC, once: the list tells what became of an ask nobody answered. */
-async function again({ address }: PcView, asked: Again): Promise<Begun["panes"]> {
-  const all = (result: "refused" | "unsure", why?: string): Begun["panes"] => asked.panes.map((pane) => ({ pane, result, why }));
+async function ask({ address }: PcView, asked: Again): Promise<Result[]> {
+  const all = (result: "refused" | "unsure", why?: string): Result[] => asked.panes.map((pane) => ({ pane, result, why }));
   try {
     const answer = await fetch(`${address}/v1/stopped`, { method: "POST", body: JSON.stringify(asked), signal: within(PATIENCE_MS) });
     if (answer.status === 503) return all("refused", t.connection.lost);
     const said: unknown = await answer.json();
     if (answer.ok) return Begun.parse(said).panes;
-    return answer.status > 500 ? all("unsure") : all("refused", Failure.parse(said).error.message);
+    const { code, message } = Failure.parse(said).error;
+    return answer.status > 500 && code !== "machine_refused" ? all("unsure") : all("refused", message);
   } catch { return all("unsure"); }
 }
 
-/** What is asked of the offers, and what is left to say of it. */
-function useAsk(): { busy: boolean; said: string | null; forget: () => void; act: (what: Again["do"], offers: readonly Offer[]) => Promise<void> } {
-  const [busy, setBusy] = useState(false), [said, setSaid] = useState<string | null>(null);
-  return { busy, said, forget: () => setSaid(null), act: async (what, offers) => {
-    setBusy(true);
-    const of = [...new Set(offers.map(({ pc }) => pc))].map((pc) => again(pc, { restart: pcOf(pc)!.stopped!.restart, do: what, panes: offers.filter((one) => one.pc === pc).map(({ pane }) => pane) }));
-    const not = (await Promise.all(of)).flat().filter(({ result }) => result === "refused" || result === "unsure"), first = not[0];
-    setSaid(first ? WORDS.left(not.length, first.result === "unsure" ? WORDS.unsure : first.why ?? "") : null);
-    setBusy(false);
+/** Those of one PC, one after the other: all of them in one ask would take longer than whatever stands in between waits. */
+async function start(pc: PcView, offers: readonly Offer[]): Promise<Result[]> {
+  const done: Result[] = [];
+  for (const { restart, pane } of offers) done.push(...await ask(pc, { restart, do: "start", panes: [pane], ...done.some(({ result }) => result === "started") && { counted: true as const } }));
+  return done;
+}
+
+/** What is offered, what is asked of it, and what is left to say of that. What is being started stays in sight until it is known what became of it. */
+function useOffers(now: Offer[]): { offers: readonly Offer[]; busy: boolean; said: string | null; forget: () => void; act: (what: Again["do"], offers: readonly Offer[]) => Promise<void> } {
+  const [held, hold] = useState<readonly Offer[] | null>(null), [said, setSaid] = useState<string | null>(null), [over, setOver] = useState<readonly string[]>([]);
+  const offers = held ?? now.filter((one) => !over.includes(keyOf(one)));
+  return { offers, busy: held !== null, said, forget: () => setSaid(null), act: async (what, asked) => {
+    hold(offers);
+    setSaid(null);
+    const all = (await Promise.all([...new Set(asked.map(({ pc }) => pc))].map(async (pc) => {
+      const own = asked.filter((one) => one.pc === pc), done = await (what === "start" ? start(pc, own) : ask(pc, { restart: own[0]!.restart, do: what, panes: own.map(({ pane }) => pane) }));
+      return own.map((one) => ({ one, ...done.find(({ pane }) => pane === one.pane) ?? { result: "unsure" as const, why: undefined } }));
+    }))).flat();
+    const not = all.filter(({ result }) => result === "refused" || result === "unsure"), first = not[0];
+    if (first) setSaid(what === "leave" ? first.why ?? t.connection.lost : WORDS.left(not.length, first.result === "unsure" ? WORDS.unsure : first.why ?? ""));
+    // the list tells a moment later
+    setOver(all.filter(({ result }) => result === "started" || result === "left").map(({ one }) => keyOf(one)));
+    hold(null);
   } };
 }
 
 const BUTTON = "min-h-7 flex-none rounded-md px-2.5 text-xs font-semibold disabled:opacity-50 touch:min-h-11 touch:px-3 touch:text-sm";
 const FIRST = `${BUTTON} border border-line-strong bg-box text-strong hover:bg-hover`, QUIET = `${BUTTON} text-text hover:bg-hover`;
-const Line = ({ children, ...rest }: { children: ReactNode; "data-shown"?: string }) => <div role="status" className="flex flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b border-hair bg-notice-soft px-safe-3 py-1.5 text-sm text-strong" {...rest}>{children}</div>;
+const Line = ({ children, ...rest }: { children: ReactNode; "data-shown"?: string; "data-own"?: string }) => <div role="status" className="flex flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b border-hair bg-notice-soft px-safe-3 py-1.5 text-sm text-strong" {...rest}>{children}</div>;
 const nameOf = (folder: string): string => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
 
-/** Where one goes on with a conversation of the folder the agent was in. */
+/** Where one goes on with a conversation of the folder the agent was in, which is that of its workspace or none has one. */
 function Earlier({ pc, pane }: Offer) {
-  const workspace = workspacesOf(pc).find(({ panes }) => panes.includes(pane));
-  return workspace && <a className={`${QUIET} grid place-items-center`} href={linkToNew(pc, workspace.id)}>{WORDS.earlier}</a>;
+  const workspace = workspacesOf(pc).find(({ panes }) => panes.includes(pane)), folder = paneOf(pc, pane)?.folder;
+  return workspace && (workspace.folder ?? folder) === folder && <a className={`${QUIET} grid place-items-center`} href={linkToNew(pc, workspace.id)}>{WORDS.earlier}</a>;
 }
 
 /** Of all PCs in one line, on top of what is open. */
 export function StoppedAll({ pcs }: { pcs: readonly PcView[] }) {
-  const { busy, said, forget, act } = useAsk(), [choosing, setChoosing] = useState(false);
-  const offers = shownOf(pcs).flatMap(offersOf), many = pcs.length > 1;
+  const { offers, busy, said, forget, act } = useOffers(shownOf(pcs).flatMap(offersOf)), [choosing, setChoosing] = useState(false), many = pcs.length > 1;
   if (offers.length === 0) return said && <Line><span className="min-w-0 flex-1">{said}</span><button type="button" className={TOOL} aria-label={t.dismiss} onClick={forget}><X size={16} /></button></Line>;
-  return <Line {...offers.some(({ pc }) => pc.address === "") && shows("stopped_sessions")}>
+  return <Line {...offers.some(({ pc }) => pc.address === "") && { "data-own": "", ...shows("stopped_sessions") }}>
     <span className="min-w-48 flex-1">{WORDS.stopped(offers.length)}</span>
     <span className="flex flex-wrap gap-1">
       <button type="button" className={FIRST} disabled={busy} onClick={() => void act("start", offers)}>{busy ? WORDS.restoring : WORDS.all}</button>
@@ -87,7 +103,7 @@ export function StoppedAll({ pcs }: { pcs: readonly PcView[] }) {
 
 /** Over the terminal it ran in. */
 export function StoppedHere({ pc, pane }: { pc: PcView; pane: string }) {
-  const { busy, said, forget, act } = useAsk(), one = offersOf(pc).find((offer) => offer.pane === pane);
+  const { offers: [one], busy, said, forget, act } = useOffers(offersOf(pc).filter((offer) => offer.pane === pane));
   if (!one) return said && <Line><span className="min-w-0 flex-1">{said}</span><button type="button" className={TOOL} aria-label={t.dismiss} onClick={forget}><X size={16} /></button></Line>;
   return <Line>
     <span className="min-w-48 flex-1">{WORDS.here(one.agent.name, clock(one.at))}{said && <b className="block font-normal text-blocked" role="alert">{said}</b>}</span>

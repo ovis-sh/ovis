@@ -139,6 +139,7 @@ export class ScriptedPc {
     if (path === "/v1/stopped") {
       const asked = Again.parse(await request.json()), stopped = (this.entities.get("pc") as Pc).stopped!;
       this.typed.push(`${asked.do} ${asked.panes.join(" ")}`);
+      if (this.delayMs) await Bun.sleep(this.delayMs);
       const all = asked.panes.map((pane) => asked.do === "leave" ? { pane, result: "left" as const } : this.busy.has(pane) ? { pane, result: "refused" as const, why: "Something runs in the pane now: nothing was started." } : { pane, result: "started" as const });
       for (const { pane, result } of all) if (result === "started") this.change(pane, { agent: stopped.panes.find((one) => one.pane === pane)!.agent, status: "idle" });
       this.put({ ...this.entities.get("pc") as Pc, stopped: { ...stopped, panes: stopped.panes.filter(({ pane }) => all.some((one) => one.pane === pane && one.result === "refused") || !asked.panes.includes(pane)) } });

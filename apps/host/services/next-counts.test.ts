@@ -4,7 +4,9 @@ import { TELEMETRY_COUNTERS, TELEMETRY_HARNESSES } from "../../../packages/proto
 import { NOTICE_VERSION } from "../../../packages/protocol/telemetry-notice.ts";
 import { createNext } from "../../../next/server/index.ts";
 import type { Runtime } from "../../../next/server/runtime.ts";
+import type { StoppedSessions } from "../core/index.ts";
 import { cameBy, NEXT_AGENTS, NEXT_COUNTED, nextCounts } from "./next-counts.ts";
+import { nextStopped } from "./next-stopped.ts";
 import { Telemetry } from "./telemetry.ts";
 import type { TelemetryVisit } from "./telemetry-records.ts";
 
@@ -83,6 +85,19 @@ test("a tab or a workspace counts once it is there, and one that was refused doe
   counts.told(NOTICE_VERSION);
   expect([await change({ do: "new_workspace", folder: newDir() }), await change({ do: "new_tab", workspace: "w1" }), await change({ do: "split", pane: "p1", to: "down" }), await change({ do: "close_tab", tab: "t1" })]).toEqual([200, 200, 409, 200]);
   expect(today().wide?.counts).toEqual({ new_workspace_by_button: 1, new_tab_by_button: 1 });
+});
+
+test("agents started again after a restart count once for a press, and only when one started", async () => {
+  const { counts, today } = server(), record = { offers: () => ({ restart: null, sessions: [] }), dismiss: none, restore: async (_: string, panes: readonly string[]) => ({ results: panes.map((pane_id) => ({ pane_id, outcome: pane_id === "busy" ? "refused" as const : "started" as const, error: { code: "x", message: "why" } })) }) };
+  const next = createNext(runtime, null, { ...host, counts, stopped: nextStopped(record as unknown as StoppedSessions) });
+  const start = async (pane: string, more = {}): Promise<unknown> => (await next.fetch(new Request("http://pc/v1/stopped", { method: "POST", headers: { "x-ovis-screen": "wide" }, body: JSON.stringify({ restart: "r", do: "start", panes: [pane], ...more }) }), undefined, null, true))!.json();
+  counts.told(NOTICE_VERSION);
+  expect(await start("busy")).toEqual({ panes: [{ pane: "busy", result: "refused", why: "why" }] });
+  expect(today().wide).toBeNull();
+  await start("p1");
+  // two more would be another bucket
+  for (const pane of ["p2", "p3"]) await start(pane, { counted: true });
+  expect(today().wide?.counts).toEqual({ stopped_restore: 1 });
 });
 
 test("nothing is kept once it is off, and nobody is asked where the environment forbids it", () => {

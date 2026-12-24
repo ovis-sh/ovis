@@ -141,7 +141,7 @@ export function PaneScreen(props: ScreenProps) {
       <Restarted pcs={pcs} />
       {narrow && strip}
       {pc && pane ? <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col"><Restarted key={`${address}|${pane.id}`} pcs={[pc]} pane={pane.id} /><Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /></div>
+        <div className="flex min-w-0 flex-1 flex-col"><Restarted key={`stopped ${address}|${pane.id}`} pcs={[pc]} pane={pane.id} /><Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} face={faced && <other.Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} />} />}
       </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}</p>}
       {!narrow && pc && <footer {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">

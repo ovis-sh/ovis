@@ -273,9 +273,10 @@ export class StoppedSessions {
     const path = this.ports.file();
     const roster = path === null ? null : await this.ports.roster();
     // while the runtime says nothing no pane of it can take a start
-    if (path === null || roster === null) { this.seen = undefined; return null; }
+    if (path === null) this.seen = undefined;
+    if (path === null || roster === null) return null;
     const before = readLedger(path);
-    if (before === "foreign") return roster;
+    if (before === "foreign") { this.seen = undefined; return roster; }
     const now = this.ports.now();
     let restart = before?.restart?.lifetime === roster.lifetime ? before.restart : undefined;
     if (before !== null && before.lifetime !== roster.lifetime) {

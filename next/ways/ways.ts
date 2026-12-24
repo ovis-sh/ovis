@@ -1185,7 +1185,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     pc.busy.clear();
     await page.getByRole("button", { name: "Restore", exact: true }).tap();
     await gone(page.getByText(/stopped by the restart/));
-    deepEqual(pc.typed, ["start pay count", "start count"]);
+    deepEqual(pc.typed, ["start pay", "start count", "start count"]);
 
     // of another PC too, and nothing comes back that somebody let be
     const mini = pcs.get("mini")!, other = [...mini.entities.values()].find((one): one is Pane => one.kind === "pane" && one.agent !== null)!;
@@ -1199,7 +1199,15 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await open("/next/pane/pay");
     await see(page.getByText(/^Claude Code ran here until the restart/));
     equal(await page.getByRole("link", { name: "Earlier sessions…" }).last().getAttribute("href"), "/next/new/checkout");
+    // it is of this terminal alone
+    await page.locator("main a[href='/next/pane/export']").first().tap();
+    await see(page.getByRole("heading", { name: "내보내기 버튼" }));
+    await gone(page.getByText(/ran here until the restart/));
+    await page.locator("main a[href='/next/pane/pay']").first().tap();
+    // and stays in sight while it starts
+    pc.delayMs = 1_500;
     await page.getByRole("button", { name: "Restore", exact: true }).tap();
+    await see(page.getByRole("button", { name: "Restoring…" }));
     await gone(page.getByText(/ran here until the restart/));
     equal(pc.typed.at(-1), "start pay");
   } },
