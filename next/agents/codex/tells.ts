@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Agent, Written } from "../agent.ts";
+import { jsonOf } from "../models.ts";
 
 /**
  * Codex answers in a server of its own that all its terminals share, and which tells every program that has a
@@ -12,7 +13,7 @@ const AGAIN_MS = 2_000;
 /** Before this one it did not tell the beginning. */
 const SINCE = 178;
 
-const Answer = z.object({ id: z.number(), result: z.unknown(), method: z.optional(z.undefined()) });
+const Answer = z.object({ id: z.number(), result: z.optional(z.unknown()), error: z.optional(z.unknown()), method: z.optional(z.undefined()) });
 const item = z.object({ type: z.string(), id: z.string(), text: z.optional(z.string()) });
 const Said = z.discriminatedUnion("method", [
   z.object({ method: z.literal("item/started"), params: z.object({ threadId: z.string(), item }) }),
@@ -37,17 +38,19 @@ async function listen(path: string, thread: string, hear: (written: Written | nu
   const own = await stat(path);
   // it is a link into a folder that everybody on this PC may write in
   if (!own.isSocket() || own.uid !== process.getuid?.() || signal.aborted) return;
-  const socket = new WebSocket(`ws+unix://${path}:/`), answers: ((result: unknown) => void)[] = [];
+  const socket = new WebSocket(`ws+unix://${path}:/`), answers: ((answer: z.infer<typeof Answer>) => void)[] = [];
   const ended = new Promise<never>((_, reject) => { socket.onclose = () => reject(new Error("Codex ended")); });
-  const ask = (method: string, params: object): Promise<unknown> => {
+  const ask = async (method: string, params: object): Promise<unknown> => {
     socket.send(JSON.stringify({ id: answers.length, method, params }));
-    return Promise.race([ended, new Promise((resolve) => answers.push(resolve))]);
+    const { result, error } = await Promise.race([ended, new Promise<z.infer<typeof Answer>>((resolve) => answers.push(resolve))]);
+    if (error) throw new Error(`Codex refuses ${method}`);
+    return result;
   };
   let now: Written & { of: string } | null = null, parts = 0;
   const say = (written: typeof now): void => { if (!signal.aborted) hear(now = written); };
   socket.onmessage = ({ data }) => {
-    const message: unknown = JSON.parse(String(data)), answer = Answer.safeParse(message).data, said = Said.safeParse(message).data;
-    if (answer) answers[answer.id]?.(answer.result);
+    const message = jsonOf((read: unknown) => read)(String(data)), answer = Answer.safeParse(message).data, said = Said.safeParse(message).data;
+    if (answer) answers[answer.id]?.(answer);
     if (said?.params.threadId !== thread) return;
     if (said.method === "turn/completed") say(null);
     else if (said.method === "item/agentMessage/delta") { if (now?.of === said.params.itemId) say({ ...now, text: now.text + said.params.delta }); }
@@ -60,7 +63,7 @@ async function listen(path: string, thread: string, hear: (written: Written | nu
   try {
     await Promise.race([ended, new Promise((resolve) => { socket.onopen = resolve; })]);
     const { userAgent } = z.object({ userAgent: z.string() }).parse(await ask("initialize", { clientInfo: { name: "ovis", title: "Ovis", version: "0" }, capabilities: { experimentalApi: false } }));
-    if (!(Number(/^\S+\/0\.(\d+)\./.exec(userAgent)?.[1]) >= SINCE)) return;
+    if (!(Number(/^[^/]+\/0\.(\d+)\./.exec(userAgent)?.[1]) >= SINCE)) return;
     socket.send(JSON.stringify({ method: "initialized" }));
     // one that it does not have open it would open for us
     if (!z.object({ data: z.array(z.string()) }).parse(await ask("thread/loaded/list", {})).data.includes(thread)) return;

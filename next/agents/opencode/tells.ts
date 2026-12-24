@@ -3,6 +3,7 @@ import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Agent, Written } from "../agent.ts";
 import { homedir, readJson } from "../homes.ts";
+import { jsonOf } from "../models.ts";
 
 /**
  * OpenCode answers in a service of its own, which tells whoever listens what is written in every conversation, letter by
@@ -18,7 +19,7 @@ const Said = z.discriminatedUnion("type", [
   z.object({ type: z.literal("session.text.started"), data: z.object(text) }),
   z.object({ type: z.literal("session.text.delta"), data: z.object({ ...text, delta: z.string() }) }),
   z.object({ type: z.literal("session.text.ended"), data: z.object({ ...text, text: z.string() }) }),
-  z.object({ type: z.enum(["session.step.failed", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]), data: z.object({ sessionID: z.string() }) }),
+  z.object({ type: z.enum(["session.step.failed", "session.retry.scheduled", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]), data: z.object({ sessionID: z.string() }) }),
 ]);
 
 type Hear = (written: Written | null) => void;
@@ -31,7 +32,9 @@ export const tells: NonNullable<Agent["tells"]> = (record, hear) => {
   ears.set(session, beside.add(hear));
   clearTimeout(unheard);
   if (!open) void listen(open = new AbortController());
-  hear(writes.get(session) ?? null);
+  // one that is whole the record has by now, or gets at once
+  const now = writes.get(session);
+  hear(now?.over ? null : now ?? null);
   return () => {
     beside.delete(hear);
     if (beside.size === 0 && ears.get(session) === beside) ears.delete(session);
@@ -60,7 +63,7 @@ async function events(signal: AbortSignal): Promise<void> {
       answer.setEncoding("utf8").on("data", (more: string) => {
         const events = (rest + more).split("\n\n");
         rest = events.pop()!;
-        for (const event of events) if (/^data: .*"type":"session\.(?:text|step|execution)\./.test(event)) hear(JSON.parse(event.slice("data: ".length)));
+        for (const event of events) if (/^data: .*"type":"session\.(?:text|step|retry|execution)\./.test(event)) hear(jsonOf((read: unknown) => read)(event.slice("data: ".length)));
       }).on("close", resolve).on("error", reject);
       if (answer.statusCode !== 200) answer.destroy();
     }).on("error", reject).end();
