@@ -1,4 +1,5 @@
 import { isUtf8 } from "node:buffer";
+import { type Cell, cells as cellsOf } from "../agents/screen.ts";
 import { AHEAD, type Grid, type Look, type Reader, same, type Terminal } from "./terminal.ts";
 
 /** An update of the screen as herdr writes it. Between two of them stand the modes, and where the cursor is. */
@@ -67,31 +68,30 @@ const MARKS = new RegExp(`(${"\x1b"}\\[(?:20[01]~|[A-D]))`);
 /**
  * herdr writes a cell in reverse with its colours put in, and has none for those of the terminal itself but what its last
  * window told it, or black on white: on a page with other ones the cursor Claude Code draws cannot be seen. Such pairs go
- * back to plain reverse. Which they are is seen where one stands on a screen that says itself what is in reverse.
+ * back to plain reverse. Which they are herdr tells when it is asked for the screen: there such a cell has no colours.
  */
-const REVERSED = new Set(["0;0;0|255;255;255"]);
-/** So long before and after it is read a screen has to stand still, to be the one an update left. */
-const STILL_MS = 40;
-const PAIR = new RegExp(`(${"\x1b"}\\[0(?:;[1-9](?::\\d)?)*);38;2;(\\d+;\\d+;\\d+);48;2;(\\d+;\\d+;\\d+)m`, "g"), STYLES = new RegExp(`(?:${"\x1b"}\\[[\\d;:]*m)+`, "g");
-/** Of the pairs that were just drawn on `screen`, those of a program's own, and the one that stands for plain reverse. */
-export function pairsOn(screen: string, pairs: readonly string[]): { own: string[]; reversed: string | undefined } {
-  const styles = [...new Set(screen.match(STYLES))].map((all) => all.slice(all.lastIndexOf("\x1b[0m") + 1)), isReverse = (style: string): boolean => style.includes("[7m");
-  const own = pairs.filter((pair) => {
-    const [ink, ground] = pair.split("|");
-    return styles.some((style) => isReverse(style) ? style.includes(`38;2;${ground}m`) || style.includes(`48;2;${ink}m`) : style.includes(`38;2;${ink}m`) && style.includes(`48;2;${ground}m`));
-  });
-  const others = pairs.filter((pair) => !own.includes(pair));
-  return { own, reversed: others.length === 1 && styles.some((style) => isReverse(style) && !/\[(?:[34]|9|10)\d/.test(style)) ? others[0] : undefined };
-}
+const REVERSED = new Set(["38;2;0;0;0;48;2;255;255;255"]);
+const PAIR = new RegExp(`(${"\x1b"}\\[0(?:;[1-9](?::\\d)?)*;)(38;2;\\d+;\\d+;\\d+;48;2;\\d+;\\d+;\\d+)m`, "g");
 
 /** herdr makes no terminal smaller. */
 const least = ({ columns, rows }: Grid): Grid => ({ columns: Math.max(4, columns), rows: Math.max(2, rows) });
 
+type Spot = readonly [row: number, column: number];
 const PLACE = new RegExp(`${"\x1b"}\\[(\\d+);(\\d+)H`);
 /** Letters not every terminal gives the same cells: pictures, flags, and those that are newer than this program. */
 const MAYBE_TWO = /[\p{Extended_Pictographic}\p{RI}\p{Cn}]/gu;
 /** How many cells they have; those for private use, as in the prompts of shells, one each. */
 const cells = (text: string): number => Bun.stringWidth(text.replace(/\p{Co}/gu, " "));
+/** The cell that is painted next after this part of an update. */
+function nextAfter(update: string): Spot {
+  const [text = "", column = 1, row = 1] = update.split(PLACE).reverse();
+  return [Number(row), Number(column) + cells(Bun.stripANSI(Buffer.from(text, "latin1").toString()))];
+}
+/** That cell of a screen. */
+function cellAt(screen: string, [row, column]: Spot): Cell | undefined {
+  let next = 1;
+  return cellsOf(screen.split("\n")[row - 1] ?? "").find(({ char }) => (next += cells(char)) > column);
+}
 /**
  * Whether an update paints every cell of a screen of this size, and none beside it: it may have been painted before the
  * size it has now. herdr says the place of what stands after a letter that may have two cells.
@@ -163,29 +163,29 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       if (stack !== "<") modes.set(name, mode);
     }
   };
-  /** The pairs of colours in the last update that may be such, and those that were a program's own. */
-  let unknown: ReadonlySet<string> = new Set(), still: ReturnType<typeof setTimeout> | undefined;
-  const owned = new Set<string>();
+  /** The pairs of colours that are a program's own, or are being asked for. */
+  const others = new Set<string>();
   const plain = (update: string): string => {
-    clearTimeout(still);
-    const pairs = unknown = new Set<string>();
-    const all = update.replace(PAIR, (style, before: string, ink: string, ground: string) => {
-      const pair = `${ink}|${ground}`;
-      if (REVERSED.has(pair)) return `${before};7m`;
-      if (!owned.has(pair)) pairs.add(pair);
+    const asks = new Map<string, Spot>();
+    const all = update.replace(PAIR, (style, before: string, pair: string, at: number) => {
+      if (REVERSED.has(pair)) return `${before}7m`;
+      if (!others.has(pair) && !asks.has(pair)) asks.set(pair, nextAfter(update.slice(0, at)));
       return style;
     });
-    if (pairs.size > 0) still = setTimeout(() => void learn(pairs), STILL_MS);
+    if (asks.size > 0) void learn(asks);
     return all;
   };
-  const learn = async (pairs: ReadonlySet<string>): Promise<void> => {
+  const learn = async (asks: ReadonlyMap<string, Spot>): Promise<void> => {
+    for (const pair of asks.keys()) others.add(pair);
     const screen = await asked.screen().catch(() => "");
-    await Bun.sleep(STILL_MS);
-    if (over || pairs !== unknown) return;
-    const { own, reversed } = pairsOn(screen, [...pairs]);
-    for (const pair of own) owned.add(pair);
-    if (!reversed) return;
-    REVERSED.add(reversed);
+    let found = false;
+    for (const [pair, spot] of asks) {
+      const { inverse, color, back } = cellAt(screen, spot) ?? {}, [ink, ground] = pair.slice("38;2;".length).split(";48;2;"), [front, behind] = inverse ? [ground, ink] : [ink, ground];
+      if (inverse && !color && !back) { REVERSED.add(pair); found = true; }
+      // another cell stands there by now: then it is asked for once more
+      else if (!(color || back) || (color && color !== `38;2;${front}`) || (back && back !== `48;2;${behind}`)) others.delete(pair);
+    }
+    if (!found || over) return;
     for (const state of readers.values()) state.waits = true;
     paint();
   };
@@ -353,7 +353,6 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   const looking = setInterval(() => void seePlace(), LOOK_MS);
   const stop = (): void => {
     clearInterval(looking);
-    clearTimeout(still);
     clearTimeout(again);
   };
 
