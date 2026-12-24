@@ -1279,7 +1279,6 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.insertText("한");
     await until(() => page.url().endsWith("/pane/asks/terminal"));
     await until(() => pc.terminal("asks").opened === 1);
-    await Bun.sleep(300);
     await page.clock.runFor(2_000);
     await see(page.getByText("Not typed: the terminal asks for a password"));
     equal(pc.terminal("asks").typed, "");
@@ -1289,17 +1288,19 @@ export const TERMINAL_WAYS: Ways = {
   "where a terminal has a line of its own, what is typed ahead waits in that, mended": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     await chosen(page, { settings: { terminalInputMode: "line" } });
     pc.gone("question:q1");
-    pc.delayMs = 500;
+    const home = pc.entities.get("workspace:checkout") as Workspace, written = Promise.withResolvers<string>();
+    pc.onChange = () => written.promise;
     await open("/next/pane/pay/terminal");
     await until(() => page.getByRole("textbox", { name: "Input line" }).evaluate((line) => line === document.activeElement));
     await page.getByRole("button", { name: "New tab" }).click();
+    await until(() => pc.layouts.length === 1);
     await page.keyboard.type("ls -lx");
     await page.keyboard.press("Backspace");
     await page.keyboard.type("a\nset ");
-    await until(() => page.url().includes("/pane/new"));
-    const id = decodeURIComponent(new URL(page.url()).pathname.split("/").at(-2)!);
+    pc.put({ kind: "pane", id: "lined", title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { kind: "tab", id: "lined-tab", name: null, shape: { pane: "lined" }, alone: null }, { ...home, panes: [...home.panes, "lined"], tabs: [...home.tabs, "lined-tab"] });
+    written.resolve("lined");
     await until(() => page.evaluate("document.activeElement?.closest('.terminal') && document.activeElement.value === 'ls -la\\nset '"));
-    equal(pc.terminal(id).typed, "");
+    equal(pc.terminal("lined").typed, "");
   } },
 
   "from a tab that is new, and from the one beside a closed one, a phone's own back leads to the list": { async walk({ page, pc, open }) {

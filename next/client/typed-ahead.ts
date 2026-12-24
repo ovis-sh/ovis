@@ -91,13 +91,13 @@ export const typesAhead = (pane: string): boolean => ahead?.leads === pane;
 /** Its terminal is not drawn any more: it may have ended before anybody could type in it. */
 export function leave(pane: string): void { if (typesAhead(pane) && ahead?.to !== screenAt(location.href)) end(); }
 
-/** Gives what was typed to the terminal, and the keyboard with it unless somebody has left with that, once no word is in the middle of being written: it would come apart. Until then it can be called off. */
-export function handOver(take: (typed: string, keyboard: boolean) => void): () => void {
+/** Gives what was typed to the terminal, and the keyboard with it unless somebody has left with that, once that is `ready` and no word is in the middle of being written: it would come apart. Until then it can be called off. */
+export function handOver(ready: () => boolean, take: (typed: string, keyboard: boolean) => void): () => void {
   const own = ahead!, { field } = own;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const give = (): void => {
     if (ahead !== own) return;
-    if (!own.left && (SYLLABLE.test(field.value) ? performance.now() - own.put < PAUSE_MS : own.composes)) { timer = setTimeout(give, 50); return; }
+    if (!ready() || !own.left && (SYLLABLE.test(field.value) ? performance.now() - own.put < PAUSE_MS : own.composes)) { timer = setTimeout(give, 50); return; }
     ahead = undefined;
     own.over.abort();
     take(field.value, !own.left);

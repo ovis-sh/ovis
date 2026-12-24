@@ -217,9 +217,12 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
     if (where === "screen" && shown.question === null) box!.view.type(typed.replaceAll("\n", "\r"));
     else put.current(asText([new TextEncoder().encode(typed)]) + (/ *$/.exec(typed)![0]), shown.question === null ? asked.current.turn : -1);
   };
+  // only its first screen tells whether it asks for a password
+  const drawn = useRef(false);
+  drawn.current = shown.ready;
   /** Takes the keyboard, and what somebody typed while the terminal was made. */
   const take = (): (() => void) | undefined => {
-    if (typesAhead(at)) return handOver((typed, keyboard) => arrive.current(typed, keyboard));
+    if (typesAhead(at)) return handOver(() => drawn.current, (typed, keyboard) => arrive.current(typed, keyboard));
     enter();
   };
   useEffect(() => () => leave(at), [at]);
