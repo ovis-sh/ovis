@@ -116,8 +116,8 @@ export class Stream {
       first ??= line;
       const answer = await listen(line).catch((error: unknown) => { if (lines.has(line)) console.warn(error); return null; });
       line.abort();
-      // another one may still speak
-      if (lines.delete(line) && !lines.size) end(answer);
+      // another one may still speak, but not where the PC refused this one
+      if (lines.delete(line) && (!lines.size || answer && line === first)) end(answer);
     };
     const silence = setInterval(() => {
       const quiet = Date.now() - this.#heard;
