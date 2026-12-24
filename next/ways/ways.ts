@@ -475,8 +475,10 @@ export const WAYS: Ways = {
     await see(page.getByText("50 characters left"));
     await box(page).fill("/nosuch");
     await see(page.getByText("No command matches."));
-    await box(page).fill("wait");
+    await box(page).fill("");
     pc.change("pay", { status: "working" });
+    await see(page.getByRole("button", { name: "Stop" }));
+    await box(page).fill("wait");
     await gone(page.getByRole("button", { name: "Stop" }));
     await box(page).press("Escape");
     await until(() => pc.typed.length === 1);
