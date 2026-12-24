@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, type Load, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, type Load, Message, ModelChange, type Models, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts } from "./alerts.ts";
@@ -64,7 +64,7 @@ function refusal(error: unknown): Response {
   return failure(500, "failed", "This could not be read or written");
 }
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|commands|changes)|chat(?:\/([^/]+))?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|commands|changes|model)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -78,6 +78,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal) => Promise<Receipt> | null> = {
     answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access) : null; },
     message: (pane, body, access) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access) : null; },
+    model: (pane, body, access) => { const given = ModelChange.safeParse(body); return given.success ? talk.model(pane, given.data, access) : null; },
     stop: (pane, body, access) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data, access) : null; },
   };
 
@@ -149,6 +150,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return known ? Response.json({ commands: known } satisfies Commands) : failure(404, "not_found", `Nobody knows the commands of ${pane}`);
   }
 
+  async function models(pane: string, program: string | null): Promise<Response> {
+    const known = await runtime.state(pane).then((state) => state && agentOf(state.agent)?.models).catch(() => null), listed = await known?.list();
+    // another one that came meanwhile has others
+    if (await chats.program(pane).catch(() => undefined) !== program) return failure(409, "gone", "Another program runs there now");
+    return known && listed?.length ? Response.json({ models: listed, ...known.keeps && { keeps: true } } satisfies Models)
+      : failure(known ? 502 : 404, known ? "not_told" : "not_found", known ? "The program did not say which models it has" : `The model of ${pane} is chosen in its terminal`);
+  }
+
   let here = -Infinity;
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
   const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS);
@@ -197,6 +206,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
+      if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
       const refused = use("POST");
       if (refused) return refused;
       if (what === "files") {
