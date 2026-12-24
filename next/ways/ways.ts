@@ -141,6 +141,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     const strip = page.getByRole("button", { name: /^Subscription usage/ }), usage = page.getByRole("dialog", { name: "Subscription usage" }), list = page.getByRole("dialog", { name: "Workspaces" });
     await see(strip.getByText("62%"));
     await strip.tap();
+    await until(async () => await usage.getByRole("listitem").count() === 5);
     // an account that two PCs have is there once, with what was read last
     deepEqual(await usage.getByRole("listitem").evaluateAll((cards) => cards.map((card) => card.getAttribute("aria-label"))), ["Claude · sam@example.com", "Codex · sam@work.example", "Codex · sam@example.com", "Cursor · sam@example.com", "Antigravity · sam@example.com"]);
     const claude = usage.getByRole("listitem", { name: "Claude" }), agy = usage.getByRole("listitem", { name: "Antigravity" });

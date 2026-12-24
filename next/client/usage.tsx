@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isOver, percentOf, serviceOf, sourcesOf, toneOf } from "./allowance.ts";
+import { accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isOver, percentOf, serviceOf, sourcesOf, toneOf, type Window } from "./allowance.ts";
 import { later } from "./later.ts";
 import { Mark, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
@@ -33,8 +33,9 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
   // a PC that was chosen has its choice, though it tells of no account
   if (services.length === 0 && !pcs.some(({ entities }) => [...entities.values()].some(({ kind }) => kind === "limit"))) return null;
   const said = services.flatMap(([agent, accounts]) => accounts.map((account) => {
-    const window = glanceOf(account, glance);
-    return `${serviceOf(agent)} · ${account.account} ${window && !isOver(window, now) ? t.counted(percent(percentOf(window.used, chosen.count)), chosen.count) : "—"}`;
+    const window = glanceOf(account, glance), short = account.windows.find((other) => other !== window && !isOver(other, now) && toneOf(other.used) === "high");
+    const say = ({ used }: Window): string => t.counted(percent(percentOf(used, chosen.count)), chosen.count);
+    return `${serviceOf(agent)} · ${account.account} ${window && !isOver(window, now) ? say(window) : "—"}${short ? ` (${[t.spans[short.span], short.of].filter(Boolean).join(" · ")} ${say(short)})` : ""}`;
   })).join(", ");
   const button = <button type="button" aria-label={said ? `${t.usage}: ${said}` : t.usage} title={said || t.usage} aria-busy={tapped && !limits} onClick={limits ? undefined : () => setTapped(true)}
     className="usage flex h-8.5 min-w-0 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-row-hover aria-expanded:bg-hover touch:h-11">

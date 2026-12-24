@@ -98,10 +98,17 @@ there("asks at once for somebody who wants to know now, but not whom it asked a 
   later = 5 * 60_000;
   await limits.again();
   expect(asked).toHaveLength(2);
+  // one that has trouble itself may say how long as well
   later = 11 * 60_000;
-  answers = () => Response.json(USAGE);
+  answers = () => new Response("", { status: 503, headers: { "retry-after": "600" } });
+  await limits.again();
+  later = 16 * 60_000;
   await limits.again();
   expect(asked).toHaveLength(3);
+  later = 22 * 60_000;
+  answers = () => Response.json(USAGE);
+  await limits.again();
+  expect(asked).toHaveLength(4);
   expect(limits.now()).toMatchObject([{ problem: null }]);
 });
 

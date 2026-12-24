@@ -10,18 +10,27 @@ const pc = (address: string, ...limits: Limit[]): PcView =>
   ({ address, connection: "live", brief: false, seen: NOW, entities: new Map([{ kind: "pc" as const, name: address || "here", runtime: "herdr" as const, version: null, problem: null, workspaces: [] }, ...limits].map((entity) => [entity.kind === "limit" ? `limit:${entity.id}` : "pc", entity])) });
 const shown = (pcs: PcView[], sort: "manual" | "remaining" | "used" = "manual"): unknown[] => accountsOf(pcs, sort, "session", NOW).flatMap(([, accounts]) => accounts.map(({ account, windows, pc }) => [account, windows[0]?.used, pc]));
 
-it("shows the PC that was chosen, also this one, and all where that one is gone", () => {
+it("shows the PC that was chosen, also this one, which it is too where that one is gone", () => {
   const here = pc(""), mini = pc("/pc/mini");
   expect(sourcesOf([here, mini], "")).toEqual([here]);
   expect(sourcesOf([here, mini], "mini")).toEqual([mini]);
   expect(sourcesOf([here, mini], "*")).toEqual([here, mini]);
-  expect(sourcesOf([here, mini], "gone")).toEqual([here, mini]);
+  expect(sourcesOf([here, mini], "gone")).toEqual([here]);
+  const id = "0123456789abcdef".repeat(2), far = pc(`/pc/${id}`);
+  for (const name of [id, `account-${id}`, `shell-pc-${id}`]) expect(sourcesOf([here, far], name)).toEqual([far]);
 });
 
 it("has an account once: as it was read last, but not without numbers nor where it went wrong", () => {
   expect(shown([pc("", limit("a", .1, { read: NOW - 9 })), pc("mini", limit("a", .2))])).toEqual([["a", .2, null]]);
   expect(shown([pc("", limit("a", .1, { read: NOW - 9 })), pc("mini", limit("a", 0, { windows: [] }), limit("b", .3))])).toEqual([["a", .1, null], ["b", .3, "mini"]]);
   expect(shown([pc("", limit("a", .1, { read: NOW - 9 })), pc("mini", limit("a", .2, { problem: "failed" }))])).toEqual([["a", .1, null]]);
+});
+
+it("keeps the week that only an older reading has, until that starts anew", () => {
+  const week = (resets: number): Limit["windows"][number] => ({ span: "week", of: null, used: .7, resets }), older = (resets: number): Limit => limit("a", .1, { read: NOW - 9, windows: [{ span: "session", of: null, used: .1, resets: NOW + 1 }, week(resets)] });
+  const spans = (resets: number): unknown[] => accountsOf([pc("", older(resets)), pc("mini", limit("a", .2))], "manual", "session", NOW)[0]![1][0]!.windows.map(({ span, used }) => [span, used]);
+  expect(spans(NOW + 1)).toEqual([["session", .2], ["week", .7]]);
+  expect(spans(NOW - 1)).toEqual([["session", .2]]);
 });
 
 it("puts what is over as unused, and what cannot be read last", () => {
