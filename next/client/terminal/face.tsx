@@ -87,22 +87,22 @@ export function TerminalFace({ pc, pane, drafts, front, offer }: FaceProps) {
 }
 
 /** Before there is a terminal: its fonts are on their way. */
-const NOTHING: Shown = { ready: false, grid: null, foreign: false, asked: false, wraps: false, question: null, above: false, marks: null, latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
+const NOTHING: Shown = { ready: false, grid: null, foreign: false, theirs: false, asked: false, wraps: false, question: null, above: false, marks: null, latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
 const NO_LINE: Line = { state: "opening", since: 0, held: null, unsure: null, types: true, caught: false };
 const never = () => () => {};
 const useBox = (box: TerminalBox | null): [Shown, Line] => [useSyncExternalStore(box?.subscribe ?? never, box?.shown ?? (() => NOTHING)), useSyncExternalStore(box?.line.subscribe ?? never, box?.line.line ?? (() => NO_LINE))];
 
 /** What the pane's menu has for its terminal: on a phone the size and the wrapping too, as there is no room over the screen for a button of each. */
 function Offers({ box, offer, finds }: { box: TerminalBox; offer: NonNullable<FaceProps["offer"]>; finds: boolean }) {
-  const [{ foreign, asked, wraps }, { types }] = useBox(box);
+  const [{ foreign, theirs, asked, wraps }, { types }] = useBox(box);
   useEffect(() => {
     offer([
       ...finds ? [{ icon: Search, label: t.findInTerminal, keys: written("find"), act: () => press("find") }] : [],
-      ...touch && types && (foreign || asked) ? [asked ? { icon: Minimize2, label: t.ownSize, act: () => box.ownSize() } : { icon: Maximize2, label: t.fitHere, hint: t.forAll, act: () => box.fitHere() }] : [],
+      ...touch && types && !theirs && (foreign || asked) ? [asked ? { icon: Minimize2, label: t.ownSize, act: () => box.ownSize() } : { icon: Maximize2, label: t.fitHere, hint: t.forAll, act: () => box.fitHere() }] : [],
       ...touch && foreign ? [{ icon: wraps ? MoveHorizontal : WrapText, label: wraps ? t.ownWidth : t.wraps, act: () => box.wrap(!wraps) }] : [],
     ]);
     return () => offer([]);
-  }, [box, offer, finds, foreign, asked, wraps, types]);
+  }, [box, offer, finds, foreign, theirs, asked, wraps, types]);
   return null;
 }
 
@@ -112,14 +112,14 @@ const ROUND = "absolute right-2 bottom-2 grid size-8.5 place-items-center rounde
 /** What lies over the screen: what is wrong, and the way back to the newest line. */
 function Over({ box, again }: { box: TerminalBox; again: () => void }) {
   const [shown, line] = useBox(box);
-  const { above, foreign, asked, copy, note } = shown;
+  const { above, foreign, theirs, asked, copy, note } = shown;
   return <>
     <Notices box={box} line={line} shown={shown} again={again}>{copy !== null && <Said><span className="min-w-0 flex-1 truncate">{t.wantsCopy}</span><button type="button" className={`${SMALL} bg-hover`} onClick={() => void box.copy(copy)}>{t.copy}</button><button type="button" className={`${SMALL} text-dim`} onClick={() => box.uncopied()}>{t.dismiss}</button></Said>}</Notices>
     {note !== null && <p className="pointer-events-none absolute inset-x-0 bottom-3 z-10 mx-auto w-max max-w-[90%] truncate rounded-full border border-hair-strong bg-raised px-3 py-1.5 text-sm shadow-card" role="status">{note}</p>}
     {above && <button type="button" className={ROUND} aria-label={t.toEnd} title={t.toEnd} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
       // a glide that a finger stops takes the click with it in Chromium. One from a keyboard has none of the pointer's
       onPointerUp={() => box.toEnd()} onClick={({ detail }) => { if (detail === 0) box.toEnd(); }}><ArrowDown size={18} /></button>}
-    {!touch && line.types && !above && (foreign || asked) && <button type="button" className={ROUND} aria-label={asked ? t.ownSize : t.fitHere} title={asked ? t.ownSize : t.fitHere} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (asked) box.ownSize(); else box.fitHere(); }}>
+    {!touch && line.types && !theirs && !above && (foreign || asked) && <button type="button" className={ROUND} aria-label={asked ? t.ownSize : t.fitHere} title={asked ? t.ownSize : t.fitHere} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (asked) box.ownSize(); else box.fitHere(); }}>
       {asked ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>}
   </>;
 }
@@ -162,6 +162,20 @@ function said({ box, line: { state, since, held, unsure }, shown: { ready, broke
 }
 
 const CONTROL = /\p{Cc}/u;
+
+/** What the clipboard has: pictures only where there is no text, as one from a page brings its address along. */
+async function copied(): Promise<{ text: string; pictures: File[] }> {
+  const { clipboard } = navigator;
+  if (!clipboard.read) return { text: await clipboard.readText(), pictures: [] };
+  const items = await clipboard.read(), texts = items.filter(({ types }) => types.includes("text/plain"));
+  const text = (await Promise.all(texts.map(async (item) => (await item.getType("text/plain")).text()))).filter(Boolean).join("\n");
+  const pictures = await Promise.all(text ? [] : items.map(async (item) => {
+    const kinds = item.types.filter((type) => type.startsWith("image/")), type = kinds.find((kind) => kind === "image/png") ?? kinds[0];
+    return type ? new File([await item.getType(type)], `image.${/[a-z]+/.exec(type.slice(6))?.[0] ?? "png"}`, { type }) : null;
+  }));
+  // Chrome gives an empty one where it could not read it
+  return { text, pictures: pictures.filter((picture) => picture !== null).filter(({ size }) => size > 0) };
+}
 
 /** What stands under the screen: a line of its own to type in, and the keys. They take their room before there is a terminal, or it would change its size at once, for everybody. */
 function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { box: TerminalBox | null; at: string; pc: string; drafts: FaceProps["drafts"]; draftKey: string; room: { current: HTMLDivElement | null }; keys: boolean; front: boolean; finding: boolean }) {
@@ -237,7 +251,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
     else if (runs(text)) { toWrite(text.replace(/\r?\n$|\r$/, "")); box.note(t.lookFirst); }
     else box.view.paste(text);
   };
-  const upload = async (files: readonly File[]): Promise<void> => {
+  const upload = async (files: readonly File[], there = to): Promise<void> => {
     if (files.length === 0 || !box) return;
     if (shown.question !== null) return box.note(t.asksSecret);
     box.note(t.uploading);
@@ -249,14 +263,16 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
         if (!answer.ok || CONTROL.test(path)) throw new Error(path);
         return `'${path.replaceAll("'", "'\\''")}'`;
       }));
-      put.current(`${paths.join(" ")} `, to);
+      put.current(`${paths.join(" ")} `, there);
     } catch { box.note(t.notUploaded); }
   };
   const paste = async (): Promise<void> => {
-    let text: string;
-    try { text = await navigator.clipboard.readText(); } catch { return box?.note(t.cannotPaste); }
+    let text: string, pictures: File[];
+    try { ({ text, pictures } = await copied()); } catch { return box?.note(t.cannotPaste); }
     // as it is by now, and not before the browser had asked for its permission
-    put.current(text, to);
+    if (pictures.length > 0) void files.current(pictures, to);
+    else if (text) put.current(text, to);
+    else box?.note(t.nothingCopied);
   };
   /** Of a pane of this PC. */
   const count = (name: Use): void => { if (!room.current!.closest("[data-away]")) used(name); };

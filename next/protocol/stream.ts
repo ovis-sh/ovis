@@ -58,7 +58,8 @@ export class Stream {
     this.#heard = Date.now() + REACH_MS;
     try {
       const answer = await this.ask(open.signal);
-      if (!answer.ok || !answer.body) return answer;
+      // a page in its place is no stream either
+      if (!answer.ok || !answer.body || answer.headers.get("content-type")?.startsWith("text/html")) return answer;
       const reader = answer.body.getReader(), decoder = new TextDecoder();
       for (let text = ""; ;) {
         const { done, value } = await reader.read();

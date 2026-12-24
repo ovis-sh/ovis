@@ -57,6 +57,8 @@ type CoreOptions = Parameters<typeof createTerminalRegistry>[0]["options"] & Con
     sidecar?: boolean | (() => boolean);
     attachRetryForMs?: number;
     attachHeldRetryMs?: number;
+    /** has the new screens of this Ovis let go of a pane they hold: whether they did (next/server/terminals.ts) */
+    giveWay?: (paneId: string) => Promise<boolean>;
     attachRelookupForMs?: number;
     attachHoldMs?: number | undefined;
     accountOpensAll?: boolean;

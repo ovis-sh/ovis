@@ -1,6 +1,6 @@
 import type { AlertDevice } from "../../../next/protocol/v1.ts";
 import { isDone, type Wired } from "../../../next/server/terminals.ts";
-import type { AlertPrefs } from "../../../packages/protocol/notify-policy.ts";
+import { type AlertPrefs, isAlertLanguage } from "../../../packages/protocol/notify-policy.ts";
 import { jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { connectionData } from "../core/index.ts";
 import { type FrameRecorder } from "../services/access/audit-log.ts";
@@ -17,7 +17,7 @@ const OPEN = "open";
 /** The owner of an alert, as the devices of this PC and its own alerts name it. */
 export const deviceOf = (owner: string | null): string | null | undefined => owner === OPEN ? undefined : owner;
 /** What a device wishes to hear of, as today's alerts and as the new ones name it. */
-export const choicesOf = ({ wishes: { questions, permissions = questions, finished, failed, workers = false, off = [] }, language }: AlertDevice): AlertPrefs => ({ input: questions, permission: permissions, done: finished, error: failed, workers, pcs_off: off, language });
+export const choicesOf = ({ wishes: { questions, permissions = questions, finished, failed, workers = false, off = [] }, language }: AlertDevice): AlertPrefs => ({ input: questions, permission: permissions, done: finished, error: failed, workers, pcs_off: off, ...isAlertLanguage(language) && { language } });
 export const wishesOf = ({ input, permission = input, done, error = true, workers = false, pcs_off: off = [] }: AlertPrefs): AlertDevice["wishes"] => ({ questions: input, permissions: permission, finished: done, failed: error, workers, off });
 
 /** What the owner of an alert may do now, for next/server: a device paired to watch gets the alert, never its buttons. While a removal could not be written nobody knows whose it was, and only this PC itself is let in. */
