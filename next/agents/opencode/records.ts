@@ -143,6 +143,11 @@ export const records: Records = {
     followed.set(record, { mark, undone, work, next: open < 0 ? lines.at(-1)?.end ?? last?.next ?? 0 : lines[open]!.at, far: far || last?.far === true });
     return work;
   })),
+  helper(record, task) {
+    const cut = record.lastIndexOf("#"), path = record.slice(0, cut);
+    using store = new Database(path, { readonly: true });
+    return Promise.resolve(store.query("SELECT 1 FROM session_v2 WHERE id = ? AND parent_id = ?").get(task, record.slice(cut + 1)) ? `${path}#${task}` : null);
+  },
   detail: (record, entry) => Promise.resolve(conversation(record, (rows) => {
     const [at, index] = entry.split(".").map(Number) as [number, number];
     const told = rows(at, at + 1, 1).flatMap(({ value }) => tell(value)), call = told[index];

@@ -22,6 +22,8 @@ export class Work {
   readonly #tasks = new Map<string, Task & Kind & { turn: number }>();
   /** By a call that has no answer yet, what it is about, and what it says of what it starts. */
   readonly #calls = new Map<string, { title: string } & Pick<Call, "at"> & Kind>();
+  /** The helpers it made, also those that ended long ago. */
+  readonly made = new Set<string>();
   #plan = new Map<string, Step>();
   #turn = 0;
   #wakes: number | undefined;
@@ -57,10 +59,11 @@ export class Work {
     }
   }
 
-  #answered({ call, background, waits }: Extract<Told, { type: "answer" }>): void {
+  #answered({ call, background, makes, waits }: Extract<Told, { type: "answer" }>): void {
     const { title, at = null, ...kind } = this.#calls.get(call) ?? {};
     this.#calls.delete(call);
     if (waits) this.#waits = { began: at };
+    if (background && makes) this.made.add(background);
     if (background) this.#began(background, title ?? background, at, kind);
   }
 

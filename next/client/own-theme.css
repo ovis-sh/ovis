@@ -8,7 +8,7 @@
   --working: var(--own-status-working); --blocked: var(--own-status-blocked); --done: var(--own-status-done); --notice: var(--own-notice); --merged: var(--own-syntax-meta);
   --working-soft: var(--own-status-working-tint); --blocked-soft: var(--own-status-blocked-tint); --done-soft: var(--own-status-done-tint);
   --bubble: var(--own-bubble-bg, color-mix(in srgb, var(--text) 8%, var(--bg))); --bubble-line: color-mix(in srgb, var(--text) 22%, var(--line)); --key: color-mix(in srgb, var(--text) 9%, transparent); --pill: color-mix(in srgb, var(--hover) 58%, transparent); --scrim: var(--own-scrim);
-  --code: color-mix(in srgb, var(--panel) 50%, var(--well)); --code-head: color-mix(in srgb, var(--raised) 50%, var(--panel)); --code-word: color-mix(in srgb, var(--raised) 97%, var(--accent));
+  --code: color-mix(in srgb, var(--strong) 4%, var(--panel)); --code-word: color-mix(in srgb, var(--raised) 97%, var(--accent));
   --s-function: var(--own-syntax-function); --s-keyword: var(--own-syntax-keyword); --s-string: var(--own-syntax-string); --s-number: var(--own-syntax-number); --s-type: var(--own-syntax-type); --s-variable: var(--own-syntax-variable); --s-meta: var(--own-syntax-meta);
   --shadow-card: var(--own-shadow-card); --shadow-drawer: var(--own-shadow-drawer);
 }
