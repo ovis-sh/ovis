@@ -183,7 +183,7 @@ it("follows an agent at work into the conversation it began, and into none that 
   } finally { setSystemTime(); rmSync(home, { recursive: true, force: true }); }
 });
 
-it("shows each of two agents its own conversation where the last message is longer than the screen, and never another one's", async () => {
+it("shows each of two agents its own conversation where the last message is longer than the screen", async () => {
   const home = mkdtempSync(join(tmpdir(), "chats-")), before = process.env["CODEX_HOME"], list = new Database(join(home, "state_5.sqlite"));
   process.env["CODEX_HOME"] = home;
   try {

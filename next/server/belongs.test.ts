@@ -69,30 +69,32 @@ it("takes no row that anybody may have for a conversation where its newest line 
 
 it("knows the conversation it is in, or that is named, by the rest of a long line that began above the terminal", () => {
   const letter = (of: string): string => `Look at the ${of} and ${Array.from({ length: 90 }, (_, at) => `keep to rule ${at}${at === 80 ? " in [the rules](/home/me/rules.md)" : ""}`).join(", ")}, as ${of} asks`, rest = (line: string): string => line.replace(/\[(.+?)\]\(.+?\)/g, "$1").slice(-900).match(/.{1,60}/g)!.join("\n");
-  const [one, two] = [letter("shop"), letter("blog")], exchange = ["Now run the tests", "They pass."], short = ["hi", ...exchange], where = (terminal: string, records: string[][], known: number, named = -1): number => belongs(terminal, records, known, false, "", named).at;
+  const [one, two] = [letter("shop"), letter("blog")], exchange = ["Now run the tests", "They pass."], short = ["hi", ...exchange], where = (terminal: string, records: string[][], known: number, named = false): number => belongs(terminal, records, known, false, "", named).at;
   // where nothing else has room, below what was asked, and where others had the same words since
-  expect(where(rest(one), [[...login, two], [...login, one]], 1)).toBe(1);
-  for (const [known, named] of [[2, -1], [-1, 2], [2, 2], [2, 0]] as const) {
-    expect(where(shown("› Write the letter", rest(one), "• Done."), [["Done."], [...login, two, "Done."], [...login, one, "Done."]], known, named)).toBe(2);
-    expect(where(shown(rest(one), ...exchange), [[...invoice, two, ...exchange], short, [...invoice, one, ...exchange]], known, named)).toBe(2);
+  expect(where(rest(one), [[...login, one], [...login, two]], 0)).toBe(0);
+  for (const [known, named] of [[0, false], [-1, true], [0, true]] as const) {
+    expect(where(shown("› Write the letter", rest(one), "• Done."), [[...login, one, "Done."], ["Done."], [...login, two, "Done."]], known, named)).toBe(0);
+    expect(where(shown(rest(one), ...exchange), [[...invoice, one, ...exchange], short, [...invoice, two, ...exchange]], known, named)).toBe(0);
   }
   // but not one that ends otherwise, nor any that nothing else speaks for: another may have been told the same but for its first words
   expect(where(shown(rest(two), "Done."), [[...login, one, "Done."]], 0)).toBe(-1);
   expect(where(rest(one).replace(/, as shop asks$/, ""), [[...login, one], [...login, two]], -1)).toBe(-1);
+  // nor a fork whose own words are not there: somebody went back to where it began
+  for (const named of [true, false]) expect(where(shown(rest(one), ...exchange), [[one, ...exchange, "Go on", "The next part is written too."], [one, ...exchange]], 0, named)).toBe(1);
 });
 
-it("takes the one that is named where two agree alike, unless another one is known", () => {
+it("takes the known one where it is named too and another agrees alike, and none for its name alone", () => {
   const steps = ["Fix it", "I look at it.", "Go on", "It is fixed."], drawn = ["│ a diagram that no record has │", "› Go on", "• It is fixed."], other = ["Go on", "It is fixed."];
-  const of = (terminal: readonly string[], records: readonly (readonly string[])[], known: number, named: number): number => belongs(shown(...terminal), records, known, false, "", named).at;
-  expect([of(drawn, [other, steps], -1, -1), of(drawn, [other, steps], -1, 1), of(drawn, [other, steps], 1, 1), of(other, [other, other], -1, 1)]).toEqual([0, 1, 1, 1]);
+  const of = (terminal: readonly string[], records: readonly (readonly string[])[], known: number, named: boolean): number => belongs(shown(...terminal), records, known, false, "", named).at;
+  expect([of(drawn, [steps, other], 0, true), of(drawn, [steps, other], 0, false), of(other, [other, other], -1, true)]).toEqual([0, 1, 0]);
   // what is named is the one before for a while, or for good after a fork: the screen knows better, and so does what is known
   const before = Array.from({ length: 12 }, (_, at) => `Step ${at + 1} is done and checked.`), reads = Array.from({ length: 13 }, (_, at) => `sed -n 1,200p src/${at}.ts`), long = "All ten steps are done, checked and written down in the plan.";
-  expect([of(steps, [before, steps], -1, 0), of([...before, ...other], [before, [...before, ...other]], -1, 0), of(drawn, [[...steps, "And the door", "It is shut."], steps], -1, 0)]).toEqual([1, 1, 1]);
-  expect(of([...other, "› Go on", "• Explored", "  └ Read 0.ts"], [[...before, ...other], [...before, ...other, "Go on", reads[0]!]], 1, 0)).toBe(1);
-  expect(of([long, "› Go on", "• Explored", "  └ Read 0.ts, 1.ts"], [[...before, long], [...before, long, "Go on", ...reads]], 1, 0)).toBe(-1);
+  expect([of(steps, [before, steps], -1, true), of([...before, ...other], [before, [...before, ...other]], -1, true), of(drawn, [[...steps, "And the door", "It is shut."], steps], -1, true)]).toEqual([1, 1, 1]);
+  expect(of([...other, "› Go on", "• Explored", "  └ Read 0.ts"], [[...before, ...other], [...before, ...other, "Go on", reads[0]!]], 1, true)).toBe(1);
+  expect(of([long, "› Go on", "• Explored", "  └ Read 0.ts, 1.ts"], [[...before, long], [...before, long, "Go on", ...reads]], 1, true)).toBe(-1);
   // nor is it the one where another's words stand below its last
-  expect(of([long, "› Write the invoice"], [[...before, long], ["Write the invoice"]], 0, 0)).toBe(1);
-  expect(of(drawn, [before], -1, 0)).toBe(-1);
+  expect(of([long, "› Write the invoice"], [[...before, long], ["Write the invoice"]], 0, true)).toBe(1);
+  expect(of(drawn, [before], -1, true)).toBe(-1);
 });
 
 it("knows the call that a dialog shows a part of", () => {

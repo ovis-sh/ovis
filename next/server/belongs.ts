@@ -15,10 +15,10 @@ const LONG = 12, HEAD = 40;
  * of two records begin alike, a place is only that one's which goes on there as the terminal does. `known` is the one
  * that agreed last, `just` when that was only a moment ago. `ahead`: it is `known`, though a fork of it has more of what is
  * there. `thin`: so little speaks for it that the program itself knows better, where it tells. `said` stands in the line for
- * messages and is no evidence: any conversation may have had the same words. `named` is the one that herdr names, which
- * tells nothing against the known one: Codex names another only once something is said in it, and a fork never.
+ * messages and is no evidence: any conversation may have had the same words. `named`: herdr names the first of
+ * them. That is no word against the known one, as Codex names another only once something is said in it, and a fork never.
  */
-export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = "", named = -1): { at: number; ahead: boolean; thin: boolean } {
+export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = "", named = false): { at: number; ahead: boolean; thin: boolean } {
   const rows = terminal.split("\n").map(bare).filter(Boolean), text = rows.join("");
   let length = 0;
   const starts = rows.map((row) => (length += row.length) - row.length);
@@ -36,17 +36,20 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     return [best, most];
   };
   /**
-   * The same for a line that began above the terminal, which then begins with the rest of it, in its second row where the
-   * first keeps what was asked, as Codex's does. Others may end alike, so only what is `likely` is looked for by that.
+   * That of a line which began above the terminal, whose first or second row then goes on in the middle of it: in the first
+   * Codex keeps what was asked. Its own beginning and end there are enough, as links are drawn otherwise.
    */
   const rest = (line: string): [at: number, much: number] => {
     const end = line.length > HEAD ? text.lastIndexOf(line.slice(-HEAD)) : -1, at = starts.slice(0, 2).find((row) => row <= end && line.includes(text.slice(row, row + HEAD)));
     return at === undefined ? [-1, 0] : [at, end + HEAD - at];
   };
-  const likely = known < 0 ? named : known;
+  const likely = known < 0 && named ? 0 : known;
   const top = new Map<number, number>(), unsent = said.split("\n").map(bare);
   const found = records.map((lines, index) => {
-    const newest = [...new Set(lines.map(bare).filter(Boolean).reverse())].slice(0, NEWEST).filter((line) => !unsent.includes(line)), stand = newest.map((line) => index === likely && place(line)[0] < 0 ? rest(line) : place(line)), places = new Map<number, number>();
+    const newest = [...new Set(lines.map(bare).filter(Boolean).reverse())].slice(0, NEWEST).filter((line) => !unsent.includes(line)), stand = newest.map(place), places = new Map<number, number>();
+    // other lines may end like it, so that counts only for the likely one, and only where all that came later is there
+    const above = index === likely ? stand.findIndex(([at]) => at < 0) : -1;
+    if (above >= 0) stand[above] = rest(newest[above]!);
     for (const [at, much] of stand) {
       if (at < 0) continue;
       places.set(at, Math.max(much, places.get(at) ?? 0));
@@ -69,9 +72,9 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     const own = [...places].flatMap(([at, much]) => much === top.get(at) ? [at] : []);
     if (own.length === 0) continue;
     if (index === known) agrees = true;
-    // then how many there are, then whether it is named and ends there, below all others, then how few are missing. Of two that
-    // say the same it is the known one, then the likelier, which comes first
-    const here = [lowest.filter((at) => own.includes(at)).length, own.length, Number(index === named && index === likely && ends && own.includes(lowest[0]!)), own.length / all];
+    // then how many there are, then whether it is the known one that is named too and ends there, with nothing of others below,
+    // then how few are missing. Of two that say the same it is the known one, then the likelier, which comes first
+    const here = [lowest.filter((at) => own.includes(at)).length, own.length, Number(named && index === 0 && index === known && ends && own.includes(lowest[0]!)), own.length / all];
     const differs = here.findIndex((value, at) => value !== most[at]);
     if (differs < 0 ? older(index) + (index === known ? 0.5 : 0) > older(best) : here[differs]! > most[differs]!) { best = index; most = here; }
   }
