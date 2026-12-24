@@ -3,20 +3,20 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import { createPortal } from "react-dom";
 import { addressIn } from "../address.ts";
 import { fetchEngine, looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../../packages/terminal/index.ts";
-import { Chat, Entry, known } from "../../protocol/v1.ts";
+import { Chat, Entry, known, Uploaded } from "../../protocol/v1.ts";
 import { Helps, troubleAt } from "../away.tsx";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { behind, isCommand, MOST } from "../chat/comments.ts";
 import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
-import { type Attached, openedIn, uuid } from "../outbox.ts";
+import { openedIn } from "../outbox.ts";
 import { isOn, linkTo, pcOf } from "../pcs.ts";
+import { fitting, photo } from "../photo.ts";
 import { handOver, leave, typesAhead } from "../typed-ahead.ts";
 import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
-import { fitting, uploadTo } from "../upload.ts";
 import { type Use, used } from "../used.ts";
 import { fetch } from "../way.ts";
 import { t } from "./words.ts";
@@ -156,8 +156,6 @@ const Said = ({ children }: { children: ReactNode }) =>
 
 /** A short cut is over before anybody could read of it. */
 const SAY_MS = 1_500, DIM_MS = 4_000;
-/** So long after the last piece of a file that arrived it is given up. */
-const UPLOADS_MS = 60_000;
 
 /** What stands between a person and the terminal, over its first lines, one under another: nothing here moves it. */
 function Notices({ children, ...given }: Parameters<typeof said>[0] & { children: ReactNode }) {
@@ -286,25 +284,20 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   const upload = async (files: readonly File[], there = to): Promise<void> => {
     if (files.length === 0 || !box) return;
     if (shown.question !== null) return box.note(t.asksSecret);
-    const { fit, large } = fitting(files), tell = (trouble = ""): void => box.note([trouble, large && t.tooLarge(large)].filter(Boolean).join(" · ") || null);
+    const { fit, large } = fitting(files), tell = (trouble = ""): void => { const all = [trouble, large && t.tooLarge(large)].filter(Boolean); if (all.length > 0) box.note(all.join(" · ")); };
     if (fit.length === 0) return tell();
-    box.note(t.uploading, true);
-    const all = fit.map((file): Attached => ({ name: file.name, file })), id = uuid();
-    let done: boolean | null = null, most = 0;
-    // a cut costs only what was on its way then
-    for (let last = Date.now(); done === null && Date.now() - last < UPLOADS_MS;) {
-      done = await uploadTo(at, all, id, () => true, (part) => {
-        if (part <= most) return;
-        most = part;
-        last = Date.now();
-        box.note(`${t.uploading} ${Math.floor(part * 100)} %`, true);
-      });
-      if (done === null) await new Promise((resolve) => setTimeout(resolve, SAY_MS));
-    }
-    // a line break in it would be an Enter
-    if (!done || all.some(({ path }) => CONTROL.test(path!))) return tell(t.notUploaded);
-    tell();
-    put.current(`${all.map(({ path }) => `'${path!.replaceAll("'", "'\\''")}'`).join(" ")} `, there);
+    box.note(t.uploading);
+    try {
+      const paths = await Promise.all(fit.map(async (file) => {
+        const body = await photo(file), answer = await fetch(`${at}/files?name=${encodeURIComponent(body.name)}`, { method: "POST", body });
+        const { path } = Uploaded.parse(await answer.json());
+        // a line break in it would be an Enter
+        if (!answer.ok || CONTROL.test(path)) throw new Error(path);
+        return `'${path.replaceAll("'", "'\\''")}'`;
+      }));
+      tell();
+      put.current(`${paths.join(" ")} `, there);
+    } catch { tell(t.notUploaded); }
   };
   const paste = async (): Promise<void> => {
     let text: string, pictures: File[];

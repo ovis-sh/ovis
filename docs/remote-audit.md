@@ -41,7 +41,6 @@ anywhere.
     the new screens (`/next`) goes to `/v1`: `POST /v1/panes/:id/message` is a message to an agent, and
     `POST /v1/layout split` a change of what is open, whose last word says which one (`close`, `new_tab`,
     `new_worktree`, `delete_worktree` and the like). `POST /v1/mute on` is an agent nobody wants to hear of any more. `/pc/:id` before it: on another PC, which `target` names.
-    `POST /v1/panes/:id/pieces` is a file attached or pasted there; it comes in pieces, the first of which leaves the line, once more where it was sent again.
     An answer with `keys` behind it was typed into a dialog that Ovis cannot read; which ones is not said.
     `(unread)` stands there where the log could not follow the request's body, as one of more than 64 KiB.
   - `ws <frame>`: a terminal connection's frame: `input`, `keys` and `insert` when typing starts, then once more after
