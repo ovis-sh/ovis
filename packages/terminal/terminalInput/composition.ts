@@ -264,11 +264,11 @@ export class CompositionHelper {
     this._finishReplacementComposition();
     this._commitInsert = commitInsert;
     // Of a second space soon after the first a Mac makes a full stop and a space. Safari tells of that as a change of the
-    // first one, before the key itself (229), which puts nothing in. A terminal gets the space that was pressed.
+    // first one, which stands there as U+00A0, before the key itself (229), which puts nothing in. A terminal gets the
+    // space that was pressed.
     const { value, selectionStart, selectionEnd } = this._textarea;
     if (this.platform.isMac && !this.platform.isTouch && ev.inputType === 'insertReplacementText' && ev.data === '. ' && /^\s$/.test(value.slice(selectionStart, selectionEnd))) {
       ev.preventDefault();
-      this._pendingTextareaChange?.(false);
       // the first space stays selected for it, and the next letter would take its place
       this._textarea.selectionStart = selectionEnd;
       this.send(' ');

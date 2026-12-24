@@ -286,7 +286,7 @@ function madeOf(textarea: HTMLTextAreaElement, value: string, data = ". ", input
 
 for (const before of ["", "한"]) {
   it(`Safari on a Mac types the second of two quick spaces, and the syllable after it (behind "${before}")`, () => {
-    const { textarea, sent } = appleEditor("MacIntel", SAFARI);
+    const { textarea, sent, host, modes } = appleEditor("MacIntel", SAFARI);
     const put = (inputType: string, data: string) => {
       dispatch(textarea, "beforeinput", { inputType, data, isComposing: false });
       const { value, selectionStart: from, selectionEnd: to } = textarea;
@@ -297,7 +297,11 @@ for (const before of ["", "한"]) {
     dispatch(textarea, "keydown", { key: " ", keyCode: 32 });
     dispatch(textarea, "keypress", { key: " ", charCode: 32 });
     dispatch(textarea, "keyup", { key: " ", keyCode: 32 });
-    expect(madeOf(textarea, `${before} `).defaultPrevented).toBe(true);
+    // a program that hears of the mouse is told of it in between
+    Object.assign(modes, { mouseProtocol: "any", mouseEncoding: "sgr" });
+    dispatch(host.element, "mousemove", { clientX: 25, clientY: 30 });
+    // a typed space stands in the field as one that does not break
+    expect(madeOf(textarea, `${before}\u00a0`).defaultPrevented).toBe(true);
     // the key comes after what was made of it
     dispatch(textarea, "keydown", { key: " ", keyCode: 229 });
     dispatch(textarea, "keyup", { key: " ", keyCode: 32 });
@@ -306,7 +310,7 @@ for (const before of ["", "한"]) {
     textarea.selectionStart -= 1;
     put("insertReplacementText", "하");
     dispatch(textarea, "keydown", { key: "Enter", keyCode: 13 });
-    expect(sent).toEqual([" ", " ", "하", "\r"]);
+    expect(sent).toEqual([" ", "\x1b[<35;3;3M", " ", "하", "\r"]);
   });
 }
 
