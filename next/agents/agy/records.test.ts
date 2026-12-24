@@ -36,7 +36,13 @@ it("finds the conversation of a helper beside its own, and that of nobody else",
   }
   const its = await records.helper!(own, HELPER);
   expect((await records.read(its!))!.entries).toMatchObject([{ type: "user", text: "Read the till" }]);
+  // whom it wrote to is no helper of it by that, as who made it is not one of a helper that reports
+  appendFileSync(own, `${JSON.stringify(answers(3, `${TIMES}Message sent to "${other}".`))}\n`);
   expect([await records.helper!(own, other), await records.helper!(own, "own"), await records.helper!(at(HELPER), HELPER)]).toEqual([null, null, null]);
+  // and one that ended long ago still is one
+  appendFileSync(own, [told(4, HELPER, "Read."), ...Array.from({ length: 12 }, (_, i) => [answers(5 + 2 * i, `${TIMES}Tool is running as a background task with task id: own/task-${i}`, "RUNNING"), told(6 + 2 * i, `own/task-${i}`, `Task id "own/task-${i}" finished`)]).flat()].map((line) => `${JSON.stringify(line)}\n`).join(""));
+  expect((await records.work!(own, true)).tasks().some(({ id }) => id === HELPER)).toBe(false);
+  expect(await records.helper!(own, HELPER)).toBe(its);
 });
 
 it("knows a command that goes on after its turn until its end, however that is told", async () => {

@@ -216,7 +216,17 @@ const printed = (text: string): string | null =>
   /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
 
 /** A helper's conversation lies in a file of its own beside that of the agent that started it, and each line of it says that it is one. */
-const helpers = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => tell({ ...line, isSidechain: false }) });
+const helpers = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => tell({ ...line, isSidechain: false }).flatMap((told) => told.type === "user" ? writtenTo(told) : [told]) });
+/** What another agent wrote to a helper, without its frame. In a team who leads it says what to do, and the others only tell something. */
+function writtenTo(told: Extract<Told, { type: "user" }>): Told[] {
+  const text = told.text.replace(/^<fork-boilerplate>[^]*?<\/fork-boilerplate>\s*/, "");
+  if (!text.startsWith("<teammate-message ")) return [{ ...told, text }];
+  return [...text.matchAll(/<teammate-message teammate_id="([^"]*)"[^>]*>([^]*?)<\/teammate-message>/g)].flatMap(([, who, framed]): Told[] => {
+    const words = framed!.trim();
+    // what only the programs say to each other
+    return !words || words.startsWith('{"type":') ? [] : who === "team-lead" ? [{ ...told, text: words }] : [{ type: "note", at: told.at, of: "session", title: who, text: words }];
+  });
+}
 const isHelper = (record: string): boolean => basename(dirname(record)) === "subagents";
 const kept = jsonlRecords({
   of, tell: (line) => line["isSidechain"] ? [] : [...tell(line), ...planning(line)],

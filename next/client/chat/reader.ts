@@ -206,6 +206,7 @@ export class ChatReader {
     const answer = await fetch(`${this.at}?${new URLSearchParams({ ...this.#whose, ...from })}`, { signal: within(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`The chat answered ${answer.status}`);
     const chat = Chat.parse(await answer.json());
+    if (chat.helper !== this.helper) throw new Error("This PC knows no helpers yet");
     this.#fail(false);
     return { ...chat, entries: known(Entry, chat.entries) };
   }

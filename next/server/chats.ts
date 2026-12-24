@@ -93,7 +93,7 @@ export class Chats {
     const { processes, chat } = await this.find(pane), record = await chat?.records.helper?.(chat.record, id);
     if (!chat || !record) return null;
     const { runs: _runs, ...told } = await page(chat.records, record, from), task = (await this.#tasksOf(pane, processes, chat)).find((task) => task.id === id);
-    return { ...told, ...task && { task } };
+    return { ...told, helper: id, ...task && { task } };
   }
 
   /** Names the program that runs in the pane now, where that can be told. */

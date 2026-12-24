@@ -79,7 +79,7 @@ function tell(line: Json): Told[] {
       ...((line["tool_calls"] ?? []) as Json[]).flatMap((call) => changedBy(call, at)),
     ];
     // a command that goes on in the background is RUNNING, and has answered all the same
-    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? ""), background: startedBy(line["status"], words), ...WAITS.test(timeless(words)) && { waits: true }, ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }, ...over(stoppedBy(words, at))];
+    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? ""), background: startedBy(line["status"], words), makes: CREATED.test(timeless(words)), ...WAITS.test(timeless(words)) && { waits: true }, ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }, ...over(stoppedBy(words, at))];
     case "SYSTEM_MESSAGE": return over(endedBy(words, at));
     case "ERROR_MESSAGE": return failed(line["error"]);
     default: return [];
@@ -98,6 +98,7 @@ const changedBy = ({ name, args }: Json, at: number | null): Told[] => name === 
 const startsBy = (name: string, { IsDaemon, CronExpression, DurationSeconds }: Json, at: number | null): Pick<Extract<Told, { type: "call" }>, "apart" | "until"> => ({
   ...(IsDaemon === true || CronExpression) && { apart: true }, ...name === "schedule" && at !== null && DurationSeconds > 0 && { until: at + (Number(DurationSeconds) + 10) * 1_000 },
 });
+const CREATED = /^Created the following subagent:/;
 /** A command or a timer, or a helper, also one that goes on by a message: only its first words say so, a file it read may hold the same. */
 const startedBy = (status: string, words: string): string | undefined => (status === "RUNNING" ? /^Tool is running as a background task with task id: (\S+\/task-\d+)/ : /^(?:Created the following subagent:\s*\{[^]*?"conversationId"\s*:\s*|Message sent to )"([\da-f-]{36})"/).exec(timeless(words))?.[1];
 /** It has stopped for the word of the others in its swarm. */
@@ -138,8 +139,8 @@ const kept = jsonlRecords({
 export const records: Records = {
   ...kept, anywhere: true,
   async helper(record, task) {
-    // the conversations of everybody lie side by side
-    const isIts = (await kept.work!(record, true)).tasks().some(({ id }) => id === task), path = join(record, "../../../..", task, LOG);
+    // the conversations of everybody lie side by side, and a helper writes to who made it, as that one writes to the helper
+    const isIts = (await kept.work!(record, true)).made.has(task), path = join(record, "../../../..", task, LOG);
     return isIts && await stat(path).then(() => true, () => false) ? path : null;
   },
 };

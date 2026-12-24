@@ -294,7 +294,7 @@ export class ScriptedPc {
       const helper = query.get("helper"), task = helper === null ? undefined : this.work.get(pane)?.tasks.find(({ id }) => id === helper);
       if (helper !== null) this.helped += 1;
       if (helper !== null && !this.chats.has(`${pane}/${helper}`)) return new Response(null, { status: 404 });
-      return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(helper === null ? pane : `${pane}/${helper}`, query, task);
+      return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(helper === null ? pane : `${pane}/${helper}`, query, helper, task);
     }
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "aside") {
@@ -444,8 +444,8 @@ export class ScriptedPc {
 
   #conversationOf(pane: string): string { return `c${this.#conversation.get(pane) ?? 0}`; }
 
-  /** Of a pane, or of a helper of its agent, who works on a `task`. */
-  #chat(pane: string, query: URLSearchParams, task?: Task): Response {
+  /** Of a pane, or of a `helper` of its agent, who works on a `task`. */
+  #chat(pane: string, query: URLSearchParams, helper: string | null, task?: Task): Response {
     const all = this.chats.get(pane) ?? [], conversation = this.#conversationOf(pane);
     const same = query.get("conversation") === conversation, before = same ? query.get("before") : null, after = same ? query.get("after") : null;
     const end = before === null ? all.length : Number(before);
@@ -455,7 +455,7 @@ export class ScriptedPc {
     return Response.json({
       from: "record", conversation, fresh: before === null && after === null, entries: all.slice(start, end),
       before: after === null && start > 0 ? String(start) : null, after: before === null ? String(open < 0 ? all.length : open) : null,
-      ...this.runs.has(pane) && { runs: this.runs.get(pane) }, ...this.models.has(pane) && { program: `p${this.entities.has(`pane:${pane}`) ? (this.entities.get(`pane:${pane}`) as Pane).agent?.id : ""}` }, ...task && { task },
+      ...this.runs.has(pane) && { runs: this.runs.get(pane) }, ...this.models.has(pane) && { program: `p${this.entities.has(`pane:${pane}`) ? (this.entities.get(`pane:${pane}`) as Pane).agent?.id : ""}` }, ...helper !== null && { helper }, ...task && { task },
     });
   }
 
