@@ -34,7 +34,7 @@ export interface Way {
 
 const app = (globalThis as { readonly ovisWay?: Way }).ovisWay;
 /** The PC that has served this page opens these screens before today's. Today's are then somebody's choice, or opened for a moment for what only those have, and an address of them has to say so. */
-export const FIRST_HERE = app === undefined && document.querySelector(`meta[name="${FIRST}"]`) !== null;
+export const FIRST_HERE = app === undefined && typeof document !== "undefined" && document.querySelector(`meta[name="${FIRST}"]`) !== null;
 const stay = FIRST_HERE ? { [TODAY]: "1" } : {};
 
 const browsers: Way = {
