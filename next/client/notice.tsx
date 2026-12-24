@@ -5,6 +5,7 @@ import { alertTrouble, turnOn, turnOnAnew } from "./alerts.ts";
 import { useRead } from "./card.tsx";
 import { settingsLink, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
+import { pcOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { saved } from "./settings.ts";
 import { fetch, leaveFor, PAGE, SERVED, today } from "./way.ts";
@@ -14,6 +15,8 @@ const WORDS = {
   en: {
     open: (address: string) => `Anyone who can reach ${address} on your network can type into every pane: no access token is set and no device is paired yet.`,
     joined: (name: string, time: string, by?: string) => by === undefined ? `A new device was paired at ${time}: ${name}. If that was not you, revoke it.` : `A new device joined at ${time}: ${name}, approved on ${by}. If that was not you, revoke it.`,
+    lost: (time: string) => `All terminals stopped at ${time}, likely out of memory.`,
+    logout: "Agents and terminals stop when the last login to this account ends. To keep them, run on the PC: ",
     unmade: "This device gets no alerts: its push subscription could not be made. Check that push messaging is allowed in its settings, then try again.",
     brave: "This device gets no alerts: Brave would not make a push subscription. Turn on Use Google services for push messaging in Brave's privacy settings, then try again.",
     refused: "The push service refused the last alert to this device. Turn alerts on again to get another address there.",
@@ -24,6 +27,8 @@ const WORDS = {
   ko: {
     open: (address: string) => `같은 네트워크에서 ${address}에 닿는 사람은 누구나 모든 패널에 입력할 수 있어요. 접속 토큰도, 페어링된 기기도 아직 없어요.`,
     joined: (name: string, time: string, by?: string) => by === undefined ? `${time}에 새 기기가 페어링됐어요: ${name}. 본인이 아니라면 폐기하세요.` : `${time}에 새 기기가 ${by}의 승인으로 들어왔어요: ${name}. 본인이 아니라면 폐기하세요.`,
+    lost: (time: string) => `모든 터미널이 ${time}에 멈췄어요. 메모리가 부족했던 것 같아요.`,
+    logout: "이 계정의 마지막 로그인이 끝나면 에이전트와 터미널이 모두 멈춰요. 멈추지 않게 하려면 PC에서 실행하세요: ",
     unmade: "이 기기에는 알림이 오지 않아요. 푸시 구독을 만들지 못했어요. 기기 설정에서 푸시 메시지가 허용됐는지 확인하고 다시 시도하세요.",
     brave: "이 기기에는 알림이 오지 않아요. Brave가 푸시 구독을 만들지 않았어요. Brave 개인정보 설정에서 \"Use Google services for push messaging\"을 켜고 다시 시도하세요.",
     refused: "푸시 서비스가 이 기기로 보낸 마지막 알림을 거부했어요. 알림을 다시 켜면 새 주소를 받아요.",
@@ -41,13 +46,14 @@ const putAway = (): string[] => { const kept = saved(AWAY); return Array.isArray
 type Found = Notices & { alerts: Awaited<ReturnType<typeof alertTrouble>> };
 interface Line { name: string; text: ReactNode; does?: ReactNode; /** The device it is about. */ device?: string }
 
+const inShell = (word: string): string => /^[\w.-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 const LINK = "relative font-medium text-accent touch:before:absolute touch:before:-inset-x-1 touch:before:-inset-y-3.5";
 
 /**
  * What whoever uses this PC or this device ought to know and no row of the list tells: one line at its foot, the
  * weightiest first, and the next one once that is put away. `newHere`: they know the earlier screens, and not yet that these are new.
  */
-export function Notice({ pc, newHere }: { pc: PcView; newHere: boolean }) {
+export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[]; newHere: boolean }) {
   const { address } = pc, live = pc.connection === "live";
   const [found, setFound] = useState<Found | null>(null), [away, setAway] = useState(() => newHere && recall(TOLD) === null ? putAway() : [...putAway(), NEW]);
   const [turning, setTurning] = useState(false), [asked, ask] = useState(0);
@@ -64,8 +70,8 @@ export function Notice({ pc, newHere }: { pc: PcView; newHere: boolean }) {
       setFound(now);
       // what is so no longer is told again if it comes back
       const told = new Set(linesOf(now).map(({ name }) => name)), kept = putAway();
-      // a device and a version come once. Another window may not be told of that device, and while a newer one is looked for there is none
-      const holds = (name: string): boolean => told.has(name) || /^(?:device|version):/.test(name) || (alerts === undefined && name.startsWith("alerts:")), still = kept.filter(holds);
+      // a device and a version come once. Another window may not be told of that device, and while a newer one is looked for there is none; and a PC may be away
+      const holds = (name: string): boolean => told.has(name) || /^(?:device|version|lost|logout):/.test(name) || (alerts === undefined && name.startsWith("alerts:")), still = kept.filter(holds);
       if (still.length < kept.length) remember(AWAY, JSON.stringify(still));
       setAway((put) => [...new Set([...still, ...put.filter((name) => name === NEW || holds(name))])]);
     };
@@ -92,10 +98,13 @@ export function Notice({ pc, newHere }: { pc: PcView; newHere: boolean }) {
     setTurning(true);
     turn().catch((error: unknown) => { console.warn(error); }).finally(() => { setTurning(false); ask((n) => n + 1); });
   }}>{turning ? WORDS.turning : WORDS.again}</button> : settings(WORDS.alerts, "alerts");
+  const whose = ({ name }: PcView): string => pcs.length > 1 ? `${name}: ` : "";
   function linesOf({ open, devices, version, alerts }: Found): Line[] {
     return [
       ...open !== undefined ? [{ name: `open:${open}`, text: WORDS.open(open), does: settings(WORDS.devices, "environments") }] : [],
       ...devices.map(({ id, name, at, by }) => { const line = { name: `device:${id}`, device: id }; return { ...line, text: WORDS.joined(name, clock(at), by), does: settings(WORDS.devices, "environments", line) }; }),
+      ...pcs.flatMap((one) => { const lost = pcOf(one)?.lost; return lost === undefined ? [] : [{ name: `lost:${one.address}:${lost}`, text: whose(one) + WORDS.lost(clock(lost)) }]; }),
+      ...pcs.flatMap((one) => { const ends = pcOf(one)?.logout; return ends ? [{ name: `logout:${one.address}`, text: <>{whose(one)}{WORDS.logout}<code className="font-mono select-all">sudo loginctl enable-linger -- {ends.user === null ? "<user>" : inShell(ends.user)}</code></> }] : []; }),
       ...alerts === "unmade" ? [{ name: "alerts:unmade", text: "brave" in navigator ? WORDS.brave : WORDS.unmade, does: again(turnOn) }] : [],
       ...alerts === "refused" ? [{ name: "alerts:refused", text: WORDS.refused, does: again(turnOnAnew) }] : [],
       // nothing here puts it on: that is asked for where one reads what it brings

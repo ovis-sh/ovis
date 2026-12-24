@@ -23,6 +23,9 @@ const Terminal = z.object({
 });
 type Terminal = z.infer<typeof Terminal>;
 const Terminals = z.object({ terminals: z.array(Terminal) });
+/** `holder`: the process that holds the programs of the terminals. An older one tells of neither. */
+const Server = z.object({ version: z.string(), holder: z.nullish(z.object({ instance: z.string() })), keeps_running_after_logout: z.nullish(z.boolean()), logout_linger_user: text });
+const Ended = z.object({ terminals: z.array(z.object({ address: z.string(), reason: text, finished_ms: z.nullish(z.number()) })) }), TOLD_MS = 24 * 3_600_000;
 /** `version` is what it is written back with: herdr-core refuses that where somebody else has written it since. */
 const Document = z.object({ value: z.optional(z.unknown()), version: z.number() });
 
@@ -168,6 +171,16 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
   const { ask, placeOf }: Line = machine ? lineTo(socket, machine) : ownLine(socket);
   let first: FirstTurns = new Map();
   const places = new Homes();
+  let holder: string | null | undefined, lost = 0;
+  /** When a holder died last. Only where there is another one, or none any more, the terminals that have ended are asked for. */
+  const lostAt = async (now: string | null): Promise<number> => {
+    if (now !== holder) {
+      const { terminals } = Ended.parse(await ask("terminal.list", { all: true }));
+      lost = Math.max(0, ...terminals.map(({ address, reason, finished_ms }) => reason === "holder_lost" && !address.includes("/") ? finished_ms ?? 0 : 0));
+      holder = now;
+    }
+    return lost;
+  };
   const look = async (): Promise<Seen> => {
     // the documents before the terminals: so none is missing that whoever wrote them had
     const [app, own] = await Promise.all(["herdr-app", "ovis-layout"].map(async (name) => Document.parse(await ask("doc.get", { name }))));
@@ -181,8 +194,12 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
   return {
     kind: "herdr-core", tellsBackground: true, ...machine && { elsewhere: machine.name },
     async read() {
-      const [{ workspaces, tabs, panes, marks }, status] = await Promise.all([look(), ask("server.status")]);
-      return { version: (status as { version: string }).version, workspaces, tabs, panes, marks };
+      const [{ workspaces, tabs, panes, marks }, said] = await Promise.all([look(), ask("server.status")]);
+      const status = Server.parse(said), lost = machine ? 0 : await lostAt(status.holder?.instance ?? null);
+      return {
+        version: status.version, workspaces, tabs, panes, marks,
+        ...status.keeps_running_after_logout === false ? { logout: { user: status.logout_linger_user || null } } : {}, ...Date.now() - lost < TOLD_MS ? { lost } : {},
+      };
     },
     async worktrees(id) {
       const { workspaces } = await look(), workspace = workspaces.find((one) => one.id === id);

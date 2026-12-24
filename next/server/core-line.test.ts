@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, setSystemTime } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,4 +46,18 @@ it("types only into the machine it was opened for: a name may be another one's b
   access.abort();
   await expect(late).rejects.toThrow("aborted");
   expect(calls).toHaveLength(2);
+});
+
+it("tells whose programs end with the last login, and when all did at once: asked for only where another process holds them", async () => {
+  const died = Date.now() - 60_000, now = (more: object) => ({ version: "0.1.23", ...more });
+  const { socket, calls, all } = hub({ "doc.get": { version: 0 }, "server.status": now({ holder: { instance: "a" } }), "terminal.list": { terminals: [terminal("t1", { state: "finished", reason: "exited", finished_ms: died })] } });
+  const here = core(socket), told = async () => { const { logout, lost } = await here.read(); return { logout, lost }; }, asked = () => calls.filter(({ params }) => params["all"]).length;
+  expect([await told(), await told(), asked()]).toEqual([{ logout: undefined, lost: undefined }, { logout: undefined, lost: undefined }, 1]);
+  all["server.status"] = now({ holder: null, keeps_running_after_logout: false, logout_linger_user: "me" });
+  all["terminal.list"] = { terminals: [terminal("t2", { state: "finished", reason: "holder_lost", finished_ms: died }), terminal("lab/t1", { state: "finished", reason: "holder_lost", finished_ms: died + 1 })] };
+  expect([await told(), await told(), asked()]).toEqual([{ logout: { user: "me" }, lost: died }, { logout: { user: "me" }, lost: died }, 2]);
+  // the next day it is no news
+  setSystemTime(died + 25 * 3_600_000);
+  expect(await told()).toEqual({ logout: { user: "me" }, lost: undefined });
+  setSystemTime();
 });
