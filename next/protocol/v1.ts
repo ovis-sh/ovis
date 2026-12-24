@@ -96,6 +96,8 @@ export const Pane = z.object({
   background: z.optional(z.boolean()),
   /** What somebody called it or its tab, else what its agent calls the conversation, else its folder's name. */
   title: z.string(),
+  /** Somebody gave the pane itself its title, which a change `name` to "" takes away again. */
+  named: z.optional(z.literal(true)),
   /** What its agent calls the conversation, where that is not the title. */
   topic: z.optional(z.string()),
   folder: z.string(),
@@ -375,6 +377,7 @@ export type Detail = z.infer<typeof Detail>;
  *              far as the runtime tells: herdr-core knows nothing of one on a machine it has lost, and neither checks
  *              again as it closes, so what happens in that same moment is not seen
  *   name       what a pane is called; "" gives it back the name it had by itself
+ *   place_tab  a tab goes before another one of its workspace; null: behind them all
  *   share      another share for one split of a tab. `path` leads to it: false for `first`, true for `second`
  *   alone      a pane gets all of its tab, or the others are shown again
  */
@@ -392,6 +395,8 @@ export const Change = z.discriminatedUnion("do", [
   z.object({ do: z.literal("close_tab"), tab: id }),
   z.object({ do: z.literal("name"), pane: id, name: z.string().check(z.trim(), z.maxLength(200)) }),
   z.object({ do: z.literal("name_tab"), tab: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
+  z.object({ do: z.literal("name_workspace"), workspace: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
+  z.object({ do: z.literal("place_tab"), tab: id, before: z.nullable(id) }),
   z.object({ do: z.literal("share"), tab: id, path: z.array(z.boolean()), share: z.number().check(z.gt(0), z.lt(1)) }),
   z.object({ do: z.literal("alone"), pane: id, on: z.boolean() }),
 ]);
