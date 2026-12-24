@@ -255,7 +255,12 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     const press = pressed;
     if (event.button !== 0 || !press) return;
     pressed = null;
-    if (text.hasSelection()) { options.marked(marked()); return; }
+    if (text.hasSelection()) {
+      // two presses on an empty place mark blanks alone: what was copied before stays
+      const words = marked();
+      if (words) options.marked(words);
+      return;
+    }
     const cell = cellAt(event);
     // let go where it was pressed it was a click, which the program gets as it would have without us
     if (!press.click || !(event.target instanceof Element) || !term.element!.contains(event.target) || cell.row !== press.cell.row || cell.col !== press.cell.col) return;

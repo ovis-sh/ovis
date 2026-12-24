@@ -3,7 +3,7 @@ import { type MouseEvent, type PointerEvent, type ReactNode, useEffect, useLayou
 import { clearSentHistory, createKeyRepeat, isRepeatableKeyBarItem, type KeyBarItem, keyBarItemId, keyBarItemLabel, sentHistory, type StickyModifiers, subscribeSentHistory } from "../../../packages/terminal/index.ts";
 import { settings } from "../settings.ts";
 import { type Use, use } from "../used.ts";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import type { Shown, TerminalBox } from "./box.ts";
 import { keepKeyboard, useKeyboardUp } from "./keyboard.ts";
 import { terminalSettings } from "./settings.ts";

@@ -1,7 +1,7 @@
 import { type Handles, HERDR_MOUSE_SCROLL_LINES, type Link, type ModifierLatch, NO_MODIFIER_LATCH, openTerminal, releaseLatched, type StickyModifiers, stepModifier, type TerminalView } from "../../../packages/terminal/index.ts";
 import { copy } from "../copy.ts";
 import { touch } from "../settings.ts";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { type Grid, TerminalConnection } from "./connection.ts";
 import { type Count, Finder } from "./finder.ts";
 import { keyboardIsUp, keyboardTakes } from "./keyboard.ts";
@@ -180,6 +180,8 @@ export class TerminalBox {
 
   /** Says what was typed and did not arrive, once the Enter of the last line is out too. */
   async close(): Promise<string> {
+    // a key that leads away takes the terminal along with the syllable Safari still composes in it
+    this.view.commit();
     this.#closed = true;
     this.#touch?.detach();
     for (const undo of this.#off) undo();
