@@ -33,8 +33,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   "a double tap does not answer the next question": { async walk({ page, pc, open }) {
     pc.onAnswer = () => { pc.gone("question:q1"); if (pc.typed.length === 1) pc.put({ ...push("q2"), text: "Delete everything?" }); };
     await open();
-    await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     const { x, y } = (await option(page, 1).boundingBox())!;
     for (let i = 0; i < 4; i++) { await page.touchscreen.tap(x + 20, y + 20); await Bun.sleep(50); }
     await see(page.getByText("Delete everything?"));
@@ -504,9 +503,20 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await until(() => pc.typed.length === 1);
     await see(chip.filter({ hasText: "2 comments on the reply" }));
     await chip.first().tap();
-    await page.getByRole("button", { name: "Remove comment", exact: true }).first().tap();
+    await page.getByRole("button", { name: /^Remove comment: / }).first().tap();
     await see(chip.filter({ hasText: "1 comment on the reply" }));
     await page.keyboard.press("Escape");
+    // what an agent wrote is not put behind a command, which would run it
+    await box(page).fill("!ls");
+    await select("고쳤습니다.");
+    equal(await page.getByRole("button", { name: "Quote", exact: true }).getAttribute("aria-disabled"), "true");
+    await box(page).fill("하나 더");
+    // the old client is sending it: it goes out once
+    const sending = "localStorage['ovis:composer-sending:ovis:composer-draft:pay']";
+    await page.evaluate(`${sending} = JSON.stringify({ sent: "", at: Date.now() })`);
+    await box(page).fill("하나");
+    await see(page.getByText("1 comment waiting"));
+    await page.evaluate(`delete ${sending}`);
     await box(page).fill("하나 더");
     await select("고쳤습니다.");
     await page.getByRole("button", { name: "Quote", exact: true }).tap();
@@ -636,7 +646,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual(await names(), all);
     // by its name, its branch, and the agents in it; a worktree is found below its folder
     await page.getByRole("button", { name: "Search" }).tap();
-    for (const [word, found] of [["landing", ["landing"]], ["refund-page", ["checkout-api", "환불 화면"]], ["재고", ["checkout-api", "brave-valley"]], ["재시도", ["checkout-api"]]] as const) {
+    for (const [word, found] of [["landing", ["landing"]], ["refund-page", ["checkout-api", "환불 화면"]], ["재고", ["checkout-api", "brave-valley"]], ["재시도", ["checkout-api"]], ["backoff", ["checkout-api"]], ["영수증", ["checkout-api", "환불 화면"]]] as const) {
       await page.getByRole("searchbox").fill(word);
       deepEqual(await names(), found);
     }
@@ -664,6 +674,8 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     // what was looked at is at rest
     const agents = page.locator(".agents");
     await agents.getByRole("button", { name: "Agents" }).tap();
+    // what a person called it comes first, then what the agent calls it
+    await see(agents.getByRole("link", { name: /^재시도 테스트\s*Backoff in the payment client · checkout-api/ }));
     await see(agents.getByRole("link", { name: "내보내기 버튼" }).getByRole("img", { name: "Done" }));
     await agents.getByText("내보내기 버튼").tap();
     await see(page.getByRole("heading", { name: "내보내기 버튼" }));
@@ -1362,10 +1374,17 @@ async function written(page: Page): Promise<void> {
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
 const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
 
+/** A card takes no press until it has been there long enough to be read, which a slow machine counts from later on. */
+async function ready(what: Locator): Promise<void> {
+  await see(what);
+  await until(async () => await what.getAttribute("aria-disabled") !== "true");
+}
+
 /** Taps once the card has been there long enough to be read. */
 async function tap(what: Locator): Promise<void> {
   await see(what);
   await Bun.sleep(700);
+  await ready(what);
   await what.tap();
 }
 

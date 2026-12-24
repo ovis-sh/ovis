@@ -6,7 +6,7 @@ import { More } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
 import { t } from "../words.ts";
 import { copy } from "./code.tsx";
-import { MOST, quoted } from "./comments.ts";
+import { isCommand, MOST, quoted } from "./comments.ts";
 import { Markdown } from "./markdown.tsx";
 import { more } from "./more-words.ts";
 
@@ -67,14 +67,15 @@ const ACT = "min-h-8.5 rounded-sm px-2 text-xs text-dim hover:bg-hover hover:tex
 
 function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts }) {
   const { id, exchanges } = side, now = exchanges.at(-1)!, answers = exchanges.filter(({ said }) => said && "answer" in said) as { question: string; said: { answer: string; retold?: true } }[];
-  const [whole, setWhole] = useState(0), [long, setLong] = useState(false), [copied, setCopied] = useState(0), [next, setNext] = useState(""), [full, setFull] = useState(false);
+  const [whole, setWhole] = useState(0), [long, setLong] = useState(false), [copied, setCopied] = useState(0), [next, setNext] = useState(""), [refused, setRefused] = useState<string | null>(null);
   const answer = useRef<HTMLDivElement>(null), narrow = useNarrow(), n = exchanges.length, text = now.said && "answer" in now.said ? now.said.answer : null;
   useLayoutEffect(() => { if (answer.current && whole !== n) setLong(answer.current.scrollHeight > answer.current.clientHeight + 1); }, [text, whole, n]);
   const add = (): void => {
     const words = drafts.of(chat).text.trimEnd(), said = answers.map(({ question, said }) => quoted(`/btw ${question}\n${said.answer}`)).join("\n"), text = words ? `${words}\n\n${said}` : said;
-    // never cut: what does not fit whole leaves the box as it was
-    setFull(text.length > MOST);
-    if (text.length > MOST) return;
+    // never cut, nor put behind a command, which would run it: then the box stays as it was
+    const why = isCommand(words) ? more.noQuote : text.length > MOST ? more.sideTooLong : null;
+    setRefused(why);
+    if (why) return;
     drafts.put(chat, { ...drafts.of(chat), text });
     answer.current?.closest(".composer")?.querySelector("textarea")?.focus({ preventScroll: true });
   };
@@ -112,7 +113,7 @@ function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts
         <div ref={answer} className={`says flex-none [--chat-size:.875rem] ${whole === n ? "" : "max-h-22 overflow-hidden"}`}><Markdown text={text} /></div>
         {long && whole !== n && <button type="button" className="self-start rounded-sm pr-2 text-xs text-dim hover:bg-hover hover:text-text touch:min-h-11" onClick={() => setWhole(n)}>{t.showMore}</button>}
       </>}
-      {full && <p className="text-xs text-notice" role="alert">{more.sideTooLong}</p>}
+      {refused && <p className="text-xs text-notice" role="alert">{refused}</p>}
       {answers.length > 0 && n < EXCHANGES && <form className="flex items-center rounded-md border border-line-strong bg-input pl-3 focus-within:border-accent" onSubmit={follow}>
         <input className="min-w-0 flex-1 bg-transparent text-base text-text outline-none touch:text-lg" value={next} onChange={({ target }) => setNext(target.value)} placeholder={more.followUp} aria-label={more.followUp} maxLength={LONGEST} enterKeyHint="send" />
         <button type="submit" className="grid size-8.5 flex-none place-items-center text-dim hover:text-strong disabled:opacity-40 touch:size-11" aria-label={more.sendFollowUp} title={more.sendFollowUp} disabled={!now.said || !next.trim()}><ArrowUp size={14} /></button>

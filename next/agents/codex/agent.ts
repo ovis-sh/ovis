@@ -20,4 +20,11 @@ export const codex: Agent = {
   runs, models, limits, aside, records, staysAtWork: true,
   commands: async () => Object.entries(COMMANDS).map(([name, about]) => ({ name, about })),
   queueKey: "tab",
+  // "<name> | <folder>", or the folder alone; and in turns "[ ! ] Action Required" and "[ . ] Action Required"
+  topic(title) {
+    if (/^\[ [!.] \] /.test(title)) return undefined;
+    const at = title.lastIndexOf(" | ");
+    // a person can have it leave the folder out
+    return at > 0 ? title.slice(0, at) : /\s/.test(title) ? title : null;
+  },
 };

@@ -1,11 +1,15 @@
 import { useSyncExternalStore } from "react";
+import { later } from "../later.ts";
 import { recall, remember } from "../remember.ts";
 
+/** What selects, writes and shows them. */
+export const usePassage = later(() => import("./passage.tsx"));
+
 /** What somebody has to say on a passage of a reply or of a diff. It goes out with their next message, the passage before it as a quote. */
-export interface Comment { id: string; quote: string; comment: string; source?: "diff"; /** The old client is sending it. */ heldFor?: { at: number } }
+export interface Comment { id: string; quote: string; comment: string; source?: "diff"; /** The old client is sending it. */ heldFor?: { draft: string; at: number } }
 
 /** The old client's, under its keys: what waits in one waits in the other. */
-const KEPT = "ovis:reply-comments:", HELD_MS = 120_000;
+const KEPT = "ovis:reply-comments:", SENDING = "ovis:composer-sending:", DRAFT = "ovis:composer-draft:", LEASE_MS = 120_000;
 /** `chat` names a pane as its draft does: the address of its PC, `|`, its id. */
 export function keyOf(chat: string): string {
   const [, pc, pane] = /^(?:\/pc\/([^/|]+))?\|(.*)$/s.exec(chat)!;
@@ -25,7 +29,7 @@ export function commentsOf(chat: string): readonly Comment[] {
 }
 
 const changed = new Set<() => void>(), tell = (): void => { for (const told of changed) told(); };
-window.addEventListener("storage", ({ key }) => { if (key === null || key.startsWith(KEPT)) tell(); });
+window.addEventListener("storage", ({ key }) => { if (key === null || key.startsWith(KEPT) || key.startsWith(SENDING)) tell(); });
 const subscribe = (told: () => void): (() => void) => { changed.add(told); return () => { changed.delete(told); }; };
 export const useComments = (chat: string): readonly Comment[] => useSyncExternalStore(subscribe, () => commentsOf(chat));
 
@@ -46,9 +50,22 @@ function write(chat: string, comments: readonly Comment[]): boolean {
 /** As many characters as the old client lets a message have. */
 export const MOST = 20_000;
 
+/** When the old client began to send this draft, if that is still on its way: the comments with it are still written here. */
+function leased(draft: string): number | null {
+  try { const { at } = JSON.parse(recall(SENDING + draft) ?? "{}"); return Date.now() - at < LEASE_MS ? at : null; } catch { return null; }
+}
+/** On their way in a message that is not written down yet. */
+const going = new Set<string>();
+export const isCommand = (text: string): boolean => /^\s*[/!]/.test(text);
 /** Those that go out with `text`. A command is no command any more after a quote. */
-export const goWith = (comments: readonly Comment[], text: string): readonly Comment[] =>
-  /^\s*[/!]/.test(text) ? NONE : comments.filter(({ heldFor }) => !(Date.now() - (heldFor?.at ?? 0) < HELD_MS));
+export const goWith = (chat: string, text: string): readonly Comment[] => isCommand(text) || leased(keyOf(chat).replace(KEPT, DRAFT)) !== null ? NONE
+  : commentsOf(chat).filter(({ id, heldFor }) => !going.has(id) && !(heldFor && leased(heldFor.draft) === heldFor.at));
+/** They leave once the message they went with is kept. */
+export function went(chat: string, comments: readonly Comment[], kept: Promise<void>): void {
+  if (comments.length === 0) return;
+  for (const { id } of comments) going.add(id);
+  void kept.then(() => { dropComments(chat, comments); for (const { id } of comments) going.delete(id); });
+}
 
 export const quoted = (text: string): string => text.replace(/\r\n?/g, "\n").replace(/^\s*\n|\s+$/g, "").split("\n").map((line) => line.trim() ? `> ${line}` : ">").join("\n");
 export const withComments = (comments: readonly Comment[], text: string): string =>

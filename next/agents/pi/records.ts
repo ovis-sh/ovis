@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Records } from "../agent.ts";
 import type { Runs } from "../../protocol/v1.ts";
-import { type Json, jsonlRecords, type NoteKind, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, type NoteKind, patched, type Told } from "../jsonl.ts";
 import { modelOf } from "./models.ts";
 
 /** A file's folder is named after the one pi ran in, `/` as `-`: whole in pi's own, from the home folder on in omp's. */
@@ -87,8 +87,13 @@ const ran = (model: Runs["model"]): Told[] => model ? [{ type: "runs", runs: { m
 
 const EDITS = /^(?:edit|write|apply_patch)$/;
 /** omp and OmO name the files of an edit in its result, each in its own way. */
-const editedBy = ({ path, resolvedPath, perFileResults, result }: Json): unknown[] | undefined =>
-  perFileResults?.filter((one: Json) => !one["isError"]).map((one: Json) => one["path"]) ?? result?.appliedFiles ?? (resolvedPath ?? path ? [resolvedPath ?? path] : undefined);
+const editedBy = ({ perFileResults, result, operation, ...details }: Json): unknown[] | "added" | undefined => {
+  if (result?.details?.appliedOperations) return result.details.appliedOperations.flatMap(({ preview }: Json) => patched(preview.operation, preview.filePath, preview.movePath));
+  if (operation === "add") return "added";
+  const files = (perFileResults ?? [details]) as Json[];
+  return files.some(({ path, resolvedPath }) => resolvedPath ?? path)
+    ? files.flatMap(({ isError, op, sourcePath, path, resolvedPath }) => isError ? [] : patched(op, sourcePath ?? resolvedPath ?? path, sourcePath && path)) : undefined;
+};
 
 /** Each line names the one it follows. What works beside the conversation writes lines that nothing follows. */
 const place = (line: Json) => typeof line["id"] !== "string" || line["type"] === "model_usage" ? null : line["type"] === "session" ? { id: "", parent: null, prompt: false } : {

@@ -2,7 +2,7 @@ import { ArrowUp, ChevronsRight, File as FileIcon, Plus, Square, X } from "lucid
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Commands, type Pane, type Question } from "../protocol/v1.ts";
 import { askedIn, FRESH_MS } from "./card.tsx";
-import { dropComments, goWith, useComments, withComments } from "./chat/comments.ts";
+import { goWith, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import type { Drafts } from "./drafts.ts";
 import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
@@ -10,7 +10,7 @@ import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
 import { settings } from "./settings.ts";
 import { t } from "./words.ts";
 
-const usePassage = later(() => import("./chat/passage.tsx")), useAside = later(() => import("./chat/aside.tsx"));
+const useAside = later(() => import("./chat/aside.tsx"));
 
 /** Where a keyboard is at hand a pane is opened to write to it. */
 const typing = matchMedia("(pointer: fine) and (min-width: 769px)");
@@ -39,7 +39,7 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 contrast-more:bg-raised contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, drafts, draftKey, model, asked, conversation, send }: { address: string; pane: Pane; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => void }) {
+export function Composer({ address, pane, drafts, draftKey, model, asked, conversation, send }: { address: string; pane: Pane; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void> }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
@@ -48,7 +48,9 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
   /** Why what was typed to a question went nowhere. */
   const [refused, setRefused] = useState<string | null>(null);
   const empty = !draft.text.trim() && draft.files.length === 0;
-  const comments = useComments(draftKey), carried = asked ? [] : goWith(comments, draft.text), nothing = empty && carried.length === 0, passage = usePassage();
+  const comments = useComments(draftKey), passage = usePassage();
+  // none goes before somebody could see that it waits
+  const waiting = (text: string) => asked || !passage ? [] : goWith(draftKey, text), carried = waiting(draft.text), nothing = empty && carried.length === 0;
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
 
   const [commands, setCommands] = useState<readonly Command[]>([]);
@@ -135,9 +137,8 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
     write("", []);
   };
   const say = (text: string, files: readonly File[]): void => {
-    const first = goWith(comments, text);
-    send(withComments(first, text), files);
-    dropComments(draftKey, first);
+    const first = waiting(text);
+    went(draftKey, first, send(withComments(first, text), files));
   };
 
   /** A double tap sends once, also where another chip has come under the finger. */

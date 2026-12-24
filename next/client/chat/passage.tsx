@@ -1,9 +1,9 @@
 import { Popover } from "@base-ui/react/popover";
 import { MessageSquarePlus, MessageSquareQuote, Quote, X } from "lucide-react";
-import { type KeyboardEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Drafts } from "../drafts.ts";
 import { useKey, written } from "../keys.ts";
-import { type Comment, addComment, dropComments, keyOf, MOST, quoted } from "./comments.ts";
+import { type Comment, addComment, dropComments, isCommand, keyOf, MOST, quoted } from "./comments.ts";
 import { more } from "./more-words.ts";
 
 const EDGE = 8, OFFER_W = 148, FORM_W = 360, FORM_H = 220;
@@ -26,18 +26,19 @@ function selectedIn(chat: HTMLElement): string | null {
     rest.setEnd(range.endContainer, range.endOffset);
     if (rest.toString().trim()) return null;
   }
-  const text = selection.toString().trim();
-  return text || null;
+  const text = selection.toString();
+  return text.trim() ? text : null;
 }
 
 interface Placed { quote: string; left: number; top: number }
 
 /** Words not saved yet, by what they are about: for this tab, also when the page is loaded anew. The old client's. */
+const halves = new Map<string, string>();
 const draftOf = (chat: string, quote: string) => {
   const key = `ovis:reply-comment-draft:${keyOf(chat)}\n${quote}`;
   return {
-    read: (): string => { try { return sessionStorage.getItem(key) ?? ""; } catch { return ""; } },
-    write: (text: string): void => { try { if (text) sessionStorage.setItem(key, text); else sessionStorage.removeItem(key); } catch { /* until it is closed */ } },
+    read: (): string => { try { return halves.get(key) ?? sessionStorage.getItem(key) ?? ""; } catch { return ""; } },
+    write: (text: string): void => { halves.set(key, text); try { if (text) sessionStorage.setItem(key, text); else sessionStorage.removeItem(key); } catch { /* until it is closed */ } },
   };
 };
 
@@ -60,6 +61,7 @@ export function Passage({ chat, scroller, drafts }: { chat: string; scroller: Re
     setOffer({ quote, left: within((mouse?.x ?? last.right) - box.left - OFFER_W / 2, box.width - OFFER_W - EDGE), top: within(top - box.top, bottom - box.top - height) });
   }, [scroller]);
 
+  const lift = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
     const down = (event: PointerEvent): void => {
       if (!scroller.current?.contains(event.target as Node)) return;
@@ -68,6 +70,8 @@ export function Passage({ chat, scroller, drafts }: { chat: string; scroller: Re
       pointer.current = null;
     };
     const up = ({ clientX, clientY }: PointerEvent): void => {
+      // a finger that left the offer pressed nothing
+      if (pressing.current) lift.current = setTimeout(() => { pressing.current = false; place(); }, 500);
       if (!dragging.current) return;
       dragging.current = false;
       pointer.current = { x: clientX, y: clientY };
@@ -80,17 +84,29 @@ export function Passage({ chat, scroller, drafts }: { chat: string; scroller: Re
     return () => { for (const [name, listener] of heard) document.removeEventListener(name, listener as EventListener, true); };
   }, [scroller, place]);
 
-  const text = drafts.of(chat).text, quote = offer && `${text}${!text || text.endsWith("\n\n") ? "" : text.endsWith("\n") ? "\n" : "\n\n"}${quoted(offer.quote)}\n\n`, fits = quote !== null && quote.length <= MOST;
+  const cited = (): string => { const { text } = drafts.of(chat); return `${text}${!text || text.endsWith("\n\n") ? "" : text.endsWith("\n") ? "\n" : "\n\n"}${quoted(offer!.quote)}\n\n`; };
+  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(chat).text);
+  // after a `!` what an agent wrote would be run
+  const why = !offer ? null : isCommand(draft) ? more.noQuote : cited().length > MOST ? more.tooLong : null, fits = why === null;
+  const pressed = (): void => { clearTimeout(lift.current); pressing.current = false; };
+  const composer = (): HTMLTextAreaElement | null => layer.current!.closest(".chat")!.parentElement!.querySelector(".composer textarea");
   const intoMessage = (): void => {
-    pressing.current = false;
-    if (!fits) return;
+    pressed();
+    if (!fits || !offer) return;
+    const text = cited();
     setOffer(null);
     getSelection()?.removeAllRanges();
-    const field = layer.current!.closest(".chat")!.parentElement!.querySelector<HTMLTextAreaElement>(".composer textarea");
+    const field = composer();
     // while the finger is still counted, or an iPhone shows no keyboard
     field?.focus();
-    drafts.put(chat, { text: quote, files: drafts.of(chat).files });
+    drafts.put(chat, { ...drafts.of(chat), text });
     requestAnimationFrame(() => { field?.setSelectionRange(field.value.length, field.value.length); if (field) field.scrollTop = field.scrollHeight; });
+  };
+  /** With a keyboard one goes on where the form was opened, or at the message the comment goes with. */
+  const closed = (saved: boolean): void => {
+    setForm(null);
+    if (saved) getSelection()?.removeAllRanges(); else place();
+    if (!touch.current) requestAnimationFrame(() => (layer.current?.querySelector<HTMLElement>("[data-comment]") ?? composer())?.focus({ preventScroll: true }));
   };
   useKey("quote", offer && !form && fits ? intoMessage : undefined);
 
@@ -98,14 +114,14 @@ export function Passage({ chat, scroller, drafts }: { chat: string; scroller: Re
   return (
     <div className="pointer-events-none absolute inset-0 z-10" ref={layer}>
       {offer && !form && <>
-        {!fits && <p className="absolute inset-x-2 top-2 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-center text-sm text-strong shadow-menu" role="status">{more.tooLong}</p>}
+        {!fits && <p className="absolute inset-x-2 top-2 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-center text-sm text-strong shadow-menu" role="status">{why}</p>}
         <div role="group" aria-label={more.selection} className="pointer-events-auto absolute flex overflow-hidden rounded-full border border-hair-strong bg-pop shadow-menu select-none [-webkit-touch-callout:none]" style={{ left: offer.left, top: offer.top }}
           onMouseDown={(event) => event.preventDefault()} onPointerDown={() => { pressing.current = true; }} onPointerCancel={() => { pressing.current = false; }}>
           <button type="button" className={button} aria-disabled={!fits} title={key ? `${more.quoteIt} (${key})` : more.quoteIt} onClick={intoMessage}><Quote size={15} />{more.quote}</button>
-          <button type="button" className={`${button} justify-center border-l border-hair text-dim`} aria-label={more.comment} title={more.comment} onClick={() => { pressing.current = false; setForm(offer); setOffer(null); }}><MessageSquarePlus size={15} /></button>
+          <button type="button" className={`${button} justify-center border-l border-hair text-dim`} data-comment aria-label={more.comment} title={more.comment} onClick={() => { pressed(); setForm(offer); setOffer(null); }}><MessageSquarePlus size={15} /></button>
         </div>
       </>}
-      {form && <Form chat={chat} placed={form} layer={layer.current!} close={(saved) => { setForm(null); if (saved) getSelection()?.removeAllRanges(); else requestAnimationFrame(place); }} />}
+      {form && <Form chat={chat} placed={form} layer={layer.current!} close={closed} />}
     </div>
   );
 }
@@ -133,7 +149,7 @@ function Form({ chat, placed: { quote, left, top }, layer, close }: { chat: stri
   const button = "min-h-8.5 rounded-md px-4 text-sm font-medium touch:min-h-11";
   return (
     <form aria-label={more.commentOn} onSubmit={(event) => { event.preventDefault(); save(); }} onKeyDown={onKeyDown}
-      className="pointer-events-auto absolute grid gap-2 rounded-xl border border-hair-strong bg-pop p-3 shadow-menu" style={foot ? { left: EDGE, right: EDGE, bottom: EDGE + over(layer) } : { left: within(left, width - FORM_W - EDGE), top: within(top, height - FORM_H), width: FORM_W }}>
+      className="pointer-events-auto absolute grid gap-2 overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-pop p-3 shadow-menu" style={foot ? { left: EDGE, right: EDGE, bottom: EDGE + over(layer), maxHeight: `calc(100% - ${2 * EDGE + over(layer)}px)` } : { left: within(left, width - FORM_W - EDGE), top: within(top, height - FORM_H), width: FORM_W, maxHeight: `calc(100% - ${2 * EDGE}px)` }}>
       <Cited>{quote}</Cited>
       <textarea ref={field} rows={2} className="max-h-[30vh] min-h-17 resize-none rounded-md border border-line-strong bg-input px-3 py-2 text-base text-text outline-offset-0 [field-sizing:content] touch:text-lg" value={text} placeholder={more.addComment} aria-label={more.comment} onChange={({ target }) => { setText(target.value); draft.write(target.value); }} />
       {failed && <p className="text-xs text-blocked" role="alert">{more.notKept}</p>}
@@ -162,7 +178,7 @@ export function Comments({ chat, comments, wait }: { chat: string; comments: rea
             <ol className="divide-y divide-hair">{comments.map((one) => (
               <li key={one.id} className="flex items-start gap-2 p-3">
                 <div className="grid min-w-0 flex-1 gap-1"><Cited>{one.quote}</Cited><p className="text-sm break-words whitespace-pre-wrap text-text touch:text-lg">{one.comment}</p></div>
-                <button type="button" className={small} aria-label={more.removeComment} title={more.removeComment} onClick={() => dropComments(chat, [one])}><X size={14} /></button>
+                <button type="button" className={small} aria-label={`${more.removeComment}: ${one.comment}`} title={more.removeComment} onClick={() => dropComments(chat, [one])}><X size={14} /></button>
               </li>
             ))}</ol>
           </Popover.Popup>
