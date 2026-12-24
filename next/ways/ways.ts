@@ -3793,8 +3793,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // no worker keeps the files, as at an address without https, and what nobody waits for comes without the wait of a first visit
     await page.addInitScript("Object.defineProperty(navigator, 'serviceWorker', { value: { controller: {}, addEventListener() {}, register: () => new Promise(() => {}) } })");
     await open();
-    await until(() => pc.parts.some((path) => path.includes("/usage-")));
-    pc.lacks = /\/(?:usage|limits)-/;
+    // it is listed there once it has come
+    await until(() => page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => name.includes("/usage-"))));
+    pc.lacks = /\/usage-/;
     await page.getByRole("button", { name: "Show workspace list" }).click();
     await page.getByRole("button", { name: /^Subscription usage/ }).click();
     await see(page.getByRole("dialog", { name: "Subscription usage" }));
