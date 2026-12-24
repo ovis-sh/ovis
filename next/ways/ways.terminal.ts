@@ -1,6 +1,9 @@
 import { deepEqual, equal, notEqual, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
+import { panesIn } from "../protocol/shape.ts";
+import type { Shape } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
+import type { ScriptedTerminal } from "./terminal.ts";
 import { box, gone, see, show, tap, until, type Ways } from "./ways.ts";
 
 /** The program under it wants the mouse, as herdr always does. */
@@ -901,6 +904,49 @@ export const TERMINAL_WAYS: Ways = {
     await gone(right);
     ok(page.url().includes("/pane/pay"), page.url());
     await until(() => left.evaluate((pane) => pane.contains(document.activeElement) && document.activeElement!.matches("textarea, input, [contenteditable]")));
+  } },
+
+  "a pane that comes or goes moves the others, tells each terminal one size, and holds up nobody who types": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const retry = pc.entities.get("pane:retry")!;
+    /** The panes on the left, one under another. A PC tells of a new pane and its tab at once. */
+    const show = (first: Shape): void => pc.put(retry, { kind: "workspace", id: "checkout", name: "checkout-api", panes: [...panesIn(first), "export"], tabs: ["pay-tab"] },
+      { kind: "tab", id: "pay-tab", name: "All", shape: { split: "right", share: 0.5, first, second: { pane: "export" } }, alone: null });
+    show({ pane: "pay" });
+    pc.gone("question:q1", "tab:export-tab", "tab:retry-tab", "pane:retry");
+    pc.onChange = ({ do: what }) => {
+      if (what === "split") { show({ split: "down", share: 0.5, first: { pane: "pay" }, second: { pane: "retry" } }); return "retry"; }
+      if (what === "close") { show({ pane: "pay" }); pc.gone("pane:retry"); }
+      return null;
+    };
+    const [pay, side, below] = ["pay", "export", "retry"].map((pane) => { const terminal = pc.terminal(pane); terminal.print(`$ ${pane}`); return terminal; }) as [ScriptedTerminal, ScriptedTerminal, ScriptedTerminal];
+    const card = (name: string) => page.getByRole("region", { name, exact: true }).locator("> div"), left = card("결제 중복 막기"), added = card("재시도 테스트");
+    const moves = (): Promise<number> => left.evaluate((card) => card.getAnimations().length);
+    await open(TERMINAL);
+    await until(() => [pay, side].every(({ sizes }) => sizes.length > 0));
+    await Bun.sleep(300);
+    const told = pay.sizes.length, beside = side.sizes.length;
+    // it is caught on its way
+    await page.evaluate(() => { const own = Reflect.get(Element.prototype, "animate") as (this: Element, ...given: Parameters<Element["animate"]>) => Animation; Element.prototype.animate = function (...given) { const move = own.apply(this, given); move.pause(); return move; }; });
+    await left.getByRole("button", { name: "Split down" }).click();
+    await see(added);
+    await until(() => added.evaluate((card) => card.contains(document.activeElement)));
+    await page.keyboard.type("early");
+    await until(() => below.typed.includes("early"));
+    equal(await moves(), 1);
+    for (const card of [left, added]) await card.evaluate((card) => { for (const move of card.getAnimations()) move.play(); });
+    await until(async () => await moves() === 0);
+    await Bun.sleep(300);
+    deepEqual([pay, side, below].map(({ sizes }) => sizes.length), [told + 1, beside, 1]);
+    const [upper, lower] = [(await left.boundingBox())!, (await added.boundingBox())!];
+    deepEqual([await left.getAttribute("style"), await added.getAttribute("style"), lower.x, lower.width], ["", "", upper.x, upper.width]);
+    // whoever wants less movement has it where it belongs at once
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await added.getByRole("button", { name: "Close pane" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
+    await gone(added);
+    equal(await moves(), 0);
+    await until(() => pay.sizes.length === told + 2);
+    ok(!page.url().includes("/pane/retry"), page.url());
   } },
 
   "a chat stays in sight beside the pane one goes to, a drag is the last word on a split, and a close nobody can vouch for leads to nothing gone": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {

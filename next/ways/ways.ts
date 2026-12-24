@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Limit, Pane, Pc, Question } from "../protocol/v1.ts";
+import type { Limit, Pane, Pc, Question, Shape } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -968,6 +968,27 @@ export const WAYS: Ways = {
     ok(Math.abs(after - before) <= 2, `${before}, and with the older ones ${after}`);
   } },
 
+  "what is read in a chat stays where it is when the pane above it goes": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    const tab = (shape: Shape) => ({ kind: "tab" as const, id: "pay-tab", name: "Both", shape, alone: null });
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["export", "pay", "retry"], tabs: ["pay-tab", "retry-tab"] }, tab({ split: "down", share: 0.5, first: { pane: "export" }, second: { pane: "pay" } }));
+    pc.chats.set("pay", talk(...Array.from({ length: 90 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
+    await open("/next/pane/pay/chat");
+    await see(page.getByText("Line 89."));
+    const line = page.getByText("Line 60.");
+    await line.evaluate((line) => line.scrollIntoView());
+    await rest(line);
+    pc.put(tab({ pane: "pay" }));
+    await gone(page.getByRole("region", { name: "내보내기 버튼", exact: true }));
+    // with more room above, WebKit keeps the first row on the screen in its place and the others keep the last one
+    const before = await rest(line);
+    ok(await inView(line));
+    pc.say("pay", { type: "text", id: "new", at: Date.now(), text: "News\n\nand more\n\nand more" });
+    await page.getByText("News").waitFor({ state: "attached" });
+    const after = await rest(line);
+    ok(Math.abs(after - before) <= 2, `${before}, and after the news ${after}`);
+  } },
+
   "the chat follows the terminal to another conversation": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
@@ -1277,7 +1298,7 @@ export const WAYS: Ways = {
     await page.getByRole("link", { name: "Back" }).tap();
     await see(page.getByRole("link", { name: "README.md" }));
     // what panes and files are called stays behind the hash
-    deepEqual([past, asked.filter((path) => /pane|\.svg/.test(path) && !path.includes("/v1/"))], [[], []]);
+    deepEqual([past, asked.filter((path) => /pane|\.svg/.test(path) && !/\/v1\/|^\/next\/assets\//.test(path))], [[], []]);
   } },
 
   "a device that reaches several PCs by itself shows each once and by the name it has for it, and asks the one that is meant": { async walk({ page, pc, pcs, open }) {
