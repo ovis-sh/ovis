@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
 import { limits as codex } from "../agents/codex/limits.ts";
+import { placeOf } from "../agents/homes.ts";
 import { Limits } from "./limits.ts";
 
 const home = mkdtempSync(join(os.homedir(), ".next-limits-")), state = join(home, "ovis");
@@ -235,7 +236,31 @@ there("uses no key that was hidden while it was read, and the one that Codex has
   await sign("second");
   maker.mockImplementation((async (url: string) => { asked.push(url); return Response.json(OTHER); }) as unknown as typeof fetch);
   let looks = 0;
-  await read(new Limits(state, () => new Set(looks++ < 2 ? [] : ["codex:team"])));
-  expect([asked, looks > 2]).toEqual([[], true]);
+  await read(new Limits(state, () => new Set(looks++ < 5 ? [] : ["codex:team"])));
+  // the last look is after the key was read
+  expect([asked, looks > 5]).toEqual([[], true]);
   expect(await read(new Limits(state, () => new Set()))).toEqual([expect.stringMatching(/^codex\|.*\|team, session 0\.4, week 0\.1$/)]);
+});
+
+there("tells two keys without a name at one place apart, and knows a hidden one at another place", async () => {
+  for (const name of [".codex", ".claude", ".claude.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  const sign = (folder: string, key: string): Promise<number> => write(`${folder}/auth.json`, { tokens: { access_token: token({ key, "https://api.openai.com/auth": { chatgpt_account_id: "team" } }) } });
+  maker.mockImplementation((async (url: string) => { asked.push(url); return answers(url); }) as unknown as typeof fetch);
+  const hidden = new Set<string>(), limits = new Limits(state, () => hidden), of = (folder: string): string => `codex|${join(home, folder).toLowerCase()}|team`;
+  answers = () => Response.json(OTHER);
+  await sign(".codex", "mine");
+  expect(await read(limits)).toEqual([`${of(".codex")}, session 0.4, week 0.1`]);
+  answers = () => new Response("", { status: 500 });
+  await sign(".codex", "yours");
+  later = 2 * 60_000;
+  expect(await read(limits)).toEqual([`${of(".codex")}, down`]);
+  hidden.add(placeOf("codex", join(home, ".codex")));
+  later = 4 * 60_000;
+  expect(await read(limits)).toEqual([]);
+  asked = [];
+  rmSync(join(home, ".codex"), { recursive: true });
+  await sign(".codex-b", "yours");
+  later = 6 * 60_000;
+  expect(await read(limits)).toEqual([]);
+  expect(asked).toEqual([]);
 });
