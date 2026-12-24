@@ -80,6 +80,25 @@ it("is over for who looks where herdr cannot hold it again, so that they come ag
   await terminal.leave();
 });
 
+it("says that somebody else has it where nobody can look on, unless the pane is gone too", async () => {
+  const ends: (string | undefined)[] = [], refused = (says: string) => (_: unknown, __: unknown, took: (part: string) => void) => {
+    const over = Promise.withResolvers<void>();
+    queueMicrotask(() => { took(says); over.resolve(); });
+    return { over: over.promise, type() {}, size() {}, paint() {}, leave() {}, kill() {} };
+  };
+  for (const [watch, isThere] of [[undefined, true], [refused(""), true], [refused(""), false]] as const) {
+    let opened = false;
+    const terminal = await herdrTerminal({
+      size: async () => ({ columns: 80, rows: 24 }), place: async () => { if (opened && !isThere) throw new Error("no such pane"); opened = true; return ""; }, screen: async () => "", arrow: async () => {},
+      hold: refused("terminal attach failed: terminal term_0 already has an attached client; retry with --takeover"), ...watch && { watch },
+    }, null, false), ended = Promise.withResolvers<string | undefined>();
+    terminal.look({ screen() {}, print() {}, shown() {}, end: ended.resolve }, 0);
+    ends.push(await ended.promise);
+    expect(await terminal.giveWay!()).toBe(false);
+  }
+  expect(ends).toEqual(["taken", "taken", undefined]);
+});
+
 it("asks once a second at most what stands for reverse, and not of a cell that has changed meanwhile", async () => {
   let asked = 0, painted = 0, stands = "", print!: (screen: string) => void;
   const terminal = await herdrTerminal({
