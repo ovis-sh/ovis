@@ -5,7 +5,7 @@ import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
-import { cameAlone, go, isLeaving, led, onNavigate } from "./go.ts";
+import { cameAlone, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
@@ -87,6 +87,8 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     // its keyboard is for who types nowhere else, nor had begun to in the one before it
     if (last !== undefined) return go(opened.current = last, true, came || cameAlone() || document.activeElement !== document.body);
     if (came && missing) go(`${HOME}/`, true);
+    // the PC was removed here, and the list has gone without it now: before that its panes are still among what was looked at last
+    if (shown && !pc && removed.has(shown.at["pc"] ?? "")) { if (here) go(`${HOME}/`, true, true); else { remember(LAST, null); again((n) => n + 1); } }
     // from here on it stands there as one that somebody chose
     if (!came || missing || pc?.connection === "live") opened.current = undefined;
   });
