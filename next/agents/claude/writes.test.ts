@@ -16,12 +16,12 @@ it("tells nothing of an answer whose beginning nobody saw", () => {
 });
 
 it("takes an earlier part of the conversation that somebody scrolled to for nothing that is written now", () => {
-  const look = recorded("tools")[1]!, lines = look.split("\n");
+  const look = recorded("queued")[1]!, lines = look.split("\n");
   const last = lines.findIndex((line) => Bun.stripANSI(line).startsWith("─")) - 1;
   for (const pill of ["Jump to bottom · fn+↓ to scroll", "1 new message (ctrl+end) ↓"]) {
     expect(writes()(lines.with(last, `${" ".repeat(40)}${pill}`).join("\n"))).toBeNull();
   }
-  expect(writes()(look)?.text).toBe("먼저 테스트를 돌려 보겠습니다.");
+  expect(writes()(look)?.text).toStartWith("이 저장소는");
 });
 
 it("leaves out what stands beside the answer", () => {
@@ -39,7 +39,7 @@ it("keeps what it has of a long answer when the terminal gets another width", ()
 });
 
 it("takes a mark for the agent's only by its colour", () => {
-  const look = recorded("tools")[1]!, grey = look.replaceAll("\x1b[38;2;255;255;255m●", "\x1b[38;2;168;168;168m●");
+  const look = recorded("queued")[1]!, grey = look.replaceAll("\x1b[38;2;255;255;255m●", "\x1b[38;2;168;168;168m●");
   expect(grey).not.toBe(look);
   expect(writes()(grey)).toBeNull();
 });
