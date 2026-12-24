@@ -9,8 +9,9 @@ const KEYS = ["\x1b[98;5u", "\x1b[12640::98;5u", "\x1b[98;5:3u", "\x1b[98;69u", 
 
 type Say = Extract<TerminalWord, { type: "screen" }>;
 
-/** Somebody who looks at a terminal, and says so long after each part to have seen it: what it is told, and what was printed since its last whole screen began. */
-function look(terminals: Terminals, pane: string, query: Partial<Record<keyof TerminalQuery, string>> = {}, types = true, seesAfterMs = 0) {
+/** Somebody who looks at a terminal, and says so long after each part to have seen it, or `together` with those that came meanwhile: what it is told, and what was printed since its last whole screen began. */
+function look(terminals: Terminals, pane: string, query: Partial<Record<keyof TerminalQuery, string>> = {}, types = true, seesAfterMs = 0, together = false) {
+  let waits = false;
   const words: TerminalWord[] = [], decoder = new TextDecoder();
   const seen = { words, text: "", bytes: 0, frames: Number(query.seen ?? 0), closed: undefined as number | undefined };
   const wired = terminals.connect(pane, new URLSearchParams({ viewer: crypto.randomUUID(), columns: "90", rows: "30", ...query }), types)!;
@@ -26,7 +27,10 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
       }
       if (word && word.type !== "screen" && word.type !== "shown") return;
       const frames = ++seen.frames;
-      if (seesAfterMs) setTimeout(() => say({ type: "seen", frames }), seesAfterMs);
+      if (together && waits) return;
+      waits = true;
+      if (together) setTimeout(() => { waits = false; say({ type: "seen", frames: seen.frames }); }, seesAfterMs);
+      else if (seesAfterMs) setTimeout(() => say({ type: "seen", frames }), seesAfterMs);
       else say({ type: "seen", frames });
     },
     close: (code) => { seen.closed = code; },
@@ -210,6 +214,31 @@ it.skipIf(!core.here)("herdr-core: shows one who is far behind the end of a prog
   await until(() => one.closed, (code) => code === 1000);
   expect(one.words.at(-1)).toEqual({ type: "end", why: "exited" });
   expect(one.text.trimEnd()).toEndWith("end");
+}, 30_000);
+
+it.skipIf(!core.here)("herdr-core: shows the screen as it is to one who says only now and then what it has seen", async () => {
+  await using live = await core.start();
+  const one = look(new Terminals(live.runtime, new Turns()), await live.open(live.root, ["sh"]), { fit: "always", history: "5000" }, true, 1_500, true);
+  await one.size();
+  one.type("seq 1 450000; echo e''nd\r");
+  await one.shows("end");
+  expect(one.bytes).toBeLessThan(1_000_000);
+  one.leave();
+}, 30_000);
+
+it.skipIf(!core.here)("herdr-core: gives the size to nobody whose screen loses the focus, or who types nothing", async () => {
+  await using live = await core.start();
+  const pane = await live.open(live.root, ["sh"]), [one, two] = [["80", "24"], ["100", "40"]].map(([columns, rows]) => look(new Terminals(live.runtime, new Turns()), pane, { columns: columns!, rows: rows!, fit: "always" })) as [ReturnType<typeof look>, ReturnType<typeof look>];
+  await Promise.all([one.size(), two.size()]);
+  for (const [who, size] of [[one, "80x24"], [two, "100x40"]] as const) {
+    who.type("true\r");
+    await until(() => one.size(), (is) => is === size);
+  }
+  for (const nothing of ["\x1b[O", ""]) one.type(nothing);
+  await Bun.sleep(500);
+  expect(await one.size()).toBe("100x40");
+  one.leave();
+  two.leave();
 }, 30_000);
 
 it.skipIf(!core.here)("herdr-core: tells a program that asks the colours and the size of a cell of who typed last", async () => {
