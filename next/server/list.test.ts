@@ -115,7 +115,7 @@ it("listens to nothing once the right to read ended, even before the first event
   const stopped = Promise.withResolvers<void>();
   const listen = list.listen.bind(list);
   list.listen = async (listener) => { const stop = await listen(listener); return () => { stop(); stopped.resolve(); }; };
-  const answer = await createNext(fake({ reading }), null, undefined, undefined, list).fetch(new Request("http://pc/v1/events"), (end) => { end(); return () => { released = true; }; });
+  const answer = await createNext(fake({ reading }), null, null, undefined, undefined, list).fetch(new Request("http://pc/v1/events"), (end) => { end(); return () => { released = true; }; });
   await stopped.promise;
   expect(await answer!.body!.getReader().read()).toEqual({ done: true, value: undefined });
   expect(released).toBe(true);
@@ -124,7 +124,7 @@ it("listens to nothing once the right to read ended, even before the first event
 it("keeps nothing for a reader that fell behind, and tells it everything afresh", async () => {
   const now: { reading: Reading | null } = { reading };
   const list = new List(fake(now), "desk");
-  const reader = (await createNext(fake(now), null, undefined, undefined, list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
+  const reader = (await createNext(fake(now), null, null, undefined, undefined, list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
   const next = async (): Promise<unknown> => Event.parse(JSON.parse(new TextDecoder().decode((await reader.read()).value).replace("data: ", "")));
   const title = (words: string): Promise<void> => { now.reading = { ...reading, panes: [{ ...reading.panes[0]!, title: words }] }; return list.refresh(); };
   expect(await next()).toMatchObject({ type: "all" });
@@ -147,6 +147,13 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   // where the Herdr app arranges the core, its document says what is where
   const app = { spaces: [{ id: "x", name: "Mine", tabs: [{ root: { content: { terminal: "t5" } } }] }] };
   expect(names(arrange(terminals, app, own))).toEqual(["x Mine: t5", "a Shop: t1 t4", "b t2: t2 t3"]);
+});
+
+it("tells which checkout a herdr-core workspace is on, from its terminals' labels, else the folder it was opened in", () => {
+  const checkout = { repo_key: "/shop/.git", checkout_path: "/trees/retry", is_linked_worktree: true };
+  const terminal = (address: string, labels: Record<string, string>) => ({ address, state: "live", cwd: `/${address}`, labels, records: {}, foreground: { cwd: "/elsewhere" } });
+  const { workspaces } = arrange([terminal("t1", { "herdr.space": "a" }), terminal("t2", { "herdr.space": "a", "ovis.worktree": JSON.stringify(checkout) }), terminal("t3", { "herdr.space": "b", "ovis.worktree": "{" }), terminal("t4", {})], {}, {});
+  expect(workspaces.map(({ id, folder, repo }) => [id, folder, repo])).toEqual([["a", "/trees/retry", { id: "/shop/.git", linked: true }], ["b", "/t3", undefined], ["hc-other", undefined, undefined]]);
 });
 
 it("shows a herdr-core turn as finished until somebody looked, on whichever client", () => {

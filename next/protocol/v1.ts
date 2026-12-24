@@ -38,6 +38,14 @@ export const Workspace = z.object({
   name: z.string(),
   /** Its panes in the order to show them. */
   panes: z.array(id),
+  /** The one of them that stands in front there, where the runtime keeps one. */
+  front: z.optional(id),
+  /** The folder it was opened in. */
+  folder: z.optional(z.string()),
+  /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. */
+  repo: z.optional(z.object({ id, linked: z.boolean() })),
+  /** The branch checked out there; none is told while no branch is. */
+  branch: z.optional(z.string()),
 });
 export type Workspace = z.infer<typeof Workspace>;
 
@@ -59,6 +67,8 @@ export const Pane = z.object({
   failed: z.optional(z.boolean()),
   /** The next message the program proposes by itself. */
   suggestion: z.optional(z.string()),
+  /** The person wants no alerts of it, on any device. */
+  quiet: z.optional(z.boolean()),
 });
 export type Pane = z.infer<typeof Pane>;
 

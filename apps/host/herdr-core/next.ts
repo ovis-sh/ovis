@@ -7,4 +7,4 @@ import { coreSocketPath, hcMachine, runtime } from "./runtime.ts";
 
 /** The new Ovis (next/) on the runtime this server runs on. None on a machine reached over SSH, whose core is not on this PC. */
 export const nextOvis = (stateDir: string, host: Host): Next | null =>
-  hcMachine() !== null ? null : createNext(runtime() === "herdr-core" ? core(coreSocketPath()) : herdr(dialAddress(herdrSocketPath())), stateDir, undefined, undefined, undefined, host);
+  hcMachine() !== null ? null : createNext(runtime() === "herdr-core" ? core(coreSocketPath()) : herdr(dialAddress(herdrSocketPath())), stateDir, host);

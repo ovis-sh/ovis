@@ -11,6 +11,7 @@ import type { PcKept, PcView } from "./pc.ts";
 import { Pcs } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { List } from "./screens/list.tsx";
+import { PaneScreen } from "./screens/pane.tsx";
 import { followTheme, recall, remember } from "./settings.ts";
 import { language, t } from "./words.ts";
 import "./style.css";
@@ -19,7 +20,9 @@ import "./style.css";
 export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; outbox: Outbox; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean }
 
 /** Every screen beside the list and the path it stands at, after /next. A new one is its file and its line; any other path is the list alone. */
-const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [];
+const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
+  ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen], ["/pc/:pc/pane/:pane", PaneScreen], ["/pc/:pc/pane/:pane/:face", PaneScreen],
+];
 
 /** What `path` names in `pattern`, or null when it is another path. */
 function match(pattern: string, path: string): Record<string, string> | null {
@@ -125,6 +128,7 @@ async function start(): Promise<void> {
     const waiting = pcs.flatMap(({ entities }) => [...entities.values()]).filter((entity): entity is Pane => entity.kind === "pane" && entity.agent !== null && entity.status === "blocked").length;
     document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
   });
+  read.subscribe(() => read.follow(all.views()));
   document.addEventListener("visibilitychange", () => { if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
   window.addEventListener("pagehide", all.keepNow);
   window.addEventListener("online", () => { all.wake(); outbox.wake(); });

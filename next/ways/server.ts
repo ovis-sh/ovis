@@ -19,7 +19,7 @@ export class ScriptedPc {
   off = false;
   /** Hung: nothing is answered or said, and nothing closes either. */
   hung = false;
-  /** Loses the answer to the next so many requests that type, after they were carried out. */
+  /** Loses the next so many: the answer to one that types, after it was carried out, or the word that a pane was looked at. */
   loseNext = 0;
   /** Before every answer. */
   delayMs = 0;
@@ -70,12 +70,18 @@ export class ScriptedPc {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
     if (path === "/v1/events") return this.#events();
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands)(?:\/(.+))?$/.exec(path) ?? [];
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
     if (what === "chat") return entry ? Response.json({ text: this.details.get(decodeURIComponent(entry)) ?? "" }) : this.#chat(pane, query);
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
+    if (what === "seen") {
+      if (this.loseNext > 0) { this.loseNext -= 1; return new Response(null, { status: 504 }); }
+      const seen = await request.json() as { since: number | null }, { status, since } = this.entities.get(`pane:${pane}`) as Pane;
+      if (status === "done" && (since ?? null) === seen.since) this.change(pane, { status: "idle" });
+      return new Response(null, { status: 204 });
+    }
     if (what === "files") {
       const file = { name: query.get("name") ?? "", size: (await request.arrayBuffer()).byteLength };
       this.uploads.push(file);
