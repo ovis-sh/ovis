@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Pc } from "../../../../next/protocol/v1.ts";
+import { until } from "../../../../next/server/live.fixture.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { createServer } from "../../index.ts";
 import { bounded, deferred } from "../../relay/test-helpers.ts";
@@ -38,7 +39,7 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   const { machine: { id } } = await added.json() as { machine: Machine };
   const ask = (path: string, init: RequestInit = {}) => fetch(`${a.base}/pc/${id}${path}`, { headers: signedIn, ...init });
   const status = async (path: string, init: RequestInit = {}) => (await ask(path, init)).status;
-  while (await status("/v1/load") === 503) await Bun.sleep(50);
+  await until(async () => await status("/v1/load") === 200);
 
   expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).others).toEqual([{ id, name: "Desk" }]);
   // it passes on what is its own only: there the list goes no further
@@ -53,8 +54,7 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   ]).toEqual([401, 403, 200, 403, 403]);
 
   await b.app.stop();
-  const over = Date.now() + 10_000;
-  while (await status("/v1/load") !== 503 && Date.now() < over) await Bun.sleep(50);
+  await until(async () => await status("/v1/load") === 503);
   expect(await (await ask("/v1/events")).json()).toEqual({ error: { code: "machine_offline", message: "This PC is disconnected" } });
 });
 
@@ -114,7 +114,7 @@ it("lets who may only watch look at a terminal there, and neither type, size nor
     const far = await bounded(socket);
     far.send("word");
     far.send(new Uint8Array([1, 2]));
-    while (told.length < 2 || heard.length < (watches ? 1 : 3)) await Bun.sleep(5);
+    await until(() => told.length === 2 && heard.length === (watches ? 1 : 3));
     // it was lost, so its place there is kept for a while
     passed.close();
     expect(await bounded(closed)).not.toBe(1000);
