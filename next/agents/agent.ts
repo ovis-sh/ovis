@@ -1,6 +1,6 @@
 import type { Answer, Commands, Detail, Entry, Limit, Question, Runs } from "../protocol/v1.ts";
 import type { ModelChoice } from "./models.ts";
-import type { GoesOn } from "./work.ts";
+import type { Work } from "./work.ts";
 
 /** What one option of a command takes, each with its words. */
 export const option = (name: string, ...values: string[]): Readonly<Record<string, readonly string[]>> => Object.fromEntries(values.map((value) => [value, [name, value]]));
@@ -191,8 +191,8 @@ export interface Records {
    * turn that ends tells what it changed, for which more of the record is read.
    */
   read(record: string, from?: ({ before?: string } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
-  /** What goes on after its last turn. It may be asked every few seconds: who is asked again reads only what is new. */
-  work?(record: string): Promise<GoesOn>;
+  /** What goes on beside its answers, since its last turn began, or with `far` as far back as somebody looks. It may be asked every few seconds: who is asked again reads only what is new. */
+  work?(record: string, far?: boolean): Promise<Pick<Work, "goesOn" | "tasks" | "plan">>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<Detail | null>;
   /** The picture `n` of an entry that has `pictures`, which only such records tell. */

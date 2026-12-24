@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import type { Records, Running } from "../agent.ts";
 import { type Home, homesFor } from "../homes.ts";
 import { modelOf } from "./models.ts";
-import { type Json, jsonlRecords, patched, picturesOf, titled, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, patched, picturesOf, planOf, titled, type Told } from "../jsonl.ts";
 
 /** Codex's own list of its conversations in this home; null where there is none yet. */
 function threads(home: string): Database | null {
@@ -90,7 +90,7 @@ function tell(line: Json): Told[] {
       const input = inputOf(payload["arguments"] ?? payload["input"]);
       // a question it goes on without: a message answers it
       if (payload["name"] === ASIDE) return text("text", ((input["questions"] ?? []) as Json[]).map(({ title, options }) => [title, ...(options ?? []).map((option: string) => `- ${option}`)].join("\n")).join("\n\n")).map((told) => ({ ...told, call: payload["call_id"] }));
-      return [{ type: "call", at, call: payload["call_id"], name: payload["name"], input }];
+      return [{ type: "call", at, call: payload["call_id"], name: payload["name"], input }, ...payload["name"] === "update_plan" ? planOf(at, input["plan"], "step") : []];
     }
     case "function_call_output": case "custom_tool_call_output": {
       const answer = textOf(payload["output"]);
