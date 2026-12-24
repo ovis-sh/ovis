@@ -365,11 +365,15 @@ it.skipIf(!core.here)("herdr-core: a phone that waits for its turn at the size d
   await until(phone.size, (size) => size === "90x30");
   const pc = look(new Terminals(live.runtime, new Turns()), pane, { columns: "120", rows: "40", fit: "always" });
   await until(other.size, (size) => size === "120x40");
-  other.leave();
-  await Bun.sleep(300);
+  // who types last gets its size, but not from the PC. The other browser wants its own whoever looks
+  const before = phone.words.length;
   phone.type("stty size\r");
-  await pc.shows("40 120");
-  expect(await pc.size()).toBe("120x40");
+  await until(() => phone.typed(), Boolean);
+  other.leave();
+  await until(pc.size, (size) => size === "120x40");
+  phone.type("stty size | tr ' ' x\r");
+  await pc.shows("40x120");
+  expect(phone.words.slice(before)).not.toContainEqual(expect.objectContaining({ type: "screen", columns: 50 }));
   phone.leave();
   pc.leave();
 }, 30_000);

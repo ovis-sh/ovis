@@ -54,10 +54,9 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
       if (kind === DATA) channel.credit(payload.length);
       if (kind === CLOSE) lost();
     });
-  /** The one that types, in the size it is to have. */
-  const typing = async (): Promise<Channel> => {
-    const size = wanted ?? now;
-    given = wanted ?? given;
+  /** The one that types and has the size that is wanted. */
+  const sized = async (size: Grid): Promise<Channel> => {
+    given = size;
     if (!hand) {
       const lost = (): void => { if (hand === mine) hand = undefined; };
       const mine = hand = attachment(size, false, lost);
@@ -69,9 +68,9 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
   };
   const type = async (bytes: Uint8Array): Promise<void> => {
     const focus = focusOf(bytes);
-    if (focus !== false) await see();
-    // whose screen loses the focus types nothing: where nobody here does, no attachment stays, which herdr-core would take the size of
-    const passing = focus === false && !hand, channel = await (focus !== false ? typing() : hand ?? attachment(now, true));
+    await see();
+    // where nobody here wants a size no attachment stays, which herdr-core would take the size of. Whose screen loses the focus types nothing
+    const passing = !wanted, channel = await (!wanted ? attachment(now, focus === false) : focus === false && hand ? hand : sized(wanted));
     try {
       if (focus === null) channel.send(DATA, bytes);
       else channel.send(FOCUS, new Uint8Array([Number(focus)]));
@@ -88,7 +87,7 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
       if (!taken) return;
     }
     wanted = grid;
-    if (wanted) return void await typing();
+    if (wanted) return void await sized(wanted);
     // the size goes back to whoever else types there
     given = null;
     const mine = hand;
@@ -98,6 +97,8 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
 
   /** For each who reads: what tells it that the connection is gone. */
   const readers = new Set<() => void>();
+  /** Settles once herdr-core has answered all who began to read: one it answers after the connection has ended would stay there. */
+  let answered: Promise<unknown> = Promise.resolve();
   void frames.ended.then(() => { for (const end of readers) end(); });
 
   const terminalOf: Terminal = {
@@ -146,6 +147,7 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
           if (!left && mine === attached) took(...frame);
         });
         mine.catch(() => { if (mine === attached) end(); else if (mine === next) next = undefined; });
+        answered = Promise.allSettled([answered, mine]).then(() => {});
         return mine;
       };
       const leave = (one: Promise<Channel> | undefined): void => void one?.then((channel) => channel.send(CLOSE), () => {});
@@ -178,6 +180,7 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
     },
     async leave() {
       await last;
+      await answered;
       frames.end();
       await frames.ended;
     },

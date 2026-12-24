@@ -187,7 +187,8 @@ export class Terminals {
       // not typed and not counted, so it is sent again. After a part that may be typed or not, nothing goes on
       if (!terminal || this.#viewers.get(viewer.key) !== viewer) return;
       if (focusOf(own) === null) {
-        if (room.sizing.includes(place) && room.sizing.at(-1) !== place) this.#size(place, true);
+        // before it is typed
+        if (room.sizing.includes(place) && room.sizing.at(-1) !== place) this.#size(place, true, terminal);
         room.typist = place;
         paint(room, terminal);
       }
@@ -238,18 +239,20 @@ export class Terminals {
   }
 
   /** It sizes the terminal from now on; or not any more, and the size goes back to who wanted one before, or to what it is without anybody here. */
-  #size(place: Place, sizes: boolean): void {
+  #size(place: Place, sizes: boolean, terminal?: Terminal): void {
     const { room } = place, sized = room.sizing.at(-1) === place;
     place.sizes = sizes;
     if (!sizes) stopWatching(place);
     room.sizing = [...room.sizing.filter((other) => other !== place), ...sizes ? [place] : []];
-    if ((sizes || sized) && room.places.size) void room.terminal.then((terminal) => this.#sizeOf(room, terminal), () => {});
+    if (!(sizes || sized) || !room.places.size) return;
+    if (terminal) this.#sizeOf(room, terminal);
+    else void room.terminal.then((terminal) => this.#sizeOf(room, terminal), () => {});
   }
 
   #sizeOf(room: Room, terminal: Terminal): void {
     const last = room.sizing.at(-1);
     paint(room, terminal);
-    terminal.size(last?.grid ?? null, last?.alone ? () => this.#size(last, false) : undefined);
+    terminal.size(last?.grid ?? null, last?.alone ? () => { if (last.alone) this.#size(last, false); } : undefined);
   }
 
   #leave(viewer: Viewer, lost: boolean): void {
