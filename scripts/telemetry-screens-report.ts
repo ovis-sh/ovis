@@ -83,7 +83,7 @@ const daysOf = (use: Use | undefined, names: readonly string[]): number => names
 export function screens(read: readonly Row[]): { title: string; rows: Row[] }[] {
   const both = (["phone", "computer"] as const).map((side) => {
     const of = (client: "new" | "today") => new Map(read.filter((row) => row["side"] === side && row["client"] === client).map((row): [string, Use] => [String(row["install"]), {
-      first: Number(row["first"]), days: new Map(String(row["used"] ?? "").split(",").filter(Boolean).map((part): [string, number] => { const at = part.lastIndexOf(":"); return [part.slice(0, at), Number(part.slice(at + 1))]; })),
+      first: Number(row["first"]), days: new Map((typeof row["used"] === "string" ? row["used"] : "").split(",").filter(Boolean).map((part): [string, number] => { const at = part.lastIndexOf(":"); return [part.slice(0, at), Number(part.slice(at + 1))]; })),
     }]));
     const news = of("new"), todays = of("today"), installs = new Map([...new Set([...news.keys(), ...todays.keys()])].map((install) => {
       const there = news.get(install), here = todays.get(install), opened = daysOf(there, [""]);
