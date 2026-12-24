@@ -56,8 +56,8 @@ export const sourcesOf = (pcs: readonly PcView[], source: string): readonly PcVi
 /** Each account once, by its service, in the order somebody wants. */
 export function accountsOf(pcs: readonly PcView[], sort: Choice["sort"], glance: "session" | "week", now: number): [agent: string, accounts: Account[]][] {
   const best = new Map<string, Account>(), here = new Set<string>();
-  // a newer reading is better, and one that went wrong is worse than any that did not
-  const worth = ({ problem, read, off }: Account): number => (read === null ? 0 : read) + (problem ? 0 : 1e15) + (off ? 0 : 1);
+  // a newer reading is better, and one that went wrong or has no numbers is worse than any other
+  const worth = ({ problem, read, off, windows }: Account): number => (read ?? 0) + (problem ? 0 : 2e15) + (windows.length > 0 ? 1e15 : 0) + (off ? 0 : 1);
   for (const pc of pcs) for (const entity of pc.entities.values()) {
     if (entity.kind !== "limit") continue;
     if (pc.address === "") here.add(entity.id);

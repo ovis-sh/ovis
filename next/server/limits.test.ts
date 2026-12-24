@@ -92,7 +92,8 @@ there("asks at once for somebody who wants to know now, but not whom it asked a 
   expect(asked).toHaveLength(1);
   later = 31_000;
   answers = () => new Response("", { status: 429, headers: { "retry-after": "600" } });
-  await limits.again();
+  // two people at once are one question
+  await Promise.all([limits.again(), limits.again()]);
   expect(asked).toHaveLength(2);
   later = 5 * 60_000;
   await limits.again();

@@ -20,7 +20,7 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
   const askAgain = (): void => {
     if (asking) return;
     setAsking(true);
-    void Promise.allSettled(shown.filter(({ connection }) => connection === "live").map(({ address }) => fetch(`${address}/v1/limits`, { method: "POST", signal: AbortSignal.timeout(20_000) }))).then(() => setAsking(false));
+    void Promise.allSettled(shown.filter(({ connection }) => connection === "live").map(({ address }) => fetch(`${address}/v1/limits`, { cache: "no-store", signal: AbortSignal.timeout(20_000) }))).then(() => setAsking(false));
   };
   return (
     <Popover.Root defaultOpen={tapped}>
