@@ -132,6 +132,9 @@ export const givenOf = (input: Json): string => Object.entries(input).map(([key,
 export const patched = (what: unknown, path: unknown, moved?: unknown): unknown[] =>
   /^(?:add|added|create)$/.test(String(what)) ? [{ added: path }] : /^deleted?$/.test(String(what)) ? [{ deleted: path }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [path];
 
+const OPENS = /\bgh\b[^\n|;&]*\bpr create\b/;
+const opens = (input: Json): boolean => Object.entries(input).some(([key, value]) => /^(?:command|cmd|commandline|script)$/i.test(key) && OPENS.test(typeof value === "string" ? value : JSON.stringify(value)));
+
 /** The files a turn changes, taken together over what its lines tell one after the other. */
 class Edits {
   /** By path, whether there was such a file before the turn, and whether there is one now. */
@@ -175,8 +178,8 @@ export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[],
  * with; null where nobody asks for the files.
  */
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] | null): Stretch {
-  const entries: Entry[] = [], shown: string[] = [];
-  const open = new Map<string, { entry: Tool; line: number }>(), background = new Set<string>();
+  const entries: Entry[] = [], shown: string[] = [], opened: NonNullable<Stretch["opened"]> = [];
+  const open = new Map<string, { entry: Tool; line: number; opens: boolean }>(), background = new Set<string>();
   let begins = before === null, wakes = 0, runs: Runs | undefined;
   const edits = new Edits();
   for (const item of earlier ?? []) edits.take(item);
@@ -188,6 +191,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       if (item.type === "answer") {
         const asked = open.get(item.call);
         if (asked) asked.entry.ok = item.ok;
+        if (asked?.opens) opened.push({ at: asked.entry.at, text: item.text });
         open.delete(item.call);
         if (item.background) background.add(item.background);
       } else if (item.type === "ended") {
@@ -199,12 +203,14 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       } else if (item.type === "call") {
         const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };
         entries.push(entry);
-        open.set(item.call, { entry, line: line.at });
+        open.set(item.call, { entry, line: line.at, opens: opens(item.input) });
         shown.push(shownOf(item.input) ?? "");
       } else {
-        const { during, call: _call, same, ...entry } = item, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
+        const { during, call: _call, same, ...entry } = item, last = entries.at(-1), told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
         if (told >= 0) { entries[told] = { id: same!, ...entry }; continue; }
         entries.push({ id: same ?? id, ...entry });
+        // a person ran it in the agent's own shell
+        if (entry.type === "note" && entry.of === "output" && last?.type === "user" && OPENS.test(last.text)) opened.push({ at: entry.at, text: entry.text });
         if (entry.type === "user" || entry.type === "text") shown.push(...entry.text.split("\n"));
         if (entry.type !== "user") continue;
         // a call that a message follows was given up
@@ -217,7 +223,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
     }
   }
   const waiting = Math.min(end, ...[...open.values()].map(({ line }) => line));
-  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes }, ...runs && { runs } };
+  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes }, ...runs && { runs }, ...opened.length > 0 && { opened } };
 }
 
 export function jsonlRecords({ of, tell: told, place: placed = () => null }: {

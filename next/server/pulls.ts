@@ -1,22 +1,18 @@
 import * as z from "zod/mini";
-import type { Stretch } from "../agents/agent.ts";
-import type { Entry, Workspace } from "../protocol/v1.ts";
-import type { Chats } from "./chats.ts";
+import type { Records, Stretch } from "../agents/agent.ts";
+import type { Workspace } from "../protocol/v1.ts";
 
 type Pull = NonNullable<Workspace["pulls"]>[number];
 
 const FRESH_MS = 60_000;
 /** Where `gh` is not there, not signed in, or knows no such repository, that seldom changes. */
 const WITHOUT_MS = 10 * 60_000;
-/** So many branches in one question, which GitHub answers in time. */
+/** So many in one question, which GitHub answers in time and Windows takes as one argument. */
 const MOST = 50;
 /** So many that were spoken of in a workspace, looked for in so many pages of a chat. */
 const SPOKEN = 8, PAGES = 10;
 const ORDER: readonly Pull["state"][] = ["failing", "changes", "pending", "open", "draft", "merged", "closed"];
 const ADDRESS = /https:\/\/github\.com\/([A-Za-z0-9][\w.-]{0,99})\/([A-Za-z0-9][\w.-]{0,99})\/pull\/([1-9]\d{0,8})(?![\w-])/g;
-
-/** What opens a pull request prints its address, which often stands nowhere else. All that a tool did is read only where its line tells of one. */
-const OPENS = /\bgh pr create\b/, TELLS = /\bgh pr\b|\bPRs?\b|pull request/i;
 
 // a check that was cancelled fails the state only where the checks are asked for too
 const FIELDS = "number url title state isDraft isCrossRepository reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:1){totalCount}}}}}";
@@ -26,7 +22,11 @@ const Asked = z.object({
 });
 const OfBranches = z.object({ data: z.object({ repository: z.record(z.string(), z.object({ nodes: z.array(Asked) })) }) });
 /** Of what is gone or not to be seen there is a null, and an error beside it. */
-const Spoken = z.object({ data: z.record(z.string(), z.nullable(z.record(z.string(), z.nullable(Asked)))) });
+const Spoken = z.object({ data: z.record(z.string(), z.nullable(z.object({ pullRequest: z.nullable(Asked) }))) });
+
+type Chat = { records: Records; record: string } | null;
+/** The address of a pull request, and when it was spoken of. */
+interface Mention { address: string; at: number }
 
 /**
  * The pull requests of each workspace: those of its branch, and those its agents spoke of, as work on `main` has no
@@ -37,11 +37,13 @@ export class Pulls {
   /** By repository, the pull requests by branch, and when to ask again. */
   #repos = new Map<string, { branches: readonly string[]; pulls: Map<string, Pull[]>; next: number }>();
   /** By workspace, those that were spoken of there. */
-  #spoken = { next: 0, of: new Map<string, Pull[]>() };
-  /** By pane, the addresses that were found in its chat, newest first, how its terminal stood then, and how far its record was read. */
-  #found = new Map<string, { mark: string; record: string | undefined; after: string | null; addresses: readonly string[] }>();
+  #spoken = { next: 0, asking: false, of: new Map<string, Pull[]>() };
+  /** By address, how each stood when it was asked for last, in whichever of the two questions. */
+  #latest = new Map<string, Pull>();
+  /** By pane, what was found in its chat, how its terminal and its record stood then, and how far that was read. */
+  #found = new Map<string, { mark: string | undefined; chat: NonNullable<Chat>; said: string; after: string | null; all: readonly Mention[] }>();
 
-  constructor(private readonly chats: { find(pane: string): Promise<Pick<Awaited<ReturnType<Chats["find"]>>, "chat">> }, private readonly gh: readonly string[] = ["gh"]) {}
+  constructor(private readonly chats: { find(pane: string): Promise<{ chat: Chat }> }, private readonly gh: readonly string[] = ["gh"]) {}
 
   /** `marks`: by pane, what changes with its terminal. */
   place(workspaces: readonly Workspace[], marks: ReadonlyMap<string, string>): Workspace[] {
@@ -58,13 +60,14 @@ export class Pulls {
       this.#repos.set(id, now);
       void this.#ofBranches(folder, names).then((pulls) => { now.pulls = pulls; }, () => { now.next = Date.now() + WITHOUT_MS; });
     }
-    if (this.#spoken.next <= Date.now()) {
+    if (this.#spoken.next <= Date.now() && !this.#spoken.asking) {
       this.#spoken.next = Date.now() + FRESH_MS;
-      void this.#ofChats(workspaces, marks).then((of) => { this.#spoken.of = of; }, () => { this.#spoken.next = Date.now() + WITHOUT_MS; });
+      this.#spoken.asking = true;
+      void this.#ofChats(workspaces, marks).then((of) => { this.#spoken.of = of; }, () => { this.#spoken.next = Date.now() + WITHOUT_MS; }).finally(() => { this.#spoken.asking = false; });
     }
     return workspaces.map((workspace) => {
       const { id, repo, branch } = workspace, all = [...repo && branch ? this.#repos.get(repo.id)?.pulls.get(branch) ?? [] : [], ...this.#spoken.of.get(id) ?? []];
-      const pulls = [...new Map(all.map((pull) => [pull.url, pull])).values()].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.number - a.number);
+      const pulls = [...new Map(all.map(({ url }) => [url, this.#latest.get(url)!])).values()].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.number - a.number);
       return pulls.length > 0 ? { ...workspace, pulls } : workspace;
     });
   }
@@ -76,60 +79,64 @@ export class Pulls {
     const { repository } = OfBranches.parse(await this.#ask(`query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${parts.join(" ")}}}`, folder, "-F", "owner={owner}", "-F", "name={repo}")).data;
     return new Map([...rest.length ? await this.#ofBranches(folder, rest) : [], ...branches.map((name, i) =>
       // somebody else's fork may have a branch of the same name
-      [name, (repository[`b${i}`]?.nodes ?? []).filter(({ isCrossRepository }) => !isCrossRepository).flatMap(told)] as const)]);
+      [name, (repository[`b${i}`]?.nodes ?? []).filter(({ isCrossRepository }) => !isCrossRepository).flatMap((one) => this.#told(one))] as const)]);
   }
 
   async #ofChats(workspaces: readonly Workspace[], marks: ReadonlyMap<string, string>): Promise<Map<string, Pull[]>> {
     const spoken = new Map<string, string[]>(), panes = new Set(workspaces.flatMap(({ panes }) => panes));
     for (const pane of this.#found.keys()) if (!panes.has(pane)) this.#found.delete(pane);
     for (const { id, panes } of workspaces) {
-      const all: string[] = [];
+      const all: Mention[] = [];
       // one after the other: nobody waits for it, and it must not hold up what somebody waits for
-      for (const pane of panes) all.push(...await this.#addressesIn(pane, marks.get(pane)).catch(() => []));
-      if (all.length > 0) spoken.set(id, [...new Set(all)].slice(0, SPOKEN));
+      for (const pane of panes) all.push(...await this.#mentionsIn(pane, marks.get(pane)).catch(() => this.#found.get(pane)?.all ?? []));
+      if (all.length > 0) spoken.set(id, newest(all).map(({ address }) => address));
     }
-    const repos = new Map<string, Set<string>>();
-    for (const address of new Set([...spoken.values()].flat())) {
-      const [, , , owner, name, , number] = address.split("/"), repo = `owner:"${owner}",name:"${name}"`;
-      (repos.get(repo) ?? repos.set(repo, new Set()).get(repo)!).add(number!);
+    const addresses = [...new Set([...spoken.values()].flat())], known = new Map<string, Pull[]>();
+    for (let from = 0; from < addresses.length; from += MOST) {
+      const some = addresses.slice(from, from + MOST), parts = some.map((address, i) => {
+        const [, , , owner, name, , number] = address.split("/");
+        return `p${i}:repository(owner:"${owner}",name:"${name}"){pullRequest(number:${number}){${FIELDS}}}`;
+      });
+      const { data } = Spoken.parse(await this.#ask(`{${parts.join(" ")}}`));
+      for (const [i, address] of some.entries()) { const pull = data[`p${i}`]?.pullRequest; if (pull) known.set(address, this.#told(pull)); }
     }
-    if (repos.size === 0) return new Map();
-    const parts = [...repos].map(([repo, numbers], i) => `r${i}:repository(${repo}){${[...numbers].map((number) => `p${number}:pullRequest(number:${number}){${FIELDS}}`).join(" ")}}`);
-    const { data } = Spoken.parse(await this.#ask(`{${parts.join(" ")}}`));
-    const names = [...repos.keys()], known = (address: string): Pull[] => {
-      const [, , , owner, name, , number] = address.split("/"), pull = data[`r${names.indexOf(`owner:"${owner}",name:"${name}"`)}`]?.[`p${number}`];
-      return pull ? told(pull) : [];
-    };
-    return new Map([...spoken].map(([id, addresses]) => [id, addresses.flatMap(known)]));
+    return new Map([...spoken].map(([id, addresses]) => [id, addresses.flatMap((address) => known.get(address) ?? [])]));
   }
 
   /** What the pane's agent and its person wrote last is looked through, and what the commands printed that opened one. */
-  async #addressesIn(pane: string, mark: string | undefined): Promise<readonly string[]> {
-    if (mark === undefined) return [];
+  async #mentionsIn(pane: string, mark: string | undefined): Promise<readonly Mention[]> {
     const before = this.#found.get(pane);
-    if (before?.mark === mark) return before.addresses;
-    const { chat } = await this.chats.find(pane), found = new Set<string>();
-    const look = async (entries: readonly Entry[]): Promise<void> => {
-      for (const entry of entries.toReversed()) {
-        const ran = entry.type === "tool" && entry.detail && TELLS.test(entry.summary) ? await chat!.records.detail(chat!.record, entry.id) ?? "" : "";
-        const text = entry.type === "text" || entry.type === "user" ? entry.text : OPENS.test(ran) ? ran : "";
-        for (const [address] of [...text.matchAll(ADDRESS)].reverse()) found.add(address);
-      }
+    // an agent may be at work for an hour, in which only its record changes
+    if (before && before.mark === mark && await before.chat.records.mark(before.chat.record).catch(() => null) === before.said) return before.all;
+    const { chat } = await this.chats.find(pane);
+    if (!chat) return before?.all ?? [];
+    const { records, record } = chat, said = await records.mark(record), found: Mention[] = [];
+    const look = (stretch: Stretch | null): void => {
+      const texts = [...stretch?.opened ?? [], ...stretch?.entries.flatMap((entry) => entry.type === "text" || entry.type === "user" ? [entry] : []) ?? []];
+      for (const { at, text } of texts) for (const [address] of text.matchAll(ADDRESS)) found.push({ address: address.toLowerCase(), at: at ?? 0 });
     };
-    const since = chat && before?.record === chat.record && before.after !== null ? await chat.records.read(chat.record, { after: before.after }) : null;
+    const since = before?.chat.record === record && before.after !== null ? await records.read(record, { after: before.after }) : null;
     let after = since?.after ?? null;
-    if (since) await look(since.entries);
-    else for (let page = 0, at: string | null = null; chat && page < PAGES && found.size < SPOKEN && (page === 0 || at !== null); page++) {
-      const stretch: Stretch | null = await chat.records.read(chat.record, at === null ? {} : { before: at });
+    if (since) look(since);
+    else for (let page = 0, at: string | null = null; page < PAGES && newest(found).length < SPOKEN && (page === 0 || at !== null); page++) {
+      const stretch = await records.read(record, at === null ? {} : { before: at });
       if (page === 0) after = stretch?.after ?? null;
-      await look(stretch?.entries ?? []);
+      look(stretch);
       at = stretch?.before ?? null;
       // whoever waits for something else goes first
       await Bun.sleep(5);
     }
-    const addresses = [...new Set([...found, ...since ? before!.addresses : []])].slice(0, SPOKEN);
-    this.#found.set(pane, { mark, record: chat?.record, after, addresses });
-    return addresses;
+    const all = newest([...found, ...since ? before!.all : []]);
+    this.#found.set(pane, { mark, chat, said, after, all });
+    return all;
+  }
+
+  #told(asked: z.infer<typeof Asked>): Pull[] {
+    const { number, url, title } = asked;
+    if (!url.startsWith("https://")) return [];
+    const pull = { number, url, title, state: stateOf(asked) };
+    this.#latest.set(url, pull);
+    return [pull];
   }
 
   async #ask(query: string, folder?: string, ...more: string[]): Promise<unknown> {
@@ -141,7 +148,12 @@ export class Pulls {
   }
 }
 
-const told = (asked: z.infer<typeof Asked>): Pull[] => asked.url.startsWith("https://") ? [{ number: asked.number, url: asked.url, title: asked.title, state: stateOf(asked) }] : [];
+/** Those spoken of last, each once. */
+const newest = (all: readonly Mention[]): Mention[] => {
+  const seen = new Set<string>();
+  return all.toSorted((a, b) => b.at - a.at).filter(({ address }) => !seen.has(address) && seen.add(address)).slice(0, SPOKEN);
+};
+
 function stateOf({ state, isDraft, reviewDecision, commits }: z.infer<typeof Asked>): Pull["state"] {
   if (state !== "OPEN") return state === "MERGED" ? "merged" : "closed";
   if (isDraft) return "draft";
