@@ -23,7 +23,7 @@ const written = ({ name, sign }: Command): string => (sign ?? "/") + name;
 /** The word the caret stands in, as far as it is typed, with where it begins and ends, if it may be a command: no price is, and no path one goes back into. */
 function begun(text: string, caret: number): { typed: string; from: number; to: number } | null {
   const typed = /(?:^|\s)([/$](?!\d)\S*)$/.exec(text.slice(0, caret))?.[1], rest = /^\S*/.exec(text.slice(caret))![0];
-  return typed === undefined || rest.includes("/") ? null : { typed, from: caret - typed.length, to: caret + rest.length };
+  return typed === undefined || rest.includes("/") || (typed === "$" && /^\d/.test(rest)) ? null : { typed, from: caret - typed.length, to: caret + rest.length };
 }
 /** The commands that begin with that word, and after them, where it begins the message, those that only contain it. */
 function matching(commands: readonly Command[], { typed, from }: { typed: string; from: number }): Command[] {
