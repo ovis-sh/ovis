@@ -919,6 +919,11 @@ export const TERMINAL_WAYS: Ways = {
     const { x, y, width } = (await handle.boundingBox())!;
     await page.mouse.move(x + width / 2, y + 300);
     await page.mouse.down();
+    await page.mouse.move(x - 100, y + 300, { steps: 3 });
+    // which goes on though somebody else opens a pane on one side of it
+    const { kind, id, name, shape, alone } = both(0.5);
+    pc.put({ kind: "pane", id: "fresh", title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { kind, id, name, shape: { ...shape, first: { split: "down", share: 0.5, first: shape.first, second: { pane: "fresh" } } }, alone });
+    await see(page.getByRole("region", { name: "sh", exact: true }));
     await page.mouse.move(x - 200, y + 300, { steps: 3 });
     await page.mouse.up();
     await until(() => pc.layouts.length > 0);

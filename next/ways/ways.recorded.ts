@@ -13,7 +13,7 @@ const FOLDER = join(import.meta.dirname, "recordings");
  * The rows that are not what the runtime says the screen shows, from the last one up. herdr-core says a line that takes
  * several rows as one (`joins`), and as many lines as there are rows, so that the first are out of sight where it is `full`.
  */
-function differ(rows: string[], lines: string[], joins: boolean, full: boolean): { shown: string; said: string }[] {
+function differ(rows: string[], lines: string[], columns: number, joins: boolean, full: boolean): { shown: string; said: string }[] {
   const left = [...rows], wrong: { shown: string; said: string }[] = [];
   for (const line of [...lines].reverse()) {
     const said = line.trimEnd(), last = left.pop();
@@ -28,7 +28,8 @@ function differ(rows: string[], lines: string[], joins: boolean, full: boolean):
       // a letter of two columns that finds no room at the end of a row leaves a blank there
       shown = `${said.endsWith(row + shown) ? row : row.replace(/ $/, "")}${shown}`.trimEnd();
     }
-    const cut = joins && full && left.length === 0 && shown && said.endsWith(shown);
+    // whole rows of the first line can be out of sight, and no part of one
+    const cut = joins && full && left.length === 0 && shown !== "" && said.endsWith(shown) && Bun.stringWidth(said) - Bun.stringWidth(shown) >= columns - 1;
     if (shown !== said && !cut) wrong.push({ shown, said });
   }
   return [...wrong, ...left.map((shown) => ({ shown, said: "(no line)" }))];
@@ -55,9 +56,9 @@ export const RECORDED_WAYS: Ways = Object.fromEntries(readdirSync(FOLDER).map((f
     const look = async () => {
       const shown = await page.locator("section.terminal .ghostty-text .ghostty-row").allTextContents();
       // it has another size until the first word of the PC
-      return shown.length !== rows ? [{ shown: `${shown.length} rows`, said: `${rows} rows` }] : differ(linesOf(shown.join("\n"), pictures), said, !herdr1, shown.at(-1)!.trim() !== "");
+      return shown.length !== rows ? [{ shown: `${shown.length} rows`, said: `${rows} rows` }] : differ(linesOf(shown.join("\n"), pictures), said, cols, !herdr1, shown.at(-1)!.trim() !== "");
     };
-    let wrong: Awaited<ReturnType<typeof look>> = [];
+    let wrong = [{ shown: "(nothing yet)", said: "" }];
     await until(async () => (wrong = await look()).length === 0).catch(() => {});
     deepEqual(wrong, []);
   },
