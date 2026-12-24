@@ -119,7 +119,7 @@ export class TerminalConnection {
     if (this.#closed || !bytes.length || !types || state === "exited" || state === "gone" || state === "taken" || (mouse && !live)) return false;
     const typed: Typed = { bytes, at: Date.now(), secret, went: false };
     // what the person has not decided on yet goes before it
-    if (live && !mouse && this.#held.length) this.#held.push(typed);
+    if (!mouse && this.#held.length) this.#held.push(typed);
     else {
       this.#typing.push(typed);
       if (live) this.#send(typed);
@@ -216,6 +216,7 @@ export class TerminalConnection {
   #lost(socket: WebSocket): void {
     if (this.#socket !== socket) return;
     this.#socket = null;
+    this.#greeted = false;
     socket.close();
     this.#heard();
     const { state } = this.#line;
@@ -412,7 +413,7 @@ export function inWords(bytes: Uint8Array): string {
 
 /** What was typed as a text to go on writing: its letters and line breaks, without those that were taken back. */
 export function asText(typed: readonly Uint8Array[]): string {
-  const kept: Record<string, string> = { "\r": "\n", "\t": "\t", "\x7f": "\x7f" }, letters: string[] = [];
-  for (const letter of new TextDecoder().decode(joined(typed)).replace(KEY, (key) => kept[key] ?? "")) if (letter === "\x7f") letters.pop(); else letters.push(letter);
+  const kept: Record<string, string> = { "\r": "\n", "\n": "\n", "\t": "\t", "\x7f": "\x7f" }, letters: string[] = [];
+  for (const letter of new TextDecoder().decode(joined(typed)).replaceAll("\r\n", "\r").replace(KEY, (key) => kept[key] ?? "")) if (letter === "\x7f") letters.pop(); else letters.push(letter);
   return letters.join("").trimEnd();
 }
