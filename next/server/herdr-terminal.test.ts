@@ -44,6 +44,14 @@ it("presses an arrow by its name once what was typed before it is through, and l
   await terminal.type(Buffer.from(`ls\x1b[A\x1b[B${paste}\x1b[C!\x1b[D\x1b[1;5D`));
   expect(got).toEqual(["ls", "up", "down", paste, "right", "!", "left", "\x1b[1;5D"]);
   expect(soonest).toBeGreaterThan(30);
+  // herdr holds an Esc back, and a mouse that only passes by holds nothing up
+  soonest = Infinity;
+  await terminal.type(Buffer.from("\x1b\x1b[A"));
+  expect(soonest).toBeGreaterThan(160);
+  await terminal.type(Buffer.from("\x1b[<35;4;4M"));
+  soonest = Infinity;
+  await terminal.type(Buffer.from("\x1b[A"));
+  expect(soonest).toBeLessThan(30);
 });
 
 it("is over for who looks where herdr cannot hold it again, so that they come again", async () => {
@@ -82,12 +90,14 @@ it("does not take a change of some cells for the whole screen", async () => {
 
 it("does not say that herdr has what was typed where herdr then lets nobody in", async () => {
   const over = Promise.withResolvers<void>();
-  let got = 0;
+  let got = 0, pressed = 0;
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 80, rows: 24 }), place: async () => "", arrow: async () => {},
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "", arrow: async () => { pressed++; },
     // a program that is slow to answer reads its input all the same
     hold: () => ({ over: over.promise, type() { got++; setTimeout(over.resolve, 100); }, size() {}, paint() {}, leave() {}, kill() {} }),
   }, null, false);
-  expect(await terminal.type(Buffer.from("rm x\r")).catch(() => "nobody knows")).toBe("nobody knows");
-  expect(got).toBe(1);
+  const typed = ["\x1b[A", "rm x\r"].map((text) => terminal.type(Buffer.from(text)).catch(() => "nobody knows"));
+  expect(await Promise.all(typed)).toEqual(["nobody knows", "nobody knows"]);
+  // herdr would press it, whoever has the terminal
+  expect([got, pressed]).toEqual([1, 0]);
 });

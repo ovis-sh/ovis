@@ -91,8 +91,8 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     await ask(live.socket, "pane.scroll", { pane_id: pane, offset_from_bottom: 20 });
     one.type("\x1b[A");
     await one.shows("ready^[OA");
-    for (let i = 0; i < 10; i++) for (const part of ["a", "\x1b[D"]) one.type(part);
-    await one.shows("^[OA" + "a^[OD".repeat(10));
+    for (const part of ["a", "\x1b[D", "b", "\x1b[C", "\x1b", "\x1b[B", "c"]) one.type(part);
+    await one.shows("ready^[OAa^[ODb^[OC^[^[OBc");
     one.leave();
   }, 30_000);
 

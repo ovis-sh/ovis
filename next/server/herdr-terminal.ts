@@ -15,8 +15,13 @@ const AGAIN_MS = 300, LAID_OUT_MS = 250;
  * says so at once when it has answered, and its command waits 5 s for that answer.
  */
 const READY_MS = 2_000, LET_IN_MS = 8_000;
-/** How long what is typed into a hold needs to the pane, at most: an arrow goes another way, and would overtake it. */
-const THROUGH_MS = 40;
+/**
+ * How long what is typed into a hold needs to the pane: an arrow goes another way, and would overtake it. An Esc herdr
+ * holds back for 150 ms, as more may belong to it, and a long paste it reads in small parts.
+ */
+const throughMs = (part: string): number => (part.endsWith("\x1b") || part.endsWith("\x1b[") ? 200 : 40) + part.length / 1_000;
+/** What nobody typed: where the mouse is, and whether the screen has the focus. It holds no arrow up. */
+const isReport = (part: string): boolean => ["\x1b[<", "\x1b[I", "\x1b[O"].includes(part.slice(0, 3));
 /** How often it is seen whether herdr's window has given the pane another place. */
 const LOOK_MS = 2_000;
 
@@ -267,7 +272,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
         const arrow = ARROWS[part];
         if (!arrow) {
           await hold.type(pastes(Buffer.from(part, "latin1")));
-          through = Date.now() + THROUGH_MS;
+          if (!isReport(part)) through = Date.now() + throughMs(part);
           continue;
         }
         await isIn();
