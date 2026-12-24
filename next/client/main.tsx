@@ -14,7 +14,7 @@ import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { Pcs, seenWith, waitingAfter } from "./pcs.ts";
+import { ownOf, Pcs, seenWith, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List } from "./screens/list.tsx";
@@ -22,7 +22,7 @@ import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useChat } from "./screens/pane.tsx";
 import { recall, remember } from "./remember.ts";
 import { followTheme, settings } from "./settings.ts";
-import { HOME, screenAt, SERVED } from "./way.ts";
+import { FIRST_HERE, HOME, screenAt, SERVED, unlock } from "./way.ts";
 import { language, t } from "./words.ts";
 import { say } from "./writing.ts";
 import { view } from "./workspaces.ts";
@@ -115,6 +115,12 @@ async function start(): Promise<void> {
   followKeyboard();
   // somebody tapped an alert, which may be while this still starts
   navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) go(data.open); });
+  // and a phone app that shows this page says it so, as it does to today's
+  window.addEventListener("ovis-select-pane", (event) => {
+    const { pane_id: pane, machine_id: pc } = (event as MessageEvent<{ pane_id: string; machine_id?: string }>).data;
+    event.preventDefault();
+    go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
+  });
   const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open()]);
   const all = new Pcs(before, settings.usage);
 
@@ -125,6 +131,8 @@ async function start(): Promise<void> {
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => address).join();
     if (now !== live) { live = now; outbox.wake(); fetchChat(); }
     const waiting = waitingAfter(pcs, undefined).length;
+    // today's Ovis asks who this is, and leads back here
+    if (FIRST_HERE && ownOf(pcs).connection === "signed_out") unlock();
     document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
   });
   read.subscribe(() => read.follow(all.views()));
