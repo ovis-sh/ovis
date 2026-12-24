@@ -2,7 +2,7 @@ import "./old.ts";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import type { Pane } from "../protocol/v1.ts";
-import { alertsOn, tellHere, turnOn } from "./alerts.ts";
+import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { Drafts } from "./drafts.ts";
 import { go, onNavigate } from "./go.ts";
@@ -122,7 +122,7 @@ async function start(): Promise<void> {
   window.addEventListener("online", () => { all.wake(); outbox.wake(); });
 
   tellHere();
-  if (alertsOn()) void turnOn().catch((error: unknown) => { console.warn(error); });
+  void stayOn().catch((error: unknown) => { console.warn(error); });
 
   const news = new News(all, outbox);
   createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
