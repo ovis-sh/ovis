@@ -9,8 +9,8 @@ export interface Ends {
   before?: ReactNode; after?: ReactNode;
   /** Told while somebody writes in it, so that nothing else takes its place. */
   editing?: (on: boolean) => void;
-  /** Shows another thing in this very box. */
-  show: (at: string) => void;
+  /** Shows another thing in this very box. `meant`: what its name stands for. */
+  show: (at: string, meant?: boolean) => void;
 }
 
 /** On a phone the page is the box, and its tools are those of a header. */

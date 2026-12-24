@@ -202,6 +202,9 @@ it("tells the end of a pane's record and what goes on after it, both anew once i
     processes = [];
     appendFileSync(file, `${JSON.stringify({ type: "queue-operation", content: "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Done</summary>\n</task-notification>" })}\n` + line("assistant", [{ type: "text", text: "They all passed." }]));
     expect(await told()).toEqual(["They all passed.", undefined]);
+    // the pages it put on the web are looked for only for who wants them
+    appendFileSync(file, line("assistant", [{ type: "tool_use", id: "t9", name: "Artifact", input: { file_path: "/shop/plan.html" } }]) + line("user", [{ type: "tool_result", tool_use_id: "t9", content: "" }], { toolUseResult: { url: "https://claude.ai/artifact/a1" } }));
+    expect([(await chats.work("p")).pages, (await chats.work("p", { pages: true })).pages?.map(({ title }) => title)]).toEqual([undefined, ["plan.html"]]);
     // nothing agrees with it
     terminal = "Another program";
     expect(await told()).toEqual([undefined, "unknown"]);

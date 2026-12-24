@@ -1,7 +1,7 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Finds, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, Find, type Finds, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -76,6 +76,18 @@ export class ScriptedPc {
   off = false;
   /** The files of its page that it has no more, as after an update. */
   lacks: RegExp | null = null;
+  /** Those that were asked for, and those that come late: `hold` says until when. */
+  readonly parts: string[] = [];
+  readonly #late: [file: RegExp, until: Promise<void>][] = [];
+  hold(file: RegExp): () => void {
+    let give!: () => void;
+    this.#late.push([file, new Promise((done) => { give = done; })]);
+    return give;
+  }
+  async part(path: string): Promise<void> {
+    this.parts.push(path);
+    for (const [file, until] of this.#late) if (file.test(path)) await until;
+  }
   /** Its Ovis is from before /v1. */
   old = false;
   /** How often it was asked to be updated from the PC the page came from. */
@@ -285,7 +297,11 @@ export class ScriptedPc {
       return new Response(`  ${JSON.stringify(this.aside)}`, { headers: { "content-type": "application/x-ndjson" } });
     }
     if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(), below = `${query.get("below") ?? "/home/me/shop"}/`; return Response.json({ files: [...this.files.keys()].filter((path) => path.startsWith(below)).map((path) => path.slice(below.length)).filter((path) => path.toLowerCase().includes(named) && !(query.has("plain") && /(?:^|\/)\./.test(path))) } satisfies NamedFiles); }
-    if (what === "work") { this.worked += 1; return Response.json(this.work.get(pane) ?? { tasks: [], plan: [] }); }
+    if (what === "work") {
+      const { pages, ...work } = this.work.get(pane) ?? { tasks: [], plan: [] };
+      this.worked += 1;
+      return Response.json({ ...work, ...query.has("pages") && { pages } } satisfies Work);
+    }
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
     if (what === "find") {
       const find = Find.parse(await request.json());
@@ -330,9 +346,13 @@ export class ScriptedPc {
       return new Response(null, { status: 201, headers: { etag: `"${Bun.hash("")}"` } });
     }
     if (text === undefined) {
+      const named = query.get("named"), all = [...this.files.keys()], letters = all.filter((file) => file.normalize("NFC") === path.normalize("NFC"));
+      const files = letters.length || !named ? letters : all.filter((file) => file.startsWith(`${folder}/`) && file.normalize("NFC").endsWith(`/${named.normalize("NFC")}`));
       const below = [...this.files.keys()].filter((file) => file.startsWith(`${path}/`)).map((file) => file.slice(path.length + 1));
       const names = [...new Set(below.map((file) => file.split("/")[0]!))], entries = names.map((name) => ({ name, folder: !below.includes(name), size: 1, changed: 0 }));
-      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder, { headers: { allow: this.locked.has(path) ? "GET" : "GET, PUT" } }) : none(404, "not_found");
+      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder, { headers: { allow: this.locked.has(path) ? "GET" : "GET, PUT" } })
+        : files.length === 1 && query.has("meant") ? await this.#file(request, new URLSearchParams({ pane: query.get("pane") ?? "", path: files[0]! }))
+        : Response.json({ error: { code: "not_found", message: "not_found", files: files.slice(0, 10), ...files.length > 10 && { more: true } } } satisfies Failure, { status: 404 });
     }
     const tag = (text: string): string => `"${Bun.hash(text)}"`;
     if (request.method === "PUT") {
@@ -509,7 +529,11 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (kept && asked) { pcs().get("")!.keeps.push([kept, request.method, await request.json().catch(() => null)]); return Response.json({ ok: true }); }
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const file = Bun.file(join(dist, normalize(pathname)));
-      if (pathname.startsWith("/next/assets/")) return await file.exists() && !pcs().get("")!.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
+      if (pathname.startsWith("/next/assets/")) {
+        const pc = pcs().get("")!;
+        await pc.part(pathname);
+        return await file.exists() && !pc.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
+      }
       if (pathname === "/sw.js") return new Response(Bun.file(join(import.meta.dir, "..", "client", "sw.js")));
       return pathname.startsWith("/next") ? await page() : new Response(null, { status: 404 });
     },

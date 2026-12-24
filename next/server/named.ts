@@ -2,9 +2,9 @@ import { type Dirent, promises } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { git } from "./changes.ts";
 
-const KEPT_MS = 10_000, FOLDERS = 8, MOST_LIST = 16 * 1024 * 1024, MOST_FILES = 100_000, GIT_MS = 3_000;
+const KEPT_MS = 10_000, FRESH_MS = 1_000, FOLDERS = 8, MOST_ENDING = 30, MOST_LIST = 16 * 1024 * 1024, MOST_FILES = 100_000, GIT_MS = 3_000;
 /** Where no Git tells which files are somebody's: so many, so deep and so long at most, and nothing of these. */
-const WALK = { files: 20_000, deep: 8, ms: 1_500 }, SKIPPED = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", ".next", ".cache", "Library", ".ssh", ".aws", ".gnupg", ".claude", ".codex"]);
+const WALK = { files: 20_000, deep: 8, ms: 1_500 }, SKIPPED = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "target", ".next", ".cache", "Library", ".ssh", ".aws", ".gnupg", ".claude", ".codex"]);
 
 /** The files below a folder that somebody means by a few letters of their name. */
 export class Named {
@@ -22,7 +22,7 @@ export class Named {
     const query = fold(words.trim());
     if (!query) return [];
     const best: { path: string; score: number }[] = [];
-    for (const { path, lower } of await this.#of(folder)) {
+    for (const { path, lower } of await this.#of(folder, false)) {
       const score = plain && /(?:^|\/)\./.test(path) ? -1 : scoreOf(lower, query);
       if (score < 0 || (best.length === most && score <= best[most - 1]!.score)) continue;
       const at = best.findIndex((other) => other.score < score);
@@ -32,17 +32,27 @@ export class Named {
     return best.map(({ path }) => path);
   }
 
-  #of(folder: string): Promise<{ path: string; lower: string }[]> {
-    const now = Date.now();
+  /**
+   * The files whose path ends in `end`, as an agent writes it who leaves out the folders before it: whole names with the
+   * same capitals. Also of what Git ignores, as something recorded, but for SKIPPED and second worktrees.
+   */
+  async ending(folder: string, end: string): Promise<string[]> {
+    const whole = `/${end.normalize("NFC")}`, lower = whole.toLowerCase();
+    return (await this.#of(folder, true)).filter((file) => `/${file.lower}`.endsWith(lower) && `/${file.path.normalize("NFC")}`.endsWith(whole)).map(({ path }) => path).slice(0, MOST_ENDING);
+  }
+
+  /** `ignored`: with what Git ignores. This is made anew each time, as an agent names what it has only just made, but for all the names of one chat. */
+  #of(folder: string, ignored: boolean): Promise<{ path: string; lower: string }[]> {
+    const now = Date.now(), key = `${ignored} ${folder}`;
     for (const [old, { until }] of this.#lists) if (until !== null && until <= now) this.#lists.delete(old);
-    const kept = this.#lists.get(folder);
+    const kept = this.#lists.get(key);
     if (kept) return kept.files;
     // `folder` is where its links lead to, and so are these
     const closed = Promise.all(this.closed.map((path) => promises.realpath(path).catch(() => path))).then((all) => all.map((path) => relative(folder, path)).filter((path) => path && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path)).map((path) => `${path.split(sep).join("/")}/`));
-    const files = Promise.all([listed(folder), closed]).then(([all, closed]) => [...new Set(all.filter((path) => !path.endsWith("/") && !closed.some((name) => path.startsWith(name))).slice(0, MOST_FILES))].sort().map((path) => ({ path, lower: fold(path) })));
+    const files = Promise.all([listed(folder, ignored), closed]).then(([all, closed]) => [...new Set(all.filter((path) => !path.endsWith("/") && !closed.some((name) => path.startsWith(name))).slice(0, MOST_FILES))].sort().map((path) => ({ path, lower: fold(path) })));
     const list = { until: null as number | null, files };
-    this.#lists.set(folder, list);
-    files.then(() => { list.until = Date.now() + KEPT_MS; }, () => this.#lists.delete(folder));
+    this.#lists.set(key, list);
+    files.then(() => { list.until = Date.now() + (ignored ? FRESH_MS : KEPT_MS); }, () => this.#lists.delete(key));
     for (const old of this.#lists.keys()) if (this.#lists.size > FOLDERS) this.#lists.delete(old);
     return files;
   }
@@ -63,29 +73,50 @@ function inOrder(text: string, query: string): boolean {
   return true;
 }
 
-async function listed(folder: string): Promise<string[]> {
+async function listed(folder: string, ignored: boolean): Promise<string[]> {
   const ask = (...which: string[]): Promise<string[] | null> => git(folder, ["ls-files", "-z", ...which], MOST_LIST).then((said) => said && said.text.split("\0").slice(0, -1), () => null);
   // on a disk that hangs Git never ends
   const [all, gone] = await Promise.race([Promise.all([ask("--cached", "--others", "--exclude-standard"), ask("--deleted")]), Bun.sleep(GIT_MS).then(() => [null, null])]);
   // of a folder that it ignores Git tells nothing
-  if (!all?.length) return await walked(folder);
-  const without = new Set(gone);
-  return all.filter((path) => !without.has(path));
+  if (!all?.length) return await walked(folder, true);
+  const without = new Set(gone), own = all.filter((path) => !without.has(path));
+  if (!ignored) return own;
+  // Git writes the letters as one that a Mac's disk takes apart
+  const known = new Set(own.map((path) => path.normalize("NFC")));
+  return [...own, ...(await walked(folder, false)).filter((path) => !known.has(path.normalize("NFC")))];
 }
 
-async function walked(folder: string): Promise<string[]> {
+/** The folders that are just being read: one on a disk that hangs is asked for once, and holds up one thread and not all of them. */
+const reading = new Map<string, Promise<Dirent[]>>();
+function entriesOf(folder: string): Promise<Dirent[]> {
+  const before = reading.get(folder);
+  if (before) return before;
+  const read = promises.readdir(folder, { withFileTypes: true }).catch(() => []).finally(() => reading.delete(folder));
+  reading.set(folder, read);
+  return read;
+}
+/** A second worktree of a repository has all of its files once more. */
+const isWorktree = async (folder: string, entries: readonly Dirent[]): Promise<boolean> =>
+  entries.some((entry) => entry.name === ".git" && entry.isFile()) && (await promises.readFile(join(folder, ".git"), "utf8").catch(() => "")).includes("/worktrees/");
+
+/** `worktrees`: also what is in second ones. */
+async function walked(folder: string, worktrees: boolean): Promise<string[]> {
   const files: string[] = [], over = Date.now() + WALK.ms;
-  let level = [""];
-  for (let deep = 0; deep < WALK.deep && level.length > 0; deep++) {
-    const next: string[] = [];
-    for (const below of level) {
-      if (files.length >= WALK.files || Date.now() > over) return files;
-      const entries: Dirent[] = await promises.readdir(join(folder, below), { withFileTypes: true }).catch(() => []);
-      for (const entry of entries) {
-        if (entry.isDirectory()) { if (!SKIPPED.has(entry.name)) next.push(`${below}${entry.name}/`); } else if (entry.isFile() && files.length < WALK.files) files.push(below + entry.name);
+  async function walk(): Promise<void> {
+    let level = [""];
+    for (let deep = 0; deep < WALK.deep && level.length > 0; deep++) {
+      const next: string[] = [];
+      for (const below of level) {
+        if (files.length >= WALK.files || Date.now() > over) return;
+        const entries = await entriesOf(join(folder, below));
+        if (!worktrees && below && await isWorktree(join(folder, below), entries)) continue;
+        for (const entry of entries) {
+          if (entry.isDirectory()) { if (!SKIPPED.has(entry.name)) next.push(`${below}${entry.name}/`); } else if (entry.isFile() && files.length < WALK.files) files.push(below + entry.name);
+        }
       }
+      level = next;
     }
-    level = next;
   }
-  return files;
+  await Promise.race([walk(), Bun.sleep(WALK.ms * 2)]);
+  return [...files];
 }
