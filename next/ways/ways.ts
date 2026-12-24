@@ -416,6 +416,8 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     done.resolve();
     await see(pill.getByText("Sonnet 5.6"));
     await until(async () => await pill.getAttribute("aria-disabled") === "false");
+    // a box that has just changed from an answer to a message takes no press meant for the other
+    await Bun.sleep(700);
     // with the keys, from the command that opens the program's own choice
     await box(page).fill("/effort");
     await page.getByRole("button", { name: "Send", exact: true }).click();
