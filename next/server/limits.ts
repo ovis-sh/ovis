@@ -174,6 +174,9 @@ export class Limits {
       // what is known of a hidden one stays here unseen, with how long its maker is to be left alone
       if (isHidden()) return;
       if (before && before.next > Date.now()) {
+        const { last, limit } = before;
+        // it can be signed in to again only where it still is
+        if (last?.renew && !sources.some(({ account }) => account.renew === last.renew)) Object.assign(before, { last: { ...last, renew: undefined }, limit: limit && { ...limit, renew: undefined } });
         if (before.last && before.problem) before.limit = await standIn(sources, before.last, before.problem, before.limit);
         return;
       }

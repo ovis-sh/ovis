@@ -26,6 +26,9 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
     setAsking(true);
     void Promise.allSettled(shown.filter(({ connection }) => connection === "live").map(({ address }) => fetch(`${address}/v1/limits`, { cache: "no-store", signal: within(45_000) }))).then(() => setAsking(false));
   };
+  // whoever signs in takes minutes: what is connected then counts
+  const again = useRef(askAgain);
+  useEffect(() => { again.current = askAgain; });
   /** The account that somebody signs in to again. */
   const [renewed, renew] = useState<Account | null>(null);
   // it takes the place of the button that was pressed while this was loading
@@ -59,7 +62,7 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
-    {renewed?.renew && <SignIn agent={renewed.agent} account={renewed.renew} done={() => { askAgain(); setTimeout(askAgain, QUIET_MS); }} close={() => { renew(null); button.current?.focus(); }} />}
+    {renewed?.renew && <SignIn agent={renewed.agent} account={renewed.renew} done={() => { again.current(); setTimeout(() => again.current(), QUIET_MS); }} close={() => { renew(null); button.current?.focus(); }} />}
   </>;
 }
 

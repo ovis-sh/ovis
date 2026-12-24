@@ -41,6 +41,9 @@ async function end(login: string): Promise<boolean> {
   }
 }
 
+/** The sign-ins that nobody could end, by whose they are: the next one to the same account ends them first. The host ends them after half an hour. */
+const left = new Map<string, string>();
+
 /** Signs the program on this PC in again to `account`, whose page may be on any device. To close it ends it. */
 export function SignIn({ agent, account, done, close }: { agent: string; account: string; done: () => void; close: () => void }) {
   const name = agent === "claude" ? "Claude Code" : serviceOf(agent);
@@ -55,9 +58,13 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
     const stop = async (): Promise<void> => {
       run.followed = false;
       const { login } = run;
-      if (login && await end(login)) run.login = null;
+      if (!login) return;
+      if (await end(login)) run.login = null; else left.set(account, login);
     };
     const follow = async (): Promise<void> => {
+      const before = left.get(account);
+      if (before) { if (!await end(before)) throw new Error(t.signInLost); left.delete(account); }
+      if (!run.followed) return;
       const { login_id: id } = z.object({ login_id: z.string() }).parse(await ask("", { provider: agent, account, follow: true }));
       run.login = id;
       if (!run.followed) return stop();
@@ -79,15 +86,16 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
         await new Promise((next) => setTimeout(next, LOOK_MS));
       }
     };
-    follow().catch((error: unknown) => {
+    // React runs this twice while the client is written: only the one that stays may start
+    const start = setTimeout(() => void follow().catch((error: unknown) => {
       if (!run.followed) return;
       void stop();
       setFailed(error instanceof Refused || error instanceof Error && [t.signInLost, t.signInSlow].includes(error.message) ? error.message : t.signInFailed);
-    });
+    }));
     // the browser may bring the page back as it was
     const leave = (): void => { if (run.followed) setFailed(t.signInLost); void stop(); };
     addEventListener("pagehide", leave);
-    return () => { removeEventListener("pagehide", leave); run.closed = true; void stop(); };
+    return () => { clearTimeout(start); removeEventListener("pagehide", leave); run.closed = true; void stop(); };
   }, []);
 
   /** The same sign-in in a terminal, which everybody sees who sees this PC's terminals. */

@@ -164,6 +164,8 @@ it("reads a key from the next place that has it where the first is locked", asyn
   const all = eachKey([["same", at("one", { none: "locked" })], ["same", at("two", { key: "two" })], ["same", at("three", { key: "three" })]]);
   expect(all.map(({ ids }) => ids)).toEqual([["one", "two", "three"]]);
   expect(await all[0]!.key()).toEqual({ key: "two" });
+  // and it is signed in to again where any of them can be
+  expect(eachKey([["same", at("one", { none: "locked" })], ["same", { ...at("two", { key: "two" }), renew: "two" }]])[0]!.renew).toBe("two");
 });
 
 there("waits for no program that does not end, also where it does not listen", async () => {
