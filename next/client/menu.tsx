@@ -1,17 +1,40 @@
 import { Menu } from "@base-ui/react/menu";
-import type { ReactElement, ReactNode } from "react";
+import { type ReactElement, type ReactNode, useState } from "react";
 import type { Choice } from "./more.tsx";
 
+const POPUP = "max-h-(--available-height) max-w-96 min-w-52 overflow-y-auto rounded-lg border border-hair-strong bg-pop p-1 shadow-menu outline-none";
+
+interface Rows { choices: readonly Choice[]; row: string; inside: (choice: Choice) => ReactNode }
+const Items = ({ choices, row, inside }: Rows) => choices.map((choice) => <Menu.Item key={choice.label} className={`${row} min-h-8.5 touch:min-h-11 gap-2 text-sm data-highlighted:bg-hover`} {...choice.uses} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Menu.Item>);
+
+/** A moment later: Base UI looks first what had the focus, and what the menu began gives it back to that. */
+const first = (menu: HTMLElement | null): void => { requestAnimationFrame(() => menu?.querySelector<HTMLElement>("[role=menuitem]")?.focus()); };
+
+/** The menu of a right click, with its corner where the pointer is. Asked for by a key, it stands on its first entry. */
+export function PointMenu({ x, y, title, place, keys, onClose, ...rows }: Rows & { x: number; y: number; title: string; place: ReactNode; keys: boolean; onClose: () => void }) {
+  const [anchor] = useState(() => ({ getBoundingClientRect: () => new DOMRect(x, y) }));
+  return (
+    <Menu.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <Menu.Portal>
+        <Menu.Positioner anchor={anchor} align="start" collisionAvoidance={{ side: "shift", align: "shift" }}>
+          <Menu.Popup className={POPUP} aria-label={title} ref={keys ? first : undefined} finalFocus={false} onContextMenu={(event) => event.preventDefault()}>
+            <div className="-mx-1 mb-1 border-b border-hair px-3 pt-1 pb-2 text-xs"><p className="truncate font-medium text-strong">{title}</p>{place && <p className="truncate text-dim">{place}</p>}</div>
+            <Items {...rows} />
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
 /** The menu of `More` at its button, for a mouse. */
-export function PcMenu({ button, choices, row, inside, tapped }: { tapped: boolean; button: ReactElement; choices: readonly Choice[]; row: string; inside: (choice: Choice) => ReactNode }) {
+export function PcMenu({ button, tapped, ...rows }: Rows & { tapped: boolean; button: ReactElement }) {
   return (
     <Menu.Root defaultOpen={tapped}>
       <Menu.Trigger render={button} />
       <Menu.Portal>
         <Menu.Positioner align="end" sideOffset={1}>
-          <Menu.Popup className="max-h-(--available-height) max-w-96 min-w-52 overflow-y-auto rounded-lg border border-hair-strong bg-pop p-1 shadow-menu outline-none">
-            {choices.map((choice) => <Menu.Item key={choice.label} className={`${row} min-h-8.5 touch:min-h-11 gap-2 text-sm data-highlighted:bg-hover`} {...choice.uses} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Menu.Item>)}
-          </Menu.Popup>
+          <Menu.Popup className={POPUP}><Items {...rows} /></Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.Root>
