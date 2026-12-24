@@ -4,7 +4,7 @@ import { Answer, type Changes, type Chat, type Commands, type Detail, type Event
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
-import { Files, MOST_EDITED, Refused } from "./files.ts";
+import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { List } from "./list.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
@@ -66,26 +66,26 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
   async function file(request: Request, asked: URLSearchParams, until: Until | undefined): Promise<Response> {
     // another page, also one of another port of this PC, must not even draw a file it cannot read
     if (!["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"))) return failure(403, "cross_site", "Only Ovis itself reads files here");
-    const path = asked.get("path") ?? "", pane = asked.get("pane");
+    const path = asked.get("path") ?? "", pane = asked.get("pane"), access = new AbortController(), done = until?.(() => access.abort());
     try {
       const folder = pane === null ? "" : (await runtime.running(pane)).folder;
-      if (request.method === "GET") return await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
+      if (request.method === "GET") {
+        const answer = await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
+        if (!access.signal.aborted) return answer;
+        await answer.body?.cancel();
+        throw revoked();
+      }
       const tag = request.headers.get("if-match");
       if (!tag) return failure(428, "no_tag", "Say with If-Match which text this one follows");
       const parts: Uint8Array[] = [];
-      let size = 0, allowed = true;
-      const done = until?.(() => { allowed = false; });
-      try {
-        for await (const part of request.body ?? []) {
-          size += part.length;
-          if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
-          parts.push(part);
-        }
-      } finally { done?.(); }
-      const text = Buffer.concat(parts);
-      if (!allowed) return failure(403, "revoked", "This device may not write any more");
-      return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, text) } });
-    } catch (error) { return refusal(error); }
+      let size = 0;
+      for await (const part of request.body ?? []) {
+        size += part.length;
+        if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
+        parts.push(part);
+      }
+      return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, Buffer.concat(parts), access.signal) } });
+    } catch (error) { return refusal(error); } finally { done?.(); }
   }
 
   /** What changed in the pane's repository, or in one file of it. */
