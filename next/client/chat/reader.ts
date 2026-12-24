@@ -1,4 +1,4 @@
-import { Chat, Detail, Entry, known, type Runs } from "../../protocol/v1.ts";
+import { Chat, Detail, Entry, known, type Runs, type Task } from "../../protocol/v1.ts";
 import { fetch } from "../way.ts";
 import { keep, kept, keptUnder } from "../kept.ts";
 import { within } from "../outbox.ts";
@@ -22,6 +22,8 @@ export interface ChatView {
   /** What the agent writes now, as the entry it will be; `unsure`: its PC does not know it any more, and this is the last it told. */
   writing?: Extract<Entry, { type: "text" }> | undefined;
   unsure?: boolean | undefined;
+  /** What it works on, where it is that of a helper. */
+  task?: Task | undefined;
 }
 
 /** A part further up, where somebody went to what they had found. What is between it and the rest is not here. */
@@ -36,13 +38,13 @@ export interface Apart {
 /** So many entries of so many chats are kept on the device. */
 const KEPT_ENTRIES = 50, KEPT_CHATS = 20;
 /** What entries tell since: those kept before are read anew. */
-const FORM = 3;
+const FORM = 4;
 /** One question to the PC may hold up the next so long. */
 const PATIENCE_MS = 20_000;
 /** And so long what was asked for ahead of all of them (ahead.ts). */
 const AHEAD_MS = 2_000;
 
-/** The conversation in one pane, read from what the device kept and then from the PC. */
+/** The conversation in one pane, read from what the device kept and then from the PC; or that of a `helper` of its agent, which the device does not keep. */
 export class ChatReader {
   #view: ChatView | null = null;
   #failed = false;
@@ -52,6 +54,7 @@ export class ChatReader {
   #changed = new Set<() => void>();
   /** Where the PC tells of it. */
   readonly at: string;
+  readonly #whose: Record<string, string>;
   /** What the PC said last of what its agent writes, and the last of it that had its place in this view. */
   #said: Words | undefined;
   #placed: Words | undefined;
@@ -60,8 +63,10 @@ export class ChatReader {
   /** By its id, the name under which an entry was seen while it was written: on the screen it stays the same one. */
   readonly names = new Map<string, string>();
 
-  constructor(private readonly address: string, private readonly pane: string) {
+  constructor(private readonly address: string, private readonly pane: string, private readonly helper?: string) {
     this.at = chatAt(address, pane);
+    this.#whose = helper === undefined ? {} : { helper };
+    if (helper !== undefined) return;
     const before = kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: known(Entry, before.view.entries) }); }).catch(() => {});
     const ahead = askedAhead(this.at);
     if (!ahead) return;
@@ -129,7 +134,7 @@ export class ChatReader {
       // what stood apart may have been left meanwhile
       const here = this.#view;
       this.#show(chat.fresh || !here ? this.#anew(chat)
-        : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program });
+        : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program, task: chat.task });
       await this.#keep();
     });
   }
@@ -171,20 +176,22 @@ export class ChatReader {
     });
   }
 
+  #here(): string { return `${new URLSearchParams({ ...this.#whose, conversation: this.#view?.conversation ?? "" })}`; }
+
   /** All of an entry that shows only its summary. */
   readonly detail = async (entry: string): Promise<Detail> => {
-    const answer = await fetch(`${this.at}/${encodeURIComponent(entry)}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`, { signal: within(PATIENCE_MS) });
+    const answer = await fetch(`${this.at}/${encodeURIComponent(entry)}?${this.#here()}`, { signal: within(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`${answer.status}`);
     return Detail.parse(await answer.json());
   };
 
   /** Where the picture `n` of an entry is. */
-  readonly picture = (entry: string, n: number): string => `${this.at}/${encodeURIComponent(entry)}/${n}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`;
+  readonly picture = (entry: string, n: number): string => `${this.at}/${encodeURIComponent(entry)}/${n}?${this.#here()}`;
 
-  #anew({ from, conversation, entries, before, after, runs, program }: Chat): ChatView {
+  #anew({ from, conversation, entries, before, after, runs, program, task }: Chat): ChatView {
     // a terminal does not always show what the program runs
     const same = program && this.#view?.program === program && this.#view.conversation === conversation ? this.#view.runs : undefined;
-    return { from, conversation, entries, before, after, runs: { ...same, ...runs }, program };
+    return { from, conversation, entries, before, after, runs: { ...same, ...runs }, program, task };
   }
 
   get #key(): string { return `chat:${this.address}|${this.pane}`; }
@@ -196,9 +203,10 @@ export class ChatReader {
   }
 
   async #ask(from: Record<string, string>): Promise<Chat> {
-    const answer = await fetch(`${this.at}?${new URLSearchParams(from)}`, { signal: within(PATIENCE_MS) });
+    const answer = await fetch(`${this.at}?${new URLSearchParams({ ...this.#whose, ...from })}`, { signal: within(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`The chat answered ${answer.status}`);
     const chat = Chat.parse(await answer.json());
+    if (chat.helper !== this.helper) throw new Error("This PC knows no helpers yet");
     this.#fail(false);
     return { ...chat, entries: known(Entry, chat.entries) };
   }
@@ -221,6 +229,7 @@ export class ChatReader {
   #tell(): void { for (const changed of this.#changed) changed(); }
 
   async #keep(): Promise<void> {
+    if (this.helper !== undefined) return;
     const { entries, writing: _, unsure: __, apart: ___, ...rest } = this.#view!;
     // cut short, what stands before the kept ones is not known: without `after` the next visit reads the newest page
     const whole = entries.length <= KEPT_ENTRIES;
