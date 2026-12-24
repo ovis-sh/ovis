@@ -1379,6 +1379,19 @@ export const WAYS: Ways = {
     deepEqual(await names(), before);
     await page.locator(".workspace").first().hover();
     await until(async () => (await names())[2] === "재고 세기");
+    // the head of the ready ones stays under the pointer too, though the last of them has begun to work
+    const closed = agents.getByRole("button", { name: /^Ready/ });
+    await closed.tap();
+    await page.locator(".workspace").first().hover();
+    await closed.hover();
+    const { y } = (await closed.boundingBox())!;
+    pcs.get("hatch")!.change("copy", { status: "working" });
+    await see(agents.getByText("첫 화면 문구"));
+    equal((await closed.boundingBox())!.y, y);
+    await page.locator(".workspace").first().hover();
+    await gone(closed);
+    pcs.get("hatch")!.change("copy", { status: "idle" });
+    await closed.tap();
     // the keyboard stays with an agent that goes to another group, and its state belongs to its name
     const copy = agents.getByRole("link", { name: /^첫 화면 문구/ });
     await copy.focus();
@@ -1387,7 +1400,7 @@ export const WAYS: Ways = {
     ok(await copy.evaluate((link) => link === document.activeElement));
   } },
 
-  "the agents stand as somebody orders them, and at first as they had them in the old client": { size: { width: 1280, height: 900 }, async walk({ page, open }) {
+  "the agents stand as somebody orders them, and at first as they had them in the old client": { size: { width: 1280, height: 900 }, async walk({ page, pc, open }) {
     await page.addInitScript(`localStorage.setItem("ovis:agent-sort", '{"by":"name"}')`);
     await open("/next/pane/pay");
     const agents = page.locator(".agents"), names = (): Promise<string[]> => agents.locator(".title").allTextContents(), order = (name: string): Locator => agents.getByRole("button", { name: `Sort agents: ${name}` });
@@ -1404,6 +1417,15 @@ export const WAYS: Ways = {
     await until(async () => (await working()).join() === ["--retry 옵션", "환불 단추 만들기", "재시도 테스트"].join());
     await pick("Priority", "Longest wait");
     await until(async () => (await working()).join() === ["재시도 테스트", "환불 단추 만들기", "--retry 옵션"].join());
+    // out through the menu the pointer has left the agents as well
+    await order("Priority").click();
+    await see(page.getByRole("menuitem", { name: "Name", exact: true }).first());
+    await page.mouse.move(900, 400);
+    await page.keyboard.press("Escape");
+    await page.mouse.move(900, 420);
+    pc.change("retry", { status: "blocked" });
+    await until(async () => (await names()).indexOf("재시도 테스트") < 2);
+    pc.change("retry", { status: "working" });
     // it is kept, whatever the old client's order is
     await page.reload();
     await see(order("Priority"));
