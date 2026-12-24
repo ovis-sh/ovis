@@ -25,7 +25,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceP
   useEffect(() => seen ? look(address, pane.id, reader.hear) : undefined, [address, pane.id, reader, seen]);
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
-  const stop = useCallback(() => drafts.stops.get(draftKey), [drafts, draftKey]), asks = questionIn(pc, pane.id), model = useModel(address, pane, reader, asks?.id, stop);
+  const asks = questionIn(pc, pane.id), model = useModel(address, pane, reader, asks?.id);
   // what its program asks about a change made here its PC answers itself
   const question = asks && model.asks(asks.id) ? undefined : asks;
   // a device that may only watch is given no files
@@ -59,7 +59,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceP
       {/* a dialog that only the terminal can answer leaves nothing to write */}
       {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} front={front} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
         returned={returned}
-        send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end(), stop: stop() })} />}
+        send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
     </PictureAddress.Provider></BoxAddress.Provider>
   );
 }

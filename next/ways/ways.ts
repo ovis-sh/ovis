@@ -499,10 +499,17 @@ export const WAYS: Ways = {
     pc.change("pay", { status: "working" });
     pc.back.push({ request: crypto.randomUUID(), text: "Theirs" });
     await open();
+    // the connection ends, and what is written while it stops goes only with the next one
     pc.loseNext = 1;
+    pc.delayMs = 1_500;
     await page.getByRole("button", { name: "Stop" }).tap();
-    await until(() => pc.typed.length === 1);
+    await Bun.sleep(300);
+    pc.off = true;
     await write(page, "Another one");
+    await until(() => pc.loseNext === 0);
+    await Bun.sleep(300);
+    pc.delayMs = 0;
+    pc.off = false;
     await see(page.locator(".mine", { hasText: "Another one" }).locator("q", { hasText: "Theirs" }));
     deepEqual(pc.typed, ["pay stops"]);
   } },

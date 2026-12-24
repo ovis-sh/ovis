@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import type { Pane, Runs } from "../protocol/v1.ts";
 import type { ChatReader } from "./chat/reader.ts";
 import { later } from "./later.ts";
-import { act, uuid } from "./outbox.ts";
+import { act, stops, uuid } from "./outbox.ts";
 import { Mark } from "./parts.tsx";
 import { shows } from "./used.ts";
 import { t } from "./chat/words.ts";
@@ -36,7 +36,7 @@ const NOTHING: Runs = {};
 /** What its program asks about a change its PC answers at once. A question that stays longer is for a person. */
 const STAYS_MS = 2_000;
 
-export function useModel(address: string, pane: Pane, reader: ChatReader, waits: string | undefined, /** The last stop, whose words the box has. */ stop: () => string | undefined): ModelControl {
+export function useModel(address: string, pane: Pane, reader: ChatReader, waits: string | undefined): ModelControl {
   const view = useSyncExternalStore(reader.subscribe, reader.view), at = `${address}/v1/panes/${encodeURIComponent(pane.id)}/model`;
   const [now, setNow] = useState<{ of: string; part: Part; waited: string | undefined; told?: true } | null>(null), [failed, setFailed] = useState<{ of: string; why: string } | null>(null), [open, setOpen] = useState<Part | null>(null);
   const look = useCallback((part: Part | null) => { setOpen(part); if (!part) setFailed(null); }, []);
@@ -48,13 +48,13 @@ export function useModel(address: string, pane: Pane, reader: ChatReader, waits:
     const mine = ++latest.current;
     setFailed(null);
     setNow({ of: program, part: "model" in to ? "model" : "effort", waited: asked.current });
-    const receipt = await act(at, { request: uuid(), program, stop: stop(), ...to }).catch(() => ({ result: "unclear" as const }));
+    const receipt = await act(at, { request: uuid(), program, stop: stops.get(`${address}|${pane.id}`), ...to }).catch(() => ({ result: "unclear" as const }));
     setNow((now) => now?.of === program ? { ...now, told: true } : now);
     // what it runs now is told with the chat
     if (receipt?.result === "delivered") await reader.read();
     else if (mine === latest.current) setFailed({ of: program, why: !receipt ? t.connection.lost : receipt.result === "refused" ? t.notChanged[receipt.why] : t.changeUnclear });
     setNow((now) => now?.of === program ? null : now);
-  }, [at, program, reader, stop]);
+  }, [at, program, reader]);
   // what was changed in the program before says nothing about this one
   const came = now?.of === program && !now.told && waits !== now.waited ? waits : undefined, [stays, setStays] = useState<string>();
   useEffect(() => {

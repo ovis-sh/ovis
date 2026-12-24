@@ -8,7 +8,7 @@ import { isPicture } from "./chat/rows.ts";
 import type { Drafts } from "./drafts.ts";
 import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
-import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
+import { act, isTrouble, type Sent, stops, uuid } from "./outbox.ts";
 import { shortOf } from "./parts.tsx";
 import { settings } from "./settings.ts";
 import { shows, use, used } from "./used.ts";
@@ -207,11 +207,10 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     if (stopped === t.stopping) return;
     setStopped(t.stopping);
     const request = uuid();
-    drafts.stops.set(draftKey, request);
+    stops.set(draftKey, request);
     const receipt = await act(`${at}/stop`, { request }).catch(() => navigator.onLine ? { result: "unclear" as const } : null);
     const back = receipt?.result === "delivered" && receipt.back;
-    // without its answer nobody has what it put back
-    if (back) composed(() => returned(back)); else if (drafts.stops.get(draftKey) === request) drafts.stops.delete(draftKey);
+    if (back) composed(() => returned(back)); else if (stops.get(draftKey) === request) stops.delete(draftKey);
     setStopped(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
   };
 

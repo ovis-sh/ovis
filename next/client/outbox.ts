@@ -15,8 +15,8 @@ export interface Sent {
   what:
     | { kind: "answer"; question: Question; options: string[]; text: string | null }
     /** `after`: the newest entry of the chat when it was written. Its own entry comes later than that one. */
-    /** `over`: the words in the line of the terminal that this one takes the place of; `stop`: and what that one put back there. */
-    | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null; over?: string | undefined; stop?: string | undefined };
+    /** `over`: the words in the line of the terminal that this one takes the place of. */
+    | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null; over?: string | undefined };
   /** `waiting`: for a connection. `expired`: an answer that found none in time. The others are the PC's words. */
   state: "sending" | "waiting" | "expired" | "delivered" | "gone" | "refused" | "unclear";
   /** It may have arrived already, though no answer to it did: a connection can end between the two. */
@@ -144,6 +144,9 @@ export class Outbox {
   }
 }
 
+/** By `address|pane`, the last stop from here, unless its answer was lost. What it put back into the line of the terminal comes into the box, and what goes there after it takes its place. */
+export const stops = new Map<string, string>();
+
 /** Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called when it surely did not arrive. */
 async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
@@ -158,7 +161,7 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
   if (!open()) { never(); return null; }
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
     ? { request, question: what.question.id, options: what.options, text: what.text }
-    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }) => path), over: what.over, stop: what.stop });
+    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }) => path), over: what.over, stop: stops.get(`${address}|${pane}`) });
   if (!receipt) never();
   return receipt;
 }
