@@ -2,6 +2,7 @@ import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Question, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { PcConnection, type PcKept, type PcView } from "./pc.ts";
+import { HOME } from "./way.ts";
 
 const KEEP_EVERY_MS = 1_000;
 
@@ -48,7 +49,7 @@ export const workspacesOf = (pc: PcView): Workspace[] =>
 export const tabOf = ({ entities }: PcView, { id }: Pane): Tab | undefined => [...entities.values()].find((entity): entity is Tab => entity.kind === "tab" && panesIn(entity.shape).includes(id));
 export const questionIn = ({ entities }: PcView, pane: string): Question | undefined =>
   [...entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane);
-export const linkTo = (pc: PcView, pane: string, face = ""): string => `/next${pc.address}/pane/${encodeURIComponent(pane)}${face && `/${face}`}`;
+export const linkTo = (pc: PcView, pane: string, face = ""): string => `${HOME}${pc.address}/pane/${encodeURIComponent(pane)}${face && `/${face}`}`;
 /** Where agents wait for an answer, from `place` (`address|pane`) on and round again, so that one after the other has its turn. */
 export function waitingAfter(pcs: readonly PcView[], place: string | undefined): string[] {
   const all = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), here = all.findIndex(({ pc, pane }) => `${pc.address}|${pane.id}` === place);

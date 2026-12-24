@@ -1,5 +1,6 @@
 import { Entity, Event, keyOf, known, type Pc } from "../protocol/v1.ts";
 import { Stream } from "../protocol/stream.ts";
+import { fetch } from "./way.ts";
 
 /** What the client knows of a PC. A lost connection leaves `entities` as they were, and `seen` says of when they are. */
 export interface PcView {

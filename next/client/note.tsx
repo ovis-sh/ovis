@@ -9,6 +9,7 @@ import { isOpen, isTrouble, type Outbox, type Sent } from "./outbox.ts";
 import { Mark, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { workspacesOf } from "./pcs.ts";
+import { HOME } from "./way.ts";
 import { t } from "./words.ts";
 
 /** So long the line of something that needs no answer stays, once there is room for it. */
@@ -47,7 +48,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
   const answers = question && whole && !pc?.watch && sent?.state !== "gone" ? plain(question) : null;
   const out = sent && !trouble && sent.what.kind === "answer" ? sent.what.options[0] : undefined;
   const give = (id: string): void => { if (question && out === undefined) outbox.send(address, pane.id, { kind: "answer", question, options: [id], text: null }); };
-  const href = `/next${address}/pane/${encodeURIComponent(pane.id)}`;
+  const href = `${HOME}${address}/pane/${encodeURIComponent(pane.id)}`;
   const where = pc && [workspacesOf(pc).find(({ panes }) => panes.includes(pane.id))?.name, many && pc.name].filter(Boolean).join(" · ");
   const [Sign, tone, what] = question ? [CircleHelp, "text-blocked", t.needsYou] as const : pane.failed ? [TriangleAlert, "text-blocked", t.stopped] as const : [Check, "text-done", t.done] as const;
   const button = "flex min-h-8.5 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-semibold aria-disabled:opacity-50 touch:min-h-11";

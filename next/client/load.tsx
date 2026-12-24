@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { useEffect, useState } from "react";
 import type { Load } from "../protocol/v1.ts";
 import type { PcView } from "./pc.ts";
+import { fetch } from "./way.ts";
 import { age, t } from "./words.ts";
 
 const EVERY_MS = 5_000;

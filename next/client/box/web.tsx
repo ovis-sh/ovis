@@ -1,6 +1,7 @@
 import { ExternalLink, Globe, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { TOOL } from "../parts.tsx";
+import { SERVED } from "../way.ts";
 import { t } from "../words.ts";
 import { type BoxProps, Frame, Note } from "./frame.tsx";
 import { NO_PAGE, pageTyped, reached } from "./pages.ts";
@@ -16,13 +17,13 @@ export function WebBox({ pc, at, ends }: BoxProps & { at: string }) {
     </form>
   </Frame>;
   // the servers of another PC are not reached from here
-  const page = pc.address === "" ? reached(at, location) : null;
+  const near = SERVED && pc.address === "", page = near ? reached(at, location) : null;
   const alone = page && <a href={page.url} target="_blank" rel="noreferrer" className="text-accent">{t.openAlone}</a>;
   return <Frame icon={Globe} name={name} {...ends} tools={page && <>
     {page.framed && <button type="button" className={TOOL} aria-label={t.reload} title={t.reload} onClick={() => setLoads(loads + 1)}><RotateCw size={16} /></button>}
     <a className={TOOL} href={page.url} target="_blank" rel="noreferrer" aria-label={t.openAlone} title={t.openAlone}><ExternalLink size={16} /></a>
   </>}>
     {page?.framed ? <iframe key={loads} className="min-h-0 w-full flex-1 bg-[#fff]" src={page.url} title={name} sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads" />
-      : <Note>{page ? <>{t.notFramed}<br />{alone}</> : pc.address === "" ? t.onlyLocalPages : t.onOtherPc(pc.name)}</Note>}
+      : <Note>{page ? <>{t.notFramed}<br />{alone}</> : near ? t.onlyLocalPages : t.onOtherPc(pc.name)}</Note>}
   </Frame>;
 }
