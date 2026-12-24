@@ -29,13 +29,21 @@ function Diagram({ code, children }: { code: string; children: ReactNode }) {
   return part ? <part.Diagram code={code}>{children}</part.Diagram> : children;
 }
 
+export const asWritten = (): undefined => undefined;
+/** How a file that is read as a page has the HTML in it shown; not in a chat, where a tag stands as it was written: there it is what the words are about. */
+export const Html = createContext<AsHtml>(asWritten);
+export type AsHtml = (tokens: readonly Token[], show: (token: Token) => ReactNode, make: { linked: typeof linked; pictured: typeof pictured }) => ReactNode | undefined;
+const isHtml = ({ type }: Token): boolean => type === "html";
+
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  const html = useContext(Html);
   // thousands of quotes in quotes are too deep for the stack; one such answer must not take the chat with it
   try {
     const tokens = reader.lexer(text), links = JSON.stringify(tokens.links);
     // what only says where a link leads is not shown, but for one that no link takes: some write their sources so
     const all = text.toLowerCase(), taken = (token: Token): boolean => token.type === "def" && all.split(`[${token["tag"]}]`).length > 2;
-    return tokens.map((token, i) => !taken(token) && <Block key={i} token={token} links={links} />);
+    const show = (token: Token): ReactNode => <Block token={token} links={links} />, shown = tokens.some(isHtml) ? html(tokens.filter((token) => !taken(token)), show, { linked, pictured }) : undefined;
+    return shown === undefined ? tokens.map((token, i) => !taken(token) && <Fragment key={i}>{show(token)}</Fragment>) : shown;
   } catch { return <p className="whitespace-pre-wrap">{text}</p>; }
 });
 
@@ -44,7 +52,9 @@ const Block = memo(function Block({ token }: { token: Token; links: string }) {
   try { return block(token); } catch { return <p className="whitespace-pre-wrap">{token.raw}</p>; }
 }, (a, b) => a.token.type === b.token.type && a.token.raw === b.token.raw && a.links === b.links);
 
-const each = (tokens: readonly Token[] | undefined, show: (token: Token) => ReactNode): ReactNode => tokens?.map((token, i) => <Fragment key={i}>{show(token)}</Fragment>);
+const apart = (tokens: readonly Token[], show: (token: Token) => ReactNode): ReactNode => tokens.map((token, i) => <Fragment key={i}>{show(token)}</Fragment>);
+const each = (tokens: readonly Token[] | undefined, show: (token: Token) => ReactNode): ReactNode => tokens?.some(isHtml) ? <Tagged tokens={tokens} show={show} /> : tokens && apart(tokens, show);
+function Tagged({ tokens, show }: { tokens: readonly Token[]; show: (token: Token) => ReactNode }) { const shown = useContext(Html)(tokens, show, { linked, pictured }); return shown === undefined ? apart(tokens, show) : shown; }
 const blocks = (tokens: readonly Token[]): ReactNode => each(tokens, block);
 const inline = (tokens: readonly Token[] | undefined, text = ""): ReactNode => tokens ? each(tokens, words) : pathsIn(plain(text)).map((part, i) => typeof part === "string" ? part : <OfThePc key={i} path={part.path}>{part.path}</OfThePc>);
 
@@ -132,17 +142,19 @@ function words(token: Token): ReactNode {
     case "br": return <br />;
     // the list draws its own
     case "checkbox": return null;
-    case "image": return <Image href={token["href"]} label={token["text"]}><Link href={token["href"]} written={token["text"]}>{token["text"] || token["href"]}</Link></Image>;
+    case "image": return pictured(token["href"], token["text"]);
     case "link": {
       // an address that stands there as it is takes along what a sentence goes on with right behind it
       const own = token.raw === token["text"] ? addressIn(token.raw) : token.raw;
       if (own !== token.raw) return <>{read(own)}{read(token.raw.slice(own.length))}</>;
-      return <Link href={token["href"]} written={token["text"]}><Within.Provider value>{inline(token.tokens)}</Within.Provider></Link>;
+      return linked(token["href"], inline(token.tokens), token["text"]);
     }
     default: return isBreak(token) ? <Break raw={token.raw} /> : token.raw;
   }
 }
 
+const pictured = (href: string, label: string): ReactNode => <Image href={href} label={label}><Link href={href} written={label}>{label || href}</Link></Image>;
+const linked = (href: string, words: ReactNode, written?: string): ReactNode => <Link href={href} written={written}><Within.Provider value>{words}</Within.Provider></Link>;
 /** One of this PC, or one that is written there whole. Of one elsewhere `children` is the link: loading it would tell its server who reads. */
 function Image({ href, label, children }: { href: string; label: string; children: ReactNode }) {
   const address = useContext(PictureAddress), path = pathIn(href), inside = useContext(Within);

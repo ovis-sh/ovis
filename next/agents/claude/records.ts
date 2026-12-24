@@ -133,7 +133,9 @@ function tell(line: Json): Told[] {
       });
     // a message that was sent while Claude worked
     case "attachment": {
-      const { type, prompt, origin }: Json = line["attachment"] ?? {};
+      const { type, prompt, origin, wakeup }: Json = line["attachment"] ?? {};
+      // what still waits for its time, told anew where somebody has stopped some of it, and at `/clear` and `/compact`, which take it along
+      if (type === "session_cron_carry") return [{ type: "wakes", at: typeof wakeup?.scheduledFor === "number" ? wakeup.scheduledFor : 0 }];
       return type === "queued_command" ? said(textOf(Array.isArray(prompt) ? prompt.filter(isText) : prompt), origin, picturesOf(prompt)) : [];
     }
     // a notice that waits: it comes once more where Claude reads it, if it does
