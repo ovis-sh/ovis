@@ -7,7 +7,7 @@ import { attach } from "./core-attach.ts";
 import { changeCore, type Seen } from "./core-change.ts";
 import { appLayout, checkoutOf, type Kept, OTHER, ownLayout, tabId, withPanes } from "./core-layout.ts";
 import { coreTerminal } from "./core-terminal.ts";
-import { type Found, folderName, isShells, pasted, type Reading, type Runtime } from "./runtime.ts";
+import { type Found, folderName, pasted, type Reading, type Runtime } from "./runtime.ts";
 
 const text = z.nullish(z.string());
 /** What a program says of itself (OSC 7501). */
@@ -52,8 +52,8 @@ function paneOf(terminal: Terminal, first: FirstTurns): Found {
   const program = report?.app ?? (foreground?.name && isAgent(foreground.name) ? foreground.name : null);
   const agent = program ? agentNamed(program) : null, since = agent && sinceOf(terminal);
   const background = agent && report?.state === "working" && agentOf(agent.id)?.background?.told(report.msg ?? "");
-  // Antigravity leaves its terminal the shell's title and names its conversation in its reports
-  const titled = title && !isShells(title) ? title : agent && report?.title;
+  // Antigravity leaves its terminal the shell's title and names its conversation in its reports. Where it is known what an agent's title says, that counts
+  const titled = agent && !agentOf(agent.id)?.topic && report?.title || title;
   return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, given: labels["ovis.pane"] || name || null, titled: titled || null, ...background ? { background } : since ? { since } : {} };
 }
 

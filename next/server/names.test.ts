@@ -18,7 +18,8 @@ it("knows of each agent what of its title is the conversation's name", () => {
   const says = (agent: string, ...titles: string[]): string[] => titles.map((title) => names([pane("a", agent, title)])[0]!);
   // an agent that has not named its terminal leaves there what the shell called it
   expect(says("claude", "✳ Fix the login", "/review the login", "sam@desk: ~/shop", "~/shop", "/home/sam/shop", "/srv/old")).toEqual(["Fix the login", "/review the login", "shop", "shop", "shop", "shop"]);
-  expect(says("codex", "⠋ Fix a | b | web", "web", "[ ! ] Action Required | web")).toEqual(["Fix a | b", "shop", "shop"]);
+  expect(says("agy", "agy --conversation 1", "cd '/home/sam/web' && agy")).toEqual(["shop", "shop"]);
+  expect(says("codex", "⠋ Fix a | b | web", "web", "Fix it", "[ ! ] Action Required | web")).toEqual(["Fix a | b", "shop", "Fix it", "shop"]);
   expect(says("pi", "π - Fix the login - web", "π - web")).toEqual(["Fix the login", "shop"]);
   expect(says("omo", "OmO - Running shoes - web", "OmO - web", "OmO - Running bash: ls - la", "? Which one")).toEqual(["Running shoes", "shop", "shop", "shop"]);
   expect(says("omp", "π > Fix the login", "π ⠋ Fix the login", "π: Fix the login", "π > shop")).toEqual(["Fix the login", "Fix the login", "Fix the login", "shop"]);
@@ -30,7 +31,8 @@ it("knows of each agent what of its title is the conversation's name", () => {
 
 it("keeps the conversation's name while the title tells only what its agent does, and not for the next one", () => {
   const all = new Names(), after = (agent: string, titled: string): string => all.of([pane("a", agent, titled)], [])[0]!.title;
-  expect(["OmO - Fix the login - shop", "OmO - Running bash: bun test", "? Which one", "OmO - shop", "OmO - Running bash: ls"].map((titled) => after("omo", titled))).toEqual(["Fix the login", "Fix the login", "Fix the login", "shop", "shop"]);
+  expect(["OmO - Fix the login - shop", "OmO - Running bash: bun test", "OmO - PreToolUse: matching project rules", "? Which one", "OmO - shop", "OmO - Running bash: ls"].map((titled) => after("omo", titled)))
+    .toEqual(["Fix the login", "Fix the login", "Fix the login", "Fix the login", "shop", "shop"]);
   after("omo", "OmO - Fix the login - shop");
   expect(after("codex", "[ ! ] Action Required")).toBe("shop");
 });

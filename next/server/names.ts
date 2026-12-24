@@ -31,6 +31,8 @@ export class Names {
     // many set a sign before it for how they stand ("✳ Fix the login")
     const bare = titled.replace(/^[\p{S}\p{Po}]\s+/u, "").trim(), known = agentOf(agent.id), topic = known?.topic ? known.topic(bare) : bare, before = this.#topics.get(id);
     if (topic === undefined) return before?.agent === agent.id ? before.topic : null;
-    return topic && ![folder, folderName(folder), agent.id, agent.name].includes(topic) ? topic : null;
+    if (!topic || [folder, folderName(folder), agent.name].includes(topic)) return null;
+    // some shells call the terminal by the command they run: `cd /shop && agy --conversation 1`
+    return folderName(topic.split(/&&|;/).at(-1)!.split(" -")[0]!.trim()) === agent.id ? null : topic;
   }
 }

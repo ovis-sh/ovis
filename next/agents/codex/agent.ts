@@ -22,6 +22,7 @@ export const codex: Agent = {
   topic(title) {
     if (/^\[ [!.] \] /.test(title)) return undefined;
     const at = title.lastIndexOf(" | ");
-    return at > 0 ? title.slice(0, at) : null;
+    // a person can have it leave the folder out
+    return at > 0 ? title.slice(0, at) : /\s/.test(title) ? title : null;
   },
 };
