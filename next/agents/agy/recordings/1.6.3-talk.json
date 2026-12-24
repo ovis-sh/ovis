@@ -20,7 +20,8 @@
    "id": "1253.0",
    "type": "text",
    "at": 1798063697000,
-   "text": "Done."
+   "text": "Done.",
+   "ends": true
   },
   {
    "id": "1478.0",
@@ -74,7 +75,8 @@
    "id": "5975.0",
    "type": "text",
    "at": 1798063843000,
-   "text": "Done."
+   "text": "Done.",
+   "ends": true
   },
   {
    "type": "files",
@@ -139,7 +141,8 @@
    "id": "13347.0",
    "type": "text",
    "at": 1798063934000,
-   "text": "Tuesday, Thursday"
+   "text": "Tuesday, Thursday",
+   "ends": true
   },
   {
    "id": "13586.0",
@@ -161,7 +164,8 @@
    "id": "14702.0",
    "type": "text",
    "at": 1798063960000,
-   "text": "Apples, cherries from the garden behind the house, but only in June and only on Saturdays"
+   "text": "Apples, cherries from the garden behind the house, but only in June and only on Saturdays",
+   "ends": true
   },
   {
    "id": "15013.0",
@@ -183,7 +187,8 @@
    "id": "15958.0",
    "type": "text",
    "at": 1798063980000,
-   "text": "sourdough"
+   "text": "sourdough",
+   "ends": true
   },
   {
    "id": "16188.0",
@@ -211,13 +216,15 @@
    "id": "17351.1",
    "type": "text",
    "at": 1798064007000,
-   "text": "The command ran past the 10-second limit, so it moved to the background. I'll wait for it to finish."
+   "text": "The command ran past the 10-second limit, so it moved to the background. I'll wait for it to finish.",
+   "ends": true
   },
   {
    "id": "18561.0",
    "type": "text",
    "at": 1798064010000,
-   "text": "Done."
+   "text": "Done.",
+   "ends": true
   },
   {
    "id": "18787.0",
@@ -230,7 +237,8 @@
    "id": "19092.0",
    "type": "text",
    "at": 1798064013000,
-   "text": "pear"
+   "text": "pear",
+   "ends": true
   }
  ],
  "shown": [

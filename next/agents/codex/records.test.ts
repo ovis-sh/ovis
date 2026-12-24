@@ -14,6 +14,13 @@ it("leaves out which memories an answer used, and not what is said of that", asy
   expect((await records.read(file))!.entries.map((entry) => "text" in entry && entry.text)).toEqual(["It is done.", said[1]!, "First `<oai-mem-citation>` is written, then the rest."]);
 });
 
+it("says of its last answer that the turn ends with it, and of no word on the way", async () => {
+  const file = join(folder, "phases.jsonl");
+  writeFileSync(file, ["commentary", "final_answer"].map((phase) => `${JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", phase, content: [{ type: "output_text", text: phase }] } })}\n`).join(""));
+  expect((await records.read(file))!.entries).toMatchObject([{ text: "commentary", update: true }, { text: "final_answer", ends: true }]);
+  expect((await records.read(file))!.entries[0]).not.toHaveProperty("ends");
+});
+
 it("gives nobody the words that Codex tells the model in their place, and them what they did instead", async () => {
   const kept = (kind: string | undefined, ...parts: string[]) => ({ type: "response_item", payload: { type: "message", role: "user", content: parts.map((text) => ({ type: "input_text", text })), ...kind && { internal_chat_message_metadata_passthrough: { content_item_kinds: parts.map(() => kind) } } } }), says = (...parts: string[]) => kept(undefined, ...parts);
   const goal = (text: string) => says(`<codex_internal_context source="user_goal">\n${text}\n</codex_internal_context>`), review = (target: object, user_facing_hint: string) => ({ type: "event_msg", payload: { type: "item_completed", item: { type: "EnteredReviewMode", target, user_facing_hint } } });
