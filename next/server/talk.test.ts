@@ -170,23 +170,28 @@ it("sends what ends in the name of a skill or a file with the agent's list of th
 it("sends a long command of the shell where the sign for it stands before what is folded, and nobody else's sign", async () => {
   const paste = await recorded("claude/recordings/2.1.354-input-paste.ansi");
   const lines = "cat > notes.txt <<'EOF'\n" + "a line\n".repeat(11) + "EOF", empty = paste.replace("[Pasted text #1 +12 lines]", ""), folded = paste.replace("❯\u00a0[P", "!\u00a0[P");
-  for (const [words, result] of [[`!${lines}`, "delivered"], [lines, "unclear"]] as const) {
+  for (const [words, result] of [[`!${lines}`, "delivered"], [lines, "unclear"], [`${lines} if (![1].length)`, "unclear"]] as const) {
     const { message, typed } = pane("claude", (after) => after === 1 ? folded : empty, (after) => ({ mark: after > 1 ? "3" : "1" }));
     expect([await message(words), typed.length]).toEqual([result, result === "delivered" ? 2 : 1]);
   }
 }, 10_000);
 
-it("takes the sign of the shell out of Codex' line too, where somebody lets it be cleared", async () => {
+it("takes the sign of the shell out of Codex' line too, where somebody lets it be cleared, however late that draws it", async () => {
   const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));
-  let left = "! ls";
-  const { message, typed } = pane("codex", () => {
-    for (const { key, text } of typed.slice(seen) as { key?: string; text?: string }[]) left = text ?? (key === "ctrl+u" && left[0] === "!" ? "!" : key === "backspace" && left === "!" ? "" : key === "enter" ? "" : left);
-    seen = typed.length;
-    return left[0] === "!" ? draft!.replace("›", "!").replace("leftover 글", left.slice(2)) : left ? draft!.replace("leftover 글", left) : idle!;
-  }, () => ({ mark: typed.some((input) => "key" in input && input.key === "enter") ? "3" : "1" }));
-  let seen = 0;
-  expect(await message("good morning", "! ls")).toBe("delivered");
-  expect(typed.slice(-3)).toEqual([{ key: "backspace" }, { text: "good morning" }, { key: "enter" }]);
+  for (const late of [0, 200]) {
+    let left = "! ls", seen = 0, drawn = idle!;
+    const draw = (): void => { drawn = left[0] === "!" ? draft!.replace("›", "!").replace("leftover 글", left.slice(2)) : left ? draft!.replace("leftover 글", left) : idle!; };
+    draw();
+    const { message, typed } = pane("codex", () => {
+      if (seen === typed.length) return drawn;
+      for (const { key, text } of typed.slice(seen) as { key?: string; text?: string }[]) left = text ?? (key === "ctrl+u" && left[0] === "!" ? "!" : key === "backspace" && left === "!" ? "" : key === "enter" ? "" : left);
+      seen = typed.length;
+      if (late) setTimeout(draw, late); else draw();
+      return drawn;
+    }, () => ({ mark: typed.some((input) => "key" in input && input.key === "enter") ? "3" : "1" }));
+    expect([late, await message("good morning", "! ls")]).toEqual([late, "delivered"]);
+    expect(typed.slice(-3)).toEqual([{ key: "backspace" }, { text: "good morning" }, { key: "enter" }]);
+  }
 }, 10_000);
 
 it("presses no Enter where a dialog came up in place of the line, also one that looks like a line with words in it", async () => {

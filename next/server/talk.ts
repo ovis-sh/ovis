@@ -73,7 +73,7 @@ function shown(screen: string, words: string, taken = false): number[] {
 }
 /** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. Behind a "!" that is not of `words` the agent runs them as a command. */
 function rows(screen: string, words: string): [hold: number, begin: number] {
-  const first = squeezed(words.split("\n").find(squeezed) ?? "").slice(0, 10), folded = /^\s*!|!\[/.test(words) ? /!?\[(?:paste|image)/i : /\[(?:paste|image)/i;
+  const first = squeezed(words.split("\n").find(squeezed) ?? "").slice(0, 10), folded = /^\s*!|!\[(?:paste|image)/i.test(words) ? /!?\[(?:paste|image)/i : /\[(?:paste|image)/i;
   const before = Bun.stripANSI(screen).split("\n").map(squeezed).flatMap((row) => {
     const at = [row.indexOf(first), row.search(folded)].filter((found) => found >= 0);
     return at.length ? [row.slice(0, Math.min(...at))] : [];
@@ -256,8 +256,8 @@ export class Talk {
     const rows = look.agent!.written!(look.screen)!.split("\n").length;
     // to an empty line both do nothing, and to a dialog neither
     for (const key of ["ctrl+u", "ctrl+k"]) for (let at = 0; at < 2 * rows; at++) await this.#press(pane, key, access);
-    const settled = async (): Promise<Look | null> => (await this.#see(pane, (now) => !now || now.question !== null || line(now) === "empty" || draftIn(now) === "!", 2, DRAWN_MS)).look;
-    const left = await settled();
+    const settled = async (sign = ""): Promise<Look | null> => (await this.#see(pane, (now) => !now || now.question !== null || line(now) === "empty" || draftIn(now) === sign, 2, DRAWN_MS)).look;
+    const left = await settled("!");
     if (!left || draftIn(left) !== "!") return left;
     // the sign of Codex' shell, which only this takes out
     await this.#press(pane, "backspace", access);
