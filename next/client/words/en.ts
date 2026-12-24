@@ -33,7 +33,7 @@ export const words = {
   copy: "Copy", copied: "Copied",
   // the composer
   attach: "Attach files", send: "Send",
-  messageWaits: "No connection. Goes out as soon as there is one.", messageUnsure: "No answer from the PC. It may have arrived already. Asking again.", messageUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.",
+  messageWaits: "No connection. Goes out as soon as there is one.", messageUnsure: "No answer from the PC. It may have arrived already. Asking again.", messageUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.", messageMissing: "Not in the conversation. If the agent showed an error, it is in the terminal.",
   showMore: "Show more",
   edit: "Edit", cancel: "Cancel",
   alerts: "Alerts on this device", alertsNow: (on: boolean): string => on ? "On" : "Off", alertsOn: "Alerts are on.", alertsOff: "Alerts are off.", alertsBlocked: "This browser does not allow alerts from Ovis.", alertsFailed: "The alerts could not be turned on.",

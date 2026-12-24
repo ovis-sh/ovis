@@ -338,8 +338,8 @@ export type Receipt = z.infer<typeof Receipt>;
 export const Entry = z.discriminatedUnion("type", [
   // `pictures`: so many are to be had at the entry's address, one after the other from 0; without a word beside them `text` is empty
   z.object({ type: z.literal("user"), id, at: z.nullable(time), text: z.string(), files: z.array(z.string()), pictures: z.optional(z.number()) }),
-  // `update`: said on the way, as far as the record tells it from the answer. One of its own `pictures` it drew
-  z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)), pictures: z.optional(z.number()) }),
+  // `update`: said on the way, as far as the record tells it from the answer. `ends`: the turn was over with it, where the record says so there: what comes after it is another turn, also where nothing tells what woke the agent. One of its own `pictures` it drew
+  z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)), ends: z.optional(z.literal(true)), pictures: z.optional(z.number()) }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean(), pictures: z.optional(z.number()) }),
   // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells
@@ -400,6 +400,8 @@ export const Chat = z.object({
   runs: z.optional(Runs),
   /** Its model can be changed at /v1/panes/:pane/model, by who names this: another one as soon as another program runs in the pane. */
   program: z.optional(z.string()),
+  /** Its screen shows messages that wait in the agent's own queue. */
+  waits: z.optional(z.literal(true)),
   /** Whose it is: with `?helper=` the id of a task that `talks`, all that is at /v1/panes/:pane/chat but the search is of its conversation. A PC that knows no helpers tells that of the pane. */
   helper: z.optional(z.string()),
   /** What that one works on, where that is not long ago. */
