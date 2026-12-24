@@ -582,10 +582,10 @@ export const WAYS: Ways = {
     // it comes to each of them after a while, and goes on for longer than a page; to these two not yet
     const last = ["Not yet", "Nor to this"];
     pc.onMessage = (pane, { text }) => {
-      if (!last.includes(text)) setTimeout(() => pc.say(pane, { type: "user", id: text, at: Date.now(), text, files: [] }, ...Array.from({ length: 12 }, () => step(++steps))), 100);
+      if (!last.includes(text)) setTimeout(() => pc.say(pane, { type: "user", id: text, at: Date.now(), text, files: [] }, ...Array.from({ length: 24 }, () => step(++steps))), 100);
     };
     await open();
-    for (let n = 1; n <= 10; n++) { await write(page, `Word ${n}`); await until(() => steps === 12 * n); }
+    for (let n = 1; n <= 5; n++) { await write(page, `Word ${n}`); await until(() => steps === 24 * n); }
     await write(page, "Not yet");
     const waits = page.getByText("Delivered");
     const alone = async (): Promise<void> => { await see(page.locator(".mine", { hasText: "Not yet" })); await until(async () => await waits.count() === 1); };
