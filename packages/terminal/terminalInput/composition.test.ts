@@ -276,10 +276,17 @@ it("Safari consumes the late Backspace for an already applied deletion from a Ha
   expect(sent).toEqual(["하", "\r"]);
 });
 
-for (const held of ["", "한 "]) {
-  it(`Safari on a Mac types the second of two quick spaces, of which macOS makes a full stop, and what follows it (in the field: "${held}")`, () => {
-    const { textarea, sent } = appleEditor("MacIntel", "AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15");
-    const space = (keyCode: number) => dispatch(textarea, "keydown", { key: " ", keyCode });
+const SAFARI = "AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15";
+/** Of a second space soon after the first macOS makes a full stop: Safari tells of it as a change of the last character. */
+function madeOf(textarea: HTMLTextAreaElement, value: string, data = ". ") {
+  textarea.value = value;
+  [textarea.selectionStart, textarea.selectionEnd] = [value.length - 1, value.length];
+  return dispatch(textarea, "beforeinput", { inputType: "insertReplacementText", data, isComposing: false });
+}
+
+for (const before of ["", "한"]) {
+  it(`Safari on a Mac types the second of two quick spaces, and the syllable after it (behind "${before}")`, () => {
+    const { textarea, sent } = appleEditor("MacIntel", SAFARI);
     const put = (inputType: string, data: string) => {
       dispatch(textarea, "beforeinput", { inputType, data, isComposing: false });
       const { value, selectionStart: from, selectionEnd: to } = textarea;
@@ -287,15 +294,12 @@ for (const held of ["", "한 "]) {
       textarea.selectionStart = textarea.selectionEnd = from + data.length;
       dispatch(textarea, "input", { inputType, data, isComposing: false });
     };
-    space(32);
+    dispatch(textarea, "keydown", { key: " ", keyCode: 32 });
     dispatch(textarea, "keypress", { key: " ", charCode: 32 });
     dispatch(textarea, "keyup", { key: " ", keyCode: 32 });
-    textarea.value = held;
-    [textarea.selectionStart, textarea.selectionEnd] = [Math.max(0, held.length - 1), held.length];
-    // what it makes of the two comes first, and the key after it
-    const made = dispatch(textarea, "beforeinput", { inputType: "insertReplacementText", data: ". ", isComposing: false });
-    expect(made.defaultPrevented).toBe(true);
-    space(229);
+    expect(madeOf(textarea, `${before} `).defaultPrevented).toBe(true);
+    // the key comes after what was made of it
+    dispatch(textarea, "keydown", { key: " ", keyCode: 229 });
     dispatch(textarea, "keyup", { key: " ", keyCode: 32 });
     jest.runAllTimers();
     put("insertText", "ㅎ");
@@ -306,13 +310,17 @@ for (const held of ["", "한 "]) {
   });
 }
 
-it("the full stop of two quick spaces is left to an iPad, which calls itself a Mac", () => {
-  for (const [touchPoints, held] of [[0, true], [5, false]] as const) {
-    const { textarea, edit } = appleEditor("MacIntel", "AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15", touchPoints);
-    edit("insertText", " ", " ");
-    expect(dispatch(textarea, "beforeinput", { inputType: "insertReplacementText", data: ". ", isComposing: false }).defaultPrevented).toBe(held);
-  }
-});
+for (const [where, platform, touchPoints, value, data] of [
+  ["a word dictated in the place of a space", "MacIntel", 0, "a ", "the"],
+  ["a full stop in the place of a letter", "MacIntel", 0, "ab", ". "],
+  ["the full stop an iPad makes, which calls itself a Mac", "MacIntel", 5, "a ", ". "],
+  ["the full stop an iPhone makes", "iPhone", 5, "a ", ". "],
+] as const) {
+  it(`Safari puts in ${where}`, () => {
+    const { textarea } = appleEditor(platform, SAFARI, touchPoints);
+    expect(madeOf(textarea, value, data).defaultPrevented).toBe(false);
+  });
+}
 
 it("Safari sends only the corrected dictation hypothesis before pasting", () => {
   const { term, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
