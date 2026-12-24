@@ -32,6 +32,10 @@ export type OtherPc = z.infer<typeof OtherPc>;
 export const Stopped = z.object({ restart: id, panes: z.array(z.object({ pane: id, agent: z.object({ id, name: z.string() }), at: time })) });
 export type Stopped = z.infer<typeof Stopped>;
 
+/** What stands first in the list: a workspace, or the agent of a pane, of the PC `pc` where it is not the one that tells it. `id` is the one today's Ovis has for it. */
+export const Pin = z.object({ pc: z.optional(id), kind: z.enum(["workspace", "pane"]), id, /** Told of an agent that today's Ovis lets nobody close: with the pin it would lose that too. */ locked: z.optional(z.boolean()) });
+export type Pin = z.infer<typeof Pin>;
+
 export const Pc = z.object({
   kind: z.literal("pc"),
   name: z.string(),
@@ -49,6 +53,8 @@ export const Pc = z.object({
   /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
   usage: z.optional(z.nullable(z.boolean())),
   stopped: z.optional(Stopped),
+  /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
+  pins: z.optional(z.array(Pin)),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -285,6 +291,9 @@ export type Seen = z.infer<typeof Seen>;
 /** POST /v1/mute, of a PC this device reaches by itself, which calls for its own panes and for those of the PCs behind it: whether nobody wants to hear of `pane`, by the id today's Ovis has for it, of the PC `pc` where it is not its own. The pane is `quiet` then. */
 export const Mute = z.object({ pane: id, pc: z.optional(id), on: z.boolean() });
 export type Mute = z.infer<typeof Mute>;
+/** POST /v1/pin, of the PC whose `Pc.pins` that is: pins it behind the others, or no more. */
+export const PinChange = z.object({ pin: Pin, on: z.boolean() });
+export type PinChange = z.infer<typeof PinChange>;
 
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
@@ -329,9 +338,14 @@ export type Entry = z.infer<typeof Entry>;
 
 /**
  * What a program runs: the model by the name it takes itself and as a person reads it, and how hard it thinks, null where
- * nothing says so. What is left out is not known or, after `after`, as it was.
+ * nothing says so. `context`: how many tokens the conversation takes of the `window` there is for it, null where
+ * that is not known now. `plans`: it is in plan mode, where it changes nothing. What is left out is not known or, after
+ * `after`, as it was.
  */
-export const Runs = z.object({ model: z.optional(z.object({ id: z.string(), name: z.string() })), effort: z.optional(z.nullable(z.string())) });
+export const Runs = z.object({
+  model: z.optional(z.object({ id: z.string(), name: z.string() })), effort: z.optional(z.nullable(z.string())),
+  context: z.optional(z.nullable(z.object({ used: z.number(), window: z.number() }))), plans: z.optional(z.boolean()),
+});
 export type Runs = z.infer<typeof Runs>;
 
 /**
@@ -514,11 +528,13 @@ export type Begun = z.infer<typeof Begun>;
  *                  itself for all who look, and the wheel moves them there
  *   take           from whoever has the terminal open, where the runtime gives it to one only (`end`, "taken")
  *   watches        whoever looks may do no more than that, though the PC may that passes it on
+ *   behind         nobody is at its window: with "always" it takes the size from nobody, and whoever wants one has it before.
+ *                  It gets it with "front" or the first that is typed there, or once the others have gone
  */
 export const TerminalQuery = z.object({
   viewer: id, seen: z.optional(z.coerce.number().check(z.int(), z.gte(0))),
   mark: z.optional(z.string().check(z.maxLength(100))),
-  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")),
+  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")), behind: z.optional(z.literal("1")),
   wish: z._default(z.coerce.number().check(z.int(), z.gte(0)), 0),
   history: z._default(z.coerce.number().check(z.int(), z.gte(0), z.lte(100_000)), 0),
 });
@@ -534,7 +550,8 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
  *           screen, and bytes are counted from 0. `types`: whether this device may type and size it, or only look
  *   typed   so many are typed by now
  *   screen  here begins a whole new screen of this size: the terminal was opened, or its size has changed. `yours`: it has
- *           it because this viewer wants it, and not because another one does or it had it before
+ *           it because this viewer wants it, and not because another one does or it had it before. `theirs`: another
+ *           program on the PC holds it and gives it its size, which nobody here can change meanwhile
  *   shown   and here it is whole. A viewer shows it in one step, and nothing flickers
  *   end     the program is over; or the pane is not there; or somebody else has the terminal now. A connection that closes
  *           without this was lost, and the viewer comes back
@@ -542,7 +559,7 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
 export const TerminalWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("here"), mark: z.string(), typed: z.nullable(z.number()), goes_on: z.boolean(), types: z.boolean() }),
   z.object({ type: z.literal("typed"), bytes: z.number() }),
-  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean() }),
+  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean(), theirs: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("shown") }),
   z.object({ type: z.literal("end"), why: z.enum(["exited", "gone", "taken"]) }),
 ]);
@@ -582,6 +599,7 @@ export type Found = z.infer<typeof Found>;
  *          size types, presses the mouse or says so. By looking alone, or by typing alone, nobody changes it
  *   own    this viewer wants no size any more
  *   alone  it wants the one it has only as long as nobody looks on the PC itself: for a viewer that nobody uses just now
+ *   front  somebody is at its window now, which was "behind" when it connected
  *   there  asks a PC that has been quiet for long whether it is there. `typed` is the answer
  *   looks  the colours here and the pixels of a cell, for a program that asks: it is told those of who typed last, where
  *          the runtime knows how
@@ -591,7 +609,7 @@ export const ViewerWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("seen"), frames: z.int() }),
   z.object({ type: z.literal("size"), columns: cells, rows: cells, wish: z.optional(z.int()) }),
   z.object({ type: z.enum(["own", "alone"]), wish: z.int() }),
-  z.object({ type: z.literal("there") }),
+  z.object({ type: z.enum(["front", "there"]) }),
   z.object({ type: z.literal("looks"), text: colour, back: colour, cursor: colour, cell: z.tuple([pixels, pixels]) }),
 ]);
 export type ViewerWord = z.infer<typeof ViewerWord>;
@@ -651,7 +669,8 @@ export type Load = z.infer<typeof Load>;
 
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
-const language = z.enum(["en", "ko"]);
+/** What a device speaks, as `en`. One that is newer than its PC may speak what that has no words for: it hears English then. */
+const language = z.string();
 /** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. `workers`: also of an agent whose finish another agent has heard of (`Pane.finish`). `off`: the PCs it wants to hear nothing of, each by its `server` or its name; one that leaves this out hears of the PC alone that it asks. */
 export const AlertWishes = z.object({ questions: z.boolean(), permissions: z.optional(z.boolean()), finished: z.enum(["off", "long", "always"]), failed: z.boolean(), workers: z.optional(z.boolean()), off: z.optional(z.array(z.string())) });
 export type AlertWishes = z.infer<typeof AlertWishes>;
