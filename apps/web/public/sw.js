@@ -88,7 +88,7 @@ async function keepShell(response, spare, page = "/") {
   }
   await cache.put(page, response);
   const files = await caches.open(FILES);
-  // "ovis-next" is the cache of the new client's own worker (next/client/public/sw.js)
+  // "ovis-next" is the cache of the new screens' part of this worker (next/client/sw.js)
   const names = (await caches.keys()).filter((name) => name !== CACHE && name !== FILES && name !== spare && name !== "ovis-next");
   const retired = [];
   for (const name of names) {
@@ -241,8 +241,8 @@ async function relayResourceResponse(event, target) {
   return new Response("Open this PC in Ovis to load its files.", { status: 503, headers: { "cache-control": "no-store" } });
 }
 
-/** The new Ovis (next/) on the same address: neither its pages nor its windows are this app's. */
-const NEW_OVIS = /^\/(?:next|v1)(?:\/|$)/;
+/** The new Ovis (next/) on the same address, and its files of this PC or another: neither its pages nor its windows are this app's. */
+const NEW_OVIS = /^\/(?:next|(?:pc\/[^/]+\/)?v1)(?:\/|$)/;
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
@@ -411,6 +411,12 @@ async function answerFromAlert(data, index) {
 
 const latestAlerts = new Map();
 
+// The new screens' part of this worker (next/client/sw.js, which scripts/service-worker-build.ts puts behind this one)
+// shows and opens the alerts they send, which alone have a mark.
+const ofNewScreens = (alert) => typeof alert?.mark === "string";
+/** Whether the new screens were the last to subscribe this device: their part tells the PC its new address then. */
+const newScreensAlert = async () => (await (await self.caches?.open("ovis-next"))?.match("/v1/alerts")) !== undefined;
+
 // Every push shows a notification: Safari revokes a subscription whose pushes stay silent.
 self.addEventListener("push", (event) => {
   let payload = {};
@@ -419,6 +425,7 @@ self.addEventListener("push", (event) => {
   } catch (err) {
     payload = { body: event.data ? event.data.text() : "" };
   }
+  if (ofNewScreens(payload)) return;
   const tag = payload.tag || "herdr";
   const alertId = crypto.randomUUID();
   latestAlerts.set(tag, alertId);
@@ -462,6 +469,7 @@ function isAppWindow(url) {
 let latestNotificationClick = 0;
 let latestNotificationSelection = null;
 self.addEventListener("notificationclick", (event) => {
+  if (ofNewScreens(event.notification.data)) return;
   event.notification.close();
   const button = /^answer-(\d)$/.exec(event.action || "");
   if (button && event.notification.data?.prompt_id) {
@@ -607,6 +615,7 @@ async function handOver(row) {
 self.addEventListener("sync", (event) => {
   if (event.tag !== HAND_OVER_SYNC || shellServerId() !== null) return;
   event.waitUntil((async () => {
+    if (await newScreensAlert()) return;
     const row = await withPendingPush(OWN_PC, (held) => held);
     // the browser tries a sync that failed again, later each time
     if (row && !(await handOver(row))) throw new Error(NOT_TAKEN);
@@ -636,6 +645,7 @@ self.addEventListener("pushsubscriptionchange", (event) => {
   }
   event.waitUntil(
     (async () => {
+      if (await newScreensAlert()) return;
       const previous = event.oldSubscription;
       let fresh = event.newSubscription;
       if (!fresh) {

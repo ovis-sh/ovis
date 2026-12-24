@@ -29,12 +29,11 @@ it("next/ imports itself and npm packages, never the old code", () => {
 });
 
 /**
- * A line of the client that asks a PC, opens something of it or names a screen past next/client/way.ts. The worker of a
- * page that a PC has served is that PC's own part (`SERVED`), and so are the lines that name its script and its scope.
+ * A line of the client that asks a PC, opens something of it or names a screen past next/client/way.ts.
  */
 const passes = (code: string): string[] => code.split("\n").filter((line, i, all) =>
   /\bnew (?:\w+\.)?(?:WebSocket|EventSource|XMLHttpRequest)\b|\b(?:window|globalThis|self)\.fetch\b|\bsendBeacon\b/.test(line)
-  || /[`"']\/next\b/.test(line.replace(/\b(?:register|getRegistration|endsWith)\("\/next\/(?:sw\.js)?"\)/g, ""))
+  || /[`"']\/next\b/.test(line)
   || /(?<![.\w#"'|])fetch\b(?!["':])/.test(line) && !all.some((other) => /^import \{(?:[^}]*,)? fetch(?:,[^}]*)? \} from "[./]+\/way\.ts";$/.test(other)));
 
 it("the client of next/ reaches a PC by next/client/way.ts alone, so that the phone apps can hand in their own way", () => {
@@ -44,7 +43,7 @@ it("the client of next/ reaches a PC by next/client/way.ts alone, so that the ph
   const past = ["void fetch(url);", "const ask = fetch;", "new WebSocket(url);", "new window.WebSocket(url);", "window.fetch(url);", 'go("/next/");', "go(`/next${address}/pane/${pane}`);", `a[href^='/next/']`];
   expect(passes([...past, "this.fetch(url);"].join("\n"))).toEqual(past);
   expect(passes('import { fetch as ask, HOME } from "./way.ts";\nvoid fetch(url);')).toContain("void fetch(url);");
-  expect(passes('import { fetch, HOME } from "./way.ts";\nvoid fetch(url);\nserviceWorker.register("/next/sw.js");')).toEqual([]);
+  expect(passes('import { fetch, HOME } from "./way.ts";\nvoid fetch(url);')).toEqual([]);
 });
 
 it("tells an import that stays from one that reaches over", () => {
