@@ -52,10 +52,18 @@ export function madeOf(line: string, said: readonly Said[]): Said[] | null {
   return rest || from === said.length ? null : said.slice(from);
 }
 const head = (words: string): string => squeezed(words).slice(0, 40), tail = (words: string): string => squeezed(words).slice(-40);
-/** How often the screen shows how a message begins, how it ends, and what agents write in place of a long paste or a picture. */
-function shown(screen: string, words: string): number[] {
-  const all = squeezed(screen);
-  return [all.split(head(words)).length, all.split(tail(words)).length, all.split(/\[(?:paste|image)/i).length];
+/** Its letters and digits alone, without the line that begins or ends code. */
+const lettersOf = (text: string): string => Bun.stripANSI(text).normalize("NFC").replace(/^[^\p{L}\p{N}\n]*```[^`\n]*$/gmu, "").replace(/[^\p{L}\p{N}]+/gu, "");
+/** With fewer letters than this, a counter or a part of another word may be the same. */
+const FEW_LETTERS = 6;
+/**
+ * How often the screen shows how a message begins, how it ends, and what agents write in place of a long paste or a picture.
+ * `taken`: also as Claude, Codex and Pi draw one that they have: what is bold, code, a link or a list without the signs for it.
+ */
+function shown(screen: string, words: string, taken = false): number[] {
+  const all = squeezed(screen), mine = taken ? lettersOf(words) : "", letters = mine.length < FEW_LETTERS ? null : lettersOf(screen);
+  return [head(words), tail(words), /\[(?:paste|image)/i].map((part) => all.split(part).length)
+    .concat(letters === null ? [] : [mine.slice(0, 40), mine.slice(-40)].map((part) => letters.split(part).length));
 }
 /** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. */
 function rows(screen: string, words: string): [hold: number, begin: number] {
@@ -183,7 +191,7 @@ export class Talk {
       this.#put.delete(pane);
       await this.runtime.type(pane, { text: words });
       // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer
-      const old = shown(before.screen, words), [held0, began0] = rows(before.screen, words);
+      const old = shown(before.screen, words, true), [held0, began0] = rows(before.screen, words);
       const stands = (now: Look): boolean => {
         const holds = line(now);
         // many lines may fill the terminal, and leave nothing by which the line is known: then the screen ends with them
@@ -211,7 +219,7 @@ export class Talk {
         // out of the line is not enough: a program that draws itself anew shows an empty one too. A turn may be over by now
         const began = mark !== state.mark && (status === "working" || (rests(state) && rests(now.state)));
         const queued = agent?.queued ? agent.queued(now.screen) > agent.queued(before.screen) : false;
-        if (began || queued || (held && tail(words) && more(shown(now.screen, words), old))) return left !== null || command;
+        if (began || queued || (held && tail(words) && more(shown(now.screen, words, true), old))) return left !== null || command;
         // a command may leave nothing, or open something in place of the line; what the agent asks there is not its doing, unless it was called blocked before
         return command && (left === null ? status !== "blocked" || mark === state.mark : empty >= STAYS_EMPTY);
       });
