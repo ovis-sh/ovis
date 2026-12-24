@@ -3438,7 +3438,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.goBack();
     pcs.get("mini")!.off = true;
     pcs.get("mini")!.cut();
-    await see(page.getByRole("region", { name: "맥미니" }).getByText(/^No connection/));
+    await see(page.getByRole("region", { name: "맥미니" }).getByText(/^No answer\./));
     await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
     await see(choice);
     deepEqual([await choice.allTextContents(), await choice.getAttribute("aria-pressed")], [["쓰래드리퍼"], "true"]);
@@ -3865,11 +3865,68 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.reload();
     await see(page.getByText("cli-tools"));
     ok(await page.locator(".list img[src*=sheep]").evaluate((logo) => (logo as unknown as { decode(): Promise<void> }).decode().then(() => true, () => false)));
-    await see(page.locator(".connection").getByText(/^No connection · Last seen/));
+    await see(page.locator(".connection").getByText(/^No answer\..* · Last seen/));
     // the parts that come after the first picture are here too; letters it never showed are not
     deepEqual(lost, []);
     pcs.get("")!.off = false;
-    for (const name of ["맥미니", "호스트해치"]) await see(page.getByRole("region", { name }).getByText(/^No connection · Last seen/));
+    for (const name of ["맥미니", "호스트해치"]) await see(page.getByRole("region", { name }).getByText(/^No answer\..* · Last seen/));
+  } },
+
+  "why a PC is not reached stands over a pane on a phone and in the list, with what helps": { async walk({ page, pc, open }) {
+    const desk = pc.entities.get("pc") as Pc, says = page.locator("main p[role=status]"), foot = page.locator(".connection");
+    // as in the apps, whose way to a PC goes by a relay and waits longer after each try
+    await page.addInitScript(`{
+      let changed = () => {}, own = { address: "", id: null, name: "", again: () => { globalThis.tries = (globalThis.tries ?? 0) + 1; } };
+      globalThis.because = (cause) => { own = { ...own, cause }; changed(); };
+      globalThis.ovisWay = (near) => ({ ...near, served: false, pcs: { list: () => [own], follow: (call) => { changed = call; } } });
+    }`);
+    await open("/next/pane/pay");
+    await see(page.getByRole("log", { name: "Chat" }));
+    equal(await says.filter({ hasText: /\S/ }).count(), 0);
+    pc.put({ ...desk, problem: "session.snapshot: Failed to connect", off: true });
+    await see(says.filter({ hasText: "herdr is not running. Start it on the PC." }));
+    pc.put({ ...desk, runtime: "herdr-core", problem: "server.status: no answer in 10000 ms" });
+    await see(says.filter({ hasText: "herdr-core does not answer. Trying again." }));
+    pc.put(desk);
+    await gone(says.filter({ hasText: /\S/ }));
+    pc.off = true;
+    pc.cut();
+    await see(says.filter({ hasText: /^No answer\. Is the PC awake and Ovis on\? · Last seen/ }));
+    await page.evaluate("because('other')");
+    await see(says.filter({ hasText: /^It cannot be opened from here just now\./ }));
+    equal(await page.getByRole("link", { name: "See why" }).count(), 1);
+    await page.evaluate("because('relay')");
+    await see(says.filter({ hasText: /^Relay not reached\. Check your network\./ }));
+    await page.evaluate("because('places')");
+    await see(says.filter({ hasText: /^Open in too many windows\./ }));
+    // two quick presses are one try
+    await page.getByRole("button", { name: "Check again" }).tap();
+    await page.getByRole("button", { name: "Checking…" }).tap({ force: true });
+    equal(await page.evaluate("tries"), 1);
+    // that a relay or the PC has answered is known better than what a phone says of its network
+    await page.context().setOffline(true);
+    await see(says.filter({ hasText: /^Open in too many windows\./ }));
+    await page.evaluate("because()");
+    await see(says.filter({ hasText: /^This device seems to have no network\./ }));
+    await page.context().setOffline(false);
+    // beside the list a pane says it no second time
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await see(foot.getByText(/^No answer\. Is the PC awake and Ovis on\? · Last seen/));
+    equal(await says.filter({ hasText: /\S/ }).count(), 0);
+    await foot.getByRole("button").tap();
+    equal(await page.evaluate("tries"), 2);
+    pc.off = false;
+    await gone(foot);
+  } },
+
+  "a terminal that herdr could not bring back says so, and why": { async walk({ page, pc, open }) {
+    pc.change("log", { folder: "/home/me/gone (deleted)", unrestored: "Saved directory is unavailable. Restore the directory and restart this session." });
+    await open("/next/pane/log/terminal");
+    const main = page.locator("main");
+    await see(main.getByText("herdr could not restore this terminal"));
+    await see(main.getByText("Its folder is not there: /home/me/gone. Close this terminal, or bring the folder back and restart herdr, which ends everything that runs in it."));
+    pc.change("log", { unrestored: "Could not start the saved shell: no such file" });
+    await see(main.getByText("Could not start the saved shell: no such file"));
   } },
 
   "one connection tells of every PC, also why one is away, and an old Ovis there is updated from here": { async walk({ page, pc, pcs, first, open }) {
@@ -3896,10 +3953,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(row.getByText("Updating Ovis there…"));
     pcs.get("mini")!.off = true;
     pcs.get("mini")!.cut();
-    await see(page.getByRole("region", { name: "맥미니" }).getByText(/^No connection · Last seen/));
+    await see(page.getByRole("region", { name: "맥미니" }).getByText(/^No answer\..* · Last seen/));
     hatch.old = false;
     await see(page.getByText("landing"));
-    equal(await row.getByText(/Update|Updating|connection|old Ovis/).count(), 0);
+    equal(await row.getByText(/Update|Updating|answer|old Ovis/).count(), 0);
     // one for each time that it was opened
     equal(asked.length, 2);
   } },
@@ -3922,7 +3979,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // nor again when this device has no connection either
     pc.off = true;
     pc.cut();
-    await see(page.locator(".connection").getByText(/No connection/));
+    await see(page.locator(".connection").getByText(/^No answer\./));
     equal(await page.title(), "(1) Ovis");
     await see(page.getByText("cli-tools").first());
   } },
@@ -4101,7 +4158,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await Bun.sleep(1_500);
     equal(await page.locator(".connection").textContent(), "");
     for (const pc of pcs.values()) { pc.off = true; pc.cut(); }
-    await see(page.locator(".connection").getByText(/No connection/));
+    await see(page.locator(".connection").getByText(/No answer/));
     equal(await top(), before);
   } },
 
@@ -4842,7 +4899,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/");
     await see(page.getByText("landing"));
     pcs.get("")!.hung = true;
-    await page.locator(".connection").getByText(/No connection/).waitFor({ timeout: 15_000 });
+    await page.locator(".connection").getByText(/No answer/).waitFor({ timeout: 15_000 });
   } },
 };
 

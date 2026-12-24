@@ -27,6 +27,7 @@ import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "
 import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
 import { say } from "./writing.ts";
+import { None } from "./why.tsx";
 import { view } from "./workspaces.ts";
 import "./style.css";
 
@@ -147,10 +148,9 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
 
 /** What a wide window says beside its list while there is nothing to show there. */
 function Nothing({ pcs }: { pcs: readonly PcView[] }) {
-  const own = ownOf(pcs), silent = pcOf(own);
+  const own = ownOf(pcs);
   if (shownOf(pcs).some((pc) => !isAway(pcs, pc) && workspacesOf(pc).length > 0)) return t.pick;
-  if (own.connection !== "live") return t.connection[own.connection];
-  if (silent?.problem) return t.runtimeSilent(silent.runtime);
+  if (own.connection !== "live" || pcOf(own)?.problem) return <None pcs={pcs} pc={own} />;
   return canBegin(pcs, own) ? <a className="text-accent" href={`${HOME}${own.address}/new`}>{t.newWork}</a> : t.noneOpen;
 }
 
