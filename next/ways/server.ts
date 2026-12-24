@@ -1,7 +1,8 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, Find, type Finds, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
+import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -149,6 +150,9 @@ export class ScriptedPc {
   /** What was looked for in the old lines of its terminals, and what the runtime finds. */
   readonly finds: Find[] = [];
   onFind: (find: Find) => Found = () => ({ total: 0, at: null, behind: 0 });
+  /** What was asked of those lines for a mark, and what the runtime says. */
+  readonly reached: Lines[] = [];
+  onReach: (asked: Lines) => Lined = () => ({ behind: 0, above: 0 });
 
   #receipts = new Map<string, Receipt>();
   #readers = new Set<{ tell(event: Event): void; end(): void }>();
@@ -289,7 +293,7 @@ export class ScriptedPc {
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|aside|seen|changes|model|find|work)(?:\/(.+))?$/.exec(path) ?? [];
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|aside|seen|changes|model|find|work|lines)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
@@ -327,6 +331,11 @@ export class ScriptedPc {
       const find = Find.parse(await request.json());
       this.finds.push(find);
       return Response.json(this.onFind(find) satisfies Found);
+    }
+    if (what === "lines") {
+      const lines = Lines.parse(await request.json());
+      this.reached.push(lines);
+      return Response.json(this.onReach(lines) satisfies Lined);
     }
     if (what === "model" && request.method === "GET") return this.models.has(pane) ? Response.json(this.models.get(pane)) : new Response(null, { status: 502 });
     if (what === "seen") {

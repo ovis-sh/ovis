@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import { join } from "node:path";
-import type { Find } from "../protocol/v1.ts";
+import type { Find, Lines } from "../protocol/old-lines.ts";
 import { ask } from "./ask.ts";
 import { sizeOf } from "./herdr-holds.ts";
 import { LIVE, type Live, until } from "./live.fixture.ts";
@@ -163,6 +163,37 @@ it.skipIf(!herdr.here)("herdr 1 finds a text in all lines of a pane, the newest 
   await until(() => sizes.at(-1), (size) => size === "30x8");
   expect(await until(() => find("0".repeat(400), "up", null, 30).catch(() => null), Boolean)).toMatchObject({ at: { start: { row: 0 } } });
   await small.leave();
+}, 30_000);
+
+it.skipIf(!herdr.here)("herdr 1 gives the text of a mark that is longer than the screen, and shows the lines it goes over", async () => {
+  await using live = await herdr.start();
+  const pane = await live.open(live.root, ["sh", "-c", "seq 1 200; printf '%0300d' 7; exec cat"]), lines = (asked: Lines) => live.runtime.lines!(pane, asked);
+  await until(() => live.runtime.history(pane, 1_000), (lines) => lines.includes("007"));
+  expect((await lines({})).behind).toBe(0);
+  const textOf = async (from: number, to: number, col: number): Promise<string | undefined> => (await lines({ read: { start: { row: from, col: 0 }, end: { row: to, col } } })).text;
+  // what the shell was given stands above it, and its prompt may come only then
+  const first = (await textOf(0, 5, 1))!.split("\n").findIndex((line) => /^(?:\W )?1$/.test(line));
+  await lines({ by: -60 });
+  const { behind, above } = await lines({ by: -30 });
+  expect(behind).toBe(90);
+  expect(above).toBeGreaterThan(100);
+  const { read } = await ask(live.socket, "pane.read", { pane_id: pane, source: "visible", format: "text" }) as { read: { text: string } };
+  expect(read.text.split("\n")[0]).toBe(String(above - 90 - first + 1));
+  // both ends are in it, and what is broken only for the screen is one line
+  expect(await textOf(first + 8, first + 10, 1)).toBe("9\n10\n11");
+  expect(await textOf(first + 199, first + 201, 3)).toMatch(/^200\n0+$/);
+  expect([(await lines({ by: 1_000 })).behind, (await lines({ by: -10_000 })).behind]).toEqual([0, above]);
+}, 30_000);
+
+it.skipIf(!herdr.here)("herdr 1 goes up from where it is by now, though the program pushes all lines up meanwhile", async () => {
+  await using live = await herdr.start();
+  const pane = await live.open(live.root, ["sh", "-c", "seq 1 300; while :; do echo line; sleep 0.05; done"]), lines = (asked: Lines) => live.runtime.lines!(pane, asked);
+  await until(async () => (await lines({})).above, (above) => above > 200);
+  const top = async (by?: number): Promise<number> => { const { above, behind } = await lines({ by }); return above - behind; }, began = await top(-3);
+  for (let i = 0; i < 20; i++) { await Bun.sleep(100); await top(-3); }
+  // what is printed between looking and going is lost, and what was printed before is not
+  expect(began - await top()).toBeGreaterThan(40);
+  expect(began - await top()).toBeLessThanOrEqual(60);
 }, 30_000);
 
 it.skipIf(!herdr.here)("herdr 1 finds a text behind wide letters, and while the program goes on printing", async () => {
