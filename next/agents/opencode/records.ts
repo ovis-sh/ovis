@@ -140,7 +140,7 @@ export const records: Records = {
     const work = last?.work ?? new Work(whole, true);
     for (const { value } of open < 0 ? lines : lines.slice(0, open)) for (const item of tell(value)) work.take(item);
     if (followed.size > 200) followed.clear();
-    followed.set(record, { mark, undone, work, next: open < 0 ? lines.at(-1)?.end ?? last?.next ?? 0 : lines[open]!.at, far: far || kept?.far === true });
+    followed.set(record, { mark, undone, work, next: open < 0 ? lines.at(-1)?.end ?? last?.next ?? 0 : lines[open]!.at, far: far || last?.far === true });
     return work;
   })),
   detail: (record, entry) => Promise.resolve(conversation(record, (rows) => {

@@ -25,6 +25,8 @@ it("tells what OmO started, how it ended, and that it goes on by a message", asy
   const wakes = said("omo-senpi:wake", { producerDetails: [{ customType: "senpi-task.completion", details: [{ task_id: "st_1", name: "a", status: "error", error: "No" }] }] });
   expect(await told("omo", start, wakes, answered("task_cancel", { kind: "cancelled", task_id: "st_2", status: "cancelled" }))).toEqual(["Mend the till cancelled", "Read the shop failed"]);
   expect(await told("omo", start, wakes, said("senpi-task.send-outcome", { kind: "revived", task_id: "st_1" }))).toEqual(["Read the shop runs", "Mend the till runs"]);
+  const [one, two] = ["Read", "Mend"].map((task_summary, i) => answered("task", { task_id: `st_${i + 1}`, status: "running", task_summary }));
+  expect(await told("omo", one!, wakes, two!, said("senpi-task.send-outcome", { kind: "revived", task_id: "st_1" }))).toEqual(["Read runs", "Mend runs"]);
   // mostly the answer to its message alone says so
   expect(await told("omo", start, wakes, answered("task_send", { kind: "revived", task_id: "st_1" }))).toEqual(["Read the shop runs", "Mend the till runs"]);
   expect(await told("omo", start, answered("task_send", { kind: "queued", task_id: "st_3" }))).toEqual(["Mend the till runs", "Read the shop runs"]);

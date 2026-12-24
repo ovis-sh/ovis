@@ -66,6 +66,12 @@ it("does not wait for a server, for what comes back every few minutes, nor for a
 it("goes on while it waits for a word of its swarm, which is no task", async () => {
   const waits = [calls(1, "swarm_wait"), answers(2, `${TIMES}Waiting for a message that calls on you by name, or on @all posted after #3.`)];
   expect(await after(waits, told(3, "[swarm]", "#4 Reader: done"), { step_index: 4, type: "PLANNER_RESPONSE", status: "DONE", content: "All is read." })).toEqual([true, true, false]);
+  // what it waited for has ended with the program
+  expect(await after(waits, told(3, "system", "[Notice] All your subagents and background tasks have been stopped due to server restart."))).toEqual([true, false]);
+  const file = join(folder, crypto.randomUUID()), at = Date.parse("2026-12-24T03:00:00Z");
+  writeFileSync(file, waits.map((line) => `${JSON.stringify({ ...line, created_at: new Date(at).toISOString() })}\n`).join(""));
+  const work = await records.work!(file);
+  expect([work.goesOn(at - 1).background, work.goesOn(at + 1).background]).toEqual([true, "unknown"]);
 });
 
 it("keeps what a turn has started when a message gets in on its way, and not when the next turn begins", async () => {

@@ -61,6 +61,16 @@ it("does not go on from a message that was taken back", async () => {
   expect((await records.read(record))!.entries.map(({ id }) => id)).toEqual(["1.0"]);
 });
 
+it("looks as far back again after a message was taken back, though only its last turn was asked for meanwhile", async () => {
+  row(2, "assistant", { time: { completed: 5 }, finish: "stop", content: [{ type: "tool", id: "c1", name: "shell", state: { status: "completed", input: { command: "make" }, metadata: { status: "running", shellID: "sh_1" }, content: [] } }] });
+  for (let seq = 3; seq < 60; seq++) row(seq, "user", { text: `${seq}` });
+  const all = async (): Promise<unknown> => (await records.work!(record, true)).tasks().map(({ title }) => title);
+  expect(await all()).toEqual(["make"]);
+  store.run("UPDATE session_v2 SET revert = ?", [JSON.stringify({ messageID: "msg_59" })]);
+  await records.work!(record);
+  expect(await all()).toEqual(["make"]);
+});
+
 it("reads a long conversation page by page", async () => {
   for (let seq = 2; seq < 100; seq++) row(seq, "user", { text: `${seq}` });
   const seen: string[] = [];

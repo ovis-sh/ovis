@@ -18,14 +18,15 @@ type Kind = Pick<Call, "apart" | "until">;
 
 /** Follows what a record tells, one after the other, for what an agent has started, and for the plan it keeps. */
 export class Work {
-  /** By its name, with the turn that started it. The one that ended last stands last. */
+  /** By its name, with the turn that started it. The one that began or ended last stands last. */
   readonly #tasks = new Map<string, Task & Kind & { turn: number }>();
   /** By a call that has no answer yet, what it is about, and what it says of what it starts. */
   readonly #calls = new Map<string, { title: string } & Pick<Call, "at"> & Kind>();
   #plan = new Map<string, Step>();
   #turn = 0;
   #wakes = 0;
-  #waits = false;
+  /** It has stopped for a word of others, since then. */
+  #waits: Pick<Task, "began"> | null = null;
   /** The turn is over, and the next message begins one. */
   #over: boolean;
 
@@ -33,7 +34,7 @@ export class Work {
   constructor(private begins: boolean, private readonly steers: boolean) { this.#over = begins; }
 
   take(item: Told): void {
-    if (item.type === "call" || item.type === "over" || item.type === "user") this.#waits = false;
+    if (item.type === "call" || item.type === "over" || item.type === "user" || (item.type === "ended" && item.background === null)) this.#waits = null;
     if (item.type === "call") {
       this.#over = false;
       this.#calls.set(item.call, { title: summaryOf(item), at: item.at, apart: item.apart, until: item.until });
@@ -59,13 +60,15 @@ export class Work {
   #answered({ call, background, waits }: Extract<Told, { type: "answer" }>): void {
     const { title, at = null, ...kind } = this.#calls.get(call) ?? {};
     this.#calls.delete(call);
-    if (waits) this.#waits = true;
+    if (waits) this.#waits = { began: at };
     if (background) this.#began(background, title ?? background, at, kind);
   }
 
   /** One that goes on by a message is not called by that, and has run since it began, or anew where it had ended. */
   #began(id: string, title: string, at: number | null, kind: Kind = {}): void {
     const known = this.#tasks.get(id);
+    // the one that began last stands last
+    if (known?.state !== "runs") this.#tasks.delete(id);
     this.#tasks.set(id, { id, title: known?.title ?? title.slice(0, 300), state: "runs", began: known?.state === "runs" ? known.began : at, ended: null, turn: this.#turn, ...kind });
   }
 
@@ -89,7 +92,7 @@ export class Work {
 
   /** `since`: when the program that runs now began. What the one before it had started ended with that, which no record tells. */
   goesOn(since = 0): GoesOn {
-    const background = this.#waits || [...this.#tasks.values()].some((task) => task.turn === this.#turn && !task.apart && runs(task) && !isLost(task, since)) || (this.begins ? undefined : "unknown");
+    const background = (this.#waits !== null && !isLost(this.#waits, since)) || [...this.#tasks.values()].some((task) => task.turn === this.#turn && !task.apart && runs(task) && !isLost(task, since)) || (this.begins ? undefined : "unknown");
     return { ...background && { background }, ...this.#wakes > 0 && { wakes: this.#wakes } };
   }
 
