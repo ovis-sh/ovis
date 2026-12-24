@@ -139,7 +139,7 @@ function tell(line: Json): Told[] {
     // a notice that waits: it comes once more where Claude reads it, if it does
     case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined) : [];
     case "assistant": return [...blocks.flatMap((block): Told[] => {
-      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {} }, ...block["name"] === "SendUserFile" ? handedOver(block["input"], line["cwd"], at) : []];
+      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
       if (!text.trim()) return [];
       // what the API refused, and what Claude Code says in the model's place
@@ -154,12 +154,12 @@ function tell(line: Json): Told[] {
 }
 
 /** Files that Claude hands to the person, as its words with a link to each, or with the picture itself. */
-function handedOver({ files, caption }: Json = {}, folder: string, at: number | null): Told[] {
+function handedOver({ files, caption }: Json, folder: string): string {
   const links = (Array.isArray(files) ? files : []).filter((file) => typeof file === "string").map((file) => {
     const path = isAbsolute(file) || file.startsWith("~") ? file : join(folder, file);
-    return `${/\.(?:png|jpe?g|gif|webp|svg)$/i.test(path) ? "!" : ""}[${basename(path).replace(/[\\[\]]/g, "\\$&")}](<${path.replace(/[%<>\n]/g, encodeURIComponent)}>)`;
+    return `${/\.(?:png|jpe?g|gif|webp|svg)$/i.test(path) ? "!" : ""}[${basename(path).replace(/[\\[\]*_`~<&]/g, "\\$&")}](<${path.replace(/[%<>#\\\n]/g, encodeURIComponent)}>)`;
   });
-  return [{ type: "text", at, text: [...typeof caption === "string" && caption.trim() ? [caption.trim()] : [], ...links].join("\n\n") }];
+  return [...typeof caption === "string" && caption.trim() ? [caption.trim()] : [], ...links].join("\n\n");
 }
 
 /** What an answer ran at, and how much it had to read; another model counts that anew. Claude Code signs what it says itself as `<synthetic>`. `read` below knows the window. */

@@ -19,9 +19,10 @@ export type Told =
   /**
    * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
    * is told. Only whole paths among them count, as nobody knows the folder of the others. `apart`: nobody
-   * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so.
+   * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so. `hands`: what the person
+   * gets to read if it goes well.
    */
-  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined }
+  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined; hands?: string | undefined }
   /**
    * `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of
    * what was asked for; or only that this was a file that was not there before.
@@ -206,7 +207,7 @@ export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[],
  */
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] | null): Stretch {
   const entries: Entry[] = [], shown: string[] = [], opened: NonNullable<Stretch["opened"]> = [];
-  const open = new Map<string, { entry: Tool; line: number; opens: boolean }>();
+  const open = new Map<string, { entry: Tool; line: number; opens: boolean; hands: string | undefined }>();
   let ran: { at: number } | null = null, runs: Runs | undefined;
   const edits = new Edits();
   for (const item of earlier ?? []) edits.take(item);
@@ -221,13 +222,14 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         const asked = open.get(item.call);
         if (asked) Object.assign(asked.entry, { ok: item.ok }, item.pictures && { pictures: item.pictures.length });
         if (asked?.opens) opened.push({ at: asked.entry.at, text: item.text });
+        if (asked?.hands && item.ok) entries.push({ type: "text", id: `${id}h`, at: asked.entry.at, text: asked.hands, update: true });
         open.delete(item.call);
       } else if (item.type === "runs") {
         runs = { ...runs, ...item.runs };
       } else if (item.type === "call") {
         const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };
         entries.push(entry);
-        open.set(item.call, { entry, line: line.at, opens: opens(item.input) });
+        open.set(item.call, { entry, line: line.at, opens: opens(item.input), hands: item.hands });
         shown.push(shownOf(item.input) ?? "");
       } else {
         const { during: _during, call: _call, same, pictures, ...said } = item, entry = { ...said, ...pictures && { pictures: pictures.length } }, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);

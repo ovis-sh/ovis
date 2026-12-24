@@ -52,11 +52,13 @@ it("tells its plan step by step, and how what it started has ended", async () =>
   expect((await work(now(16, "2", "in_progress", "completed"), created(17, "4", "Paint"))).plan).toEqual([["Paint", "open", null, null]]);
 });
 
-it("shows the files that Claude hands over among its words", async () => {
-  const file = join(folder, `${crypto.randomUUID()}.jsonl`), hands = (input: Json): Json => line({ type: "assistant", cwd: "/shop", message: { content: [{ type: "tool_use", id: "t1", name: "SendUserFile", input }] } });
-  writeFileSync(file, [hands({ files: ["out/new page.png", "/tmp/100% [a].pdf"], caption: " Both of them " }), hands({ files: [] }), hands({ files: 3 })].map((value) => `${JSON.stringify(value)}\n`).join(""));
+it("shows the files that Claude handed over among its words, and none that did not go", async () => {
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`);
+  const hands = (id: string, input: unknown, ok = true): Json[] => [line({ type: "assistant", cwd: "/shop", message: { content: [{ type: "tool_use", id, name: "SendUserFile", input }] } }), user([{ type: "tool_result", tool_use_id: id, content: "", ...!ok && { is_error: true } }])];
+  writeFileSync(file, [...hands("t1", { files: ["out/new page.png", "/tmp/100% #1 [__a__].pdf"], caption: " Both of them " }), ...hands("t2", { files: ["gone.png"] }, false), ...hands("t3", { files: 3 }), ...hands("t4", null)].map((value) => `${JSON.stringify(value)}\n`).join(""));
   expect((await records.read(file))!.entries).toMatchObject([
-    { type: "tool", name: "SendUserFile" }, { type: "text", text: "Both of them\n\n![new page.png](</shop/out/new page.png>)\n\n[100% \\[a\\].pdf](</tmp/100%25 [a].pdf>)" }, { type: "tool" }, { type: "tool" },
+    { type: "tool", name: "SendUserFile", ok: true }, { type: "text", update: true, text: "Both of them\n\n![new page.png](</shop/out/new page.png>)\n\n[100% #1 \\[\\_\\_a\\_\\_\\].pdf](</tmp/100%25 %231 [__a__].pdf>)" },
+    { type: "tool", ok: false }, { type: "tool", ok: true }, { type: "tool", ok: true },
   ]);
 });
 

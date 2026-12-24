@@ -21,7 +21,7 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   const over = (): void => {
     const { id, at } = turn[0] ?? {}, end = turn.at(-1)?.at, start = since ?? at;
     if (whole && work && start && end && end > start) work.took = end - start;
-    const said = turn.flatMap((entry) => entry.type === "text" && !entry.update && entry.text !== "" ? [entry.text] : []);
+    const said = turn.flatMap((entry) => entry.type === "text" && !entry.update ? [entry.text] : []);
     if (whole && said.length > 0) rows.push({ kind: "foot", id: `foot:${id}`, text: said.join("\n\n"), at: at ?? null });
     turn = [];
     whole = true;
@@ -45,7 +45,7 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
 /** Whether an agent had nothing more to do: it answered, was stopped, or failed. What it changed is told after its last words. */
 function isOver(turn: readonly Entry[]): boolean {
   const last = turn.findLast(({ type }) => type !== "files");
-  return !last || last.type === "text" || (last.type === "note" && (last.of === "stop" || last.failed === true));
+  return !last || (last.type === "text" && !last.update) || (last.type === "note" && (last.of === "stop" || last.failed === true));
 }
 
 /** Whether a person said it, or ran it. */
