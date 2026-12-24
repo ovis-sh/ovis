@@ -2,7 +2,7 @@ import { type Dirent, promises } from "node:fs";
 import { join } from "node:path";
 import { git } from "./changes.ts";
 
-const MOST = 20, KEPT_MS = 10_000, FOLDERS = 8, MOST_LIST = 16 * 1024 * 1024;
+const KEPT_MS = 10_000, FOLDERS = 8, MOST_LIST = 16 * 1024 * 1024;
 /** Where no Git tells which files are somebody's: so many, so deep and so long at most, and nothing of these. */
 const WALK = { files: 20_000, deep: 8, ms: 1_500 }, SKIPPED = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", ".next", ".cache", "Library"]);
 
@@ -10,16 +10,16 @@ const WALK = { files: 20_000, deep: 8, ms: 1_500 }, SKIPPED = new Set([".git", "
 export class Named {
   readonly #lists = new Map<string, { until: number; files: Promise<{ path: string; lower: string }[]> }>();
 
-  async find(folder: string, words: string): Promise<string[]> {
+  async find(folder: string, words: string, most = 20): Promise<string[]> {
     const query = fold(words.trim());
     if (!query) return [];
     const best: { path: string; score: number }[] = [];
     for (const { path, lower } of await this.#of(folder)) {
       const score = scoreOf(lower, query);
-      if (score < 0 || (best.length === MOST && score <= best[MOST - 1]!.score)) continue;
+      if (score < 0 || (best.length === most && score <= best[most - 1]!.score)) continue;
       const at = best.findIndex((other) => other.score < score);
       best.splice(at < 0 ? best.length : at, 0, { path, score });
-      best.length = Math.min(best.length, MOST);
+      best.length = Math.min(best.length, most);
     }
     return best.map(({ path }) => path);
   }

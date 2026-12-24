@@ -127,6 +127,10 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         await answer.body?.cancel();
         throw revoked();
       }
+      if (request.headers.get("if-none-match") === "*") {
+        const etag = await files.make(path, folder, asked.has("folder") ? "folder" : "file", access.signal);
+        return new Response(null, { status: 201, headers: etag ? { etag } : {} });
+      }
       const tag = request.headers.get("if-match");
       if (!tag) return failure(428, "no_tag", "Say with If-Match which text this one follows");
       const parts: Uint8Array[] = [];
@@ -291,8 +295,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (what === "commands") return use("GET") ?? commands(pane);
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
       if (what === "files" && request.method === "GET") {
-        const files = await runtime.running(pane).then(({ folder }) => isAbsolute(folder) ? named.find(folder, searchParams.get("named") ?? "") : []).catch(() => null);
-        return files ? Response.json({ files } satisfies NamedFiles) : failure(404, "not_found", `Nobody knows the files of ${pane}`);
+        const words = searchParams.get("named") ?? "", below = searchParams.get("below"), most = Math.min(Number(searchParams.get("most")) || 20, 100);
+        const found = await runtime.running(pane).then(async ({ folder }) => below !== null ? named.find(await files.reach(below, folder), words, most) : isAbsolute(folder) ? named.find(folder, words, most) : []).catch(() => null);
+        return found ? Response.json({ files: found } satisfies NamedFiles) : failure(404, "not_found", `Nobody knows the files of ${pane}`);
       }
       const refused = use("POST");
       if (refused) return refused;

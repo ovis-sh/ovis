@@ -1139,6 +1139,59 @@ export const WAYS: Ways = {
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
   } },
 
+  "files: found by a part of the name in all folders, and a new file or folder where one was opened": { async walk({ page, pc, open }) {
+    pc.files.set("/home/me/shop/.env.example", "A=1");
+    await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop")}`);
+    const find = page.getByRole("searchbox", { name: "Find a file by its name" }), menu = async (name: string) => { await page.getByRole("button", { name: "More" }).tap(); await page.getByText(name, { exact: true }).tap(); };
+    await find.fill("idemp");
+    await see(page.getByRole("link", { name: /idempotency\.ts.*src\/lib/ }));
+    equal(await page.getByRole("button", { name: "src" }).count(), 0);
+    await find.press("Enter");
+    await see(page.getByText("// Keep the first answer for 24 hours."));
+    // it was left with these words, and is found with them again
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByRole("link", { name: /idempotency/ }));
+    equal(await find.inputValue(), "idemp");
+    await find.fill("nothing like it");
+    await see(page.getByText("No matching files."));
+
+    // what begins with a dot stands there only when it is asked for
+    await find.fill("");
+    await see(page.getByRole("link", { name: "README.md" }));
+    equal(await page.getByText(".env.example").count(), 0);
+    await menu("Show hidden files");
+    await see(page.getByRole("link", { name: ".env.example" }));
+    await menu("Hide hidden files");
+    await gone(page.getByText(".env.example"));
+
+    await page.getByRole("button", { name: "src" }).tap();
+    await see(page.getByRole("button", { name: "lib" }));
+    await menu("New folder");
+    const folder = page.getByRole("textbox", { name: "New folder" });
+    equal(await folder.inputValue(), "src/");
+    // the menu that closes leaves the keys to it
+    await until(() => folder.evaluate((field) => field === document.activeElement));
+    await folder.fill("src/lib");
+    await folder.press("Enter");
+    await see(page.getByRole("alert").getByText("Something of this name is there already."));
+    await folder.fill("src/plans");
+    await folder.press("Enter");
+    await see(page.getByRole("button", { name: "plans" }));
+    await gone(folder);
+    await menu("New file");
+    const file = page.getByRole("textbox", { name: "New file" });
+    equal(await file.inputValue(), "src/plans/");
+    await file.fill("src/plans/next.md");
+    await file.press("Enter");
+    // it is there to be written at once
+    await page.getByRole("textbox", { name: "next.md" }).fill("# Next");
+    await page.getByRole("button", { name: "Save" }).tap();
+    await until(() => pc.files.get("/home/me/shop/src/plans/next.md") === "# Next");
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByRole("link", { name: "next.md" }));
+
+  } },
+
   "an edit stays with its file: the pane goes to another folder, and a second box on it saves first": { async walk({ page, pc, open }) {
     const path = "/home/me/shop/README.md", below = "/home/me/shop/src/README.md", text = pc.files.get(path)!, field = page.getByRole("textbox", { name: "README.md" });
     const known = pc.entities.get("pane:pay") as Pane;
