@@ -1,8 +1,10 @@
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { offBy } from "../moves.ts";
 
-/** So near the end, a reader is at the end and stays there. */
+/** So near the end, a reader has seen what stands there. */
 const NEAR = 32;
+/** What comes in is followed only from the very end: whoever has gone up a little reads there. The browser rounds. */
+const AT_END = 2;
 /** So far below the upper edge stands what somebody looked for. */
 const UPPER = 80;
 /** What a press opens has come after so long, or it was fetched and opens later. */
@@ -43,7 +45,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (!box || !rows) return;
     const edge = box.getBoundingClientRect().top, gap = gapIn(rows), at = gap?.getBoundingClientRect();
     if (at && at.top <= edge) under.current = true; else if (at && at.top >= edge + box.clientHeight) under.current = false;
-    const near = box.scrollTop > -NEAR, end = near && !marking.current;
+    const near = box.scrollTop > -NEAR, end = box.scrollTop > -AT_END && !marking.current;
     left.current = null;
     setAtEnd(near);
     // more comes in between it and the rows after it, where those are read
@@ -62,10 +64,9 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // what was open in it when it was left may not be any more
     const top = topOf(box) + Math.max(below, NEAR - row.getBoundingClientRect().height);
     box.scrollTop += topOf(row) - top;
-    const end = box.scrollTop > -NEAR;
     // at the beginning of the chat it does not get so far down
-    held.current = end ? null : { row, top: topOf(row), at: box.scrollTop, last: lastOf(box) };
-    setAtEnd(end);
+    held.current = box.scrollTop > -AT_END ? null : { row, top: topOf(row), at: box.scrollTop, last: lastOf(box) };
+    setAtEnd(box.scrollTop > -NEAR);
     return true;
   }, [scroller, content, setAtEnd]);
 
@@ -95,7 +96,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
     // cannot be reached at the very beginning can be once older ones have come in
     held.current = { row, top: wanted, at: box.scrollTop, last: lastOf(box) };
-    if (marking.current) setAtEnd(box.scrollTop > -NEAR);
+    setAtEnd(box.scrollTop > -NEAR);
     return Math.abs(scrolled) >= 1;
   }, [scroller, hold, stand, setAtEnd]);
 
@@ -104,8 +105,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // where only `settle` or the browser scrolled, the place that is wanted stays the same, also one out of reach for now.
     // The rows that this brought near have their own height only by now
     const scrolled = settle(), to = scroller.current?.scrollTop ?? 0;
-    if (scrolled && marking.current) follows.current = to > -NEAR ? to : null;
-    if (scrolled || to > -NEAR) hold();
+    if (scrolled && marking.current) follows.current = to > -AT_END ? to : null;
+    if (scrolled || to > -AT_END) hold();
   }, [scroller, settle, hold]);
 
   useLayoutEffect(() => {

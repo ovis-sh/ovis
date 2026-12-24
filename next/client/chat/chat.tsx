@@ -28,6 +28,8 @@ const EARLY = 400;
 /** So far back it looks by itself for the beginning of a turn, and for what became of a message. */
 const MANY = 400;
 const NONE: readonly Entry[] = [];
+/** As high as the line that says that the agent works, with what parts it from the rows. */
+const ROOM = "min-h-11.5 touch:min-h-14";
 /** Stands where something is left out. */
 const GAP = { kind: "gap", id: "gap" } as const;
 /** Whether a person said it, or ran it. */
@@ -54,6 +56,8 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
   const view = useSyncExternalStore(subscribe, reader.view);
   const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow, under, marking } = useReading(scroller, content, key), passage = usePassage();
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
+  // in the same frame: the browser may tell of the new sizes only after it has drawn them
+  useLayoutEffect(() => { settle(); }, [view, settle]);
 
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
@@ -146,6 +150,11 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
     : pc.update === "runs" ? t.updatesOvis : connection === "lost" || connection === "off" ? t.noPc : connection === "update" || connection === "refused" ? `${pc.name} · ${t.connection[connection]}` : t.connection[connection];
   // where the row of its work stands last, that says it, and nothing moves
   const live: Live = !status ? null : known ? { status, since: pane.since } : cut && rows.at(-1)?.kind === "work" ? { status: "cut", since: undefined, says: cut } : null;
+  // where the line below the rows said last that it works, its room stays when it goes: nobody's words drop while they read them
+  const newestRow = rows.at(-1), isTold = live?.status === "working" && newestRow !== undefined && newestRow.kind !== "work", line = isTold ? `${key}|${newestRow.kind}` : null, [told, setTold] = useState<string | null>(null);
+  if (live && told !== line) setTold(line);
+  // the line with the copies that came for it takes of that room
+  const isKept = !live && !cut && told !== null && told.startsWith(`${key}|`), inFoot = isKept && newestRow?.kind === "foot" && told !== `${key}|foot`;
   // the line that says so: the work it does now, or what led to its question
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
   // it waits for the first word of who may say it. A question of its own comes first
@@ -167,13 +176,14 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
               if (row.kind === "gap") return <div key="gap" data-gap className="my-4 flex items-center gap-3 before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line"><button ref={gap} type="button" className="min-h-11 text-sm text-accent" disabled={reading === "between"} onClick={readBetween}>{reading === "between" ? t.loading : t.between}</button></div>;
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
               if (mine || first || i === 0 || rows[i - 1]!.kind === "gap" || (isOutside(rows[i - 1]) && !isOutside(row))) part = nameOf(row);
-              return <div key={`${conversation}|${nameOf(row)}`} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`row ${row.kind === "foot" ? "ends" : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+              return <div key={`${conversation}|${nameOf(row)}`} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`row ${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? ROOM : ""}` : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <Unfinished.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} /></Unfinished.Provider>}
               </div>;
             })}
-            {live?.status === "working" && rows.length > 0 && rows.at(-1)!.kind !== "work" && <p className="mt-3 flex min-h-8.5 items-center gap-2 px-1 text-sm text-dim touch:min-h-11"><Working since={live.since} /></p>}
+            {isTold && <p className="mt-3 flex min-h-8.5 items-center gap-2 px-1 text-sm text-dim touch:min-h-11"><Working since={live.since} /></p>}
+            {isKept && !inFoot && <div className={ROOM} />}
             {cut && view && !live && <p className="mt-3 flex min-h-8.5 items-center px-1 text-sm text-dim touch:min-h-11" role="status">{cut}</p>}
           </div>
         </div>
