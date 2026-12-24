@@ -22,6 +22,44 @@ export function talk(...entries: (Record<string, unknown> & { type: Entry["type"
   return entries.map((entry, i) => ({ id: `e${i}`, at: start + i * MINUTE, ...entry.type === "user" ? { files: [] } : {}, ...entry.type === "tool" ? { ok: true, detail: true } : {}, ...entry }) as unknown as Entry);
 }
 
+const FILES = {
+  "README.md": "# checkout-api\n\n결제를 받는 서버입니다. 같은 키로 다시 온 요청은 [처음 답](src/lib/idempotency.ts)을 돌려줍니다.\n\n- `src/routes/payments.ts`: 결제\n- [명세](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)\n",
+  "package.json": '{\n  "name": "checkout-api",\n  "private": true\n}\n',
+  "src/lib/idempotency.ts": `import { db } from "./db";
+
+// Keep the first answer for 24 hours.
+const KEEP_MS = 24 * 60 * 60_000;
+
+export async function lookup(
+  client: string, key: string, body: Body,
+): Promise<Saved | null> {
+  const row = await db.keys.find(client, key);
+  if (!row) return null;
+  if (row.hash !== hash(body)) {
+    throw new KeyReused(key);
+  }
+  return row;
+}
+
+export async function sweep() {
+  await db.keys.deleteBefore(Date.now());
+}
+`,
+  "src/routes/payments.ts": "export const pay = async (request) => {\n  const key = request.headers.get(\"idempotency-key\");\n};\n",
+};
+const PATCH = `diff --git a/src/routes/payments.ts b/src/routes/payments.ts
+index 4a1c9e0..9b2d7f1 100644
+--- a/src/routes/payments.ts
++++ b/src/routes/payments.ts
+@@ -12,7 +12,9 @@ export const pay = async (request) => {
+   const key = request.headers.get("idempotency-key");
+-  const payment = await charge(body);
++  const cached = await lookup(client.id, key, body);
++  if (cached) return cached.response;
++  const payment = await charge(body);
+   return json(payment);
+`;
+
 /** The three PCs of the approved pictures, and the conversation in the first pane. */
 export function shop(): Map<string, ScriptedPc> {
   const now = Date.now();
@@ -57,11 +95,17 @@ export function shop(): Map<string, ScriptedPc> {
     pane("copy", agy, "idle", "첫 화면 문구", { since: now - 25 * 60 * MINUTE }),
   );
   desk.commands = [{ name: "clear", about: "대화를 비우고 새로 시작" }, { name: "compact", about: "대화를 줄여 이어 가기" }, { name: "model", about: "모델 고르기" }, { name: "resume", about: "지난 대화 이어 가기" }];
+  for (const [path, text] of Object.entries(FILES)) desk.files.set(`/home/me/shop/${path}`, text);
+  desk.changes = { root: "/home/me/shop", branch: "feat/idempotency", main: null, from: "4a1c9e0", cut: false, files: [
+    { path: "src/lib/idempotency.ts", was: null, what: "new", added: null, removed: null }, { path: "src/routes/payments.ts", was: null, what: "changed", added: 3, removed: 1 }, { path: "src/routes/refund-old.ts", was: null, what: "deleted", added: 0, removed: 18 },
+  ] };
+  desk.patches.set("src/routes/payments.ts", PATCH);
   desk.chats.set("pay", talk(
     { type: "user", text: "결제가 두 번 되는 문제 고쳐 줘. 같은 키면 처음 답을 돌려주면 돼" },
     { type: "tool", name: "Read", summary: "src/routes/payments.ts" }, { type: "tool", name: "Edit", summary: "src/lib/idempotency.ts" }, { type: "tool", name: "Edit", summary: "src/routes/payments.ts" },
     { type: "tool", name: "Bash", summary: "bun test payments" }, { type: "tool", name: "Bash", summary: "bun test payments", ok: false }, { type: "tool", name: "Bash", summary: "bun test" },
     { type: "text", text: "원인은 재시도였습니다. 휴대폰이 답을 못 받으면 같은 요청을 한 번 더 보내는데, 서버가 그것을 새 결제로 처리했습니다.\n\n이제 같은 키로 다시 온 요청은 처음 답을 그대로 돌려줍니다." },
+    { type: "files", changed: ["src/lib/idempotency.ts", "src/routes/payments.ts"] },
     { type: "user", text: "테스트 통과하면 올려 줘" },
     { type: "text", text: "테스트 14개가 모두 통과했습니다. 브랜치를 올리겠습니다." },
     { type: "tool", name: "Bash", summary: "git push origin feat/idempotency", ok: null },
