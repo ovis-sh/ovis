@@ -50,8 +50,12 @@ export class Writings {
     // the PC forgets that one
     return `reader=${name}${beside ? "" : `&before=${this.#before}`}`;
   }
-  /** The one beside it is read from now on. */
-  turned(): void { this.#stream = this.#beside; }
+  /** The one beside it is read from now on. The PC may not know yet that the one before is over. */
+  turned(): void {
+    const forget = body(this.#before, []);
+    void this.#stream?.said.then(() => fetch(`${this.at}/v1/look`, { method: "POST", body: forget, signal: within(10_000) })).catch(() => {});
+    this.#stream = this.#beside;
+  }
   /** It has spoken, so its PC knows the name. */
   opened(): void {
     if (!this.#stream || this.#stream.open) return;

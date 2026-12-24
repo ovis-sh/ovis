@@ -1,8 +1,8 @@
 /** A PC says something on GET /v1/events every 3 seconds; one this quiet is gone, though nobody was told. */
 const SILENT_MS = 8_000;
 /**
- * One this quiet is asked once more, beside the stream there is: what it says may only wait behind a large file that comes
- * over the same connection. Whichever speaks first is read on.
+ * One that spoke and is this quiet now is asked once more, beside the stream there is: what it says may only wait behind a
+ * large file that comes over the same connection. Whichever speaks first is read on.
  */
 const QUIET_MS = 5_000;
 /** How much longer a bad network may take until the first word. */
@@ -25,6 +25,8 @@ export class Stream {
   #cut = (): void => {};
   /** When it last said something; 0 between two. */
   #heard = 0;
+  /** It spoke since it was asked beside its stream: one that is off is not asked so again and again. */
+  #spoke = false;
   #closed = false;
   #goOn = (): void => {};
 
@@ -72,23 +74,30 @@ export class Stream {
       this.#heard = 0;
       over(answer);
     };
+    const spoke = (line: AbortController): void => {
+      keep(line);
+      this.#spoke = true;
+      this.reader.word?.();
+    };
     const listen = async (line: AbortController): Promise<Response | null> => {
       const answer = await this.ask(line.signal, line !== first);
       if (!answer.ok || !answer.body) return answer;
+      // it is there, and its list may be long
+      if (line !== first && lines.has(line)) this.#heard = Date.now();
       const reader = answer.body.getReader(), decoder = new TextDecoder();
       for (let text = ""; ;) {
         const { done, value } = await reader.read();
         if (done || !lines.has(line)) return null;
         this.#heard = Date.now();
-        if (line === first) keep(line);
-        this.reader.word?.();
+        if (line === first) spoke(line);
         const parts = (text + decoder.decode(value, { stream: true })).split("\n\n");
         text = parts.pop()!;
         if (text.length > MOST) return null;
         for (const part of parts) if (part.startsWith("data: ")) {
           if (line !== first) {
-            keep(first = line);
+            first = line;
             this.reader.turned?.();
+            spoke(line);
           }
           live();
           this.reader.event(JSON.parse(part.slice("data: ".length)));
@@ -107,7 +116,10 @@ export class Stream {
     const silence = setInterval(() => {
       const quiet = Date.now() - this.#heard;
       if (quiet > SILENT_MS) end(null);
-      else if (quiet > QUIET_MS && lines.size === 1) void begin();
+      else if (quiet > QUIET_MS && this.#spoke) {
+        this.#spoke = false;
+        void begin();
+      }
     }, 1_000);
     this.#heard = Date.now() + REACH_MS;
     this.#cut = () => { if (lines.size) end(null); };

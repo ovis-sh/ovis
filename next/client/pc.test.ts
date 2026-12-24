@@ -1,6 +1,9 @@
 import { afterEach, expect, it, setSystemTime } from "bun:test";
 import type { Event, Pane, Pc } from "../protocol/v1.ts";
+import { overSocket } from "./over-socket.ts";
 import { PcConnection, type PcView } from "./pc.ts";
+
+Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
 
 const pane: Pane = { kind: "pane", id: "p", agent: null, status: "idle", title: "shop", folder: "/shop" };
 const pc: Pc = { kind: "pc", name: "desk", runtime: "herdr", version: "1", problem: null, workspaces: [] };
@@ -85,11 +88,11 @@ it("connects at once when the page is looked at again, after a failure and after
 });
 
 it("asks a PC that is quiet once more beside its stream, and reads on whichever speaks first", async () => {
-  const lines: { say: (text: string) => void; reader: string | null; before: string | null; cut: boolean }[] = [];
-  server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: ({ url, signal }) => new Response(new ReadableStream({ start(controller) {
-    const asked = new URL(url).searchParams, line = { say: (text: string) => controller.enqueue(new TextEncoder().encode(text)), reader: asked.get("reader"), before: asked.get("before"), cut: false };
+  const lines: { say: (text: string) => void; reader: string | null; before: string | null; cut: boolean }[] = [], looks: unknown[] = [];
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: async (request) => request.method === "POST" ? new Response(null, { status: looks.push(await request.json()) && 204 }) : new Response(new ReadableStream({ start(controller) {
+    const asked = new URL(request.url).searchParams, line = { say: (text: string) => controller.enqueue(new TextEncoder().encode(text)), reader: asked.get("reader"), before: asked.get("before"), cut: false };
     lines.push(line);
-    signal.addEventListener("abort", () => { line.cut = true; });
+    request.signal.addEventListener("abort", () => { line.cut = true; });
     // the head of an answer comes with its first part
     line.say(lines.length === 1 ? data({ type: "all", entities: [pc, pane] }) : " ");
   } })) });
@@ -109,6 +112,13 @@ it("asks a PC that is quiet once more beside its stream, and reads on whichever 
   while (!lines[0]!.cut) await Bun.sleep(1);
   expect(new Set(shown)).toEqual(new Set(["live"]));
   expect(lines).toHaveLength(3);
+  // a PC that does not know yet that the first one is over goes on telling it what the agents write
+  while (!looks.length) await Bun.sleep(1);
+  expect(looks).toEqual([{ reader: lines[0]!.reader, panes: [] }]);
+});
+
+it("opens no WebSocket for what was given up before", async () => {
+  expect(await overSocket(() => { throw new Error("opened"); }, async () => {}, AbortSignal.abort())).toBeNull();
 });
 
 it("shows each PC behind the first as that one tells of it, and only a longer loss", async () => {
