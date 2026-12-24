@@ -94,9 +94,9 @@ export const records: Records = {
   of,
   read: (record, from = {}) => Promise.resolve(conversation(record, (rows) => {
     const page = (lines: readonly Line[], before: string | null, next = 0, seen = -1): Stretch => {
-      const last = lines.at(-1), answer = lines.findLast(({ value }) => value["type"] === "assistant"), told = stretch(lines, tell, before, last?.end ?? next, rowsBefore(lines, tell, rows, from));
-      // the answer still being written is read again, also where a message came meanwhile
-      const writing = answer && !answer.value["time"]?.completed ? answer.at : Infinity;
+      const last = lines.at(-1), told = stretch(lines, tell, before, last?.end ?? next, rowsBefore(lines, tell, rows, from));
+      // the answer still being written is read again
+      const writing = last?.value["type"] === "assistant" && !last.value["time"]?.completed ? last.at : Infinity;
       return { ...told, after: `${Math.min(Number(told.after), writing)}.${last?.at ?? seen}` };
     };
     if ("after" in from) {
