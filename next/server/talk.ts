@@ -188,10 +188,10 @@ export class Talk {
       const told = async (): Promise<number> => (await this.runtime.history(pane, TOLD_LINES)).replace(/\s+/g, " ").split(change.done).length;
       await this.#see(pane, ready, 1);
       const before = await told();
-      // another program may have come in its place since somebody picked this
-      if (await this.chats.program(pane) !== to.program) return { result: "refused", why: "conversation" };
       // the last look before it types
       const first = await this.#look(pane), look = await stillAs(first), held = look && line(look);
+      // another program may have come in its place since somebody picked this
+      if (await this.chats.program(pane) !== to.program) return { result: "refused", why: "conversation" };
       if (first && !look) return { result: "refused", why: "working" };
       if (look?.agent !== agent) return { result: "refused", why: "no_agent" };
       if (look.question) return { result: "refused", why: "question" };
@@ -224,10 +224,10 @@ export class Talk {
         if (press?.at === "none") break;
         if (!press || !("key" in press) || (last && JSON.stringify(last.press) === JSON.stringify(press) && Date.now() - last.at < DRAWN_MS)) continue;
         if (now.question && this.questions.shownFor(now.question.id) < FRESH_MS) continue;
-        if (!await still()) return { result: "unclear" };
         // the menu may have moved meanwhile
         const again = await this.questions.look(pane);
         if (JSON.stringify(again && change.press?.(again.screen)) !== JSON.stringify(press)) continue;
+        if (!await still()) return { result: "unclear" };
         last = { press, at: Date.now() };
         await this.#press(pane, press.key, access);
       }
