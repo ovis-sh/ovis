@@ -122,7 +122,6 @@ export const TERMINAL_WAYS: Ways = {
     await open();
     await tap(page.getByRole("link", { name: "Terminal" }));
     await tap(page.getByRole("link", { name: /^Back/ }));
-    await tap(page.getByRole("button", { name: "Agents" }));
     await tap(listed(page, "내보내기 버튼"));
     await see(box(page));
     await tap(page.getByRole("link", { name: /^Back/ }));
@@ -1017,7 +1016,6 @@ export const TERMINAL_WAYS: Ways = {
       return "fresh";
     };
     await open("/next/");
-    await tap(page.getByRole("button", { name: "Agents" }));
     await tap(row);
     await tap(page.getByRole("button", { name: "New tab" }));
     await until(() => page.url().endsWith("/pane/fresh/terminal"));
@@ -1181,7 +1179,6 @@ export const TERMINAL_WAYS: Ways = {
     pc.gone("question:q1");
     pc.terminal("pay").print("$ ");
     await open("/next/");
-    await tap(page.getByRole("button", { name: "Agents" }));
     await tap(listed(page, "결제 중복 막기"));
     await tap(page.getByRole("link", { name: "Terminal" }));
     await shows(page, "$");
@@ -1224,22 +1221,36 @@ export const TERMINAL_WAYS: Ways = {
 
   "two presses copy a word, and on an empty place leave what was copied before": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { taken.push(text); } } })");
-    pc.terminal("pay").print(`${MOUSE}deploy done\r\n$ `);
+    await page.addInitScript("globalThis.copies = []; addEventListener('copy', ({ clipboardData, defaultPrevented }) => { copies.push([defaultPrevented, ...clipboardData.types]); })");
+    const terminal = pc.terminal("pay");
+    terminal.print(`${MOUSE}deploy done\r\n$ `);
     await open(TERMINAL);
     await shows(page, "deploy");
     const [x, y] = await wordAt(page, "deploy");
     await page.mouse.dblclick(x, y);
     await page.mouse.dblclick(x, y + 200);
+    // and Ctrl+C on it ends no program
+    await page.keyboard.press("Control+C");
+    await until(async () => await page.evaluate("copies.length") === 1);
+    deepEqual(await page.evaluate("copies"), [[true]]);
+    ok(!terminal.typed.includes("\x03"));
     await page.mouse.dblclick(...await wordAt(page, "done"));
     await until(async () => await page.evaluate("taken.at(-1)") === "done");
     deepEqual(await page.evaluate("taken"), ["deploy", "done"]);
   } },
-  "a file's name in the output is a link": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+  "a file's name and an address in the output are links, the address without the Korean right behind it": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     pc.files.set("/home/me/shop/src/pay/refund.ts", "\n".repeat(41) + "export const window = 24;\n");
-    terminal.print("src/pay/refund.ts:42:7 changed\r\nnotes.md too\r\n$ ");
+    terminal.print("src/pay/refund.ts:42:7 changed\r\nnotes.md too\r\nhttps://example.com/pull/7907에서 봅니다\r\n$ ");
     await open(TERMINAL);
-    await shows(page, "notes.md");
+    await shows(page, "7907");
+    await page.evaluate(() => { Object.assign(window, { open: (url: string) => { Object.assign(window, { went: url }); return window; } }); });
+    const address = (await face(page).locator(".ghostty-row", { hasText: "example.com" }).first().boundingBox())!;
+    await page.mouse.move(address.x + 60, address.y + 8);
+    await see(page.locator(".xterm-cursor-pointer"));
+    await page.mouse.click(address.x + 60, address.y + 8);
+    await until(async () => await page.evaluate(() => (window as unknown as { went?: string }).went) !== undefined);
+    equal(await page.evaluate(() => (window as unknown as { went?: string }).went), "https://example.com/pull/7907");
     const { x, y } = (await face(page).locator(".ghostty-row", { hasText: "refund.ts" }).first().boundingBox())!;
     await page.mouse.move(x + 60, y + 8);
     await see(page.locator(".xterm-cursor-pointer"));

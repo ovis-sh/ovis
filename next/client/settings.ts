@@ -2,8 +2,9 @@ import { recall, remember } from "./remember.ts";
 import { PAGE } from "./way.ts";
 
 /**
- * The settings a person made in the old client, read where it keeps them. Nothing but whether alerts are on is written:
- * the window for them is still being designed. What is missing or broken there is the old client's default.
+ * The settings a person made in the old client, read where it keeps them. Nothing but whether alerts are on
+ * and which PCs are hidden is written: the window for the others is still being designed. What is missing or broken there
+ * is the old client's default.
  */
 export function saved(key: string): unknown {
   try { return JSON.parse(recall(key) ?? "null"); } catch { return null; }
@@ -50,12 +51,12 @@ export const settings = {
   /** The PCs somebody wants to hear nothing of on this device, each by what it is by itself or, where that was not known, by its name. */
   silentPcs: Array.isArray(heard["pcsOff"]) ? heard["pcsOff"].filter((pc): pc is string => typeof pc === "string") : [],
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
-  longPaste: all["composerAttachLongPaste"] !== false,
+  longPaste: saved("ovis:composer-attach-long-paste") !== false,
   /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
   quickReplies: Array.isArray(replies) ? replies.filter((text): text is string => typeof text === "string" && text.trim() !== "") : null,
   /** What the models thought is shown among their work, and opened at once. */
   thinking: all["showThinking"] === true,
-  thoughtsOpen: all["expandThinking"] === true,
+  thoughtsOpen: saved("ovis:expand-thinking") === true,
   /** The same while the page is open; null where the alerts are off, which another window may have done. */
   get alerts() { return alertsOff() ? null : alertsOf; },
   /** An open page sounds for the same, also while nobody looks at it. */
@@ -87,6 +88,19 @@ export const alertsOff = (): boolean => fields(saved("ovis:settings"))["alertsOn
 export function setAlerts(on: boolean): void {
   const kept = saved("ovis:settings");
   if (on === alertsOff()) remember("ovis:settings", JSON.stringify({ ...kept === null ? { darkTheme: "codex", lightTheme: "codex" } : fields(kept), alertsOn: on }));
+}
+
+const told = new Set<() => void>();
+/** Hears when other PCs are hidden than before, for as long as the page is open. */
+export const onHidden = (changed: () => void): void => { told.add(changed); };
+const hidden = (now: readonly string[]): void => { settings.hiddenPcs = now; for (const tell of told) tell(); };
+// another tab did it or the old client, where a PC is shown again: a page that was put away meanwhile hears of that only as it comes back
+for (const event of ["storage", "pageshow"]) addEventListener(event, () => { const now = ids("ovis:hidden-pcs"); if (now.join() !== settings.hiddenPcs.join()) hidden(now); });
+/** Hides the PC `id` as well from the list on this device, as the old client's settings do. `shown` are those the list has now. Any other that is kept is one only the old client lists. */
+export function hidePc(id: string, shown: readonly string[]): void {
+  const now = [...ids("ovis:hidden-pcs").filter((one) => !shown.includes(one)), id];
+  remember("ovis:hidden-pcs", JSON.stringify(now));
+  hidden(now);
 }
 
 /** The pane of the PC `id` that somebody had open last in the old client, on this device. */
