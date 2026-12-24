@@ -970,9 +970,15 @@ export const WAYS: Ways = {
     equal(await page.evaluate(`document.contains(window.written) && window.written.textContent.includes("끝.")`), true);
     deepEqual(pc.seen, ["|pay"]);
 
+    // a link leads to all of its address, which comes after it
+    for (const address of ["https://example.com/des", "https://example.com/design"]) {
+      pc.writes("pay", `See [the design][d].\n\n[d]: ${address}`);
+      await until(async () => await page.getByRole("link", { name: "the design" }).getAttribute("href") === address);
+    }
+
     // stopped: the agent took it back, and no record has it
     pc.writes("pay", "");
-    await gone(page.getByText("그리고 테스트를 돌립니다."));
+    await gone(page.getByText("See the design."));
     // and in another conversation nothing of this one is written
     pc.writes("pay", "Words of the old one");
     await see(page.getByText("Words of the old one"));
@@ -1050,7 +1056,10 @@ export const WAYS: Ways = {
     equal(await page.getByText("One. Two.").count(), 1);
     pc.change("pay", { status: "idle" });
     await gone(page.getByText("One. Two."));
+    // and is not what it writes when it works again
     pc.change("pay", { status: "working" });
+    await see(page.getByText("Working…"));
+    equal(await page.getByText("One. Two.").count(), 0);
     // a connection that was cut begins anew
     pc.cut();
     pc.writes("pay", "One. Two. Three.");

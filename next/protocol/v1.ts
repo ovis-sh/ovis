@@ -200,11 +200,13 @@ export const Event = z.discriminatedUnion("type", [
 ]);
 export type Event = { type: "all"; pc?: string; entities: Entity[]; watch?: true } | { type: "change"; pc?: string; put: Entity[]; gone: string[] } | { type: "away"; pc: string; why: "off" | "update" | "refused" };
 
+/** So many chats at once tell what is written in them. */
+export const MOST_LOOKS = 12;
 /**
  * POST /v1/look: the chats this page shows now, none while nobody sees it. `reader` is a name the page made up for its
  * `/v1/events?reader=`, which from then on tells what their agents write, until that ends. 404: there is no such stream any more.
  */
-export const Look = z.object({ reader: id, panes: z.array(z.object({ pc, pane: id })).check(z.maxLength(12)) });
+export const Look = z.object({ reader: id, panes: z.array(z.object({ pc, pane: id })).check(z.maxLength(MOST_LOOKS)) });
 export type Look = z.infer<typeof Look>;
 
 /**

@@ -82,14 +82,21 @@ export class ChatReader {
     if (!behind) this.#show(view); else if (!words.text || words.after !== asked) void this.read();
   };
 
+  /** The agent rests: words of which nothing is known any more are none that it goes on with. */
+  readonly rest = (): void => {
+    if (!this.#unsure) return;
+    this.#said = this.#placed = undefined;
+    if (this.#view?.writing) this.#show(this.#view);
+  };
+
   /** Its words stand after the entry that was the newest when the PC told them, until a text comes after that: they are in it. `had`: those that stand in this conversation now. */
   #writing(view: ChatView, had: ChatView["writing"]): ChatView["writing"] {
     const since = ({ after }: Words): Entry[] => view.entries.slice(view.entries.findIndex(({ id }) => id === after) + 1);
-    const landed = had && since(this.#placed!).find(({ type }) => type === "text");
+    const was = this.#placed, landed = had && was && has(view, was) && since(was).find(({ type }) => type === "text");
     if (landed) this.names.set(landed.id, had.id);
     if (this.#said && has(view, this.#said)) this.#placed = this.#said;
     const now = this.#placed;
-    if (!now?.text || now.conversation !== view.conversation || since(now).some(({ type }) => type === "text" || (this.#unsure && type === "user"))) return undefined;
+    if (!now?.text || !has(view, now) || since(now).some(({ type }) => type === "text" || (this.#unsure && type === "user"))) return undefined;
     if (had && !landed) return had.text === now.text ? had : { ...had, text: now.text };
     // after every answer that was given here
     return { type: "text", id: `writing ${++this.#parts}`, at: Infinity, text: now.text };
