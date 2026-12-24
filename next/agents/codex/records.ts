@@ -55,7 +55,8 @@ function tell(line: Json): Told[] {
       const { last_token_usage: last, model_context_window: window }: Json = payload["info"] ?? {};
       return last?.total_tokens > 0 && window > 0 ? [{ type: "runs", runs: { context: { used: last.total_tokens, window } } }] : [];
     }
-    case "task_started": return planning(payload["collaboration_mode_kind"]);
+    // a message follows, unless it goes on by itself
+    case "task_started": return [{ type: "woken", at }, ...planning(payload["collaboration_mode_kind"])];
     case "thread_settings_applied": return planning(payload["thread_settings"]?.collaboration_mode?.mode);
     case "turn_aborted": return [...note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null).map((told) => ({ ...told, of: "stop" as const })), { type: "over" }];
     case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }];

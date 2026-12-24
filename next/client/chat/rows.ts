@@ -21,7 +21,7 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   let part: Entry[] = [], whole = begun, since: number | null = null, timed = begun, work: Extract<Row, { kind: "work" }> | undefined;
   const told = (): void => {
     const said = part.flatMap((entry) => entry.type === "text" && !entry.update ? [entry] : []), last = said.at(-1);
-    if (whole && last) rows.push({ kind: "foot", id: `foot:${part[0]!.id}`, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
+    if (whole && last) rows.splice(rows.findLastIndex((row) => row.kind !== "entry" || !isAside(row.entry)) + 1, 0, { kind: "foot", id: `foot:${part[0]!.id}`, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
   };
   const over = (): void => {
     const end = part.at(-1)?.at, start = since ?? part[0]?.at;
@@ -32,9 +32,11 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   };
   for (const entry of entries) {
     while (answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at) rows.push(row(answers.shift()!));
+    // nobody said anything that is shown, and yet it is another turn
+    if ("began" in entry && entry.began !== undefined) { over(); since = entry.began; part = []; whole = true; }
     const own = isPersons(entry), rested = isOver(part), begins = entry.type === "note" && (entry.of === "session" || entry.of === "task") && rested, during = own && !rested && !isCut(part.at(-1)!, entry);
     if (during) told(); else if (own || begins) { over(); since = entry.at; }
-    if (own || begins) { part = []; whole = true; } else part.push(entry);
+    if (own || begins) { part = []; whole = true; } else if (!isAside(entry)) part.push(entry);
     const last = rows.at(-1);
     if (entry.type !== "tool" && entry.type !== "thinking") rows.push({ kind: "entry", id: entry.id, entry, begins, during });
     else if (entry.type === "thinking" && !thinking) continue;
@@ -46,6 +48,8 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   return [...rows, ...sent.filter(({ what }) => what.kind === "message").map(row)];
 }
 
+/** What its program notes by itself, as what was done while nobody looked: it belongs to no turn, and stands below the answer it came after. */
+const isAside = (entry: Entry): boolean => entry.type === "note" && entry.of === undefined && !entry.failed;
 /** Whether an agent had nothing more to do: it answered, was stopped, or failed. What it changed is told after its last words. */
 function isOver(part: readonly Entry[]): boolean {
   const last = part.findLast(({ type }) => type !== "files");

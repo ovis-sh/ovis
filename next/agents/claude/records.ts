@@ -122,15 +122,18 @@ function tell(line: Json): Told[] {
   if (line["isCompactSummary"]) return note(textOf(content), { of: "summary" });
   const isText = ({ type }: Json): boolean => type === "text";
   switch (line["type"]) {
-    case "user":
+    case "user": {
+      const isPicture = blocks.length > 0 && blocks.every((block) => block["type"] === "image"), held = isPicture ? picturesOf(blocks) : {};
       // a picture without a word is a message too
-      if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) { const held = picturesOf(blocks); return said(held.pictures ? "" : textOf(blocks), line["origin"], held); }
-      return blocks.flatMap((block, i): Told[] => {
+      const told = isPicture ? said(held.pictures ? "" : textOf(blocks), line["origin"], held) : blocks.flatMap((block, i): Told[] => {
         // they stand with the first of its words
         if (block["type"] !== "tool_result") return isText(block) ? said(block["text"], line["origin"], blocks.findIndex(isText) === i ? picturesOf(blocks) : {}) : [];
         const ok = block["is_error"] !== true, result = ok ? line["toolUseResult"] : undefined;
         return [{ type: "answer", call: block["tool_use_id"], ok, text: textOf(block["content"]), ...picturesOf(block["content"]), background: startedBy(result), edits: editedBy(result) }, ...changedBy(result, at)];
       });
+      // what a watch saw, that a command has ended, or what Claude Code says to it in the person's place
+      return told.some(({ type }) => type === "user" || type === "note" || type === "answer") ? told : [...told, { type: "woken", at }];
+    }
     // a message that was sent while Claude worked
     case "attachment": {
       const { type, prompt, origin }: Json = line["attachment"] ?? {};

@@ -15,7 +15,7 @@ type Tool = Extract<Entry, { type: "tool" }>;
 export type Told =
   // `during`: it begins no turn, as one got it on its way or nothing is done for it. `call`: a call that is told as its words
   // `same`: the id of a note that several lines tell, each time the whole of it as known by then: it is one entry
-  | Without<Exclude<Entry, Tool | { type: "files" }>, "id" | "pictures"> & { during?: true; call?: string; same?: string; pictures?: Picture[] }
+  | Without<Exclude<Entry, Tool | { type: "files" }>, "id" | "pictures" | "began"> & { during?: true; call?: string; same?: string; pictures?: Picture[] }
   /**
    * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
    * is told. Only whole paths among them count, as nobody knows the folder of the others. `apart`: nobody
@@ -32,6 +32,8 @@ export type Told =
   | { type: "edited"; edits: unknown[] }
   /** The turn ends here. One that does not say so ends with the next message. */
   | { type: "over" }
+  /** A word to the agent of which nothing is shown: one that comes while it rests begins a turn. */
+  | { type: "woken"; at: number | null }
   /** That, or all of it, and how, where not well. */
   | { type: "ended"; background: string | null; at?: number | null; how?: Exclude<Task["state"], "runs"> | undefined; /** Only a timer that rang: one that comes back goes on. */ rang?: true }
   /** All of its plan. */
@@ -196,11 +198,27 @@ export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[],
   }
 }
 
+/** How an agent stands: at work, at rest, or with a word since that no entry tells, which came then. */
+type Stand = "works" | "rests" | { since: number | null };
+const isBroken = (item: Told): boolean => item.type === "note" && (item.failed === true || item.of === "stop");
+/** Whether an agent said or did this, or was kept from it. */
+const isDoing = (item: Told): boolean => item.type === "call" || item.type === "text" || item.type === "thinking" || isBroken(item);
+function standAfter(stand: Stand, item: Told): Stand {
+  if (item.type === "over" || isBroken(item)) return "rests";
+  if (stand === "works" || isDoing(item) || beginsTurn(item)) return "works";
+  if (item.type === "woken") return { since: item.at };
+  // whoever reads it sees the turn begin with these
+  return item.type === "user" || (item.type === "note" && /^(?:session|task|output)$/.test(item.of ?? "")) ? "rests" : stand;
+}
+const tellsStand = (line: Line, tell: (line: Json) => Told[]): boolean => tell(line.value).some((item) => isDoing(item) || isEnd(item));
+const standOf = (lines: readonly Line[], tell: (line: Json) => Told[]): Stand =>
+  lines.slice(Math.max(0, lines.findLastIndex((line) => tellsStand(line, tell)))).flatMap(({ value }) => tell(value)).reduce(standAfter, "works" as Stand);
+
 /**
  * The entries these lines tell. `earlier`: what the lines before them tell, back to where the turn began that they go on
- * with; null where nobody asks for the files.
+ * with; null where nobody asks for the files. `stand`: how the agent stood before them.
  */
-export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] | null): Stretch {
+export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] | null, stand: Stand = "works"): Stretch {
   const entries: Entry[] = [], shown: string[] = [], opened: NonNullable<Stretch["opened"]> = [];
   const open = new Map<string, { entry: Tool; line: number; opens: boolean }>();
   let ran: { at: number } | null = null, runs: Runs | undefined;
@@ -210,9 +228,11 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
     for (const [index, item] of tell(line.value).entries()) {
       const id = `${line.at}.${index}`, changed = edits.take(item);
       if (earlier && changed) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, ...changed });
-      if (item.type === "over" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
       // its place is there before its words are
       if (item.type === "text" && !item.text.trim()) continue;
+      const began = typeof stand === "object" && isDoing(item) ? { began: stand.since } : {};
+      stand = standAfter(stand, item);
+      if (item.type === "over" || item.type === "woken" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
       if (item.type === "answer") {
         const asked = open.get(item.call);
         if (asked) Object.assign(asked.entry, { ok: item.ok }, item.pictures && { pictures: item.pictures.length });
@@ -221,12 +241,12 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       } else if (item.type === "runs") {
         runs = { ...runs, ...item.runs };
       } else if (item.type === "call") {
-        const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };
+        const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true, ...began };
         entries.push(entry);
         open.set(item.call, { entry, line: line.at, opens: opens(item.input) });
         shown.push(shownOf(item.input) ?? "");
       } else {
-        const { during: _during, call: _call, same, pictures, ...said } = item, entry = { ...said, ...pictures && { pictures: pictures.length } }, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
+        const { during: _during, call: _call, same, pictures, ...said } = item, entry = { ...said, ...pictures && { pictures: pictures.length }, ...began }, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
         if (told >= 0) { entries[told] = { id: same!, ...entry }; continue; }
         entries.push({ id: same ?? id, ...entry });
         // a person ran it in the agent's own shell, which may answer much later
@@ -343,12 +363,12 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       if ("after" in from) {
         const after = Number(from.after);
         if (after > size) return null;
-        // the line before is needed to see that somebody went back
+        // the line before is needed to see that somebody went back, and those that tell how the agent stands
         let window = WINDOW, near = await linesIn(file, Math.max(0, after - window), size);
-        while (window < after && !near.some(({ at }) => at < after)) near = await linesIn(file, Math.max(0, after - (window *= 4)), size);
+        while (window < after && !near.some((line) => line.at < after && (window >= LONG || tellsStand(line, tell)))) near = await linesIn(file, Math.max(0, after - (window *= 4)), size);
         const lines = standing(near, place, after);
         const next = lines?.filter(({ at }) => at >= after);
-        return next ? stretch(next, tell, null, near.at(-1)?.end ?? after, await begun(file, next, from)) : null;
+        return next ? stretch(next, tell, null, near.at(-1)?.end ?? after, await begun(file, next, from), standOf(lines!.filter(({ at }) => at < after), tell)) : null;
       }
       const end = from.before === undefined ? size : Number(from.before);
       for (let window = WINDOW; ; window *= 4) {
@@ -356,9 +376,10 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
         const all = await linesIn(file, start, end), lines = standing(all, place, start === 0 ? Infinity : 0);
         // somebody went back to a line before these
         if (!lines) continue;
-        const first = start === 0 ? 0 : closed(lines, tell);
+        // the lines before them tell how the agent stood
+        const known = start === 0 ? 0 : lines.findIndex((line) => tellsStand(line, tell)) + 1, first = start === 0 ? 0 : known + closed(lines.slice(known), tell);
         const cut = start === 0 ? null : String(first > 0 ? lines[first - 1]!.end : lines[0]?.at ?? start);
-        const own = lines.slice(first), read = (earlier: Told[] | null): Stretch => stretch(own, tell, cut, all.at(-1)?.end ?? start, earlier);
+        const own = lines.slice(first), read = (earlier: Told[] | null): Stretch => stretch(own, tell, cut, all.at(-1)?.end ?? start, earlier, standOf(lines.slice(0, first), tell));
         if (start === 0) return read(from.files ? [] : null);
         if (read(null).entries.length >= PAGE) return read(await begun(file, own, from));
       }

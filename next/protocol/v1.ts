@@ -318,14 +318,16 @@ export type Receipt = z.infer<typeof Receipt>;
 
 // ── Reading ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** The turn before was over, and the one of this entry began then, by a word to the agent that no entry tells: a watch saw something, a command had ended, an hour had come. null where nobody knows when. */
+const began = z.optional(z.nullable(time));
 /** One entry of a conversation. `detail`: there is more to ask for when it is opened. */
 export const Entry = z.discriminatedUnion("type", [
   // `pictures`: so many are to be had at the entry's address, one after the other from 0; without a word beside them `text` is empty
   z.object({ type: z.literal("user"), id, at: z.nullable(time), text: z.string(), files: z.array(z.string()), pictures: z.optional(z.number()) }),
   // `update`: said on the way, as far as the record tells it from the answer
-  z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)) }),
-  z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
-  z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean(), pictures: z.optional(z.number()) }),
+  z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)), began }),
+  z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string(), began }),
+  z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean(), pictures: z.optional(z.number()), began }),
   // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells
   z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())) }),
   /**
@@ -336,7 +338,7 @@ export const Entry = z.discriminatedUnion("type", [
    *   output   what a command printed that the person ran
    *   stop     the person ended the turn
    */
-  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(z.enum(["session", "task", "summary", "output", "stop"])), title: z.optional(z.string()), ended: z.optional(z.enum(["failed", "cancelled"])) }),
+  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(z.enum(["session", "task", "summary", "output", "stop"])), title: z.optional(z.string()), ended: z.optional(z.enum(["failed", "cancelled"])), began }),
 ]);
 export type Entry = z.infer<typeof Entry>;
 
