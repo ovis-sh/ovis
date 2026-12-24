@@ -1,7 +1,7 @@
-import { open, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { Command } from "../agent.ts";
+import { files, json, listed, own, skills, upwards } from "../commands.ts";
 
 const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
 
@@ -18,38 +18,6 @@ const OWN: Record<string, string> = {
   "statusline": "Set up the status line", "verify": "Look whether a change works",
 };
 
-/** Of a folder with more than these, and of a file longer than this, the rest is not read: anybody may have written them. */
-const FILES = 500, TOP_BYTES = 8_192;
-
-/** The first bytes of a plain file, which a pipe of that name is not: it would never end. */
-async function topOf(path: string): Promise<string | null> {
-  try {
-    if (!(await stat(path)).isFile()) return null;
-    await using file = await open(path);
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(TOP_BYTES), 0, TOP_BYTES, 0);
-    return buffer.toString("utf8", 0, bytesRead);
-  } catch { return null; }
-}
-
-/** What stands at the top of a skill or a command file. */
-async function read(file: string, name: string): Promise<Command[]> {
-  const text = await topOf(file);
-  if (text === null) return [];
-  let top: Record<string, unknown> = {};
-  try { top = Object(Bun.YAML.parse(/^---\r?\n([^]*?)\r?\n---/.exec(text)?.[1] ?? "")) as typeof top; } catch { /* it has its name */ }
-  if (/^(?:false|no|off|0)$/i.test(JSON.stringify(top["user-invocable"] ?? "").replaceAll('"', ""))) return [];
-  return [{ name, about: typeof top["description"] === "string" ? top["description"].replace(/\s+/g, " ").trim().slice(0, 200) : "" }];
-}
-
-const skills = async (root: string): Promise<Command[]> =>
-  (await Promise.all((await readdir(root).catch(() => [])).slice(0, FILES).map((name) => read(join(root, name, "SKILL.md"), name)))).flat();
-
-/** `git/commit.md` is `/git:commit`. */
-const files = async (root: string): Promise<Command[]> =>
-  (await Promise.all((await readdir(root, { recursive: true }).catch(() => [])).filter((file) => file.endsWith(".md")).slice(0, FILES).map((file) => read(join(root, file), file.slice(0, -3).split(/[\\/]/).join(":"))))).flat();
-
-const json = async (file: string): Promise<Record<string, unknown>> => Object(await readFile(file, "utf8").then(JSON.parse).catch(() => null)) as Record<string, unknown>;
-
 async function ofPlugins(enabled: Record<string, unknown>): Promise<Command[]> {
   const { plugins } = await json(join(home(), "plugins", "installed_plugins.json"));
   return (await Promise.all(Object.entries(enabled).map(async ([id, on]) => {
@@ -57,16 +25,6 @@ async function ofPlugins(enabled: Record<string, unknown>): Promise<Command[]> {
     if (on !== true || typeof path !== "string") return [];
     return [...await skills(join(path, "skills")), ...await files(join(path, "commands"))].map(({ name, about }) => ({ name: `${id.split("@")[0]}:${name}`, about }));
   }))).flat();
-}
-
-/** The folder and those above it, up to its repository or the home folder. */
-async function upwards(folder: string): Promise<string[]> {
-  const all: string[] = [];
-  for (let at = folder; at !== homedir() && at !== dirname(at); at = dirname(at)) {
-    all.push(at);
-    if (await stat(join(at, ".git")).then(() => true, () => false)) break;
-  }
-  return all;
 }
 
 /** Its own commands, and the skills and command files of the person, the project and the plugins that are on. The first of a name counts, as for Claude. */
@@ -78,6 +36,6 @@ export async function commands(folder: string): Promise<Command[]> {
   const off = all("skillOverrides");
   const found = (await Promise.all([
     ...roots.map((root) => skills(join(root, "skills"))), ...roots.map((root) => files(join(root, "commands"))), skills(join(home(), "skills", "synced")),
-  ])).flat().concat(Object.entries(OWN).map(([name, about]) => ({ name, about }))).filter(({ name }) => off[name] !== "off");
-  return [...new Map([...found, ...await ofPlugins(all("enabledPlugins"))].reverse().map((command) => [command.name, command])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  ])).flat(), inside = [...found, ...await ofPlugins(all("enabledPlugins"))].map((command) => ({ ...command, inside: true as const }));
+  return listed(inside.slice(0, found.length), own(OWN), inside.slice(found.length)).filter(({ name }) => off[name] !== "off");
 }

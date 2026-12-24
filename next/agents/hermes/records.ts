@@ -5,7 +5,7 @@ import type { Records } from "../agent.ts";
 import { closed, givenOf, type Json, type Line, PAGE, patched, rowsBefore, stretch, type Told } from "../jsonl.ts";
 
 /** Hermes keeps all conversations in one database, a row for each message. A record is named `<database>#<conversation>`. */
-const STORE = join(process.env["HERMES_HOME"] || (process.platform === "win32" ? join(process.env["LOCALAPPDATA"] ?? homedir(), "hermes") : join(homedir(), ".hermes")), "state.db");
+export const STORE = join(process.env["HERMES_HOME"] || (process.platform === "win32" ? join(process.env["LOCALAPPDATA"] ?? homedir(), "hermes") : join(homedir(), ".hermes")), "state.db");
 
 const of: Records["of"] = ({ folder, processes, session }) => {
   try {
