@@ -57,7 +57,7 @@ export const Pc = z.object({
   pins: z.optional(z.array(Pin)),
   /** The runtime's programs end with the last login of the account it runs under. `user`: that account, which has to be let linger for them to stay. */
   logout: z.optional(z.object({ user: z.nullable(z.string()) })),
-  /** When all its programs ended at once, for a day: what held them was killed, as Linux does where the memory is used up. */
+  /** When its programs ended all at once last: what held them was killed, as Linux does where the memory is used up. */
   lost: z.optional(time),
 });
 export type Pc = z.infer<typeof Pc>;

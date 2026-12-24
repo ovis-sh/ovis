@@ -735,6 +735,7 @@ export function createServer(
         preferences.set(wanted);
       },
       here: core.usedTill,
+      lost: core.lostAt,
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
       finish: (pane) => core.workers.alertOf(pane),
       starter: (pane) => core.started.starterOf(pane),

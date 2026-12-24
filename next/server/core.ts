@@ -23,9 +23,9 @@ const Terminal = z.object({
 });
 type Terminal = z.infer<typeof Terminal>;
 const Terminals = z.object({ terminals: z.array(Terminal) });
-/** `holder`: the process that holds the programs of the terminals. An older one tells of neither. */
-const Server = z.object({ version: z.string(), holder: z.nullish(z.object({ instance: z.string() })), keeps_running_after_logout: z.nullish(z.boolean()), logout_linger_user: text });
-const Ended = z.object({ terminals: z.array(z.object({ address: z.string(), reason: text, finished_ms: z.nullish(z.number()) })) }), TOLD_MS = 24 * 3_600_000;
+/** `holders`: the processes that hold the programs of the terminals, more than one after an update. An older one tells of none. */
+const Server = z.object({ version: z.string(), holders: z._default(z.array(z.object({ instance: z.string() })), []), keeps_running_after_logout: z.nullish(z.boolean()), logout_linger_user: text });
+const Ended = z.object({ terminals: z.array(z.object({ address: z.string(), reason: text, finished_ms: z.nullish(z.number()) })) });
 /** `version` is what it is written back with: herdr-core refuses that where somebody else has written it since. */
 const Document = z.object({ value: z.optional(z.unknown()), version: z.number() });
 
@@ -166,20 +166,21 @@ const Single = z.extend(Terminal, {
 /** The size of a terminal nobody looks at, where herdr-core's own configuration names no other. */
 const UNWATCHED = { cols: 200, rows: 120 };
 
-/** herdr-core, over its socket. `env`: what a shell started here gets over the core's own environment, which is that of whoever started it. `machine`: another one, which this core reaches, is shown in place of this PC. */
-export function core(socket: string, env: () => Promise<Record<string, string>> = async () => ({}), machine: Machine | null = null): Runtime {
+/** herdr-core, over its socket. `env`: what a shell started here gets over the core's own environment, which is that of whoever started it. `machine`: another one, which this core reaches, is shown in place of this PC. `heard`: when a holder died last, by whoever listens all the while: a terminal that is kept has a shell again soon after, and says nothing of it. */
+export function core(socket: string, env: () => Promise<Record<string, string>> = async () => ({}), machine: Machine | null = null, heard = (): number => 0): Runtime {
   const { ask, placeOf }: Line = machine ? lineTo(socket, machine) : ownLine(socket);
   let first: FirstTurns = new Map();
   const places = new Homes();
-  let holder: string | null | undefined, lost = 0;
-  /** When a holder died last. Only where there is another one, or none any more, the terminals that have ended are asked for. */
-  const lostAt = async (now: string | null): Promise<number> => {
-    if (now !== holder) {
+  let holders: string | undefined, lost = 0;
+  /** When a holder died last. Only where they are other ones than before, the terminals that have ended are asked for. */
+  const lostAt = async (now: string): Promise<number> => {
+    if (now !== holders) {
       const { terminals } = Ended.parse(await ask("terminal.list", { all: true }));
       lost = Math.max(0, ...terminals.map(({ address, reason, finished_ms }) => reason === "holder_lost" && !address.includes("/") ? finished_ms ?? 0 : 0));
-      holder = now;
+      holders = now;
     }
-    return lost;
+    // the same loss is heard of a little later than it was written down
+    return heard() - lost > 5_000 ? heard() : lost;
   };
   const look = async (): Promise<Seen> => {
     // the documents before the terminals: so none is missing that whoever wrote them had
@@ -195,10 +196,10 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
     kind: "herdr-core", tellsBackground: true, ...machine && { elsewhere: machine.name },
     async read() {
       const [{ workspaces, tabs, panes, marks }, said] = await Promise.all([look(), ask("server.status")]);
-      const status = Server.parse(said), lost = machine ? 0 : await lostAt(status.holder?.instance ?? null);
+      const status = Server.parse(said), lost = machine ? 0 : await lostAt(status.holders.map(({ instance }) => instance).join());
       return {
         version: status.version, workspaces, tabs, panes, marks,
-        ...status.keeps_running_after_logout === false ? { logout: { user: status.logout_linger_user || null } } : {}, ...Date.now() - lost < TOLD_MS ? { lost } : {},
+        ...status.keeps_running_after_logout === false ? { logout: { user: status.logout_linger_user || null } } : {}, ...lost > 0 ? { lost } : {},
       };
     },
     async worktrees(id) {

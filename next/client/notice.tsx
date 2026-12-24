@@ -15,7 +15,7 @@ const WORDS = {
   en: {
     open: (address: string) => `Anyone who can reach ${address} on your network can type into every pane: no access token is set and no device is paired yet.`,
     joined: (name: string, time: string, by?: string) => by === undefined ? `A new device was paired at ${time}: ${name}. If that was not you, revoke it.` : `A new device joined at ${time}: ${name}, approved on ${by}. If that was not you, revoke it.`,
-    lost: (time: string) => `All terminals stopped at ${time}, likely out of memory.`,
+    lost: (time: string) => `Terminals stopped all at once at ${time}, likely out of memory.`,
     logout: "Agents and terminals stop when the last login to this account ends. To keep them, run on the PC: ",
     unmade: "This device gets no alerts: its push subscription could not be made. Check that push messaging is allowed in its settings, then try again.",
     brave: "This device gets no alerts: Brave would not make a push subscription. Turn on Use Google services for push messaging in Brave's privacy settings, then try again.",
@@ -27,7 +27,7 @@ const WORDS = {
   ko: {
     open: (address: string) => `같은 네트워크에서 ${address}에 닿는 사람은 누구나 모든 패널에 입력할 수 있어요. 접속 토큰도, 페어링된 기기도 아직 없어요.`,
     joined: (name: string, time: string, by?: string) => by === undefined ? `${time}에 새 기기가 페어링됐어요: ${name}. 본인이 아니라면 폐기하세요.` : `${time}에 새 기기가 ${by}의 승인으로 들어왔어요: ${name}. 본인이 아니라면 폐기하세요.`,
-    lost: (time: string) => `모든 터미널이 ${time}에 멈췄어요. 메모리가 부족했던 것 같아요.`,
+    lost: (time: string) => `${time}에 터미널이 한꺼번에 멈췄어요. 메모리가 부족했던 것 같아요.`,
     logout: "이 계정의 마지막 로그인이 끝나면 에이전트와 터미널이 모두 멈춰요. 멈추지 않게 하려면 PC에서 실행하세요: ",
     unmade: "이 기기에는 알림이 오지 않아요. 푸시 구독을 만들지 못했어요. 기기 설정에서 푸시 메시지가 허용됐는지 확인하고 다시 시도하세요.",
     brave: "이 기기에는 알림이 오지 않아요. Brave가 푸시 구독을 만들지 않았어요. Brave 개인정보 설정에서 \"Use Google services for push messaging\"을 켜고 다시 시도하세요.",
@@ -38,7 +38,7 @@ const WORDS = {
   },
 }[language];
 
-const ASK_MS = 60_000, SEEN_MS = 2_000;
+const ASK_MS = 60_000, SEEN_MS = 2_000, LOST_MS = 24 * 3_600_000;
 /** What was put away on this device, by the names of its lines: each for as long as it is so, and told again when it comes back. */
 const AWAY = `ovis:next-put-away${PAGE === null ? "" : `:${PAGE}`}`, NEW = "new", TOLD = "ovis:next-told";
 const putAway = (): string[] => { const kept = saved(AWAY); return Array.isArray(kept) ? kept : []; };
@@ -87,6 +87,14 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
     // looked at here is looked at everywhere; a device that may only watch puts it away for itself
     if (device !== undefined) void fetch(`${address}/api/devices/joins/seen`, { method: "POST", keepalive: true, headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ event_id: device }) }).catch(() => {});
   };
+  // a PC whose programs would stay now is told of again should that change
+  const stay = pcs.map((one) => one.connection === "live" && pcOf(one)?.problem === null && !pcOf(one)?.logout ? `logout:${one.address}` : "").filter((name) => away.includes(name)).join(" ");
+  useEffect(() => {
+    if (!stay) return;
+    const others = (names: readonly string[]): string[] => names.filter((name) => !stay.split(" ").includes(name));
+    remember(AWAY, JSON.stringify(others(putAway())));
+    setAway(others);
+  }, [stay]);
   const close = (line: Line): void => { setAway((put) => [...put, line.name]); putDown(line); };
   // the line stays until one is back: another one in its place would take the link along before the browser follows it
   const settings = (words: string, page: string, line?: Omit<Line, "text">): ReactNode => {
@@ -103,7 +111,7 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
     return [
       ...open !== undefined ? [{ name: `open:${open}`, text: WORDS.open(open), does: settings(WORDS.devices, "environments") }] : [],
       ...devices.map(({ id, name, at, by }) => { const line = { name: `device:${id}`, device: id }; return { ...line, text: WORDS.joined(name, clock(at), by), does: settings(WORDS.devices, "environments", line) }; }),
-      ...pcs.flatMap((one) => { const lost = pcOf(one)?.lost; return lost === undefined ? [] : [{ name: `lost:${one.address}:${lost}`, text: whose(one) + WORDS.lost(clock(lost)) }]; }),
+      ...pcs.flatMap((one) => { const lost = pcOf(one)?.lost; return lost === undefined || Date.now() - lost > LOST_MS ? [] : [{ name: `lost:${one.address}:${lost}`, text: whose(one) + WORDS.lost(clock(lost)) }]; }),
       ...pcs.flatMap((one) => { const ends = pcOf(one)?.logout; return ends ? [{ name: `logout:${one.address}`, text: <>{whose(one)}{WORDS.logout}<code className="font-mono select-all">sudo loginctl enable-linger -- {ends.user === null ? "<user>" : inShell(ends.user)}</code></> }] : []; }),
       ...alerts === "unmade" ? [{ name: "alerts:unmade", text: "brave" in navigator ? WORDS.brave : WORDS.unmade, does: again(turnOn) }] : [],
       ...alerts === "refused" ? [{ name: "alerts:refused", text: WORDS.refused, does: again(turnOnAnew) }] : [],
