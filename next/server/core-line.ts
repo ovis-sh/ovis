@@ -1,8 +1,8 @@
 import * as z from "zod/mini";
 import { ask } from "./ask.ts";
 
-/** How herdr-core is asked, and what it calls a terminal whose address is known here. */
-export interface Line { ask: (method: string, params?: object) => Promise<unknown>; placeOf: (address: string) => string }
+/** How herdr-core is asked, nothing any more once `access` is taken, and what it calls a terminal whose address is known here. */
+export interface Line { ask: (method: string, params?: object, access?: AbortSignal) => Promise<unknown>; placeOf: (address: string) => string }
 
 /** Another machine that herdr-core reaches: a name can be given to another one, the id cannot. */
 export interface Machine { name: string; id: string }
@@ -12,7 +12,7 @@ const Machines = z.object({ machines: z.array(z.object({ id: z.string(), name: z
 const OLDEST = "0.1.23";
 type Placed = { address: string; parent?: string | null };
 
-export const ownLine = (socket: string): Line => ({ ask: (method, params) => ask(socket, method, params), placeOf: (address) => address });
+export const ownLine = (socket: string): Line => ({ ask: async (method, params, access) => { access?.throwIfAborted(); return await ask(socket, method, params); }, placeOf: (address) => address });
 
 /**
  * The same as if the core were the one of that machine: only its terminals, by the addresses they have there, and its
@@ -35,8 +35,9 @@ export function lineTo(socket: string, { name, id }: Machine): Line {
   };
   return {
     placeOf,
-    ask: async (method, params = {}) => {
+    ask: async (method, params = {}, access) => {
       const status = { version: await version() };
+      access?.throwIfAborted();
       if (method === "server.status") return status;
       const answer = await ask(socket, method, "terminal" in params ? { ...params, terminal: placeOf(String(params.terminal)) } : { ...params, on: id }) as { terminals?: Placed[]; address?: string };
       if (answer.terminals) {

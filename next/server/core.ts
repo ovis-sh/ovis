@@ -164,7 +164,7 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
       const [{ workspaces, tabs, panes, marks }, status] = await Promise.all([look(), ask("server.status")]);
       return { version: (status as { version: string }).version, workspaces, tabs, panes, marks };
     },
-    change: (change, access) => changeCore((method, params) => { access?.throwIfAborted(); return ask(method, params); }, look, env, change),
+    change: (change, access) => changeCore((method, params) => ask(method, params, access), look, env, change),
     async state(pane) {
       const terminal = await single(pane);
       const { agent, status, background } = paneOf(terminal, first);

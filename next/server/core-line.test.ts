@@ -40,5 +40,10 @@ it("types only into the machine it was opened for: a name may be another one's b
   await expect(line.ask("terminal.label", { terminal: "t1", labels: {} })).rejects.toThrow("no machine lab");
   all["machine.list"] = { machines: [{ id: "m1", name: "lab", version: "0.1.22" }] };
   await expect(line.ask("terminal.label", { terminal: "t1", labels: {} })).rejects.toThrow("too old");
+  // who may not any more, while the machines are looked up, changes nothing
+  all["machine.list"] = { machines: [{ id: "m1", name: "lab", version: "0.1.23" }] };
+  const access = new AbortController(), late = line.ask("terminal.kill", { terminal: "t1" }, access.signal);
+  access.abort();
+  await expect(late).rejects.toThrow("aborted");
   expect(calls).toHaveLength(2);
 });
