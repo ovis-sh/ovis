@@ -94,15 +94,16 @@ export class Writing implements Source {
     const listening = this.list.listen(() => {});
     let turn: Turn | undefined, was: Pane["status"] | undefined;
     for (; watched.changed.size > 0 || Date.now() < watched.left + LINGER_MS; await Bun.sleep(LOOK_MS)) {
-      const { agent: runs, status, background } = this.list.pane(pane) ?? {}, agent = runs && agentOf(runs.id);
+      const { agent: runs, status, background } = this.list.pane(pane) ?? {}, agent = (runs && agentOf(runs.id)) ?? undefined;
       // herdr says for seconds of an agent at work that it does not know what that does, and of some it never does
       if ((status === "working" && !background) || (status !== was && (status === "unknown" || status === "blocked"))) this.expect(pane);
       was = status;
-      const works = (agent?.tells || agent?.writes) && Date.now() <= watched.until ? agent : undefined;
-      if (turn && turn.agent !== works) { turn.stop?.(); turn = undefined; }
-      if (works) turn ??= { agent: works, read: works.tells ? undefined : works.writes!(), stop: works.tells?.(null, () => {}), screen: "", asks: false, words: null, chat: null, mark: "", tried: 0, sought: undefined, telling: null };
+      // one that tells its words itself is listened to all the while, so that the first of them is not missed
+      const works = Date.now() <= watched.until, wanted = works || agent?.tells !== undefined;
+      if (turn && (turn.agent !== agent || !wanted)) { turn.stop?.(); turn = undefined; }
+      if (agent && wanted) turn ??= { agent, read: agent.tells ? undefined : agent.writes?.(), stop: agent.tells?.(null, () => {}), screen: "", asks: false, words: null, chat: null, mark: "", tried: 0, sought: undefined, telling: null };
       // a pane that ends just now, or a record that is written anew: the next look tells
-      const told = turn ? await this.#look(pane, turn).catch(() => null) : { ...watched.told, text: "" };
+      const told = turn && (works || !turn.tried) ? await this.#look(pane, turn).catch(() => null) : { ...watched.told, text: "" };
       if (!told || (told.text === watched.told.text && (!told.text || told.conversation === watched.told.conversation))) continue;
       watched.told = told;
       for (const changed of watched.changed) changed();
