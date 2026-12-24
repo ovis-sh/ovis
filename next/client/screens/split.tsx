@@ -2,6 +2,7 @@ import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRe
 import { fair, panesIn, shareAt } from "../../protocol/shape.ts";
 import type { Pane, Shape, Tab } from "../../protocol/v1.ts";
 import { go } from "../go.ts";
+import { asksMenu } from "../keys.ts";
 import { stands } from "../moves.ts";
 import { CARD } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
@@ -55,18 +56,18 @@ export function Panes({ pc, tab, shown, layout, head, face }: { pc: PcView; tab:
     <div ref={canvas} className="relative min-h-0 flex-1">
       {panes.flatMap(({ id, area }) => {
         const pane = paneOf(pc, id);
-        return pane ? [<Frame key={id} pc={pc} pane={pane} on={pane === shown} area={area} head={head?.(pane)}>{face(pane)}</Frame>] : [];
+        return pane ? [<Frame key={id} pc={pc} pane={pane} on={pane === shown} may={layout.may} area={area} head={head?.(pane)}>{face(pane)}</Frame>] : [];
       })}
       {layout.may && !tab?.fixed && dividers.map((divider) => <Handle key={`${divider.path.map(Number).join("")} ${divider.between}`} {...divider} canvas={canvas} onDraw={(to) => setDrawn(to === null ? null : { of: tab!.shape, path: divider.path, share: to })} onDone={(to) => void share(divider.path, to)} />)}
     </div>
   );
 }
 
-/** One pane. Whatever in it is pressed or gets the focus makes it the one the address names. */
-function Frame({ pc, pane, on, area, head, children }: { pc: PcView; pane: Pane; on: boolean; area: Area; head: ReactNode; children: ReactNode }) {
+/** One pane. Whatever in it is pressed or gets the focus makes it the one the address names; to ask for its menu does not. */
+function Frame({ pc, pane, on, may, area, head, children }: { pc: PcView; pane: Pane; on: boolean; may: boolean; area: Area; head: ReactNode; children: ReactNode }) {
   const choose = (): void => { if (!on) go(linkTo(pc, pane.id), true); };
   return (
-    <section style={css(area)} aria-label={pane.title} onPointerDownCapture={choose} onFocus={choose} className="absolute flex flex-col wide:p-0.75">
+    <section style={css(area)} aria-label={pane.title} data-menu={may ? `pane:${pane.id}` : undefined} onPointerDownCapture={(event) => { if (!asksMenu(event)) choose(); }} onFocus={choose} className="absolute flex flex-col wide:p-0.75">
       <div ref={stands} data-on={(head && on) || undefined} className={CARD}>{head}{children}</div>
     </section>
   );
