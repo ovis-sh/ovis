@@ -91,7 +91,7 @@ const hold = async (page: Page, word: string): Promise<void> => fingers(page, [{
 /** What was measured before the letters were here is in the end as with a page that has them from its start. */
 const lettersLate = (measured: (terminal: ScriptedTerminal) => string | undefined): Ways[string]["walk"] => async ({ page, pc, open }) => {
   const terminal = pc.terminal("pay"), letters = pc.hold(/\/JetBrainsMono-/), opened = open(TERMINAL);
-  await until(() => measured(terminal));
+  await until(() => !!measured(terminal));
   const others = measured(terminal);
   letters();
   await opened;
@@ -99,7 +99,7 @@ const lettersLate = (measured: (terminal: ScriptedTerminal) => string | undefine
   const theirs = measured(terminal);
   [terminal.cell, terminal.sizes.length] = ["", 0];
   await page.reload();
-  await until(() => measured(terminal));
+  await until(() => !!measured(terminal));
   equal(measured(terminal), theirs);
 };
 
