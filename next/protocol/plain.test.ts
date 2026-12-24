@@ -10,7 +10,7 @@ test("only a yes for this once and a no are plain", () => {
   expect(plain(asking(["Yes, allow edits for this session", "Yes", "No, reject (type to add feedback)"]))).toEqual({ yes: "2", no: "3" });
   expect(plain(asking(["No", "Yes"]))).toEqual({ yes: "2", no: "1" });
   // grants more than this once, or says something else
-  for (const labels of [["Yes, and always allow", "No"], ["Allow always", "Deny"], ["Yes, I trust this folder", "No, exit"], ["Trust", "Do not trust"], ["Yes"], [], ["Yes, delete everything", "No"], ["Allow", "Approve", "Deny"]]) expect(plain(asking(labels))).toBeNull();
+  for (const labels of [["Yes, and always allow", "No"], ["Allow always", "Deny"], ["Yes, I trust this folder", "No, exit"], ["Trust", "Do not trust"], ["Yes (always allow)", "No"], ["Yes", "No (never ask again)"], ["Yes"], [], ["Yes, delete everything", "No"], ["Allow", "Approve", "Deny"]]) expect(plain(asking(labels))).toBeNull();
   expect(plain(asking(["Yes", "No"], { many: true }))).toBeNull();
   expect(plain(asking(["Yes", "No"], { write: true }))).toBeNull();
   expect(plain(asking(["Yes", "No"], { about: null }))).toBeNull();
