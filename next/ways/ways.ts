@@ -2845,22 +2845,35 @@ export const WAYS: Ways = {
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
   } },
 
-  "what is open comes into sight in the list once, and only where it is not": { size: { width: 1280, height: 420 }, async walk({ page, pcs, open }) {
+  "what is open comes into sight in the list once, and only where it is not": { size: { width: 1280, height: 420 }, async walk({ page, pc, pcs, open }) {
     const halves = page.locator(".list .scrolls"), at = (): Promise<number[]> => halves.evaluateAll((all) => all.map(({ scrollTop }) => scrollTop));
     const inSight = (): Promise<boolean> => halves.evaluateAll((all) => all.length === 2 && all.every((half) => {
       const row = half.querySelector("[aria-current]")?.getBoundingClientRect(), { top, bottom } = half.getBoundingClientRect();
       return row !== undefined && row.top >= top && row.bottom <= bottom;
     }));
-    await open("/next/pc/hatch/pane/copy");
+    // by herdr's own id for it, as an old alert has it
+    pcs.get("hatch")!.change("copy", { own: "w3:p1" });
+    await open("/next/pc/hatch/pane/w3:p1");
     await until(inSight);
     ok((await at()).every((top) => top > 0));
-    // whoever scrolls back up is left there, whatever comes
+    // what is found is read from the top
+    await page.getByRole("searchbox").fill("checkout");
+    await until(async () => (await at()).every((top) => top === 0));
+    // whoever scrolled or pressed something is left there, whatever comes and though a PC is still waited for
+    const { others = [], ...desk } = pc.entities.get("pc") as Pc;
+    pc.put({ ...desk, others: [...others, { id: "slow", name: "slow", way: "address" }] });
+    await open("/next/pc/hatch/pane/copy");
+    await until(inSight);
     await halves.evaluateAll((all) => { for (const half of all) half.scrollTop = 0; });
     pcs.get("hatch")!.change("copy", { title: "첫 화면 그림" });
     await see(page.locator(".agents").getByText("첫 화면 그림"));
     deepEqual(await at(), [0, 0]);
     await open("/next/pane/pay");
     await until(inSight);
+    deepEqual(await at(), [0, 0]);
+    await page.locator(".workspace a", { hasText: "brave-valley" }).click();
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    ok(!await inSight());
     deepEqual(await at(), [0, 0]);
   } },
 

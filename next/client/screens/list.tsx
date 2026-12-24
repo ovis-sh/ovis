@@ -63,6 +63,8 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   useEffect(() => { if (searching && !away) field.current?.focus(); }, [searching, away]);
 
   const word = wanted?.trim().toLowerCase() ?? "";
+  // what is found is read from the top
+  useLayoutEffect(() => { if (word) for (const half of list.current?.querySelectorAll(".scrolls") ?? []) half.scrollTop = 0; }, [word, list]);
   const branchesOf = (pc: PcView): Branch[] => treeOf(workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0));
   /** A workspace that is found by its own name or branch brings its worktrees along, and their agents. */
   const along = new Set(word ? pcs.flatMap(branchesOf).filter(({ workspace }) => [workspace.name, workspace.branch, ...pullsOf(workspace)].some((text) => text?.toLowerCase().includes(word))).flatMap(({ under }) => under) : []);
@@ -213,24 +215,30 @@ function useFolds(): [isOpen: (key: string, usual?: boolean) => boolean, fold: (
   return [(key, usual = true) => chosen[key] ?? usual, (key, open) => choose((now) => ({ ...now, [key]: open }))];
 }
 
-/** While the list comes, the rows of what is open are brought into sight in both its halves; `comes` until every PC was heard of, whose rows may push them out again. No row moves for one that is in sight, nor where somebody has scrolled. */
+/** While the list comes, the rows of what is open are brought into sight in both its halves; `comes` until every PC was heard of, whose rows may push them out again. No row moves for one that is in sight, nor once somebody has scrolled or done anything in the list. */
 function useOpenInSight(comes: boolean): RefObject<HTMLElement | null> {
   const list = useRef<HTMLElement>(null), left = useRef<Map<Element, number> | null>(new Map());
+  useEffect(() => {
+    const ends = new AbortController(), how = { capture: true, passive: true, signal: ends.signal };
+    for (const done of ["pointerdown", "wheel", "keydown"]) list.current?.addEventListener(done, () => { left.current = null; ends.abort(); }, how);
+    return () => ends.abort();
+  }, []);
   useLayoutEffect(() => {
     if (!left.current || !list.current) return;
-    const bring = (): void => {
+    // it tells before the next picture, and on a phone again when the drawer is opened
+    const sizes = new ResizeObserver(() => {
       if (!left.current || !list.current?.offsetHeight) return;
+      let found = false;
       for (const half of list.current.querySelectorAll(".scrolls")) {
         const row = half.querySelector("[aria-current]")?.closest("li > *")?.getBoundingClientRect(), { top, bottom } = half.getBoundingClientRect();
+        if (row) found = true;
         if (!row || half.scrollTop !== (left.current.get(half) ?? 0)) continue;
         if (row.top < top || row.bottom > bottom) half.scrollTop += (row.top + row.bottom - top - bottom) / 2;
         left.current.set(half, half.scrollTop);
       }
-      if (!comes) left.current = null;
-    };
-    bring();
-    // that of a phone has no height until its drawer is opened
-    const sizes = new ResizeObserver(bring);
+      // the address of an old alert has no row until it has become that of its pane
+      if (found && !comes) left.current = null;
+    });
     sizes.observe(list.current);
     return () => sizes.disconnect();
   });
