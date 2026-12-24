@@ -981,6 +981,7 @@ export const WAYS: Ways = {
     await open();
     await see(page.getByText("Line 199."));
     const line = page.getByText("Line 170.");
+    await fonted(page);
     await show(line);
     const before = await rest(line);
     for (let i = 0; i < 5; i++) { pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}\n\nand more\n\nand more` }); await Bun.sleep(60); }
@@ -1660,6 +1661,51 @@ export const WAYS: Ways = {
     equal(new URL(page.url()).pathname, "/next/new");
   } },
 
+  "what a restart stopped is offered again: all of it, one by one, or in its own terminal": { async walk({ page, pc, pcs, open }) {
+    const stop = (where: ScriptedPc, ...names: string[]): void => {
+      const panes = names.map((pane) => ({ pane, agent: (where.entities.get(`pane:${pane}`) as Pane).agent!, at: Date.now() - 60_000 }));
+      for (const { pane } of panes) { where.gone(`question:q1`); where.change(pane, { agent: null, status: "unknown" }); }
+      where.put({ ...where.entities.get("pc") as Pc, stopped: { restart: "r1", panes } });
+    };
+    stop(pc, "pay", "count");
+    await open("/next/");
+    await see(page.getByText("2 agent sessions were stopped by the restart."));
+    pc.busy.add("count");
+    await page.getByRole("button", { name: "Restore all" }).tap();
+    // what could not be started says why, and stays offered
+    await see(page.getByText("Not restored: 1. Something runs in the pane now: nothing was started."));
+    await see(page.getByText("1 agent session was stopped by the restart."));
+    await page.getByRole("button", { name: "Choose…" }).tap();
+    pc.busy.clear();
+    await page.getByRole("button", { name: "Restore", exact: true }).tap();
+    await gone(page.getByText(/stopped by the restart/));
+    deepEqual(pc.typed, ["start pay", "start count", "start count"]);
+
+    // of another PC too, and nothing comes back that somebody let be
+    const mini = pcs.get("mini")!, other = [...mini.entities.values()].find((one): one is Pane => one.kind === "pane" && one.agent !== null)!;
+    stop(mini, other.id);
+    await see(page.getByText("1 agent session was stopped by the restart."));
+    await page.getByRole("button", { name: "Not now" }).tap();
+    await gone(page.getByText(/stopped by the restart/));
+    deepEqual(mini.typed, [`leave ${other.id}`]);
+
+    stop(pc, "pay");
+    await open("/next/pane/pay");
+    await see(page.getByText(/^Claude Code ran here until the restart/));
+    equal(await page.getByRole("link", { name: "Earlier sessions…" }).last().getAttribute("href"), "/next/new/checkout");
+    // it is of this terminal alone
+    await page.locator("main a[href='/next/pane/export']").first().tap();
+    await see(page.getByRole("heading", { name: "내보내기 버튼" }));
+    await gone(page.getByText(/ran here until the restart/));
+    await page.locator("main a[href='/next/pane/pay']").first().tap();
+    // and stays in sight while it starts
+    pc.delayMs = 1_500;
+    await page.getByRole("button", { name: "Restore", exact: true }).tap();
+    await see(page.getByRole("button", { name: "Restoring…" }));
+    await gone(page.getByText(/ran here until the restart/));
+    equal(pc.typed.at(-1), "start pay");
+  } },
+
   "new work says where it starts, also when only one PC of several can be reached": { async walk({ page, pcs, open }) {
     pcs.get("hatch")!.old = true;
     await page.addInitScript(`localStorage.setItem("ovis:pc-order", '["mini","local","hatch"]')`);
@@ -2285,6 +2331,12 @@ async function rest(line: Locator): Promise<number> {
   await until(async () => { const was = at; at = await top(); await Bun.sleep(300); return was === at && at === await top(); });
   return at;
 }
+
+/** The font has come, which is not waited for by the page: lines break elsewhere with it, and what is below a line moves. */
+const fonted = (page: Page): Promise<void> => until(() => page.evaluate(() => {
+  const states = [...document.fonts].filter(({ family }) => family.includes("Pretendard")).map(({ status }) => status);
+  return states.includes("loaded") && !states.includes("loading");
+}));
 
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
 export const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
