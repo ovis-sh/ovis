@@ -586,18 +586,28 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   } },
 
   "an edit stays with its file: the pane goes to another folder, and a second box on it saves first": { async walk({ page, pc, open }) {
-    const path = "/home/me/shop/README.md", text = pc.files.get(path)!, field = page.getByRole("textbox", { name: "README.md" });
-    pc.files.set("/home/me/other/README.md", text);
+    const path = "/home/me/shop/README.md", below = "/home/me/shop/src/README.md", text = pc.files.get(path)!, field = page.getByRole("textbox", { name: "README.md" });
+    const known = pc.entities.get("pane:pay") as Pane;
+    pc.files.set(below, text);
+    pc.put({ ...known, folder: "/home/me/shop/src" });
     await open("/next/pane/pay/file/README.md");
     await page.getByRole("button", { name: "Edit" }).tap();
     await field.fill("mine");
-    const known = pc.entities.get("pane:pay") as Pane;
-    pc.put({ ...known, folder: "/home/me/other" });
-    await Bun.sleep(300);
-    await page.getByRole("button", { name: "Save" }).tap();
-    await see(page.getByRole("button", { name: "Edit" }));
-    deepEqual([pc.files.get(path), pc.files.get("/home/me/other/README.md")], ["mine", text]);
     pc.put(known);
+    // the box tells the folder of its file once that is another than the pane's
+    await see(page.locator("header").getByText("src", { exact: true }));
+    // what was not finished meanwhile is no reason to close it
+    const sent = Promise.withResolvers<void>();
+    pc.saving = sent.promise;
+    await page.getByRole("button", { name: "Save" }).tap();
+    page.once("dialog", (asked) => void asked.accept());
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await page.getByRole("button", { name: "Edit" }).tap();
+    await field.fill("mine, again");
+    sent.resolve();
+    await Bun.sleep(300);
+    equal(await field.inputValue(), "mine, again");
+    deepEqual([pc.files.get(below), pc.files.get(path)], ["mine", text]);
 
     await page.setViewportSize({ width: 1280, height: 800 });
     const boxes = page.locator("[data-box]"), at = (line: string): string => `/next/pane/pay/file/${encodeURIComponent(path + line)}`;

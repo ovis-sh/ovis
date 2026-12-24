@@ -1,6 +1,7 @@
 import { afterEach, expect, it, spyOn } from "bun:test";
+import type { Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
-import { addressOf, folderOf, linkToFile, nameOf, placed, read, withoutPart } from "./files.ts";
+import { addressOf, folderOf, linkToFile, nameOf, placed, read, wholePath, withoutPart } from "./files.ts";
 
 const asked = spyOn(globalThis, "fetch");
 afterEach(() => { asked.mockReset(); });
@@ -12,7 +13,8 @@ it("tells a file from the line in it", () => {
 });
 
 it("takes the heading a link names off its file, and leaves a line of it", () => {
-  expect(["docs/guide.md#a-heading", "a.ts#L12", "a.ts#L12-L20", "C#/a.md", "a.md"].map(withoutPart)).toEqual(["docs/guide.md", "a.ts#L12", "a.ts#L12-L20", "C#/a.md", "a.md"]);
+  expect(["docs/guide.md#a-heading", "a.ts#L12", "a.ts#L12-L20", "C#/a.md", "notes#1.md"].map(withoutPart)).toEqual(["docs/guide.md", "a.ts#L12", "a.ts#L12-L20", "C#/a.md", "notes#1.md"]);
+  expect(["~/a", "~", "~a.md", "C:\\a", "C:a"].map((path) => wholePath({ folder: "/x" } as Pane, path))).toEqual(["~/a", "~", "/x/~a.md", "C:\\a", "/x/C:a"]);
 });
 
 it("tells the folder of a file, also of one that stands at the root", () => {

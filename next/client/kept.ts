@@ -26,8 +26,7 @@ async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStore) => P
   });
 }
 
-/** What cannot be read counts as not kept: Safari closes a database under a page that slept, and then refuses at once. */
-export const kept = <T>(key: string): Promise<T | undefined> => run<T>("readonly", (all) => all.get(key)).catch((error: unknown) => { console.warn(error); return undefined; });
+export const kept = <T>(key: string): Promise<T | undefined> => run("readonly", (all) => all.get(key));
 
 /** Everything whose key begins with `prefix`, by the rest of its key. */
 export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
@@ -39,10 +38,19 @@ export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
   return new Map(found);
 }
 
-/** Keeps `value`, or forgets the key where there is none, and tells the other tabs. What cannot be kept holds nothing up. */
-export async function keep(key: string, value: unknown): Promise<void> {
+/** Keeps `value`, or forgets the key where there is none, and tells the other tabs. What cannot be kept holds nothing up. `over`: only where it holds for what is there now. */
+export async function keep(key: string, value: unknown, over?: (now: unknown) => boolean): Promise<void> {
   if (!await store) return;
-  try { await run<unknown>("readwrite", (all) => value === undefined ? all.delete(key) : all.put(value, key)); } catch (error) { return console.warn(error); }
+  const put = (all: IDBObjectStore): Pick<IDBRequest<unknown>, "result"> => value === undefined ? all.delete(key) : all.put(value, key);
+  // Safari closes a database under a page that slept, and then refuses at once
+  try {
+    await run<unknown>("readwrite", (all) => {
+      if (!over) return put(all);
+      const now: IDBRequest<unknown> = all.get(key);
+      now.onsuccess = () => { if (over(now.result)) put(all); };
+      return now;
+    });
+  } catch (error) { return console.warn(error); }
   tabs?.postMessage(key);
 }
 
