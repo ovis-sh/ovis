@@ -8,6 +8,8 @@
 export interface Way {
   /** What the address of every screen of this client begins with. */
   readonly home: string;
+  /** The app this client stands in, as the counts name its screens (`ios-app`). A browser's page has none, and tells itself what it is. */
+  readonly app?: string;
   /** As the browser's own. The body is read while it still comes: that of `/v1/events` has no end. An answer 503 says that no PC was reached, and that none has heard of it. */
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
   openSocket: (url: string) => WebSocket;
@@ -36,6 +38,8 @@ const browsers: Way = {
 };
 
 const way = globalThis.ovisWay ?? browsers;
-export const { home: HOME, openSocket, address, openAlone, download, today } = way;
+export const { home: HOME, app: APP, openSocket, address, openAlone, download, today } = way;
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
-export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init);
+export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { ...init.headers as Record<string, string>, "x-ovis-screen": width() } } : init);
+/** What is done is counted by how wide the window is (`Told` in next/protocol/v1.ts), and as today's client measures it. */
+export const width = (): "narrow" | "wide" => matchMedia("(max-width: 640px)").matches ? "narrow" : "wide";

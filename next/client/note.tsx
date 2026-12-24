@@ -9,6 +9,7 @@ import { isOpen, isTrouble, type Outbox, type Sent } from "./outbox.ts";
 import { Mark, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { pcOf, workspacesOf } from "./pcs.ts";
+import { used, wasShown } from "./used.ts";
 import { HOME } from "./way.ts";
 import { t } from "./words.ts";
 
@@ -42,6 +43,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
     const timer = setTimeout(() => news.drop(key), HOLD_MS);
     return () => clearTimeout(timer);
   }, [news, key, question === undefined, form === null]);
+  useEffect(() => { if (address === "") wasShown("in_app_alert"); }, [address]);
   const from = useRef(0), swiped = useRef(false);
 
   if (form === null) return null;
@@ -61,7 +63,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
       onPointerMove={(event) => { if (event.buttons > 0 && event.clientY - from.current < -SWIPE_PX) swiped.current = true; }}
       onPointerUp={() => { if (swiped.current && isMeant()) news.drop(key); }}
       // a key's click has no `detail`, and no swipe before it
-      onClickCapture={(event) => { if (!isMeant() || (swiped.current && event.detail > 0)) { event.preventDefault(); event.stopPropagation(); } }}>
+      onClickCapture={(event) => { if (!isMeant() || (swiped.current && event.detail > 0)) { event.preventDefault(); event.stopPropagation(); } else if (address === "" && (event.target as Element).closest("a")) used("in_app_alert"); }}>
       <header className="flex items-center gap-2.5">
         <a href={href} draggable={false} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 pl-1">
           <Mark agent={pane.agent} size={22} />

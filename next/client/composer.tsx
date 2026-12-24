@@ -5,6 +5,7 @@ import { askedIn, FRESH_MS } from "./card.tsx";
 import type { Drafts } from "./drafts.ts";
 import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
 import { settings } from "./settings.ts";
+import { shows, use } from "./used.ts";
 import { fetch } from "./way.ts";
 import { t } from "./words.ts";
 
@@ -155,15 +156,15 @@ export function Composer({ address, pane, drafts, draftKey, asked, send }: { add
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
   const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
   return (
-    <form className={`composer relative mx-auto w-full max-w-211 flex-none px-safe-3 pb-safe ${asked || offers || refused ? "" : OVER}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
+    <form {...shows("composer")} className={`composer relative mx-auto w-full max-w-211 flex-none px-safe-3 pb-safe ${asked || offers || refused ? "" : OVER}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
       {menu.length > 0 && <ul className="absolute inset-x-3 bottom-full z-10 mb-1 max-h-[40vh] overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-pop p-1 shadow-menu" role="listbox" id="commands">{menu.map(({ name, about }, i) => (
         <li key={name} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
           className="flex min-h-8.5 cursor-pointer items-center gap-3 rounded-lg px-3 aria-selected:bg-hover touch:min-h-11"
           onMouseDown={(event) => event.preventDefault()} onClick={() => put(`/${name} `)}><b className="flex-none font-mono text-sm font-medium text-strong">/{name}</b><span className="truncate text-xs text-dim">{about}</span></li>
       ))}</ul>}
       {offers && <div className="flex gap-2 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
-        {suggestion && <button type="button" className={chips} onClick={() => chip(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
-        {replies.map((text, i) => <button key={i} type="button" className={chips} onClick={() => chip(text)}>{text}</button>)}
+        {suggestion && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => chip(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
+        {replies.map((text, i) => <button key={i} type="button" {...use("composer_quick_reply")} className={chips} onClick={() => chip(text)}>{text}</button>)}
       </div>}
       {refused && <p className="px-3 pb-2 text-xs text-notice" role="alert">{refused}</p>}
       <div className={`mb-4 rounded-2xl border border-line-strong bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
@@ -194,5 +195,5 @@ function Stop({ at, round }: { at: string; round: string }) {
     const receipt = await act(`${at}/stop`, { request: uuid() }).catch(() => navigator.onLine ? { result: "unclear" } : null);
     setSaid(!receipt ? t.noConnection : receipt.result === "delivered" ? null : t.stopUnclear);
   };
-  return <><span className="min-w-0 truncate text-xs text-dim" role="status">{said}</span><button type="button" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} disabled={said === t.stopping} onClick={() => void stop()}><i className={`${round} group-disabled:opacity-70`}><Square size={16} /></i></button></>;
+  return <><span className="min-w-0 truncate text-xs text-dim" role="status">{said}</span><button type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} disabled={said === t.stopping} onClick={() => void stop()}><i className={`${round} group-disabled:opacity-70`}><Square size={16} /></i></button></>;
 }

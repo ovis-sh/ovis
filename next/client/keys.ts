@@ -1,5 +1,6 @@
 import { useLayoutEffect } from "react";
 import { settings } from "./settings.ts";
+import { used } from "./used.ts";
 
 /** Everything a key does, wherever one types, with the old client's name for it. The one for who waits is new; no browser takes it for itself. */
 const KEYS = { waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"] } as const;
@@ -32,7 +33,12 @@ window.addEventListener("keydown", (event) => {
   if (!act) return;
   event.preventDefault();
   event.stopPropagation();
-  if (!event.repeat) act();
+  if (event.repeat) return;
+  act();
+  if (key === "search") used("sidebar_filter");
+  // one somebody chose for themselves
+  const [, name] = KEYS[key];
+  if (name !== null && settings.keys[name] !== undefined) used("own_shortcut");
 }, true);
 
 /** What `key` does while this is on the page, from the moment it is drawn; without `act` it is nobody's, and goes where one types. */
