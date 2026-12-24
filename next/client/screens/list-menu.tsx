@@ -37,7 +37,7 @@ export function ListMenu({ pcs, chosen, isOpen, fold }: { pcs: readonly PcView[]
       const is = pins.find((one) => one.kind === kind && one.id === id);
       // of an agent that is locked today's Ovis does not take it away either, and what is no workspace gets none here
       if (!pcOf(ownOf(pcs))?.pins || is?.locked || (!is && kind === "workspace" && workspace.loose)) return [];
-      return [{ icon: is ? PinOff : Pin, label: is ? unpin : pin, act: () => void tell("/v1/pin", "POST", { pin: { kind, id, ...pc.id !== null && { pc: pc.id } }, on: !is } satisfies PinChange).then((done) => { if (done && isOwn(pc.address)) used(kind === "pane" ? "agent_pin" : "workspace_pin"); }) }];
+      return [{ icon: is ? PinOff : Pin, label: is ? unpin : pin, act: () => void tell("/v1/pin", "POST", { pin: { kind, id, pc: is ? is.pc : pc.id ?? undefined }, on: !is } satisfies PinChange).then((done) => { if (done && isOwn(pc.address)) used(kind === "pane" ? "agent_pin" : "workspace_pin"); }) }];
     };
     const begin = { icon: Bot, label: words.newAgentTab, href: linkToNew(pc, workspace.id) };
     if (kind === "workspace") return { title: nameOf(workspace), place: <span className="font-mono">{[workspace.branch, workspace.folder].filter(Boolean).join(" · ")}</span>, choices: [

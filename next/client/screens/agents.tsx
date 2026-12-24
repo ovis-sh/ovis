@@ -76,7 +76,7 @@ export function Agents({ places, pinned, statusOf, chosen, searching, sent, open
     clearTimeout(letting.current);
     setHeld({
       at: new Map(parts.flatMap(({ part, those }) => those.map((family, at) => [keyOf(family.agent), { part, at, seen: isSeen(part, family) }] as const))), next: places.length, heads: new Set(parts.map(({ part }) => part)),
-      known: new Set(byKey.keys()), asking: new Set(families.flatMap(({ helpers }) => helpers).filter((place) => groupOf(place) === "blocked").map(keyOf)), chosen,
+      known: new Set(byKey.keys()), asking: new Set(places.filter((place) => groupOf(place) === "blocked").map(keyOf)), chosen,
     });
   };
   /** A finger often comes back at once, so its rows wait a moment longer. */

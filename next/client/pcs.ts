@@ -113,7 +113,7 @@ export const whyNone = (pcs: readonly PcView[], pc = ownOf(pcs)): string => isOn
 
 /** What is pinned, in its order, each with the PC it is on: the one the page belongs to keeps that for all of them, as in today's Ovis. */
 export const pinsIn = (pcs: readonly PcView[]): (Pin & { on: PcView })[] => (pcOf(ownOf(pcs))?.pins ?? []).flatMap((pin) => {
-  const on = pcs.find(({ id }) => id === (pin.pc ?? null));
+  const named = pcs.find(({ id }) => id === (pin.pc ?? null)), on = named?.twin ? pcs.find(({ twin, server }) => !twin && server === named.server) : named;
   return on ? [{ ...pin, on }] : [];
 });
 /** The id today's Ovis has for a pane, which is another one once it went to another workspace. */

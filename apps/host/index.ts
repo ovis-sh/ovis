@@ -567,6 +567,7 @@ export function createServer(
   const seen = new SeenStore(stateDir, (pc, epoch) => machines?.finishEnded(pc, epoch) ?? false);
   machines?.subscribe((event) => {
     if (event.type !== "machine-message" || event.machine_id === LOCAL_MACHINE || event.message.type !== "pane-moved") return;
+    carry(event.machine_id, event.message.from, event.message.to);
     void seen.moved(event.machine_id, event.message.from, event.message.to).catch((error) => console.warn("seen: could not carry remote reads:", error));
   }, { internal: true });
   // before the core is told below, whose word that the finish is seen comes back as a status
