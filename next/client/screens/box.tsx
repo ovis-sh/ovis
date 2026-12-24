@@ -30,6 +30,6 @@ export function BoxScreen({ pcs, at, path, covered }: ScreenProps) {
   if (!place || !pc || !pane || !boxes || beside) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{!place ? t.gone : pc && pane ? <Awaited part={useBoxes} /> : whyNone(pcs, pc)}</main>;
   // back to what was there before: the chat, or the folder it was opened from
   return <main className="h-full min-w-0 bg-panel wide:pt-safe"><boxes.Box pc={pc} pane={pane} at={whole ?? place.at} ends={{
-    before: <a className={`back ${TOOL}`} href={cameFrom() ?? linkTo(pc, pane.id)} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>, show: (at) => go(linkTo(pc, pane.id, at), true),
+    before: <a className={`back ${TOOL}`} href={cameFrom() ?? linkTo(pc, pane.id)} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>, show: (at) => { if (!covered) go(linkTo(pc, pane.id, at), true); },
   }} /></main>;
 }

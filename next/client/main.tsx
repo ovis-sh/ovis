@@ -5,7 +5,7 @@ import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
-import { go, onNavigate } from "./go.ts";
+import { go, onNavigate, led } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
@@ -19,7 +19,7 @@ import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
-import { PaneScreen, useChat, usePaneMenu } from "./screens/pane.tsx";
+import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
 import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
@@ -55,12 +55,12 @@ const useNote = later(() => import("./note.tsx"));
  * did it with that, a moment ago. They may press it once more, or hold it, until they see that it has led on: that was
  * meant for the pane that ended, and would end the next one too.
  */
-let ended: { at: number; box: Element } | undefined, pressed = 0, led = -Infinity;
+let ended: { at: number; box: Element } | undefined, pressed = 0;
 const ENDS_MS = 3_000, SEEN_MS = 500;
 window.addEventListener("keydown", (event) => {
   const { target, timeStamp, keyCode } = event;
   if (!event.repeat) pressed = timeStamp;
-  if (pressed < led + SEEN_MS) { event.preventDefault(); return event.stopImmediatePropagation(); }
+  if (pressed < led.at + SEEN_MS) { event.preventDefault(); return event.stopImmediatePropagation(); }
   // by its number, as the terminal takes it: with Hangul or Cyrillic that key has another letter
   ended = (keyCode === 13 || (event.ctrlKey && keyCode === 68)) && target instanceof Element && target.matches(".terminal textarea, .composer [role=combobox]") ? { at: timeStamp, box: target } : undefined;
 }, true);
@@ -89,7 +89,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     stood.current = undefined;
     if (!here) return again((n) => n + 1);
     const mine = ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS;
-    if (mine) led = performance.now();
+    if (mine) led.at = performance.now();
     go(HOME + next, true, !mine);
   });
   useEffect(() => { if (here && !gone) remember(LAST, path); });
@@ -188,7 +188,7 @@ async function start(): Promise<void> {
     drafts.follow(pcs);
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
-    if (now !== live) { live = now; outbox.wake(); fetchChat(); }
+    if (now !== live) { live = now; outbox.wake(); void first.then(fetchChat); }
     const waiting = inNeed(pcs), own = ownOf(pcs);
     // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
     if (FIRST_HERE && SERVED && own.connection === "signed_out") unlock();
@@ -223,14 +223,17 @@ async function start(): Promise<void> {
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other
 const opened = match("/pane/:pane", screenAt(location.href).slice(HOME.length));
 if (opened) { fetchChat(); askAhead(opened["pc"]!, opened["pane"]!); }
+/** Opened at a terminal, what draws that has the line to itself, for so long at most: all that nobody waits for comes after it. */
+const first = learned.then(() => match("/pane/:pane/terminal", screenAt(location.href).slice(HOME.length))
+  ? Promise.race([useTerminal.get().then(({ engine }) => engine).catch(() => {}), new Promise((done) => setTimeout(done, 10_000))]) : undefined);
 start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come
-void learned.then(() => setTimeout(() => {
+void first.then(() => setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
   withOld().catch(() => {});
-  for (const part of [useNote, useListMenu, usePaneMenu, useBroken]) part.want();
+  for (const part of [useNote, useListMenu, usePaneMenu, useBroken, useBoxes]) part.want();
 }, navigator.serviceWorker?.controller ? 0 : 3_000));
 // it keeps this page for a time without a connection
-if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(({ active }) => active?.postMessage({ keep: `${HOME}/` })).catch((error: unknown) => { console.warn(error); });
+if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => { await first; active?.postMessage({ keep: `${HOME}/` }); }).catch((error: unknown) => { console.warn(error); });
