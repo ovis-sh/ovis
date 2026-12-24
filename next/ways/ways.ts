@@ -360,6 +360,41 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay answers q2: the small one"]);
   } },
 
+  "one goes back to the question before, which shows what it was answered with": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.put(inWords({ id: "q2", write: true, back: "left" }));
+    let over: string | undefined;
+    pc.onAnswer = (question, answer) => {
+      over = answer.over;
+      pc.gone(`question:${question.id}`);
+      if (answer.back) pc.put(inWords({ write: true, given: { options: ["2"], text: null } }));
+    };
+    await open();
+    const own = card(page).getByRole("textbox"), back = card(page).getByRole("button", { name: "Back" });
+    await own.fill("half a thought");
+    await tap(back);
+    await until(async () => await option(page, 2).getAttribute("aria-pressed") === "true");
+    deepEqual(pc.typed, ["pay answers q2: back"]);
+    equal(await back.count(), 0);
+    // that was for the other one
+    equal(await own.inputValue(), "");
+    await until(async () => await box(page).inputValue() === "half a thought");
+    await tap(option(page, 3));
+    await gone(card(page));
+    // own words are there to be changed, also where the way back leads nowhere
+    pc.put(inWords({ id: "q3", write: true, back: "left", given: { options: [], text: "the small one" } }));
+    await see(card(page));
+    pc.next = (request) => ({ request, result: "unclear" });
+    await tap(back);
+    await see(card(page).getByText("The question before did not come. Look at the terminal."));
+    equal(await own.inputValue(), "the small one");
+    await own.fill("the large one");
+    await tap(card(page).getByRole("button", { name: "Send answer" }));
+    await gone(card(page));
+    deepEqual(pc.typed, ["pay answers q2: back", "pay answers q1: 3", "pay answers q3: the large one"]);
+    equal(over, "the small one");
+  } },
+
   "what comes from a card into the box takes no syllable that is being composed there, nor is taken by it": { on: "chromium", async walk({ page, pc, open }) {
     pc.put(inWords({ write: true }));
     await open();

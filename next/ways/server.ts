@@ -446,7 +446,7 @@ export class ScriptedPc {
     if (what === "answer") {
       const answer = Answer.parse(body);
       if (open?.id !== answer.question || open.screen?.id !== answer.screen) return { request, result: "gone", now: open };
-      this.typed.push(`${pane} answers ${open.id}: ${[...answer.options, ...answer.text ? [answer.text] : []].join(" ")}`);
+      this.typed.push(`${pane} answers ${open.id}: ${answer.back ? "back" : [...answer.options, ...answer.text ? [answer.text] : []].join(" ")}`);
       this.onAnswer(open, answer);
     } else if (what === "message") {
       if (open) return { request, result: "refused", why: "question" };
