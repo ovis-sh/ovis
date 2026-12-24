@@ -58,7 +58,7 @@ export function nextRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnsw
 function notices({ request, url, ctx, access, joinViewer, permissions }: RouteRequest): Notices {
   const { hostname, token, devices, options: { updates } } = ctx.services, offer = permissions.readOnly ? undefined : updates?.status();
   // one that signed in with the token or a login was added at no time: as in today's, it hears of who came since its page was opened
-  const opened = Number(url.searchParams.get("since")), viewer = joinViewer.since === undefined && opened > 0 && opened < Date.now() ? { ...joinViewer, since: new Date(opened).toISOString() } : joinViewer;
+  const opened = Date.now() - Number(url.searchParams.get("age")), viewer = joinViewer.since === undefined && opened > 0 ? { ...joinViewer, since: new Date(opened).toISOString() } : joinViewer;
   return {
     ...lanExposed({ hostname, tokenConfigured: token !== "", gated: devices.gated }) ? { open: hostname } : {},
     devices: waitingJoins(ctx, access, streamKeys(request), viewer).map(({ event_id, label, enrolled_at, approved_by }) => ({ id: event_id, name: label, at: Date.parse(enrolled_at), ...approved_by ? { by: approved_by.label } : {} })),

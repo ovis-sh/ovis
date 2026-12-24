@@ -38,7 +38,8 @@ const settings = (back: string, open = "menu"): string => {
   const on = isOn(page) ? page : shown.list().map(({ address }) => address.slice("/pc/".length)).find(isOn) ?? page;
   return `/s/${on}/#${new URLSearchParams({ settings: open, today: nextHome(page) + back }).toString()}`;
 };
-const troubled = async () => { const pc = await (await (await pcs).find(page))?.connected(); return pc ? (await import("./alerts.ts")).troubled(pc) : null; };
+// before they were looked after at this start, the PC may not know this device yet
+const troubled = async () => { const pc = stayed ? await (await (await pcs).find(page))?.connected() : undefined; return pc && (await import("./alerts.ts")).troubled(pc); };
 Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
 stillReady(page);
 

@@ -14,7 +14,7 @@ const WORDS = {
   en: {
     open: (address: string) => `Anyone who can reach ${address} on your network can type into every pane: no access token is set and no device is paired yet.`,
     joined: (name: string, time: string, by?: string) => by === undefined ? `A new device was paired at ${time}: ${name}. If that was not you, revoke it.` : `A new device joined at ${time}: ${name}, approved on ${by}. If that was not you, revoke it.`,
-    unmade: "This device gets no alerts: it would not make a push subscription. Check that push messaging is allowed in its settings, then try again.",
+    unmade: "This device gets no alerts: its push subscription could not be made. Check that push messaging is allowed in its settings, then try again.",
     brave: "This device gets no alerts: Brave would not make a push subscription. Turn on Use Google services for push messaging in Brave's privacy settings, then try again.",
     refused: "The push service refused the last alert to this device. Turn alerts on again to get another address there.",
     version: (name: string | null) => name === null ? "An Ovis update is available." : `Ovis v${name} is available.`,
@@ -56,16 +56,18 @@ export function Notice({ pc, newHere }: { pc: PcView; newHere: boolean }) {
     let over = false;
     const look = async (): Promise<void> => {
       if (document.hidden) return;
-      const [answer, alerts] = await Promise.all([fetch(`${address}/v1/notices?since=${Math.round(performance.timeOrigin)}`), alertTrouble()]);
-      // an Ovis from before these has none to tell
-      if (!answer.ok && answer.status !== 404) return;
+      const [answer, alerts] = await Promise.all([fetch(`${address}/v1/notices?age=${Math.round(performance.now())}`), alertTrouble()]);
+      // an Ovis from before these has none to tell, or none to who may only watch
+      if (!answer.ok && answer.status !== 404 && answer.status !== 403) return;
       const now: Found = { ...answer.ok ? await answer.json() as Notices : { devices: [] }, alerts };
       if (over) return;
       setFound(now);
       // what is so no longer is told again if it comes back
-      const told = new Set(linesOf(now).map(({ name }) => name)), kept = putAway(), still = kept.filter((name) => told.has(name) || name.startsWith("version:"));
+      const told = new Set(linesOf(now).map(({ name }) => name)), kept = putAway();
+      // a device and a version come once. Another window may not be told of that device, and while a newer one is looked for there is none
+      const holds = (name: string): boolean => told.has(name) || /^(?:device|version):/.test(name) || (alerts === undefined && name.startsWith("alerts:")), still = kept.filter(holds);
       if (still.length < kept.length) remember(AWAY, JSON.stringify(still));
-      setAway((put) => put.includes(NEW) ? [...still, NEW] : still);
+      setAway((put) => [...new Set([...still, ...put.filter((name) => name === NEW || holds(name))])]);
     };
     const looks = (): void => { look().catch((error: unknown) => { console.warn(error); }); }, timer = setInterval(looks, ASK_MS);
     looks();

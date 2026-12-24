@@ -36,8 +36,8 @@ export interface Way {
   download?: (url: string) => Promise<"saved" | "again" | "too_large" | "update" | "failed" | null>;
   /** Is told what the PCs show, whenever that is something else: alerts of them that stand on this device may be over. */
   shows?: (pcs: readonly { readonly address: string; readonly connection: string; readonly entities: ReadonlyMap<string, Entity> }[]) => void;
-  /** Why the alerts somebody wants do not reach this device: it has no address for them, or the last one was refused. Without it these screens look after them themselves. */
-  troubled?: () => Promise<"unmade" | "refused" | null>;
+  /** Why the alerts somebody wants do not reach this device: it has no address for them, or the last one was refused. undefined: that is not known yet. Without it these screens look after them themselves. */
+  troubled?: () => Promise<"unmade" | "refused" | null | undefined>;
   /** Shows a file in a tab of its own. Without it that is not offered. */
   openAlone?: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */

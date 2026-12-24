@@ -52,7 +52,7 @@ async function subscribe(): Promise<boolean> {
   for (let tries = 0; tries < 2; tries++) {
     // made for another PC's key, or for one this PC does not have any more
     if (subscription && text(subscription.options.applicationServerKey) !== key) { await subscription.unsubscribe(); subscription = null; }
-    // what the browser refuses is known from now on, also where somebody turned them on long ago
+    // what the browser or the PC refuses is known from now on, also where somebody turned them on long ago
     subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch((error: unknown) => { remember(FAILED, "failed"); throw error; });
     const { endpoint, keys } = subscription.toJSON();
     const device = { endpoint: endpoint!, keys: { p256dh: keys!["p256dh"]!, auth: keys!["auth"]! }, language, wishes: WISHES, ...TAKES_BACK ? { over: true } : {} } satisfies AlertDevice;
@@ -63,6 +63,7 @@ async function subscribe(): Promise<boolean> {
       await kept().then((all) => all.put(where(), new Response(JSON.stringify(device)))).catch((error: unknown) => { console.warn(error); });
       return true;
     }
+    remember(FAILED, "failed");
     if (status !== 410) throw new Error(`The PC did not take this device: ${status}`);
     await subscription.unsubscribe();
     subscription = null;
@@ -70,8 +71,8 @@ async function subscribe(): Promise<boolean> {
   return false;
 }
 
-/** Why the alerts somebody wants do not reach this device, as far as anybody knows: it has no address for them, or its push service did not take the last one. */
-export async function alertTrouble(): Promise<"unmade" | "refused" | null> {
+/** Why the alerts somebody wants do not reach this device, as far as anybody knows: it has no address for them, or its push service did not take the last one. undefined: that is not known yet. */
+export async function alertTrouble(): Promise<"unmade" | "refused" | null | undefined> {
   if (troubled) return troubled();
   if (!wanted()) return null;
   if (recall(FAILED) === "failed") return "unmade";
@@ -81,18 +82,21 @@ export async function alertTrouble(): Promise<"unmade" | "refused" | null> {
   return answer.ok && (await answer.json() as AlertKey).refused ? "refused" : null;
 }
 
-/** For another address, where the push service does not take the one there was. */
-export const turnOnAnew = async (): Promise<boolean> => { await turnOff(); return turnOn(); };
-
-export const turnOff = (): Promise<void> => inTurn(async () => {
-  setAlerts(false);
-  await kept().then((all) => all.delete(where())).catch((error: unknown) => { console.warn(error); });
+/** Gives this device's address up, here and at the PC. */
+async function leave(): Promise<void> {
   const subscription = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
   if (!subscription) return;
   // a PC that is off finds the address gone when it uses it next
   void fetch(where(subscription.endpoint), { method: "DELETE", keepalive: true }).catch(() => {});
   await subscription.unsubscribe();
+}
+export const turnOff = (): Promise<void> => inTurn(async () => {
+  setAlerts(false);
+  await kept().then((all) => all.delete(where())).catch((error: unknown) => { console.warn(error); });
+  await leave();
 });
+/** For another address, where the push service does not take the one there was. They stay on: with the page closed before it is done, the next start goes on with it. */
+export const turnOnAnew = (): Promise<boolean> => inTurn(async () => { await leave(); return subscribe(); });
 
 const text = (key: ArrayBuffer | null): string => btoa(String.fromCharCode(...new Uint8Array(key ?? new ArrayBuffer(0)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
