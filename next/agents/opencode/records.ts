@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Records, Stretch } from "../agent.ts";
-import { givenOf, type Json, type Line, PAGE, stretch, type Told } from "../jsonl.ts";
+import { endedOf, givenOf, type Json, type Line, type NoteKind, PAGE, stretch, type Told } from "../jsonl.ts";
 
 /**
  * OpenCode 2 keeps all conversations in one database. A message is a row, counted up in `seq`, which is never given
@@ -25,7 +25,7 @@ const of: Records["of"] = ({ folder, processes, session }) => {
 /** What a row says to a person. A call is told where it stands, its answer after all else, so that each keeps its place. */
 function tell(line: Json): Told[] {
   const at: number | null = line["time"]?.created ?? null;
-  const note = (text: unknown): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: text.trim() }] : [];
+  const note = (text: unknown, kind: NoteKind = {}): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: text.trim(), ...kind }] : [];
   switch (line["type"]) {
     case "user": {
       const text: string = line["metadata"]?.displayText ?? line["text"] ?? "", files = ((line["files"] ?? []) as Json[]).map((file) => String(file["name"] ?? file["mime"] ?? "file"));
@@ -43,11 +43,11 @@ function tell(line: Json): Told[] {
       ];
     }
     // a command of the person's own, behind `!`
-    case "shell": return [{ type: "user", at, text: `! ${line["command"]}`, files: [] }, ...note(line["output"]?.output)];
+    case "shell": return [{ type: "user", at, text: `! ${line["command"]}`, files: [] }, ...note(line["output"]?.output, { of: "output" })];
     // what woke the model: work in the background that ended. The person's own command comes this way too, and was told
     case "synthetic": return line["metadata"]?.source === "shell" && line["metadata"].jobID === undefined ? []
-      : note([line["description"], String(line["text"] ?? "").replace(/^\s*<(shell|subagent)\b[^>]*>([^]*)<\/\1>\s*$/, "$2").trim()].filter(Boolean).join("\n"));
-    case "compaction": return line["status"] === "completed" ? note(`Conversation summarized\n\n${line["summary"] ?? ""}`) : [];
+      : line["description"] || line["text"] ? [{ type: "note", at, text: String(line["text"] ?? "").replace(/^\s*<(shell|subagent)\b[^>]*>([^]*)<\/\1>\s*$/, "$2").trim(), of: "task", ...line["description"] && { title: line["description"] }, .../^(?:error|cancelled)$/.test(line["metadata"]?.state) && endedOf(line["metadata"].state) }] : [];
+    case "compaction": return line["status"] === "completed" ? [{ type: "note", at, text: String(line["summary"] ?? "").trim(), of: "summary" }] : [];
     default: return [];
   }
 }

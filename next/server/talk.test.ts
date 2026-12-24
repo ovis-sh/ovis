@@ -56,6 +56,16 @@ it("gives an agent at work the keys that queue a message, and those that stop it
   expect(typed).toEqual([{ key: "esc" }, { key: "esc" }]);
 }, 10_000);
 
+it("takes Codex for at work where herdr calls it blocked for a question that it goes on without", async () => {
+  const working = await recorded("codex/recordings/0.179.0-aside.ansi"), draft = working.replace("Ask Codex to do anything", "\x1b[0mthe first one");
+  const { message, stop, typed } = pane("codex", (after) => after === 1 ? draft : working, (after) => ({ status: "blocked", mark: after > 1 ? "2" : "1" }));
+  await message("the first one");
+  // Enter could say yes to a dialog that comes up meanwhile
+  expect(typed.splice(0)).toEqual([{ text: "the first one" }, { key: "tab" }]);
+  await stop();
+  expect(typed).toEqual([{ key: "esc" }]);
+}, 10_000);
+
 it("answers a question whose program cuts an answer short once its pointer has left it", async () => {
   const words = "by sea and then on foot over the hill and through the long tunnel to the shop where the parcels are weighed";
   const [asked, written, first] = await Promise.all(["question", "own-written", "first"].map((name) => recorded(`grok/recordings/1.0.92-${name}.ansi`)));

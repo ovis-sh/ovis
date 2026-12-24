@@ -26,6 +26,8 @@ export const settings = {
   // the oldest records name a palette and no theme: Ovis was dark then
   theme: oneOf("theme", ["dark", "light"]) ?? ("palette" in all && !("theme" in all || "darkTheme" in all || "lightTheme" in all) ? "dark" : null),
   language: oneOf("language", ["en", "ko", "ja", "zh"]),
+  /** What is left of the accounts is shown on this device, where nobody said it for all of them. */
+  usage: all["showUsage"] === true,
   pcLoad: saved("ovis:pc-load") !== false,
   /** What a pane shows that was not looked at yet; null as the device is. */
   opensWith: oneOf("defaultView", ["chat", "terminal"]),
