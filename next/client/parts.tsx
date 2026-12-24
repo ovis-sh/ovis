@@ -3,6 +3,7 @@ import { Check, Settings, SquareTerminal, TriangleAlert } from "lucide-react";
 import type { Status } from "../protocol/v1.ts";
 import logoDark from "./logo-dark.png";
 import logoLight from "./logo-light.png";
+import { exit } from "./go.ts";
 import { later } from "./later.ts";
 import { marksOf } from "./marks-of.ts";
 import { use } from "./used.ts";
@@ -22,7 +23,7 @@ export const CARD = "flex min-h-0 flex-1 flex-col border-hair bg-panel wide:over
 export const settingsLink = (on: boolean, page?: string) => ({ href: settingsAt(page), onClick: (event: MouseEvent): void => {
   if (!FIRST_HERE || (!SERVED && !on) || event.metaKey || event.ctrlKey || event.shiftKey) return;
   event.preventDefault();
-  location.replace(settingsAt(page));
+  exit(settingsAt(page), true);
 } });
 export const SettingsLink = ({ size, on }: { size: number; on: boolean }) => <a className={`${TOOL} text-dim`} {...use("settings_by_button")} aria-label={t.settings} title={t.settings} {...settingsLink(on)}><Settings size={size} /></a>;
 
