@@ -1,7 +1,8 @@
 import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, RotateCw, WrapText } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copy } from "../copy.ts";
-import { asWritten, BoxAddress, Html, Markdown, PictureAddress } from "../chat/markdown.tsx";
+import { BoxAddress } from "../chat/linked.tsx";
+import { asWritten, Html, Markdown, PictureAddress } from "../chat/markdown.tsx";
 import { Awaited } from "../awaited.tsx";
 import { keep, kept } from "../kept.ts";
 import { later } from "../later.ts";

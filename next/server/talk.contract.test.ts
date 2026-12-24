@@ -16,7 +16,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
   /** Ovis with an agent in a pane: `restart` ends Ovis and starts it again, `another` opens a second agent. */
   async function open() {
     const live = await start();
-    process.env["CLAUDE_CONFIG_DIR"] = join(live.root, "claude");
+    process.env["CLAUDE_CONFIG_DIR"] = live.env["CLAUDE_CONFIG_DIR"];
     let next = createNext(live.runtime, live.root);
     const ask = async (path: string, init?: RequestInit, access?: Until): Promise<unknown> => await (await next.fetch(new Request(`http://pc/v1/${path}`, init), access))!.json();
     /** What a client is told first. */
@@ -134,6 +134,15 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await ovis.agent({ draft: "Another one, and more" });
     await until(() => ovis.screen(), (screen) => screen.includes("and more"));
     expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "draft", draft: "Another one, and more" });
+  }, 60_000);
+
+  it("says that a command opened a view of its own, and not of one that only drew its screen anew", async () => {
+    await using ovis = await open();
+    await ovis.agent({ views: "closes" });
+    expect(await ovis.message("/clear")).toEqual({ request: expect.any(String), result: "delivered" });
+    await ovis.agent({ views: "stays" });
+    expect(await ovis.message("/config")).toMatchObject({ result: "delivered", opened: true });
+    expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "no_input" });
   }, 60_000);
 
   it("sends a message that ends in the sign for a new line", async () => {

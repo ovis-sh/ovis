@@ -79,6 +79,18 @@ export class ScriptedPc {
   off = false;
   /** The files of its page that it has no more, as after an update. */
   lacks: RegExp | null = null;
+  /** Those that were asked for, and those that come late: `hold` says until when. */
+  readonly parts: string[] = [];
+  readonly #late: [file: RegExp, until: Promise<void>][] = [];
+  hold(file: RegExp): () => void {
+    let give!: () => void;
+    this.#late.push([file, new Promise((done) => { give = done; })]);
+    return give;
+  }
+  async part(path: string): Promise<void> {
+    this.parts.push(path);
+    for (const [file, until] of this.#late) if (file.test(path)) await until;
+  }
   /** Its Ovis is from before /v1. */
   old = false;
   /** How often it was asked to be updated from the PC the page came from. */
@@ -100,11 +112,14 @@ export class ScriptedPc {
   readonly lines = new Map<string, string>();
   back: { request: string; text: string }[] = [];
   #put = { stop: "", line: "" };
+  /** The commands that open a view of their own, and the panes where one is open. */
+  opens = new Set<string>();
+  readonly viewing = new Set<string>();
   /** Every change asked of its tabs, and what happens then: the pane it made. */
   readonly layouts: Change[] = [];
   /** What it was told of the PCs it keeps: which, and what was to be done with it. */
   readonly keeps: [pc: string, method: string, what: unknown][] = [];
-  onChange: ((change: Change) => string | null) | null = null;
+  onChange: ((change: Change) => string | null | Promise<string | null>) | null = null;
 
   /** What a person is told who wants the limits read again. */
   onRead: () => void = () => {};
@@ -258,7 +273,7 @@ export class ScriptedPc {
       if (this.delayMs) await Bun.sleep(this.delayMs);
       const change = Change.parse(await request.json());
       this.layouts.push(change);
-      const made = this.onChange ? Response.json({ pane: this.onChange(change) } satisfies Changed) : this.#layout(change);
+      const made = this.onChange ? Response.json({ pane: await this.onChange(change) } satisfies Changed) : this.#layout(change);
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
@@ -285,7 +300,11 @@ export class ScriptedPc {
       return new Response(`  ${JSON.stringify(this.aside)}`, { headers: { "content-type": "application/x-ndjson" } });
     }
     if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(), below = `${query.get("below") ?? "/home/me/shop"}/`; return Response.json({ files: [...this.files.keys()].filter((path) => path.startsWith(below)).map((path) => path.slice(below.length)).filter((path) => path.toLowerCase().includes(named) && !(query.has("plain") && /(?:^|\/)\./.test(path))) } satisfies NamedFiles); }
-    if (what === "work") { this.worked += 1; return Response.json(this.work.get(pane) ?? { tasks: [], plan: [] }); }
+    if (what === "work") {
+      const { pages, ...work } = this.work.get(pane) ?? { tasks: [], plan: [] };
+      this.worked += 1;
+      return Response.json({ ...work, ...query.has("pages") && { pages } } satisfies Work);
+    }
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
     if (what === "find") {
       const find = Find.parse(await request.json());
@@ -404,11 +423,13 @@ export class ScriptedPc {
       if (open) return { request, result: "refused", why: "question" };
       const message = Message.parse(body);
       if (message.conversation && message.conversation !== this.#conversationOf(pane)) return { request, result: "refused", why: "conversation" };
+      if (this.viewing.has(pane)) return { request, result: "refused", why: "no_input" };
       const held = this.lines.get(pane);
       if (held !== undefined && held !== message.over && (message.stop !== this.#put.stop || held !== this.#put.line)) return { request, result: "refused", why: "draft", draft: held };
       if (this.lines.delete(pane)) this.typed.push(`${pane} clears ${held}`);
       this.typed.push(`${pane} gets ${[message.text, ...message.files].join(" ")}`);
       this.onMessage(pane, message);
+      if (this.opens.has(message.text)) return this.viewing.add(pane), { request, result: "delivered", opened: true };
     } else if (what === "model") {
       const to = body as ModelChange, runs = this.runs.get(pane);
       if (open) return { request, result: "refused", why: "question" };
@@ -521,7 +542,11 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (kept && asked) { pcs().get("")!.keeps.push([kept, request.method, await request.json().catch(() => null)]); return Response.json({ ok: true }); }
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const file = Bun.file(join(dist, normalize(pathname)));
-      if (pathname.startsWith("/next/assets/")) return await file.exists() && !pcs().get("")!.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
+      if (pathname.startsWith("/next/assets/")) {
+        const pc = pcs().get("")!;
+        await pc.part(pathname);
+        return await file.exists() && !pc.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
+      }
       if (pathname === "/sw.js") return new Response(Bun.file(join(import.meta.dir, "..", "client", "sw.js")));
       return pathname.startsWith("/next") ? await page() : new Response(null, { status: 404 });
     },

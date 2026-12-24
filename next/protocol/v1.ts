@@ -53,6 +53,8 @@ export const Pc = z.object({
   /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
   usage: z.optional(z.nullable(z.boolean())),
   stopped: z.optional(Stopped),
+  /** What somebody chose there for all their devices, by the names today's settings have. What nobody chose is not among it. */
+  settings: z.optional(z.looseObject({})),
   /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
   pins: z.optional(z.array(Pin)),
 });
@@ -141,6 +143,8 @@ export const Pane = z.object({
   finish: z.optional(z.enum(["held", "told", "long"])),
   /** The pane that started this one, or whose agent had it opened for a task, where that is known and still there. */
   parent: z.optional(id),
+  /** The page that its agent opened last and that is still open, and when it did that. */
+  page: z.optional(z.object({ url: z.string(), at: time })),
   /** herdr 1: nothing is above what its agent shows. The wheel goes to the agent then, and does not move old lines of herdr's. */
   whole: z.optional(z.boolean()),
 });
@@ -300,7 +304,8 @@ export type PinChange = z.infer<typeof PinChange>;
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
  *   delivered  the program took it. `back`, of a stop: the messages that the agent then put back into its line, unread, each
- *              with its files as lines
+ *              with its files as lines. `opened`, of a command: a view of the program's own has come in place of
+ *              that line, which only the terminal shows
  *   gone       the question is not on the screen any more; `now` is the one that is, if any. Nothing was typed
  *   refused    nothing of it was typed, and why: a question waits; somebody's own words stand in the line for messages; that
  *              line is not on the screen, as another view is open in the terminal; no agent runs there; the pane has gone
@@ -309,7 +314,7 @@ export type PinChange = z.infer<typeof PinChange>;
  *   unclear    it was typed and nothing shows that it was taken: look at the terminal
  */
 export const Receipt = z.discriminatedUnion("result", [
-  z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))) }),
+  z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))), opened: z.optional(z.literal(true)) }),
   z.object({ request, result: z.literal("gone"), now: z.nullable(Question) }),
   z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"]), draft: z.optional(z.string()) }),
   z.object({ request, result: z.literal("unclear") }),
@@ -339,6 +344,8 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(z.enum(["session", "task", "summary", "output", "stop"])), title: z.optional(z.string()), ended: z.optional(z.enum(["failed", "cancelled"])) }),
 ]);
 export type Entry = z.infer<typeof Entry>;
+/** Whether it is words to the agent or from it: somebody's, its own, or another session's. */
+export const isSaid = (entry: Entry): entry is Extract<Entry, { type: "user" | "text" | "note" }> => entry.type === "user" || entry.type === "text" || (entry.type === "note" && entry.of === "session");
 
 /**
  * What a program runs: the model by the name it takes itself and as a person reads it, and how hard it thinks, null where
@@ -433,8 +440,11 @@ export type Task = z.infer<typeof Task>;
 /** A step of the plan an agent keeps: still open, what it does now, or done. */
 export const Step = z.object({ title: z.string(), state: z.enum(["open", "now", "done"]), began: z.nullable(time), ended: z.nullable(time) });
 export type Step = z.infer<typeof Step>;
-/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan. Both empty where nothing says so. */
-export const Work = z.object({ tasks: z.array(Task), plan: z.array(Step) });
+/** A page that an agent has put on the web. */
+export const Page = z.object({ url: z.string(), title: z.nullable(z.string()), at: z.nullable(time) });
+export type Page = z.infer<typeof Page>;
+/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan, both empty where nothing says so; with `?pages`, for which more is read, also those it has put on the web, the last one first. */
+export const Work = z.object({ tasks: z.array(Task), plan: z.array(Step), pages: z.optional(z.array(Page)) });
 export type Work = z.infer<typeof Work>;
 
 /** GET /v1/panes/:pane/chat/:entry/:n?conversation= is the picture `n` of an entry that has `pictures`: a PNG, a JPEG, a GIF or a WebP. */

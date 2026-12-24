@@ -12,12 +12,14 @@ export async function overSocket(open: () => WebSocket, isThere: () => Promise<u
   if (failed) await isThere();
   // an old Safari throws where the page's rules name no WebSocket
   const answer = await answered(open, signal).catch(() => null);
-  failed = !answer && !signal.aborted;
+  // one that was given up says nothing of the next
+  if (answer || !signal.aborted) failed = !answer;
   return answer;
 }
 
 /** The PC sends a few parts ahead, and one more for each that was read, so that it writes nothing for a page that does not read, as over a request (`streamed` in next/server/index.ts). */
 async function answered(open: () => WebSocket, signal: AbortSignal): Promise<Response | null> {
+  if (signal.aborted) return null;
   const socket = open(), parts: Uint8Array[] = [];
   let body: ReadableStreamDefaultController<Uint8Array> | undefined, came = (): void => {};
   socket.binaryType = "arraybuffer";
