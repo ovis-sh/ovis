@@ -7,7 +7,7 @@ import { Models, type Pane } from "../protocol/v1.ts";
 import { Bars, makerOf, type ModelControl, type Part, type Pick } from "./model.tsx";
 import { within } from "./outbox.ts";
 import { Mark, useNarrow } from "./parts.tsx";
-import { recall, remember } from "./remember.ts";
+import { oldName, recall, remember } from "./remember.ts";
 import { Sheet } from "./sheet.tsx";
 import { t } from "./words.ts";
 
@@ -83,7 +83,7 @@ export function Picker({ control, agent, part, button }: PickerProps) {
       {read === "failed" && <><p className="flex gap-2 px-3 py-2.5 text-blocked" role="alert"><TriangleAlert size={16} className="mt-0.5 flex-none" />{t.modelsUnread}</p>
         <button type="button" className={`${ROW} mx-2 mb-2 w-auto`} onClick={() => setRead(null)}><RotateCw size={16} className="text-dim" />{t.tryAgain}</button></>}
       {models.length > 0 && <div className={`flex min-h-0 ${narrow ? `flex-col overflow-y-auto overscroll-contain ${models.length > 7 ? "h-[min(80dvh,30rem)]" : ""}` : models.length > 7 ? "h-86.5" : "max-h-86.5"}`}>
-        <Choices models={models} current={runsNow?.id} agent={agent} machine={/^\/pc\/([^/]+)/.exec(at)?.[1] ?? "local"} pick={(model) => pick({ model })} />
+        <Choices models={models} current={runsNow?.id} agent={agent} machine={oldName(at)} pick={(model) => pick({ model })} />
         {efforts.length > 0 && <Levels efforts={efforts} usual={runsNow?.usual ?? null} current={runs.effort} name={runs.model?.name ?? agent?.name} pick={(effort) => pick({ effort })} />}
       </div>}
       {read && read !== "failed" && read.keeps && <p className="border-t border-hair px-3 py-2.5 text-xs/normal text-dim">{t.keepsModel(agent?.name ?? "")}</p>}
@@ -133,7 +133,7 @@ function step(event: KeyboardEvent, panel: HTMLElement, narrow: boolean): void {
 
 function Choices({ models, current, agent, machine, pick }: { models: readonly Listed[]; current: string | undefined; agent: Agent | null; machine: string; pick: (model: string) => void }) {
   // the old client's name for them, so that both have the same
-  const key = `ovis:model-favorites:v1:${JSON.stringify([null, decodeURIComponent(machine), agent?.id ?? null])}`;
+  const key = `ovis:model-favorites:v1:${JSON.stringify([null, machine, agent?.id ?? null])}`;
   const [stars, setStars] = useState(() => starred(key)), rows = useMemo(() => rowsOf(models), [models]), id = useId();
   const [from, setFrom] = useState(() => current !== undefined && stars.includes(current) ? "stars" : "all"), [text, setText] = useState(""), [all, setAll] = useState(false);
   const list = useRef<HTMLDivElement>(null), field = useRef<HTMLInputElement>(null), searches = text.trim() !== "";
