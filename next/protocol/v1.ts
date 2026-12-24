@@ -250,7 +250,7 @@ export const Chat = z.object({
 export type Chat = Omit<z.infer<typeof Chat>, "entries"> & { entries: Entry[] };
 
 /**
- * GET /v1/panes/:pane/model: what its program offers. `usual`: the effort a model has when nobody chose one. `keeps`: the
+ * GET /v1/panes/:pane/model?program=: what the program the chat named offers. `usual`: the effort a model has when nobody chose one. `keeps`: the
  * program also takes what is picked as its default for new sessions.
  */
 export const Models = z.object({
