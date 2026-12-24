@@ -1662,6 +1662,50 @@ export const TERMINAL_WAYS: Ways = {
     await until(async () => await page.evaluate("taken.at(-1)") === "done");
     deepEqual(await page.evaluate("taken"), ["deploy", "done"]);
   } },
+  "what an agent said is copied in its own lines, and not in those the edge of the terminal made": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const { agent } = pc.entities.get("pane:pay") as Pane;
+    await page.addInitScript(`globalThis.taken = []; Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: async (text) => { taken.push(text); }, write: async ([item]) => { taken.push(await (await item.getType("text/plain")).text()); },
+    } });`);
+    const said = "The refund is sent twice when the first answer is lost, so each one has a key now.", then = "Tests pass.";
+    pc.another("pay", talk({ type: "user", text: "Why?" }, { type: "text", text: `${said}\n${then}` }));
+    const terminal = pc.terminal("pay");
+    terminal.grid = { columns: 44, rows: 20 };
+    // herdr 1 is told of each move of the mouse, which takes the mark away
+    terminal.print(`${MOUSE}\x1b[?1003h\u23fa The refund is sent twice when the first\r\n  answer is lost, so each one has a key now.\r\n  Tests pass.\r\n$ `);
+    let ends: [At, At] | undefined;
+    const take = async (): Promise<unknown> => {
+      // what is marked by then is drawn in parts
+      ends ??= [await drawnAt(page, "The"), await drawnAt(page, "pass.")];
+      const [[x, y], to] = ends, before = await page.evaluate<number>("taken.length");
+      await page.mouse.move(x - 8, y);
+      await page.mouse.down();
+      await page.mouse.move(...to, { steps: 5 });
+      await page.mouse.up();
+      await page.mouse.move(600, 400, { steps: 3 });
+      await until(async () => await page.evaluate<number>("taken.length") > before);
+      return page.evaluate("taken.at(-1)");
+    };
+    // also where it was let go of before anybody knew what was said
+    await page.route("**/v1/panes/pay/chat*", async (route) => { await Bun.sleep(300); await route.continue(); });
+    await page.addInitScript(`localStorage["ovis:terminal-display-mode"] = '"original"'`);
+    await open(TERMINAL);
+    await shows(page, "Tests");
+    const first = String(await take());
+    ok(first.startsWith(said + "\n  Tests"), first);
+    await page.getByRole("button", { name: "Quote in message" }).click();
+    await see(page.getByText("Added to the message draft"));
+    await page.unroute("**/v1/panes/pay/chat*");
+    equal(String(await take()), first);
+    // a line of a shell ends where it ends
+    pc.change("pay", { agent: null });
+    await until(async () => String(await take()).split("\n").length === 3);
+    // and so it was quoted
+    pc.change("pay", { agent });
+    await open("/next/pane/pay");
+    ok((await box(page).inputValue()).includes(`\n${said}\n`), await box(page).inputValue());
+  } },
   "Korean in a terminal is written as in the chat, and a part of that font comes once something in it shows": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), known = (): Promise<boolean> => page.evaluate<boolean>(`[...document.fonts].some(({ family }) => family.includes("Ovis Korean"))`);
     const here = (): Promise<boolean> => page.evaluate<boolean>(`document.fonts.check("13px 'Ovis Korean'", "뷁")`);
