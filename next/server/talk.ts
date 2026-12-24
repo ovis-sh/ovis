@@ -359,10 +359,8 @@ export class Talk {
       access?.throwIfAborted();
       typed = true;
       this.writes(pane);
-      this.#stopped.set(pane, Date.now());
-      await this.#press(pane, key, access);
       // one that has messages in its own queue goes on with the next at once, and nobody can tell whether it stopped
-      if (!await this.#rests(pane, key, look, (now) => !works(now), access)) return { result: "unclear" };
+      if (!await this.#stops(pane, key, look, (now) => !works(now), access)) return { result: "unclear" };
       if (held !== "empty" || !said) return { result: "delivered" };
       const { look: after } = await this.#see(pane, (now) => now !== null && line(now) === "draft", 2, BACK_MS), put = after && draftIn(after), back = put && madeOf(put, said);
       if (!back) return { result: "delivered" };
@@ -380,32 +378,35 @@ export class Talk {
   }
 
   /**
-   * Whether it came to rest after the key that stops it. Where a list, a record or its way of writing took that key, it goes
-   * again: the agent draws on, and is still in the turn it was in, as it counts more seconds than have passed since or, where it
-   * counts none, neither said since that it was stopped nor counted less. At rest that key would do something else, and in the
-   * turn after stop what nobody meant.
+   * Presses the key that stops it, and says whether it came to rest. Where a list, a record or its way of writing took that
+   * key, it goes again: the agent draws on, and is still in the turn it was in, as it counts more seconds than have passed since
+   * or, where it counts none, neither said since that it was stopped nor counted less. At rest that key would do something else,
+   * and in the turn after stop what nobody meant: so only what was read a while after the key had gone in tells.
    */
-  async #rests(pane: string, key: string, { agent, screen }: Look, isOver: (now: Look | null) => boolean, access?: AbortSignal): Promise<boolean> {
-    const first = this.#stopped.get(pane)!;
+  async #stops(pane: string, key: string, { agent, screen }: Look, isOver: (now: Look | null) => boolean, access?: AbortSignal): Promise<boolean> {
+    const first = Date.now();
     let last = screen, isNext = false;
     for (let more = agent?.turn ? MORE : 0; ; more--) {
-      const pressed = this.#stopped.get(pane)!;
-      let over = 0, draws = 0;
+      access?.throwIfAborted();
+      this.#stopped.set(pane, Date.now());
+      await this.#press(pane, key, access);
+      // on a PC that is slow for a moment both a key and a look can take long. `from`: no look began before that
+      const pressed = Date.now();
+      this.#stopped.set(pane, pressed);
+      let over = 0, draws = 0, from = pressed;
       await this.#see(pane, (now) => {
         over = isOver(now) ? over + 1 : 0;
         if (more > 0 && over === 0 && now && !now.question && !now.early && now.screen !== last) {
           const { seconds, stops } = agent!.turn!(now.screen), counted = seconds === null ? null : seconds * 1_000 - (Date.now() - first);
           isNext ||= stops > agent!.turn!(last).stops || (counted !== null && counted <= 0);
           last = now.screen;
-          if (Date.now() - pressed >= DRAWN_MS && (counted === null ? !isNext : counted > ROUND_MS)) draws++;
+          if (from - pressed >= DRAWN_MS && (counted === null ? !isNext : counted > ROUND_MS)) draws++;
         }
+        from = Date.now();
         return over === 2 || draws === 2;
       }, 1);
       if (over === 2) return true;
       if (draws < 2) return false;
-      access?.throwIfAborted();
-      this.#stopped.set(pane, Date.now());
-      await this.#press(pane, key, access);
     }
   }
 

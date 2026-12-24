@@ -11,12 +11,12 @@ import { madeOf, Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 
 /** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
-function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({}), history?: (typed: number) => string) {
+function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({}), history?: (typed: number) => string, takes = 0) {
   const typed: Input[] = [], written: string[] = [];
   const none = (): never => { throw new Error("Nobody asks for this"); };
   const runtime: Runtime = {
     kind: "herdr", read: none, history: history ? async () => history(typed.length) : none, running: history ? async () => ({ folder: "/none", processes: [{ pid: 1, argv: [agent] }], session: null }) : none, open: none, change: none, watched: none, seen: none, screen: async () => screen(typed.length),
-    state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { typed.push(input); },
+    state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { await Bun.sleep(takes); typed.push(input); },
   };
   const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns(), (pane) => { written.push(pane); });
   let program = "";
@@ -76,6 +76,13 @@ it("presses again what stops an agent where an open list took it, and never at r
     });
   }));
 }, 30_000);
+
+it("presses no second key at rest where the PC was slow to press the first", async () => {
+  let since = 0;
+  const past = (typed: number): number => typed === 0 ? 0 : Date.now() - (since ||= Date.now());
+  const { stop, typed } = pane("claude", (typed) => "word ".repeat(past(typed) / 50), (typed) => ({ status: past(typed) < 700 ? "working" : "idle" }), undefined, 1_200);
+  expect([await stop(), typed]).toEqual(["delivered", [{ key: "esc" }]]);
+}, 10_000);
 
 it("presses no key to stop an agent whose turn is over while its command goes on", async () => {
   const { stop, typed, written } = pane("claude", () => "", () => ({ status: "working", background: true }));
