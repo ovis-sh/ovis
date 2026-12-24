@@ -16,8 +16,8 @@ export function nextOvis(stateDir: string, given: Omit<Host, "kept">): Next {
   if (machine) return createNext(core(coreSocketPath(), undefined, machine), stateDir, { ...host, usage: () => false });
   const own = runtime() === "herdr-core" ? core(coreSocketPath(), openingEnv) : herdr(dialAddress(herdrSocketPath()), undefined, undefined, join(stateDir, "next-moved.json"));
   // today's Ovis knows a pane that went to another workspace by the id herdr gave it there
-  const now = (pane: string): string => own.own?.(pane) ?? pane, { counts, stopped, starter } = host;
-  return createNext(own, stateDir, { ...host, muted: (pane, pc) => host.muted(pc === undefined ? now(pane) : pane, pc), finish: (pane) => host.finish(now(pane)), typed: (pane) => host.typed(now(pane)), seen: (pane) => host.seen(now(pane)), ...starter && { starter: (pane) => { const by = starter(now(pane)); return by === undefined || !own.told ? by : own.told(by); } }, ...counts && { counts: { ...counts, answering: (pane) => counts.answering(now(pane)) } }, ...stopped && { stopped: stoppedAs(stopped, own) } });
+  const now = (pane: string): string => own.own?.(pane) ?? pane, { counts, stopped } = host;
+  return createNext(own, stateDir, { ...host, muted: (pane, pc) => host.muted(pc === undefined ? now(pane) : pane, pc), finish: (pane) => host.finish(now(pane)), typed: (pane) => host.typed(now(pane)), seen: (pane) => host.seen(now(pane)), ...host.starter && { starter: (pane) => { const by = host.starter?.(now(pane)); return by === undefined || !own.told ? by : own.told(by); } }, ...counts && { counts: { ...counts, answering: (pane) => counts.answering(now(pane)) } }, ...stopped && { stopped: stoppedAs(stopped, own) } });
 }
 
 /** What a restart stopped, where the panes are told by other ids than the runtime has: one that went to another workspace. */
