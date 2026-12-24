@@ -683,7 +683,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByText(/· 1 failed/));
     const taken = (): Promise<unknown> => page.evaluate("globalThis.taken"), foot = page.locator(".foot"), shown = (at: number): Promise<string> => foot.nth(at).evaluate((one) => (globalThis as unknown as { getComputedStyle(one: unknown): { opacity: string } }).getComputedStyle(one).opacity);
     equal(await foot.count(), 3);
-    await page.getByText("I look first.").hover();
+    await page.getByText("I look first.").tap();
     await until(async () => await shown(1) === "1" && await shown(2) === "0");
     await page.getByRole("button", { name: "Copy as markdown" }).click();
     await until(async () => await taken() === "**Two** orders\n\n```ts\nconst a = 1;\n```");
@@ -691,7 +691,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await until(async () => await taken() === "Two orders\n\nconst a = 1;\n");
     // a long message of one's own is folded, and copied whole
     await show(page.getByRole("button", { name: "Show full message" }));
-    await page.getByText("order 1", { exact: true }).hover();
+    await page.getByText("order 1", { exact: true }).tap();
     await page.getByRole("button", { name: "Copy message" }).first().click();
     await until(async () => await taken() === long);
     const height = async (): Promise<number> => (await page.locator(".me").first().boundingBox())!.height, folded = await height();

@@ -57,7 +57,8 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   /** The part of the chat whose time and copies are in sight: the one under the mouse, or the one that was tapped. */
   const [over, setOver] = useState<string | null>(null), selecting = useRef(false);
   const partAt = ({ target, currentTarget }: MouseEvent): string | null => target instanceof Element && currentTarget.contains(target) ? target.closest<HTMLElement>(".row")?.dataset["part"] ?? null : null;
-  const point = (event: PointerEvent): void => { if (event.pointerType === "mouse") setOver(partAt(event)); };
+  // where they take room, as with a finger, none comes for a mouse: it would move what is under it
+  const point = (event: PointerEvent): void => { if (!touch.matches) setOver(partAt(event)); };
   const tap = (event: MouseEvent): void => {
     const part = partAt(event), pressed = (event.target as Element).closest(PRESSED);
     // a tap that puts a selection away is no more than that
@@ -78,7 +79,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
           {!view && !failed && <p className={note}>{connected ? t.loading : t.noConnection}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
           {view && rows.length === 0 && <p className={note}>{t.empty}</p>}
-          <div ref={content} onPointerOver={point} onPointerLeave={(event) => { if (event.pointerType === "mouse") setOver(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
+          <div ref={content} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setOver(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
             {rows.map((row, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
