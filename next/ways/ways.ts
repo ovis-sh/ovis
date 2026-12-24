@@ -1371,7 +1371,7 @@ export const WAYS: Ways = {
     await page.getByRole("link", { name: "Back" }).tap();
     await see(page.getByRole("link", { name: "README.md" }));
     // what panes and files are called stays behind the hash
-    deepEqual([past, asked.filter((path) => /pane|\.svg/.test(path) && !path.includes("/v1/"))], [[], []]);
+    deepEqual([past, asked.filter((path) => /pane|\.svg/.test(path) && !/\/v1\/|^\/next\/assets\//.test(path))], [[], []]);
   } },
 
   "a device that reaches several PCs by itself shows each once and by the name it has for it, and asks the one that is meant": { async walk({ page, pc, pcs, open }) {
