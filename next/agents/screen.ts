@@ -123,6 +123,12 @@ export function dedented(lines: readonly string[]): string {
 /** `color`, and `back` behind it, as the terminal was told them; empty for its own. */
 export interface Cell { char: string; bold: boolean; dim: boolean; italic: boolean; inverse: boolean; color: string; back: string }
 
+/** What stands in a row of tabs before the one that is shown, which only its colours tell; null where none is. */
+export function tabsBefore(row: readonly Cell[]): string | null {
+  const shown = row.findIndex(({ inverse, back }) => inverse || back !== row[0]!.back);
+  return shown < 0 ? null : row.slice(0, shown).map(({ char }) => char).join("").trim();
+}
+
 /** A line's characters with the styles that tell a program's own words from typed ones. */
 export function cells(line: string): Cell[] {
   let bold = false, dim = false, italic = false, inverse = false, color = "", back = "";

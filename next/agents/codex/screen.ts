@@ -54,10 +54,10 @@ function dialogOn(screen: Screen): Dialog | null {
     const words = [title.slice(1), ...about].filter((part) => part.length > 0), options = columns(rows, pane);
     const open = /^tab or esc/i.test(keys);
     if (!options || words.length === 0 || options.at(-1)!.label !== "None of the above" || (typed.length > 0) !== open || (open && !/^ {2}› /.test(typed[0]!))) return null;
-    const count = /^ {2}(Question \d+\/(?!1\b)\d+)/.exec(title[0]!)?.[1];
+    const count = /^ {2}(Question \d+\/(?!1\b)\d+)/.exec(title[0]!)?.[1], back = !open && keys.includes("←") && count !== undefined && !count.startsWith("Question 1/");
     return {
       ...on, write: rows.length - 1, note: open ? [typed[0]!.slice(4), ...typed.slice(1)] : null,
-      asked: { text: words.map((part) => asProse(part)).join("\n\n"), about: count ?? null, many: false, write: true, prose: true, options: options.slice(0, -1) },
+      asked: { text: words.map((part) => asProse(part)).join("\n\n"), about: count ?? null, many: false, write: true, prose: true, ...back ? { back: "left" } : {}, options: options.slice(0, -1) },
     };
   }
   if (typed.length > 0) return null;

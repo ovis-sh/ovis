@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, type Cell, cells, joined, linesOf, numbered, paragraphs, showsText, unwrapped } from "../screen.ts";
+import { asProse, type Cell, cells, joined, linesOf, numbered, paragraphs, showsText, tabsBefore, unwrapped } from "../screen.ts";
 
 /** A question, and how it stands. `null` in the place of a key: this answer cannot be given with keys. */
 interface Dialog { asked: Asked; ticks: boolean[]; own: string[] | null; page: string; keys: (string | null)[] }
@@ -28,7 +28,7 @@ function dialogOn(screen: Screen): Dialog | null {
   const box = boxOn(screen), rows = box.map((row) => words(row).replace(/^ {1,2}/, "")), parts = paragraphs(rows);
   if (parts[0]?.[0] === "△ Permission required") return permission(box, parts);
   if (parts[0]?.[0] === "△ Reject permission") return reason(parts);
-  return form(parts, Math.max(0, ...box.map((row) => row.length)));
+  return form(box, parts);
 }
 
 /** Whether a tool may run. Which of its buttons the keys are on, only the colours tell. */
@@ -57,16 +57,19 @@ function reason([, [text = ""] = [], ...parts]: string[][]): Dialog | null {
 }
 
 /** The questions of its question tool. A number takes an answer wherever the pointer is. */
-function form(parts: string[][], columns: number): Dialog | null {
+function form(box: readonly Cell[][], parts: string[][]): Dialog | null {
+  const columns = Math.max(0, ...box.map((row) => row.length));
   // in a narrow terminal the words stand under their keys
   const keys = parts.pop()?.join(" ").replace(/\s+/g, " ").trim() ?? "";
   const does = /^(?:⇆ tab )?(?:↑↓ select )?enter (submit|confirm|toggle|done) esc (?:dismiss|close)$/.exec(keys)?.[1]
     ?? /^(?:⇆ )?(?:↑↓ )?enter esc (?:tab )?(?:select )?(submit|confirm|toggle|done) (?:dismiss|close)$/.exec(keys)?.[1];
   if (!does || parts.length === 0) return null;
   const several = keys.includes("⇆"), writing = keys.endsWith("close");
-  const [title] = parts[0]!, head = parts.length > 2 && title === "Questions" ? parts.slice(1) : parts, pages = several ? head.shift() : [];
+  const [title] = parts[0]!, head = parts.length > 2 && title === "Questions" ? parts.slice(1) : parts, pages = several ? head.shift()! : [];
+  // at the first one the key leads to the last
+  const back = !writing && tabsBefore(box.filter((row) => pages.includes(words(row).replace(/^ {1,2}/, ""))).flat()) ? { back: "left" } : {};
   if (several && does === "submit" && !writing) {
-    return { asked: { text: "Submit these answers?", about: head.flat().map((line) => line.trim()).join("\n") || null, many: false, write: false, options: options(["Submit"]) }, ticks: [], own: null, page: "submit", keys: ["enter"] };
+    return { asked: { text: "Submit these answers?", about: head.flat().map((line) => line.trim()).join("\n") || null, many: false, write: false, options: options(["Submit"]), ...back }, ticks: [], own: null, page: "submit", keys: ["enter"] };
   }
   const answers = numbered(head.pop() ?? []);
   if (!answers || head.length === 0) return null;
@@ -77,9 +80,9 @@ function form(parts: string[][], columns: number): Dialog | null {
   const texts = rows.map(({ label, more }) => unwrapped([label, ...more], columns - (many ? 13 : 9)));
   const text = head.map((part) => asProse(part, columns - 6)).join("\n\n");
   return {
-    asked: { text, about: null, many, write, prose: true, options: options(texts.map(([label]) => label!), texts.map(([, ...detail]) => joined(detail) || null)) },
+    asked: { text, about: null, many, write, prose: true, ...back, options: options(texts.map(([label]) => label!), texts.map(([, ...detail]) => joined(detail) || null)) },
     ticks: rows.map(({ taken }) => taken), own: !writing ? null : last.label === OWN && last.more.length === 0 ? [] : [last.label, ...last.more],
-    page: [...pages ?? [], text].join("\n"), keys: rows.map((_, at) => at < 9 ? String(at + 1) : null),
+    page: [...pages, text].join("\n"), keys: rows.map((_, at) => at < 9 ? String(at + 1) : null),
   };
 }
 

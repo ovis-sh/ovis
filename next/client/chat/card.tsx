@@ -1,11 +1,11 @@
-import { Check, ChevronDown, ChevronUp, LoaderCircle } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronUp, LoaderCircle } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { grants } from "../../protocol/plain.ts";
 import type { Question } from "../../protocol/v1.ts";
 import { askedIn, saidOf, useRead } from "../card.tsx";
 import type { Drafts } from "../drafts.ts";
 import { later } from "../later.ts";
-import { isOpen, isTrouble, type Sent } from "../outbox.ts";
+import { act, isOpen, isTrouble, type Sent, uuid } from "../outbox.ts";
 import { TOOL } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { Drawing } from "./drawing.tsx";
@@ -35,10 +35,10 @@ export const cardOf = (chat: string): string => `${chat}|card`;
  * The question of a pane and its answers. `sent` is the last answer given to it, which the outbox keeps, so the card
  * may close and open again and still says what was pressed. Give it the question's id as `key`: another question is another card.
  */
-export function Card({ question, behind, sent, drafts, place, answer, watch, terminal }: {
-  question: Question; /** Something covers it: nobody has read it before that is gone. */ behind: boolean; sent: Sent | undefined; drafts: Drafts; /** Where they keep its words. */ place: string; answer: (options: string[], text: string | null) => void; /** Nobody can answer from here. */ watch: boolean; terminal: ReactNode;
+export function Card({ address, question, behind, sent, drafts, answer, watch, terminal }: {
+  address: string; question: Question; /** Something covers it: nobody has read it before that is gone. */ behind: boolean; sent: Sent | undefined; drafts: Drafts; answer: (options: string[], text: string | null) => void; /** Nobody can answer from here. */ watch: boolean; terminal: ReactNode;
 }) {
-  const { text, about, options, many, write, prose, screen } = question, keyed = useKeyed(screen !== undefined);
+  const { text, about, options, many, write, prose, screen } = question, keyed = useKeyed(screen !== undefined), place = cardOf(`${address}|${question.pane}`);
   const given = sent?.what.kind === "answer" ? sent.what : undefined;
   /** What is on its way, also from the message box or another tab: it shows instead of what was picked here. A key is that until the screen has changed. */
   const out = sent && !isTrouble(sent) && given?.question.screen?.id === screen?.id ? given : undefined;
@@ -47,7 +47,9 @@ export function Card({ question, behind, sent, drafts, place, answer, watch, ter
   const { fresh, anew, begins, isMeant } = useRead(`${askedIn(question)}${sent && isTrouble(sent) ? sent.request : ""}${behind}`);
   /** Down to one line, so that what the answer depends on can be read above it. */
   const [folded, setFolded] = useState(false);
-  const still = fresh || watch || out !== undefined;
+  /** What came of the way back. It is worth nothing later: without a connection it only says so. */
+  const [turned, setTurned] = useState<string | null>(null);
+  const still = fresh || watch || out !== undefined || turned === t.sending;
   const words = own.trim() || null;
   const press = (id: string): void => {
     if (!isMeant() || still) return;
@@ -55,13 +57,20 @@ export function Card({ question, behind, sent, drafts, place, answer, watch, ter
     setChosen((now) => now.includes(id) ? now.filter((other) => other !== id) : [...now, id]);
   };
   const hand = (): void => { if (isMeant() && !still && (words || chosen.length > 0)) answer(many ? chosen.filter((id) => options.some((option) => option.id === id)) : [], words); };
-  const said = sent && saidOf(sent);
+  const turn = async (): Promise<void> => {
+    if (!isMeant() || still) return;
+    setTurned(t.sending);
+    const receipt = await act(`${address}/v1/panes/${encodeURIComponent(question.pane)}/answer`, { request: uuid(), question: question.id, options: [], text: null, back: true }).catch(() => undefined);
+    setTurned(receipt === null ? t.connection.lost : receipt?.result === "delivered" ? null : t.notBack);
+  };
+  const said = sent && saidOf(sent) || turned;
 
   const kinds = grants(options.map(({ label }) => label));
   const panel = "flex-none rounded-xl border border-hair bg-frame shadow-edge", inWords = (text: string): ReactNode => prose ? <Words text={text} /> : text;
   return (
     <section className="card mx-auto mb-2 flex max-h-[60%] w-[calc(100%-1.5rem)] max-w-(--chat-width) flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} {...begins}>
       <header className="flex flex-none items-center gap-2 pl-2">
+        {question.back && !watch && <button type="button" className="-ml-1 flex min-h-8.5 flex-none items-center gap-1 self-start rounded-sm px-2 text-xs text-dim hover:bg-hover aria-disabled:opacity-50 touch:min-h-11 touch:text-sm" aria-disabled={still} onClick={() => void turn()}><ArrowLeft size={14} />{t.back}</button>}
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
           <i className="size-1.75 flex-none rounded-full bg-accent" />
           {prose ? <div className={`says min-w-0 flex-1 break-words text-strong ${folded ? "max-h-[1lh] overflow-hidden" : ""}`}><Markdown text={text} /></div>

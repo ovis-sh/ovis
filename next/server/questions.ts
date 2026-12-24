@@ -114,7 +114,7 @@ export class Questions {
       const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane);
       const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state)));
       // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
-      const same = shown && stands && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? last.asked : shown;
+      const same = shown && stands && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? { ...last.asked, back: shown.back } : shown;
       let whole: string | null = null;
       if (told && told.cut) {
         whole = await this.chats.whole(pane, told.about ?? "").catch(() => null);
@@ -188,7 +188,8 @@ export class Questions {
   }
 
   #question(pane: string, { mark, since }: State, asked: Asked): Question {
-    const like = Bun.hash(JSON.stringify([pane, mark, asked])).toString(36);
+    // it is the same one also while its pointer stands where no key leads back
+    const like = Bun.hash(JSON.stringify([pane, mark, { ...asked, back: undefined }])).toString(36);
     const times = this.#answered.get(like);
     const id = times ? `${like}~${times}` : like;
     if (!this.#seen.has(id)) keep(this.#seen, id, Date.now());

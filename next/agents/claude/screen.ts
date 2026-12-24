@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, unsaidUnder, upTo } from "../screen.ts";
+import { asProse, type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, tabsBefore, unsaidUnder, upTo } from "../screen.ts";
 
 /**
  * Claude Code draws all its dialogs alike since 2.1.340, and this reads that one form: a rule across the pane, what it is
@@ -81,7 +81,12 @@ function dialogOn(screen: Screen): Dialog | null {
   const on = { rows, cursor: row(cursorAt), write: null, submit: null, take: "enter" };
   const title = joined(head[0]!);
 
-  if (/^\s*Ask(?: · |\s{2}|$)/.test(head[0]![0]!)) return under ? null : asked(on, head.slice(1), /^\s*❯ +(?:Submit|Next)$/.test(body[cursorAt]!));
+  if (/^\s*Ask(?: · |\s{2}|$)/.test(head[0]![0]!)) {
+    const dialog = under ? null : asked(on, head.slice(1), /^\s*❯ +(?:Submit|Next)$/.test(body[cursorAt]!));
+    // on the row for own words the key moves in those
+    const tabs = dialog?.cursor === dialog?.write ? null : tabsBefore(cells(screen.split(/\r?\n/)[top + 1 + body.findIndex(Boolean)]!));
+    return dialog && tabs && tabs !== "Ask" ? { ...dialog, asked: { ...dialog.asked, back: "left" } } : dialog;
+  }
   if (keys.some((key) => /^s (?:to use|for) this session/.test(key))) return columns(on, title);
   if (under || rows.some(({ ticked }) => ticked !== null)) return null;
 
