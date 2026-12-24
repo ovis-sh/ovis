@@ -212,9 +212,12 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
   const edits = new Edits();
   for (const item of earlier ?? []) edits.take(item);
   for (const line of lines) {
+    // only by the line itself: whoever reads on from here has none of the entries before it
+    let words: Extract<Entry, { type: "text" }> | null = null;
     for (const [index, item] of tell(line.value).entries()) {
       const id = `${line.at}.${index}`, changed = edits.take(item);
       if (earlier && changed) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, ...changed });
+      if (item.type === "over" && words) words.ends = true;
       if (item.type === "over" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
       // its place is there before its words are
       if (item.type === "text" && !item.text.trim() && !item.pictures) continue;
@@ -229,12 +232,15 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       } else if (item.type === "call") {
         const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };
         entries.push(entry);
+        words = null;
         open.set(item.call, { entry, line: line.at, opens: opens(item.input), hands: item.hands });
         shown.push(shownOf(item.input) ?? "");
       } else {
         const { during: _during, call: _call, same, pictures, ...said } = item, entry = { ...said, ...pictures && { pictures: pictures.length } }, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
         if (told >= 0) { entries[told] = { id: same!, ...entry }; continue; }
-        entries.push({ id: same ?? id, ...entry });
+        const own: Entry = { id: same ?? id, ...entry };
+        entries.push(own);
+        words = own.type === "text" ? own : null;
         // a person ran it in the agent's own shell, which may answer much later
         if (ran && entry.type === "note" && entry.of === "output") opened.push({ at: entry.at, text: entry.text });
         ran = entry.type === "user" && entry.text.startsWith("!") && isOpening(entry.text) ? line : null;
