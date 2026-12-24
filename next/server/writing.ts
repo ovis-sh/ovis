@@ -123,8 +123,8 @@ export class Writing implements Source {
     if (screen !== turn.screen) {
       if (this.list.pane(pane)?.status === "unknown") this.expect(pane);
       const asks = Boolean(agent.question?.(screen));
-      // the list looks once a second, and only where the runtime says that somebody has to answer. A dialog may be drawn in parts
-      if (asks || turn.asks) {
+      if (asks && !turn.asks) {
+        // the list looks once a second, and only where the runtime says that somebody has to answer
         this.list.expect(pane);
         void this.list.news();
       }
