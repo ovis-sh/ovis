@@ -14,7 +14,7 @@ import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { besideOf, inNeed, linkTo, ownOf, paneOf, Pcs, seenWith, waitingAfter } from "./pcs.ts";
+import { besideOf, inNeed, linkTo, ownOf, paneOf, Pcs, seenWith, toldBy, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
@@ -100,6 +100,15 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
   const address = at["pc"] ?? "", chosen = at["pane"] === undefined ? undefined : `${address}|${at["pane"]}`;
   useEffect(() => { if (here && chosen !== undefined) view(chosen); });
+  // today's Ovis and its alerts have herdr's own id of a pane that went to another workspace: the address is made that of the pane. Once it has shown a pane it is that one's, also when that is closed
+  const [had] = useState(() => new Set<string>()), of = pcs.find((pc) => pc.address === address), asked = here && of && at["pane"];
+  useLayoutEffect(() => {
+    if (!asked || !chosen) return;
+    const told = toldBy(of, asked);
+    if (paneOf(of, asked)) had.add(chosen);
+    // what was kept from an earlier visit may know another one by that id
+    else if (told && of.connection === "live" && !had.has(chosen)) go(HOME + path.replace(/\/pane\/[^/]+/, `/pane/${encodeURIComponent(told)}`), true);
+  });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
   useEffect(() => { news.look(looked); });
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
