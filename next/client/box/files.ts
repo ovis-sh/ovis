@@ -29,9 +29,9 @@ export function addressOf(pc: PcView, pane: string, named: string, folder = ""):
 export const pictureOf = (pc: string, pane: string, named: string, folder = ""): string | null =>
   /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(named) ? urlOf(pc, pane, from(folder, named), { meant: "", ...!WHOLE.test(named) && { named } }) : null;
 
-/** `a.ts:12`, `a.ts:12:5` and `a.ts#L12` are a file and the line in it. */
+/** `a.ts:12`, `a.ts:12:5`, `a.ts:12-20` and `a.ts#L12` are a file and the line in it. */
 export function placed(at: string): { path: string; line: number | null } {
-  const [, path, colon, hash] = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(at) ?? [];
+  const [, path, colon, hash] = /^(.+?)(?::(\d+)(?:[:-]\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(at) ?? [];
   return path === undefined ? { path: at, line: null } : { path, line: Number(colon ?? hash) };
 }
 /** The file a link leads to, without the heading in it. What stays: a line, `a.ts#L12`, and names with the sign in them, `C#/a.md` and `notes#1.md`. */
