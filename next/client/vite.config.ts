@@ -3,13 +3,19 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { ONE_SIDED } from "./one-sided.ts";
 
-/** Light from the first picture on, where followTheme in settings.ts and own-theme.ts will say so: the page is dark until the entry is here. The browser waits for this as it does for the style. */
-const LIGHT = `{
+/**
+ * Light from the first picture on, where followTheme in settings.ts and own-theme.ts will say so: the page is dark until the entry is here. The browser waits for this as it does for the style.
+ * The colours of another theme than Codex and the words of the page's language (words.ts) come beside the entry: the page names all of them.
+ */
+const KEPT = `{
   const kept = (name) => { try { return JSON.parse(localStorage["ovis:" + name]) || {}; } catch { return {}; } };
   const all = kept("settings"), old = all.palette && !all.theme && !all.darkTheme && !all.lightTheme;
   const side = old || all.theme === "dark" || (all.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
   const own = kept("custom-themes")[side], row = kept("custom-theme-rows")[side], name = kept("themes")[side + "Theme"] || all[side + "Theme"] || all.palette;
   if ((own && row && row.id === "custom:" + own ? row.mode : ${JSON.stringify(ONE_SIDED)}[name] || side) === "light") document.documentElement.dataset.theme = "light";
+  if (name ? name !== "codex" : Object.keys(all).length) document.querySelector("link[rel=palettes]").rel = "preload";
+  const words = [...document.querySelectorAll("link[rel=words]")], language = (/^(?:en|ko|ja|zh)$/.test(all.language) ? all.language : navigator.language).slice(0, 2);
+  (words.find((link) => link.hreflang === language) || words.find((link) => link.hreflang === "en")).rel = "modulepreload";
 }\n`;
 /**
  * What draws a chat or a terminal is no part of the entry. A page that opens at one asks for it by itself, beside the
@@ -27,18 +33,18 @@ const facesEarly: Plugin = {
   name: "next-faces-early", apply: "build",
   // the hosted shell and the phone apps have it elsewhere (scripts/next-shell-build.ts)
   configResolved(config) { base = config.base; },
-  buildStart() { this.emitFile({ type: "asset", name: "early.js", source: LIGHT + EARLY }); },
+  buildStart() { this.emitFile({ type: "asset", name: "early.js", source: KEPT + EARLY }); },
   transformIndexHtml: { order: "post", handler(html, { bundle }) {
-    const files = Object.values(bundle!), early = files.find((file) => file.type === "asset" && file.names.includes("early.js"))!;
-    const faces = ["chat", "terminal"].map((name) => {
-      const face = files.filter((file) => file.type === "chunk").find(({ facadeModuleId }) => facadeModuleId?.endsWith(`/next/client/${name}/face.tsx`));
-      if (!face) throw new Error(`next/client/${name}/face.tsx is no part of its own any more`);
-      return { name, parts: [face.fileName, ...face.imports] };
-    });
-    // a file that both need stands there once: public/sw.js keeps none of a page that names one twice
-    const links = [...new Set(faces.flatMap(({ parts }) => parts))].filter((file) => !html.includes(file))
-      .map((file) => ({ tag: "link", attrs: { rel: faces.filter(({ parts }) => parts.includes(file)).map(({ name }) => name).join(" "), href: `${base}${file}` } }));
-    return [...links, { tag: "script", attrs: { src: `${base}${early.fileName}` } }].map((tag) => ({ ...tag, injectTo: "head-prepend" as const }));
+    const files = Object.values(bundle!), parts = files.filter((file) => file.type === "chunk");
+    const partOf = (path: string) => parts.find(({ facadeModuleId }) => facadeModuleId?.endsWith(`/next/client/${path}`)), assetOf = (name: string) => files.find((file) => file.type === "asset" && file.names.includes(name))?.fileName;
+    const faces = ["chat", "terminal"].map((name) => ({ name, part: partOf(`${name}/face.tsx`) })), early = assetOf("early.js"), palettes = assetOf("palettes.css");
+    if (!faces.every(({ part }) => part) || !early || !palettes) throw new Error("next/client/chat/face.tsx, next/client/terminal/face.tsx or next/client/palettes.css is no part of its own any more");
+    const languages = parts.flatMap(({ fileName, facadeModuleId }) => { const language = /\/next\/client\/words\/(\w+)\.ts$/.exec(facadeModuleId ?? "")?.[1]; return language ? [[fileName, { rel: "words", hreflang: language }] as const] : []; });
+    // a file that both faces need stands there once: public/sw.js keeps none of a page that names one twice
+    const rels = new Map<string, string>();
+    for (const { name, part } of faces) for (const file of [part!.fileName, ...part!.imports]) if (!html.includes(file)) rels.set(file, rels.has(file) ? `${rels.get(file)} ${name}` : name);
+    const links = [[palettes, { rel: "palettes", as: "style", crossorigin: true }] as const, ...languages, ...[...rels].map(([file, rel]) => [file, { rel }] as const)];
+    return [...links.map(([file, attrs]) => ({ tag: "link", attrs: { ...attrs, href: `${base}${file}` } })), { tag: "script", attrs: { src: `${base}${early}` } }].map((tag) => ({ ...tag, injectTo: "head-prepend" as const }));
   } },
 };
 
