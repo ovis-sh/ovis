@@ -15,12 +15,15 @@ export interface Sent {
   what:
     | { kind: "answer"; question: Question; options: string[]; text: string | null }
     /** `after`: the newest entry of the chat when it was written. Its own entry comes later than that one. */
-    | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null };
+    /** `over`: the words in the line of the terminal that this one takes the place of. */
+    | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null; over?: string | undefined };
   /** `waiting`: for a connection. `expired`: an answer that found none in time. The others are the PC's words. */
   state: "sending" | "waiting" | "expired" | "delivered" | "gone" | "refused" | "unclear";
   /** It may have arrived already, though no answer to it did: a connection can end between the two. */
   unsure?: boolean;
   why?: Extract<Receipt, { result: "refused" }>["why"];
+  /** The words that stood in that line, where a message can take their place. */
+  draft?: string | undefined;
   /** Of a message: its conversation and the entry it was there, once the record had it. Somebody may take it back there later. */
   entry?: string;
   settled?: number;
@@ -149,7 +152,7 @@ export class Outbox {
       const receipt = await ask(sent, open, () => { unsure = false; }).catch(() => null);
       // it was not done now, but an earlier try may have been
       if (receipt?.result === "refused" && receipt.why === "failed" && this.#items.find((item) => item.request === request)?.unsure) return this.#settle(request, { state: "unclear" });
-      if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why } : {} });
+      if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : {} });
       if (!open()) return;
       this.#change(request, { state: "waiting", ...unsure ? { unsure } : {} });
       await new Promise<void>((resolve) => {
@@ -167,6 +170,9 @@ export class Outbox {
   }
 }
 
+/** By `address|pane`, the last stop from here, unless its answer was lost. What it put back into the line of the terminal comes into the box, and what goes there after it takes its place. */
+export const stops = new Map<string, string>();
+
 /** Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called when it surely did not arrive. */
 async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
@@ -181,7 +187,7 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
   if (!open()) { never(); return null; }
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
     ? { request, question: what.question.id, options: what.options, text: what.text, screen: what.question.screen?.id }
-    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }) => path) });
+    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }) => path), over: what.over, stop: stops.get(`${address}|${pane}`) });
   if (!receipt) never();
   return receipt;
 }

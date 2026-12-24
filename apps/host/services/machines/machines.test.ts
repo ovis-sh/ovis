@@ -315,7 +315,7 @@ describe("a PC waiting to be tried again", () => {
     const runtime = manager["machines"].get(id)!;
     runtime.machine.enabled = true;
     // the wait of a PC that failed often: a minute, which this test never reaches
-    runtime.attempts = 6;
+    runtime.attempts = 60;
     manager["retryLater"](runtime);
     const conversation = () => handleMachineRequest(new Request(`http://127.0.0.1/api/machines/${id}/pane/conversation?pane_id=w1%3Ap1`), manager);
     const waitingAgain = async () => { for (let i = 0; i < 400 && runtime.retry === undefined; i += 1) await Bun.sleep(5); expect(runtime.retry).toBeDefined(); };
