@@ -1,5 +1,5 @@
 import { panesIn, shareAt } from "../protocol/shape.ts";
-import type { Change, Tab } from "../protocol/v1.ts";
+import type { Change, Tab, Workspace } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
 import { isOwn, type Kept, OTHER, ownDocument, ownId, splitAt, withPanes } from "./core-layout.ts";
 import type { Reading } from "./runtime.ts";
@@ -12,14 +12,6 @@ export interface Seen extends Omit<Reading, "version"> {
   /** Ovis's own document. */
   document: { value?: unknown; version: number };
 }
-
-/** What a terminal of the same workspace is labeled with too, so that neither its name nor its worktree goes with the first one that is closed. */
-const SHARED = ["ovis.workspace", "ovis.worktree"];
-/** Each of these labels, from the first of `panes` that has it. */
-const labelsOf = ({ terminals }: Seen, panes: readonly string[], names: readonly string[]): Record<string, string> => Object.fromEntries(names.flatMap((name) => {
-  const value = panes.map((pane) => terminals.find(({ address }) => address === pane)?.labels[name]).find(Boolean);
-  return value ? [[name, value]] : [];
-}));
 
 /**
  * A change of the tabs on herdr-core, which has none: which one a terminal is in are labels on it, and how a tab is
@@ -63,6 +55,11 @@ export async function changeCore(
     // `keep`: where its program is lost with the core, a shell comes back in its place. `seen`: nothing has finished in it yet
     return (await ask("terminal.run", { keep: true, cwd, env: { ...await env(), ...colours }, labels: { "herdr.seen": "0", ...labels } }) as { address: string }).address;
   };
+  /** What a terminal of the same workspace is labeled with too, so that neither its name nor its worktree goes with the first one that is closed. */
+  const shared = ({ name, panes }: Workspace): Record<string, string> => {
+    const tree = panes.map((pane) => seen.terminals.find(({ address }) => address === pane)?.labels["ovis.worktree"]).find(Boolean);
+    return { "ovis.workspace": name, ...tree ? { "ovis.worktree": tree } : {} };
+  };
   const mayChange = (now: Seen): void => {
     if (now.byApp) throw new Error("The Herdr app arranges the tabs on this PC");
     if (!isOwn(now.document.value)) throw new Error("A newer Ovis arranges the tabs on this PC");
@@ -91,14 +88,14 @@ export async function changeCore(
       if (!workspace) throw new Error(`There is no workspace ${change.workspace}`);
       const [beside] = workspace.panes, folder = change.folder ?? workspace.folder ?? seen.panes.find(({ id }) => id === beside)!.folder;
       return await run(folder, workspace.id === OTHER ? {} : {
-        ...labelsOf(seen, workspace.panes, SHARED), "ovis.workspace": workspace.name, "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}`,
+        ...shared(workspace), "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}`,
       });
     }
     case "split": {
-      const tab = tabOf(seen, change), beside = seen.workspaces.find(({ tabs }) => tabs.includes(tab.id))!.panes;
+      const tab = tabOf(seen, change), workspace = seen.workspaces.find(({ tabs }) => tabs.includes(tab.id))!;
       mayArrange(seen, tab.id);
       const made = await run(seen.panes.find(({ id }) => id === change.pane)!.folder, {
-        ...labelsOf(seen, beside, SHARED), ...labelsOf(seen, [change.pane], ["ovis.tab", "herdr.space", "herdr.tab"]),
+        ...shared(workspace), ...tab.name ? { "ovis.tab": tab.name } : {}, "herdr.space": workspace.id, "herdr.tab": ownId(tab.id),
       });
       const edit = ({ shape }: Tab, now: Seen): Partial<Tab> => {
         const panes = panesIn(shape);

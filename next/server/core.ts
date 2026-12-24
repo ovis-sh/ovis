@@ -75,6 +75,7 @@ const isAgentsName = (name: string, { agent }: Pick<Pane, "agent">): boolean =>
 export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own: Kept[] | null, first: FirstTurns = new Map()): Omit<Reading, "version"> {
   // a terminal of another machine this core reaches (`vps/t14`) is not this PC's
   const live = new Map(terminals.filter(({ state, address }) => state === "live" && !address.includes("/")).map((terminal) => [terminal.address, terminal]));
+  const panes = new Map([...live].map(([address, terminal]) => [address, paneOf(terminal, first)]));
   const placed = new Map((app ?? []).flatMap(({ id, tabs }) => tabs.flatMap((tab) => tab.shape ? panesIn(tab.shape).map((pane) => [pane, { workspace: id, tab: tab.id }] as const) : [])));
   const workspaceOf = (terminal: Terminal, from: readonly string[] = []): string => {
     const parent = terminal.parent && !from.includes(terminal.parent) ? live.get(terminal.parent) : undefined;
@@ -106,15 +107,15 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
   /** The app's word goes first where it runs: what it wrote on the terminals stays there after it, and names given here come then. */
   const called = (byApp: string | null | undefined, given: string | undefined): string | null => (app ? byApp || given : given || byApp) || null;
   const tabs = [...inOrder].map(({ workspace, tab: { id, name, shape, alone }, members, loose }) => {
-    const addresses = members.map(({ address }) => address), pane = members.map((terminal) => paneOf(terminal, first)).find(({ agent }) => agent);
+    const addresses = members.map(({ address }) => address), stands = withPanes(shape, addresses), pane = panesIn(stands).map((id) => panes.get(id)!).find(({ agent }) => agent);
     const byApp = name || members.map((terminal) => whereOf(terminal)[1]).find(Boolean), given = members.map(({ labels }) => labels["ovis.tab"]).find(Boolean);
-    return { workspace, members, tab: { kind: "tab" as const, id, name: called(byApp && !(pane && isAgentsName(byApp, pane)) ? byApp : null, given), shape: withPanes(shape, addresses), alone: alone && addresses.length > 1 && addresses.includes(alone) ? alone : null, ...app || !own || loose || workspace === OTHER ? { fixed: true as const } : {} } };
+    return { workspace, members, tab: { kind: "tab" as const, id, name: called(byApp && !(pane && isAgentsName(byApp, pane)) ? byApp : null, given), shape: stands, alone: alone && addresses.length > 1 && addresses.includes(alone) ? alone : null, ...app || !own || loose || workspace === OTHER ? { fixed: true as const } : {} } };
   });
   const nameOf = (id: string, members: readonly Terminal[]): string => {
     if (id === OTHER) return "Other terminals";
     const space = app?.find((candidate) => candidate.id === id);
     const byApp = space?.name || members.map((terminal) => whereOf(terminal)[0]).find(Boolean), given = members.map(({ labels }) => labels["ovis.workspace"]).find(Boolean);
-    return called(byApp, given) ?? folderName(space?.folder || paneOf(members[0]!, first).folder);
+    return called(byApp, given) ?? folderName(space?.folder || panes.get(members[0]!.address)!.folder);
   };
   /** Where a workspace works. The other terminals have nothing in common. */
   const placeOf = (id: string, members: readonly Terminal[]): Pick<Workspace, "folder" | "repo"> => {
@@ -127,11 +128,11 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
   const others = ids.delete(OTHER) ? [OTHER] : [];
   return {
     workspaces: [...ids, ...others].flatMap((id) => {
-      const own = tabs.filter(({ workspace }) => workspace === id), panes = own.flatMap(({ tab }) => panesIn(tab.shape)), members = panes.map((pane) => live.get(pane)!);
-      return own.length ? [{ kind: "workspace" as const, id, name: nameOf(id, members), panes, tabs: own.map(({ tab }) => tab.id), ...placeOf(id, members) }] : [];
+      const own = tabs.filter(({ workspace }) => workspace === id), ids = own.flatMap(({ tab }) => panesIn(tab.shape)), members = ids.map((pane) => live.get(pane)!);
+      return own.length ? [{ kind: "workspace" as const, id, name: nameOf(id, members), panes: ids, tabs: own.map(({ tab }) => tab.id), ...placeOf(id, members) }] : [];
     }),
     tabs: tabs.map(({ tab }) => tab),
-    panes: [...live.values()].map((terminal) => paneOf(terminal, first)),
+    panes: [...panes.values()],
     marks: new Map([...live].map(([address, terminal]) => [address, markOf(terminal)])),
   };
 }

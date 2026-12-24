@@ -181,6 +181,9 @@ it("calls a herdr-core tab by the name somebody gave it, not by the agent's, whi
   expect(name("Claude Code", "claude-code", { where: "Work / Claude Code" })).toEqual(["Work", null]);
   expect(name("Oh-My-Pi", "omp", {})).toEqual(["shop", null]);
   expect(name("Codex", "claude-code", {})).toEqual(["shop", "Codex"]);
+  // of two agents it takes the one that stands first
+  const two = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", name: "Codex", root: { type: "row", children: ["t2", "t1"].map((terminal) => ({ content: { terminal } })) } }] }] });
+  expect(arrange(["claude-code", "codex"].map((agent, i) => ({ address: `t${i + 1}`, state: "live", cwd: "/shop", labels: {}, records: {}, status: { app: agent, state: "idle" } })), two, []).tabs[0]!.name).toBeNull();
   // the app writes it on the terminals too, and a tab without one by its number
   expect(name("", "claude-code", { where: "Work / Logs", "ovis.workspace": "Web", "ovis.tab": "Tail" })).toEqual(["Work", "Logs"]);
   expect(name("", "claude-code", { where: "Work / 3", "ovis.tab": "Tail" })).toEqual(["Work", "Tail"]);
