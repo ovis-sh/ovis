@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Records } from "../agent.ts";
 import { type Json, jsonlRecords, type Named, type Told } from "../jsonl.ts";
@@ -23,11 +23,14 @@ function foldersIn(uris: string | null): string[] {
   try { return (JSON.parse(uris || "[]") as string[]).flatMap((uri) => uri.startsWith("file:") ? [fileURLToPath(uri)] : []); } catch { return []; }
 }
 
+/** On Windows letters are the same in either case, and so are `/` and `\\`. */
+const same = (folder: string): string => process.platform === "win32" ? resolve(folder).toLowerCase() : folder;
+
 function inFolder(folder: string): Set<string> {
   try {
     using list = new Database(join(HOME, "conversation_summaries.db"), { readonly: true });
     const rows = list.query<{ id: string; uris: string | null }, []>("SELECT conversation_id AS id, workspace_uris AS uris FROM conversation_summaries").all();
-    return new Set(rows.filter(({ uris }) => foldersIn(uris).includes(folder)).map(({ id }) => id));
+    return new Set(rows.filter(({ uris }) => foldersIn(uris).some((one) => same(one) === same(folder))).map(({ id }) => id));
   } catch { return new Set(); /* no such list yet */ }
 }
 

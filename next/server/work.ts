@@ -1,6 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
+import { locate } from "../agents/homes.ts";
 import { AGENTS, agentOf } from "../agents/index.ts";
 import { type Agents, type Change, Conversation, type Conversations, type Start } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
@@ -17,9 +18,9 @@ function shellOf(argv: readonly string[]): string | undefined {
   return [/^python/.test(first) ? second : first].find((name) => SHELL.test(name));
 }
 
-/** Makes a change, and starts the agent it names in the new terminal: typed there as a person would, so that the shell finds it as it does for them. */
+/** Makes a change, and starts the agent it names in the new terminal: typed there as a person would, so that it has all their shell gives it. */
 export async function change(runtime: Runtime, wanted: Change, turns: Turns, access: AbortSignal): Promise<string | null> {
-  const start = "start" in wanted ? wanted.start : undefined, command = start && commandOf(start);
+  const start = "start" in wanted ? wanted.start : undefined, argv = start && argvOf(start);
   if (wanted.do === "new_workspace") {
     const folder = wanted.folder.replace(/^~(?=[\\/]|$)/, homedir());
     if (!(await stat(folder).catch(() => null))?.isDirectory()) throw new Error(`There is no folder ${wanted.folder}`);
@@ -27,16 +28,18 @@ export async function change(runtime: Runtime, wanted: Change, turns: Turns, acc
   }
   // herdr-core would take this folder by itself, and then nobody knew whether the shell is still in it
   if (wanted.do === "new_tab" && start && !wanted.folder && runtime.kind === "herdr-core") {
-    const { workspace } = wanted, { folder } = (await runtime.read()).workspaces.find(({ id }) => id === workspace) ?? {};
+    const { workspace } = wanted, { workspaces, panes } = await runtime.read(), home = workspaces.find(({ id }) => id === workspace), folder = home?.folder ?? panes.find(({ id }) => id === home?.panes[0])?.folder;
     if (folder) wanted = { ...wanted, folder };
   }
+  const [program, ...rest] = argv ?? [], path = program && (await places()).get(program);
+  if (program && !path) throw new Error(`There is no ${program} on this PC`);
   const pane = await runtime.change(wanted, access);
   // what somebody else types there already comes after it, and not into the same line
-  if (pane && command) await turns.take(pane, () => begin(runtime, pane, command, "folder" in wanted ? wanted.folder : undefined, access));
+  if (pane && path) await turns.take(pane, () => begin(runtime, pane, (shell) => typed(shell, path, rest), "folder" in wanted ? wanted.folder : undefined, access));
   return pane;
 }
 
-async function begin(runtime: Runtime, pane: string, command: string, wanted: string | undefined, access: AbortSignal): Promise<void> {
+async function begin(runtime: Runtime, pane: string, command: (shell: string) => string, wanted: string | undefined, access: AbortSignal): Promise<void> {
   let typing = false;
   try {
     let before = "", shell: string | undefined;
@@ -54,7 +57,7 @@ async function begin(runtime: Runtime, pane: string, command: string, wanted: st
     }
     if (!shell) throw new Error("its shell shows no prompt yet");
     if (access.aborted) throw new Error("this device has no access any more");
-    const input = { command: /^cmd\b/i.test(shell) ? itself(command) : command };
+    const input = { command: command(shell) };
     typing = true;
     await runtime.type(pane, input, access);
   } catch (error) {
@@ -63,36 +66,43 @@ async function begin(runtime: Runtime, pane: string, command: string, wanted: st
   }
 }
 
-/** cmd.exe looks in the folder it is in before anywhere else, and that folder may be anybody's repository: it is told which program is meant. */
-function itself(command: string): string {
-  const [program, ...rest] = command.split(" "), path = Bun.which(program!);
-  if (!path) throw new Error(`There is no ${program} on this PC`);
-  return [`"${path}"`, ...rest].join(" ");
-}
-
-function commandOf({ agent, resume }: Start): string {
+function argvOf({ agent, resume }: Start): string[] {
   const argv = agentOf(agent)?.start?.(resume ? { resume } : {});
   if (!argv) throw new Error(`Nobody knows how to start ${agent}`);
-  // no word of it has anything in it a shell reads: the protocol lets no other `resume` in
-  return argv.join(" ");
+  return argv;
 }
 
-let known: { at: number; agents: Promise<Agents> } | null = null;
-
-/** The agents a terminal here would find; looked for again after a minute. */
-export function installed(): Promise<Agents> {
-  if (!known || Date.now() - known.at > 60_000) known = { at: Date.now(), agents: find() };
-  return known.agents;
+/** A command as somebody types it into this shell. No word after the first has anything in it a shell reads: the protocol lets no other `resume` in. */
+function typed(shell: string, path: string, rest: readonly string[]): string {
+  const program = /^[\w./+@-]+$/.test(path) ? path : /^cmd\b/i.test(shell) ? `"${path}"` : /^(?:pwsh|powershell)\b/i.test(shell) ? `& '${path.replaceAll("'", "''")}'`
+    : /^nu\b/i.test(shell) ? `^"${path.replace(/["\\]/g, "\\$&")}"` : `'${path.replaceAll("'", "'\\''")}'`;
+  return [program, ...rest].join(" ");
 }
 
-async function find(): Promise<Agents> {
-  const all = AGENTS.flatMap((agent) => agent.start ? [{ id: agent.id, name: agent.name, program: agent.start({})[0]! }] : []);
-  const here = new Set(all.filter(({ program }) => Bun.which(program)).map(({ program }) => program));
-  // where installers put them, often only the person's own shell knows
-  if (process.platform !== "win32" && here.size < all.length) {
-    for (const [, program] of (await said(all.map(({ program }) => `command -v ${program} >/dev/null && echo "has ${program}"`).join("; "))).matchAll(/^has (\S+)$/gm)) here.add(program!);
+let known: { at: number; places: Promise<Map<string, string>> } | null = null;
+
+/** By its name, where each agent's program is: the whole path, as a repository may have a program of the same name where the person's shell looks first. Looked for again after a minute. */
+function places(): Promise<Map<string, string>> {
+  if (!known || Date.now() - known.at > 60_000) known = { at: Date.now(), places: find() };
+  return known.places;
+}
+
+/** The agents that can be started here. */
+export async function installed(): Promise<Agents> {
+  const here = await places();
+  return { agents: AGENTS.filter((agent) => agent.start && here.has(agent.start({})[0]!)).map(({ id, name }) => ({ id, name })) };
+}
+
+async function find(): Promise<Map<string, string>> {
+  const all = new Set(AGENTS.flatMap((agent) => agent.start?.({})[0] ?? [])), here = new Map<string, string>();
+  await Promise.all([...all].map(async (program) => { const found = await locate(program); if (found) here.set(program, found.path); }));
+  // some installers only leave a short name in the settings of the person's shell
+  const rest = [...all].filter((program) => !here.has(program));
+  if (process.platform !== "win32" && rest.length > 0) {
+    const answer = await said(rest.map((program) => `echo "${program} $(command -v ${program})"`).join("; "));
+    for (const [, program, path] of answer.matchAll(/^([\w-]+) (?:alias )?[\w-]+='?((?:~|\/)[\w./+@-]*\/[\w.+@-]+)'?$/gm)) here.set(program!, path!.replace(/^~/, homedir()));
   }
-  return { agents: all.filter(({ program }) => here.has(program)).map(({ id, name }) => ({ id, name })) };
+  return here;
 }
 
 /** What the person's shell answers to `script`, or as much as it has after five seconds. */

@@ -21,6 +21,8 @@ const AGAIN_MS = 2_000;
 const CHANGE_MS = 10_000, TOLD_MS = 150, TOLD_LINES = 200;
 /** So many looks in a row the line must be empty before that alone says a command was taken: "/clear" leaves nothing else to see. */
 const STAYS_EMPTY = 10;
+/** What works moves something on its screen within this time. */
+const STILL_MS = 500;
 
 /** What the line for messages holds, as `Agent.input` tells it; undefined for an agent that cannot tell. */
 const line = ({ agent, screen }: Look): "empty" | "draft" | null | undefined => agent?.input?.(screen);
@@ -168,7 +170,15 @@ export class Talk {
   async #model(pane: string, to: ModelChange, access?: AbortSignal): Promise<Result> {
     let typed = false;
     try {
-      const ready = (now: Look | null): boolean => !now || now.question !== null || (rests(now.state) && line(now) !== null);
+      const quiet = ({ state, agent }: Look): boolean => rests(state) || (state.status === "unknown" && agent?.models?.late === true);
+      /** Of one that nobody knows to rest, that nothing moves on its screen for a while. */
+      const stillAs = async (look: Look | null): Promise<Look | null> => {
+        if (look?.state.status !== "unknown") return look;
+        await Bun.sleep(STILL_MS);
+        const now = await this.#look(pane);
+        return now?.screen === look.screen && now.state.mark === look.state.mark ? now : null;
+      };
+      const ready = (now: Look | null): boolean => !now || now.question !== null || (quiet(now) && line(now) !== null);
       const agent = (await this.#look(pane))?.agent, models = agent?.models, listed = await models?.list();
       if (!models) return { result: "refused", why: "no_agent" };
       const runs = listed && await this.chats.runs(pane);
@@ -178,28 +188,32 @@ export class Talk {
       const told = async (): Promise<number> => (await this.runtime.history(pane, TOLD_LINES)).replace(/\s+/g, " ").split(change.done).length;
       await this.#see(pane, ready, 1);
       const before = await told();
+      // the last look before it types
+      const first = await this.#look(pane), look = await stillAs(first), held = look && line(look);
       // another program may have come in its place since somebody picked this
       if (await this.chats.program(pane) !== to.program) return { result: "refused", why: "conversation" };
-      // the last look before it types
-      const look = await this.#look(pane), held = look && line(look);
+      if (first && !look) return { result: "refused", why: "working" };
       if (look?.agent !== agent) return { result: "refused", why: "no_agent" };
       if (look.question) return { result: "refused", why: "question" };
       if (held === "draft") return { result: "refused", why: "draft" };
-      if (!rests(look.state)) return { result: "refused", why: "working" };
-      if (held !== "empty") return { result: "refused", why: "no_input" };
+      if (!quiet(look)) return { result: "refused", why: "working" };
+      if (held !== "empty" || models.written(look.screen) === null) return { result: "refused", why: "no_input" };
       access?.throwIfAborted();
       typed = true;
       await this.runtime.type(pane, { text: change.words });
       // Enter only for these words and nothing else in the line of this program, while it still rests
       const still = async (): Promise<boolean> => await this.chats.program(pane) === to.program;
-      const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && rests(now!.state) && line(now!) === "draft" && squeeze(models.written(now!.screen)) === squeeze(change.words);
-      if (!(await this.#see(pane, stands, 1)).seen || !await still() || !stands(await this.#look(pane))) return { result: "unclear" };
+      const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && quiet(now!) && line(now!) === "draft" && squeeze(models.written(now!.screen)) === squeeze(change.words);
+      const { seen, look: pasted } = await this.#see(pane, stands, 1);
+      if (!seen || !await still() || !stands(await stillAs(pasted))) return { result: "unclear" };
       await this.#press(pane, "enter", access);
 
       let last: { press: Press; at: number } | undefined, lost = 0;
       for (let end = Date.now() + CHANGE_MS, read = 0; Date.now() < end; await Bun.sleep(LOOK_MS)) {
         if (Date.now() - read >= TOLD_MS) {
-          if (await told() > before) return { result: await still() ? "delivered" : "unclear" };
+          // pi says it in place of the last time it did, but its record tells whose model it is
+          const other = "model" in to && runs.model?.id !== to.model && (await this.chats.runs(pane)).model?.id === to.model;
+          if (other || await told() > before) return { result: await still() ? "delivered" : "unclear" };
           read = Date.now();
         }
         const now = await this.questions.look(pane), press = now && change.press?.(now.screen);
@@ -210,10 +224,10 @@ export class Talk {
         if (press?.at === "none") break;
         if (!press || !("key" in press) || (last && JSON.stringify(last.press) === JSON.stringify(press) && Date.now() - last.at < DRAWN_MS)) continue;
         if (now.question && this.questions.shownFor(now.question.id) < FRESH_MS) continue;
-        if (!await still()) return { result: "unclear" };
         // the menu may have moved meanwhile
         const again = await this.questions.look(pane);
         if (JSON.stringify(again && change.press?.(again.screen)) !== JSON.stringify(press)) continue;
+        if (!await still()) return { result: "unclear" };
         last = { press, at: Date.now() };
         await this.#press(pane, press.key, access);
       }

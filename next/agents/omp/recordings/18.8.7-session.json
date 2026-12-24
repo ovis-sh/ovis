@@ -41,5 +41,11 @@
   "Fixture answer for the handoff recording."
  ],
  "before": null,
- "after": "2866"
+ "after": "2866",
+ "runs": {
+  "model": {
+   "id": "handoff-fixture/handoff",
+   "name": "handoff"
+  }
+ }
 }

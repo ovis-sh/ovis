@@ -8,7 +8,7 @@
  * (install, event, version) once, so a replayed event counts once. It stores only the app's
  * validated, allowlisted settings snapshot. /v1/counts fills `counts`, one row per install and
  * finished UTC day, kept as first received: the bucket of each fixed counter used that day, per
- * width and for what ran without a page, with the names it does not know dropped. /v1/settings fills `setting_states`, one row per install, replaced
+ * width of today's client and of the new one and for what ran without a page, with the names it does not know dropped. /v1/settings fills `setting_states`, one row per install, replaced
  * by each later day's: which settings were changed and whether they stayed so, from a fixed list of names and
  * words with any other dropped. Deploy: telemetry/README.md.
  */
@@ -148,13 +148,17 @@ export interface StoredCounts {
   wide: TelemetryWidthCounts | null;
   /** what ran without a page, from senders since it was added; null from older ones, which counted fewer features too */
   host: TelemetryWidthCounts | null;
+  /** the new client's, null where it was not opened; from older senders always, as they did not count it */
+  next_narrow: TelemetryWidthCounts | null;
+  next_wide: TelemetryWidthCounts | null;
 }
 
 const COUNTS_KEYS = ["event", "day", "install_id", "version", "narrow", "wide"];
-/** a newer sender adds `host`; an older one keeps sending the keys above alone */
-const COUNTS_KEY_SETS = [COUNTS_KEYS, [...COUNTS_KEYS, "host"]];
-/** the names in all three sides, with room for more of them */
-const MAX_COUNTS_BYTES = 16 * 1024;
+const NEXT_KEYS = ["next_narrow", "next_wide"];
+/** a newer sender adds `host` and the new client's sides; an older one keeps sending the keys above alone, and of the day an install was updated only what is known goes */
+const COUNTS_KEY_SETS = [COUNTS_KEYS, [...COUNTS_KEYS, "host"], [...COUNTS_KEYS, "host", ...NEXT_KEYS], [...COUNTS_KEYS, ...NEXT_KEYS]];
+/** the names in all five sides, with room for more of them */
+const MAX_COUNTS_BYTES = 32 * 1024;
 
 /**
  * A valid UTC date YYYY-MM-DD within [today - `late` days, today] at `now`, else null; with `ended`, today
@@ -180,8 +184,8 @@ export function readCounts(body: unknown, now: Date): StoredCounts | null {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
   const value = body as Record<string, unknown>;
   const keys = Object.keys(value);
-  const expected = COUNTS_KEY_SETS.find((set) => set.length === keys.length);
-  if (!expected || expected.some((key) => !Object.prototype.hasOwnProperty.call(value, key))) return null;
+  const expected = COUNTS_KEY_SETS.find((set) => set.length === keys.length && set.every((key) => Object.prototype.hasOwnProperty.call(value, key)));
+  if (!expected) return null;
   if (value["event"] !== "counts") return null;
   const day = recentDay(value["day"], now, COUNTS_LATE_DAYS, true);
   if (day === null) return null;
@@ -192,8 +196,9 @@ export function readCounts(body: unknown, now: Date): StoredCounts | null {
   const narrow = width(value["narrow"]);
   const wide = width(value["wide"]);
   const host = expected.includes("host") ? telemetryWidthCounts(value["host"]) : null;
-  if (narrow === undefined || wide === undefined || (expected.includes("host") && host === null)) return null;
-  return { day, install_id, version, narrow, wide, host };
+  const [next_narrow, next_wide] = expected.includes("next_narrow") ? [width(value["next_narrow"]), width(value["next_wide"])] : [null, null];
+  if (narrow === undefined || wide === undefined || next_narrow === undefined || next_wide === undefined || (expected.includes("host") && host === null)) return null;
+  return { day, install_id, version, narrow, wide, host, next_narrow, next_wide };
 }
 
 export interface StoredSettings {
@@ -270,8 +275,8 @@ export async function handle(request: Request, env: Env, now = new Date()): Prom
     // the day's active row has it
     const json = (side: TelemetryWidthCounts | null) => side === null ? null : JSON.stringify(side);
     await env.DB.prepare(
-      "INSERT OR IGNORE INTO counts (day, install_id, version, narrow, wide, host) VALUES (?, ?, ?, ?, ?, ?)",
-    ).bind(counts.day, counts.install_id, counts.version, json(counts.narrow), json(counts.wide), json(counts.host)).run();
+      "INSERT OR IGNORE INTO counts (day, install_id, version, narrow, wide, host, next_narrow, next_wide) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(counts.day, counts.install_id, counts.version, json(counts.narrow), json(counts.wide), json(counts.host), json(counts.next_narrow), json(counts.next_wide)).run();
     return new Response(null, { status: 204 });
   }
   if (url.pathname === "/v1/settings") {

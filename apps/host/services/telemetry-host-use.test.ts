@@ -90,13 +90,27 @@ describe("what runs without a page, for the anonymous counts", () => {
     const { telemetry, clock, sent, stateDir } = server();
     telemetry.change({ counts: { width: "wide", add: { chat_send: 1 }, shown: [], generation: 0 } });
     const file = join(stateDir, "telemetry.json");
-    const saved = JSON.parse(readFileSync(file, "utf8")) as { counts: { host?: unknown }[] };
-    delete saved.counts[0]!.host;
+    const saved = JSON.parse(readFileSync(file, "utf8")) as { counts: Record<string, unknown>[] };
+    for (const side of ["host", "next_narrow", "next_wide"]) delete saved.counts[0]![side];
     writeFileSync(file, JSON.stringify(saved));
     clock.now += DAY_MS;
     await telemetry.active([]);
     for (let i = 0; i < 100 && sent.length === 0; i++) await Bun.sleep(5);
-    expect(sent.map((message) => [message.wide, "host" in message])).toEqual([[{ counts: { chat_send: 1 }, shown: [] }, false]]);
+    expect(sent.map((message) => [message.wide, "host" in message, "next_wide" in message])).toEqual([[{ counts: { chat_send: 1 }, shown: [] }, false, false]]);
+  });
+
+  test("the new client's uses and screens go beside today's, never among them", async () => {
+    const { telemetry, clock, sent } = server();
+    const generation = telemetry.status().counts_generation;
+    telemetry.tallyCounts({ width: "next_narrow", add: { chat_send: 2, to_next: 1 }, shown: ["composer"], generation });
+    telemetry.tallyCounts({ width: "narrow", add: { chat_send: 1 }, shown: [], generation });
+    await telemetry.active([], { surface: "mobile-pwa", next: true });
+    await telemetry.active([], { surface: "browser" });
+    expect(telemetry.status().active.usage).toMatchObject({ surfaces: ["browser"], next_surfaces: ["mobile-pwa"] });
+    clock.now += DAY_MS;
+    await telemetry.active([]);
+    for (let i = 0; i < 100 && sent.length === 0; i++) await Bun.sleep(5);
+    expect(sent[0]).toMatchObject({ narrow: { counts: { chat_send: 1 }, shown: [] }, wide: null, next_narrow: { counts: { chat_send: 1, to_next: 1 }, shown: ["composer"] }, next_wide: null });
   });
 
   test("a day with no page open is sent with the next visit", async () => {

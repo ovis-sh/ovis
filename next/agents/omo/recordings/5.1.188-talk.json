@@ -65,5 +65,12 @@
   "By sea, then."
  ],
  "before": null,
- "after": "5271"
+ "after": "5271",
+ "runs": {
+  "model": {
+   "id": "stub/stub-small",
+   "name": "stub-small"
+  },
+  "effort": "medium"
+ }
 }

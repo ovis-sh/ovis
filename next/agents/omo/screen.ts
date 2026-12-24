@@ -73,6 +73,9 @@ export function press(screen: Screen, answer: Choice): Press | null {
   return other >= 0 ? { at, key: String(other + 1) } : asked.many ? { at, key: "tab", last: true } : { at, key: String(chosen[0]! + 1), last: true };
 }
 
+/** All that stands in its line; null where that is not on the screen, or answers a question that waits above it. */
+export const written = (screen: Screen): string | null => /^\? Question pending \(/m.test(Bun.stripANSI(screen)) ? null : input(screen) && slot(screen).join("\n").slice(1).trim();
+
 /** OmO's line begins with `❯`. */
 export function input(screen: Screen): "empty" | "draft" | null {
   const inner = slot(screen);
