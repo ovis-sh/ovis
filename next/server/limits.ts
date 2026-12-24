@@ -13,9 +13,11 @@ const SOON_MS = 30_000;
 const LOOK_MS = 60_000;
 
 const Hub = z.object({ url: z.string(), management_key: z.string() });
+/** What a hub tells in another way counts as not told, and does not lose the account. */
+const told = <Schema extends z.ZodMiniType>(schema: Schema) => z.catch(z.nullish(schema), null);
 const HubFile = z.object({
-  provider: z.string(), auth_index: z.string(), name: z.nullish(z.string()), email: z.nullish(z.string()), disabled: z.nullish(z.boolean()), unavailable: z.nullish(z.boolean()),
-  account_id: z.nullish(z.string()), id_token: z.nullish(z.object({ chatgpt_account_id: z.nullish(z.string()) })),
+  provider: z.string(), auth_index: z.string(), name: told(z.string()), email: told(z.string()), disabled: told(z.boolean()), unavailable: told(z.boolean()),
+  account_id: told(z.string()), id_token: told(z.object({ chatgpt_account_id: told(z.string()) })),
 });
 const HubAnswer = z.object({ status_code: z.number(), body: z.string() });
 const HubHidden = z.object({ hub: z.nullish(z.string()), accounts: z.record(z.string(), z.array(z.string())), keys: z.array(z.string()), blind: z.literal(false), partial: z.nullish(z.array(z.string())) });
@@ -25,6 +27,9 @@ class Fault extends Error {
   /** `quietMs`: so long the maker wants to hear no more of this account, whoever asks. `refused`: it said so of the account, not of itself. */
   constructor(readonly problem: NonNullable<Limit["problem"]>, readonly waitMs = FRESH_MS, readonly quietMs = 0, readonly refused = false) { super(problem); }
 }
+
+/** What went wrong, without what it was about: that may be an address. */
+const kindOf = (error: unknown): string => error instanceof Fault ? error.problem : error instanceof Error ? error.name : typeof error;
 
 /** What `retry-after` says: seconds, or a date. */
 const waitOf = (said: string | null): number => said === null ? 0 : (/^\s*\d+\s*$/.test(said) ? Number(said) * 1000 : Date.parse(said) - Date.now()) || 0;
@@ -40,6 +45,8 @@ export class Limits {
   #known = new Map<string, { limit: Limit; next: number; soonest: number; names: readonly string[]; hub: boolean }>();
   #looked = 0;
   #reading: Promise<void> | null = null;
+  /** What the log was told last. */
+  #said = "";
   /** The hub's key as it was refused: a hub locks out who comes with it again and again. */
   #refused = "";
   /** The hub's accounts as they were told last. */
@@ -50,10 +57,13 @@ export class Limits {
 
   now(): Limit[] {
     const hidden = this.hidden();
-    if (!hidden) return [];
+    if (!hidden) {
+      this.#say("none is read: usage is off, no device that listens shows it, or the list of removed accounts cannot be read");
+      return [];
+    }
     if (!this.#reading && Date.now() - this.#looked >= LOOK_MS) {
       this.#looked = Date.now();
-      this.#reading = this.#read().catch(() => { /* the next look finds what is wrong now */ }).finally(() => { this.#reading = null; });
+      this.#reading = this.#read().catch((error: unknown) => this.#say(`could not be read (${kindOf(error)})`)).finally(() => { this.#reading = null; });
     }
     return [...this.#known.values()].filter(({ names }) => !this.#isHidden(names)).map(({ limit }) => limit);
   }
@@ -67,6 +77,12 @@ export class Limits {
     await this.#reading;
   }
 
+  /** Tells the log how it stands, once until it stands otherwise. Never a name, an address or a key: only how many. */
+  #say(text: string): void {
+    if (text !== this.#said) console.warn(`limits: ${text}`);
+    this.#said = text;
+  }
+
   /** Asked anew before every use of a key: a person may hide an account while it is read. */
   #isHidden(names: readonly string[]): boolean {
     const hidden = this.hidden();
@@ -74,7 +90,8 @@ export class Limits {
   }
 
   async #read(): Promise<void> {
-    const [own, hub] = await Promise.all([this.#own(), this.#hub().catch(() => null)]);
+    const notes: string[] = [];
+    const [own, hub] = await Promise.all([this.#own(notes), this.#hub(notes).catch((error: unknown) => void notes.push(`the hub does not tell (${kindOf(error)})`))]);
     const accounts = new Map<string, Source[]>();
     for (const source of [...own, ...hub ?? []]) {
       const { name, workspace } = source.account, one = `${source.agent}|${name.toLowerCase()}|${workspace ?? ""}`;
@@ -113,12 +130,17 @@ export class Limits {
       }
       this.#known.set(id, { ...from, limit: { ...limit, problem }, next: Date.now() + wait, soonest: Date.now() + quiet });
     }));
+    const known = [...this.#known.values()], problems = known.flatMap(({ limit }) => limit.problem ?? []);
+    this.#say([
+      `${accounts.size} found, ${own.length} on this PC and ${hub?.length ?? 0} in the hub`, `${accounts.size - known.length} hidden`,
+      ...[...new Set(problems)].sort().map((problem) => `${problems.filter((one) => one === problem).length} ${problem}`), ...notes.sort(),
+    ].join("; "));
   }
 
   /** The accounts that the programs on this PC are signed in to. */
-  async #own(): Promise<Source[]> {
+  async #own(notes: string[]): Promise<Source[]> {
     const hidden = (names: readonly string[]): boolean => this.#isHidden(names);
-    const found = await Promise.all(AGENTS.map(async ({ id, limits }) => (await limits?.accounts() ?? []).map((account): Source => ({
+    const found = await Promise.all(AGENTS.map(async ({ id, limits }) => (await limits?.accounts().catch((error: unknown) => void notes.push(`${id} cannot be looked through (${kindOf(error)})`)) ?? []).map((account): Source => ({
       agent: id, account, names: account.ids, hub: false,
       async get(url, headers) {
         const key = await account.key();
@@ -132,7 +154,7 @@ export class Limits {
   }
 
   /** The accounts of the hub (CLIProxyAPI), which asks in our place. None where there is no hub. */
-  async #hub(): Promise<Source[]> {
+  async #hub(notes: string[]): Promise<Source[]> {
     const hub = await readJson(join(this.folder, "cliproxy.json"), Hub);
     if (!hub) return [];
     const secret = `${hub.url}\0${hub.management_key}`;
@@ -157,11 +179,12 @@ export class Limits {
       const other = !!written?.hub && written.hub !== createHash("sha256").update(secret).digest("hex");
       return Object.entries(written?.accounts ?? {}).map(([name, marks]) => [name, marks.filter((mark) => !(other && mark.startsWith("index:")))]);
     };
-    if (!await marked()) return [];
+    const unknown = (): Source[] => { notes.push("the hub's are left out: which of them are hidden is not known"); return []; };
+    if (!await marked()) return unknown();
     if (this.#files?.of !== secret || Date.now() - this.#files.at >= FRESH_MS) this.#files = { of: secret, at: Date.now(), files: z.object({ files: z.array(z.unknown()) }).parse(await call("/credentials")).files };
     // somebody may have hidden one while the hub answered
     const moved = await marked();
-    if (!moved) return [];
+    if (!moved) return unknown();
     return this.#files.files.flatMap((file): Source[] => {
       const { data } = HubFile.safeParse(file);
       if (!data || data.disabled || !agentOf(data.provider)?.limits) return [];
