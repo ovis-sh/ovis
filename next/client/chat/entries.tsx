@@ -124,10 +124,11 @@ function told({ name, ok }: Tool, working: boolean): { icon: LucideIcon; tint: s
   return { icon: Wrench, tint: "", words: name };
 }
 
-/** What a tool was given, the name of a file brighter than its folders. */
+/** What a tool was given, the name of a file brighter than its folders. Where there is no room for all of it, the first folders go. */
 function Given({ tool }: { tool: Tool }) {
   const kind = kindOf(tool.name), cut = (kind === "edit" || kind === "read") && !/\s/.test(tool.summary) ? tool.summary.lastIndexOf("/") + 1 : 0;
-  return <span className="font-mono text-xs">{tool.summary.slice(0, cut)}<span className={cut ? "text-text" : ""}>{tool.summary.slice(cut)}</span></span>;
+  const { summary } = tool, said = <>{summary.slice(0, cut)}<span className={cut ? "text-text" : ""}>{summary.slice(cut)}</span></>;
+  return <span className={`truncate font-mono text-xs ${cut ? "[direction:rtl]" : ""}`}>{cut ? <bdi dir="ltr">{said}</bdi> : said}</span>;
 }
 
 /** How long the agent has been at it, by the second. */
@@ -153,7 +154,7 @@ export function Working({ since, tool, counts }: { since: number | undefined; to
   const step = tool && told(tool, true);
   return <>
     <Billowing /><b className="shines flex-none font-medium text-text">{t.workingNow}</b>
-    {step && <span className="flex min-w-0 items-center gap-1.5 text-xs text-text">· {tool.ok === null ? <Turning /> : <step.icon size={13} className={`flex-none ${step.tint}`} />}<span className="truncate">{step.words} <Given tool={tool} /></span></span>}
+    {step && <span className="flex min-w-0 items-center gap-1.5 text-xs text-text">· {tool.ok === null ? <Turning /> : <step.icon size={13} className={`flex-none ${step.tint}`} />}<span className="max-w-full flex-none truncate">{step.words}</span> <Given tool={tool} /></span>}
     {since !== undefined && <Elapsed since={since} />}
     {counts && <span className="truncate max-wide:hidden">· {counts}</span>}
   </>;
@@ -198,7 +199,7 @@ function ToolRow({ tool, working, reader }: { tool: Tool; working: boolean; read
     return () => { over = true; };
   }, [open, reader, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);
-  const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<span className="min-w-0 flex-1 truncate">{words} <Given tool={tool} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
+  const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<span className="flex min-w-0 flex-1 items-baseline gap-1.5"><span className="max-w-full flex-none truncate">{words}</span> <Given tool={tool} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
   return tool.detail
     ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
       {open && (part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>)}

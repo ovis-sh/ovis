@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { offBy } from "../moves.ts";
 
 /** So near the end, a reader is at the end and stays there. */
@@ -35,14 +35,18 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   /** Whether somebody reads after what is left out, and comes to it from there. While it is on the screen that stays as it was. */
   const under = useRef(true);
 
+  /** Words are being marked: also at the end they stay under the finger. `follows`: nobody has scrolled away since. */
+  const marking = useRef(false), follows = useRef(false);
+
   const hold = useCallback((): void => {
     const box = scroller.current, rows = content.current;
     if (!box || !rows) return;
     const edge = box.getBoundingClientRect().top, gap = gapIn(rows), at = gap?.getBoundingClientRect();
     if (at && at.top <= edge) under.current = true; else if (at && at.top >= edge + box.clientHeight) under.current = false;
-    const end = box.scrollTop > -NEAR;
+    const near = box.scrollTop > -NEAR, end = near && !marking.current;
     left.current = null;
-    setAtEnd(end);
+    follows.current = near;
+    setAtEnd(near);
     // more comes in between it and the rows after it, where those are read
     const row = end ? undefined : at && at.bottom > edge && under.current ? gap!.nextElementSibling ?? undefined : firstBelow(rows.children, edge), top = row ? topOf(row) : 0;
     held.current = row ? { row, top, at: box.scrollTop, last: lastOf(box) } : null;
@@ -91,8 +95,9 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
     // cannot be reached at the very beginning can be once older ones have come in
     held.current = { row, top: wanted, at: box.scrollTop, last: lastOf(box) };
+    if (marking.current) setAtEnd(box.scrollTop > -NEAR);
     return Math.abs(scrolled) >= 1;
-  }, [scroller, hold, stand]);
+  }, [scroller, hold, stand, setAtEnd]);
 
   // a scroll can be told before the growth of the same moment is: to hold the row where it is now would lose its place
   const onScroll = useCallback((): void => {
@@ -122,6 +127,23 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     setAtEnd(true);
     scroller.current?.scrollTo({ top: 0 });
   }, [scroller, key, setAtEnd]);
+  useEffect(() => {
+    let down = false;
+    const look = (): void => {
+      const box = scroller.current, rows = content.current, chosen = getSelection(), now = down || (!!chosen && !chosen.isCollapsed && !!rows?.contains(chosen.anchorNode));
+      if (!box || marking.current === now) return;
+      marking.current = now;
+      // what came meanwhile is followed again
+      if (!now && follows.current && box.scrollTop <= -NEAR) toEnd(); else hold();
+    };
+    const press = ({ target, pointerType, button }: PointerEvent): void => { if (pointerType !== "mouse" || button !== 0 || !content.current?.contains(target as Node)) return; down = true; look(); };
+    const release = (): void => { down = false; look(); };
+    const heard = new AbortController(), { signal } = heard;
+    document.addEventListener("selectionchange", look, { signal });
+    document.addEventListener("pointerdown", press, { signal });
+    for (const over of ["pointerup", "pointercancel"] as const) window.addEventListener(over, release, { signal });
+    return () => { heard.abort(); marking.current = false; };
+  }, [scroller, content, hold, toEnd]);
   // another conversation begins where it was left, or at its end, whatever was read in the one before
   useLayoutEffect(() => {
     const place = key === null ? undefined : places.get(key);
