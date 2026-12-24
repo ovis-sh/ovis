@@ -197,8 +197,8 @@ export class Terminals {
   }
 
   #type(viewer: Viewer, place: Place, bytes: Uint8Array): void {
-    // the connection writes its next message over this one
-    const own = bytes.slice(), { room } = place;
+    // the connection writes its next message over this one, and `slice` of a Buffer would not copy
+    const own = new Uint8Array(bytes), { room } = place;
     viewer.last = this.turns.take(room.pane, async () => {
       const terminal = await room.terminal.catch(() => null);
       // not typed and not counted, so it is sent again. After a part that may be typed or not, nothing goes on
