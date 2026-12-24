@@ -19,7 +19,7 @@ export class ScriptedPc {
   off = false;
   /** Hung: nothing is answered or said, and nothing closes either. */
   hung = false;
-  /** Loses the answer to the next so many requests that type, after they were carried out. */
+  /** Loses the next so many: the answer to one that types, after it was carried out, or the word that a pane was looked at. */
   loseNext = 0;
   /** Before every answer. */
   delayMs = 0;
@@ -77,8 +77,9 @@ export class ScriptedPc {
     if (what === "chat") return entry ? Response.json({ text: this.details.get(decodeURIComponent(entry)) ?? "" }) : this.#chat(pane, query);
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
     if (what === "seen") {
-      const { status, since } = this.entities.get(`pane:${pane}`) as Pane;
-      if (status === "done" && (since ?? null) === (await request.json() as { since: number | null }).since) this.change(pane, { status: "idle" });
+      if (this.loseNext > 0) { this.loseNext -= 1; return new Response(null, { status: 504 }); }
+      const seen = await request.json() as { since: number | null }, { status, since } = this.entities.get(`pane:${pane}`) as Pane;
+      if (status === "done" && (since ?? null) === seen.since) this.change(pane, { status: "idle" });
       return new Response(null, { status: 204 });
     }
     if (what === "files") {
