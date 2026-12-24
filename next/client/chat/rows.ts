@@ -48,6 +48,12 @@ function isOver(turn: readonly Entry[]): boolean {
   return !last || last.type === "text" || (last.type === "note" && (last.of === "stop" || last.failed === true));
 }
 
+/** When the last turn of these rows began; null where that is not here. */
+export const begunAt = (rows: readonly Row[]): number | null => {
+  const first = rows.findLast((row) => row.kind === "entry" && (isPersons(row.entry) || row.begins === true));
+  return first?.kind === "entry" ? first.entry.at : null;
+};
+
 /** Whether a person said it, or ran it. */
 export const isPersons = (entry: Entry): boolean => entry.type === "user" || (entry.type === "note" && entry.of === "output");
 

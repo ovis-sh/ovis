@@ -15,7 +15,7 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { found, GONE_MS, isAbove, isPersons, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { begunAt, found, GONE_MS, isAbove, isPersons, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 
@@ -137,7 +137,8 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
     setNear(part === near ? null : part);
   };
   let part = "";
-  const live: Live = known && status ? { status, since: pane.since } : null;
+  // an agent that its own background work wakes again and again is told as working for hours: this counts from what it works on now, as its end will say
+  const live: Live = known && status ? { status, since: over ? pane.since : begunAt(own) ?? pane.since } : null;
   // the line that says so: the work it does now, or what led to its question
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
   // it waits for the first word of who may say it. A question of its own comes first

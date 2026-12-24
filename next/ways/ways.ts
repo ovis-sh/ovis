@@ -1,4 +1,4 @@
-import { deepEqual, equal, ok } from "node:assert/strict";
+import { deepEqual, equal, match, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Entry, Limit, Pane, Pc, Question, Shape, Tab, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
@@ -1308,6 +1308,21 @@ export const WAYS: Ways = {
     await see(page.getByText("News 4"));
     pc.say("pay", { type: "text", id: "last", at: Date.now(), text: "The very last" });
     await until(() => inView(page.getByText("The very last")));
+  } },
+
+  "an agent that its own work woke is at it since then, and not since its status is the same": { async walk({ page, pc, open }) {
+    const MINUTE = 60_000, ago = (minutes: number): number => Date.now() - minutes * MINUTE;
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: ago(18 * 60) });
+    pc.chats.set("pay", talk({ type: "user", text: "Watch the build", at: ago(18 * 60) }, { type: "text", text: "I watch it.", at: ago(17 * 60) }, { type: "note", of: "task", text: "The build is done", at: ago(3) }, { type: "tool", name: "Bash", summary: "bun test", ok: null, at: ago(2) }));
+    await open();
+    const working = page.getByText(/^· (?:\d+h ?)?\d+m ?\d*s?$/);
+    await see(working);
+    match(await working.innerText(), /^· 3m/);
+    // what was sent just now is not in the record yet, and what stands there is over
+    pc.say("pay", { type: "text", id: "said", at: ago(1), text: "It passed." });
+    pc.change("pay", { status: "working", since: ago(0) });
+    await until(async () => /^· \d+s$/.test(await page.getByText(/^· \d+s$/).innerText().catch(() => "")));
   } },
 
   "words are found in the whole conversation, and the chat goes there": { async walk({ page, pc, open }) {

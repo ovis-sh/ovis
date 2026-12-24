@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { found, isAbove, rowsOf, shown, spent } from "./rows.ts";
+import { begunAt, found, isAbove, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 
@@ -13,6 +13,7 @@ it("counts a turn that another session began from there, and not one that a task
   ], [], { resting: true, thinking: false });
   expect(rows.flatMap((row) => row.kind === "work" ? [row.took] : [])).toEqual([null, 10_999, 5_000]);
   expect(rows.flatMap((row) => row.kind === "entry" && row.begins ? [row.id] : [])).toEqual(["session"]);
+  expect([begunAt(rows), begunAt(rows.slice(0, 4)), begunAt(rows.slice(1, 4))]).toEqual([3_600_000, 1, null]);
 });
 
 it("does not sum up a turn whose beginning is not here", () => {
