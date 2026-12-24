@@ -99,22 +99,23 @@ export function dedented(lines: readonly string[]): string {
 }
 
 /** `color`, and `back` behind it, as the terminal was told them; empty for its own. */
-export interface Cell { char: string; dim: boolean; italic: boolean; inverse: boolean; color: string; back: string }
+export interface Cell { char: string; bold: boolean; dim: boolean; italic: boolean; inverse: boolean; color: string; back: string }
 
 /** A line's characters with the styles that tell a program's own words from typed ones. */
 export function cells(line: string): Cell[] {
-  let dim = false, italic = false, inverse = false, color = "", back = "";
+  let bold = false, dim = false, italic = false, inverse = false, color = "", back = "";
   return line.split("\x1b[").flatMap((part, index) => {
     const end = index === 0 ? 0 : part.indexOf("m") + 1;
     const codes = end === 0 ? [] : part.slice(0, end - 1).split(/[;:]/).map(Number);
     for (let at = 0; at < codes.length; at++) {
       const code = codes[at]!;
       if (code === 0) {
-        dim = italic = inverse = false;
+        bold = dim = italic = inverse = false;
         color = back = "";
       }
+      else if (code === 1) bold = true;
       else if (code === 2) dim = true;
-      else if (code === 22) dim = false;
+      else if (code === 22) bold = dim = false;
       else if (code === 3 || code === 23) italic = code === 3;
       else if (code === 7 || code === 27) inverse = code === 7;
       else if (code === 38 || code === 48 || code === 58) {
@@ -126,6 +127,6 @@ export function cells(line: string): Cell[] {
       else if ((code >= 30 && code <= 39) || (code >= 90 && code <= 97)) color = code === 39 ? "" : String(code);
       else if ((code >= 40 && code <= 49) || (code >= 100 && code <= 107)) back = code === 49 ? "" : String(code);
     }
-    return characters(part.slice(end)).map((char) => ({ char, dim, italic, inverse, color, back }));
+    return characters(part.slice(end)).map((char) => ({ char, bold, dim, italic, inverse, color, back }));
   });
 }

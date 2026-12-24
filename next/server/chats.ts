@@ -41,13 +41,14 @@ export class Chats {
     // the records of another machine are not on this PC, nor is what its program can be asked
     if (this.runtime.elsewhere) return { terminal, agent: agent ?? undefined, program: undefined, chat: null };
     if (!state || !records) return { terminal, agent: agent ?? undefined, program, chat: null };
-    const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked";
+    // herdr says for seconds of an agent at work that it does not know what that does
+    const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked" || status === "unknown";
     const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
     const lines = await Promise.all(paths.map((path) => this.#linesOf(records, path)));
     const { at: shown, ahead } = belongs(terminal, lines, paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS, said);
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same
-    const agrees = paths[shown], stays = busy && agent?.staysAtWork === true, sameStatus = stays && last?.mark === mark;
+    const agrees = paths[shown], stays = busy && agent?.staysAtWork === true, sameStatus = stays && status !== "unknown" && last?.mark === mark;
     const record = agrees ?? (sameStatus || (stays && last?.busy && at - last.at < CLOSE_MS) ? known : undefined);
     // one that looked later may be done before this one: what it saw stays
     if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || !last ? mark : last.mark, busy, at });

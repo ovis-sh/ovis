@@ -1,0 +1,31 @@
+import { expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { writes } from "./writes.ts";
+
+// what it makes of one look after the other stands beside each recording (../recordings.test.ts)
+const recorded = (name: string): string[] => readFileSync(new URL(`recordings/2.1.357-writes-${name}.screens`, import.meta.url), "utf8").split("\n\f\n");
+
+it("tells nothing of an answer whose beginning nobody saw", () => {
+  const looks = recorded("marks-56"), read = writes(), last = looks.at(-1)!.split("\n");
+  // the beginning has gone over the top
+  const cut = last.slice(last.findIndex((line) => line.includes("큰 제목")) + 3).join("\n");
+  expect(read(cut)).toBeNull();
+  const seen = writes();
+  for (const look of looks) seen(look);
+  expect(seen(cut)?.text).toStartWith("# 큰 제목\n");
+});
+
+it("takes an earlier part of the conversation that somebody scrolled to for nothing that is written now", () => {
+  const look = recorded("tools")[1]!, lines = look.split("\n");
+  const last = lines.findIndex((line) => Bun.stripANSI(line).startsWith("─")) - 1;
+  for (const pill of ["Jump to bottom · fn+↓ to scroll", "1 new message (ctrl+end) ↓"]) {
+    expect(writes()(lines.with(last, `${" ".repeat(40)}${pill}`).join("\n"))).toBeNull();
+  }
+  expect(writes()(look)?.text).toBe("먼저 테스트를 돌려 보겠습니다.");
+});
+
+it("takes a mark for the agent's only by its colour", () => {
+  const look = recorded("tools")[1]!, grey = look.replace(/\x1b\[38;2;255;255;255m●/g, "\x1b[38;2;168;168;168m●");
+  expect(grey).not.toBe(look);
+  expect(writes()(grey)).toBeNull();
+});
