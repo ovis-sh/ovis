@@ -126,14 +126,20 @@ function asked(on: Omit<Dialog, "asked">, head: readonly string[][], columns: nu
   // under several choices stands the row that hands them in
   const submits = many && /^\s*(?:Submit|Next)$/.test(last.more.pop() ?? "");
   if (rows.length < 2 || head.length === 0 || many !== submits || (!many && rows.some(({ ticked }) => ticked !== null))) return null;
+  // who comes back to a question finds a ✔ behind the answer
+  const taken = rows.map(({ label, more, ticked }, at) => ticked ?? / ✔$/.test(at < rows.length - 1 ? label : [label, ...more].at(-1)!)), own = taken.pop() ? ownIn(last) : null;
+  const given = { options: taken.flatMap((is, at) => is ? [String(at + 1)] : []), text: own && joined(own) };
   return {
     ...on, cursor: onSubmit ? rows.length : on.cursor, write: rows.length - 1, submit: many ? rows.length : null,
     asked: {
-      text: asProse(head, columns), about: null, many, write: true, prose: true,
+      text: asProse(head, columns), about: null, many, write: true, prose: true, ...own || given.options.length > 0 ? { given } : {},
       options: rows.slice(0, -1).map(({ label, more }, at) => ({ id: String(at + 1), label: label.replace(/ +✔$/, ""), detail: joined(more) || null })),
     },
   };
 }
+
+/** What stands in the row for own words. */
+const ownIn = ({ label, more }: Row): string[] => [label, ...more].map((line, at) => at === more.length ? line.replace(/ +✔$/, "") : line);
 
 /** A list with two columns, as /model draws it. `s` takes a row for this session, where Enter would change the default. */
 function columns(on: Omit<Dialog, "asked">, title: string): Dialog | null {
@@ -150,7 +156,7 @@ function columns(on: Omit<Dialog, "asked">, title: string): Dialog | null {
 
 export const question = (screen: Screen): Asked | null => dialogOn(screen)?.asked ?? null;
 
-export function press(screen: Screen, { options, text }: Choice): Press | null {
+export function press(screen: Screen, { options, text, over }: Choice): Press | null {
   const dialog = dialogOn(screen);
   if (!dialog) return null;
   const { asked: { many, options: offered }, rows, cursor, write, submit, take } = dialog;
@@ -159,15 +165,11 @@ export function press(screen: Screen, { options, text }: Choice): Press | null {
   const chosen = options.map((id) => offered.findIndex((option) => option.id === id));
   if (chosen.includes(-1) || (many ? chosen.length === 0 && !text : chosen.length !== (text ? 0 : 1))) return null;
 
+  if (text && (write === null || PLACEHOLDERS.includes(text.trim()))) return null;
   // the row for own words comes first: what somebody typed there in the terminal stays, and so does all else then
-  let typed = false;
-  if (text) {
-    if (write === null || PLACEHOLDERS.includes(text.trim())) return null;
-    const words = [rows[write]!.label, ...rows[write]!.more];
-    const shows = (own: string): boolean => showsText(words, own) || showsText(words, `${own} ${PLAN_HINT}`);
-    typed = shows(text);
-    if (!typed && !PLACEHOLDERS.some(shows)) return null;
-  } else if (many && rows[write!]!.ticked) return null;
+  const words = write === null ? [] : ownIn(rows[write]!), shows = (own: string): boolean => showsText(words, own) || showsText(words, `${own} ${PLAN_HINT}`);
+  const typed = Boolean(text && shows(text));
+  if (text ? !typed && !PLACEHOLDERS.some(shows) : many && rows[write!]!.ticked) return over && shows(over) ? on(write!, { key: "ctrl+u" }) : null;
   if (many) {
     const other = offered.findIndex((_, row) => rows[row]!.ticked !== chosen.includes(row));
     if (other >= 0) return on(other, { key: "space" });

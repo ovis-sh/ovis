@@ -172,6 +172,8 @@ export const Question = z.object({
   prose: z.optional(z.literal(true)),
   /** The key that leads back to the question before this one, where there is one now. */
   back: z.optional(z.string()),
+  /** What it was answered before somebody came back to it, as its program shows that. */
+  given: z.optional(z.object({ options: z.array(id), text: z.nullable(z.string()) })),
   /** What the terminal shows of a dialog that cannot be read. `id` is another one whenever that is, but for a time that runs on: the question stays the same one while somebody moves in it. */
   screen: z.optional(z.object({ id, text: z.string() })),
 });
@@ -270,9 +272,10 @@ const request = z.uuid();
 /**
  * POST /v1/panes/:pane/answer. `options` in the order they were chosen, `text` where the question takes one. With `screen`,
  * for a dialog that cannot be read: one of the `KEYS`, or else `text`, which goes in without Enter; and only while the
- * terminal shows the screen of this `id` still. With `back` it is no answer: the question before this one is to come again.
+ * terminal shows the screen of this `id` still. With `back` it is no answer: the question before this one is to come again. `over`: the own words this
+ * question was answered with before, which may go.
  */
-export const Answer = z.object({ request, question: id, options: z.array(id), text: z.nullable(z.string()), screen: z.optional(id), back: z.optional(z.literal(true)) });
+export const Answer = z.object({ request, question: id, options: z.array(id), text: z.nullable(z.string()), screen: z.optional(id), back: z.optional(z.literal(true)), over: z.optional(z.string()) });
 export const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "up", "down", "left", "right", "space", "tab", "esc", "enter"] as const;
 export type Answer = z.infer<typeof Answer>;
 
