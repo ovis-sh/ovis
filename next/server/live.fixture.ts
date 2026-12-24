@@ -10,7 +10,7 @@ import type { Runtime } from "./runtime.ts";
  * For tests: a real herdr and a real herdr-core, each started in a folder of its own and gone after the test. In CI
  * herdr-core is there only in the job that sets OVIS_TEST_HC_BIN.
  */
-const HERDR = process.env["OVIS_HERDR_BIN"] ?? Bun.which("herdr") ?? undefined;
+export const HERDR = process.env["OVIS_HERDR_BIN"] ?? Bun.which("herdr") ?? undefined;
 const HC = process.env["OVIS_TEST_HC_BIN"];
 
 export interface Live extends AsyncDisposable {

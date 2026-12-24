@@ -9,10 +9,31 @@ const LEFT = "\x1b[?1049l";
 const MODES = new RegExp(`${"\x1b"}\\[(?:\\?(\\d+)[hl]|([<>])[\\d;]*([um])|\\d* q)`, "g");
 /** The first part of a sequence whose rest is still to come. */
 const CUT = new RegExp(`${"\x1b"}(?:\\[[<=>?]?[\\d;]*[$ ]?)?$`);
-/** Its own key. `ctrl+b q` leaves it, and twice is the key itself for the program, typed plainly or in kitty's way. In a paste it is text. */
-const PREFIX = new RegExp(`(${"\x1b"}\\[200~[^]*?${"\x1b"}\\[201~)|${"\x02"}|${"\x1b"}\\[98;5(?::\\d+)?u`, "g"), LEAVE = "\x02q";
-const typedAs = (bytes: Uint8Array): Buffer =>
-  Buffer.from(Buffer.from(bytes).toString("latin1").replace(PREFIX, (key, paste) => paste ? key : key + key), "latin1");
+/**
+ * Its own key as it is pressed: plainly, in kitty's way, also with Caps Lock or Num Lock on or with its letter as text, or in xterm's. `ctrl+b q`
+ * leaves it, and twice is the key itself for the program. Held or let go of, it is a key like others.
+ */
+const KEYS = new RegExp(`${"\x1b"}\\[20([01])~|${"\x02"}|${"\x1b"}\\[(?:(\\d+)(?:::(\\d+))?;(?:5|69|133|197)(?::1)?(?:;[\\d:]+)?u|27;5;98~)`, "g"), LEAVE = "\x02q";
+/** Kitty's way names the letter, and where it is on an English keyboard. That place counts where the letter is not Latin: ctrl+ㅠ is ctrl+b. */
+const isB = (letter: number, place: number): boolean => letter === 98 || (place === 98 && letter >= 0x370 && !/\p{Script=Latin}/u.test(String.fromCodePoint(letter)));
+/** What is typed, with that key twice, and once in a paste, where it is text. A paste and a key may come in parts. */
+function typing(): (bytes: Uint8Array) => Buffer {
+  let before = "", pasting = false;
+  return (bytes) => {
+    const text = before + Buffer.from(bytes).toString("latin1");
+    const typed = text.replace(KEYS, (key: string, edge: string | undefined, letter: string | undefined, place: string | undefined, at: number) => {
+      if (at + key.length <= before.length) return key;
+      if (edge) pasting = edge === "0";
+      if (edge || pasting || (letter && !isB(Number(letter), Number(place)))) return key;
+      // by its Latin name every herdr knows it: 0.9.3 does not go by the place
+      const own = letter ? key.replace(/\d+(?:::\d+)?(;[\d:]+)(?:;[\d:]+)?/, "98$1") : key;
+      return (at < before.length ? key : own) + own;
+    }).slice(before.length);
+    // more than any of them is long
+    before = text.slice(-32);
+    return Buffer.from(typed, "latin1");
+  };
+}
 /** How long a whole screen is waited for before it is asked for again, a size needs to reach herdr, and its window to give its panes theirs. */
 const AGAIN_MS = 300, SIZED_MS = 100, LAID_OUT_MS = 250;
 /** How often it is seen whether herdr's window has given the pane another place. */
@@ -52,7 +73,7 @@ export async function herdrTerminal(command: readonly string[], socket: string, 
   const readers = new Map<Reader, { waits: boolean; ahead: number }>();
   const modes = new Map<string, string>();
   let [own, place] = await Promise.all([sizeOf(asked.pid), asked.place()]);
-  let grid = wanted ?? own, rest = "", words = "", over = false, again: ReturnType<typeof setTimeout> | undefined;
+  let grid = wanted ?? own, sized = 0, rest = "", words = "", over = false, again: ReturnType<typeof setTimeout> | undefined;
 
   const give = (reader: Reader, state: { ahead: number }, text: string): void => {
     if (!text) return;
@@ -135,14 +156,17 @@ export async function herdrTerminal(command: readonly string[], socket: string, 
     });
     return child;
   };
-  /** All it was typed goes through first. It is there for a moment longer where herdr does not answer. */
+  const resize = (to: Grid): void => {
+    grid = to;
+    sized = Date.now();
+    attach.terminal!.resize(to.columns, to.rows);
+  };
+  /** All it was typed goes through first, and its last size. It is there for a moment longer where herdr does not answer. */
   const letGo = async (): Promise<void> => {
     const child = attach;
     if (child.exitCode !== null) return;
-    if (!same(grid, own)) {
-      child.terminal!.resize(own.columns, own.rows);
-      await Bun.sleep(SIZED_MS);
-    }
+    if (!same(grid, own)) resize(own);
+    await Bun.sleep(Math.max(0, sized + SIZED_MS - Date.now()));
     child.terminal!.write(LEAVE);
     const late = setTimeout(() => child.kill(), 1_000);
     await child.exited;
@@ -177,6 +201,7 @@ export async function herdrTerminal(command: readonly string[], socket: string, 
     place = now;
     follow();
   };
+  const typedAs = typing();
   /** Settles once herdr has all that was typed. */
   let typed: Promise<unknown> = Promise.resolve();
   const type = async (bytes: Uint8Array): Promise<void> => {
@@ -217,9 +242,8 @@ export async function herdrTerminal(command: readonly string[], socket: string, 
       wanted = next;
       const now = wanted ?? own;
       if (over || moving || same(now, grid)) return;
-      grid = now;
       for (const state of readers.values()) state.waits = true;
-      attach.terminal!.resize(grid.columns, grid.rows);
+      resize(now);
       paint();
     },
     async leave() {
