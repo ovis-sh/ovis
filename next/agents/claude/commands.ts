@@ -1,9 +1,7 @@
-import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Command } from "../agent.ts";
+import type { Command, Running } from "../agent.ts";
 import { files, json, listed, own, skills, upwards } from "../commands.ts";
-
-const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
+import { homeOf } from "./records.ts";
 
 /** Its own, of those that do something without a screen of their own, which only its terminal shows whole. */
 const OWN: Record<string, string> = {
@@ -23,8 +21,8 @@ const OWN: Record<string, string> = {
   "update-config": "Say what to change in its settings", "verify": "Look whether a change works", "workflow-authoring": "Read up on writing workflows",
 };
 
-async function ofPlugins(enabled: Record<string, unknown>): Promise<Command[]> {
-  const { plugins } = await json(join(home(), "plugins", "installed_plugins.json"));
+async function ofPlugins(home: string, enabled: Record<string, unknown>): Promise<Command[]> {
+  const { plugins } = await json(join(home, "plugins", "installed_plugins.json"));
   return (await Promise.all(Object.entries(enabled).map(async ([id, on]) => {
     const path = (Object(plugins) as Record<string, { installPath?: unknown }[] | undefined>)[id]?.[0]?.installPath;
     if (on !== true || typeof path !== "string") return [];
@@ -33,14 +31,15 @@ async function ofPlugins(enabled: Record<string, unknown>): Promise<Command[]> {
 }
 
 /** Its own commands, and the skills and command files of the person, the project and the plugins that are on. The first of a name counts, as for Claude. */
-export async function commands(folder: string): Promise<Command[]> {
-  const roots = [home(), ...(await upwards(folder)).map((at) => join(at, ".claude"))];
+export async function commands(folder: string, processes: Running["processes"], record?: string): Promise<Command[]> {
+  const { at: home } = await homeOf(processes, record);
+  const roots = [home, ...(await upwards(folder)).map((at) => join(at, ".claude"))];
   // the nearest settings count, and somebody's own before the project's
   const settings = await Promise.all([roots[0]!, ...roots.slice(1).reverse()].flatMap((root) => ["settings.json", "settings.local.json"].map((file) => json(join(root, file)))));
   const all = (key: string): Record<string, unknown> => Object.assign({}, ...settings.map((one) => one[key])) as Record<string, unknown>;
   const off = all("skillOverrides");
   const found = (await Promise.all([
-    ...roots.map((root) => skills(join(root, "skills"))), ...roots.map((root) => files(join(root, "commands"))), skills(join(home(), "skills", "synced")),
+    ...roots.map((root) => skills(join(root, "skills"))), ...roots.map((root) => files(join(root, "commands"))), skills(join(home, "skills", "synced")),
   ])).flat(), inside = (commands: readonly Command[]): Command[] => commands.map((command) => ({ ...command, inside: true }));
-  return listed(inside(found), own(OWN), inside(await ofPlugins(all("enabledPlugins")))).filter(({ name }) => off[name] !== "off");
+  return listed(inside(found), own(OWN), inside(await ofPlugins(home, all("enabledPlugins")))).filter(({ name }) => off[name] !== "off");
 }
