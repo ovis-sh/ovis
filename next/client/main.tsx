@@ -5,7 +5,7 @@ import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
-import { go, onNavigate } from "./go.ts";
+import { go, onNavigate, led } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
@@ -55,12 +55,12 @@ const useNote = later(() => import("./note.tsx"));
  * did it with that, a moment ago. They may press it once more, or hold it, until they see that it has led on: that was
  * meant for the pane that ended, and would end the next one too.
  */
-let ended: { at: number; box: Element } | undefined, pressed = 0, led = -Infinity;
+let ended: { at: number; box: Element } | undefined, pressed = 0;
 const ENDS_MS = 3_000, SEEN_MS = 500;
 window.addEventListener("keydown", (event) => {
   const { target, timeStamp, keyCode } = event;
   if (!event.repeat) pressed = timeStamp;
-  if (pressed < led + SEEN_MS) { event.preventDefault(); return event.stopImmediatePropagation(); }
+  if (pressed < led.at + SEEN_MS) { event.preventDefault(); return event.stopImmediatePropagation(); }
   // by its number, as the terminal takes it: with Hangul or Cyrillic that key has another letter
   ended = (keyCode === 13 || (event.ctrlKey && keyCode === 68)) && target instanceof Element && target.matches(".terminal textarea, .composer [role=combobox]") ? { at: timeStamp, box: target } : undefined;
 }, true);
@@ -83,7 +83,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     if (!gone) {
       const came = last?.next === key;
       // a key pressed once more, as nothing seemed to happen, is not meant for this one
-      if (came && last.mine) led = performance.now();
+      if (came && last.mine) led.at = performance.now();
       // one that is not there when somebody comes to it, as from an old alert, is not answered with another
       if (pane === undefined || missing) stood.current = undefined; else if (pc?.connection === "live") stood.current = { key, views, pc, pane };
       // whether this one is still there is told later. What led here leads nobody who comes back to it
@@ -95,7 +95,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     if (!here || beside === undefined) remember(LAST, beside === undefined ? null : next);
     if (!here) { stood.current = undefined; return again((n) => n + 1); }
     const mine = gone.mine ?? (ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS);
-    if (mine) led = performance.now();
+    if (mine) led.at = performance.now();
     stood.current = { ...gone, key, next: beside === undefined ? "" : `${pc!.address}|${beside}`, mine };
     go(HOME + next, true, !mine);
   });
