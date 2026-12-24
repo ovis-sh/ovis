@@ -7,6 +7,7 @@ import { type Choice, More } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
 import { address, download, openAlone } from "../way.ts";
 import { t } from "../words.ts";
+import { boxWords } from "./box-words.ts";
 import { addressOf, editOf, folderOf, madeNow, nameOf, type Opened, pictureOf, placed, placeIn, read, save, urlOf, wholePath } from "./files.ts";
 import { FolderBox } from "./folder.tsx";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch, TOOL } from "./frame.tsx";
@@ -44,7 +45,7 @@ function Media({ opened, kind, url, name }: { opened: Opened; kind: "image" | "v
 /** What puts the whole file at `path` on this device, and what became of that. */
 function useDownload(pc: string, pane: string, path: string): { said: string | null; whole: { act: () => void } | { href: string } } {
   const [told, setTold] = useState<{ of: string; said: string | null } | null>(null), href = urlOf(pc, pane, path, { download: "" });
-  const act = (): void => { setTold({ of: href, said: t.downloading }); void download!(href).then((end) => setTold({ of: href, said: end && t.downloaded[end] })); };
+  const act = (): void => { setTold({ of: href, said: boxWords.downloading }); void download!(href).then((end) => setTold({ of: href, said: end && boxWords.downloaded[end] })); };
   return { said: told?.of === href ? told.said : null, whole: download ? { act } : { href } };
 }
 
@@ -84,11 +85,11 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
   const name = nameOf(path), shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
-  const fetched = "act" in whole ? <button type="button" className="text-accent" onClick={whole.act}>{t.download}</button> : <a className="text-accent" href={whole.href} download>{t.download}</a>;
-  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} said={said} {...ends} tools={shown !== null && <Tools pane={pane} path={path} whole={whole} choices={opened?.kind === "other" || !openAlone ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone?.(shown) }]} />}>
+  const fetched = "act" in whole ? <button type="button" className="text-accent" onClick={whole.act}>{boxWords.download}</button> : <a className="text-accent" href={whole.href} download>{boxWords.download}</a>;
+  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} said={said} {...ends} tools={shown !== null && <Tools pane={pane} path={path} whole={whole} choices={opened?.kind === "other" || !openAlone ? [] : [{ icon: ExternalLink, label: boxWords.openAlone, act: () => openAlone?.(shown) }]} />}>
     {!opened || opened.kind === "text" ? <Note>{t.opening}</Note>
       : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}{opened.why === "too_large" && <><br />{fetched}</>}</Note>
-      : opened.kind === "other" ? <Note>{t.notShown}<br />{fetched}</Note>
+      : opened.kind === "other" ? <Note>{boxWords.notShown}<br />{fetched}</Note>
       : <Media opened={opened} kind={opened.kind} url={shown!} name={name} />}
   </Frame>;
 }
@@ -97,7 +98,7 @@ interface Given extends BoxProps { path: string }
 
 function Tools({ pane, path, whole, choices }: Omit<Given, "ends" | "pc"> & { whole: ReturnType<typeof useDownload>["whole"]; choices: readonly Choice[] }) {
   return <More label={t.more} head={path} look={TOOL} trigger={<Ellipsis size={18} />} choices={[
-    ...choices, { icon: Link, label: t.copyPath, act: () => void copy(wholePath(pane, path)) }, { icon: Download, label: t.download, ...whole },
+    ...choices, { icon: Link, label: boxWords.copyPath, act: () => void copy(wholePath(pane, path)) }, { icon: Download, label: boxWords.download, ...whole },
   ]} />;
 }
 
@@ -109,9 +110,9 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
   const from = useCallback((named: string): string => addressOf(pc, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
   const picture = useCallback((named: string): string | null => pictureOf(pc.address, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
   return <Frame icon={FileText} name={nameOf(path)} place={placeIn(pane, path)} said={said} {...ends} tools={<>
-    {reads && <Switch label={nameOf(path)}>{[true, false].map((as) => <button key={String(as)} type="button" className={PART_OF_SWITCH} aria-pressed={read === as} onClick={() => setRead(as)}>{as ? t.reading : t.source}</button>)}</Switch>}
+    {reads && <Switch label={nameOf(path)}>{[true, false].map((as) => <button key={String(as)} type="button" className={PART_OF_SWITCH} aria-pressed={read === as} onClick={() => setRead(as)}>{as ? boxWords.reading : boxWords.source}</button>)}</Switch>}
     {opened.editable && <button type="button" className={TOOL} aria-label={t.edit} title={t.edit} onClick={onEdit}><Pencil size={16} /></button>}
-    <Tools pane={pane} path={path} whole={whole} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], { icon: Copy, label: t.copyAll, act: () => void copy(opened.text) }]} />
+    <Tools pane={pane} path={path} whole={whole} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? boxWords.noWrap : t.wrap, act: () => setWrap(!wrap) }], { icon: Copy, label: t.copyAll, act: () => void copy(opened.text) }]} />
   </>}>
     {read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><PictureAddress.Provider value={picture}><Markdown text={opened.text} /></PictureAddress.Provider></BoxAddress.Provider></article></div>
       : <Source path={path} text={opened.text} wrap={wrap} line={line} />}
@@ -155,10 +156,10 @@ function Editor({ opened, edit, write, settle, setEdit, onSaved, ...given }: Giv
   const drop = (): void => { setEdit(null); settle(edit.text); };
 
   return <Frame icon={Pencil} name={nameOf(path)} place={placeIn(pane, path)} {...ends} tools={<>
-    <button type="button" className="h-8.5 flex-none rounded-md px-3 text-sm text-dim hover:bg-hover touch:h-11" onClick={() => { if (!changed || confirm(t.dropEdit)) drop(); }}>{t.cancel}</button>
-    <button type="button" className="h-8.5 flex-none rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-9" disabled={state === "saving" || !changed} onClick={() => void store(edit.tag)}>{state === "saving" ? t.saving : t.save}</button>
+    <button type="button" className="h-8.5 flex-none rounded-md px-3 text-sm text-dim hover:bg-hover touch:h-11" onClick={() => { if (!changed || confirm(boxWords.dropEdit)) drop(); }}>{t.cancel}</button>
+    <button type="button" className="h-8.5 flex-none rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-9" disabled={state === "saving" || !changed} onClick={() => void store(edit.tag)}>{state === "saving" ? boxWords.saving : boxWords.save}</button>
   </>}>
-    {state && state !== "saving" && <p role="alert" className="flex-none border-b border-hair bg-blocked-soft px-4 py-2 text-sm">{t.notSaved} {t.noFile[state.why as keyof typeof t.noFile] ?? ""}</p>}
+    {state && state !== "saving" && <p role="alert" className="flex-none border-b border-hair bg-blocked-soft px-4 py-2 text-sm">{boxWords.notSaved} {t.noFile[state.why as keyof typeof t.noFile] ?? ""}</p>}
     {theirs && <Both mine={edit.text} theirs={theirs.text} onMine={() => void store(theirs.tag)} onTheirs={() => { drop(); onSaved(theirs); }} onBack={() => setTheirs(null)} />}
     <textarea className={`min-h-0 w-full flex-1 resize-none bg-panel px-4 py-2 font-mono text-sm/5 outline-none touch:text-lg/6 ${narrow ? "" : "whitespace-pre"} ${theirs ? "hidden" : ""}`} aria-label={nameOf(path)} autoFocus={!narrow} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
       value={edit.text} onChange={({ target }) => write({ tag: edit.tag, text: target.value })}
@@ -180,12 +181,12 @@ function apart(one: string, other: string): { from: number; lines: string[] }[] 
 function Both({ mine, theirs, onMine, onTheirs, onBack }: { mine: string; theirs: string; onMine: () => void; onTheirs: () => void; onBack: () => void }) {
   const [own, other] = apart(mine, theirs) as [ReturnType<typeof apart>[number], ReturnType<typeof apart>[number]];
   const button = "min-h-8.5 rounded-md border border-hair-strong px-3 text-sm hover:bg-hover touch:min-h-11";
-  return <div role="alertdialog" aria-label={t.changedMeanwhile} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
-    <p className="font-semibold text-strong">{t.changedMeanwhile}</p>
-    {([[t.yours, own, "bg-done-soft"], [t.onThePc, other, "bg-blocked-soft"]] as const).map(([label, { from, lines }, tint]) => <figure key={label} className="flex-none overflow-hidden rounded-lg border border-hair-strong bg-code">
-      <figcaption className="border-b border-hair bg-code-head px-3 py-1.5 text-xs text-dim">{label} · {t.fromLine(from + 1)}</figcaption>
+  return <div role="alertdialog" aria-label={boxWords.changedMeanwhile} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+    <p className="font-semibold text-strong">{boxWords.changedMeanwhile}</p>
+    {([[boxWords.yours, own, "bg-done-soft"], [boxWords.onThePc, other, "bg-blocked-soft"]] as const).map(([label, { from, lines }, tint]) => <figure key={label} className="flex-none overflow-hidden rounded-lg border border-hair-strong bg-code">
+      <figcaption className="border-b border-hair bg-code-head px-3 py-1.5 text-xs text-dim">{label} · {boxWords.fromLine(from + 1)}</figcaption>
       <pre className={`max-h-60 overflow-auto px-3 py-2 text-sm/5 ${tint}`}>{lines.join("\n") || " "}</pre>
     </figure>)}
-    <div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={onMine}>{t.putMine}</button><button type="button" className={button} onClick={onTheirs}>{t.takeTheirs}</button><button type="button" className={`${button} border-transparent text-dim`} onClick={onBack}>{t.goOnEditing}</button></div>
+    <div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={onMine}>{boxWords.putMine}</button><button type="button" className={button} onClick={onTheirs}>{boxWords.takeTheirs}</button><button type="button" className={`${button} border-transparent text-dim`} onClick={onBack}>{boxWords.goOnEditing}</button></div>
   </div>;
 }

@@ -1,6 +1,9 @@
 import { settings } from "./settings.ts";
 
-/** Every word a person reads, in the languages there are. A new language is one more of these; what is missing is English. */
+/**
+ * The words of the first page, in the languages there are. A new language is one more of these; what is missing is English.
+ * Those that only a part says which comes later stand beside it, in a file like box/box-words.ts: the first page is to stay small.
+ */
 const en = {
   connection: { connecting: "Connecting…", live: "Connected", lost: "No connection", signed_out: "No connection", off: "No connection", update: "Update Ovis there to see it here", refused: "Does not let this PC in any more" }, lastSeen: (when: string) => `Last seen ${when}`,
   host: "Host", ways: { address: "Address" } as Readonly<Record<string, string>>, updateOvis: "Update Ovis", updatesOvis: "Updating Ovis there…", notUpdated: "Ovis there could not be updated.",
@@ -8,23 +11,9 @@ const en = {
   workspaces: "Workspaces", worktreesOf: (name: string) => `Worktrees of ${name}`, agents: "Agents", hideList: "Hide workspace list", showList: "Show workspace list", listWidth: "Width of the list. Drag it, or double-click to put it back", agentsHeight: "Height of the agents. Drag it, or double-click to put it back", ready: (n: number) => `+${n} ready`, nothingOpen: "Nothing is open on this PC.",
   nothingFound: "Nothing found.", search: "Search", settings: "Settings", back: "Back", backWaiting: (n: number) => `Back, ${n} waiting elsewhere`,
   question: "Question", done: "Done", stopped: "Stopped on an error", terminal: "Terminal", chat: "Chat", notHandedOver: "Not delivered", unsent: "Not sent yet",
-  usage: "Subscription usage", counts: { left: "Remaining", used: "Used" }, counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, readAgain: "Refresh",
-  sortAccounts: "Sort accounts", sorts: { manual: "Saved order", remaining: "Most left", used: "Most used" }, readFrom: "Read usage from", allPcs: "All PCs", noAccounts: "No accounts yet.",
-  spans: { session: "Session", day: "Daily", week: "Weekly", month: "Monthly" }, resetsIn: (time: string) => `Resets in ${time}`, resetSince: "Reset since last read", modelLimits: "Model limits", noLimits: "No limits reported",
-  extraUse: "Usage credits", credits: "Credits", creditsLeft: (n: string) => `${n} credits`, available: "Available", unlimited: "Unlimited", spent: (sum: string) => `${sum} spent`, readOn: (pc: string, when: string) => `Read on ${pc}, ${when}`,
-  usageProblem: { signed_out: (name: string) => `Sign-in expired. Open ${name} to renew it.`, locked: () => "The server cannot open the keychain holding this sign-in.", failed: (name: string) => `Could not read ${name}'s usage.`,
-    slow_down: (name: string) => `${name} asked to slow down. These are the last numbers.`, down: (name: string) => `${name} is busy or down. Try again later.`, timeout: (name: string) => `${name} took too long to answer.`,
-    offline: (name: string) => `This PC could not connect to ${name}.`, unreadable: (name: string) => `${name} sent an answer Ovis cannot read.`, hub: () => "Hub could not read this account." },
-  parts: {} as Readonly<Record<string, string>>, spare: "Limit resets", spareLeft: (n: number) => `${n} left`, endsIn: (time: string) => `Expires in ${time}`,
-  // signing in again
-  signInOver: "Sign-in expired.", signInAgain: "Sign in again", signInAgainTo: (name: string) => `Sign in again to ${name}`, signInTo: (name: string) => `Sign in to ${name}`,
-  signInStarts: "Starting the sign-in on this PC…", signInPage: (name: string) => `Waiting for ${name} to show its sign-in page…`, openAndSignIn: "Open the sign-in page and sign in.", openSignInPage: "Open sign-in page",
-  enterCode: "Enter this one-time code there:", copyCode: "Copy the code", waitsForPage: "Waiting for the page to approve it…", pasteCode: "Paste the code the page shows", sendCode: "Send code", codeFailed: "Could not send the code",
-  codeAgain: "The sign-in asked for the code again. Paste it once more.", signInEnds: "Finishing the sign-in…", signedIn: (account: string | null) => account ? `Signed in as ${account}.` : "Signed in.",
-  notSignedIn: "The sign-in ended without signing in. Try again, or sign in from a terminal.", signInFailed: "Could not start account sign-in", signInLost: "Could not follow the sign-in. Choose Open terminal to try there.",
-  signInSlow: "The sign-in is taking too long. Choose Open terminal to try there.", onlyWatches: "This device can only watch.", onlyInTerminal: "This version signs in only in its terminal. Open it to finish.", inTerminal: "Open terminal", finish: "Done",
-  justNow: "just now", ago: (time: string) => `${time} ago`,
-  minutes: (n: number) => `${n}m`, hours: (n: number) => `${n}h`, days: (n: number) => `${n}d`, yesterday: "yesterday",
+  usage: "Subscription usage", counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent,
+  spans: { session: "Session", day: "Daily", week: "Weekly", month: "Monthly" },
+  onlyWatches: "This device can only watch.", minutes: (n: number) => `${n}m`, hours: (n: number) => `${n}h`, days: (n: number) => `${n}d`,
   working: "Working", background: "Background",
   gone: "This terminal is not open any more.", pick: "Pick an agent on the left.",
   more: "More", nextWaiting: "Open the next one that waits", toFace: { terminal: "Switch to the terminal", chat: "Switch to the chat" }, copyLink: "Copy link", openInOld: "Open in the old Ovis", toEarlier: "Back to the earlier screens",
@@ -40,7 +29,7 @@ const en = {
   seeTerminal: "See the terminal", wholeQuestion: "Whole question", answerInTerminal: "Ovis cannot read this dialog. Answer it in the terminal.", unreadable: "Ovis cannot read this dialog.", ownWords: "Say it in your own words", submit: "Send answer",
   sending: "Sending…", waitsForConnection: "No connection. Goes out as soon as there is one, within 15 minutes.",
   answerGone: "Too late: the question was gone. Nothing was typed.", answerUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.",
-  answerExpired: "No connection for 15 minutes, so this answer was dropped. If the question is still there, answer it again.", answerRefused: "Not answered. Nothing was typed.", dismiss: "Dismiss", answered: "Answered",
+  answerExpired: "No connection for 15 minutes, so this answer was dropped. If the question is still there, answer it again.", answerRefused: "Not answered. Nothing was typed.", dismiss: "Dismiss",
   // the chat
   loading: "Reading the conversation…", empty: "Nothing said yet.", older: "Show earlier messages", chatFailed: "The conversation could not be read.", tryAgain: "Try again",
   fromScreen: "No record of this conversation was found. This is the terminal's text.", toEnd: "To the newest", newBelow: "New below",
@@ -69,22 +58,13 @@ const en = {
   edit: "Edit", cancel: "Cancel",
   alerts: "Alerts on this device", alertsOn: "Alerts are on.", alertsOff: "Alerts are off.", alertsBlocked: "This browser does not allow alerts from Ovis.", alertsFailed: "The alerts could not be turned on.",
   // files and what changed
-  files: "Files", changes: "Changed files", opening: "Opening…", notLoaded: "This part of Ovis did not load.", folderAbove: "Folder above", findFile: "Find a file by its name", newFile: "New file", newFolder: "New folder", nameOfNew: "Name, or folder/name", showHidden: "Show hidden files", hideHidden: "Hide hidden files", onlyHidden: "Only hidden files", notMade: "This could not be made.", noneNamed: "No matching files.", bestNamed: (n: number) => `Only the best ${n} are looked at. Type more of the name.`, emptyFolder: "Empty", andMore: "There are more.", openFile: (name: string) => `Open ${name}`,
-  notCommitted: "Not committed", wholeBranch: "Whole branch", nothingChanged: "Nothing has changed.", what: { new: "New", added: "Added", changed: "Changed", renamed: "Renamed", deleted: "Deleted", conflict: "In conflict" },
-  reading: "Read", source: "Source", noWrap: "Do not wrap lines", copyAll: "Copy all of it", copyPath: "Copy path", download: "Download", openAlone: "Open in a tab of its own", notShown: "Ovis cannot show this file.",
-  changedFiles: (n: number) => `Changed files ${n}`, unchanged: (n: number) => `${n} unchanged ${n === 1 ? "line" : "lines"}`,
-  downloading: "Downloading…", downloaded: { saved: "Saved to Downloads.", again: "The file is here. Press Download once more.", too_large: "Too large to save on the phone. Download it on the PC.", update: "Update the Ovis app to download files.", failed: "Could not save the file." },
+  files: "Files", changes: "Changed files", opening: "Opening…", notLoaded: "This part of Ovis did not load.", folderAbove: "Folder above", andMore: "There are more.",
+  what: { new: "New", added: "Added", changed: "Changed", renamed: "Renamed", deleted: "Deleted", conflict: "In conflict" }, copyAll: "Copy all of it", changedFiles: (n: number) => `Changed files ${n}`,
   // new work
   newWork: "New work", newIn: (name: string) => `New tab in ${name}`, newHere: "New tab here", pc: "PC", folder: "Folder", browse: "Browse", recentFolders: "Recent folders", agent: "Agent", onlyTerminal: "Terminal only", lookingForAgents: "Looking for the agents on this PC…",
   goOnWith: "Go on with an earlier conversation", openNow: "open now", start: "Start", startAnyway: "Start all the same", starting: "Starting…", maybeStarted: "No answer from the PC. It may have started all the same: look in the list first.", startedAndGone: "It started, but its terminal is not there. It may have ended at once.",
   maybeClosed: "No answer from the PC. It may be closed already.", goneWorkspace: "This workspace is not open any more.", closeWorkspace: "Close workspace", closing: "Closing…", closeWhat: (name: string) => `Close ${name}?`, closesAll: (n: number) => `${n === 1 ? "The terminal in it ends" : `All ${n} terminals in it end`}, with the agents and programs that run there. Files and conversations stay.`,
-  // a note on a changed line
-  lineAt: { added: (n: number) => `Added line ${n}`, removed: (n: number) => `Removed line ${n}`, unchanged: (n: number) => `Unchanged line ${n}` }, pickLine: "Pick a line to add a note.", pickByKeys: "Arrow keys pick one, Enter writes.", addNote: "Add a note", note: "Note",
-  aboutThisLine: "What should the agent know about this line?", addToMessage: "Add to next message", noteAdded: (chat: string) => `Note added. It goes first in your next message to “${chat}”.`, noteNotKept: "This note could not be saved on this device.",
-  close: "Close", pin: "Keep it here", unpin: "Do not keep it here", widthOfBoxes: "Width of the boxes. Drag it, or double-click to put it back",
-  webPage: "Web page", reload: "Load again", whichPage: "Address on this PC", onlyLocalPages: "Only a page this PC serves opens here, such as localhost:5173.", notFramed: "This page comes over http, and a browser does not show it inside Ovis, which came over https.", onOtherPc: (name: string) => `Only ${name} itself reaches this page.`,
-  save: "Save", saving: "Saving…", notSaved: "Not saved.", dropEdit: "Drop what you changed?",
-  changedMeanwhile: "This file has changed on the PC meanwhile. Which one shall stay?", yours: "Yours", onThePc: "On the PC", fromLine: (n: number) => `from line ${n}`, putMine: "Save mine over it", takeTheirs: "Take the PC's, drop mine", goOnEditing: "Go on editing",
+  close: "Close", webPage: "Web page",
   noFile: {
     connection: "No connection.", failed: "This could not be read.", not_found: "There is no such file.", secret: "Ovis does not open keys, passwords and its own records.", too_large: "This text is too long to show here.",
     not_allowed: "The PC does not allow it.", exists: "Something of this name is there already.", invalid: "This is no name for a file or a folder.", linked: "This file has a second name on the disk, so Ovis does not open it.", no_file: "This is no ordinary file.", moved: "The file was replaced just now. Try again.",
@@ -116,23 +96,9 @@ const ko: Words = {
   workspaces: "워크스페이스", worktreesOf: (name) => `${name}의 워크트리`, agents: "에이전트", hideList: "워크스페이스 목록 숨기기", showList: "워크스페이스 목록 보이기", listWidth: "목록 너비. 끌어서 바꾸고, 두 번 누르면 처음대로", agentsHeight: "에이전트 칸 높이. 끌어서 바꾸고, 두 번 누르면 처음대로", ready: (n) => `+${n} 준비됨`, nothingOpen: "이 PC에 열린 것이 없어요.",
   nothingFound: "찾은 것이 없어요.", search: "찾기", settings: "설정", back: "뒤로", backWaiting: (n) => `뒤로, 다른 곳에서 ${n}개가 기다려요`,
   question: "질문", done: "끝남", stopped: "오류로 멈춤", terminal: "터미널", chat: "채팅", notHandedOver: "전달 안 됨", unsent: "아직 안 보냄",
-  usage: "구독 사용량", counts: { left: "남은 양", used: "사용량" }, counted: (percent, count) => count === "left" ? `${percent} 남음` : percent, readAgain: "새로 고침",
-  sortAccounts: "계정 정렬", sorts: { manual: "기본 순서", remaining: "여유 순", used: "사용량 순" }, readFrom: "사용량 출처 PC", allPcs: "모든 PC", noAccounts: "아직 계정이 없어요.",
-  spans: { session: "세션", day: "일간", week: "주간", month: "월간" }, resetsIn: (time) => `${time} 후 초기화`, resetSince: "마지막 확인 뒤 초기화됨", modelLimits: "모델별 한도", noLimits: "보고된 한도 없음",
-  extraUse: "사용 크레딧", credits: "크레딧", creditsLeft: (n) => `${n} 크레딧`, available: "사용 가능", unlimited: "무제한", spent: (sum) => `${sum} 사용`, readOn: (pc, when) => `${pc}에서 읽음, ${when}`,
-  usageProblem: { signed_out: (name) => `로그인이 만료되었습니다. 갱신하려면 ${name}에서 다시 로그인하세요.`, locked: () => "서버가 이 로그인 정보가 든 키체인을 열 수 없습니다.", failed: (name) => `${name} 사용량을 읽지 못했습니다.`,
-    slow_down: (name) => `${name}에서 요청 속도 제한을 걸었습니다. 마지막으로 읽은 값입니다.`, down: (name) => `${name} 서버가 바쁘거나 멈췄습니다. 잠시 뒤 다시 시도하세요.`, timeout: (name) => `${name} 응답 시간이 초과되었습니다.`,
-    offline: (name) => `이 PC에서 ${name}에 연결하지 못했습니다.`, unreadable: (name) => `${name}에서 Ovis가 읽을 수 없는 응답이 왔습니다.`, hub: () => "허브에서 이 계정을 읽지 못했습니다." },
-  parts: { "Cursor models": "Cursor 모델", "Other models": "기타 모델" }, spare: "한도 초기화권", spareLeft: (n) => `${n}회 남음`, endsIn: (time) => `${time} 후 만료`,
-  // signing in again
-  signInOver: "로그인이 만료되었습니다.", signInAgain: "다시 로그인", signInAgainTo: (name) => `${name}에 다시 로그인`, signInTo: (name) => `${name}에 로그인`,
-  signInStarts: "이 PC에서 로그인을 시작하는 중…", signInPage: (name) => `${name}이(가) 로그인 페이지를 보여 주기를 기다리는 중…`, openAndSignIn: "로그인 페이지를 열고 로그인하세요.", openSignInPage: "로그인 페이지 열기",
-  enterCode: "그 페이지에 이 일회용 코드를 입력하세요:", copyCode: "코드 복사", waitsForPage: "페이지에서 승인하기를 기다리는 중…", pasteCode: "페이지에 표시된 코드를 붙여 넣으세요", sendCode: "코드 보내기", codeFailed: "코드를 보내지 못했습니다",
-  codeAgain: "로그인에서 코드를 다시 요청했습니다. 한 번 더 붙여 넣으세요.", signInEnds: "로그인을 마무리하는 중…", signedIn: (account) => account ? `${account}(으)로 로그인했습니다.` : "로그인했습니다.",
-  notSignedIn: "로그인하지 않은 채 끝났습니다. 다시 시도하거나 터미널에서 로그인하세요.", signInFailed: "계정 로그인을 시작하지 못했습니다", signInLost: "로그인 진행 상황을 따라갈 수 없습니다. 터미널 열기를 선택해 그곳에서 시도하세요.",
-  signInSlow: "로그인이 너무 오래 걸립니다. 터미널 열기를 선택해 그곳에서 시도하세요.", onlyWatches: "이 기기는 보기만 할 수 있습니다.", onlyInTerminal: "이 버전은 터미널에서만 로그인합니다. 터미널을 열어 마무리하세요.", inTerminal: "터미널 열기", finish: "완료",
-  justNow: "방금", ago: (time) => `${time} 전`,
-  minutes: (n) => `${n}분`, hours: (n) => `${n}시간`, days: (n) => `${n}일`, yesterday: "어제",
+  usage: "구독 사용량", counted: (percent, count) => count === "left" ? `${percent} 남음` : percent,
+  spans: { session: "세션", day: "일간", week: "주간", month: "월간" },
+  onlyWatches: "이 기기는 보기만 할 수 있습니다.", minutes: (n) => `${n}분`, hours: (n) => `${n}시간`, days: (n) => `${n}일`,
   working: "일하는 중", background: "백그라운드",
   gone: "이 터미널은 이제 없어요.", pick: "왼쪽에서 에이전트를 고르세요.",
   more: "더 보기", nextWaiting: "다음 응답 필요 패널 열기", toFace: { terminal: "터미널로 바꾸기", chat: "채팅으로 바꾸기" }, copyLink: "링크 복사", openInOld: "이전 Ovis에서 열기", toEarlier: "이전 화면으로 돌아가기",
@@ -146,7 +112,7 @@ const ko: Words = {
   seeTerminal: "터미널에서 보기", wholeQuestion: "질문 전체", answerInTerminal: "Ovis가 읽지 못하는 질문이에요. 터미널에서 답하세요.", unreadable: "Ovis가 읽지 못하는 질문이에요.", ownWords: "직접 써서 답하기", submit: "답 보내기",
   sending: "보내는 중…", waitsForConnection: "연결이 없어요. 15분 안에 연결되면 보내요.",
   answerGone: "늦었어요. 질문이 이미 사라져서 아무것도 입력하지 않았어요.", answerUnclear: "입력했지만 받아들여졌는지 알 수 없어요. 터미널을 보세요.",
-  answerExpired: "15분 동안 연결이 없어 이 답을 버렸어요. 질문이 아직 있으면 다시 답하세요.", answerRefused: "답하지 못했어요. 아무것도 입력하지 않았어요.", dismiss: "닫기", answered: "답함",
+  answerExpired: "15분 동안 연결이 없어 이 답을 버렸어요. 질문이 아직 있으면 다시 답하세요.", answerRefused: "답하지 못했어요. 아무것도 입력하지 않았어요.", dismiss: "닫기",
   loading: "대화를 읽는 중…", empty: "아직 나눈 말이 없어요.", older: "이전 대화 보기", chatFailed: "대화를 읽지 못했어요.", tryAgain: "다시 해 보기",
   fromScreen: "이 대화의 기록을 찾지 못해 터미널의 글을 보여 줘요.", toEnd: "맨 아래로", newBelow: "새 메시지",
   seconds: (n) => `${n}초`, workingNow: "작업 중…", needsYou: "응답 필요", did: { edit: "편집함", write: "작성함", read: "읽음", command: "실행함" }, does: { edit: "편집 중", write: "작성 중", read: "읽는 중", command: "실행 중" }, wrap: "줄 바꿈",
@@ -171,20 +137,12 @@ const ko: Words = {
   },
   edit: "고치기", cancel: "취소",
   alerts: "이 기기의 알림", alertsOn: "알림을 켰어요.", alertsOff: "알림을 껐어요.", alertsBlocked: "이 브라우저가 Ovis의 알림을 막고 있어요.", alertsFailed: "알림을 켜지 못했어요.",
-  files: "파일", changes: "바뀐 파일", opening: "여는 중…", notLoaded: "Ovis의 이 부분을 불러오지 못했어요.", folderAbove: "위 폴더", findFile: "파일 이름으로 찾기", newFile: "새 파일", newFolder: "새 폴더", nameOfNew: "이름, 또는 폴더/이름", showHidden: "숨김 파일 보기", hideHidden: "숨김 파일 숨기기", onlyHidden: "숨김 파일만 있음", notMade: "만들지 못했어요.", noneNamed: "맞는 파일이 없어요.", bestNamed: (n) => `가장 잘 맞는 ${n}개까지만 봐요. 이름을 더 적어 보세요.`, emptyFolder: "비어 있음", andMore: "더 있어요.", openFile: (name) => `${name} 열기`,
-  notCommitted: "커밋 전", wholeBranch: "브랜치 전체", nothingChanged: "바뀐 것이 없어요.", what: { new: "새 파일", added: "추가됨", changed: "바뀜", renamed: "이름 바뀜", deleted: "지워짐", conflict: "충돌" },
-  reading: "읽기", source: "원문", noWrap: "줄 바꿈 끄기", copyAll: "전체 복사", copyPath: "경로 복사", download: "내려받기", openAlone: "새 탭에서 열기", notShown: "Ovis가 보여 줄 수 없는 파일이에요.",
-  changedFiles: (n) => `바뀐 파일 ${n}`, unchanged: (n) => `그대로인 줄 ${n}개`,
-  downloading: "내려받는 중…", downloaded: { saved: "다운로드 폴더에 저장했어요.", again: "파일을 받았어요. 내려받기를 한 번 더 눌러 주세요.", too_large: "휴대폰에 저장하기에는 너무 커요. PC에서 내려받으세요.", update: "Ovis 앱을 업데이트하면 파일을 내려받을 수 있어요.", failed: "파일을 저장하지 못했어요." },
+  files: "파일", changes: "바뀐 파일", opening: "여는 중…", notLoaded: "Ovis의 이 부분을 불러오지 못했어요.", folderAbove: "위 폴더", andMore: "더 있어요.",
+  what: { new: "새 파일", added: "추가됨", changed: "바뀜", renamed: "이름 바뀜", deleted: "지워짐", conflict: "충돌" }, copyAll: "전체 복사", changedFiles: (n) => `바뀐 파일 ${n}`,
   newWork: "새 작업", newIn: (name) => `${name}에 새 탭`, newHere: "여기에 새 탭", pc: "PC", folder: "폴더", browse: "찾아보기", recentFolders: "최근 폴더", agent: "에이전트", onlyTerminal: "터미널만", lookingForAgents: "이 PC에 있는 에이전트를 찾는 중…",
   goOnWith: "이전 대화 이어서 하기", openNow: "열려 있음", start: "시작", startAnyway: "그래도 시작", starting: "시작하는 중…", maybeStarted: "PC가 답하지 않았어요. 그래도 시작됐을 수 있으니 먼저 목록을 보세요.", startedAndGone: "시작했지만 터미널이 보이지 않아요. 바로 끝났을 수 있어요.",
   maybeClosed: "PC가 답하지 않았어요. 이미 닫혔을 수도 있어요.", goneWorkspace: "이 워크스페이스는 이제 없어요.", closeWorkspace: "워크스페이스 닫기", closing: "닫는 중…", closeWhat: (name) => `${name} 닫기`, closesAll: (n) => `안에 있는 터미널 ${n}개와 거기서 돌던 에이전트, 프로그램이 모두 끝나요. 파일과 대화 기록은 남아요.`,
-  lineAt: { added: (n) => `추가된 줄 ${n}`, removed: (n) => `삭제된 줄 ${n}`, unchanged: (n) => `변경 없는 줄 ${n}` }, pickLine: "메모할 줄을 선택하세요.", pickByKeys: "화살표 키로 고르고 Enter로 씁니다.", addNote: "메모 추가", note: "메모",
-  aboutThisLine: "이 줄에 대해 에이전트가 알아야 할 점은?", addToMessage: "다음 메시지에 추가", noteAdded: (chat) => `메모를 추가했습니다. “${chat}”에 보내는 다음 메시지 맨 앞에 들어갑니다.`, noteNotKept: "이 기기에 메모를 저장할 수 없습니다.",
-  close: "닫기", pin: "여기에 고정", unpin: "고정 풀기", widthOfBoxes: "상자 너비. 끌어서 바꾸고, 두 번 누르면 처음대로",
-  webPage: "웹 페이지", reload: "다시 불러오기", whichPage: "이 PC에서의 주소", onlyLocalPages: "이 PC가 띄운 페이지만 여기서 열려요. 예: localhost:5173", notFramed: "http로 오는 페이지라서, https로 연 Ovis 안에는 브라우저가 보여 주지 않아요.", onOtherPc: (name) => `${name}에서만 열리는 페이지예요.`,
-  save: "저장", saving: "저장하는 중…", notSaved: "저장하지 못했어요.", dropEdit: "고친 내용을 버릴까요?",
-  changedMeanwhile: "그사이 PC에서 이 파일이 바뀌었어요. 어느 쪽을 남길까요?", yours: "내가 고친 것", onThePc: "PC에 있는 것", fromLine: (n) => `${n}번째 줄부터`, putMine: "내 것으로 저장", takeTheirs: "PC의 것을 쓰고 내 것은 버리기", goOnEditing: "계속 고치기",
+  close: "닫기", webPage: "웹 페이지",
   noFile: {
     connection: "연결이 없어요.", failed: "읽지 못했어요.", not_found: "그런 파일이 없어요.", secret: "키, 비밀번호, Ovis의 기록은 열지 않아요.", too_large: "여기서 보기에는 너무 긴 글이에요.",
     not_allowed: "PC가 허락하지 않아요.", exists: "같은 이름이 이미 있어요.", invalid: "파일이나 폴더에 쓸 수 없는 이름이에요.", linked: "디스크에 이름이 둘인 파일이라 Ovis가 열지 않아요.", no_file: "보통 파일이 아니에요.", moved: "파일이 방금 다른 것으로 바뀌었어요. 다시 해 보세요.",
@@ -216,19 +174,8 @@ export const lasted = (ms: number): string | null =>
   ms < MINUTE ? null : ms < HOUR ? t.minutes(Math.floor(ms / MINUTE)) : ms < DAY ? t.hours(Math.floor(ms / HOUR)) : t.days(Math.floor(ms / DAY));
 /** The same as the list has room for it. */
 export const age = (ms: number): string => ms < MINUTE ? "<1m" : ms < HOUR ? `${Math.floor(ms / MINUTE)}m` : ms < DAY ? `${Math.floor(ms / HOUR)}h` : `${Math.floor(ms / DAY)}d`;
-/** How long ago something was read, which is good for two minutes. */
-export const since = (at: number, now: number): string => now - at < 2 * MINUTE ? t.justNow : t.ago(lasted(now - at)!);
-/** How long until then, in two steps: `2h 5m`, `3d 4h`. */
-export function until(at: number, now: number): string {
-  const minutes = Math.ceil((at - now) / MINUTE), hours = Math.floor(minutes / 60);
-  return minutes < 60 ? t.minutes(minutes) : hours < 24 ? `${t.hours(hours)} ${t.minutes(minutes % 60)}` : `${t.days(Math.floor(hours / 24))} ${t.hours(hours % 24)}`;
-}
 /** Under one percent the first place after the point counts: it is not nothing. */
 export const percent = (value: number): string => `${value > 0 && value < 1 ? value.toFixed(1) : Math.round(value)}%`;
-/** Money, or credits of a service's own. */
-export function amount(sum: number, currency: string | null): string {
-  try { return new Intl.NumberFormat(language, currency ? { style: "currency", currency } : { maximumFractionDigits: 0 }).format(sum); } catch { return `${sum} ${currency}`; }
-}
 /** The clock's time today, with the day before that. */
 export const clock = (at: number): string => new Intl.DateTimeFormat(language,
   Date.now() - at < DAY / 2 ? { hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at);

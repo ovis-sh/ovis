@@ -6,6 +6,7 @@ import { stands } from "../moves.ts";
 import type { PcView } from "../pc.ts";
 import { paneOf } from "../pcs.ts";
 import { t } from "../words.ts";
+import { boxWords } from "./box-words.ts";
 import { FileBox } from "./file.tsx";
 import { fixed } from "./files.ts";
 import { ChangesBox } from "./changes.tsx";
@@ -25,7 +26,7 @@ export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
 export function Boxes({ pc, pane: beside, workspace, boxes, busy }: { pc: PcView; pane: Pane; workspace: string; boxes: readonly Open[]; busy: RefObject<Set<number>> }) {
   const [size, resize] = useSize("ovis:next-beside-boxes");
   return <>
-    <Edge way="across" label={t.widthOfBoxes} size={size} least={280} most={(room) => room * 3 / 4} resize={resize}
+    <Edge way="across" label={boxWords.widthOfBoxes} size={size} least={280} most={(room) => room * 3 / 4} resize={resize}
       className="peer relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-1 before:w-2 after:absolute after:top-1/2 after:-left-0.5 after:h-9 after:w-1 after:-translate-y-1/2 after:rounded-full hover:after:bg-accent focus-visible:after:bg-accent active:after:bg-accent" />
     {/* a page in a box would take the pointer from the edge */}
     <div style={{ width: size === null ? "50%" : `clamp(25%, 100% - ${size}px, 75%)` }} className="flex flex-none flex-col overflow-x-hidden overflow-y-auto bg-chrome pr-0.75 peer-active:pointer-events-none">
@@ -36,7 +37,7 @@ export function Boxes({ pc, pane: beside, workspace, boxes, busy }: { pc: PcView
 
 function OneBox({ pc, pane, workspace, box: { id, at, pinned, was }, busy }: { pc: PcView; pane: Pane; workspace: string; box: Open; busy: RefObject<Set<number>> }) {
   const editing = useCallback((on: boolean): void => { if (on) busy.current.add(id); else busy.current.delete(id); }, [id]);
-  const pin = pinned ? t.unpin : t.pin;
+  const pin = pinned ? boxWords.unpin : boxWords.pin;
   return <div ref={stands} data-box={id} className="flex min-h-48 flex-1 basis-0 flex-col rounded-md p-0.75">
     <Box pc={pc} pane={pane} at={at} ends={{
       editing, show: (at) => change(workspace, (all) => all.map((box) => box.id === id ? { ...box, at } : box)),

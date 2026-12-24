@@ -4,6 +4,7 @@ import type { Changes } from "../../protocol/v1.ts";
 import type { Token } from "../chat/code.tsx";
 import { TOOL } from "../parts.tsx";
 import { t } from "../words.ts";
+import { boxWords } from "./box-words.ts";
 import { folderOf, linkToFile, nameOf, patchOf, read, SIGNS } from "./files.ts";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
 import { LineNotes } from "./line-notes.tsx";
@@ -22,7 +23,7 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
   // the first one is open at once
   const file = files?.find(({ path }) => path === chosen) ?? files?.[0];
   const count = (which: "added" | "removed"): number => files?.reduce((sum, file) => sum + (file[which] ?? 0), 0) ?? 0;
-  const all = !changes ? <Note>{t.opening}</Note> : !files || "why" in changes ? <Note>{why("why" in changes ? changes.why : "failed")}</Note> : !file ? <Note>{t.nothingChanged}</Note> : <>
+  const all = !changes ? <Note>{t.opening}</Note> : !files || "why" in changes ? <Note>{why("why" in changes ? changes.why : "failed")}</Note> : !file ? <Note>{boxWords.nothingChanged}</Note> : <>
       <ul className="max-h-[38%] min-h-0 flex-initial overflow-y-auto overscroll-contain border-b border-hair px-safe-1.5 pb-1.5" aria-label={t.changes}>{files.map((one) => {
         const [letter, tint] = SIGNS[one.what] ?? [], on = one === file, href = linkToFile(pc, pane.id, `${changes.root}/${one.path}`);
         return <li key={one.path} className={`flex items-center rounded-md ${on ? "bg-row" : "hover:bg-row-hover"}`}>
@@ -32,13 +33,13 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
             {letter && <b className={`flex-none font-mono text-xs font-semibold ${tint}`} title={t.what[one.what]}>{letter}</b>}
             {one.added !== null && one.removed !== null && <Counts added={one.added} removed={one.removed} />}
           </button>
-          {on && one.what !== "deleted" && <a className={`${TOOL} size-8 text-dim`} href={href} aria-label={t.openFile(nameOf(one.path))} title={t.openFile(nameOf(one.path))}><ExternalLink size={14} /></a>}
+          {on && one.what !== "deleted" && <a className={`${TOOL} size-8 text-dim`} href={href} aria-label={boxWords.openFile(nameOf(one.path))} title={boxWords.openFile(nameOf(one.path))}><ExternalLink size={14} /></a>}
         </li>;
       })}{changes.cut && <li className="p-2 text-sm text-dim">{t.andMore}</li>}</ul>
       <Patch key={JSON.stringify([changes.from, file.was, file.path])} pc={pc} pane={pane} changes={changes} file={file} />
   </>;
   return <Frame icon={GitCompare} name={files?.length ? t.changedFiles(files.length) : t.changes} place={files?.length ? <Counts added={count("added")} removed={count("removed")} /> : undefined} {...ends}
-    tools={<Switch label={t.changes}>{[false, true].map((of) => <button key={String(of)} type="button" className={PART_OF_SWITCH} aria-pressed={branch === of} onClick={() => setBranch(of)}>{of ? t.wholeBranch : t.notCommitted}</button>)}</Switch>}>
+    tools={<Switch label={t.changes}>{[false, true].map((of) => <button key={String(of)} type="button" className={PART_OF_SWITCH} aria-pressed={branch === of} onClick={() => setBranch(of)}>{of ? boxWords.wholeBranch : boxWords.notCommitted}</button>)}</Switch>}>
     {/* without an agent nobody would read a note */}
     {pane.agent && !pc.watch ? <LineNotes key={pane.id} pc={pc} pane={pane} ends={ends} changes={changes && "files" in changes ? changes : null} path={file?.path} was={file?.was}>{all}</LineNotes> : all}
   </Frame>;
@@ -59,7 +60,7 @@ function Patch({ pc, pane, changes, file }: Pick<BoxProps, "pc" | "pane"> & { ch
     // read anew with each list, as the number of its lines may be the same after another change
   }, [changes, whole]);
   if (!found) return <Note>{t.opening}</Note>;
-  if ("why" in found) return <Note>{found.why ? why(found.why) : t.notShown}</Note>;
+  if ("why" in found) return <Note>{found.why ? why(found.why) : boxWords.notShown}</Note>;
   return "whole" in found ? <Source path={file.path} text={found.whole} wrap line={null} added /> : <Hunks path={file.path} patch={found.patch} whole={file.what === "deleted" ? null : whole} />;
 }
 
@@ -67,7 +68,7 @@ function Hunks({ path, patch, whole }: { path: string; patch: string; whole: (()
   const hunks = useMemo(() => hunksOf(patch), [patch]);
   const texts = useMemo(() => hunks.flatMap(({ lines }) => (["-", "+"] as const).map((but) => lines.filter(({ sign }) => sign !== but).map(({ text }) => text).join("\n"))), [hunks]);
   const colours = useColours(path, texts);
-  if (hunks.length === 0) return <Note>{t.notShown}</Note>;
+  if (hunks.length === 0) return <Note>{boxWords.notShown}</Note>;
   return <Lines most={Math.max(...hunks.map(({ after }) => after))} wrap label={nameOf(path)}>
     {hunks.map((hunk, i) => <OneHunk key={`${hunks[i - 1]?.after} ${hunk.from}`} hunk={hunk} before={hunks[i - 1]?.after ?? 1} now={colours?.[2 * i]} old={colours?.[2 * i + 1]} whole={whole} />)}
   </Lines>;
@@ -92,7 +93,7 @@ function OneHunk({ hunk: { from, lines }, before, now, old, whole }: { hunk: Hun
       const all = text?.split("\n"), now = lines.flatMap(({ sign, text }) => sign === "-" ? [] : [text]);
       // written again since: its lines stand elsewhere now, and the list is about to tell
       if (all && now.every((line, i) => all[from - 1 + i] === line)) setBetween(all.slice(before - 1, from - 1));
-    }, () => {}); }}><ChevronRight size={13} />{t.unchanged(from - before)}</button>}
+    }, () => {}); }}><ChevronRight size={13} />{boxWords.unchanged(from - before)}</button>}
     <Parts count={lines.length} line={line} />
   </>;
 }

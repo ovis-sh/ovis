@@ -8,7 +8,8 @@ import { SignIn } from "./signin.tsx";
 import { Mark } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { fetch } from "./way.ts";
-import { amount, clock, percent, since, t, until } from "./words.ts";
+import { amount, since, until, words } from "./limits-words.ts";
+import { clock, percent, t } from "./words.ts";
 
 /** What a finger presses is larger than what it sees. */
 const SMALL = "relative flex h-6 flex-none items-center rounded-sm text-xs font-medium text-dim hover:bg-hover hover:text-text touch:after:absolute touch:after:-inset-x-1 touch:after:-inset-y-2.5 touch:after:content-['']";
@@ -44,14 +45,14 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
               <header className="flex items-center gap-1 touch:gap-2">
                 <Popover.Title className="mr-auto min-w-0 truncate text-sm/tight font-semibold tracking-tight text-strong">{t.usage}</Popover.Title>
                 {pcs.length > 1 && <Source pcs={pcs} source={shown.length === pcs.length ? "*" : shown[0]!.address} change={change} />}
-                <button type="button" className={`${SMALL} border border-hair px-2`} onClick={() => change({ count: chosen.count === "left" ? "used" : "left" })}>{t.counts[chosen.count]}</button>
-                <button type="button" className={`${SMALL} w-6 justify-center`} aria-label={t.readAgain} title={t.readAgain} aria-busy={asking} onClick={() => { if (!asking) askAgain(); }}><RefreshCw size={12} className={asking ? "animate-spin" : ""} /></button>
+                <button type="button" className={`${SMALL} border border-hair px-2`} onClick={() => change({ count: chosen.count === "left" ? "used" : "left" })}>{words.counts[chosen.count]}</button>
+                <button type="button" className={`${SMALL} w-6 justify-center`} aria-label={words.readAgain} title={words.readAgain} aria-busy={asking} onClick={() => { if (!asking) askAgain(); }}><RefreshCw size={12} className={asking ? "animate-spin" : ""} /></button>
               </header>
-              {services.some(([, accounts]) => accounts.length > 1) && <div role="group" aria-label={t.sortAccounts} className="flex gap-0.5 rounded-md border border-hair bg-chrome p-px">{SORTS.map((sort) =>
-                <button key={sort} type="button" aria-pressed={chosen.sort === sort} className="h-6 min-w-0 flex-1 truncate rounded-sm px-2 text-xs font-medium text-dim aria-pressed:bg-tab aria-pressed:font-semibold aria-pressed:text-strong aria-pressed:shadow-[0_1px_2px_#0000002e] touch:h-7" onClick={() => change({ sort })}>{t.sorts[sort]}</button>)}</div>}
+              {services.some(([, accounts]) => accounts.length > 1) && <div role="group" aria-label={words.sortAccounts} className="flex gap-0.5 rounded-md border border-hair bg-chrome p-px">{SORTS.map((sort) =>
+                <button key={sort} type="button" aria-pressed={chosen.sort === sort} className="h-6 min-w-0 flex-1 truncate rounded-sm px-2 text-xs font-medium text-dim aria-pressed:bg-tab aria-pressed:font-semibold aria-pressed:text-strong aria-pressed:shadow-[0_1px_2px_#0000002e] touch:h-7" onClick={() => change({ sort })}>{words.sorts[sort]}</button>)}</div>}
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain bg-well p-3">
-              {services.length === 0 && <p className="py-4 text-center text-xs text-dim">{t.noAccounts}</p>}
+              {services.length === 0 && <p className="py-4 text-center text-xs text-dim">{words.noAccounts}</p>}
               {services.map(([agent, accounts]) => <section key={agent} className="flex flex-col gap-2">
                 <h3 className="flex items-center gap-1.5 px-0.5 text-xs/none font-semibold tracking-tight text-strong"><Mark agent={{ id: agent, name: serviceOf(agent) }} size={15} />{serviceOf(agent)}</h3>
                 <ul className="flex flex-col gap-2.5">{accounts.map((account) => <Card key={account.id} {...{ account, chosen, now, renew }} />)}</ul>
@@ -68,10 +69,10 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
 
 /** Whose reading is shown: that of all PCs together, or of one. */
 function Source({ pcs, source, change }: { pcs: readonly PcView[]; source: string; change: Shown["change"] }) {
-  const all = [{ address: "*", name: t.allPcs, icon: Layers }, ...pcs.map((pc) => ({ address: pc.address, name: pc.name, icon: Monitor }))], { name, icon: Icon } = all.find(({ address }) => address === source)!;
+  const all = [{ address: "*", name: words.allPcs, icon: Layers }, ...pcs.map((pc) => ({ address: pc.address, name: pc.name, icon: Monitor }))], { name, icon: Icon } = all.find(({ address }) => address === source)!;
   return (
     <Menu.Root>
-      <Menu.Trigger className={`${SMALL} min-w-0 max-w-34 shrink gap-1 border border-hair px-2`} aria-label={`${t.readFrom}: ${name}`}><Icon size={11} className="flex-none" /><span className="truncate">{name}</span><ChevronDown size={10} className="flex-none" /></Menu.Trigger>
+      <Menu.Trigger className={`${SMALL} min-w-0 max-w-34 shrink gap-1 border border-hair px-2`} aria-label={`${words.readFrom}: ${name}`}><Icon size={11} className="flex-none" /><span className="truncate">{name}</span><ChevronDown size={10} className="flex-none" /></Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner align="end" sideOffset={4} className="z-20">
           <Menu.Popup className="max-h-(--available-height) min-w-45 overflow-y-auto overscroll-contain rounded-lg border border-hair-strong bg-raised p-1 shadow-menu outline-none">
@@ -94,7 +95,7 @@ function Card({ account: whole, chosen: { count }, now, renew }: { account: Acco
   const row = (window: Window, label = window.of === null ? t.spans[window.span] : `${t.spans[window.span]} · ${partOf(window)}`): ReactNode => {
     const over = isOver(window, now), part = over ? 0 : percentOf(window.used, count);
     return <Row key={label} label={label} value={over ? "—" : t.counted(percent(part), count)} part={part} tone={over ? null : toneOf(window.used)} old={old}
-      back={over ? t.resetSince : window.resets !== null && <Back at={window.resets} now={now} say={t.resetsIn} />} />;
+      back={over ? words.resetSince : window.resets !== null && <Back at={window.resets} now={now} say={words.resetsIn} />} />;
   };
   return (
     <li className="flex flex-col gap-2.5 rounded-md border border-hair bg-frame px-3 py-2.5 shadow-edge" aria-label={`${serviceOf(agent)} · ${account}`}>
@@ -103,23 +104,23 @@ function Card({ account: whole, chosen: { count }, now, renew }: { account: Acco
         <b className="flex min-w-0 flex-1 text-xs font-medium tracking-tight text-strong" title={account}><span className="truncate">{at > 0 ? account.slice(0, at) : account}</span>{at > 0 && <span className="max-w-[65%] flex-none truncate">{account.slice(at)}</span>}</b>
         {plan && <Badge><span className="text-text capitalize">{plan}</span></Badge>}{pc !== null && <Badge>{pc}</Badge>}
       </p>
-      {off && pc !== null && read !== null && <p className="text-xs text-dim">{t.readOn(pc, since(read, now))}</p>}
-      {problem && <p className={`text-xs ${problem === "locked" || problem === "slow_down" ? "text-dim" : "text-blocked"}`}>{name && problem === "signed_out" ? t.signInOver : t.usageProblem[problem](serviceOf(agent))}</p>}
-      {name && problem === "signed_out" && <Popover.Close className="relative min-h-7 self-start rounded-md border border-line-strong bg-raised px-3 text-xs font-medium text-strong hover:bg-hover touch:min-h-9 touch:after:absolute touch:after:-inset-1 touch:after:content-['']" aria-label={t.signInAgainTo(`${serviceOf(agent)} · ${account}`)} onClick={() => renew(whole)}>{t.signInAgain}</Popover.Close>}
+      {off && pc !== null && read !== null && <p className="text-xs text-dim">{words.readOn(pc, since(read, now))}</p>}
+      {problem && <p className={`text-xs ${problem === "locked" || problem === "slow_down" ? "text-dim" : "text-blocked"}`}>{name && problem === "signed_out" ? words.signInOver : words.usageProblem[problem](serviceOf(agent))}</p>}
+      {name && problem === "signed_out" && <Popover.Close className="relative min-h-7 self-start rounded-md border border-line-strong bg-raised px-3 text-xs font-medium text-strong hover:bg-hover touch:min-h-9 touch:after:absolute touch:after:-inset-1 touch:after:content-['']" aria-label={words.signInAgainTo(`${serviceOf(agent)} · ${account}`)} onClick={() => renew(whole)}>{words.signInAgain}</Popover.Close>}
       {open.map((window) => row(window))}
       {folded.length > 0 && <div className="flex flex-col gap-1.5 border-t border-hair pt-1.5">
-        <button type="button" aria-expanded={unfolded} aria-label={t.modelLimits} className={`${SMALL} -mx-1 min-w-0 gap-1 px-1 text-left`} onClick={() => setUnfolded(!unfolded)}>{unfolded ? <ChevronDown size={12} className="flex-none" /> : <ChevronRight size={12} className="flex-none" />}
-          <span className="truncate font-normal">{unfolded ? t.modelLimits : folded.map((window) => `${partOf(window)} ${isOver(window, now) ? "—" : percent(percentOf(window.used, count))}`).join(" · ")}</span></button>
+        <button type="button" aria-expanded={unfolded} aria-label={words.modelLimits} className={`${SMALL} -mx-1 min-w-0 gap-1 px-1 text-left`} onClick={() => setUnfolded(!unfolded)}>{unfolded ? <ChevronDown size={12} className="flex-none" /> : <ChevronRight size={12} className="flex-none" />}
+          <span className="truncate font-normal">{unfolded ? words.modelLimits : folded.map((window) => `${partOf(window)} ${isOver(window, now) ? "—" : percent(percentOf(window.used, count))}`).join(" · ")}</span></button>
         {unfolded && <div className="ml-0.5 flex flex-col gap-2 border-l-2 border-hair pl-2.5">{folded.map((window) => row(window, folded.filter(({ of }) => of === window.of).length > 1 ? undefined : partOf(window)))}</div>}
       </div>}
       {extra && <div className={windows.length > 0 ? "border-t border-hair pt-2" : ""}><Extra extra={extra} count={count} old={old} /></div>}
-      {left > 0 && <div className={windows.length > 0 && !extra ? "border-t border-hair pt-2" : ""}><Row label={t.spare} value={t.spareLeft(left)} tone="ok" old={old} back={spare?.ends && spare.ends > now && <Back at={spare.ends} now={now} say={t.endsIn} />} /></div>}
-      {windows.length === 0 && !extra && left === 0 && !problem && <p className="text-xs text-dim">{t.noLimits}</p>}
+      {left > 0 && <div className={windows.length > 0 && !extra ? "border-t border-hair pt-2" : ""}><Row label={words.spare} value={words.spareLeft(left)} tone="ok" old={old} back={spare?.ends && spare.ends > now && <Back at={spare.ends} now={now} say={words.endsIn} />} /></div>}
+      {windows.length === 0 && !extra && left === 0 && !problem && <p className="text-xs text-dim">{words.noLimits}</p>}
     </li>
   );
 }
 
-const partOf = ({ of }: Window): string => t.parts[of!] ?? of!;
+const partOf = ({ of }: Window): string => words.parts[of!] ?? of!;
 
 /** How long until something begins anew or ends. */
 const Back = ({ at, now, say }: { at: number; now: number; say: (time: string) => string }) => <span className="flex items-center gap-0.75" title={`${say(until(at, now))} · ${clock(at)}`}><RotateCw size={9} className="flex-none opacity-65" />{until(at, now)}</span>;
@@ -127,9 +128,9 @@ const Back = ({ at, now, say }: { at: number; now: number; say: (time: string) =
 const Badge = ({ children }: { children: ReactNode }) => <span className="flex h-4.5 max-w-28 flex-none items-center truncate rounded-sm bg-raised px-1.5 text-2xs/none font-medium text-dim">{children}</span>;
 
 function Extra({ extra: { currency, used, most, left, unlimited }, count, old }: { extra: NonNullable<Account["extra"]>; count: Choice["count"]; old: boolean }) {
-  if (currency === null) return <Row label={t.credits} value={unlimited ? t.unlimited : left === null ? t.available : t.creditsLeft(amount(left, null))} tone="ok" old={old} />;
+  if (currency === null) return <Row label={words.credits} value={unlimited ? words.unlimited : left === null ? words.available : words.creditsLeft(amount(left, null))} tone="ok" old={old} />;
   const part = most && used !== null ? used / most : null, spent = used === null ? "—" : amount(used, currency);
-  return <Row label={t.extraUse} value={most !== null ? `${spent} / ${amount(most, currency)}` : used === null ? t.unlimited : t.spent(spent)} tone={part === null ? "ok" : toneOf(part)} old={old} {...part === null ? {} : { part: percentOf(part, count) }} />;
+  return <Row label={words.extraUse} value={most !== null ? `${spent} / ${amount(most, currency)}` : used === null ? words.unlimited : words.spent(spent)} tone={part === null ? "ok" : toneOf(part)} old={old} {...part === null ? {} : { part: percentOf(part, count) }} />;
 }
 
 /** One limit: its name, when it comes back, how much, and the same as a bar. Without a `tone` nobody knows how much. */

@@ -9,6 +9,7 @@ import { within } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
 import { fetch, HOME, ownAddress } from "./way.ts";
 import { t } from "./words.ts";
+import { words } from "./limits-words.ts";
 
 // The old host runs the program's own sign-in, where no terminal shows it, and ties it to this browser by a cookie
 // (apps/host/services/usage/usage-login.ts). It is asked at its own address: it has nothing in /v1.
@@ -30,7 +31,7 @@ async function ask(path: string, body?: unknown): Promise<unknown> {
   const said: unknown = answer.status === 204 ? null : await answer.json().catch(() => null);
   if (answer.ok) return said;
   const { data } = Failed.safeParse(said);
-  throw new Refused(data?.error.code === "follow_unsupported" ? t.onlyInTerminal : data?.error.code === "read_only" ? t.onlyWatches : data?.error.message ?? t.signInFailed, answer.status, data?.error.code ?? "");
+  throw new Refused(data?.error.code === "follow_unsupported" ? words.onlyInTerminal : data?.error.code === "read_only" ? t.onlyWatches : data?.error.message ?? words.signInFailed, answer.status, data?.error.code ?? "");
 }
 /** Whether it is over. Also from a page that is being closed: nobody could end it afterwards, and until it ends the account takes no other sign-in. */
 async function end(login: string): Promise<boolean> {
@@ -64,7 +65,7 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
     };
     const follow = async (): Promise<void> => {
       const before = left.get(account);
-      if (before) { if (!await end(before)) throw new Error(t.signInLost); left.delete(account); }
+      if (before) { if (!await end(before)) throw new Error(words.signInLost); left.delete(account); }
       if (!run.followed) return;
       const { login_id: id } = z.object({ login_id: z.string() }).parse(await ask("", { provider: agent, account, follow: true }));
       run.login = id;
@@ -72,18 +73,18 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
       for (let misses = 0, until = Date.now() + LONGEST_MS; run.followed;) {
         const now = await ask(`/prompt?login=${id}`).then((told) => Step.parse(told), (error: unknown) => {
           misses += 1;
-          if (misses > 2 || error instanceof Refused && error.status === 404) throw error instanceof Refused ? error : new Error(t.signInLost);
+          if (misses > 2 || error instanceof Refused && error.status === 404) throw error instanceof Refused ? error : new Error(words.signInLost);
           return null;
         });
         if (!run.followed) return;
         if (now) {
           misses = 0;
           if (!now.wants_code) code.current.taken = true;
-          else if (code.current.sent && (code.current.taken || (code.current.looks += 1) > LOOKS)) { code.current.sent = false; setSent(false); setWrong(t.codeAgain); }
+          else if (code.current.sent && (code.current.taken || (code.current.looks += 1) > LOOKS)) { code.current.sent = false; setSent(false); setWrong(words.codeAgain); }
           setStep(now);
           if (now.ended) { Object.assign(run, { login: null, followed: false }); if (now.succeeded) done(); return; }
         }
-        if (Date.now() > until) throw new Error(t.signInSlow);
+        if (Date.now() > until) throw new Error(words.signInSlow);
         await new Promise((next) => setTimeout(next, LOOK_MS));
       }
     };
@@ -91,10 +92,10 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
     const start = setTimeout(() => void follow().catch((error: unknown) => {
       if (!run.followed) return;
       void stop();
-      setFailed(error instanceof Refused || error instanceof Error && [t.signInLost, t.signInSlow].includes(error.message) ? error.message : t.signInFailed);
+      setFailed(error instanceof Refused || error instanceof Error && [words.signInLost, words.signInSlow].includes(error.message) ? error.message : words.signInFailed);
     }));
     // the browser may bring the page back as it was
-    const leave = (): void => { if (run.followed) setFailed(t.signInLost); void stop(); };
+    const leave = (): void => { if (run.followed) setFailed(words.signInLost); void stop(); };
     addEventListener("pagehide", leave);
     return () => { clearTimeout(start); removeEventListener("pagehide", leave); run.closed = true; void stop(); };
   }, []);
@@ -105,14 +106,14 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
     setMoving(true);
     try {
       // two of them would write to one place
-      if (run.login && !await end(run.login)) throw new Refused(t.signInLost, 0, "");
+      if (run.login && !await end(run.login)) throw new Refused(words.signInLost, 0, "");
       run.login = null;
       if (run.closed) return;
       const { pane_id: pane } = z.object({ pane_id: z.string() }).parse(await ask("", { provider: agent, account }));
       if (run.closed) return;
       close();
       go(`${HOME}${ownAddress()}/pane/${encodeURIComponent(pane)}/terminal`);
-    } catch (error) { setMoving(false); setFailed(error instanceof Refused ? error.message : t.signInFailed); }
+    } catch (error) { setMoving(false); setFailed(error instanceof Refused ? error.message : words.signInFailed); }
   };
   const send = async (field: HTMLInputElement): Promise<void> => {
     setSending(true);
@@ -122,7 +123,7 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
       await ask("/code", { login: run.login, code: field.value.trim() });
       code.current.sent = true;
       setSent(true);
-    } catch (error) { setWrong(error instanceof Refused ? error.message : t.codeFailed); }
+    } catch (error) { setWrong(error instanceof Refused ? error.message : words.codeFailed); }
     // nothing keeps it, also where it is not known whether it came
     field.value = "";
     setSending(false);
@@ -130,23 +131,23 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
 
   const over = failed !== null || step?.ended === true, main = "flex min-h-8.5 items-center gap-2 self-start rounded-md bg-primary px-4 font-medium text-on-primary disabled:opacity-50 touch:min-h-11";
   const body = (): ReactNode => {
-    if (moving) return <p>{t.signInStarts}</p>;
+    if (moving) return <p>{words.signInStarts}</p>;
     if (failed !== null) return <p className="text-blocked">{failed}</p>;
-    if (step?.ended) return step.succeeded ? <p>{t.signedIn(step.account ?? null)}</p> : <p className="text-blocked">{t.notSignedIn}</p>;
-    if (!step?.url) return <p>{step ? t.signInPage(name) : t.signInStarts}</p>;
+    if (step?.ended) return step.succeeded ? <p>{words.signedIn(step.account ?? null)}</p> : <p className="text-blocked">{words.notSignedIn}</p>;
+    if (!step?.url) return <p>{step ? words.signInPage(name) : words.signInStarts}</p>;
     return <>
-      <p>{step.user_code !== null && "1. "}{t.openAndSignIn}</p>
-      <div className="flex flex-col gap-1.5"><a className={main} href={step.url} target="_blank" rel="noreferrer"><ExternalLink size={16} />{t.openSignInPage}</a><small className="text-xs text-dim">{new URL(step.url).host}</small></div>
+      <p>{step.user_code !== null && "1. "}{words.openAndSignIn}</p>
+      <div className="flex flex-col gap-1.5"><a className={main} href={step.url} target="_blank" rel="noreferrer"><ExternalLink size={16} />{words.openSignInPage}</a><small className="text-xs text-dim">{new URL(step.url).host}</small></div>
       {step.user_code !== null && <>
-        <p>{`2. ${t.enterCode}`}</p>
+        <p>{`2. ${words.enterCode}`}</p>
         <p className="flex items-center gap-2"><code className="rounded-md border border-hair bg-input px-3 py-2 font-mono text-lg tracking-widest select-all">{step.user_code}</code>
-          <button type="button" className={TOOL} aria-label={copied === step.user_code ? t.copied : t.copyCode} title={t.copyCode} onClick={() => { const text = step.user_code!; void copy(text).then((done) => setCopied(done ? text : null)); }}>{copied === step.user_code ? <Check size={16} className="text-done" /> : <Copy size={16} />}</button></p>
-        <p className="text-dim">{t.waitsForPage}</p></>}
+          <button type="button" className={TOOL} aria-label={copied === step.user_code ? t.copied : words.copyCode} title={words.copyCode} onClick={() => { const text = step.user_code!; void copy(text).then((done) => setCopied(done ? text : null)); }}>{copied === step.user_code ? <Check size={16} className="text-done" /> : <Copy size={16} />}</button></p>
+        <p className="text-dim">{words.waitsForPage}</p></>}
       {step.wants_code && !sent && <form className="flex flex-col gap-2.5" onSubmit={(event) => { event.preventDefault(); if (!sending) void send(event.currentTarget.elements.namedItem("code") as HTMLInputElement); }}>
-        <label className="flex flex-col gap-1.5">{t.pasteCode}<input name="code" required readOnly={sending} maxLength={2048} autoComplete="off" spellCheck={false} className="h-8.5 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-lg" /></label>
+        <label className="flex flex-col gap-1.5">{words.pasteCode}<input name="code" required readOnly={sending} maxLength={2048} autoComplete="off" spellCheck={false} className="h-8.5 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-lg" /></label>
         {wrong && <p className="text-blocked">{wrong}</p>}
-        <button className={main} disabled={sending}>{sending ? t.sending : t.sendCode}</button></form>}
-      {(sent || step.user_code === null && !step.wants_code) && <p className="text-dim">{t.signInEnds}</p>}
+        <button className={main} disabled={sending}>{sending ? t.sending : words.sendCode}</button></form>}
+      {(sent || step.user_code === null && !step.wants_code) && <p className="text-dim">{words.signInEnds}</p>}
     </>;
   };
   return (
@@ -155,12 +156,12 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
         <Dialog.Backdrop className="fixed inset-0 z-20 bg-scrim" />
         <Dialog.Viewport className="fixed inset-0 z-20 flex items-center justify-center p-3">
           <Dialog.Popup className="flex max-h-full w-110 min-w-0 flex-col overflow-hidden rounded-lg border border-hair-strong bg-panel text-sm text-text shadow-menu outline-none">
-            <header className="flex flex-none items-center justify-between border-b border-hair py-2 pr-2 pl-4"><Dialog.Title className="font-semibold text-strong">{t.signInTo(name)}</Dialog.Title>
+            <header className="flex flex-none items-center justify-between border-b border-hair py-2 pr-2 pl-4"><Dialog.Title className="font-semibold text-strong">{words.signInTo(name)}</Dialog.Title>
               <Dialog.Close className={`${TOOL} text-dim`} aria-label={t.close}><X size={18} /></Dialog.Close></header>
             <div className="flex min-h-0 flex-col gap-3.5 overflow-y-auto p-4" aria-live="polite">{body()}</div>
             {!moving && (over || step) && <footer className="flex flex-none items-center justify-end gap-2 border-t border-hair p-3">
-              {!step?.ended && <button type="button" className="flex min-h-8.5 items-center gap-2 rounded-md px-3 text-dim hover:bg-hover touch:min-h-11" onClick={() => void inTerminal()}><SquareTerminal size={16} />{t.inTerminal}</button>}
-              {over && <Dialog.Close className={main}>{t.finish}</Dialog.Close>}</footer>}
+              {!step?.ended && <button type="button" className="flex min-h-8.5 items-center gap-2 rounded-md px-3 text-dim hover:bg-hover touch:min-h-11" onClick={() => void inTerminal()}><SquareTerminal size={16} />{words.inTerminal}</button>}
+              {over && <Dialog.Close className={main}>{words.finish}</Dialog.Close>}</footer>}
           </Dialog.Popup>
         </Dialog.Viewport>
       </Dialog.Portal>

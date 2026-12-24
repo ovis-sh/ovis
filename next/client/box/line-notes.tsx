@@ -6,6 +6,7 @@ import { addComment } from "../chat/comments.ts";
 import { keep, kept, onKept } from "../kept.ts";
 import { pcOf } from "../pcs.ts";
 import { t } from "../words.ts";
+import { boxWords } from "./box-words.ts";
 import type { BoxProps } from "./frame.tsx";
 
 /** A line as somebody picked it, and what the agent is told of it. */
@@ -95,10 +96,10 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
   const back = (): void => { if (draft) setPicked(draft); if (!matchMedia("(pointer: coarse)").matches) requestAnimationFrame(() => box.current?.querySelector<HTMLElement>(".lines")?.focus({ preventScroll: true })); };
   const add = (): void => {
     if (!draft?.text.trim()) return;
-    if (!addComment(`${pc.address}|${pane.id}`, { quote: draft.quote, comment: draft.text.trim(), source: "diff" })) return setSaid(t.noteNotKept);
+    if (!addComment(`${pc.address}|${pane.id}`, { quote: draft.quote, comment: draft.text.trim(), source: "diff" })) return setSaid(boxWords.noteNotKept);
     clear(draft);
     back();
-    setSaid(t.noteAdded(pane.title));
+    setSaid(boxWords.noteAdded(pane.title));
   };
   const step = (event: KeyboardEvent): void => {
     if (draft || event.altKey || event.ctrlKey || event.metaKey || (event.target as Element).closest("button,a")) return;
@@ -116,19 +117,19 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
       onClick={({ target }) => { const row = (target as Element).closest<HTMLElement>("[data-n]"); if (row && getSelection()?.type !== "Range") pick(row); }}>{children}</div>
     <div className={`flex flex-none items-center gap-3 text-sm ${bar ? "border-t border-hair bg-chrome px-safe-3 pt-1 pb-[calc(.25rem+env(safe-area-inset-bottom,0px))]" : ""}`}>
       {/* always there, or a screen reader says nothing of what comes into it */}
-      <p role="status" className={`min-w-0 flex-1 text-dim ${said ? "" : "truncate"}`}>{!bar ? "" : said || (now ? <>{t.lineAt[now.line.what](now.line.n)} <code className="ml-1 font-mono text-xs text-text">{now.line.text.trim().slice(0, 200)}</code></> : <>{t.pickLine}<span className="touch:hidden"> {t.pickByKeys}</span></>)}</p>
-      {bar && <button type="button" className="flex h-8.5 flex-none items-center gap-1.5 rounded-md border border-line px-3 text-text hover:bg-hover disabled:opacity-50 touch:h-11" disabled={!now || draft === undefined} onClick={begin}><MessageSquarePlus size={14} />{t.addNote}</button>}
+      <p role="status" className={`min-w-0 flex-1 text-dim ${said ? "" : "truncate"}`}>{!bar ? "" : said || (now ? <>{boxWords.lineAt[now.line.what](now.line.n)} <code className="ml-1 font-mono text-xs text-text">{now.line.text.trim().slice(0, 200)}</code></> : <>{boxWords.pickLine}<span className="touch:hidden"> {boxWords.pickByKeys}</span></>)}</p>
+      {bar && <button type="button" className="flex h-8.5 flex-none items-center gap-1.5 rounded-md border border-line px-3 text-text hover:bg-hover disabled:opacity-50 touch:h-11" disabled={!now || draft === undefined} onClick={begin}><MessageSquarePlus size={14} />{boxWords.addNote}</button>}
     </div>
     {draft && <form className="flex max-h-full flex-none flex-col gap-2 overflow-y-auto border-t border-hair bg-chrome px-safe-3 pt-2 pb-[calc(.5rem+env(safe-area-inset-bottom,0px))]" onSubmit={(event) => { event.preventDefault(); add(); }}>
-      <p className="flex-none text-xs text-dim [overflow-wrap:anywhere]">{pane.title} · {draft.path} · {t.lineAt[draft.line.what](draft.line.n)}</p>
+      <p className="flex-none text-xs text-dim [overflow-wrap:anywhere]">{pane.title} · {draft.path} · {boxWords.lineAt[draft.line.what](draft.line.n)}</p>
       {draft.line.text.trim() && <p className="line-clamp-2 flex-none rounded-sm bg-code px-2 py-1 font-mono text-xs text-text [overflow-wrap:anywhere]">{draft.line.text.trim().slice(0, 400)}</p>}
-      <textarea ref={field} rows={2} className="max-h-40 w-full flex-none resize-none rounded-md border border-line-strong bg-input px-3 py-2 text-sm text-text outline-none focus:border-accent touch:text-lg" aria-label={t.note} placeholder={t.aboutThisLine} value={draft.text}
+      <textarea ref={field} rows={2} className="max-h-40 w-full flex-none resize-none rounded-md border border-line-strong bg-input px-3 py-2 text-sm text-text outline-none focus:border-accent touch:text-lg" aria-label={boxWords.note} placeholder={boxWords.aboutThisLine} value={draft.text}
         onChange={({ target }) => { const written = { ...draft, text: target.value }; setDraft(written); void keep(key, written); }}
         onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); add(); } }} />
       <div className="flex flex-none items-center justify-end gap-2">
         <p role="alert" className="min-w-0 flex-1 text-sm text-blocked">{said}</p>
         <button type="button" className="h-8.5 rounded-md px-3 text-sm text-dim hover:bg-hover touch:h-11" onClick={() => { clear(draft); setSaid(""); back(); }}>{t.cancel}</button>
-        <button type="submit" className="h-8.5 rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={!draft.text.trim()}>{t.addToMessage}</button>
+        <button type="submit" className="h-8.5 rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={!draft.text.trim()}>{boxWords.addToMessage}</button>
       </div>
     </form>}
   </>;

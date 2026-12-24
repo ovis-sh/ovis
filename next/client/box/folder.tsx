@@ -6,6 +6,7 @@ import { composes } from "../keys.ts";
 import { More } from "../more.tsx";
 import { TOOL } from "../parts.tsx";
 import { t } from "../words.ts";
+import { boxWords } from "./box-words.ts";
 import { editOf, folderOf, linkToFile, madeNow, MOST_NAMED, make, nameOf, namedIn, read } from "./files.ts";
 import { type BoxProps, Frame, ROW } from "./frame.tsx";
 
@@ -48,12 +49,12 @@ export function FolderBox({ pc, pane, ends, folder, takes, again }: BoxProps & {
   /** Where a new one is likely meant: in the folder that was opened last, of those in sight. */
   const last = view.open.filter((path) => wayTo(folder.path, path).every((one) => view.open.includes(one))).at(-1);
   return <Frame icon={FolderOpen} name={nameOf(folder.path)} {...ends} tools={<More label={t.more} head={folder.path} trigger={<Ellipsis size={18} />} choices={[
-    ...takes ? [{ icon: FilePlus, label: t.newFile, act: () => name("file") }, { icon: FolderPlus, label: t.newFolder, act: () => name("folder") }] : [],
-    { icon: hidden ? EyeOff : Eye, label: hidden ? t.hideHidden : t.showHidden, act: () => show(!hidden) },
-    { icon: Link, label: t.copyPath, act: () => void copy(folder.path) },
+    ...takes ? [{ icon: FilePlus, label: boxWords.newFile, act: () => name("file") }, { icon: FolderPlus, label: boxWords.newFolder, act: () => name("folder") }] : [],
+    { icon: hidden ? EyeOff : Eye, label: hidden ? boxWords.hideHidden : boxWords.showHidden, act: () => show(!hidden) },
+    { icon: Link, label: boxWords.copyPath, act: () => void copy(folder.path) },
   ]} />}>
     <div className="flex-none px-safe-2 pt-2"><label className="flex h-8 items-center gap-2 rounded-md border border-hair-strong bg-input px-2 text-dim focus-within:border-accent touch:h-11"><Search size={16} className="flex-none" />
-      <input ref={field} type="search" value={view.words} aria-label={t.findFile} placeholder={t.findFile} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="go" className="min-w-0 flex-1 bg-transparent text-sm text-text outline-none touch:text-lg"
+      <input ref={field} type="search" value={view.words} aria-label={boxWords.findFile} placeholder={boxWords.findFile} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="go" className="min-w-0 flex-1 bg-transparent text-sm text-text outline-none touch:text-lg"
         onChange={({ target }) => { entered.current = ""; setNaming(null); change({ words: target.value }); }}
         onKeyDown={(event) => {
           if (composes(event.nativeEvent) || !words) return;
@@ -100,16 +101,16 @@ function Found({ pc, pane, folder, words, hidden, list, entered }: Pick<BoxProps
   if (found === null) return <Line>{t.opening}</Line>;
   const { of } = found, files = typeof found.files === "string" ? [] : found.files;
   return <>
-    {files.length === 0 && <Line>{typeof found.files === "string" ? why(found.files) : t.noneNamed}</Line>}
+    {files.length === 0 && <Line>{typeof found.files === "string" ? why(found.files) : boxWords.noneNamed}</Line>}
     <ul ref={list} data-of={of}>{files.map((path) => <li key={path}><a className={`${ROW} pl-2`} href={linkToFile(pc, pane.id, joined(folder.path, path))} title={path}><FileText size={16} className="flex-none text-dim" /><span className="max-w-full flex-none truncate">{nameOf(path)}</span><small className="min-w-0 truncate text-xs text-dim">{folderOf(path)}</small></a></li>)}</ul>
-    {files.length >= MOST_NAMED && <Line>{t.bestNamed(MOST_NAMED)}</Line>}
+    {files.length >= MOST_NAMED && <Line>{boxWords.bestNamed(MOST_NAMED)}</Line>}
   </>;
 }
 
 /** The name of a new file or folder. `onEnd` is told what was made, or nothing where somebody thought better of it; a file is opened to be written. */
 function NewOne({ pc, pane, ends: { editing }, folder, what, into, onEnd }: BoxProps & { folder: string; what: "file" | "folder"; into: string; onEnd: (path?: string) => void }) {
   const [name, setName] = useState(into), [state, setState] = useState<"making" | { why: string } | null>(null), link = useRef<HTMLAnchorElement>(null);
-  const path = joined(folder, name.trim().replace(/[\\/]+$/, "")), label = what === "file" ? t.newFile : t.newFolder;
+  const path = joined(folder, name.trim().replace(/[\\/]+$/, "")), label = what === "file" ? boxWords.newFile : boxWords.newFolder;
   // no other box takes its place meanwhile
   useEffect(() => { editing?.(true); return () => editing?.(false); }, [editing]);
   async function store(): Promise<void> {
@@ -129,13 +130,13 @@ function NewOne({ pc, pane, ends: { editing }, folder, what, into, onEnd }: BoxP
   }
   return <form className="flex-none px-safe-2 pt-2" onSubmit={(event) => { event.preventDefault(); void store(); }}>
     <div className="flex items-center gap-2 pl-2 text-dim">{what === "file" ? <FilePlus size={16} className="flex-none" /> : <FolderPlus size={16} className="flex-none" />}
-      <input autoFocus value={name} readOnly={state === "making"} aria-label={label} placeholder={t.nameOfNew} maxLength={1000} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="done"
+      <input autoFocus value={name} readOnly={state === "making"} aria-label={label} placeholder={boxWords.nameOfNew} maxLength={1000} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="done"
         className="h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-input px-1.5 text-sm text-strong outline-none focus:border-accent touch:h-11 touch:text-lg"
         onChange={({ target }) => { setName(target.value); setState(null); }} onKeyDown={(event) => { if (event.key === "Escape" && !composes(event.nativeEvent)) { event.stopPropagation(); onEnd(); } }} />
       <button type="button" className={TOOL} aria-label={t.cancel} title={t.cancel} onClick={() => onEnd()}><X size={16} /></button>
     </div>
     <a ref={link} hidden href={linkToFile(pc, pane.id, path)}>{label}</a>
-    {state && state !== "making" && <p role="alert" className="py-1 pl-8 text-sm text-blocked">{why(state.why, t.notMade)}</p>}
+    {state && state !== "making" && <p role="alert" className="py-1 pl-8 text-sm text-blocked">{why(state.why, boxWords.notMade)}</p>}
   </form>;
 }
 
@@ -143,7 +144,7 @@ type Tree = Pick<BoxProps, "pc" | "pane"> & { open: readonly string[]; hidden: b
 
 function Entries({ folder: { path, entries, cut }, ...tree }: Tree & { folder: Folder }) {
   const { pc, pane, hidden, depth } = tree, shown = hidden ? entries : entries.filter(({ name }) => !name.startsWith("."));
-  if (shown.length === 0 && !cut) return <Line depth={depth}>{entries.length > 0 ? t.onlyHidden : t.emptyFolder}</Line>;
+  if (shown.length === 0 && !cut) return <Line depth={depth}>{entries.length > 0 ? boxWords.onlyHidden : boxWords.emptyFolder}</Line>;
   return <ul>{shown.map(({ name, folder }) => {
     const whole = joined(path, name);
     return <li key={name}>{folder ? <Branch {...tree} path={whole} of={entries} /> : <a className={ROW} style={{ paddingLeft: `${.5 + depth}rem` }} href={linkToFile(pc, pane.id, whole)}><i className="w-3.5 flex-none" /><FileText size={16} className="flex-none text-dim" /><span className="truncate">{name}</span></a>}</li>;
