@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
+import { queued } from "../pi/screen.ts";
 import { input, press } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/5.1.188-${name}.ansi`, import.meta.url), "utf8");
@@ -27,4 +28,5 @@ it("writes own words in their line only, and hands in what stands there", () => 
 
 it("finds its input line while it works", () => {
   expect(["working-56", "queued", "pending-56", "draft-56", "one-56"].map((name) => input(recorded(name)))).toEqual(["empty", "empty", "empty", "draft", null]);
+  expect(["queued", "working-56"].map((name) => queued(recorded(name)))).toEqual([1, 0]);
 });

@@ -33,10 +33,12 @@ const line = ({ agent, screen }: Look): "empty" | "draft" | null | undefined => 
 /** What it says, wrapped or not: without blanks, the lines of boxes, and what a terminal draws in its own way. */
 const squeezed = (text: string): string => Bun.stripANSI(text).normalize("NFC").replace(/[^\p{L}\p{N}!-~]+/gu, "");
 const head = (words: string): string => squeezed(words).slice(0, 40), tail = (words: string): string => squeezed(words).slice(-40);
+/** Its letters and digits alone, without the line that begins or ends code: Claude, Codex and Pi draw what is bold, code, a link or a list in a message without the signs for it. */
+const lettersOf = (text: string): string => Bun.stripANSI(text).normalize("NFC").replace(/^[^\p{L}\p{N}\n]*```[^`\n]*$/gmu, "").replace(/[^\p{L}\p{N}]+/gu, "");
 /** How often the screen shows how a message begins, how it ends, and what agents write in place of a long paste or a picture. */
 function shown(screen: string, words: string): number[] {
-  const all = squeezed(screen);
-  return [all.split(head(words)).length, all.split(tail(words)).length, all.split(/\[(?:paste|image)/i).length];
+  const by = lettersOf(words) ? lettersOf : squeezed, all = by(screen), mine = by(words);
+  return [all.split(mine.slice(0, 40)).length, all.split(mine.slice(-40)).length, squeezed(screen).split(/\[(?:paste|image)/i).length];
 }
 /** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. */
 function rows(screen: string, words: string): [hold: number, begin: number] {

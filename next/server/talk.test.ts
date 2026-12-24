@@ -177,3 +177,18 @@ it.skipIf(process.platform === "win32")("calls a change of the model done only b
     }));
   } finally { process.env["PATH"] = path; rmSync(folder, { recursive: true }); }
 }, 20_000);
+
+it("knows a message again that the agent draws without its signs, or shows the first line of while it waits", async () => {
+  const [claude, pi] = await Promise.all(["claude/recordings/2.1.354-input-draft.ansi", "pi/recordings/1.4.0-draft.ansi"].map(recorded));
+  const sends = async (agent: string, line: (words: string) => string, text: string, drawn: string): Promise<string> => {
+    const { message } = pane(agent, (after) => after === 1 ? line(text) : (after > 1 ? drawn : "") + line(""), () => ({ status: "working" }));
+    return await message(text);
+  };
+  const inClaude = (words: string): string => claude!.replace("leftover 글", words), inPi = (words: string): string => pi!.replace("leftover draft", words);
+  // at work already, so that no turn begins with it
+  expect(await sends("claude", inClaude, "Use `add` and **not** `sum`", "❯ Use add and not sum\n")).toBe("delivered");
+  expect(await sends("claude", inClaude, "# Then\n- [this](https://example.com)\n```ts\nadd(1)\n```", "❯ Then\n  • this (https://example.com)\n  add(1)\n")).toBe("delivered");
+  expect(await sends("pi", inPi, "Look here\nand there", " Follow-up: Look here\n ↳ Alt+Up to edit all queued messages\n")).toBe("delivered");
+  // what is gone from the line and nowhere else is not known to be taken
+  expect(await sends("claude", inClaude, "Use `add`", "")).toBe("unclear");
+}, 20_000);
