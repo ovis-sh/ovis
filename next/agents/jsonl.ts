@@ -10,7 +10,7 @@ type Tool = Extract<Entry, { type: "tool" }>;
 /** What one line of a record tells: an entry, a call of a tool, or the answer to an earlier call. */
 export type Told =
   // `during`: it begins no turn, as one got it on its way or nothing is done for it
-  | Without<Exclude<Entry, Tool>, "id"> & { during?: true; again?: Again }
+  | Without<Exclude<Entry, Tool>, "id"> & { during?: true; /** The id of a note that several lines tell, each time the whole of it as known by then: it is one entry. */ same?: string }
   | { type: "call"; call: string; at: number | null; name: string; input: Json }
   /** `background`: it started this, which goes on until it is told as `ended`. */
   | { type: "answer"; call: string; ok: boolean | null; text: string; background?: string | undefined }
@@ -30,9 +30,6 @@ export type NoteKind = Pick<Extract<Told, { type: "note" }>, "of" | "title" | "e
 /** How a task in the background ended, where that was not well. */
 export const endedOf = (status: unknown): Pick<NoteKind, "ended"> =>
   status === "completed" ? {} : { ended: status === "failed" || status === "error" ? "failed" : "cancelled" };
-
-/** Of a note that several lines of a turn tell, each all of it or a part: by `name` they are one. After the `last` no more comes. */
-export interface Again { name: string; last?: true }
 
 export interface Line { at: number; end: number; value: Json }
 
@@ -118,7 +115,7 @@ export const givenOf = (input: Json): string => Object.entries(input).map(([key,
 /** The entries these lines tell. */
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number): Stretch {
   const entries: Entry[] = [], shown: string[] = [];
-  const open = new Map<string, { entry: Tool; line: number }>(), notes = new Map<string, { entry: Extract<Entry, { type: "note" }>; line: number; last: true | undefined }>(), background = new Set<string>();
+  const open = new Map<string, { entry: Tool; line: number }>(), background = new Set<string>();
   let begins = before === null, wakes = 0;
   for (const line of lines) {
     for (const [index, item] of tell(line.value).entries()) {
@@ -138,34 +135,21 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         open.set(item.call, { entry, line: line.at });
         shown.push(shownOf(item.input) ?? "");
       } else {
-        const { during, again, ...entry } = item;
-        if (again && entry.type === "note") {
-          const told = notes.get(again.name);
-          // the same once more, or what the first left out
-          if (told && (!told.entry.text || !entry.text || told.entry.text === entry.text)) {
-            Object.assign(told.entry, { ...entry, at: told.entry.at, text: entry.text || told.entry.text });
-            told.last ??= again.last;
-            continue;
-          }
-          const first = { id, ...entry };
-          entries.push(first);
-          notes.set(again.name, { entry: first, line: line.at, last: again.last });
-          continue;
-        }
-        entries.push({ id, ...entry });
+        const { during, same, ...entry } = item, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
+        if (told >= 0) { entries[told] = { id: same!, ...entry }; continue; }
+        entries.push({ id: same ?? id, ...entry });
         if (entry.type === "user" || entry.type === "text") shown.push(...entry.text.split("\n"));
         if (entry.type !== "user") continue;
         // a call that a message follows was given up
         open.clear();
         if (during) continue;
         background.clear();
-        notes.clear();
         wakes = 0;
         begins = true;
       }
     }
   }
-  const waiting = Math.min(end, ...[...open.values(), ...[...notes.values()].filter(({ last, entry }) => !last || !entry.text)].map(({ line }) => line));
+  const waiting = Math.min(end, ...[...open.values()].map(({ line }) => line));
   return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes } };
 }
 

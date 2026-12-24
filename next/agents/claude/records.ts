@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { type Again, endedOf, type Json, jsonlRecords, type NoteKind, type Told } from "../jsonl.ts";
+import { endedOf, type Json, jsonlRecords, type NoteKind, type Told } from "../jsonl.ts";
 
 const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
 
@@ -32,31 +32,44 @@ async function inFolder(folder: string): Promise<{ project: string; name: string
   return names.filter((name) => name.endsWith(".jsonl")).map((name) => ({ project, name }));
 }
 
+/** By subagent, the report it handed back last, and what its notice said of it: they stand on lines of their own, in either order. */
+const handed = new Map<string, NoteKind & { text?: string }>();
+function hand(name: string, now: NoteKind & { text?: string }): NoteKind & { text?: string } {
+  if (handed.size > 1_000) handed.clear();
+  handed.set(name, now);
+  return now;
+}
+
 /** What a line says to a person. Claude keeps much more in it: its reminders to itself, its subagents' talk, its counts. */
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null;
-  const note = (text: unknown, kind: NoteKind & { again?: Again } = {}): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: Bun.stripANSI(text).trim(), ...kind }] : [];
+  const note = (text: unknown, kind: NoteKind & { same?: string } = {}): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: Bun.stripANSI(text).trim(), ...kind }] : [];
+  /** The report of a subagent. Up to three lines tell it: one waits, one is read, and a hand-back comes on its own. */
+  const reported = (name: string, text: string, outcome: NoteKind, run = ""): Told[] => [{ type: "note", at, of: "task", ...outcome, text, same: `task.${name}.${Bun.hash(run + text).toString(36)}` }];
   /** Words in the person's place: theirs, or what Claude Code writes there for itself. */
   const said = (text: string, origin: Json | undefined): Told[] => {
     const tagged = (tag: string, from = text): string | undefined => new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`).exec(from)?.[1];
     if (origin?.["kind"] === "task-notification" || (!origin && text.startsWith("<task-notification>"))) {
       // what a subagent wrote, below, may hold such tags itself
-      const [head = ""] = text.split("<result>", 1), summary = tagged("summary", head) ?? "", status = tagged("status", head);
+      const at = text.indexOf("\n<result>"), head = at < 0 ? text : text.slice(0, at), summary = tagged("summary", head) ?? "", status = tagged("status", head);
       // a watch also tells what it sees, without a status, and goes on
       if (!status || (status === "completed" && /^Agent "[^]*" is waiting on its own background work$/.test(summary))) return [];
-      // that a command has ended Claude tells itself, where it matters. What a subagent handed back is told beside this
-      const [, title, why = ""] = /^Agent "([^]*)" [^":]*$/.exec(summary) ?? /^Agent "([^]*?)" [^":]*: ([^]*)$/.exec(summary) ?? [], name = tagged("task-id", head), result = tagged("result")?.trim() ?? "";
-      const told = title && name ? [{
-        type: "note" as const, at, text: result.startsWith("This agent's report was delivered to you as a message") ? "" : result || why.trim(), of: "task" as const, title, ...endedOf(status),
-        again: { name, ...line["type"] !== "queue-operation" && { last: true as const } },
-      }] : [];
-      return [...told, ...over(name)];
+      // that a command has ended Claude tells itself, where it matters
+      const [, title, why = ""] = /^Agent "([^]*)" [^":]*$/.exec(summary) ?? /^Agent "([^]*?)" [^":]*: ([^]*)$/.exec(summary) ?? [], name = tagged("task-id", head), result = at < 0 ? "" : tagged("result", text.slice(at))?.trim() ?? "";
+      if (!title || !name) return over(name);
+      const outcome = { title, ...endedOf(status) };
+      if (!result.startsWith("This agent's report was delivered to you as a message")) return [...reported(name, result || why.trim(), outcome, tagged("tool-use-id", head)), ...over(name)];
+      const back = handed.get(name)?.text;
+      hand(name, { ...back !== undefined && { text: back }, ...outcome });
+      return [...line["type"] === "queue-operation" ? [] : reported(name, back ?? "", outcome), ...over(name)];
     }
     if (origin?.["kind"] === "peer") {
       const body = String(origin["body"] ?? text), title = String(origin["name"] ?? "");
-      const report = /^\[Subagent hand-back\][^\n]*\n([^]*)$/.exec(body)?.[1];
-      if (report !== undefined) return note(report.replace(/^ {2}/gm, ""), { of: "task", again: { name: String(origin["senderTaskId"] ?? origin["from"]) } });
-      return note(body, { of: "session", ...title && { title }, ...origin["msg_id"] && { again: { name: String(origin["msg_id"]), last: true } } });
+      const report = /^\[Subagent hand-back\][^\n]*\n([^]*)$/.exec(body)?.[1]?.replace(/^ {2}/gm, "").trim(), name = String(origin["senderTaskId"] ?? origin["from"]);
+      if (report === undefined) return note(body, { of: "session", ...title && { title }, ...origin["msg_id"] && { same: `message.${origin["msg_id"]}` } });
+      // what its notice said before belongs to this report, unless it had one
+      const before = handed.get(name);
+      return reported(name, report, hand(name, { ...before && (before.text ?? report) === report && before, text: report }));
     }
     if (line["isMeta"]) return [];
     // only what begins a turn says how much may be done in it: not `/model`, nor a command of the person's own

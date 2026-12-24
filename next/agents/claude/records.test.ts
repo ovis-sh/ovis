@@ -8,15 +8,15 @@ import { records } from "./records.ts";
 const folder = mkdtempSync(join(tmpdir(), "claude-"));
 afterAll(() => rmSync(folder, { recursive: true }));
 let written = 0;
-const line = (value: Json): Json => ({ uuid: `u${++written}`, timestamp: "2026-12-24T03:00:00.000Z", ...value });
+const line = (value: Json): Json => ({ parentUuid: `u${written}`, uuid: `u${++written}`, timestamp: "2026-12-24T03:00:00.000Z", ...value });
 const user = (content: unknown, more: Json = {}): Json => line({ type: "user", message: { role: "user", content }, ...more });
 const queued = (content: string): Json => ({ type: "queue-operation", operation: "enqueue", timestamp: "2026-12-24T03:00:00.000Z", content });
-const notice = (summary: string, result: string, status = "completed"): string =>
-  `<task-notification>\n<task-id>a1</task-id>\n<status>${status}</status>\n<summary>${summary}</summary>\n<result>${result}</result>\n</task-notification>`;
+const notice = (summary: string, result: string, status = "completed", run = "t1"): string =>
+  `<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>${run}</tool-use-id>\n<status>${status}</status>\n<summary>${summary}</summary>\n<result>${result}</result>\n</task-notification>`;
 
 /** What a phone shows that reads after every line, and whether something is still taken to run. */
 async function shown(...lines: Json[]): Promise<{ notes: object[]; background: unknown }> {
-  const file = join(folder, `${++written}.jsonl`), start = [
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`), start = [
     user("go", { promptSource: "typed", permissionMode: "default" }),
     line({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Agent", input: { description: "Price the path" } }] } }),
     user([{ type: "tool_result", tool_use_id: "t1", content: "started" }], { toolUseResult: { status: "async_launched", agentId: "a1" } }),
@@ -31,7 +31,7 @@ async function shown(...lines: Json[]): Promise<{ notes: object[]; background: u
   }
   const whole = (await records.read(file))!;
   expect(entries).toEqual(whole.entries);
-  return { notes: whole.entries.filter(({ type }) => type === "note").map(({ id: _, at: __, ...entry }) => entry), background: whole.background };
+  return { notes: whole.entries.filter(({ type }) => type === "note").map((entry) => ({ ...entry, id: undefined, at: undefined })), background: whole.background };
 }
 
 const pointer = notice('Agent "Price the path" finished', "This agent's report was delivered to you as a message from \"a1\" (its SubagentHandback call). Read it there; it is not repeated here.\n");
@@ -48,9 +48,16 @@ it.each([
   expect(await shown(...lines())).toEqual({ notes: [card], background: undefined });
 });
 
+it("tells the reports of two subagents, and of two runs of one, apart", async () => {
+  const [first, second] = [notice('Agent "Look" finished', "All is well.", "completed", "t1"), notice('Agent "Look" was stopped', "", "killed", "t2")], other = first.replaceAll("a1", "a2");
+  expect((await shown(queued(first), queued(other), user(first), user("wait", { promptSource: "typed", permissionMode: "default" }), user(other), queued(second), user(second))).notes)
+    .toEqual([{ text: "All is well." }, { text: "All is well." }, { text: "", ended: "cancelled" }].map((one) => ({ type: "note", of: "task", title: "Look", ...one })));
+});
+
 it("takes a task for ended by its notice, whatever its report quotes", async () => {
   const report = 'It says <status>failed</status>, <task-id>b</task-id> and <summary>Agent "x" is waiting on its own background work</summary>.';
   expect(await shown(user(notice('Agent "Look" finished', report)))).toEqual({ notes: [{ type: "note", of: "task", title: "Look", text: report }], background: undefined });
+  expect((await shown(user(notice('Agent "Check <result> parsing" finished', "Fine.")))).notes).toMatchObject([{ title: "Check <result> parsing", text: "Fine." }]);
   expect(await shown(user(notice('Agent "Look" failed: API error', "", "failed")))).toEqual({ notes: [{ type: "note", of: "task", title: "Look", text: "API error", ended: "failed" }], background: undefined });
   expect(await shown(user(notice('Agent "Look" is waiting on its own background work', "", "failed")))).toMatchObject({ notes: [{ title: "Look", ended: "failed" }], background: undefined });
   expect(await shown(user(notice('Agent "Look" is waiting on its own background work', "")))).toEqual({ notes: [], background: true });
