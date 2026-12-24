@@ -122,7 +122,7 @@ export const THUMB_WAYS: Ways = {
 
   "a phone's back closes what lies over the screen, the last one first, and then leaves the screen": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    const pane = "/next/pane/pay/chat", more = page.locator("main > header").getByRole("button", { name: "More", exact: true }), sheet = page.getByRole("dialog", { name: "More" }), asks = page.getByRole("alertdialog");
+    const more = page.locator("main > header").getByRole("button", { name: "More", exact: true }), sheet = page.getByRole("dialog", { name: "More" }), asks = page.getByRole("alertdialog");
     await open("/next/");
     await tap(page.locator(".agents").getByRole("link", { name: "결제 중복 막기" }));
     await until(() => path(page).startsWith("/next/pane/pay"));
@@ -150,7 +150,12 @@ export const THUMB_WAYS: Ways = {
     ok(!await sheet.isVisible());
     await page.goBack();
     await until(() => path(page) === "/next/");
-    // over the list too
+  } },
+
+  "a phone's back closes the allowances over the list, and a page loaded again with a menu open is there without it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const pane = "/next/pane/pay/chat", more = page.locator("main > header").getByRole("button", { name: "More", exact: true }), sheet = page.getByRole("dialog", { name: "More" });
+    await open("/next/");
     const usage = page.getByRole("dialog", { name: "Subscription usage" });
     await tap(page.getByRole("button", { name: /^Subscription usage/ }));
     await see(usage);
