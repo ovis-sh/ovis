@@ -75,8 +75,7 @@ export class Talk {
         const question = look?.question ?? null;
         // a key of ours may have gone to what stands there now
         if (!look || question?.id !== id) return last ? { result: "unclear" } : { result: "gone", now: question };
-        // a question may lose what it was answered by: the record that told the whole of it
-        const press = question.options.length > 0 || question.write ? look.agent?.press?.(look.screen, { options, text }) : null;
+        const press = look.agent?.press?.(look.screen, { options, text });
         if (!press) break;
         // not drawn yet. A key that moves is pressed again when nothing came of it; words never are
         if (last && JSON.stringify(last.press) === JSON.stringify(press) && ("text" in press || Date.now() - last.at < DRAWN_MS)) continue;

@@ -39,7 +39,7 @@ it("reads the same dialog in a narrow pane as in a wide one, and goes to the sam
 
 it("says that a tool may be given more than the three things that are shown, also where one's value is on the next line", () => {
   const given = (more: string) => question(Bun.stripANSI(recorded("mcp-44")).replace(/^  to: .*$/m, `$&${more}`));
-  expect(given("\n  copy: me")).toMatchObject({ cut: true });
+  expect(given("\n  copy to: me")).toMatchObject({ cut: true });
   expect(given("\n  subject:\n  QuarterlyReportForReview")).toMatchObject({ cut: true });
   expect(given("")).not.toHaveProperty("cut");
 });

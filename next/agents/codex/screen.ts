@@ -46,8 +46,8 @@ function dialogOn(screen: Screen): Dialog | null {
 
   const [title, ...about] = paragraphs(lines.slice(titles[0], start)) as [string[], ...string[][]];
   const field = /^ {2}Field/.test(title[0]!), rest = about.flat();
-  // of what a tool is given it shows three things, and the beginning of each
-  const cut = rest.some((line) => CUT.test(line) || (field && line.endsWith("..."))) || (field && rest.filter((line) => /^ {2}\S+:(?: |$)/.test(line)).length > 2);
+  // of what a tool is given it shows three things, and the beginning of each: fewer stand on fewer rows
+  const cut = rest.some((line) => CUT.test(line) || (field && line.endsWith("..."))) || (field && rest.length > 2);
   const told = about.map((part) => part.filter((line) => !CUT.test(line)).map((line) => line.slice(2)).join("\n")).filter(Boolean).join("\n\n") || null;
 
   if (/^ {2}Question/.test(title[0]!)) {
@@ -67,7 +67,7 @@ function dialogOn(screen: Screen): Dialog | null {
   }
   if (/^ {2}Update/.test(title[0]!)) {
     const [text, notes] = joined(title).split(/ (?=Release notes: )/) as [string, string?];
-    return { ...on, asked: { text, about: notes?.replace(/(?<=https:\S*) /g, "") ?? null, many: false, write: false, options: plain(rows, pane, /(\S[-/]) (?=\S)/g) } };
+    return { ...on, asked: { text, about: notes?.replace(/(?<=https:\S*) /g, "") ?? null, many: false, write: false, options: plain(rows, pane, /[-/]$/) } };
   }
   if (/^ {2}Hooks/.test(title[0]!)) return { ...on, asked: { text: title[0]!.trim(), about: joined(title.slice(1)), many: false, write: false, options: plain(rows, pane) } };
   // whether a tool of an MCP server may be used
@@ -77,8 +77,8 @@ function dialogOn(screen: Screen): Dialog | null {
 }
 
 /** Words that Codex wrapped at `width`: at a space, and after a hyphen within a word too. */
-const whole = (lines: readonly string[], width: number, within = /([\p{L}\p{N}]-) (?=[\p{L}\p{N}])/gu): string =>
-  joined(lines, width).replace(within, (broken, before) => lines.some((line) => line.trimEnd().endsWith(before)) ? before : broken);
+const whole = (lines: readonly string[], width: number, within = /[\p{L}\p{N}]-$/u): string =>
+  joined(lines.map((line) => line.trimEnd().replace(within, "$&\0")), width).replace(/\0 ?/g, "");
 
 /** Answers with nothing beside them but their key, `(y)`. */
 const plain = (rows: readonly Row[], width: number, within?: RegExp): Asked["options"] =>

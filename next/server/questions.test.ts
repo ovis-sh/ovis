@@ -33,13 +33,12 @@ it("shows the whole command of a dialog higher than its pane from the record, of
     writeFileSync(join(home, "projects/-shop/a.jsonl"), line("user", [{ type: "text", text: asked }]) + line("assistant", [{ type: "text", text: said }, { type: "tool_use", id: "1", name: "Bash", input: { command } }]));
     const read = await question();
     expect(read).toMatchObject({ text: "Do you want to proceed?", about: `command:\n${command}`, options: [{ id: "1", label: "Yes" }, {}, {}, {}] });
-    expect(read.id).toBe(unread.id);
 
-    // another command that begins the same: nobody can tell which one it asks for, so an answer to what was read is typed no more
+    // another command that begins the same: nobody can tell which one it asks for, so an answer to the one that was read goes to neither
     appendFileSync(join(home, "projects/-shop/a.jsonl"), line("assistant", [{ type: "tool_use", id: "2", name: "Bash", input: { command: `${command} && \\\nrm -r parts` } }]));
     expect(await question()).toEqual(unread);
     const chats = new Chats(runtime), talk = new Talk(runtime, new Questions(runtime, chats), chats, new Receipts(null), new Turns());
-    expect(await talk.answer("a", { request: "1", question: read.id, options: ["1"], text: null })).toMatchObject({ result: "refused" });
+    expect(await talk.answer("a", { request: "1", question: read.id, options: ["1"], text: null })).toEqual({ request: "1", result: "gone", now: unread });
 
     meanwhile = () => { screen = recorded("fetch"); };
     expect((await question()).text).toBe("Do you want to allow Claude to fetch this content?");
