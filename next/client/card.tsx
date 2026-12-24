@@ -7,7 +7,7 @@ import { later } from "./later.ts";
 import { isOpen, isTrouble, type Sent } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
 import { chatSettings as settings } from "./chat/settings.ts";
-import { t } from "./words.ts";
+import { t } from "./card-words.ts";
 
 const useKeyed = later(() => import("./keyed.tsx"));
 
