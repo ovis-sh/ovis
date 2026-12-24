@@ -19,10 +19,14 @@ async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStore) => P
   const open = await store;
   if (!open) return undefined;
   return new Promise((resolve) => {
-    const all = open.transaction("kept", mode);
-    const asked = ask(all.objectStore("kept"));
-    all.oncomplete = () => resolve(asked.result);
-    all.onabort = () => { console.warn(all.error); resolve(undefined); };
+    const failed = (error: unknown): void => { console.warn(error); resolve(undefined); };
+    // Safari closes a database under a page that slept, and then refuses at once
+    try {
+      const all = open.transaction("kept", mode);
+      const asked = ask(all.objectStore("kept"));
+      all.oncomplete = () => resolve(asked.result);
+      all.onabort = () => failed(all.error);
+    } catch (error) { failed(error); }
   });
 }
 
