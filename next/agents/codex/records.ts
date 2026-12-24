@@ -121,7 +121,7 @@ function tell(line: Json): Told[] {
     case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }];
     case "reasoning": return text("thinking", textOf(payload["summary"]));
     case "message": return payload["role"] === "user" ? said(payload["content"], at, payload["internal_chat_message_metadata_passthrough"]?.content_item_kinds)
-      : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", withoutMemories(textOf(payload["content"])), payload["phase"] === "commentary") : [];
+      : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", withoutMemories(textOf(payload["content"])), payload["phase"] === "commentary").map((told) => payload["phase"] === "final_answer" ? { ...told, ends: true as const } : told) : [];
     case "item_completed": {
       const item: Json = payload["item"] ?? {};
       if (item["type"] === "EnteredReviewMode") return review(at, item["target"] ?? {}, item["user_facing_hint"]);

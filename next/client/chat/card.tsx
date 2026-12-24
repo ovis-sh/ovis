@@ -7,9 +7,9 @@ import type { Drafts } from "../drafts.ts";
 import { later } from "../later.ts";
 import { act, isOpen, isTrouble, type Sent, uuid } from "../outbox.ts";
 import { TOOL } from "../parts.tsx";
-import { settings } from "../settings.ts";
 import { Drawing } from "./drawing.tsx";
 import { Markdown, Words } from "./markdown.tsx";
+import { chatSettings as settings } from "./settings.ts";
 import { t } from "./words.ts";
 
 const useKeyed = later(() => import("../keyed.tsx"));
@@ -44,7 +44,7 @@ export function Card({ address, question, behind, sent, drafts, answer, watch, t
   const [chosen, setChosen] = useBegun<readonly string[]>(question.id, given?.options ?? before?.options ?? []);
   const [typed, setOwn] = useState(() => { const was = drafts.of(place); return screen ? undefined : was.to === question.id ? was.text : given?.text ?? undefined; });
   const own = typed ?? before?.text ?? "";
-  const { fresh, anew, begins, isMeant } = useRead(`${askedIn(question)}${sent && isTrouble(sent) ? sent.request : ""}${behind}`);
+  const { fresh, anew, begins, isMeant } = useRead(`${askedIn(question)}${sent && isTrouble(sent) ? sent.request : ""}${behind}${screen !== undefined && !keyed}`);
   /** Down to one line, so that what the answer depends on can be read above it. */
   const [folded, setFolded] = useState(false);
   /** What came of the way back. It is worth nothing later: without a connection it only says so. */
@@ -58,8 +58,8 @@ export function Card({ address, question, behind, sent, drafts, answer, watch, t
   };
   const hand = (): void => {
     if (!isMeant() || still || !(words || chosen.length > 0)) return;
-    // what was sent has its own row
-    drafts.write(place, { text: "", files: [] });
+    // what was sent has its own row; other words are of another window
+    if (drafts.of(place).text === own) drafts.write(place, { text: "", files: [] });
     answer(many ? chosen.filter((id) => options.some((option) => option.id === id)) : [], words);
   };
   const turn = async (): Promise<void> => {

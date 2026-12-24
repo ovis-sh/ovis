@@ -1,6 +1,5 @@
 import { Failure, Receipt, type Question, Uploaded } from "../protocol/v1.ts";
 import { keep, keptUnder, onKept } from "./kept.ts";
-import { numberedPictures, photo } from "./photo.ts";
 import { fetch } from "./way.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
@@ -18,8 +17,8 @@ export interface Sent {
     /** `after`: the newest entry of the chat when it was written. Its own entry comes later than that one. */
     /** `over`: the words in the line of the terminal that this one takes the place of. */
     | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null; over?: string | undefined };
-  /** `waiting`: for a connection. `expired`: an answer that found none in time. The others are the PC's words. */
-  state: "sending" | "waiting" | "expired" | "delivered" | "gone" | "refused" | "unclear";
+  /** `waiting`: for a connection. `expired`: an answer that found none in time. `missing`: a message that was delivered, and that the record goes on without. The others are the PC's words. */
+  state: "sending" | "waiting" | "expired" | "missing" | "delivered" | "gone" | "refused" | "unclear";
   /** It may have arrived already, though no answer to it did: a connection can end between the two. */
   unsure?: boolean;
   why?: Extract<Receipt, { result: "refused" }>["why"];
@@ -45,7 +44,7 @@ export const PASTED = /^pasted-text(?:-\d+)?\.txt$/;
 
 export const isOpen = ({ state }: Pick<Sent, "state">): boolean => state === "sending" || state === "waiting";
 /** It did not arrive, or nobody knows: something a person has to be told. */
-export const isTrouble = ({ state }: Sent): boolean => state === "expired" || state === "gone" || state === "refused" || state === "unclear";
+export const isTrouble = ({ state }: Sent): boolean => state === "expired" || state === "missing" || state === "gone" || state === "refused" || state === "unclear";
 
 /** A key for a dialog is of this moment, and words for one may be a secret: they are not written down. */
 const isKept = ({ what }: Sent): boolean => what.kind !== "answer" || !what.question.screen;
@@ -116,8 +115,8 @@ export class Outbox {
     return done && there || this.#loose.delete(request);
   }
 
-  /** The record has it, as this `entry`. */
-  recorded({ request, settled }: Sent, entry: string): void { void this.#settle(request, { state: "delivered", entry, settled: settled! }); }
+  /** The record has it, as this `entry`; without one it goes on without the message. */
+  recorded({ request, settled }: Sent, entry?: string): void { void this.#settle(request, entry === undefined ? { state: "missing" } : { state: "delivered", entry, settled: settled! }); }
 
   /** For when a connection is there again: whatever waits tries at once. */
   wake(): void { for (const go of [...this.#wake]) go(); }
@@ -128,8 +127,8 @@ export class Outbox {
     // what this tab knows to be settled stays so, whatever it read meanwhile
     const settled = new Map(this.#items.filter((sent) => !isOpen(sent)).map((sent) => [sent.request, sent]));
     const unwritten = this.#items.filter((sent) => (this.#writing.has(sent.request) || this.#loose.has(sent.request) || !isKept(sent)) && !all.has(sent.request));
-    // unless another has seen it in the record since
-    const known = (sent: Sent, own = settled.get(sent.request)): Sent => own && (own.entry !== undefined || sent.entry === undefined) ? own : sent;
+    // unless another has seen it in the record since, or that it is not there
+    const known = (sent: Sent, own = settled.get(sent.request)): Sent => own && (own.entry !== undefined || (sent.entry === undefined && !(sent.settled! > own.settled!))) ? own : sent;
     this.#items = [...[...all.values()].map((sent) => known(sent)), ...unwritten].sort((a, b) => a.made - b.made);
     this.#tell();
     this.#work();
@@ -185,16 +184,19 @@ export const stops = new Map<string, string>();
 /** Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called when it surely did not arrive. */
 async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
+  // here already where files were chosen; a page that was loaded again waits for it as for the PC
+  const pictures = what.kind === "message" && what.files.length > 0 ? await import("./photo.ts").catch(() => null) : undefined;
+  if (pictures === null) { never(); return null; }
   if (what.kind === "message") for (const attached of what.files) {
-    if (attached.path !== undefined) continue;
-    const file = await photo(attached.file), answer = await post(`${at}/files?name=${encodeURIComponent(file === attached.file ? attached.name : file.name)}`, file, 10 * PATIENCE_MS).catch(() => null);
+    if (attached.path !== undefined || !open()) continue;
+    const file = await pictures!.photo(attached.file), answer = await post(`${at}/files?name=${encodeURIComponent(file === attached.file ? attached.name : file.name)}`, file, 10 * PATIENCE_MS).catch(() => null);
     if (!answer) { never(); return null; }
     if (!answer.ok) return { request, result: "refused", why: "failed" };
     attached.path = Uploaded.parse(answer.said).path;
   }
   // somebody took it back while its files were on their way
   if (!open()) { never(); return null; }
-  const numbers = what.kind === "message" ? numberedPictures(what.files.map(({ name }) => name)) : [];
+  const numbers = what.kind === "message" ? pictures?.numberedPictures(what.files.map(({ name }) => name)) ?? [] : [];
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
     ? { request, question: what.question.id, options: what.options, text: what.text, screen: what.question.screen?.id, over: what.question.given?.text ?? undefined }
     : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }, i) => numbers[i] ? `Image ${numbers[i]}: ${path}` : path), over: what.over, stop: stops.get(`${address}|${pane}`) });

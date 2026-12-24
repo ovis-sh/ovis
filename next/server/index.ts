@@ -1,6 +1,7 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Finds, type Found, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Pc, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
+import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Pc, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
@@ -118,7 +119,7 @@ const isForeign = (request: Request): boolean => !["same-origin", "none", null].
 const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:worktrees|files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing|work)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|lines|commands|changes|model|aside|writing|work)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -169,7 +170,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     try {
       const folder = pane === null ? null : (await runtime.running(pane)).folder;
       if (request.method === "GET") {
-        const read = (path: string): Promise<Response> => files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
+        const read = (path: string): Promise<Response> => files.read(path, folder, { range: request.headers.get("range"), known: request.headers.get("if-none-match"), download: asked.has("download"), anyLetters: asked.has("letters"), until });
         const answer = await read(path).catch(async (error: unknown) => {
           if (folder === null || !isMissing(error)) throw error;
           const meant = await files.meant(path, folder, asked.get("named"), (below, end) => named.ending(below, end)), [one] = meant.files;
@@ -265,13 +266,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return Response.json(done satisfies Begun);
   }
 
-  /** Scrolls the pane for everybody, and so ends with the right to that. */
-  async function find(pane: string, request: Request, until: Until | undefined): Promise<Response> {
-    if (!runtime.find) return failure(404, "not_found", "Whoever looks at a terminal of this runtime has its old lines, and finds it there");
+  /** Both scroll the pane for everybody, and so end with the right to that. */
+  async function old(what: "find" | "lines", pane: string, request: Request, until: Until | undefined): Promise<Response> {
+    if (!runtime.find || !runtime.lines) return failure(404, "not_found", "Whoever looks at a terminal of this runtime has its old lines, and finds it there");
     const access = new AbortController(), over = until?.(() => access.abort());
     try {
-      const asked = Find.safeParse(await request.json().catch(() => null));
-      return asked.success ? Response.json(await runtime.find(pane, asked.data, AbortSignal.any([access.signal, request.signal])) satisfies Found) : failure(400, "invalid", "This is nothing to find");
+      const said = await request.json().catch(() => null), signal = AbortSignal.any([access.signal, request.signal]), find = what === "find" ? Find.safeParse(said).data : undefined, lines = what === "lines" ? Lines.safeParse(said).data : undefined;
+      if (find) return Response.json(await runtime.find(pane, find, signal) satisfies Found);
+      return lines ? Response.json(await runtime.lines(pane, lines, signal) satisfies Lined) : failure(400, "invalid", "This is nothing to look for there");
     } catch { return access.signal.aborted ? refusal(revoked()) : failure(409, "not_done", `${pane} could not be searched now`); } finally { over?.(); }
   }
 
@@ -466,7 +468,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         try { if (await list.seen(pane, given.data.since)) host?.seen(pane); } catch { return failure(500, "failed", "Nobody could be told that it was seen"); }
         return new Response(null, { status: 204 });
       }
-      if (what === "find") return find(pane, request, until);
+      if (what === "find" || what === "lines") return old(what, pane, request, until);
       const access = new AbortController(), done = until?.(() => access.abort());
       if (what === "aside") {
         const given = AsideQuestion.safeParse(await request.json().catch(() => null));

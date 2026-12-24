@@ -47,6 +47,8 @@ export const Pc = z.object({
   run: z.optional(z.string()),
   /** Why the runtime does not answer now; what it said last stays in the list. */
   problem: z.nullable(z.string()),
+  /** Told with `problem`: it does not run, and somebody has to start it. */
+  off: z.optional(z.boolean()),
   /** The workspaces in the order to show them. */
   workspaces: z.array(id),
   others: z.optional(z.array(OtherPc)),
@@ -57,6 +59,10 @@ export const Pc = z.object({
   settings: z.optional(z.looseObject({})),
   /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
   pins: z.optional(z.array(Pin)),
+  /** The runtime's programs end with the last login of the account it runs under. `user`: that account, which has to be let linger for them to stay. */
+  logout: z.optional(z.object({ user: z.nullable(z.string()) })),
+  /** When its programs ended all at once last: what held them was killed, as Linux does where the memory is used up. */
+  lost: z.optional(time),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -147,6 +153,8 @@ export const Pane = z.object({
   page: z.optional(z.object({ url: z.string(), at: time })),
   /** herdr 1: nothing is above what its agent shows. The wheel goes to the agent then, and does not move old lines of herdr's. */
   whole: z.optional(z.boolean()),
+  /** herdr 1 could not bring it back when it was started anew, and says so why: there is no terminal in it, and nobody can type there. */
+  unrestored: z.optional(z.string()),
 });
 export type Pane = z.infer<typeof Pane>;
 
@@ -337,8 +345,8 @@ export type Receipt = z.infer<typeof Receipt>;
 export const Entry = z.discriminatedUnion("type", [
   // `pictures`: so many are to be had at the entry's address, one after the other from 0; without a word beside them `text` is empty
   z.object({ type: z.literal("user"), id, at: z.nullable(time), text: z.string(), files: z.array(z.string()), pictures: z.optional(z.number()) }),
-  // `update`: said on the way, as far as the record tells it from the answer. One of its own `pictures` it drew
-  z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)), pictures: z.optional(z.number()) }),
+  // `update`: said on the way, as far as the record tells it from the answer. `ends`: the turn was over with it, where the record says so there: what comes after it is another turn, also where nothing tells what woke the agent. One of its own `pictures` it drew
+  z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)), ends: z.optional(z.literal(true)), pictures: z.optional(z.number()) }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean(), pictures: z.optional(z.number()) }),
   // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells
@@ -399,6 +407,8 @@ export const Chat = z.object({
   runs: z.optional(Runs),
   /** Its model can be changed at /v1/panes/:pane/model, by who names this: another one as soon as another program runs in the pane. */
   program: z.optional(z.string()),
+  /** Its screen shows messages that wait in the agent's own queue. */
+  waits: z.optional(z.literal(true)),
   /** Whose it is: with `?helper=` the id of a task that `talks`, all that is at /v1/panes/:pane/chat but the search is of its conversation. A PC that knows no helpers tells that of the pane. */
   helper: z.optional(z.string()),
   /** What that one works on, where that is not long ago. */
@@ -615,30 +625,6 @@ export const TerminalWord = z.discriminatedUnion("type", [
 export type TerminalWord = z.infer<typeof TerminalWord>;
 
 /**
- * POST /v1/panes/:pane/find: where the old lines of a terminal are kept by the runtime alone, it is asked for the next place
- * of a text in them, and brings that into view for everybody who looks. Without a capital in the text, capitals do not
- * count. A viewer that has the old lines itself (herdr-core) finds it there.
- *
- *   text      null: back to the newest line
- *   from      the place before, as it was told. null: from what shows
- *   columns   the width of the terminal, as its viewers were told
- */
-export const Find = z.object({
-  text: z.nullable(z.string().check(z.minLength(1), z.maxLength(1024))), to: z.enum(["up", "down"]), columns: cells,
-  from: z.nullable(z.object({ line: z.number(), index: z.number() })),
-});
-export type Find = z.infer<typeof Find>;
-const cell = z.object({ row: z.number(), col: z.number() });
-export const Found = z.object({
-  total: z.number(),
-  /** null where the text is nowhere. `number`: which one it is, from 1, the oldest. `start`, `end`: where its first and its last letter begin, in rows from the first one that shows. */
-  at: z.nullable(z.object({ number: z.number(), line: z.number(), index: z.number(), start: cell, end: cell })),
-  /** So many rows are further down. */
-  behind: z.number(),
-});
-export type Found = z.infer<typeof Found>;
-
-/**
  * What a viewer says there.
  *
  *   seen   how many frames of the screen it has shown, as in the address. Once more than 256 KiB have come beyond what it has
@@ -666,7 +652,9 @@ export type ViewerWord = z.infer<typeof ViewerWord>;
 /**
  * GET /v1/files?path=&pane=: a folder's entries as this in JSON, a file as its bytes with its `ETag`, no file as JSON; a
  * path that begins nowhere is from the folder of the pane. `Allow` names PUT where the file may be edited from this pane.
- * `Range` asks for a part, as it must of a text too long to show (413), and `&download` for a file to keep.
+ * `Range` asks for a part, as it must of a text too long to show (413), and `&download` for a file to keep. The type of a
+ * text says how its letters are written; one that is not UTF-8 is a text only with `&letters=any`, and is not edited. With the `ETag` of a file or a folder as
+ * `If-None-Match` the answer is a 304 while it is the same: for a folder, while the same names stand in it.
  *
  * Where there is none, `error.files` has what may be meant, ten at most: what is written so with its letters taken apart,
  * as a Mac does, or with `&named=`, the path as an agent wrote it, the files below the pane's folder that end in it;

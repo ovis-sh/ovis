@@ -4,13 +4,14 @@ import { createPortal } from "react-dom";
 import { addressIn } from "../address.ts";
 import { fetchEngine, looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../../packages/terminal/index.ts";
 import { Chat, Entry, known, Uploaded } from "../../protocol/v1.ts";
+import { Helps, troubleAt } from "../away.tsx";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { behind, isCommand, MOST } from "../chat/comments.ts";
 import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { openedIn } from "../outbox.ts";
-import { linkTo, pcOf } from "../pcs.ts";
+import { isOn, linkTo, pcOf } from "../pcs.ts";
 import { fitting, photo } from "../photo.ts";
 import { handOver, leave, typesAhead } from "../typed-ahead.ts";
 import { oldName } from "../remember.ts";
@@ -41,7 +42,7 @@ keepSent();
 export const engine = fetchEngine().catch(() => {});
 
 /** The face of a pane that is its terminal. */
-export function TerminalFace({ pc, pane, outbox, drafts, front, offer }: FaceProps) {
+export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: FaceProps) {
   const room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null);
   // the old client keeps what was sent by the PC's id
   const { address } = pc, { id } = pane, keeps = pcOf(pc)?.runtime === "herdr-core", machine = oldName(address), draftKey = `${address}|${id}|line`;
@@ -63,7 +64,7 @@ export function TerminalFace({ pc, pane, outbox, drafts, front, offer }: FacePro
     void fontsReady().then(() => {
       if (left) return;
       open = new TerminalBox(room.current!, host.current!, {
-        url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, keeps, pc: machine, pane: id, agent: () => agent.current, whole: () => whole.current,
+        url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, lines: `${address}/v1/panes/${encodeURIComponent(id)}/lines`, keeps, pc: machine, pane: id, agent: () => agent.current, whole: () => whole.current,
         said: async (over) => {
           const answer = await fetch(`${address}/v1/panes/${encodeURIComponent(id)}/chat?once`, { signal: over });
           return known(Entry, Chat.parse(await answer.json()).entries).flatMap((one) => one.type === "text" ? [one.text] : []);
@@ -103,7 +104,7 @@ export function TerminalFace({ pc, pane, outbox, drafts, front, offer }: FacePro
   return (
     <section className="terminal relative flex min-h-0 flex-1 flex-col px-safe-0" style={{ background: colorsNow().background }}>
       <div ref={room} data-finding={(finding > 0 && !keys) || undefined} className="pane-canvas group/canvas relative min-h-0 flex-1 overflow-hidden"><div className="pane-frame h-full"><div ref={host} className="pane-terminal h-full" /></div>
-        {box && <Over box={box} quote={quote} again={() => anew(round + 1)}>{opened?.what.kind === "message" && <Said><span className="min-w-0 flex-1 truncate">{t.viewOf(opened.what.text.trim().split(/\s/)[0]!)}</span>
+        {box && <Over box={box} quote={quote} again={() => anew(round + 1)} trouble={troubleAt(pcs, pc)}>{opened?.what.kind === "message" && <Said><span className="min-w-0 flex-1 truncate">{t.viewOf(opened.what.text.trim().split(/\s/)[0]!)}</span>
           <a className={`${SMALL} grid place-items-center bg-hover text-strong`} href={linkTo(pc, id, "")} data-replace>{t.backToChat}</a>
           <button type="button" className={`${SMALL} text-dim`} onMouseDown={(event) => event.preventDefault()} onClick={() => outbox.forget(opened.request)}>{t.dismiss}</button></Said>}</Over>}{!keys && bar}{box && offer && <Offers box={box} offer={offer} finds={finds} />}</div>
       <div className={`relative flex-none ${keys && bar ? "min-h-13" : ""}`}><Under box={box} at={`${address}/v1/panes/${encodeURIComponent(id)}`} pc={machine} drafts={drafts} draftKey={draftKey} room={room} keys={keys} front={front} finding={finding > 0} quote={quote} />{keys && bar}</div>
@@ -135,11 +136,11 @@ const SMALL = "min-h-8 flex-none rounded-md px-2.5 text-sm font-medium touch:min
 const ROUND = "absolute right-2 bottom-2 grid size-8.5 place-items-center rounded-full border border-hair-strong bg-raised text-strong shadow-card touch:size-11";
 
 /** What lies over the screen: what is wrong, and the way back to the newest line. */
-function Over({ box, quote, again, children }: { box: TerminalBox; quote: ((text: string) => void) | null; again: () => void; children: ReactNode }) {
+function Over({ box, quote, again, trouble, children }: { box: TerminalBox; quote: ((text: string) => void) | null; again: () => void; trouble: ReturnType<typeof troubleAt>; children: ReactNode }) {
   const [shown, line] = useBox(box);
   const { above, foreign, theirs, asked, copy, note, marked } = shown;
   return <>
-    <Notices box={box} line={line} shown={shown} again={again}>{children}{copy !== null && <Said><span className="min-w-0 flex-1 truncate">{t.wantsCopy}</span><button type="button" className={`${SMALL} bg-hover`} onClick={() => void box.copy(copy)}>{t.copy}</button><button type="button" className={`${SMALL} text-dim`} onClick={() => box.uncopied()}>{t.dismiss}</button></Said>}
+    <Notices {...{ box, line, shown, again, trouble }}>{children}{copy !== null && <Said><span className="min-w-0 flex-1 truncate">{copy.all ? t.partCopied : t.wantsCopy}</span><button type="button" className={`${SMALL} bg-hover`} onClick={() => void box.copy(copy.text)}>{copy.all ? t.copyAll : t.copy}</button><button type="button" className={`${SMALL} text-dim`} onClick={() => box.uncopied()}>{t.dismiss}</button></Said>}
       {marked && quote && <button type="button" className="pointer-events-auto flex min-h-8.5 items-center gap-2 self-center rounded-lg border border-hair-strong bg-raised px-3 text-sm font-medium text-strong shadow-card" onMouseDown={(event) => event.preventDefault()} onClick={() => quote(marked)}><Quote size={16} />{t.quote}</button>}</Notices>
     {note !== null && <p className="pointer-events-none absolute inset-x-0 bottom-3 z-10 mx-auto w-max max-w-[90%] rounded-2xl border border-hair-strong bg-raised px-3 py-1.5 text-center text-sm shadow-card [overflow-wrap:anywhere]" role="status">{note}</p>}
     {above && <button type="button" className={ROUND} aria-label={t.toEnd} title={t.toEnd} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
@@ -171,13 +172,13 @@ function Notices({ children, ...given }: Parameters<typeof said>[0] & { children
   </>;
 }
 
-function said({ box, line: { state, since, held, unsure }, shown: { ready, broken }, again }: { box: TerminalBox; line: Line; shown: Shown; again: () => void }): ReactNode {
+function said({ box, line: { state, since, held, unsure }, shown: { ready, broken }, again, trouble: { why, at } }: { box: TerminalBox; line: Line; shown: Shown; again: () => void; trouble: ReturnType<typeof troubleAt> }): ReactNode {
   const words = (text: string): ReactNode => <code className="min-w-0 flex-1 basis-40 truncate rounded-sm bg-code-word px-1.5 py-0.5 text-xs">{text}</code>;
   const button = (label: string, act: () => void, strong = false): ReactNode => <button type="button" className={`${SMALL} ${strong ? "bg-hover text-strong" : "text-dim"}`} onMouseDown={(event) => event.preventDefault()} onClick={act}>{label}</button>;
   if (broken) return <Said><span className="min-w-0 flex-1">{t.notDrawn}</span>{button(t.openAgain, again, true)}</Said>;
   if (state === "opening" || state === "lost" || (state === "live" && !ready)) {
     const gone = Date.now() - since, typed = held ?? unsure;
-    return gone < SAY_MS ? null : <Said><span className="min-w-0 flex-auto">{ready ? t.comesBack : t.opensTerminal} · {t.seconds(Math.floor(gone / 1000))}</span>{typed !== null && words(typed)}</Said>;
+    return gone < SAY_MS ? null : <Said><span className="min-w-0 flex-1">{at.connection !== "connecting" && why || (ready ? t.comesBack : t.opensTerminal)} · {t.seconds(Math.floor(gone / 1000))}</span>{!isOn(at) && <Helps pc={at} look={`${SMALL} text-accent`} />}{typed !== null && words(typed)}</Said>;
   }
   const left = <>
     {unsure !== null && <><span className="basis-full">{t.unsureTyped}</span>{words(unsure)}{button(t.dismiss, () => box.line.sure())}</>}

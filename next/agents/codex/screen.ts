@@ -137,7 +137,7 @@ export function input(screen: Screen): "empty" | "draft" | null {
 
 export function written(screen: Screen): string | null {
   const lines = linesOf(screen), at = composer(lines);
-  return at && lines.slice(...at).join("\n").slice(1).trim();
+  return at && lines.slice(...at).join("\n").replace(/^[^!]/, "").trim();
 }
 
 /** Where the composer begins and ends. */

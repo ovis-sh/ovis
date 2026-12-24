@@ -11,7 +11,8 @@
    "id": "801.0",
    "type": "text",
    "at": 1798044326729,
-   "text": "Understood: hello there"
+   "text": "Understood: hello there",
+   "ends": true
   },
   {
    "id": "1355.0",
@@ -39,7 +40,8 @@
    "id": "2507.0",
    "type": "text",
    "at": 1798044327972,
-   "text": "Result was: \"one\\ntwo\\n\""
+   "text": "Result was: \"one\\ntwo\\n\"",
+   "ends": true
   },
   {
    "id": "3065.0",
@@ -67,7 +69,8 @@
    "id": "4302.0",
    "type": "text",
    "at": 1798044329447,
-   "text": "Result was: \"ENOENT: no such file or directory, access '/tmp/nxa/home/g-pi-talk-1798044325369/no/such/file.ts'\""
+   "text": "Result was: \"ENOENT: no such file or directory, access '/tmp/nxa/home/g-pi-talk-1798044325369/no/such/file.ts'\"",
+   "ends": true
   },
   {
    "id": "4946.0",
@@ -94,7 +97,8 @@
    "id": "6224.0",
    "type": "text",
    "at": 1798044336409,
-   "text": "Understood: a message that is taken back"
+   "text": "Understood: a message that is taken back",
+   "ends": true
   }
  ],
  "shown": [

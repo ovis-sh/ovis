@@ -1,4 +1,5 @@
-import type { Change, Find, Found as Place, Pane, Pc, Status, Tab, Workspace, Worktree } from "../protocol/v1.ts";
+import type { Find, Found as Place, Lined, Lines } from "../protocol/old-lines.ts";
+import type { Change, Pane, Pc, Status, Tab, Workspace, Worktree } from "../protocol/v1.ts";
 import type { Grid, Terminal } from "./terminal.ts";
 
 /**
@@ -16,6 +17,9 @@ export interface Reading {
   panes: Found[];
   /** By pane with an agent, the mark of its `State`. */
   marks: Map<string, string>;
+  /** As in `Pc`, where the runtime knows of it. */
+  logout?: Pc["logout"];
+  lost?: Pc["lost"];
 }
 
 /** What a runtime says now of the agent in one pane. */
@@ -76,6 +80,8 @@ export interface Runtime {
   watched(pane: string): Promise<boolean>;
   /** Finds a text in all lines of a pane and brings it into view, where a viewer does not have them itself. */
   find?(pane: string, asked: Find, access?: AbortSignal): Promise<Place>;
+  /** What a mark in those lines needs that is longer than the screen. */
+  lines?(pane: string, asked: Lines, access?: AbortSignal): Promise<Lined>;
   /** Tells everybody on the runtime that the work which ended at `since` was read; false where it keeps no word of that. */
   seen(pane: string, since: number | null): Promise<boolean>;
 }

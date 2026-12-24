@@ -71,14 +71,14 @@ function shown(screen: string, words: string, taken = false): number[] {
   return [head(words), tail(words), /\[(?:paste|image)/i].map((part) => all.split(part).length)
     .concat(letters === null ? [] : [mine.slice(0, 40), mine.slice(-40)].map((part) => letters.split(part).length));
 }
-/** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. */
+/** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. Behind a "!" that is not of `words` the agent runs them as a command. */
 function rows(screen: string, words: string): [hold: number, begin: number] {
-  const first = squeezed(words.split("\n").find(squeezed) ?? "").slice(0, 10);
+  const first = squeezed(words.split("\n").find(squeezed) ?? "").slice(0, 10), folded = /^\s*!|!\[(?:paste|image)/i.test(words) ? /!?\[(?:paste|image)/i : /\[(?:paste|image)/i;
   const before = Bun.stripANSI(screen).split("\n").map(squeezed).flatMap((row) => {
-    const at = [row.indexOf(first), row.search(/\[(?:paste|image)/i)].filter((found) => found >= 0);
+    const at = [row.indexOf(first), row.search(folded)].filter((found) => found >= 0);
     return at.length ? [row.slice(0, Math.min(...at))] : [];
   });
-  return [before.length, before.filter((row) => !/[\p{L}\p{N}]/u.test(row)).length];
+  return [before.length, before.filter((row) => !/[\p{L}\p{N}!]/u.test(row)).length];
 }
 const more = (now: readonly number[], before: readonly number[]): boolean => now.some((times, at) => times > before[at]!);
 const rests = ({ status }: Look["state"]): boolean => status === "idle" || status === "done";
@@ -174,8 +174,8 @@ export class Talk {
     const { request, conversation, text, files } = given;
     // each file as its path on a line of its own: that every agent reads
     const said = [text.trimEnd(), ...files].filter(Boolean).join("\n");
-    // "@src/a" last leaves the agent's list of files open, and Enter would take one of those; behind "\" it is a new line
-    const words = /(?:^|\s)@\S+$|\\$/.test(said) ? `${said} ` : said;
+    // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
+    const words = /(?:^|\s)[@$]\S*$|\\$/.test(said) ? `${said} ` : said;
     let typed = false;
     try {
       let before = await this.#look(pane);
@@ -196,7 +196,7 @@ export class Talk {
       access?.throwIfAborted();
       typed = true;
       this.writes(pane);
-      this.#said.set(pane, [...rests(state) ? [] : this.#said.get(pane) ?? [], { request, text: said }]);
+      this.#said.set(pane, [...rests(state) ? [] : this.#said.get(pane) ?? [], { request, text: words }]);
       this.#put.delete(pane);
       await this.runtime.type(pane, { text: words });
       // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer
@@ -205,6 +205,8 @@ export class Talk {
         const holds = line(now);
         // many lines may fill the terminal, and leave nothing by which the line is known: then the screen ends with them
         if (holds === "draft") {
+          // the line has them and nothing else. The screen may hold them no more often than before: "? for shortcuts" goes as "?" comes
+          if (bare(draftIn(now) ?? "") === bare(words)) return true;
           // what somebody typed since the last look would go with them: then they stand in a row, but do not begin one
           const [hold, begin] = rows(now.screen, words);
           return !tail(words) || (more(shown(now.screen, words), old) && (hold <= held0 || begin > began0));
@@ -257,7 +259,12 @@ export class Talk {
     const rows = look.agent!.written!(look.screen)!.split("\n").length;
     // to an empty line both do nothing, and to a dialog neither
     for (const key of ["ctrl+u", "ctrl+k"]) for (let at = 0; at < 2 * rows; at++) await this.#press(pane, key, access);
-    return (await this.#see(pane, (now) => !now || now.question !== null || line(now) === "empty", 2, DRAWN_MS)).look;
+    const settled = async (sign = ""): Promise<Look | null> => (await this.#see(pane, (now) => !now || now.question !== null || line(now) === "empty" || draftIn(now) === sign, 2, DRAWN_MS)).look;
+    const left = await settled("!");
+    if (!left || draftIn(left) !== "!") return left;
+    // the sign of Codex' shell, which only this takes out
+    await this.#press(pane, "backspace", access);
+    return settled();
   }
 
   /** Takes another model or effort, with the program's own words at its own line, and only while it rests. */
