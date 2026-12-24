@@ -5,7 +5,7 @@ import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
-import { cameAlone, go, isLeaving, led, onNavigate } from "./go.ts";
+import { cameAlone, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
@@ -89,6 +89,13 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     // its keyboard is for who types nowhere else, nor had begun to in the one before it
     if (last !== undefined) return go(opened.current = last, true, came || cameAlone() || document.activeElement !== document.body);
     if (came && missing) go(`${HOME}/`, true);
+    // the list has gone without a PC that was removed here: before that its panes are still among what was looked at last. Whoever comes to one later is told that it is gone
+    for (const address of removed) if (!views.some((one) => one.address === address)) {
+      removed.delete(address);
+      if (shown?.at["pc"] !== address) continue;
+      remember(LAST, null);
+      if (here) go(`${HOME}/`, true, true); else again((n) => n + 1);
+    }
     // from here on it stands there as one that somebody chose
     if (!came || missing || pc?.connection === "live") opened.current = undefined;
   });
@@ -113,7 +120,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     stood.current = { ...gone, key, next: beside === undefined ? "" : `${pc!.address}|${beside}`, mine };
     go(HOME + next, true, !mine);
   });
-  useEffect(() => { if (here && !gone) remember(LAST, path); });
+  useEffect(() => { if (here && !gone && pc) remember(LAST, path); });
   const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here };
   // a pane opened by its address comes first; the list behind it is made ready once it stands
   const [ready, setReady] = useState(false);
