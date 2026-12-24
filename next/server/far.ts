@@ -19,7 +19,7 @@ export class Far {
   /** Tells `listener` all that is known, then each change, until the function it answers is called. */
   listen(listener: (event: Event) => void, waits = false): () => void {
     this.#listeners.set(listener, waits);
-    this.#stream ??= new Stream((signal) => this.ask(signal, [...this.#listeners.values()].includes(true)), { word: this.#muted, event: this.#hear, end: (answer) => void this.#end(answer) });
+    this.#stream ??= new Stream((signal) => this.ask(signal, [...this.#listeners.values()].includes(true)), { word: this.heed, event: this.#hear, end: (answer) => void this.#end(answer) });
     const now = this.all();
     if (now) listener(now);
     return () => {
@@ -35,8 +35,8 @@ export class Far {
 
   #tell(event: Event): void { for (const listener of [...this.#listeners.keys()]) listener(event); }
 
-  /** That one does not say when somebody mutes a pane here. */
-  #muted = (): void => {
+  /** Looks again which panes are muted: that one does not say when somebody does so here. */
+  heed = (): void => {
     if (!(this.#known instanceof Map)) return;
     const put = [...this.#known.values()].filter((entity) => entity.kind === "pane" && (entity.quiet ?? false) !== this.quiet(entity.own ?? entity.id)).map(this.#ours);
     if (put.length > 0) this.#take({ type: "change", put, gone: [] });

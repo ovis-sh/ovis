@@ -34,9 +34,9 @@ let latest: Parameters<NonNullable<Way["shows"]>>[0] = [], settled = false;
 const tidy = async (): Promise<void> => { if (settled) await (await import("./alerts.ts")).tidyAlerts(page, () => latest); };
 /** Today's page has settings only of a PC that is on. */
 const isOn = (id: string): boolean => latest.some(({ address, connection }) => address === `/pc/${id}` && connection === "live");
-const settings = (back: string, open = "menu"): string => {
+const settings = (back: string, at: string): string => {
   const on = isOn(page) ? page : shown.list().map(({ address }) => address.slice("/pc/".length)).find(isOn) ?? page;
-  return `/s/${on}/#${new URLSearchParams({ settings: open, today: nextHome(page) + back }).toString()}`;
+  return `/s/${on}/#${new URLSearchParams({ settings: at, today: nextHome(page) + back }).toString()}`;
 };
 // before they were looked after at this start, the PC may not know this device yet
 const troubled = async () => { const pc = tried ? await (await (await pcs).find(page))?.connected() : undefined; return pc && (await import("./alerts.ts")).troubled(pc); };

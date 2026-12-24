@@ -2,13 +2,13 @@ import type { Agent } from "../agent.ts";
 import { commands } from "./commands.ts";
 import { limits } from "./limits.ts";
 import { records } from "./records.ts";
-import { input, press, question, queued } from "./screen.ts";
+import { input, press, question, queued, unsaid } from "./screen.ts";
 import { tells } from "./tells.ts";
 
 export const opencode: Agent = {
   id: "opencode", name: "OpenCode",
   start: ({ model, resume }) => ["opencode", ...model ? ["--model", model] : [], ...resume ? ["--session", resume] : []],
   permissions: { on: ["--auto"] },
-  question, press, input, commands, queueKey: "ctrl+x enter", queued, stop: () => "esc esc", records, limits, tells,
+  question, press, input, unsaid, commands, queueKey: "ctrl+x enter", queued, stop: () => "esc esc", records, limits, tells,
   topic: (title) => title.replace(/^OC \| /, ""),
 };
