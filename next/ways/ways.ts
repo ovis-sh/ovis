@@ -2912,9 +2912,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
 
   "a PC with nothing open says how to begin, also where a pane was open the last time": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
-    // one that has seen the guide of today's screens
-    await chosen(page, { settings: {} });
     await open("/next/pane/count/terminal");
+    // the guide of today's screens is for the first run alone
+    await page.evaluate(() => { localStorage.setItem("ovis:settings", "{}"); });
     await see(page.getByRole("link", { name: /landing/ }).first());
     await written(page);
     await page.goto("about:blank");
