@@ -24,6 +24,20 @@ it("takes an earlier part of the conversation that somebody scrolled to for noth
   expect(writes()(look)?.text).toBe("먼저 테스트를 돌려 보겠습니다.");
 });
 
+it("leaves out what stands beside the answer", () => {
+  // the changes are shown in a view of its own, right of the line over the input
+  const looks = recorded("marks-56"), beside = (look: string): string => look.split("\n").map((line, at) => /^─+$/.test(Bun.stripANSI(line)) ? line : `${line}\x1b[0m${" ".repeat(60 - Bun.stringWidth(line))}${at}  const known = receipts.get(id);`).join("\n");
+  const alone = writes(), both = writes();
+  for (const look of looks) expect(both(beside(look))).toEqual(alone(look));
+});
+
+it("keeps what it has of a long answer when the terminal gets another width", () => {
+  const looks = recorded("table"), read = writes();
+  let seen = read(looks[0]!);
+  for (const look of looks.slice(1, 8)) seen = read(look);
+  expect(read(looks[8]!.replace(/─{100,}/g, (rule) => rule.slice(20)))).toEqual(seen);
+});
+
 it("takes a mark for the agent's only by its colour", () => {
   const look = recorded("tools")[1]!, grey = look.replaceAll("\x1b[38;2;255;255;255m●", "\x1b[38;2;168;168;168m●");
   expect(grey).not.toBe(look);

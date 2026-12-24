@@ -41,9 +41,9 @@ export class Chats {
     // the records of another machine are not on this PC, nor is what its program can be asked
     if (this.runtime.elsewhere) return { terminal, agent: agent ?? undefined, program: undefined, chat: null };
     if (!state || !records) return { terminal, agent: agent ?? undefined, program, chat: null };
-    // herdr says for seconds of an agent at work that it does not know what that does
-    const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked" || status === "unknown";
     const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
+    // herdr says for seconds of an agent at work that it does not know what that does, and so it does of one at rest
+    const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked" || (status === "unknown" && last?.pid === pid && last?.busy === true);
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
     const lines = await Promise.all(paths.map((path) => this.#linesOf(records, path)));
     const { at: shown, ahead } = belongs(terminal, lines, paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS, said);

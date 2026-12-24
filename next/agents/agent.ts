@@ -117,8 +117,8 @@ export type Ask = (url: string, headers?: Record<string, string>, body?: unknown
 
 export type Command = Commands["commands"][number];
 
-/** The words an agent has written since its last call of a tool, as Markdown; `part` is another number for others. */
-export interface Written { part: number; text: string }
+/** The words an agent has written since its last call of a tool, as Markdown; `part` is another number for others. `over`: it writes no more of them, and its record has them soon, if it does not yet. */
+export interface Written { part: number; text: string; over?: boolean }
 
 /** What a terminal shows, a line per row, with its colours (SGR) as far as the runtime gives them. */
 export type Screen = string;
