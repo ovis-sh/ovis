@@ -163,6 +163,9 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   const beside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "column", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { size: { weight: 1 }, content: { terminal: "t2" } }] } }] }] });
   expect(beside![0]!.tabs[0]!.shape).toEqual({ split: "down", share: 0.3, first: { pane: "t1" }, second: { pane: "t2" } });
   // and inside such a part, of that part
+  // and of what has no size at all each gets half
+  const none = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "row", children: ["t1", "t2"].map((terminal) => ({ size: { weight: 0 }, content: { terminal } })) } }] }] });
+  expect(none![0]!.tabs[0]!.shape).toMatchObject({ share: 0.5 });
   const inside = appLayout({ spaces: [{ id: "x", tabs: [{ id: "x1", root: { type: "row", children: [{ size: { px: 500 }, type: "row", children: [{ size: { px: 300 }, content: { terminal: "t1" } }, { content: { terminal: "t2" } }] }, { content: { terminal: "t3" } }] } }] }] });
   expect(inside![0]!.tabs[0]!.shape).toEqual({ split: "right", share: 0.5, first: { split: "right", share: 0.6, first: { pane: "t1" }, second: { pane: "t2" } }, second: { pane: "t3" } });
   // two workspaces may each have a tab of that name
