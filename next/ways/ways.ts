@@ -2008,15 +2008,12 @@ export const WAYS: Ways = {
     await written(page);
     await open("/next/");
     await stands("/next/pane/count/terminal");
-    // it ended while nobody was here: what stood beside it. What there is, is kept once a second
-    await Bun.sleep(1_200);
+    // it ended while nobody was here: what was looked at before that
     await page.goto("about:blank");
     pc.ends("count");
     await open("/next/");
-    await stands("/next/pane/log/terminal");
-    // with the last one of a workspace the window goes to what was looked at before that
-    pc.ends("log");
     await stands("/next/pc/mini/pane/flag/terminal");
+    // so it is with the last one of a workspace
     pcs.get("mini")!.ends("flag");
     await stands("/next/pane/pay/terminal");
   } },

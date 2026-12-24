@@ -74,18 +74,19 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const here = find(path);
   const shown = here ?? (narrow ? find(recall(LAST) ?? "") : undefined);
 
-  // where nothing stands beside the list of a wide window, what was looked at last does. Its keyboard is for who types nowhere else
-  const last = shown || narrow ? undefined : lastLooked(views), opened = useRef<string>(undefined);
-  useLayoutEffect(() => { if (last !== undefined) { opened.current = last; go(last, true, cameAlone() || document.activeElement !== document.body); } }, [last]);
-
   // whoever looks at a pane when it ends goes to the one beside it. Until they are there it is drawn as it was, or all that stands around it would be taken away and made anew
   const stood = useRef<{ key: string; views: readonly PcView[]; pc: PcView; pane: string }>(undefined), [, again] = useState(0);
   const pane = shown?.Screen === PaneScreen ? shown.at["pane"]! : undefined, key = pane === undefined ? "" : `${shown!.at["pc"]}|${pane}`, pc = views.find(({ address }) => address === shown?.at["pc"]);
   const gone = stood.current?.key === key && pc?.connection === "live" && !paneOf(pc, pane!) ? stood.current : undefined, pcs = gone && here ? gone.views : views;
+  // where nothing stands beside the list of a wide window, what was looked at last does, or before that, if it has ended meanwhile. Its keyboard is for who types nowhere else
+  const opened = useRef<string>(undefined), none = !shown || (opened.current === HOME + path && !gone && pc?.connection === "live" && pane !== undefined && !paneOf(pc, pane)), last = none && !narrow ? lastLooked(views) : undefined;
+  useLayoutEffect(() => {
+    if (last !== undefined) go(opened.current = last, true, cameAlone() || document.activeElement !== document.body); else if (HOME + path !== opened.current) opened.current = undefined;
+  });
   useLayoutEffect(() => {
     if (!gone) {
-      // one that is not there when somebody comes to it, as from an old alert, is not answered with another. Where nobody asked for it, it is
-      if (pane === undefined || (pc?.connection === "live" && !paneOf(pc, pane))) stood.current = undefined; else if (pc && (pc.connection === "live" || opened.current === HOME + path)) stood.current = { key, views, pc, pane };
+      // one that is not there when somebody comes to it, as from an old alert, is not answered with another
+      if (pane === undefined || (pc?.connection === "live" && !paneOf(pc, pane))) stood.current = undefined; else if (pc?.connection === "live") stood.current = { key, views, pc, pane };
       return;
     }
     const beside = besideOf(gone.pc, pc!, gone.pane), next = beside === undefined ? "/" : linkTo(pc!, beside).slice(HOME.length);
