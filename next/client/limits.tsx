@@ -4,6 +4,7 @@ import { Check, ChevronDown, ChevronRight, Clock, Layers, Monitor, RefreshCw, Ro
 import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Account, type Choice, foldable, isOver, percentOf, serviceOf, SORTS, sourcesOf, type Tone, toneOf, type Window } from "./allowance.ts";
 import { within } from "./outbox.ts";
+import { SignIn } from "./signin.tsx";
 import { Mark } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { pcOf } from "./pcs.ts";
@@ -23,10 +24,12 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
     setAsking(true);
     void Promise.allSettled(shown.filter(({ connection }) => connection === "live").map(({ address }) => fetch(`${address}/v1/limits`, { cache: "no-store", signal: within(45_000) }))).then(() => setAsking(false));
   };
+  /** The account that somebody signs in to again. */
+  const [renewed, renew] = useState<Account | null>(null);
   // it takes the place of the button that was pressed while this was loading
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (tapped) button.current?.focus({ preventScroll: true }); }, []);
-  return (
+  return <>
     <Popover.Root defaultOpen={tapped}>
       <Popover.Trigger ref={button} render={children} />
       <Popover.Portal>
@@ -46,7 +49,7 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
               {services.length === 0 && <p className="py-4 text-center text-xs text-dim">{t.noAccounts}</p>}
               {services.map(([agent, accounts]) => <section key={agent} className="flex flex-col gap-2">
                 <h3 className="flex items-center gap-1.5 px-0.5 text-xs/none font-semibold tracking-tight text-strong"><Mark agent={{ id: agent, name: serviceOf(agent) }} size={15} />{serviceOf(agent)}</h3>
-                <ul className="flex flex-col gap-2.5">{accounts.map((account) => <Card key={account.id} {...{ account, chosen, now }} />)}</ul>
+                <ul className="flex flex-col gap-2.5">{accounts.map((account) => <Card key={account.id} {...{ account, chosen, now, renew }} />)}</ul>
               </section>)}
             </div>
             {read > 0 && <p className="flex flex-none items-center gap-1 border-t border-hair px-3 py-1.5 text-2xs text-dim"><Clock size={11} />{since(read, now)}</p>}
@@ -54,7 +57,8 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
-  );
+    {renewed?.renew && <SignIn agent={renewed.agent} account={renewed.renew} done={askAgain} close={() => { renew(null); button.current?.focus(); }} />}
+  </>;
 }
 
 /** Whose reading is shown: that of all PCs together, or of one. */
@@ -77,7 +81,8 @@ function Source({ pcs, source, change }: { pcs: readonly PcView[]; source: strin
   );
 }
 
-function Card({ account: { agent, account, plan, windows, extra, spare, problem, pc, off, read }, chosen: { count }, now }: { account: Account; chosen: Choice; now: number }) {
+function Card({ account: whole, chosen: { count }, now, renew }: { account: Account; chosen: Choice; now: number; renew: (account: Account) => void }) {
+  const { agent, account, plan, windows, extra, spare, problem, pc, off, read, renew: name } = whole;
   const [open, folded] = foldable(windows, now), [unfolded, setUnfolded] = useState(false), at = account.lastIndexOf("@"), old = off;
   const row = (window: Window, label = window.of === null ? t.spans[window.span] : `${t.spans[window.span]} · ${partOf(window)}`): ReactNode => {
     const over = isOver(window, now), part = over ? 0 : percentOf(window.used, count);
@@ -92,7 +97,8 @@ function Card({ account: { agent, account, plan, windows, extra, spare, problem,
         {plan && <Badge><span className="text-text capitalize">{plan}</span></Badge>}{pc !== null && <Badge>{pc}</Badge>}
       </p>
       {off && pc !== null && read !== null && <p className="text-xs text-dim">{t.readOn(pc, since(read, now))}</p>}
-      {problem && <p className={`text-xs ${problem === "locked" || problem === "slow_down" ? "text-dim" : "text-blocked"}`}>{t.usageProblem[problem](serviceOf(agent))}</p>}
+      {problem && <p className={`text-xs ${problem === "locked" || problem === "slow_down" ? "text-dim" : "text-blocked"}`}>{name && problem === "signed_out" ? t.signInOver : t.usageProblem[problem](serviceOf(agent))}</p>}
+      {name && problem === "signed_out" && <Popover.Close className="relative min-h-7 self-start rounded-md border border-line-strong bg-raised px-3 text-xs font-medium text-strong hover:bg-hover touch:min-h-9 touch:after:absolute touch:after:-inset-1 touch:after:content-['']" aria-label={t.signInAgainTo(`${serviceOf(agent)} · ${account}`)} onClick={() => renew(whole)}>{t.signInAgain}</Popover.Close>}
       {open.map((window) => row(window))}
       {folded.length > 0 && <div className="flex flex-col gap-1.5 border-t border-hair pt-1.5">
         <button type="button" aria-expanded={unfolded} aria-label={t.modelLimits} className={`${SMALL} -mx-1 min-w-0 gap-1 px-1 text-left`} onClick={() => setUnfolded(!unfolded)}>{unfolded ? <ChevronDown size={12} className="flex-none" /> : <ChevronRight size={12} className="flex-none" />}

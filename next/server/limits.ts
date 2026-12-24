@@ -154,15 +154,18 @@ export class Limits {
         if (before.limit && before.problem) before.limit = await standIn(sources, before.limit, before.problem);
         return;
       }
-      const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.limit, problem: null };
-      let problem: Limit["problem"] = null, wait = 0, quiet = SOON_MS, hasNone = false;
+      const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.limit, problem: null, renew: undefined };
+      let problem: Limit["problem"] = null, wait = 0, quiet = 0, hasNone = false;
       for (const source of sources) {
         try {
           const left = await agentOf(agent)!.limits!.read(async (url, headers = {}, body) => {
             check();
             const answer = await source.get(check, url, { accept: "application/json", "user-agent": "ovis", ...headers }, body).catch((error: Error) => {
+              if (!(error instanceof Fault)) quiet = Math.max(quiet, SOON_MS);
               throw error instanceof Fault ? error : new Fault(source.hub ? "hub" : error.name === "TimeoutError" ? "timeout" : "offline", LOOK_MS);
             });
+            // where there was no key nobody was asked, and it may be tried again as soon as somebody signs in
+            quiet = Math.max(quiet, SOON_MS);
             if (answer.ok) return await answer.json();
             const said = waitOf(answer.headers.get("retry-after")) || (answer.status === 429 ? FRESH_MS : 0);
             // also where the reader can do without this answer
@@ -185,8 +188,9 @@ export class Limits {
           if (fault.quiet > 0) break;
         }
       }
+      const renew = problem === "signed_out" && agentOf(agent)!.limits!.renews ? sources.find((source) => !source.hub)?.names[0] : undefined;
       if (hasNone) this.#known.set(id, { ...from, limit: null, problem: null, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet });
-      else this.#known.set(id, { ...from, limit: await standIn(sources, limit, problem!), problem, next: Date.now() + wait, soonest: Date.now() + quiet });
+      else this.#known.set(id, { ...from, limit: { ...await standIn(sources, limit, problem!), ...renew === undefined ? {} : { renew } }, problem, next: Date.now() + wait, soonest: Date.now() + quiet });
     }));
   }
 

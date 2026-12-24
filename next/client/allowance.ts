@@ -75,7 +75,7 @@ export function accountsOf(pcs: readonly PcView[], sort: Choice["sort"], glance:
       if (!same) { if (!isOver(window, now)) newest.push({ window, read: read ?? 0 }); } else if ((read ?? 0) > same.read) Object.assign(same, { window, read });
     }
     const told = <Key extends "plan" | "extra" | "spare">(key: Key): Account[Key] | undefined => [best, ...others].find((one) => one[key])?.[key];
-    services.set(best.agent, [...services.get(best.agent) ?? [], { ...best, plan: told("plan") ?? null, extra: told("extra") ?? null, spare: told("spare"), windows: newest.map(({ window }) => window), pc: !best.off && readings.some(({ pc }) => pc === null) ? null : best.pc }]);
+    services.set(best.agent, [...services.get(best.agent) ?? [], { ...best, plan: told("plan") ?? null, extra: told("extra") ?? null, spare: told("spare"), renew: readings.find(({ pc }) => pc === null)?.renew, windows: newest.map(({ window }) => window), pc: !best.off && readings.some(({ pc }) => pc === null) ? null : best.pc }]);
   }
   if (sort === "manual") return [...services];
   const usedOf = (window: Window | undefined): number => !window || isOver(window, now) ? 0 : window.used;

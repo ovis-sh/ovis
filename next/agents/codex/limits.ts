@@ -41,6 +41,7 @@ function owner(home: string, { access_token, id_token, account_id }: Tokens): Pi
 
 export const limits: Limits = {
   inHub: true,
+  renews: true,
   async accounts(): Promise<Account[]> {
     const homes = [...await homesOf(".codex", process.env["CODEX_HOME"]), join(homedir(), ".config", "codex")];
     const account = (home: string, tokens: Tokens, read: () => Promise<Tokens | "locked" | undefined>): Account => {

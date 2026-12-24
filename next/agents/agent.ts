@@ -69,6 +69,8 @@ export interface Limits {
   read(ask: Ask, account: Pick<Account, "ids" | "name" | "workspace">, /** Throws where it was hidden meanwhile: for one that does without `ask`. */ check?: () => void): Promise<Pick<Limit, "plan" | "windows" | "extra" | "spare"> & { /** Its name, and what it may be hidden by, where only the answer tells it. */ name?: string; ids?: readonly string[] } | null>;
   /** The hub knows this service too. */
   inHub?: true;
+  /** Somebody can sign in again from afar: the program tells of a page to do it on. */
+  renews?: true;
 }
 
 export interface Account {
