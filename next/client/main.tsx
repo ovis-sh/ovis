@@ -20,7 +20,7 @@ import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useChat, usePaneMenu } from "./screens/pane.tsx";
-import { recall, remember } from "./remember.ts";
+import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
 import { FIRST_HERE, HOME, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
@@ -49,9 +49,6 @@ function match(pattern: string, path: string): Record<string, string> | null {
 const useSheet = later(() => import("./sheet.tsx"));
 /** Comes after the first picture, or with the first thing it has to tell. */
 const useNote = later(() => import("./note.tsx"));
-
-/** The last screen beside the list, on this device: what a phone shows behind its list. */
-const LAST = "ovis:next-last";
 
 /**
  * The Enter or Ctrl+D somebody pressed last in a terminal or the line for messages: whoever ends a pane by their own hand

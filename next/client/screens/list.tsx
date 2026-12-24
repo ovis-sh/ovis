@@ -48,8 +48,8 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   /** What is looked for; null while nobody looks for anything. */
   const [wanted, setWanted] = useState<string | null>(null);
   const [isOpen, fold] = useFolds(), menu = useListMenu(false);
-  /** What the menu of a row is known by. A device that may only watch gets none. */
-  const menuOf = (kind: "pc" | "workspace" | "agent", pc: PcView, id = ""): string | undefined => isOn(pc) && canBegin(all, pc) ? `${kind}:${pc.address}|${id}` : undefined;
+  /** What the menu of a row is known by. A device that may only watch gets none, but to hide a PC. */
+  const menuOf = (kind: "pc" | "workspace" | "agent", pc: PcView, id = ""): string | undefined => (kind === "pc" && pc.id !== null || isOn(pc) && canBegin(all, pc)) ? `${kind}:${pc.address}|${id}` : undefined;
   const narrow = useNarrow();
   /** How high the workspaces are above the agents, once somebody moved the edge between them. */
   const [height, resize] = useSize("ovis:next-folders-height", "ovis:sidebar-split");
@@ -228,7 +228,7 @@ function Whereabouts({ pc, away, watch }: { pc: PcView; away: boolean; /** This 
     const taken = await fetch(`/api/machines/${encodeURIComponent(id!)}/update`, { method: "POST", headers: { "x-herdr-machine": "1", "x-herdr-update": "1" } }).then(({ ok }) => ok, () => false);
     if (!taken) setAsked("refused");
   };
-  const why = !away ? now?.problem && t.runtimeSilent(now.runtime) : update === "runs" ? t.updatesOvis : connection === "update" && (update === "failed" || asked === "refused") ? t.notUpdated : t.connection[connection];
+  const why = !away ? now?.problem && t.runtimeSilent(now.runtime) : update === "runs" ? t.updatesOvis : connection === "update" && (update === "failed" || asked === "refused") ? t.notUpdated : pc.cut ? t.cut : t.connection[connection];
   const old = away && connection === "update";
   return <div role="status" className={`flex flex-wrap items-center gap-x-2 gap-y-1 pr-2 pb-1 pl-8 text-dim empty:hidden ${SMALL}`}>
     {why && <p className={old ? "w-full" : "min-w-0 flex-1"}>{why}{away && (connection === "lost" || connection === "off") && seen !== null && ` · ${t.lastSeen(clock(seen))}`}</p>}

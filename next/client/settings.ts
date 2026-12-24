@@ -2,8 +2,9 @@ import { recall, remember } from "./remember.ts";
 import { PAGE } from "./way.ts";
 
 /**
- * The settings a person made in the old client, read where it keeps them. Nothing but whether alerts are on is written:
- * the window for them is still being designed. What is missing or broken there is the old client's default.
+ * The settings a person made in the old client, read where it keeps them. Nothing but whether alerts are on
+ * and which PCs are hidden is written: the window for the others is still being designed. What is missing or broken there
+ * is the old client's default.
  */
 export function saved(key: string): unknown {
   try { return JSON.parse(recall(key) ?? "null"); } catch { return null; }
@@ -90,6 +91,19 @@ export const alertsOff = (): boolean => fields(saved("ovis:settings"))["alertsOn
 export function setAlerts(on: boolean): void {
   const kept = saved("ovis:settings");
   if (on === alertsOff()) remember("ovis:settings", JSON.stringify({ ...kept === null ? { darkTheme: "codex", lightTheme: "codex" } : fields(kept), alertsOn: on }));
+}
+
+const told = new Set<() => void>();
+/** Hears when other PCs are hidden than before, for as long as the page is open. */
+export const onHidden = (changed: () => void): void => { told.add(changed); };
+const hidden = (now: readonly string[]): void => { settings.hiddenPcs = now; for (const tell of told) tell(); };
+// another tab did it or the old client, where a PC is shown again: a page that was put away meanwhile hears of that only as it comes back
+for (const event of ["storage", "pageshow"]) addEventListener(event, () => { const now = ids("ovis:hidden-pcs"); if (now.join() !== settings.hiddenPcs.join()) hidden(now); });
+/** Hides the PC `id` as well from the list on this device, as the old client's settings do. `shown` are those the list has now. Any other that is kept is one only the old client lists. */
+export function hidePc(id: string, shown: readonly string[]): void {
+  const now = [...ids("ovis:hidden-pcs").filter((one) => !shown.includes(one)), id];
+  remember("ovis:hidden-pcs", JSON.stringify(now));
+  hidden(now);
 }
 
 /** The pane of the PC `id` that somebody had open last in the old client, on this device. */
