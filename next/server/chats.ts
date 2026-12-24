@@ -38,6 +38,8 @@ export class Chats {
     const [state, running, terminal] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane), this.runtime.history(pane, LINES)]);
     const agent = state && agentOf(state.agent), records = agent?.records;
     const pid = running.processes[0]?.pid, program = programOf(agent, pid);
+    // the records of another machine are not on this PC, nor is what its program can be asked
+    if (this.runtime.elsewhere) return { terminal, agent: agent ?? undefined, program: undefined, chat: null };
     if (!state || !records) return { terminal, agent: agent ?? undefined, program, chat: null };
     const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked";
     const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;

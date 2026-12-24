@@ -11,7 +11,7 @@ import { ClientConnectionLog } from "./routes/client-connection-log.ts";
 import { RequestLog } from "./routes/request-log.ts";
 import { AuditLog } from "./services/access/audit-log.ts";
 import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
-import { nextPcs } from "./services/machines/next-pcs.ts";
+import { nextHost } from "./services/machines/next-pcs.ts";
 import { randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
 import { accessSync, chmodSync, constants, lstatSync, rmSync, statSync } from "node:fs";
@@ -714,10 +714,10 @@ export function createServer(
         return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : [];
       },
       access: alertAccess(devices),
-      muted: (pane) => paneAlertsMuted(preferences.get().muted_panes, LOCAL_MACHINE, pane),
+      muted: (pane, pc = LOCAL_MACHINE) => paneAlertsMuted(preferences.get().muted_panes, pc, pane),
       here: core.usedTill,
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
-      others: () => machines ? nextPcs(machines) : [],
+      ...nextHost(machines),
     }),
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({

@@ -23,15 +23,14 @@ export function nextRoutes({ request, url, pathname, ctx, permissions, loopback,
   if (path === null) return NO_ROUTE;
   const pc = pathname === path ? null : pathname.split("/")[2]!;
   setRequestRoute(pc === null ? "/v1" : "/pc/:id/v1");
-  if (next === null) return failure(404, "not_found", "This server shows another machine's terminals");
+  const until = permissions.streamLifetime(devices);
   // only `upgrade` knows whether it can be one: what comes through the relay has no header that says so
-  const relay = pc === null ? next.socket(url, !permissions.readOnly)
+  const relay = pc === null ? next.socket(url, !permissions.readOnly, until)
     : machines && isTerminal(path) ? passOnSocket(machines, pc, path + url.search, permissions.readOnly) : null;
   // nor does another page draw a file of another PC, which cannot see who asks
   if ((relay || pc !== null) && !sameOrigin(request)) return failure(403, "invalid_origin", "Another page asks for this");
   if (relay && ctx.upgrade(request, { data: connectionData({ relay, ...permissions.terminalGrant() }) })) return undefined;
   ctx.timeout(request, 60);
-  const until = permissions.streamLifetime(devices);
   if (pc !== null) {
     // a device of this PC is called by this PC, about every PC of the list: another one does not know whom to stop calling, who is here, nor what it counts
     if (path === "/v1/alerts" || path === "/v1/here" || path === "/v1/counts" || path === "/v1/alerts/opened" || !machines) return failure(404, "not_found", "Only this PC itself has that");

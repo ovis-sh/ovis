@@ -2,10 +2,10 @@ import * as z from "zod/mini";
 import { agentNamed, agentOf, isAgent } from "../agents/index.ts";
 import { panesIn } from "../protocol/shape.ts";
 import type { Status, Workspace } from "../protocol/v1.ts";
-import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
 import { changeCore, type Seen } from "./core-change.ts";
 import { appLayout, checkoutOf, type Kept, OTHER, ownLayout, tabId, withPanes } from "./core-layout.ts";
+import { type Line, lineTo, type Machine, ownLine } from "./core-line.ts";
 import { coreTerminal } from "./core-terminal.ts";
 import { type Found, folderName, pasted, type Reading, type Runtime } from "./runtime.ts";
 
@@ -137,59 +137,61 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
 }
 
 const Single = z.extend(Terminal, {
-  cols: z.number(), rows: z.number(),
+  cols: z.number(), rows: z.number(), pid: z.nullish(z.number()),
   foreground: z.nullish(z.object({ name: text, pid: z.nullish(z.number()), argv: z.nullish(z.array(z.string())), cwd: text })),
 });
 
 /** The size of a terminal nobody looks at, where herdr-core's own configuration names no other. */
 const UNWATCHED = { cols: 200, rows: 120 };
 
-/** herdr-core, over its socket. `env`: what a shell started here gets over the core's own environment, which is that of whoever started it. */
-export function core(socket: string, env: () => Promise<Record<string, string>> = async () => ({})): Runtime {
+/** herdr-core, over its socket. `env`: what a shell started here gets over the core's own environment, which is that of whoever started it. `machine`: another one, which this core reaches, is shown in place of this PC. */
+export function core(socket: string, env: () => Promise<Record<string, string>> = async () => ({}), machine: Machine | null = null): Runtime {
+  const { ask, placeOf }: Line = machine ? lineTo(socket, machine) : ownLine(socket);
   let first: FirstTurns = new Map();
   const look = async (): Promise<Seen> => {
     // the documents before the terminals: so none is missing that whoever wrote them had
-    const [app, own] = await Promise.all(["herdr-app", "ovis-layout"].map(async (name) => Document.parse(await ask(socket, "doc.get", { name }))));
-    const { terminals } = Terminals.parse(await ask(socket, "terminal.list"));
+    const [app, own] = await Promise.all(["herdr-app", "ovis-layout"].map(async (name) => Document.parse(await ask("doc.get", { name }))));
+    const { terminals } = Terminals.parse(await ask("terminal.list"));
     first = new Map(terminals.map(({ address, turn }) => [address, first.get(address) ?? turn ?? 0]));
     const shown = new Set(terminals.filter(isShown).map(({ address }) => address)), layout = appLayout(app!.value, (terminal) => shown.has(terminal));
     return { ...arrange(terminals, layout, ownLayout(own!.value), first), terminals, byApp: layout !== null, document: own! };
   };
-  const single = async (terminal: string) => Single.parse(await ask(socket, "terminal.get", { terminal }));
+  const single = async (terminal: string) => Single.parse(await ask("terminal.get", { terminal }));
+  const attached = async (pane: string, write?: Parameters<typeof attach>[2]) => attach(socket, { ...await single(pane), address: placeOf(pane) }, write);
   return {
-    kind: "herdr-core", tellsBackground: true,
+    kind: "herdr-core", tellsBackground: true, ...machine && { elsewhere: machine.name },
     async read() {
-      const [{ workspaces, tabs, panes, marks }, status] = await Promise.all([look(), ask(socket, "server.status")]);
+      const [{ workspaces, tabs, panes, marks }, status] = await Promise.all([look(), ask("server.status")]);
       return { version: (status as { version: string }).version, workspaces, tabs, panes, marks };
     },
-    change: (change, access) => changeCore((method, params) => { access?.throwIfAborted(); return ask(socket, method, params); }, look, env, change),
+    change: (change, access) => changeCore((method, params) => ask(method, params, access), look, env, change),
     async state(pane) {
       const terminal = await single(pane);
       const { agent, status, background } = paneOf(terminal, first);
       return agent && terminal.state === "live" ? { agent: agent.id, status, background, mark: markOf(terminal), since: sinceOf(terminal) } : null;
     },
-    screen: async (pane) => (await attach(socket, await single(pane))).screen,
+    screen: async (pane) => (await attached(pane)).screen,
     async history(terminal, lines) {
       // a program on the alternate screen keeps its own: herdr-core would turn its wheel to read it, in front of whoever looks
-      const { screen, alternate } = await attach(socket, await single(terminal));
+      const { screen, alternate } = await attached(terminal);
       if (alternate) return Bun.stripANSI(screen);
       // it answers the whole screen, and so many lines from above that
-      const { text } = z.object({ text: z.string() }).parse(await ask(socket, "terminal.read", { terminal, lines }));
+      const { text } = z.object({ text: z.string() }).parse(await ask("terminal.read", { terminal, lines }));
       return text.trimEnd().split("\n").slice(-lines).join("\n");
     },
     async type(pane, input) {
-      await attach(socket, await single(pane), (keys) => "text" in input ? pasted(input.text) : keys(input.key));
+      await attached(pane, (keys) => "text" in input ? pasted(input.text) : keys(input.key));
     },
     async running(pane) {
       const { cwd, foreground } = await single(pane);
       return { folder: foreground?.cwd || cwd, session: null, processes: foreground?.pid ? [{ pid: foreground.pid, argv: foreground.argv ?? [] }] : [] };
     },
     async open(pane, wanted) {
-      const [{ cols: columns, rows }, status] = await Promise.all([single(pane), ask(socket, "server.status")]);
+      const [{ cols: columns, rows, pid }, status] = await Promise.all([single(pane), ask("server.status")]);
       const { version } = status as { version: string };
       // an older one does not tell who looks that the size has changed
       if (Bun.semver.order(version, "0.1.17") < 0) throw new Error(`herdr-core ${version} is too old to show a terminal here: 0.1.17 or later does`);
-      return coreTerminal(socket, pane, { columns, rows }, wanted);
+      return coreTerminal(socket, placeOf(pane), { columns, rows }, wanted, pid);
     },
     async watched(pane) {
       const { cols, rows } = await single(pane);
@@ -197,7 +199,7 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
     },
     async seen(terminal, since) {
       const { turn, labels, status_ms } = await single(terminal);
-      if ((status_ms ?? null) === since && !((turn ?? 0) <= Number(labels["herdr.seen"] || -1))) await ask(socket, "terminal.label", { terminal, labels: { "herdr.seen": String(turn ?? 0) } });
+      if ((status_ms ?? null) === since && !((turn ?? 0) <= Number(labels["herdr.seen"] || -1))) await ask("terminal.label", { terminal, labels: { "herdr.seen": String(turn ?? 0) } });
       return true;
     },
   };
