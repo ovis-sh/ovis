@@ -940,6 +940,27 @@ describe("Samsung Keyboard on Android", () => {
     });
   }
 
+  it("sends two syllables and a space once each, where the space comes between the syllables' deferred sends", () => {
+    const { e, textarea, insert, preedit } = samsung();
+    const key = { key: "Unidentified", keyCode: 229 };
+    const syllable = (data: string, head: string) => {
+      dispatch(textarea, "compositionstart", { data: "" });
+      preedit(data, head);
+      dispatch(textarea, "compositionend", { data });
+    };
+    syllable("\uac00", "");
+    setTimeout(() => {
+      expect(e.sent).toEqual(["\uac00"]);
+      insert(" ");
+    }, 0);
+    syllable("\ub098", "\uac00");
+    dispatch(textarea, "keydown", key);
+    jest.runAllTimers();
+    dispatch(textarea, "keyup", key);
+    jest.runAllTimers();
+    expect(e.sent.join("")).toBe("\uac00\ub098 ");
+  });
+
   for (const first of [{ key: "1", keyCode: 49 }, { key: "a", keyCode: 65 }]) {
     for (const joint of [true, false]) {
       const text = first.key + "q";

@@ -720,7 +720,8 @@ export class CompositionHelper {
           } finally {
             this._notePending();
           }
-          if (this._open229Keys > 0 && !this._isComposing && !this._pendingTextareaChange) this._handleAnyTextareaChanges();
+          // the last commit alone: one behind it still takes along what the key puts in
+          if (this._open229Keys > 0 && this._pendingSends.length === 0 && !this._isComposing && !this._pendingTextareaChange) this._handleAnyTextareaChanges();
         }
       }, 0);
     }
