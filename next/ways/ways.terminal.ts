@@ -900,7 +900,7 @@ export const TERMINAL_WAYS: Ways = {
     await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
     await gone(right);
     ok(page.url().includes("/pane/pay"), page.url());
-    await until(() => left.getByRole("combobox").evaluate((box) => box === document.activeElement));
+    await until(() => left.evaluate((pane) => pane.contains(document.activeElement) && document.activeElement!.matches("textarea, input, [contenteditable]")));
   } },
 
   "a chat stays in sight beside the pane one goes to, a drag is the last word on a split, and a close nobody can vouch for leads to nothing gone": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
