@@ -104,7 +104,24 @@ export const MENU_WAYS: Ways = {
     await make.click();
     await until(() => /\/pane\/new\d+/.test(page.url()));
     deepEqual(pc.layouts.at(-1), { do: "new_worktree", workspace: "checkout", branch: "fix/pay", base: "v1.2", name: "fix-pay", start: { agent: "claude" } });
-    // from one of these to the other it is another form
+    // what was written waits for whoever looks something up in between
+    await menuOf(page, checkout);
+    await entry(page, "New worktree").click();
+    await field("Branch").fill("fix/later");
+    await row(page, "agent", "|export").click();
+    await gone(make);
+    await menuOf(page, checkout);
+    await entry(page, "New worktree").click();
+    await see(make);
+    equal(await field("Branch").inputValue(), "fix/later");
+    // where that is not to be had for a while, the form stays what it is and begins nothing else
+    pc.put({ ...home, worktrees: undefined });
+    await see(page.getByText("Worktrees cannot be made or opened here just now."));
+    ok(await make.isDisabled());
+    pc.put(home);
+    await until(() => make.isEnabled());
+    await page.getByRole("group", { name: "Worktree" }).getByRole("button", { name: "Open worktree…" }).click();
+    await gone(make);
     await menuOf(page, checkout);
     await entry(page, "New worktree").click();
     await see(make);
@@ -116,13 +133,23 @@ export const MENU_WAYS: Ways = {
     await page.getByRole("button", { name: /^Detached HEAD/ }).click();
     await until(() => pc.layouts.length === 3);
     deepEqual(pc.layouts[2], { do: "open_worktree", workspace: "checkout", path: "/home/me/old" });
+    // a folder whose name goes on after that of an open one is typed to its end
+    await open("/next/new");
+    const at = page.getByRole("textbox", { name: "Folder" });
+    await at.fill("/home/me/shop");
+    await page.getByRole("button", { name: "New worktree" }).click();
+    await has(field("Branch"));
+    await at.fill("");
+    await at.pressSequentially("/home/me/shop-site");
+    equal(await at.inputValue(), "/home/me/shop-site");
     await open("/next/pane/refund");
     pc.dirty.add("refund");
     deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["New tab with agent…", "Earlier sessions…", "Close workspace", "Delete worktree checkout…"]);
     await entry(page, "Delete worktree checkout…").click();
     await see(asks(page).getByText(`The folder at ${folder} is deleted`));
-    await asks(page).getByRole("button", { name: "Delete", exact: true }).click();
+    await asks(page).getByRole("button", { name: "Delete", exact: true }).dblclick();
     await see(asks(page).getByRole("alert"));
+    equal(pc.layouts.length, 4);
     await asks(page).getByRole("button", { name: "Delete anyway" }).click();
     await until(() => new URL(page.url()).pathname === "/next/");
     deepEqual(pc.layouts.slice(3), [{ do: "delete_worktree", workspace: "refund", folder }, { do: "delete_worktree", workspace: "refund", folder, force: true }]);
