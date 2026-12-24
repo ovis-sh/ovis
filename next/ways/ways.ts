@@ -195,10 +195,8 @@ export const WAYS: Ways = {
     pc.gone("question:q2");
     await gone(card(page));
     await Bun.sleep(700);
-    await page.getByRole("button", { name: "Send", exact: true }).tap();
-    const { x, y } = (await page.getByRole("button", { name: "Send", exact: true }).boundingBox())!;
-    // the second tap of two came before anybody could read that
-    await page.touchscreen.tap(x + 20, y + 20);
+    // the second tap of two comes before anybody could read what the first came to
+    await page.getByRole("button", { name: "Send", exact: true }).evaluate((send: HTMLElement) => { send.click(); send.click(); });
     await see(page.getByText("Too late: the question was gone."));
     await Bun.sleep(700);
     equal(pc.typed.length, 1);
@@ -429,8 +427,7 @@ export const WAYS: Ways = {
     await until(() => pc.typed.length === 2);
     pc.change("pay", { status: "working" });
     // the way to stop comes where the other button was, and a double tap on that one is none on this
-    await see(page.getByRole("button", { name: "Stop" }));
-    await Bun.sleep(1_100);
+    await Bun.sleep(1_000);
     await page.getByRole("button", { name: "Stop" }).tap();
     await until(() => pc.typed.length === 3);
     deepEqual(pc.typed, ["pay gets continue", "pay gets look /shop/.ovis/shot.png", "pay stops"]);
@@ -470,13 +467,21 @@ export const WAYS: Ways = {
     pc.aside = { answer: "세 번." };
     await open();
     await see(page.getByText("고쳤습니다."));
+    // the part that asks is there from here on
+    await write(page, "/btw");
+    await see(page.getByText("Write your question after /btw."));
     await box(page).fill("/btw 몇 번?");
-    const { x, y } = (await page.getByRole("button", { name: "Send", exact: true }).boundingBox())!, stop = page.getByRole("button", { name: "Stop" });
-    await page.touchscreen.tap(x + 20, y + 20);
-    await see(stop);
-    await page.touchscreen.tap(x + 20, y + 20);
+    const stop = page.getByRole("button", { name: "Stop" });
+    await page.getByRole("button", { name: "Send", exact: true }).evaluate(async (send: HTMLElement) => {
+      send.click();
+      let second: HTMLElement | null;
+      while (!(second = document.querySelector("[aria-label=Stop]"))) await new Promise(requestAnimationFrame);
+      second.click();
+    });
     await see(page.getByText("세 번."));
     deepEqual(pc.typed, []);
+    // a double tap is over by then
+    await Bun.sleep(1_000);
     await page.getByRole("button", { name: "continue" }).focus();
     await page.keyboard.down("Enter");
     await until(() => pc.typed.length === 1);

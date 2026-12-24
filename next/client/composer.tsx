@@ -141,13 +141,15 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     write("");
   };
 
-  /** When something was sent, and when the way to send gave its place to the way to stop: the second tap of two does nothing. */
-  const tapped = useRef(0), parted = useRef(0);
+  /** When something was sent: a double tap does so once, also where another chip or the way to stop has come under the finger. */
+  const tapped = useRef(0);
   const submit = (): void => {
     if (Date.now() - since.current < FRESH_MS) return;
     const field = box.current!;
     // a syllable still being put together goes into the box first; else the keyboard would write it into the emptied one
     if (composing.current) { composing.current = false; field.blur(); field.focus(); setTimeout(submit); return; }
+    // whatever it was: with an empty box the way to stop comes in place of this one
+    tapped.current = Date.now();
     if (asked) return reply(asked);
     const { files, to } = drafts.of(draftKey);
     if (!field.value.trim() && files.length === 0 && carried.length === 0) return;
@@ -162,14 +164,12 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
       return model.look(part as Part);
     }
     if (beside(field.value, files.length)) return;
-    tapped.current = Date.now();
     say(field.value, files);
     field.value = "";
     write("", []);
   };
   // what goes on in the background is no turn, and nothing here ends it
-  const working = pane.status === "working" && !pane.background, { suggestion } = pane, stops = working && nothing;
-  useLayoutEffect(() => stops ? undefined : () => { parted.current = Date.now(); }, [stops]);
+  const working = pane.status === "working" && !pane.background, { suggestion } = pane;
   /** Asks beside the conversation what begins with `/btw`; Oh My Pi does so itself in its terminal. */
   const asking = useRef(false);
   const beside = (text: string, files: number): boolean => {
@@ -292,7 +292,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
           {(left <= FEW_LEFT || stopped) && <span className="min-w-0 truncate text-xs text-dim" role="status">{stopped ?? (left > 0 ? t.signsLeft(left) : t.noneLeft(MOST))}</span>}
           <span className="flex min-w-0 flex-1 justify-end"><ModelPill control={model} pane={pane} /></span>
           {/* one of the two, as before: with something to send Escape still stops */}
-          {stops ? <button type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} disabled={stopped === t.stopping} onClick={() => { if (Date.now() - parted.current >= 1_000) void stop(); }}><i className={`${round} group-disabled:opacity-70`}><Square size={16} /></i></button>
+          {working && nothing ? <button type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} disabled={stopped === t.stopping} onClick={() => { if (Date.now() - tapped.current >= 1_000) void stop(); }}><i className={`${round} group-disabled:opacity-70`}><Square size={16} /></i></button>
             : <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i className={`${round} group-disabled:opacity-70`}><ArrowUp size={16} /></i></button>}
         </div>
       </form>
