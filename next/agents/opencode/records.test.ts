@@ -87,7 +87,13 @@ it("knows a command and a helper that go on after their turn until it is told th
   expect(await goesOn()).toBeUndefined();
   row(7, "assistant", { time: { completed: 7 }, finish: "stop", content: [started("shell", { shellID: "sh_3" })] });
   expect(await goesOn()).toBe(true);
+  // a message that gets in on the way of a turn is no other turn
+  row(8, "user", { text: "and then" });
+  row(9, "assistant", { finish: "tool-calls", content: [started("shell", { shellID: "sh_4" })] });
+  row(10, "user", { text: "faster" });
+  row(11, "assistant", { time: { completed: 9 }, finish: "stop", content: [{ type: "text", text: "It runs" }] });
+  expect(await goesOn()).toBe(true);
   // nobody waits for what an earlier turn started
-  row(8, "user", { text: "go on" });
+  row(12, "user", { text: "go on" });
   expect(await goesOn()).toBeUndefined();
 });

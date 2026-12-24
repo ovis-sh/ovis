@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import type { Records, Stretch } from "../agent.ts";
 import { homedir } from "../homes.ts";
 import { endedOf, type Json, type Line, type NoteKind, PAGE, patched, rowsBefore, stretch, titled, type Told } from "../jsonl.ts";
-import { beginsTurn, Work } from "../work.ts";
+import { begunIn, Work } from "../work.ts";
 
 /**
  * OpenCode 2 keeps all conversations in one database. A message is a row, counted up in `seq`, which is never given
@@ -129,8 +129,8 @@ export const records: Records = {
     if (kept?.mark === mark) return kept.work.goesOn;
     for (let most = 20; ; most *= 5) {
       const lines = rows(0, Infinity, most), told = lines.flatMap(({ value }) => tell(value)), whole = lines.length < most;
-      if (!whole && most < 1_000 && !told.some(beginsTurn)) continue;
-      const work = new Work(whole);
+      if (!whole && most < 1_000 && !begunIn(told, true)) continue;
+      const work = new Work(whole, true);
       for (const item of told) work.take(item);
       if (worked.size > 200) worked.clear();
       worked.set(record, { mark, work });
