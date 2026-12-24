@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Answer, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
 import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
+import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
 import { Questions } from "./questions.ts";
@@ -30,7 +31,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands
  * `folder` is where it keeps what must outlive it; without one nothing does.
  * `hidden` are the ids of accounts whose allowance is not to be read, null for all; without it none is read.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, hidden?: () => ReadonlySet<string> | null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && hidden ? new Limits(folder, hidden) : null)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, hidden?: () => ReadonlySet<string> | null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && hidden ? new Limits(folder, hidden) : null), files = new Files(folder ? [folder] : [])): Next {
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")));
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal) => Promise<Receipt> | null> = {
@@ -49,6 +50,42 @@ export function createNext(runtime: Runtime, folder: string | null = null, hidde
     return failure(404, "not_found", entry ? "This entry is not in the pane's conversation" : `There is no chat of ${pane}`);
   }
 
+  /** A file or a folder of this PC. */
+  async function file(request: Request, asked: URLSearchParams, until: Until | undefined): Promise<Response> {
+    // another page, also one of another port of this PC, must not even draw a file it cannot read
+    if (!["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"))) return failure(403, "cross_site", "Only Ovis itself reads files here");
+    const path = asked.get("path") ?? "", pane = asked.get("pane"), access = new AbortController(), done = until?.(() => access.abort());
+    try {
+      const folder = pane === null ? "" : (await runtime.running(pane)).folder;
+      if (request.method === "GET") {
+        const answer = await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
+        if (!access.signal.aborted) return answer;
+        await answer.body?.cancel();
+        throw revoked();
+      }
+      const tag = request.headers.get("if-match");
+      if (!tag) return failure(428, "no_tag", "Say with If-Match which text this one follows");
+      const parts: Uint8Array[] = [];
+      let size = 0;
+      for await (const part of request.body ?? []) {
+        size += part.length;
+        if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
+        parts.push(part);
+      }
+      return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, Buffer.concat(parts), access.signal) } });
+    } catch (error) {
+      if (error instanceof Refused) {
+        const answer = failure(error.status, error.code, error.message);
+        if (error.tag) answer.headers.set("etag", error.tag);
+        return answer;
+      }
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === "ENOENT" || code === "ENOTDIR") return failure(404, "not_found", "There is no such file");
+      if (code === "EACCES" || code === "EPERM" || code === "EROFS") return failure(403, "not_allowed", "This PC does not allow it");
+      return failure(500, "failed", "The file could not be read or written");
+    } finally { done?.(); }
+  }
+
   async function commands(pane: string): Promise<Response> {
     const known = await Promise.all([runtime.state(pane), runtime.running(pane)]).then(([state, { folder }]) => state && agentOf(state.agent)?.commands?.(folder)).catch(() => null);
     return known ? Response.json({ commands: known } satisfies Commands) : failure(404, "not_found", `Nobody knows the commands of ${pane}`);
@@ -60,6 +97,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, hidde
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
+      if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       if (pathname === "/v1/limits") return use("POST") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
