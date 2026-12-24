@@ -47,8 +47,10 @@ function same(a: Row, b: Row): boolean {
 /** Files by their names, or their whole paths; with `open` a press on one shows it. */
 function Files({ names, open = false }: { names: readonly string[]; open?: boolean }) {
   const address = useContext(BoxAddress), look = "max-w-52 truncate rounded-sm bg-raised px-2 py-px font-mono text-xs/4.5 text-text";
-  return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{names.map((name, i) => open && address
-    ? <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={address(name, true)} title={name}>{nameOf(name)}</a> : <span key={i} className={look}>{nameOf(name)}</span>)}</span>;
+  return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{names.map((name, i) => {
+    const file = open ? address(name, true) : null;
+    return file === null ? <span key={i} className={look}>{nameOf(name)}</span> : <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={file} title={name}>{nameOf(name)}</a>;
+  })}</span>;
 }
 
 /** A tool in the words of a person: what it did or, while the agent is at it, does, where that is plain from its name. One that waits for a yes did nothing yet: it has only its name. */
@@ -120,7 +122,8 @@ function ToolRow({ tool, working, detail }: { tool: Tool; working: boolean; deta
 }
 
 /** What can be done with something sent from here. */
-export interface Acts { forget(sent: Sent): void; again(sent: Sent): void; edit(sent: Sent): void }
+/** `again`: null where this device may only watch. */
+export interface Acts { forget(sent: Sent): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void }
 
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;
@@ -143,9 +146,9 @@ function MessageRow({ sent, act }: { sent: Sent; act: Acts }) {
     <div className="mine">
       <div className={`${BUBBLE} ${isOpen(sent) ? "opacity-65" : ""}`}><Said text={sent.what.text} /><Files names={sent.what.files.map(({ name }) => name)} /></div>
       <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}
-        {sent.state === "refused" && <><button type="button" className={DO} onClick={() => act.again(sent)}>{t.tryAgain}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
+        {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{t.tryAgain}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
         {sent.state === "waiting" && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
-        {sent.state === "unclear" && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
+        {(sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
       </p>
     </div>
   );

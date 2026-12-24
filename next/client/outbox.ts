@@ -1,4 +1,4 @@
-import { Receipt, type Question, Uploaded } from "../protocol/v1.ts";
+import { Failure, Receipt, type Question, Uploaded } from "../protocol/v1.ts";
 import { keep, keptUnder, onKept } from "./kept.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
@@ -171,6 +171,8 @@ async function post(url: string, body: BodyInit, patience: number): Promise<{ ok
   try {
     const answer = await fetch(url, { method: "POST", body, signal: over.signal });
     if (answer.status === 504) throw new Error("Nobody knows whether the PC took it");
+    // the PC itself says that this device may only watch: trying again changes nothing
+    if (answer.status === 403 && (Failure.safeParse(await answer.json().catch(() => null)).data?.error.code === "read_only")) return { ok: false, said: null };
     return [401, 403, 429, 502, 503].includes(answer.status) ? null : { ok: answer.ok, said: answer.ok ? await answer.json() : null };
   } finally { clearTimeout(timer); }
 }

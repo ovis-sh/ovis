@@ -27,8 +27,12 @@ export class ScriptedPc {
   readonly uploads: { name: string; size: number }[] = [];
   /** How often it was told that somebody looked at a pane. */
   looked = 0;
+  /** What was asked of it that a device which may only watch is refused. */
+  forbidden = 0;
   /** How often each request came. */
   readonly asked = new Map<string, number>();
+  /** The device may only look. */
+  watch = false;
   /** Off: every request ends without an answer. */
   off = false;
   /** Hung: nothing is answered or said, and nothing closes either. */
@@ -87,12 +91,14 @@ export class ScriptedPc {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
     if (path === "/v1/events") return this.#events();
-    if (path === "/v1/files") return this.#file(request, query);
     if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
     if (path === "/v1/load") return Response.json(this.load);
+    if (path === "/v1/here") return new Response(null, { status: 204 });
+    if (this.watch && !/^\/v1\/panes\/[^/]+\/chat/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
     if (path === "/v1/agents") return Response.json({ agents: this.agents } satisfies Agents);
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
     if (path === "/v1/layout") return this.#layout(Change.parse(await request.json()));
+    if (path === "/v1/files") return this.#file(request, query);
     const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen|changes)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
@@ -211,7 +217,7 @@ export class ScriptedPc {
         reader = { tell, end: () => { clearInterval(pulse); readers.delete(reader); stream.close(); } };
         pulse = setInterval(() => { if (!this.hung) stream.enqueue(encoder.encode(":\n\n")); }, 1_000);
         readers.add(reader);
-        tell({ type: "all", entities: [...this.entities.values()] });
+        tell({ type: "all", entities: [...this.entities.values()], ...this.watch && { watch: true } });
       },
       cancel: () => { clearInterval(pulse); readers.delete(reader); },
     }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });

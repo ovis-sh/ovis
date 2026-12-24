@@ -28,10 +28,10 @@ export class Pcs {
   keepNow = (): void => {
     clearTimeout(this.#keeping);
     this.#keeping = undefined;
-    for (const { address, entities, seen } of this.#views) {
+    for (const { address, entities, seen, watch } of this.#views) {
       if (seen === null || seen === (this.#written.get(address) ?? this.before.get(address)?.seen)) continue;
       this.#written.set(address, seen);
-      void keep(`pc:${address}`, { entities: [...entities.values()], seen } satisfies PcKept);
+      void keep(`pc:${address}`, { entities: [...entities.values()], seen, watch } satisfies PcKept);
     }
   };
 

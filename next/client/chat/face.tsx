@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { addressOf, linkToFile } from "../box/files.ts";
+import { isLocalPage } from "../box/pages.ts";
 import { Card } from "../card.tsx";
 import { Composer } from "../composer.tsx";
 import { answerTo } from "../news.ts";
@@ -19,21 +20,23 @@ export function Chat({ pc, pane, outbox, drafts }: FaceProps) {
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
   const question = questionIn(pc, pane.id);
-  const box = useCallback((named: string, whole?: boolean): string => (whole ? linkToFile : addressOf)(pc, pane.id, named), [address, pane.id]);
+  // a device that may only watch is given no files
+  const box = useCallback((named: string, whole?: boolean): string | null => pc.watch && (whole || !isLocalPage(named)) ? null : (whole ? linkToFile : addressOf)(pc, pane.id, named), [address, pane.id, pc.watch]);
   const act = useMemo((): Acts => ({
     forget: ({ request }) => outbox.forget(request),
-    again: ({ request, what }) => { outbox.forget(request); outbox.send(address, pane.id, what.kind === "message" && reader.view() ? { ...what, ...reader.end() } : what); },
+    again: pc.watch ? null : ({ request, what }) => { outbox.forget(request); outbox.send(address, pane.id, what.kind === "message" && reader.view() ? { ...what, ...reader.end() } : what); },
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
-  }), [outbox, drafts, reader, address, pane.id, draftKey]);
+  }), [outbox, drafts, reader, address, pane.id, draftKey, pc.watch]);
   const send = (what: Sent["what"]): void => outbox.send(address, pane.id, what);
   const answered = question && answerTo(sent, address, question);
   const answer = (options: string[], text: string | null): void => { if (question) send({ kind: "answer", question, options, text }); };
   return (
     <BoxAddress.Provider value={box}>
       <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} />
-      {question && <Card key={question.id} question={question} sent={answered} answer={answer} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
+      {question && <Card key={question.id} question={question} sent={answered} answer={answer} watch={pc.watch} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
+      {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
-      {pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} drafts={drafts} draftKey={draftKey} asked={question && { question, answered, answer }}
+      {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} drafts={drafts} draftKey={draftKey} asked={question && { question, answered, answer }}
         send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
     </BoxAddress.Provider>
   );

@@ -24,9 +24,9 @@ import { change as begin, conversations, installed } from "./work.ts";
 export type Until = (end: () => void) => () => void;
 
 export interface Next {
-  /** Answers a request that was already let in, or null when its path is none of these. `owner`: who asks, as the host knows them; null for the person at this PC. */
-  fetch(request: Request, until?: Until, owner?: string | null): Promise<Response | null>;
-  /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. `types`: it may type, not only look. */
+  /** Answers a request that was already let in, or null when its path is none of these. `owner`: who asks, as the host knows them; null for the person at this PC. `types`: it may type, not only look, which it is told; what it asks for is let in or refused before. */
+  fetch(request: Request, until?: Until, owner?: string | null, types?: boolean): Promise<Response | null>;
+  /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. */
   socket(url: URL, types: boolean): Wired | null;
 }
 
@@ -173,13 +173,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const [, pane, what] = PANE.exec(pathname) ?? [];
       return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types) : null;
     },
-    async fetch(request, until, owner = null) {
+    async fetch(request, until, owner = null, types = true) {
       const { pathname, searchParams } = new URL(request.url);
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") {
         const wanted = searchParams.has("usage");
-        return use("GET") ?? events(list, until, { wanted, shown: () => host?.usage() ?? wanted });
+        return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted });
       }
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
@@ -235,7 +235,7 @@ const PULSE_MS = 3_000;
  * The list, as it changes. Nothing is kept for a reader: what is told is written when it reads, and who was slower than
  * the changes is told everything afresh. So a reader that stops reading costs nothing, however long the list is.
  */
-function events(list: List, until: Until | undefined, limits: { wanted: boolean; shown: () => boolean }): Response {
+function events(list: List, until: Until | undefined, types: boolean, limits: { wanted: boolean; shown: () => boolean }): Response {
   const encoder = new TextEncoder();
   const ends: (() => void)[] = [];
   let open = true;
@@ -248,7 +248,7 @@ function events(list: List, until: Until | undefined, limits: { wanted: boolean;
     for (const stop of ends.splice(0)) stop();
   };
   let shown = limits.shown();
-  const all = (): Event => only(list.all(), shown = limits.shown());
+  const all = (): Event => ({ ...only(list.all(), shown = limits.shown()), ...!types && { watch: true } }) as Event;
   /** Undone at the end, or at once where the end came first. */
   const atEnd = (stop: () => void): void => { if (open) ends.push(stop); else stop(); };
   const tell = (text: () => string): void => {
@@ -264,7 +264,7 @@ function events(list: List, until: Until | undefined, limits: { wanted: boolean;
       }, PULSE_MS);
       atEnd(() => clearInterval(pulse));
       if (until) atEnd(until(() => { if (open) stream.close(); end(); }));
-      atEnd(await list.listen((event) => tell(due ? () => line(all()) : () => line(only(event, shown))), limits.wanted));
+      atEnd(await list.listen((event) => tell(due || event.type === "all" ? () => line(all()) : () => line(only(event, shown))), limits.wanted));
     },
     async pull(stream) {
       while (open && !due) await new Promise<void>((resolve) => { wake = resolve; });

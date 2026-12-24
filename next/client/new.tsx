@@ -21,7 +21,8 @@ const FIELD = "h-10 w-full rounded-md border border-line-strong bg-input px-3 te
 /** New work: an agent, or a plain terminal, in a workspace of its own in some folder, or in a new tab of the workspace its address names. */
 export function NewWork({ pcs, at }: ScreenProps) {
   const [address, setAddress] = useState(at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`);
-  const pc = pcs.find((one) => one.address === address), workspace = pc && workspacesOf(pc).find(({ id }) => id === at["workspace"]);
+  // a PC this device may only watch starts nothing for it
+  const may = pcs.filter(({ watch }) => !watch), pc = may.find((one) => one.address === address) ?? (at["workspace"] === undefined ? may[0] : undefined), workspace = pc && workspacesOf(pc).find(({ id }) => id === at["workspace"]);
   const named = at["workspace"] === undefined || workspace;
   return (
     <main className="flex h-full min-w-0 flex-col bg-panel">
@@ -32,10 +33,10 @@ export function NewWork({ pcs, at }: ScreenProps) {
         </div>
       </header>
       {pc && named ? <Form key={pc.address} pc={pc} workspace={workspace}>
-        {!workspace && pcs.length > 1 && <Field label={t.pc}><div className="flex flex-wrap gap-2" role="group" aria-label={t.pc}>
-          {pcs.map((one) => <button key={one.address} type="button" aria-pressed={one === pc} className={CHOICE} onClick={() => setAddress(one.address)}>{pcOf(one)?.name ?? one.address}</button>)}
+        {!workspace && may.length > 1 && <Field label={t.pc}><div className="flex flex-wrap gap-2" role="group" aria-label={t.pc}>
+          {may.map((one) => <button key={one.address} type="button" aria-pressed={one === pc} className={CHOICE} onClick={() => setAddress(one.address)}>{pcOf(one)?.name ?? one.address}</button>)}
         </div></Field>}
-      </Form> : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null ? t.connecting : t.goneWorkspace}</p>}
+      </Form> : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null ? t.connecting : pc || may.length === pcs.length ? t.goneWorkspace : t.onlyWatches}</p>}
     </main>
   );
 }
