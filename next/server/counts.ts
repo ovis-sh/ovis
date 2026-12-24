@@ -1,4 +1,5 @@
-import type { DONE } from "../protocol/counted.ts";
+import { type DONE, PRESSED } from "../protocol/counted.ts";
+import type { Counting } from "../protocol/v1.ts";
 import type { Result } from "./receipts.ts";
 
 /** Who counts how Ovis is used, as far as the person at this PC was told of it and lets it. It never fails, and holds nothing up. */
@@ -10,8 +11,7 @@ export interface Counts {
   /** An answer from Ovis begins in a pane; what it gives back is told whether it arrived. */
   answering(pane: string): (arrived: boolean) => void;
   alert(what: "delivered" | "opened"): void;
-  /** The person was not told yet what is counted: nothing is until then. */
-  untold(): boolean;
+  now(): Counting;
   /** They were now, by the notice of this number, or they want none of it. */
   told(notice: number): void;
   off(): void;
@@ -29,3 +29,5 @@ export const inMessage = ({ text, files }: { text: string; files: readonly strin
   ["chat_send", ...files.length > 0 ? ["composer_attach"] as const : [], .../^\/[\w:-]+(?:\s|$)/.test(text) ? ["composer_slash"] as const : []];
 /** A change of the tabs. Which button, menu or key asked for it nobody tells. */
 export const BY_CHANGE: Partial<Record<string, Done>> = { split: "split_by_button", new_tab: "new_tab_by_button", close: "close_pane_by_button" };
+/** What a page may say was used there: what the server does it counts itself. */
+export const isPressed = (name: string): boolean => name.startsWith("view_") || PRESSED.some((other) => other === name);

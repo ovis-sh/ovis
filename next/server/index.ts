@@ -5,7 +5,7 @@ import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts } from "./alerts.ts";
 import { Chats } from "./chats.ts";
-import { type Begins, BY_CHANGE, type Counts, delivered, inMessage } from "./counts.ts";
+import { type Begins, BY_CHANGE, type Counts, delivered, inMessage, isPressed } from "./counts.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
@@ -187,13 +187,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   async function count(request: Request, drives: boolean): Promise<Response> {
     const told = Told.safeParse(await request.json().catch(() => null));
     if (!told.success) return failure(400, "invalid", "This is nothing to count");
-    const { used, shown, seen, off, opened } = told.data;
+    const { used = [], shown, since, seen, off, opened } = told.data;
     if (drives) {
-      if (off) counts?.off(); else if (seen !== undefined) counts?.told(seen);
-      if (used?.length || shown?.length) counts?.used(request, used ?? [], shown);
+      // what comes with the word that the notice was seen is from before it
+      if (off) counts?.off(); else if (seen !== undefined) counts?.told(seen); else if (counts && since === counts.now().since) counts.used(request, used.filter(isPressed), shown);
     }
     if (opened !== undefined) counts?.opened(request, opened);
-    return Response.json({ untold: drives && (counts?.untold() ?? false) } satisfies Counting);
+    const { untold, since: now } = counts?.now() ?? { untold: false, since: 0 };
+    return Response.json({ untold: untold && drives, since: now } satisfies Counting);
   }
 
   return {
