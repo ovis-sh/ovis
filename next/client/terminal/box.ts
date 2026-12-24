@@ -15,6 +15,8 @@ export interface Shown {
   grid: Grid | null;
   /** It has the size of another screen, and no more room here or less. */
   foreign: boolean;
+  /** Another program on the PC gives it that size, and nobody here can. */
+  theirs: boolean;
   /** Somebody here asked for this screen's size while others look at it. */
   asked: boolean;
   /** The lines of a wider terminal are broken here; else it is moved sideways. */
@@ -75,7 +77,7 @@ export class TerminalBox {
   readonly view: TerminalView;
   readonly line: TerminalConnection;
   readonly #finder: Finder;
-  #shown: Shown = { ready: false, grid: null, foreign: false, asked: false, wraps: settings.wide !== "original", question: null, above: false, marks: null, marked: "", latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
+  #shown: Shown = { ready: false, grid: null, foreign: false, theirs: false, asked: false, wraps: settings.wide !== "original", question: null, above: false, marks: null, marked: "", latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
   #changed = new Set<() => void>();
   #off: (() => void)[] = [];
   /** The size of letters a person wants, and the one they have to be for a larger terminal to fit. */
@@ -271,7 +273,7 @@ export class TerminalBox {
     };
     const used = (): void => {
       if (lent && this.#sizes) {
-        if (this.#shown.foreign) this.#taken = performance.now();
+        if (this.#shown.foreign && !this.#shown.theirs) this.#taken = performance.now();
         this.line.size(this.#room);
       }
       lent = false;
@@ -314,9 +316,9 @@ export class TerminalBox {
     this.#look();
   }
 
-  #screen = async (grid: Grid, yours: boolean, bytes: Uint8Array): Promise<void> => {
-    this.#show({ grid });
-    this.#mine = yours;
+  #screen = async (grid: Grid, whose: "yours" | "theirs" | null, bytes: Uint8Array): Promise<void> => {
+    this.#show({ grid, theirs: whose === "theirs" });
+    this.#mine = whose === "yours";
     this.#taken = -Infinity;
     if (!this.#jumped) this.#up = 0;
     this.#fit();

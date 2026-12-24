@@ -2,7 +2,10 @@ import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as first from "../../../../next/protocol/first.ts";
-import { NAMES, newAddress } from "./newScreens.ts";
+import { meant } from "../../../../next/protocol/old-link.ts";
+import type { Workspace } from "../../../../next/protocol/v1.ts";
+import { linkSearch, readLink, resolveLink } from "./deepLink.ts";
+import { NAMES, newAddress, spoken } from "./newScreens.ts";
 
 const shows = (address: string): string | null => newAddress(new URL(address, "https://pc.example"));
 
@@ -16,9 +19,33 @@ it("knows the new screen of every link of today's that one can show", () => {
     "/?pane=w1%3Ap2&view=chat&file=notes%2Fa%20b.md",
   ].map(shows)).toEqual([
     "/next/", "/next/", "/next/", "/next/",
-    "/next/pane/w1%3Ap2", "/next/pc/build%20box/pane/w1%3Ap2/terminal", "/next/pane/w1%3Ap2",
+    "/next/pane/w1%3Ap2?ws=w1", "/next/pc/build%20box/pane/w1%3Ap2/terminal?ws=w1-shop", "/next/pane/w1%3Ap2",
     "/next/pane/w1%3Ap2/file/notes%2Fa%20b.md",
   ]);
+});
+
+it("opens a PC of the browser's own account or pairings there once their list has it", () => {
+  const [nas, desk] = ["0123456789abcdef0123456789abcdef", "f".repeat(32)] as const, to = (id: string) => newAddress(new URL(`/?machine=shell-pc-${id}&ws=w1-shop&pane=w1%3Ap2&view=terminal`, "https://pc.example"), (server) => server === nas);
+  expect([to(nas), to(desk)]).toEqual([`/next/pc/${nas}/pane/w1%3Ap2/terminal?ws=w1-shop`, null]);
+});
+
+it("opens the new screens first only for a language that they have", () => {
+  const first = (language: string | undefined, ...browser: string[]): boolean => spoken(language === undefined ? null : JSON.stringify({ language }), browser);
+  expect([first(undefined, "ko-KR", "en"), first(undefined, "fr-FR"), first("en", "ja-JP"), first("system", "en-US", "ja")]).toEqual([true, true, true, true]);
+  expect([first(undefined, "ja-JP", "en"), first("zh", "en-US"), first("system", "fr", "zh-TW"), spoken("{", ["ja"])]).toEqual([false, false, false, false]);
+});
+
+it("means the pane that these screens would open, also where a number was given to another one since", () => {
+  const long = "A very long name of a workspace, longer than a link has room for", core = "ovis-3f0c-11";
+  const workspaces = [["w1", "Shop"], ["w2", "Docs"], ["w9", "Café au lait"], ["w12", long], [core, "Shop two"]] as const;
+  const panes = workspaces.flatMap(([id]) => [1, 2].map((pane) => ({ pane_id: `${id}:p${pane}`, workspace_id: id })));
+  const today = { workspaces: workspaces.map(([workspace_id, label]) => ({ workspace_id, label })), panes, layouts: [] } as unknown as Parameters<typeof resolveLink>[0];
+  const next = workspaces.map(([id, name]): Workspace => ({ kind: "workspace", id, name, panes: [`${id}:p1`, `${id}:p2`], tabs: [], branch: null } as unknown as Workspace));
+  for (const [ws, pane] of [["w1-shop", "w1:p2"], ["w1-docs", "w1:p2"], ["w1-docs", "w2:p2"], ["w1-gone", "w1:p2"], ["w7-cafe-au-lait", "w7:p1"], ["w7-gone", "w1:p2"], ["w2", "w2:p7"], ["w1-shop", "w1:p7"], ["w12-a-very-long-name-of-a", "w12:p2"], [`${core}-shop`, `${core}:p2`], [`${core}-docs`, `${core}:p2`]] as const) {
+    const search = `?${new URLSearchParams({ ws, pane })}`;
+    expect([search, meant(next, pane, ws)]).toEqual([search, resolveLink(today, readLink(search)).pane!]);
+  }
+  expect(linkSearch({ ...readLink("?pane=w12%3Ap2"), workspace: "w12", workspaceSlug: "a-very-long-name-of-a" })).toContain("ws=w12-a-very-long-name-of-a");
 });
 
 it("leaves to today's screens what only those have", () => {
