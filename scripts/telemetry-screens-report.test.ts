@@ -39,7 +39,7 @@ test("tells who stayed on the new screens, who went back, and what those who ope
   for (const back of [2, 3]) phone("both", back, ["to_today", "tab_pin", "chat_send"], ["to_next", "chat_send"]);
   phone("both", 1, ["to_today"], null, "late");
   // tried them once, using nothing, and went back; what was used only before that is no reason
-  phone("back", 25, ["session_resume"], null);
+  phone("back", 25, ["worktree_create"], null);
   phone("back", 20, null, []);
   for (const back of [1, 2, 3]) phone("back", back, ["composer_voice", "tab_pin"], null);
   // tried them on the day of the release, more than 28 days ago
@@ -57,7 +57,7 @@ test("tells who stayed on the new screens, who went back, and what those who ope
   expect(row(SCREENS_MISSING, { feature: "composer voice" })).toMatchObject({ used_in_todays: 1, went_back_used: 1 });
   expect(row(SCREENS_MISSING, { feature: "settings" })).toMatchObject({ used_in_todays: 1, went_back_used: 0 });
   expect(row(SCREENS_MISSING, { feature: "chat send" })).toBeUndefined();
-  expect(row(SCREENS_MISSING, { feature: "Earlier sessions: resumed" })).toBeUndefined();
+  expect(row(SCREENS_MISSING, { feature: "Worktrees: created, opened or removed" })).toBeUndefined();
   expect(row(SCREENS_USE, { feature: "chat send" })).toEqual({ feature: "chat send", side: "phone", new_has_it: "yes", new_could: 3, new_saw: "-", new_used: 2, todays_could: 5, todays_saw: "-", todays_used: 2, opened_both: 3, used_in_both: 2 });
 });
 

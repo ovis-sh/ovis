@@ -36,7 +36,7 @@ export interface Way {
   shows?: (pcs: readonly { readonly address: string; readonly connection: string; readonly entities: ReadonlyMap<string, Entity> }[]) => void;
   /** Shows a file in a tab of its own. */
   openAlone: (url: string) => void;
-  /** The address of a pane in today's Ovis; without one, of today's Ovis itself, which shows the PC where it can. */
+  /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
   today: (pc?: string, pane?: string, view?: string) => string;
 }
 
@@ -47,7 +47,8 @@ const browsers: Way = {
   fetch: (url, init) => globalThis.fetch(url, init),
   openSocket: (url) => new WebSocket(location.origin.replace("http", "ws") + url),
   openAlone: (url) => { window.open(url, "_blank", "noopener"); },
-  today: (pc = "", pane, view = "") => pane === undefined ? "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", pane, view })}`,
+  // with the workspace of the pane, today's Ovis has somewhere to go if the pane is closed; without it, it shows nothing
+  today: (pc = "", pane, view = "") => pc === "" && pane === undefined ? "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", ...pane === undefined ? { sidebar: "shown" } : { ws: pane.split(":")[0]!, pane, view } })}`,
 };
 
 const way = (globalThis as { readonly ovisWay?: Way }).ovisWay ?? browsers;

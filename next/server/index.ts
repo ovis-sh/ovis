@@ -155,11 +155,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   } };
   async function change(request: Request, until: Until | undefined): Promise<Response> {
     const access = new AbortController(), over = until?.(() => access.abort());
+    // the workspace or the tab is there, also where no agent could be started in it
+    const counted: Runtime = { ...inOrder, async change(wanted, signal) { const pane = await inOrder.change(wanted, signal), use = BY_CHANGE[wanted.do]; if (use) counts?.used(request, [use]); return pane; } };
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
-      const pane = await begin(inOrder, wanted.data, turns, access.signal), use = BY_CHANGE[wanted.data.do];
-      if (use) counts?.used(request, [use]);
+      const pane = await begin(counted, wanted.data, turns, access.signal);
+      if ("start" in wanted.data && wanted.data.start?.resume) counts?.used(request, ["session_resume"]);
       return Response.json({ pane } satisfies Changed);
     } catch (error) {
       if (error instanceof Refused) return refusal(error);
