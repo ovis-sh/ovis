@@ -1,5 +1,5 @@
 import { endedOf, type Json, type Told } from "../jsonl.ts";
-import { note, piRecords, tell, textOf, timeOf, user } from "../pi/records.ts";
+import { ended, note, piRecords, tell, textOf, timeOf, user } from "../pi/records.ts";
 
 /** OmO wakes itself with lines it hides, as they are written for the model. What they tell of its tasks and its goal is told. */
 function own(line: Json): Told[] {
@@ -12,9 +12,13 @@ function own(line: Json): Told[] {
       const { details } = line, groups: Json[] = Array.isArray(details) ? details : details?.producerDetails ?? [];
       // a task that ended twice before OmO woke: as it ended last
       const tasks = new Map(groups.filter(({ customType }) => customType === "senpi-task.completion").flatMap(({ details }) => details as Json[]).map((task) => [task["task_id"], task]));
-      return [...tasks.values()].map((task) =>
-        ({ type: "note", at: timeOf(line), text: String(task["final_response"] ?? task["error"] ?? "").trim(), of: "task", title: String(task["name"] ?? task["task_id"]), ...endedOf(task["status"]) }));
+      return [...tasks.values()].flatMap((task): Told[] => [
+        { type: "note", at: timeOf(line), text: String(task["final_response"] ?? task["error"] ?? "").trim(), of: "task", title: String(task["name"] ?? task["task_id"]), ...endedOf(task["status"]) },
+        ended(task["task_id"], task["status"], timeOf(line)),
+      ]);
     }
+    // it goes on by a message
+    case "senpi-task.send-outcome": return line["details"]?.kind === "revived" ? [{ type: "began", at: timeOf(line), tasks: [{ id: line["details"].task_id, title: line["details"].task_id }] }] : [];
     case "extension-user-message": return answered(line, line["content"]) ?? tell(line);
   }
   return (line["message"]?.role === "user" ? answered(line, line["message"].content) : null) ?? tell(line);

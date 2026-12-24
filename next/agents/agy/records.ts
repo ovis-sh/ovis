@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Records } from "../agent.ts";
-import { type Json, jsonlRecords, type Named, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, type Named, planOf, type Told } from "../jsonl.ts";
 
 const HOME = join(homedir(), ".gemini", "antigravity-cli");
 export const BRAIN = join(HOME, "brain");
@@ -72,28 +72,38 @@ function tell(line: Json): Told[] {
       ...line["thinking"]?.trim() ? [{ type: "thinking" as const, at, text: line["thinking"].trim() }] : [],
       ...words.trim() ? [{ type: "text" as const, at, text: words.trim() }] : [],
       ...((line["tool_calls"] ?? []) as Json[]).map((call, index): Told => ({ type: "call", at, call: String(step + 1 + index), name: call["name"], input: inputOf(call["args"] ?? {}), ...call["name"] === "send_message" && { to: call["args"]?.Recipient }, ...EDITS.test(call["name"]) && { edits: [call["args"]?.Path] } })),
+      ...((line["tool_calls"] ?? []) as Json[]).flatMap((call) => call["name"] === "update_steps" ? planOf(at, call["args"]?.steps, "title") : []),
       ...failed(line["error"]),
       ...line["tool_calls"]?.length ? [] : [{ type: "over" as const }],
     ];
     // a command that goes on in the background is RUNNING, and has answered all the same
-    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? ""), background: startedBy(line["status"], words), ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }, ...over(stoppedBy(words))];
-    case "SYSTEM_MESSAGE": return over(endedBy(words));
+    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? ""), background: startedBy(line["status"], words), ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }, ...over(stoppedBy(words, at))];
+    case "SYSTEM_MESSAGE": return over(endedBy(words, at));
     case "ERROR_MESSAGE": return failed(line["error"]);
     default: return [];
   }
 }
 
-const over = (background: string | null | undefined): Told[] => background === undefined ? [] : [{ type: "ended", background }];
+type End = Extract<Told, { type: "ended" }>;
+const over = (end: End | undefined): Told[] => end ? [end] : [];
 /** A command or a timer, or a helper: only its first words say so, a file it read may hold the same. */
 const startedBy = (status: string, words: string): string | undefined => (status === "RUNNING" ? /^Tool is running as a background task with task id: (\S+\/task-\d+)/ : /^Created the following subagent:\s*\{[^]*?"conversationId"\s*:\s*"([\da-f-]{36})"/).exec(timeless(words))?.[1];
 /** What it stopped itself, or asked after and found ended. */
-const stoppedBy = (words: string): string | undefined => { const [, one, other] = /^(?:Task "(\S+\/task-\d+)" cancell?ed|Task: (\S+\/task-\d+)\s+Status: (?!RUNNING))/.exec(timeless(words)) ?? []; return one ?? other; };
+function stoppedBy(words: string, at: number | null): End | undefined {
+  const [, stopped, asked, status = ""] = /^(?:Task "(\S+\/task-\d+)" cancell?ed|Task: (\S+\/task-\d+)\s+Status: (?!RUNNING)(\w+))/.exec(timeless(words)) ?? [], background = stopped ?? asked;
+  return background ? { type: "ended", background, at, how: stopped || /^(?:CANCELL?ED|KILLED)$/.test(status) ? "cancelled" : /^(?:FAILED|ERROR)$/.test(status) ? "failed" : undefined } : undefined;
+}
 const timeless = (words: string): string => words.replace(/^(?:(?:Created|Completed) At:.*\n)+/, "");
-/** What a message of its own to the model says has ended: null for all of it, as after a new start. */
-function endedBy(words: string): string | null | undefined {
+/** What a message of its own to the model says has ended: all of it after a new start. */
+function endedBy(words: string, at: number | null): End | undefined {
   const [, sender, text = ""] = /\[Message\][ \t]+(?:timestamp=\S+[ \t]+)?sender=(\S+)[ \t]+(?:priority=\S+[ \t]+)?content=([^]*)/.exec(words) ?? [];
-  if (sender === "system") return text.startsWith("[Notice] All your subagents and background tasks have been stopped") ? null : /^Subagent ([\da-f-]{36}) (?:has gone idle|(?:was |has been )?(?:killed|terminated|cancell?ed|failed|errored))\b/.exec(text)?.[1];
-  return sender && /\/task-\d+$/.test(sender) && !/^Background command is still running after \d+s\b/.test(text) ? sender : undefined;
+  if (sender === "system") {
+    if (text.startsWith("[Notice] All your subagents and background tasks have been stopped")) return { type: "ended", background: null, at, how: "lost" };
+    const [, helper, how] = /^Subagent ([\da-f-]{36}) (?:has gone idle|(?:was |has been )?(killed|terminated|cancell?ed|failed|errored))\b/.exec(text) ?? [];
+    return helper ? { type: "ended", background: helper, at, how: !how ? undefined : /^(?:failed|errored)$/.test(how) ? "failed" : "cancelled" } : undefined;
+  }
+  if (!sender || !/\/task-\d+$/.test(sender) || /^Background command is still running after \d+s\b/.test(text)) return undefined;
+  return { type: "ended", background: sender, at, how: /^Task id "[^"]+" was canceled/.test(text) ? "cancelled" : /^Task id "[^"]+" finished with result:\s*Command exited with code [1-9]/.test(text) ? "failed" : undefined };
 }
 
 const EDITS = /^(?:write|edit)_file$/;

@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
 import { modelOf, runsAfter } from "./models.ts";
-import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, type Told } from "../jsonl.ts";
+import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, planOf, stepIs, type Told } from "../jsonl.ts";
 
 const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
 
@@ -78,17 +78,17 @@ function tell(line: Json): Told[] {
     const tagged = (tag: string, from = text): string | undefined => new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`).exec(from)?.[1];
     if (origin?.["kind"] === "task-notification" || (!origin && text.startsWith("<task-notification>"))) {
       // what a subagent wrote, below, may hold such tags itself
-      const at = text.indexOf("\n<result>"), head = at < 0 ? text : text.slice(0, at), summary = tagged("summary", head) ?? "", status = tagged("status", head);
+      const cut = text.indexOf("\n<result>"), head = cut < 0 ? text : text.slice(0, cut), summary = tagged("summary", head) ?? "", status = tagged("status", head);
       // a watch also tells what it sees, without a status, and goes on
       if (!status || (status === "completed" && /^Agent "[^]*" is waiting on its own background work$/.test(summary))) return [];
       // that a command has ended Claude tells itself, where it matters
-      const [, title, why = ""] = /^Agent "([^]*?)" failed: ([^]*)$/.exec(summary) ?? /^Agent "([^]*)" [^":]*$/.exec(summary) ?? /^Agent "([^]*?)" [^":]*: ([^]*)$/.exec(summary) ?? [], name = tagged("task-id", head), result = at < 0 ? "" : bare(tagged("result", text.slice(at))) ?? "";
-      if (!title || !name) return over(name);
-      const outcome = { title, ...endedOf(status) };
-      if (!result.startsWith("This agent's report was delivered to you as a message")) return [...reported(name, result || why.trim(), outcome, tagged("tool-use-id", head)), ...over(name)];
+      const [, title, why = ""] = /^Agent "([^]*?)" failed: ([^]*)$/.exec(summary) ?? /^Agent "([^]*)" [^":]*$/.exec(summary) ?? /^Agent "([^]*?)" [^":]*: ([^]*)$/.exec(summary) ?? [], name = tagged("task-id", head), result = cut < 0 ? "" : bare(tagged("result", text.slice(cut))) ?? "";
+      const { ended } = endedOf(status), outcome = { title: title ?? "", ...ended && { ended } };
+      if (!title || !name) return over(name, at, ended);
+      if (!result.startsWith("This agent's report was delivered to you as a message")) return [...reported(name, result || why.trim(), outcome, tagged("tool-use-id", head)), ...over(name, at, ended)];
       const back = handed.get(name)?.text;
       hand(name, { ...back !== undefined && { text: back }, ...outcome });
-      return [...line["type"] === "queue-operation" ? [] : reported(name, back ?? "", outcome), ...over(name)];
+      return [...line["type"] === "queue-operation" ? [] : reported(name, back ?? "", outcome), ...over(name, at, ended)];
     }
     if (origin?.["kind"] === "peer") {
       const body = String(origin["body"] ?? text), title = String(origin["name"] ?? "");
@@ -122,7 +122,7 @@ function tell(line: Json): Told[] {
         // they stand with the first of its words
         if (block["type"] !== "tool_result") return isText(block) ? said(block["text"], line["origin"], blocks.findIndex(isText) === i ? picturesOf(blocks) : {}) : [];
         const ok = block["is_error"] !== true, result = ok ? line["toolUseResult"] : undefined;
-        return [{ type: "answer", call: block["tool_use_id"], ok, text: textOf(block["content"]), ...picturesOf(block["content"]), background: startedBy(result), edits: editedBy(result) }, ...changedBy(result)];
+        return [{ type: "answer", call: block["tool_use_id"], ok, text: textOf(block["content"]), ...picturesOf(block["content"]), background: startedBy(result), edits: editedBy(result) }, ...changedBy(result, at)];
       });
     // a message that was sent while Claude worked
     case "attachment": {
@@ -153,10 +153,16 @@ const ranOn = (line: Json): Told[] => /^<|^$/.test(line["message"]["model"] ?? "
 const startedBy = (result: Json | undefined): string | undefined =>
   result?.["backgroundTaskId"] ?? result?.["resumedAgentId"] ?? (result?.["persistent"] !== undefined || result?.["status"] === "async_launched" ? result["taskId"] ?? result["agentId"] : undefined);
 const editedBy = (result: Json | undefined): unknown[] | undefined => result?.["structuredPatch"] ? [result["type"] === "create" ? { added: result["filePath"] } : result["filePath"]] : result?.["updated_file"] ? [result["notebook_path"]] : undefined;
-const over = (background: unknown): Told[] => typeof background === "string" ? [{ type: "ended", background }] : [];
-/** What a tool stopped, or when it lets Claude go on by itself: 0 where no more. */
-const changedBy = (result: Json | undefined): Told[] =>
-  [...over(result?.["task_id"] ?? result?.["shell_id"]), ...typeof result?.["scheduledFor"] === "number" ? [{ type: "wakes" as const, at: result["scheduledFor"] }] : []];
+const over = (background: unknown, at: number | null, how: "failed" | "cancelled" | undefined): Told[] => typeof background === "string" ? [{ type: "ended", background, at, how }] : [];
+/** What a tool stopped, what it changed of the plan, or when it lets Claude go on by itself: 0 where no more. */
+const changedBy = (result: Json | undefined, at: number | null): Told[] =>
+  [...over(result?.["task_id"] ?? result?.["shell_id"], at, "cancelled"), ...planOf(at, result?.["newTodos"], "content"), ...stepBy(result, at), ...typeof result?.["scheduledFor"] === "number" ? [{ type: "wakes" as const, at: result["scheduledFor"] }] : []];
+
+/** A step it wrote down or looked at, or how one stands now. */
+function stepBy(result: Json | undefined, at: number | null): Told[] {
+  const { id, subject, status = "pending" }: Json = result?.["task"] ?? {}, now = result?.["statusChange"]?.to;
+  return id && typeof subject === "string" ? [{ type: "step", at, step: String(id), title: subject, state: stepIs(status) }] : now && result!["taskId"] ? [{ type: "step", at, step: String(result!["taskId"]), state: stepIs(now) }] : [];
+}
 
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map((block) => block.type === "text" ? block.text : `[${block.type}]`).join("\n") : "";

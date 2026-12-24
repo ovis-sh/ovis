@@ -31,8 +31,21 @@ async function shown(...lines: Json[]): Promise<{ notes: object[]; background: u
   }
   const whole = (await records.read(file))!;
   expect(entries).toEqual(whole.entries);
-  return { notes: whole.entries.filter(({ type }) => type === "note").map((entry) => ({ ...entry, id: undefined, at: undefined })), background: (await records.work!(file)).background };
+  return { notes: whole.entries.filter(({ type }) => type === "note").map((entry) => ({ ...entry, id: undefined, at: undefined })), background: (await records.work!(file)).goesOn.background };
 }
+
+it("tells its plan step by step, and how what it started has ended", async () => {
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`), at = (second: number): string => new Date(second * 1_000).toISOString(), answer = (second: number, toolUseResult: Json): Json => user([{ type: "tool_result", tool_use_id: `t${second}`, content: "" }], { timestamp: at(second), toolUseResult });
+  const asks = (second: number, description: string): Json => line({ type: "assistant", timestamp: at(second), message: { content: [{ type: "tool_use", id: `t${second}`, name: "Bash", input: { command: "x", description } }] } });
+  const ends = (second: number, id: string, status: string): Json => ({ type: "queue-operation", timestamp: at(second), content: `<task-notification>\n<task-id>${id}</task-id>\n<status>${status}</status>\n<summary>Background command "x" ${status}</summary>\n</task-notification>` });
+  const work = async (...lines: Json[]) => { appendFileSync(file, lines.map((value) => `${JSON.stringify(value)}\n`).join("")); const { tasks, plan } = await records.work!(file, true); return { tasks: tasks.map(({ title, state, began, ended }) => [title, state, began, ended]), plan: plan.map(({ title, state, began, ended }) => [title, state, began, ended]) }; };
+  expect(await work(user("go", { permissionMode: "default" }), asks(1, "Test"), answer(1, { backgroundTaskId: "b1" }), asks(2, "Serve"), answer(2, { backgroundTaskId: "b2" }), ends(9, "b1", "failed"))).toEqual({ tasks: [["Serve", "runs", 2_000, null], ["Test", "failed", 1_000, 9_000]], plan: [] });
+  const created = (second: number, id: string, subject: string): Json => answer(second, { task: { id, subject } }), now = (second: number, taskId: string, from: string, to: string): Json => answer(second, { success: true, taskId, statusChange: { from, to } });
+  expect(await work(answer(11, { message: "Stopped", task_id: "b2" }), created(12, "1", "Read"), created(12, "2", "Mend"), created(12, "3", "Sweep"), now(13, "1", "pending", "in_progress"), now(14, "1", "in_progress", "completed"), now(14, "2", "pending", "in_progress"), now(15, "3", "pending", "deleted")))
+    .toEqual({ tasks: [["Serve", "cancelled", 2_000, 11_000], ["Test", "failed", 1_000, 9_000]], plan: [["Read", "done", 13_000, 14_000], ["Mend", "now", 14_000, null]] });
+  // a step after the last one was done begins another plan
+  expect((await work(now(16, "2", "in_progress", "completed"), created(17, "4", "Paint"))).plan).toEqual([["Paint", "open", null, null]]);
+});
 
 const pointer = notice('Agent "Price the path" finished', "This agent's report was delivered to you as a message from \"a1\" (its SubagentHandback call). Read it there; it is not repeated here.\n");
 const body = "[Subagent hand-back] The text below is the final report of a subagent.\n  **No.** The path is not cheaper.";

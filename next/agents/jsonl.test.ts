@@ -122,23 +122,27 @@ it("tells of a file how it was before the turn and how it is after it", async ()
 
 it("knows what its last turn started in the background and has not ended, as far back as that began", async () => {
   const starts = (name: string): string[] => [line(call(name)), line({ ...answer(name), background: name })], ended = (name: string): string => line({ type: "ended", background: name }), done = (): string => line(said("done", "text"));
-  const goesOn = async (...lines: string[]): Promise<boolean> => (await records.work!(record(...lines))).background === true;
+  const goesOn = async (...lines: string[]): Promise<boolean> => (await records.work!(record(...lines))).goesOn.background === true;
   expect(await goesOn(line(said("go")), ...starts("suite"), done())).toBe(true);
   expect(await goesOn(line(said("go")), ...starts("suite"), done(), ended("suite"), done())).toBe(false);
   // a message that the turn got on its way begins none, also after its words; one sent after it does
   expect(await goesOn(line(said("go")), ...starts("suite"), done(), line({ ...said("and the docs"), during: true }), done())).toBe(true);
   expect(await goesOn(line(said("go")), ...starts("server"), done(), line(said("and the docs")), ...starts("suite"), done(), ended("suite"), done())).toBe(false);
   const wide = Array.from({ length: 300 }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, "x".repeat(9_000)))]).flat(), long = record(line(said("go")), ...starts("suite"), line({ type: "wakes", at: 5 }), ...wide, done());
-  expect(await records.work!(long)).toEqual({ background: true, wakes: 5 });
+  expect((await records.work!(long)).goesOn).toEqual({ background: true, wakes: 5 });
   // pictures make few lines of many bytes. At some length nobody looks for the beginning any more
   const pictures = (count: number): string[] => Array.from({ length: count }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, "x".repeat(500_000)))]).flat();
-  expect(await records.work!(record(line(said("go")), ...starts("server"), done(), line(said("and look")), ...pictures(20), done()))).toEqual({});
-  expect(await records.work!(record(line(said("go")), ...starts("suite"), ...pictures(40)))).toEqual({ background: "unknown" });
+  expect((await records.work!(record(line(said("go")), ...starts("server"), done(), line(said("and look")), ...pictures(20), done()))).goesOn).toEqual({});
+  const deep = record(line(said("go")), ...starts("suite"), ...pictures(20), line(said("and now")), ...starts("lint"), ...pictures(5));
+  expect((await records.work!(record(line(said("go")), ...starts("suite"), ...pictures(40)))).goesOn).toEqual({ background: "unknown" });
+  // who asks for all of it has what an earlier turn started too, and then the same as who does not
+  expect((await records.work!(deep)).tasks.map(({ title }) => title)).toEqual(["run lint"]);
+  for (const far of [true, false]) expect((await records.work!(deep, far)).tasks.map(({ title, state }) => `${title} ${state}`)).toEqual(["run lint runs", "run suite runs"]);
 });
 
 it("reads a record it follows once, and then what is new in it, each line one time however many ask", async () => {
   let told = 0;
-  const read = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => { told++; return [line as Told]; } }), work = (file: string) => read.work!(file), step = (name: string, more: Json = {}): string => line(call(name)) + line({ ...answer(name, "x".repeat(9_000)), ...more });
+  const read = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => { told++; return [line as Told]; } }), work = async (file: string) => (await read.work!(file)).goesOn, step = (name: string, more: Json = {}): string => line(call(name)) + line({ ...answer(name, "x".repeat(9_000)), ...more });
   const file = record(line(said("go")), step("suite", { background: "suite" }), ...Array.from({ length: 100 }, (_, at) => step(`${at}`)));
   expect([await work(file), told]).toEqual([{ background: true }, 203]);
   await work(file);

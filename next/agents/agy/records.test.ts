@@ -17,24 +17,30 @@ const starts = [calls(1, "run_command", { CommandLine: "make test" }), answers(2
 const invokes = [calls(1, "invoke_subagent", { Role: "Reader" }), answers(2, `${TIMES}Created the following subagent: {\n  "conversationId": "${HELPER}"\n}`)];
 
 /** Whether something goes on after each of the lines that follow the start. */
-async function after(start: Json[], ...lines: Json[]): Promise<boolean[]> {
-  const file = join(folder, crypto.randomUUID()), write = (line: Json): string => `${JSON.stringify(line)}\n`, seen: boolean[] = [];
+async function after(start: Json[], ...lines: Json[]): Promise<(boolean | string)[]> {
+  const file = join(folder, crypto.randomUUID()), write = (line: Json): string => `${JSON.stringify(line)}\n`, seen: (boolean | string)[] = [];
   writeFileSync(file, [{ step_index: 0, type: "USER_INPUT", content: "<USER_REQUEST>\ngo\n</USER_REQUEST>" }, ...start].map(write).join(""));
   for (const line of [undefined, ...lines]) {
     if (line) appendFileSync(file, write(line));
-    seen.push((await records.work!(file)).background === true);
+    seen.push((await records.work!(file)).goesOn.background === true);
   }
-  return seen;
+  const [task] = (await records.work!(file)).tasks;
+  return [...seen, ...task ? [task.state] : []];
 }
 
 it("knows a command that goes on after its turn until its end, however that is told", async () => {
-  expect(await after(starts, told(4, TASK, "Background command is still running after 999s"), told(5, TASK, `Task id "${TASK}" finished with result:\nCommand exited with code 1`))).toEqual([true, true, false]);
-  for (const end of [`Task "${TASK}" cancelled.`, `Task: ${TASK}\nStatus: DONE`]) expect(await after(starts, answers(4, `${TIMES}Task: ${TASK}\nStatus: RUNNING`), answers(5, `${TIMES}${end}`))).toEqual([true, true, false]);
-  expect(await after(starts, told(4, "system", "[Notice] All your subagents and background tasks have been stopped due to server restart."))).toEqual([true, false]);
+  expect(await after(starts, told(4, TASK, "Background command is still running after 999s"), told(5, TASK, `Task id "${TASK}" finished with result:\nCommand exited with code 1`))).toEqual([true, true, false, "failed"]);
+  for (const [end, how] of [[`Task "${TASK}" cancelled.`, "cancelled"], [`Task: ${TASK}\nStatus: DONE`, "done"]] as const) expect(await after(starts, answers(4, `${TIMES}Task: ${TASK}\nStatus: RUNNING`), answers(5, `${TIMES}${end}`))).toEqual([true, true, false, how]);
+  expect(await after(starts, told(4, "system", "[Notice] All your subagents and background tasks have been stopped due to server restart."))).toEqual([true, false, "lost"]);
   // a file it reads may say the same
   expect(await after([calls(1, "read_file"), answers(2, `${TIMES}1: Created the following subagent: {"conversationId": "${HELPER}"}`)])).toEqual([false]);
 });
 
 it("knows a helper that goes on, also again by a message", async () => {
-  expect(await after(invokes, told(3, "system", `Subagent ${HELPER} has gone idle. This was the subagent's most recent response:\nRead.`), calls(4, "send_message", { Recipient: HELPER, Message: "And now?" }), answers(5, `${TIMES}Message sent to ${HELPER}.`), told(6, "system", `Subagent ${HELPER} failed: no more tokens`))).toEqual([true, false, false, true, false]);
+  expect(await after(invokes, told(3, "system", `Subagent ${HELPER} has gone idle. This was the subagent's most recent response:\nRead.`), calls(4, "send_message", { Recipient: HELPER, Message: "And now?" }), answers(5, `${TIMES}Message sent to ${HELPER}.`), told(6, "system", `Subagent ${HELPER} failed: no more tokens`))).toEqual([true, false, false, true, false, "failed"]);
+});
+
+it("tells its plan", async () => {
+  writeFileSync(join(folder, "plan"), `${JSON.stringify(calls(1, "update_steps", { steps: [{ title: "Read", status: "done" }, { title: "Mend", status: "in_progress" }, { title: "Sweep", status: "pending" }] }))}\n`);
+  expect((await records.work!(join(folder, "plan"))).plan).toMatchObject([{ title: "Read", state: "done" }, { title: "Mend", state: "now" }, { title: "Sweep", state: "open" }]);
 });

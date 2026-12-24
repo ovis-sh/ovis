@@ -13,5 +13,5 @@ export const claude: Agent = {
   permissions: option("--permission-mode", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"),
   efforts: option("--effort", "low", "medium", "high", "xhigh", "max"),
   signIn: ["claude", "auth", "login"],
-  question, press, input, unsaid, suggestion, background, writes, runs, models, commands, limits, aside, records, staysAtWork: true,
+  question, press, input, unsaid, suggestion, background, takesAlong: true, writes, runs, models, commands, limits, aside, records, staysAtWork: true,
 };

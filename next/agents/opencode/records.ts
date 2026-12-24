@@ -51,14 +51,14 @@ function tell(line: Json): Told[] {
     case "shell": return [{ type: "user", at, text: `! ${line["command"]}`, files: [], during: true }, ...note(line["output"]?.output, { of: "output" })];
     // what woke the model: work in the background that ended. The person's own command comes this way too, and was told
     case "synthetic": return line["metadata"]?.source === "shell" && line["metadata"].jobID === undefined ? []
-      : [...over(line["metadata"]?.childID ?? line["metadata"]?.shellID), ...line["description"] || line["text"] ? [{ type: "note", at, text: String(line["text"] ?? "").replace(/^\s*<(shell|subagent)\b[^>]*>([^]*)<\/\1>\s*$/, "$2").trim(), of: "task", ...line["description"] && { title: line["description"] }, .../^(?:error|cancelled)$/.test(line["metadata"]?.state) && endedOf(line["metadata"].state) }] : []];
+      : [...over(line["metadata"], at), ...line["description"] || line["text"] ? [{ type: "note", at, text: String(line["text"] ?? "").replace(/^\s*<(shell|subagent)\b[^>]*>([^]*)<\/\1>\s*$/, "$2").trim(), of: "task", ...line["description"] && { title: line["description"] }, .../^(?:error|cancelled)$/.test(line["metadata"]?.state) && endedOf(line["metadata"].state) }] : []];
     case "compaction": return line["status"] === "completed" ? [{ type: "note", at, text: String(line["summary"] ?? "").trim(), of: "summary" }] : [];
     default: return [];
   }
 }
 /** A command or a helper that goes on. */
 const startedBy = ({ metadata }: Json): string | undefined => metadata?.status === "running" ? metadata.sessionID ?? metadata.shellID : undefined;
-const over = (background: unknown): Told[] => typeof background === "string" ? [{ type: "ended", background }] : [];
+const over = (told: Json | undefined, at: number | null): Told[] => { const background = told?.["childID"] ?? told?.["shellID"]; return typeof background === "string" ? [{ type: "ended", background, at, how: told!["exit"] ? "failed" : endedOf(told!["state"]).ended }] : []; };
 /** Its patch names the files as seen from the conversation's folder, one that moved only by where it is now; an edit names them as the model did. */
 const editedBy = ({ name, state }: Json, folder: string): unknown[] | undefined => {
   const whole = (path: unknown): unknown => typeof path === "string" ? resolve(folder, path) : path;
@@ -71,8 +71,10 @@ const editedBy = ({ name, state }: Json, folder: string): unknown[] | undefined 
 };
 const outputOf = (state: Json): string => ((state["content"] ?? []) as Json[]).map((item) => item["type"] === "text" ? item["text"] : `[${item["type"]}]`).join("\n");
 
-/** By record, what went on in it at its last mark. */
-const worked = new Map<string, { mark: string; work: Work }>();
+/** By record, what goes on in it, as of this mark, and the row to go on at. `far`: as far back as somebody looks. */
+const followed = new Map<string, { mark: string; work: Work; next: number; far: boolean }>();
+/** So many rows are read at most to see what went on before: a row has all that a step's tools answered. */
+const ROWS = 500;
 
 interface Row { id: string; seq: number; type: string; data: string }
 
@@ -124,18 +126,22 @@ export const records: Records = {
       if (read.entries.length >= PAGE) return read;
     }
   })),
-  work: (record) => Promise.resolve(conversation(record, (rows) => {
-    const mark = markOf(rows), kept = worked.get(record);
-    if (kept?.mark === mark) return kept.work.goesOn;
-    for (let most = 20; ; most *= 5) {
-      const lines = rows(0, Infinity, most), told = lines.flatMap(({ value }) => tell(value)), whole = lines.length < most;
-      if (!whole && most < 1_000 && !told.some(beginsTurn)) continue;
-      const work = new Work(whole);
-      for (const item of told) work.take(item);
-      if (worked.size > 200) worked.clear();
-      worked.set(record, { mark, work });
-      return work.goesOn;
+  work: (record, far = false) => Promise.resolve(conversation(record, (rows) => {
+    const mark = markOf(rows), kept = followed.get(record), last = kept && (kept.far || !far) ? kept : undefined;
+    if (last?.mark === mark) return last.work;
+    let lines = last ? rows(last.next, Infinity, -1) : [], whole = false;
+    for (let most = far ? ROWS : 20; !last; most *= 5) {
+      lines = rows(0, Infinity, most);
+      whole = lines.length < most;
+      if (whole || most >= ROWS || lines.some(({ value }) => tell(value).some(beginsTurn))) break;
     }
+    // a row that is still written comes again, and what stands behind it with it
+    const open = lines.findIndex(({ value }, at) => value["type"] === "assistant" && !value["time"]?.completed && !lines.slice(at + 1).some(({ value }) => /^(?:assistant|user)$/.test(value["type"])));
+    const work = last?.work ?? new Work(whole);
+    for (const { value } of open < 0 ? lines : lines.slice(0, open)) for (const item of tell(value)) work.take(item);
+    if (followed.size > 200) followed.clear();
+    followed.set(record, { mark, work, next: open < 0 ? lines.at(-1)?.end ?? last?.next ?? 0 : lines[open]!.at, far: far || last?.far === true });
+    return work;
   })),
   detail: (record, entry) => Promise.resolve(conversation(record, (rows) => {
     const [at, index] = entry.split(".").map(Number) as [number, number];
