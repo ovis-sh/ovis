@@ -1,5 +1,5 @@
 import { panesIn } from "../protocol/shape.ts";
-import type { Pane, Pc, Question, Tab, Workspace } from "../protocol/v1.ts";
+import type { Pane, Pc, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
 import { settings, touch } from "./settings.ts";
@@ -118,6 +118,8 @@ export const tabOf = ({ entities }: PcView, { id }: Pane): Tab | undefined => [.
 export const questionIn = ({ entities }: PcView, pane: string): Question | undefined =>
   [...entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane);
 export const tabsOf = (pc: PcView, workspace: Workspace): Tab[] => workspace.tabs.flatMap((id) => pc.entities.get(`tab:${id}`) as Tab | undefined ?? []);
+/** What a restart ended there, and this device may start again: a terminal that is gone, or in which an agent runs again, offers none. */
+export const stoppedIn = (pc: PcView): Stopped["panes"] => pc.watch || !isOn(pc) ? [] : (pcOf(pc)?.stopped?.panes ?? []).filter(({ pane }) => paneOf(pc, pane)?.agent === null);
 
 /** The face each pane was looked at with last, since the page was opened. */
 const faces = new Map<string, string>();

@@ -21,6 +21,7 @@ import { List, useListMenu } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useChat, usePaneMenu } from "./screens/pane.tsx";
 import { recall, remember } from "./remember.ts";
+import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
 import { FIRST_HERE, HOME, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
 import { language, t } from "./words.ts";
@@ -81,8 +82,9 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   // under the open list of a phone it waits: the list itself tells who asks
   const note = (here || !narrow) && <Note pcs={pcs} news={news} outbox={outbox} />;
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
-  return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative h-full min-w-0">
-    {shown || !narrow ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
+  return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
+    {!narrow && shown?.Screen !== PaneScreen && <Restarted pcs={pcs} />}
+    {shown || !narrow ? <div className="min-h-0 flex-1">{screen}</div> : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list}</Over>}{note}
   </div></Beside>;
 }

@@ -8,6 +8,7 @@ import { later } from "../later.ts";
 import { change as ask } from "../layout.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
+import { joins } from "../moves.ts";
 import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, paneOf, tabsOf } from "../pcs.ts";
@@ -124,10 +125,10 @@ const PRESSING = ["blocked", "working", "done"] as const;
 /** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
 export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout }) {
   const seen = useSyncExternalStore(read.subscribe, read.panes), narrow = useNarrow();
-  const here = useRef<HTMLDivElement>(null), were = viewed();
-  useEffect(() => { here.current?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [pane.id]);
+  const tabs = useRef<HTMLElement>(null), were = viewed();
+  useEffect(() => { tabs.current?.querySelector("[data-on]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [pane.id]);
   return (
-    <nav className="flex flex-none gap-1 overflow-x-auto bg-chrome [scrollbar-width:none] max-wide:border-b max-wide:border-line max-wide:px-safe-3" aria-label={workspace.name}>
+    <nav ref={tabs} className="flex flex-none gap-1 overflow-x-auto bg-chrome [scrollbar-width:none] max-wide:border-b max-wide:border-line max-wide:px-safe-3" aria-label={workspace.name}>
       {tabsOf(pc, workspace).map((tab, place) => {
         const ids = panesIn(tab.shape), on = ids.includes(pane.id), panes = ids.flatMap((id) => paneOf(pc, id) ?? []), front = on ? pane : paneOf(pc, lastOf(pc.address, ids, were)!);
         if (!front) return null;
@@ -144,7 +145,7 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
           ] : [],
         ];
         return (
-          <div key={tab.id} ref={on ? here : undefined} data-on={on || undefined}
+          <div key={`${pc.address} ${tab.id}`} ref={joins} data-on={on || undefined}
             data-menu={layout.may ? key : undefined}
             className="group flex h-11 max-w-56 flex-none items-center text-sm text-dim data-on:bg-tab data-on:font-semibold data-on:text-strong wide:h-7.25 wide:min-w-30 wide:rounded-sm wide:border wide:border-transparent wide:tracking-tight wide:hover:bg-row-hover wide:data-on:border-hair-strong wide:data-on:shadow-edge">
             {layout.naming === key ? <span className="flex w-40 px-1.5"><Naming label={t.renameTab} name={label} onName={(name) => { layout.name(null); if (name) void layout.change({ do: "name_tab", tab: tab.id, name }); }} /></span> : <>
