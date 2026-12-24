@@ -1,5 +1,5 @@
 import { ArrowDown } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import { Mark } from "../parts.tsx";
@@ -15,7 +15,7 @@ const NONE: readonly Entry[] = [];
 const isMine = (row: Row | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "entry" && row.entry.type === "user";
 
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
-export function ChatBox({ reader, pane, connected, sent, carded, act }: { reader: ChatReader; pane: Pane; connected: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts }) {
+export function ChatBox({ reader, pane, connected, known, sent, carded, act }: { reader: ChatReader; pane: Pane; connected: boolean; /** What the PC said of the pane still holds. */ known: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts }) {
   const view = useSyncExternalStore(reader.subscribe, reader.view);
   const failed = useSyncExternalStore(reader.subscribe, reader.failed);
   const [older, setOlder] = useState(false);
@@ -25,6 +25,10 @@ export function ChatBox({ reader, pane, connected, sent, carded, act }: { reader
   // at first, with each connection, and whenever the PC says that there is more
   useEffect(() => { if (connected) void reader.read(); }, [reader, connected, pane.chat, pane.status]);
 
+  // another conversation begins at its end, whatever was read in the one before
+  const conversation = view?.conversation;
+  useLayoutEffect(toEnd, [conversation, toEnd]);
+
   const entries = view?.entries ?? NONE;
   const resting = pane.status !== "working" && pane.status !== "blocked";
   const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded)), [entries, sent, resting, carded]);
@@ -33,7 +37,7 @@ export function ChatBox({ reader, pane, connected, sent, carded, act }: { reader
   if (atEnd) seen.current = newest;
 
   const readOlder = (): void => { setOlder(true); void reader.older().finally(() => setOlder(false)); };
-  const live: Live = pane.agent && (pane.status === "working" || pane.status === "blocked") ? { status: pane.status, since: pane.since } : null;
+  const live: Live = known && pane.agent && (pane.status === "working" || pane.status === "blocked") ? { status: pane.status, since: pane.since } : null;
   // the line that says so: the work it does now, or what led to its question
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
   const note = "py-2 text-center text-sm text-dim", news = newest !== seen.current;
@@ -50,7 +54,7 @@ export function ChatBox({ reader, pane, connected, sent, carded, act }: { reader
             {rows.map((row, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
-              return <div key={row.id} className={`row ${i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+              return <div key={`${conversation}|${row.id}`} className={`row ${i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && first && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{pane.agent.name}</p>}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <RowView row={row} live={i === liveAt ? live : null} detail={reader.detail} act={act} />}

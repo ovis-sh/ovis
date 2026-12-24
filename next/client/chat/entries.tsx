@@ -47,9 +47,9 @@ function same(a: Row, b: Row): boolean {
 const Files = ({ names }: { names: readonly string[] }) => names.length === 0 ? null
   : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{names.map((name, i) => <span key={i} className="max-w-52 truncate rounded-sm bg-raised px-2 py-px font-mono text-xs/4.5 text-text">{name}</span>)}</span>;
 
-/** A tool in the words of a person: what it did or, while the agent is at it, does, where that is plain from its name, or the name. */
+/** A tool in the words of a person: what it did or, while the agent is at it, does, where that is plain from its name. One that waits for a yes did nothing yet: it has only its name. */
 function told({ name, ok }: Tool, working: boolean): { icon: LucideIcon; tint: string; words: string } {
-  const kind = kindOf(name), said = working && ok === null ? t.does : t.did;
+  const kind = kindOf(name), called = { edit: name, write: name, read: name, command: name }, said = ok !== null ? t.did : working ? t.does : called;
   if (kind === "edit") return { icon: FilePenLine, tint: "text-accent", words: /write|create/i.test(name) ? said.write : said.edit };
   if (kind === "command") return { icon: SquareTerminal, tint: "text-accent", words: said.command };
   if (kind === "read") return /read|view/i.test(name) ? { icon: FileText, tint: "", words: said.read } : { icon: Search, tint: "", words: name };
@@ -86,7 +86,7 @@ function WorkRow({ work, live, detail }: { work: Work; live: Live; detail: (entr
     <div className="work">
       <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />
-        {live?.status === "working" ? <Working since={live.since} tool={tools.at(-1)} counts={counts.join(" · ")} /> : <>
+        {live?.status === "working" ? <Working since={live.since} tool={tools.findLast(({ ok }) => ok === null) ?? tools.at(-1)} counts={counts.join(" · ")} /> : <>
           {live && <i className="size-1.75 flex-none rounded-full bg-blocked" />}
           <span className="truncate">{[live ? t.needsYou : time, ...counts].filter(Boolean).join(" · ") || t.thought}</span>
         </>}
@@ -106,7 +106,7 @@ function ToolRow({ tool, working, detail }: { tool: Tool; working: boolean; deta
     const show = (text: string): void => { if (!over) setMore(text); };
     detail(tool.id).then((text) => show(text || t.nothingMore), () => show(t.chatFailed));
     return () => { over = true; };
-  }, [open, detail, tool.id, tool.ok]);
+  }, [open, detail, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);
   const line = <><Icon size={13} className={`flex-none ${tint}`} /><span className="min-w-0 flex-1 truncate">{words} <Given tool={tool} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}</>;
   return tool.detail
@@ -124,7 +124,7 @@ function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   const bad = isTrouble(sent), Sign = bad ? X : Check;
   return (
     <div className="answered px-1 text-sm text-dim">
-      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span>{answerOf(sent.what)} · {about?.trim().split("\n").at(-1) || text}</span></p>
+      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{answerOf(sent.what)} · {about?.trim().split("\n").at(-1) || text}</span></p>
       {sent.state !== "delivered" && <p className={bad ? "text-blocked" : ""} role="status">{saidOf(sent)}{bad && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}</p>}
     </div>
   );

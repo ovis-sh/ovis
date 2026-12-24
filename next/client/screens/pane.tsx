@@ -112,7 +112,7 @@ function Chat({ pc, pane, outbox, drafts }: FaceProps) {
   const question = questionIn(pc, pane.id);
   const act = useMemo((): Acts => ({
     forget: ({ request }) => outbox.forget(request),
-    again: ({ request, what }) => { outbox.forget(request); outbox.send(address, pane.id, what.kind === "message" ? { ...what, ...reader.end() } : what); },
+    again: ({ request, what }) => { outbox.forget(request); outbox.send(address, pane.id, what.kind === "message" && reader.view() ? { ...what, ...reader.end() } : what); },
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
   }), [outbox, drafts, reader, address, pane.id, draftKey]);
   const send = (what: Sent["what"]): void => outbox.send(address, pane.id, what);
@@ -120,7 +120,7 @@ function Chat({ pc, pane, outbox, drafts }: FaceProps) {
   const answer = (options: string[], text: string | null): void => { if (question) send({ kind: "answer", question, options, text }); };
   return (
     <>
-      <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} sent={sent} carded={question?.id} act={act} />
+      <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} />
       {question && <Card key={question.id} question={question} sent={answered} answer={answer} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
     </>
   );
