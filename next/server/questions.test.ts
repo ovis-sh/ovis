@@ -100,3 +100,26 @@ it("keeps a question the same one while a runtime that does not know the dialog 
     await another("idle", "after nobody looked for a while");
   } finally { setSystemTime(); }
 });
+
+it("knows a question again once the runtime says that its agent waits, and takes the like of it asked later for another", async () => {
+  const dialog = readFileSync(join(import.meta.dir, "../agents/claude/recordings/2.1.356-approve-fetch.txt"), "utf8"), none = (): never => { throw new Error("Only looks"); };
+  let [status, changes, screen] = ["working" as State["status"], 1, dialog];
+  const runtime: Runtime = {
+    kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, history: none, running: none,
+    state: async () => ({ agent: "claude", status, mark: `a.${changes}`, since: null }), screen: async () => screen,
+  };
+  const questions = new Questions(runtime, new Chats(runtime));
+  const id = async (...now: [State["status"], number, string]): Promise<string | undefined> => { [status, changes, screen] = now; return (await questions.look("a"))?.question?.id; };
+  const first = await id("working", 1, dialog);
+  expect(first).toBeString();
+  // the dialog is drawn anew at the moment the runtime tells of it
+  expect(await id("blocked", 2, "")).not.toBe(first);
+  expect(await id("blocked", 2, dialog)).toBe(first);
+  // answered at the PC and asked again between two looks, and once more with a look between
+  const second = await id("blocked", 4, dialog);
+  expect(second).not.toBe(first);
+  expect(await id("working", 5, "")).toBeUndefined();
+  const third = await id("working", 5, dialog);
+  expect([first, second]).not.toContain(third);
+  expect(await id("blocked", 6, dialog)).toBe(third);
+});
