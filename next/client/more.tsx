@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { type ComponentType, type ReactNode, useState } from "react";
+import { type ComponentType, type ReactNode, useRef, useState } from "react";
 import { later } from "./later.ts";
 import { TOOL, useNarrow } from "./parts.tsx";
 import { t } from "./words.ts";
@@ -27,12 +27,13 @@ export const inside = ({ icon: Icon, label, hint, on, keys, ends }: Choice): Rea
 
 /** The button until its menu is here, which then opens for a tap that came before. While somebody presses the button it stays: a press that ends on another one is none. */
 function useEarly({ label, trigger, look = TOOL }: MoreProps) {
-  const [tapped, setTapped] = useState(false), [pressed, setPressed] = useState(false);
+  const [tapped, setTapped] = useState(false), [pressed, setPressed] = useState(false), over = useRef<ReturnType<typeof setTimeout>>(undefined);
   const press = (): void => {
+    clearTimeout(over.current);
     setPressed(true);
     // the click of a finger comes a moment after it has left
-    const end = (): void => { setTimeout(() => setPressed(false), 500); };
-    for (const kind of ["pointerup", "pointercancel"]) addEventListener(kind, end, { once: true });
+    const listens = new AbortController(), end = (): void => { listens.abort(); over.current = setTimeout(() => setPressed(false), 500); };
+    for (const kind of ["pointerup", "pointercancel"]) addEventListener(kind, end, { signal: listens.signal });
   };
   return { tapped, held: pressed && !tapped, button: <button type="button" className={look} aria-label={label} title={label}>{trigger}</button>, early: <button type="button" className={look} aria-label={label} title={label} aria-busy={tapped} onPointerDown={press} onClick={() => setTapped(true)}>{trigger}</button> };
 }

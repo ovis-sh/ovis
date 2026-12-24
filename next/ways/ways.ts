@@ -2859,12 +2859,17 @@ export const WAYS: Ways = {
     // the page is not all there before its menu is
     const opened = open("/next/pane/export");
     const pcs = page.getByRole("button", { name: "PCs: 쓰래드리퍼" });
+    // one that ended elsewhere just before counts for nothing
+    await pcs.hover();
+    await page.mouse.down();
+    await page.mouse.move(700, 300);
+    await page.mouse.up();
     await pcs.hover();
     await page.mouse.down();
     bring();
     await opened;
     await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd }) => /\\/assets\\/menu-(?!words)/.test(name) && responseEnd > 0)`));
-    await Bun.sleep(300);
+    await Bun.sleep(600);
     await page.mouse.up();
     await see(page.getByRole("menuitem", { name: "맥미니" }));
     // and one that comes later opens and closes it as ever
