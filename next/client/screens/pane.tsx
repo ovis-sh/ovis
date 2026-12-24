@@ -17,7 +17,7 @@ import { stands } from "../moves.ts";
 import icon from "../icon.png?no-inline";
 import { Mark, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { faceOf, isAway, linkTo, linkToNew, paneOf, tabsOf, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
+import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, paneOf, tabsOf, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { Restarted } from "../restarted.tsx";
@@ -73,6 +73,7 @@ export function PaneScreen(props: ScreenProps) {
     return () => document.removeEventListener("visibilitychange", look);
   });
 
+  const last = pc && !pane && isOn(pc) ? lastLooked(pcs) : undefined;
   const away = pc !== undefined && isAway(pcs, pc), elsewhere = waitingAfter(pcs, `${address}|${at["pane"]}`);
   const waiting = elsewhere.length + (pane?.agent && pane.status === "blocked" && !away ? 1 : 0);
   // the open list and the foot of a wide window say it themselves
@@ -165,7 +166,7 @@ export function PaneScreen(props: ScreenProps) {
             status={!one.agent || away ? null : isRead(seen, `${address}|${one.id}`, one) ? "idle" : one.status} /> : undefined}
           face={(one) => <Faces {...props} pc={pc} pane={one} shown={faceShown(one)} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} />}
-      </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}</p>}
+      </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}{last && <> <a className="text-accent" href={last} data-replace>{t.toLast}</a></>}</p>}
       {!narrow && pc && <footer ref={stands} {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pc.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
         {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span></span>}

@@ -2,10 +2,11 @@ import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
-import { settings, touch } from "./settings.ts";
+import { oldName } from "./remember.ts";
+import { saved, settings, touch } from "./settings.ts";
 import { HOME, isElsewhere, isReached, type Reached, reached } from "./way.ts";
 import { t } from "./words.ts";
-import { lastOf } from "./workspaces.ts";
+import { lastOf, viewed } from "./workspaces.ts";
 
 const KEEP_EVERY_MS = 1_000;
 
@@ -122,6 +123,15 @@ export function besideOf(was: PcView, now: PcView, pane: string): string | undef
   const workspace = workspacesOf(was).find(({ panes }) => panes.includes(pane)), tabs = workspace ? tabsOf(was, workspace).map(({ shape }) => panesIn(shape)) : [];
   const at = tabs.findIndex((panes) => panes.includes(pane)), left = [...tabs.slice(Math.max(0, at)), ...tabs.slice(0, Math.max(0, at)).reverse()].map((panes) => panes.filter((id) => paneOf(now, id)));
   return lastOf(now.address, left.find((panes) => panes.length > 0) ?? []);
+}
+/** Where a window goes that was not told where: to the pane that was looked at last on this device, of those there are; where these screens are new to it, to the one today's showed last; else to the first agent of its own PC, or its first terminal. */
+export function lastLooked(pcs: readonly PcView[]): string | undefined {
+  const all = shownOf(pcs).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), own = all.filter(({ pc }) => pc === ownOf(pcs));
+  const seen = viewed().map((key) => all.find(({ pc, pane }) => key === `${pc.address}|${pane.id}`)).find(Boolean);
+  // `page`: kept on app.ovis.sh, where each page calls another PC its own
+  const { machine_id: machine, pane_id: chosen, page } = (saved("ovis:selection") ?? {}) as { machine_id?: string; pane_id?: string; page?: string };
+  const found = seen ?? all.find(({ pc, pane }) => page === undefined && pane.id === chosen && oldName(pc.address) === (machine ?? "local")) ?? own.find(({ pane }) => pane.agent) ?? own[0];
+  return found && linkTo(found.pc, found.pane.id);
 }
 /** What a restart ended there, and this device may start again: a terminal that is gone, or in which an agent runs again, offers none. */
 export const stoppedIn = (pc: PcView): Stopped["panes"] => pc.watch || !isOn(pc) ? [] : (pcOf(pc)?.stopped?.panes ?? []).filter(({ pane }) => paneOf(pc, pane)?.agent === null);

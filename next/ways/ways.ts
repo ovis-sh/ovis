@@ -1856,6 +1856,40 @@ export const WAYS: Ways = {
     await see(page.getByText("This terminal is not open any more."));
     await Bun.sleep(300);
     await stands("/next/pane/refund");
+    await page.getByRole("link", { name: "Open the last one" }).tap();
+    await stands("/next/pane/export");
+  } },
+
+  "a wide window opens at what was looked at last, here or before that in today's screens": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path);
+    pc.gone("question:q1");
+    // these screens were never open here: the pane that today's showed last
+    await page.addInitScript(`localStorage.setItem("ovis:selection", '{"machine_id":"mini","pane_id":"flag"}')`);
+    await open("/next/");
+    await stands("/next/pc/mini/pane/flag/terminal");
+    await see(page.getByRole("heading", { name: "--retry 옵션" }));
+    await page.getByRole("link", { name: /brave-valley/ }).first().click();
+    await stands("/next/pane/count/terminal");
+    await written(page);
+    await open("/next/");
+    await stands("/next/pane/count/terminal");
+    // it ended while nobody was here: what stood beside it
+    await page.goto("about:blank");
+    pc.ends("count");
+    await open("/next/");
+    await stands("/next/pane/log/terminal");
+    // with the last one of a workspace the window goes to what was looked at before that
+    pc.ends("log");
+    await stands("/next/pc/mini/pane/flag/terminal");
+    pcs.get("mini")!.ends("flag");
+    await stands("/next/pane/pay/terminal");
+  } },
+
+  "a PC with nothing open says how to begin": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    for (const [one, panes] of [[pc, ["pay", "export", "retry", "count", "log", "refund"]], [pcs.get("mini")!, ["flag"]], [pcs.get("hatch")!, ["copy"]]] as const) for (const pane of panes) one.ends(pane);
+    await open("/next/");
+    await page.getByRole("main").getByRole("link", { name: "New work" }).click();
+    await see(page.getByRole("heading", { name: "New work" }));
   } },
 
   "who types in a terminal that ends goes on in the one that stood beside it": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

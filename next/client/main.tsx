@@ -14,7 +14,7 @@ import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { besideOf, inNeed, linkTo, ownOf, paneOf, Pcs, seenWith, waitingAfter } from "./pcs.ts";
+import { besideOf, canBegin, inNeed, lastLooked, linkTo, ownOf, paneOf, Pcs, seenWith, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
@@ -64,13 +64,16 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
   const address = at["pc"] ?? "", chosen = at["pane"] === undefined ? undefined : `${address}|${at["pane"]}`;
   useEffect(() => { if (here && chosen !== undefined) view(chosen); });
-  // whoever looks at a pane when it ends goes to the one beside it. An address of one that was not there is not answered with another
+  // where nothing stands beside the list of a wide window, what was looked at last does
+  const last = shown || narrow ? undefined : lastLooked(pcs), opened = useRef<string>(undefined);
+  useLayoutEffect(() => { if (last !== undefined) { go(last, true); opened.current = last; } }, [last]);
+  // whoever looks at a pane when it ends goes to the one beside it. An address of one that was not there is not answered with another, unless nobody asked for that one
   const stood = useRef<{ pc: PcView; pane: string }>(undefined);
   useLayoutEffect(() => {
-    const pc = pcs.find((pc) => pc.address === address), pane = at["pane"], was = stood.current;
-    if (pc?.connection !== "live" || pane === undefined) return;
-    if (paneOf(pc, pane)) { stood.current = { pc, pane }; return; }
-    if (!here || was?.pane !== pane || was.pc.address !== address) return;
+    const pc = pcs.find((pc) => pc.address === address), pane = at["pane"], was = stood.current, live = pc?.connection === "live";
+    if (!pc || pane === undefined) return;
+    if (paneOf(pc, pane)) { if (live || opened.current === HOME + path) stood.current = { pc, pane }; return; }
+    if (!live || !here || was?.pane !== pane || was.pc.address !== address) return;
     const beside = besideOf(was.pc, pc, pane);
     if (beside === undefined) remember(LAST, null);
     go(beside === undefined ? `${HOME}/` : linkTo(pc, beside), true);
@@ -81,7 +84,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   // before the list is drawn, whose link to this pane leads to the face one sees
   if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
   const list = <List {...given} chosen={chosen} />;
-  const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
+  const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
   const note = (here || !narrow) && <Note pcs={pcs} news={news} outbox={outbox} />;
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
@@ -90,6 +93,13 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list}</Over>}{note}
   </div></Beside>;
+}
+
+/** What a wide window says beside its list while there is nothing to show there. */
+function Nothing({ pcs }: { pcs: readonly PcView[] }) {
+  const own = ownOf(pcs);
+  if (pcs.some((pc) => workspacesOf(pc).length > 0)) return t.pick;
+  return own.connection === "live" && canBegin(pcs, own) ? <a className="text-accent" href={`${HOME}${own.address}/new`}>{t.newWork}</a> : t.connection[own.connection];
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();
