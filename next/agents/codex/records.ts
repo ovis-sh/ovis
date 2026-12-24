@@ -58,6 +58,10 @@ const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", e
 
 const planning = (mode: unknown): Told[] => typeof mode === "string" ? [{ type: "runs", runs: { plans: mode === "plan" } }] : [];
 
+/** Which of its memories an answer used is for itself, and its own screen leaves that out; in code it is somebody's word. */
+const MEMORIES = /(`+)[^]*?\1(?!`)|<oai-mem-citation>[^]*?(?:<\/oai-mem-citation>|$)/g;
+const withoutMemories = (text: string): string => text.includes("<oai-mem-citation>") ? text.replace(MEMORIES, (part) => part.startsWith("`") ? part : "") : text;
+
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null, payload: Json = line["payload"] ?? {};
   const note = (text: unknown): Told[] => typeof text === "string" && text ? [{ type: "note", at, text }] : [];
@@ -77,7 +81,7 @@ function tell(line: Json): Told[] {
     case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }];
     case "reasoning": return text("thinking", textOf(payload["summary"]));
     case "message": return payload["role"] === "user" ? said(payload["content"], at)
-      : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", textOf(payload["content"]), payload["phase"] === "commentary") : [];
+      : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", withoutMemories(textOf(payload["content"])), payload["phase"] === "commentary") : [];
     case "item_completed": {
       const item: Json = payload["item"] ?? {};
       if (item["type"] === "FileChange" && item["status"] === "completed") return editedBy(item["changes"]);
