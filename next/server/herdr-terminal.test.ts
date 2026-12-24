@@ -44,6 +44,10 @@ it("presses an arrow by its name once what was typed before it is through, and l
   await terminal.type(Buffer.from(`ls\x1b[A\x1b[B${paste}\x1b[C!\x1b[D\x1b[1;5D`));
   expect(got).toEqual(["ls", "up", "down", paste, "right", "!", "left", "\x1b[1;5D"]);
   expect(soonest).toBeGreaterThan(30);
+  // also one that comes in two parts, and no word is taken for one
+  got.length = 0;
+  for (const part of ["\x1b[200~a", "\x1b[Ab\x1b[201~", "constructor", "\x1b[A"]) await terminal.type(Buffer.from(part));
+  expect(got).toEqual(["\x1b[200~a", "\x1b[Ab\x1b[201~", "constructor", "up"]);
   // herdr holds an Esc back, and a mouse that only passes by holds nothing up
   soonest = Infinity;
   await terminal.type(Buffer.from("\x1b\x1b[A"));

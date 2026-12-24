@@ -57,9 +57,10 @@ export interface Asked {
 }
 
 /** Some programs read an arrow in a way of their own (less, vim, some shells). herdr tells nobody that they do, and sends it so only where it is asked to press it. */
-const ARROWS: Readonly<Record<string, string>> = { "\x1b[A": "up", "\x1b[B": "down", "\x1b[C": "right", "\x1b[D": "left" };
-/** What is typed is cut at these. An arrow in a paste is text. */
-const APART = new RegExp(`(${"\x1b"}\\[200~[^]*?${"\x1b"}\\[201~|${"\x1b"}\\[[A-D])`);
+const ARROWS: ReadonlyMap<string, string> = new Map([["\x1b[A", "up"], ["\x1b[B", "down"], ["\x1b[C", "right"], ["\x1b[D", "left"]]);
+const PASTES = "\x1b[200~", PASTED = "\x1b[201~";
+/** What is typed is cut at these. */
+const MARKS = new RegExp(`(${"\x1b"}\\[(?:20[01]~|[A-D]))`);
 
 /** herdr makes no terminal smaller. */
 const least = ({ columns, rows }: Grid): Grid => ({ columns: Math.max(4, columns), rows: Math.max(2, rows) });
@@ -258,6 +259,20 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   };
   /** Settles once herdr has all that was typed; and all that was given to the hold there is, which goes no sooner. */
   let typed: Promise<unknown> = Promise.resolve(), writing: Promise<unknown> = typed;
+  let pasting = false;
+  /** What is typed, each arrow in it with the text before that. In a paste it is text, also where that comes in several parts. */
+  const apart = (typed: string): { text: string; arrow?: string }[] => {
+    const all = [];
+    let text = "";
+    for (const part of typed.split(MARKS)) {
+      if (part === PASTES || part === PASTED) pasting = part === PASTES;
+      const arrow = pasting ? undefined : ARROWS.get(part);
+      if (!arrow) { text += part; continue; }
+      all.push({ text, arrow });
+      text = "";
+    }
+    return [...all, { text }];
+  };
   /** When the last of it that went into the hold is through. */
   let through = 0;
   const type = async (bytes: Uint8Array): Promise<void> => {
@@ -267,15 +282,15 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     } while (moving);
     if (over) throw new Error("herdr's terminal is over");
     const { promise } = letIn, isIn = async (): Promise<void> => { if (!await promise) throw new Error("herdr did not let anybody in to type"); };
+    const parts = apart(Buffer.from(bytes).toString("latin1"));
     const done = (async () => {
-      for (const part of Buffer.from(bytes).toString("latin1").split(APART).filter(Boolean)) {
-        const arrow = ARROWS[part];
+      for (const { text, arrow } of parts) {
         if (gone) throw new Error("herdr's terminal is over");
-        if (!arrow) {
-          await hold.type(pastes(Buffer.from(part, "latin1")));
-          if (!REPORTS.test(part)) through = Math.max(through, performance.now() + throughMs(part));
-          continue;
+        if (text) {
+          await hold.type(pastes(Buffer.from(text, "latin1")));
+          if (!REPORTS.test(text)) through = Math.max(through, performance.now() + throughMs(text));
         }
+        if (!arrow) continue;
         await isIn();
         await Bun.sleep(Math.max(0, through - performance.now()));
         if (gone) throw new Error("herdr's terminal is over");
