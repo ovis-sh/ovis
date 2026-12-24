@@ -117,7 +117,7 @@ export function PaneScreen(props: ScreenProps) {
   const switchOf = (one: Pane, words: boolean) => (
     <nav {...shows("view_switch_header")} className={`flex rounded-md bg-key shadow-[inset_0_0_0_1px_var(--hair)] ${words ? "min-w-0 gap-0.5 p-0.5" : "mr-0.5 flex-none rounded-sm"}`}>{FACES.map(({ face, icon: Icon, label }) => { const on = face === faceShown(one); return (
       <a key={face} href={linkTo(pc!, one.id, face)} data-replace {...!on && views(face, one)} aria-current={on ? "page" : undefined} aria-label={label} title={words ? undefined : label}
-        className={`flex h-6 min-w-0 items-center justify-center gap-1.5 rounded-sm text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong ${words ? "px-3" : "w-7 aria-[current]:shadow-[inset_0_0_0_1px_var(--hair-strong)] touch:h-11 touch:w-11"}`}><Icon size={14} className="flex-none" />{words && <span className="truncate">{label}</span>}</a>
+        className={`flex h-6 min-w-0 items-center justify-center gap-1.5 rounded-sm text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong aria-[current]:shadow-[inset_0_0_0_1px_var(--hair-strong)] ${words ? "px-3" : "w-7 touch:h-11 touch:w-11"}`}><Icon size={14} className="flex-none" />{words && <span className="truncate">{label}</span>}</a>
     ); })}</nav>
   );
   // a device that may only watch is given no files
