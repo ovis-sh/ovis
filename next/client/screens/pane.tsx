@@ -1,15 +1,17 @@
-import { CircleHelp, Ellipsis, ExternalLink, GitBranch, Link, type LucideIcon, Menu, MessageCircle, Monitor, SquareTerminal } from "lucide-react";
+import { CircleHelp, Ellipsis, ExternalLink, GitBranch, GitPullRequest, Link, type LucideIcon, Menu, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
 import { Card } from "../card.tsx";
 import { copy } from "../chat/code.tsx";
+import { go } from "../go.ts";
+import { press, useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { More } from "../more.tsx";
 import icon from "../icon.png";
 import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, paneOf, panesOf, pcOf, questionIn, workspacesOf } from "../pcs.ts";
+import { linkTo, paneOf, panesOf, pcOf, questionIn, waitingAfter, workspacesOf } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { settings } from "../settings.ts";
@@ -47,15 +49,23 @@ export function PaneScreen(props: ScreenProps) {
     return () => document.removeEventListener("visibilitychange", look);
   });
 
-  const elsewhere = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).filter((other) => other.agent && other.status === "blocked" && other !== pane).map((pane) => linkTo(pc, pane.id)));
+  const elsewhere = waitingAfter(pcs, `${address}|${at["pane"]}`);
   const waiting = elsewhere.length + (pane?.agent && pane.status === "blocked" ? 1 : 0);
   // the open list and the foot of a wide window say it themselves
   const count = narrow && !covered ? elsewhere.length : 0;
-  const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id));
+  const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), pull = workspace?.pull;
   const strip = pc && pane && workspace && <Strip pc={pc} workspace={workspace} pane={pane} face={shown} read={read} />;
+  const other = FACES.find(({ face }) => face !== shown)!, toOther = pc && pane && linkTo(pc, pane.id, other.face);
+  useKey("face", toOther && !covered ? () => go(toOther, true) : undefined);
   const more = pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
-      ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), href: elsewhere[0] }] : [],
+      ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
+      // on a phone both have their buttons in sight, and no keys
+      ...narrow ? [] : [
+        { icon: other.icon, label: shown ? t.toFace.chat : t.toFace.terminal, keys: written("face"), act: () => press("face") },
+        { icon: Search, label: t.search, keys: written("search"), act: () => press("search") },
+      ],
+      ...narrow && pull ? [{ icon: GitPullRequest, label: t.openPull(pull.number), hint: t.pullState[pull.state], act: () => { window.open(pull.url, "_blank", "noopener"); } }] : [],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
       { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
     ]} />;
@@ -80,7 +90,7 @@ export function PaneScreen(props: ScreenProps) {
       {!narrow && pc && <footer className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pcOf(pc)?.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
         {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span>
-          {workspace.pull && <a href={workspace.pull.url} target="_blank" rel="noreferrer" className="rounded-sm px-1 hover:bg-hover"><PullMark pull={workspace.pull} /></a>}</span>}
+          {pull && <a href={pull.url} target="_blank" rel="noreferrer" className="rounded-sm px-1 hover:bg-hover"><PullMark pull={pull} /></a>}</span>}
         {settings.pcLoad && load && <load.PcLoad pc={pc} />}
         {waiting > 0 && <a className="ml-auto flex h-6 flex-none items-center gap-1 rounded-full bg-blocked-soft px-2 font-medium text-strong" href={elsewhere[0]} title={elsewhere[0] && t.nextWaiting}><CircleHelp size={12} className="text-blocked" />{t.needYou(waiting)}</a>}
         <span className={`flex flex-none items-center gap-1 text-dim ${waiting ? "before:mr-2 before:h-3 before:w-px before:bg-hair" : "ml-auto"}`}><i className={`size-1.5 rounded-full ${pc.connection === "live" ? "bg-done" : "bg-notice"}`} />{pc.connection === "live" ? t.connected : pc.connection === "connecting" ? t.connecting : t.noConnection}</span>

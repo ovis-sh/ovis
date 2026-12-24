@@ -376,6 +376,41 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await width(), 256);
   } },
 
+  "keys go to who waits one after the other, to the search, and between chat and terminal": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.change("refund", { status: "blocked" });
+    await open("/next/pane/count");
+    await see(page.locator(".pane nav a"));
+    const at = async (path: string): Promise<void> => { await page.waitForURL(`**${path}`); };
+    // in the order of the list, and round again
+    for (const pane of ["refund", "pay", "refund"]) { await page.keyboard.press("ControlOrMeta+Shift+Digit1"); await at(`/pane/${pane}`); }
+    await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+    await at("/pane/refund/terminal");
+    await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+    await at("/pane/refund");
+    // as a Korean keyboard says it, with the list folded
+    await page.getByRole("button", { name: "Hide the list" }).click();
+    await page.evaluate(`dispatchEvent(new KeyboardEvent("keydown", { key: "ㅏ", code: "KeyK", shiftKey: true, [/Mac/.test(navigator.platform) ? "metaKey" : "ctrlKey"]: true, cancelable: true }))`);
+    await see(search(page));
+    await page.keyboard.type("재고");
+    await page.keyboard.press("Enter");
+    await at("/pane/count");
+    await page.getByRole("button", { name: "More" }).click();
+    await see(page.getByRole("menuitem", { name: "Open the next one that waits" }).getByText(/^(Ctrl\+Shift\+|⇧⌘)1$/));
+    await page.getByRole("menuitem", { name: "Search" }).click();
+    await see(search(page));
+  } },
+
+  "the search has a key on one narrow window too, and a key somebody chose is theirs": { async walk({ page, open }) {
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { palette: ",", "toggle-view": null } }))`);
+    await open("/next/pane/count");
+    // the list behind the pane is made ready once that stands
+    await page.locator(".list").waitFor({ state: "attached" });
+    await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+    await page.keyboard.press("ControlOrMeta+Shift+Comma");
+    await page.waitForURL("**/next/");
+    await see(search(page));
+  } },
+
   "a PC that falls silent is told of though nothing closed": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("landing"));
@@ -384,6 +419,8 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   } },
 };
 
+/** The field of the search, while one types into it. */
+const search = (page: Page): Locator => page.locator("input[type=search]:focus");
 const card = (page: Page): Locator => page.getByRole("region", { name: "Question" });
 const option = (page: Page, nth: number): Locator => card(page).locator(".option").nth(nth - 1);
 const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });
