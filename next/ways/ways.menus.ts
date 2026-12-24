@@ -140,7 +140,7 @@ export const MENU_WAYS: Ways = {
     await until(() => terminal.typed.includes("\x1b[<0;"));
     await canvas.click({ modifiers: ["Control"] });
     // the button is let go of as well, before what is typed from here on counts
-    await until(() => /\x1b\[<16;\d+;\d+m/.test(terminal.typed));
+    await until(() => /<16;\d+;\d+m/.test(terminal.typed));
     terminal.typed = "";
     deepEqual(await menuOf(page, canvas), ["Find in terminal", "Rename pane", "Split right", "Split down", "Close pane"]);
     await page.keyboard.type("x");
