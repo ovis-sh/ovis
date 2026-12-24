@@ -212,6 +212,9 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.reload();
     await page.getByRole("link", { name: /^내보내기 버튼/ }).click();
     await see(page.getByRole("heading", { name: "내보내기 버튼" }));
+    // who waits elsewhere is said once, at the foot
+    await see(page.locator("footer").getByRole("link", { name: /1/ }));
+    equal(await page.getByRole("button", { name: "More" }).locator("b").count(), 0);
     await page.getByRole("button", { name: "Show the list" }).click();
     equal(await width(), 256);
   } },
