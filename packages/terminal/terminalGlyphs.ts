@@ -160,7 +160,7 @@ function whenLoaded(face: LateFace, relay: Relay, entry: { quiet: boolean }): vo
 /**
  * Each face is followed by its own `loaded` promise and starts no load: the page loads the faces its
  * text reaches (a face behind a font that draws the character never loads), one face that fails or
- * stalls holds back none of the others, and a face that failed is not followed. A face followed only for
+ * stalls holds back none of the others, and one that failed never arrives. A face followed only for
  * characters drawn as boxes measures nothing again when it arrives, since nothing drawn used it, but
  * xterm measured those characters with the stand-in too: the first time one is drawn from the font
  * (under the cursor), the terminal measures again then.
@@ -213,7 +213,8 @@ export function followLateFaces<Face extends LateFace>(fonts: FaceCollection<Fac
           }
           continue;
         }
-        if (face.status !== "unloaded" && face.status !== "loading") continue;
+        // with `font-display: swap` WebKit calls a face failed from the moment it begins to load
+        if (face.status === "loaded") continue;
         const entry = { quiet: painted };
         followed.set(face, entry);
         whenLoaded(face, relay, entry);
