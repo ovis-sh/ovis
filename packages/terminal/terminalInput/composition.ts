@@ -124,6 +124,8 @@ export class CompositionHelper {
    * composition takes over and nothing to delete. It is selected there: what is typed next takes its place.
    */
   private _staged: string | undefined;
+  /** The last the pty got from the person ended with a space. */
+  private _afterSpace = false;
   /** Counts compositions: a deferred commit reads up to where the next one began. */
   private _compositions = 0;
   /** The textarea as the composition in progress found it. */
@@ -193,6 +195,7 @@ export class CompositionHelper {
     this._placed = true;
     this._preedit = '';
     this._tail = '';
+    this._afterSpace = false;
     this._editFrom = undefined;
     this._edited = undefined;
     this._compositionPosition = { start: 0, end: 0 };
@@ -263,6 +266,13 @@ export class CompositionHelper {
     // Not finishReplacement(): this event precedes the edit a pending 229 diff waits for.
     this._finishReplacementComposition();
     this._commitInsert = commitInsert;
+    // Of a second space soon after the first a Mac makes a full stop and a space. A terminal gets the space that was
+    // pressed: Safari tells of the change before the key (229), and the key itself puts nothing in.
+    if (this.platform.isMac && ev.inputType === 'insertReplacementText' && ev.data === '. ' && this._afterSpace && !this._pendingTextareaChange) {
+      ev.preventDefault();
+      this.send(' ');
+      return;
+    }
     // Only a Hangul preedit or a dictation hypothesis starts this path. Paste, emoji and browsers
     // emitting real composition events retain their existing input handling. iPadOS puts two
     // syllables back at once when a final consonant moves on (\ub9dd + \u314f: \ub9c8\uc544).
@@ -818,6 +828,7 @@ export class CompositionHelper {
    * typed text, which no composition view showed, is never drawn: a masked prompt the screen does not tell may be up.
    */
   public noteSent(data: string, committed = false): void {
+    this._afterSpace = data.endsWith(' ');
     const at = this._echoStart(data, committed);
     if (!at) return;
     const send: EchoSend = { text: data, cap: setTimeout(() => this._letGoEcho(send), ECHO_CAP_MS), hold: undefined };

@@ -276,6 +276,26 @@ it("Safari consumes the late Backspace for an already applied deletion from a Ha
   expect(sent).toEqual(["하", "\r"]);
 });
 
+for (const held of ["", "한 "]) {
+  it(`Safari on a Mac types the second of two quick spaces, of which macOS makes a full stop (in the field: "${held}")`, () => {
+    const { textarea, sent } = appleEditor("MacIntel", "AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15");
+    const space = (keyCode: number) => dispatch(textarea, "keydown", { key: " ", keyCode });
+    space(32);
+    dispatch(textarea, "keypress", { key: " ", charCode: 32 });
+    dispatch(textarea, "keyup", { key: " ", keyCode: 32 });
+    textarea.value = held;
+    [textarea.selectionStart, textarea.selectionEnd] = [Math.max(0, held.length - 1), held.length];
+    // what it makes of the two comes first, and the key after it
+    const made = dispatch(textarea, "beforeinput", { inputType: "insertReplacementText", data: ". ", isComposing: false });
+    expect(made.defaultPrevented).toBe(true);
+    space(229);
+    dispatch(textarea, "keyup", { key: " ", keyCode: 32 });
+    jest.runAllTimers();
+    dispatch(textarea, "keydown", { key: "d", keyCode: 68 });
+    expect(sent).toEqual([" ", " ", "d"]);
+  });
+}
+
 it("Safari sends only the corrected dictation hypothesis before pasting", () => {
   const { term, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
   edit("insertReplacementText", "thi", "thi");
