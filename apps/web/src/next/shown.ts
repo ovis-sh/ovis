@@ -41,6 +41,9 @@ export function remember(key: string, value: unknown): void {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* it is read again at the next start */ }
 }
 
+/** The address of something of a PC that this device reaches by itself, by its server id. What a PC calls another one it passes on to never looks like that. */
+export const ITSELF = /^\/pc\/([0-9a-f]{32})(\/.*)$/;
+
 interface Named { readonly server_id: string; readonly name: string | null }
 
 /** Which PCs the new client shows, each under the address `/pc/<server id>`. `page` is the one the page belongs to, and leads; null where that one has served the page, and stands at no address. */

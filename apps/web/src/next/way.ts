@@ -4,7 +4,7 @@ import type { Saved } from "./files.ts";
 import type { PhonePc, PhonePcs } from "./pcs.ts";
 import { inNativeApp } from "../lib/nativeApp.ts";
 import { reserveTab } from "../lib/externalLink.ts";
-import { ready, says, type Shown, until } from "./shown.ts";
+import { ITSELF, ready, says, type Shown, until } from "./shown.ts";
 import { LateSocket } from "./socket.ts";
 
 /** How long an address that a tab was given stays, for a browser that begins to read it only later. */
@@ -16,10 +16,6 @@ export function todays(page: string, address = "", pane?: string, view?: string,
   const place = new URLSearchParams({ ...how && { [how]: "" }, ...behind === "local" ? {} : { machine: decodeURIComponent(behind) }, ...pane === undefined ? {} : { pane }, ...view ? { view } : {} }).toString();
   return `/s/${id}/${place && `#${place}`}`;
 }
-
-/** One of the PCs that this device reaches by itself, by its server id. What a PC calls another one it passes on to never looks like that. */
-const ITSELF = /^\/pc\/([0-9a-f]{32})(\/.*)$/;
-export const isItself = (url: string): boolean => ITSELF.test(url);
 
 /**
  * What asks a PC that this device reaches by itself, each over a connection of its own, by the relay or without it. A

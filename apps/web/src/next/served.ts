@@ -1,8 +1,8 @@
 import type { Handed, Way } from "../../../../next/client/way.ts";
 import type { Pc } from "../../../../next/protocol/v1.ts";
 import type { PhonePcs } from "./pcs.ts";
-import { Shown } from "./shown.ts";
-import { isItself, reach } from "./way.ts";
+import { ITSELF, ready, Shown, until } from "./shown.ts";
+import type { reach } from "./way.ts";
 
 /**
  * On a page that a PC has served, before the new client starts. Beside that PC and those it passes on to there may be some
@@ -27,11 +27,22 @@ const shows: Way["shows"] = (now) => {
 
 let loading: Promise<PhonePcs> | undefined;
 /** Once for the page; where it fails, whoever needs it next tries anew. */
-const load = (): Promise<PhonePcs> => loading ??= Promise.all([import("./pcs.ts"), known]).then(
+const load = (): Promise<PhonePcs> => loading ??= Promise.all([import("./pcs.ts"), known, bring()]).then(
   ([{ PhonePcs: Pcs }]) => new Pcs(shown, () => { /* the list says why it is not there */ }, undefined, () => new Set(passedOn.values())),
   (error: unknown) => { loading = undefined; throw error; },
 );
-const far = reach(load);
+/** What asks such a PC. It is there before one comes into the list, and on its way from the start where one of last time stands in it. */
+let far: ReturnType<typeof reach> | undefined;
+const bring = async (): Promise<ReturnType<typeof reach>> => far ??= (await import("./way.ts")).reach(load);
+if (shown.list().length > 1) bring().catch(warn);
+
+const isItself = (url: string): boolean => ITSELF.test(url);
+/** As one that is refused: whoever opened it tries again. */
+function none(): WebSocket {
+  const socket = { readyState: WebSocket.CLOSED, onclose: null as (() => void) | null, send: () => {}, close: () => {} };
+  queueMicrotask(() => { socket.onclose?.(); });
+  return socket as unknown as WebSocket;
+}
 
 async function seek(): Promise<void> {
   if (loading || document.hidden) return;
@@ -47,12 +58,16 @@ document.addEventListener("visibilitychange", () => { seek().catch(warn); });
   ...near,
   pcs: shown,
   shows,
-  fetch: (url, init) => (isItself(url) ? far : near).fetch(url, init),
-  openSocket: (url) => (isItself(url) ? far : near).openSocket(url),
-  openAlone: (url) => { (isItself(url) ? far : near).openAlone?.(url); },
-  address: async (url, signal) => isItself(url) ? await far.address(url, signal) : url,
+  fetch: async (url, init = {}) => {
+    if (!isItself(url)) return await near.fetch(url, init);
+    const there = await ready(bring(), init);
+    return there instanceof Response ? there : await there.fetch(url, init);
+  },
+  openSocket: (url) => isItself(url) ? far?.openSocket(url) ?? none() : near.openSocket(url),
+  openAlone: (url) => { (isItself(url) ? far : near)?.openAlone?.(url); },
+  address: async (url, signal) => isItself(url) ? await (await until(bring(), signal)).address(url, signal) : url,
   download: async (url) => {
-    if (isItself(url)) return await far.download(url);
+    if (isItself(url)) return await bring().then((there) => there.download(url), () => "failed");
     Object.assign(document.createElement("a"), { href: url, download: "" }).click();
     return null;
   },
