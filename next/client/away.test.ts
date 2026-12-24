@@ -3,9 +3,9 @@ import type { Pc } from "../protocol/v1.ts";
 import type { PcView } from "./pc.ts";
 
 // it belongs to a browser: what it reads of one while it loads
-Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
+Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })), window: globalThis });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
-const { troubleAt, troubleOf } = await import("./pcs.ts");
+const { troubleAt, troubleOf, words } = await import("./away.tsx");
 const { t } = await import("./words.ts");
 
 const desk: Pc = { kind: "pc", name: "desk", runtime: "herdr", version: "1", problem: null, workspaces: [] };
@@ -17,24 +17,24 @@ afterEach(() => { Object.defineProperty(globalThis, "navigator", was); Reflect.d
 it("says why a PC is away as far as that is known, and nothing while it tells all or is gone only just now", () => {
   const says = (...of: Parameters<typeof view>): string => troubleOf(view(...of));
   expect([says(), says({ connection: "lost", brief: true })]).toEqual(["", ""]);
-  expect([says({}, { problem: "no answer" }), says({}, { problem: "Failed to connect", off: true }), says({}, { runtime: "herdr-core", problem: "Failed to connect", off: true })]).toEqual([t.runtimeSilent("herdr"), t.runtimeOff.herdr, t.runtimeOff["herdr-core"]]);
-  expect([undefined, "pc", "relay", "places", "other"].map((cause) => says({ connection: "lost", cause: cause as PcView["cause"] }))).toEqual([t.away.pc, t.away.pc, t.away.relay, t.away.places, t.away.other]);
-  expect([says({ connection: "off", id: "b" }), says({ connection: "off", id: "b", cut: true }), says({ connection: "off", id: "b", update: "runs" }), says({ connection: "refused", id: "b" })]).toEqual([t.away.pc, t.cut, t.updatesOvis, t.away.refused]);
-  expect([says({ connection: "signed_out" }), says({ connection: "signed_out", id: "b" })]).toEqual([t.signIn, t.away.shut]);
+  expect([says({}, { problem: "no answer" }), says({}, { problem: "Failed to connect", off: true }), says({}, { runtime: "herdr-core", problem: "Failed to connect", off: true })]).toEqual([words.silent("herdr"), words.runtime.herdr, words.runtime["herdr-core"]]);
+  expect([undefined, "pc", "relay", "places", "other"].map((cause) => says({ connection: "lost", cause: cause as PcView["cause"] }))).toEqual([words.pc, words.pc, words.relay, words.places, words.other]);
+  expect([says({ connection: "off", id: "b" }), says({ connection: "off", id: "b", cut: true }), says({ connection: "off", id: "b", update: "runs" }), says({ connection: "refused", id: "b" })]).toEqual([words.pc, words.cut, words.updates, words.refused]);
+  expect([says({ connection: "signed_out" }), says({ connection: "signed_out", id: "b" })]).toEqual([t.signIn, words.shut]);
 });
 
 it("says that this device has no network where nobody has heard otherwise, and never of the PC it is itself", () => {
   none();
   const lost = (more: Partial<PcView> = {}): string => troubleOf(view({ connection: "lost", ...more }));
   // some phones say so while they have one: then a relay has answered
-  expect([lost(), lost({ cause: "relay" }), lost({ cause: "pc" }), lost({ cause: "places" }), troubleOf(view({ connection: "off", id: "b" }))]).toEqual([t.away.network, t.away.network, t.away.pc, t.away.places, t.away.pc]);
+  expect([lost(), lost({ cause: "relay" }), lost({ cause: "pc" }), lost({ cause: "places" }), troubleOf(view({ connection: "off", id: "b" }))]).toEqual([words.network, words.network, words.pc, words.places, words.pc]);
   location.hostname = "localhost";
-  expect([lost(), troubleOf(view({ connection: "off", id: "b" }))]).toEqual([t.away.pc, t.away.network]);
+  expect([lost(), troubleOf(view({ connection: "off", id: "b" }))]).toEqual([words.pc, words.network]);
 });
 
 it("names the PC on the way where that one is lost, and says nothing of those behind it", () => {
   const own = view({ connection: "lost", again: () => {} }), behind = view({ id: "b", address: "/pc/b", name: "lab", connection: "lost" }), pcs = [own, behind];
-  expect(troubleAt(pcs, behind)).toEqual({ why: `desk: ${t.away.pc}`, at: own });
-  expect(troubleAt(pcs, own)).toEqual({ why: t.away.pc, at: own });
-  expect(troubleAt([view(), { ...behind, connection: "off" }], { ...behind, connection: "off" }).why).toBe(t.away.pc);
+  expect(troubleAt(pcs, behind)).toEqual({ why: `desk: ${words.pc}`, at: own });
+  expect(troubleAt(pcs, own)).toEqual({ why: words.pc, at: own });
+  expect(troubleAt([view(), { ...behind, connection: "off" }], { ...behind, connection: "off" }).why).toBe(words.pc);
 });

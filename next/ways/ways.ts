@@ -2584,7 +2584,6 @@ export const WAYS: Ways = {
     await page.evaluate("because('other')");
     await see(says.filter({ hasText: /^It cannot be opened from here just now\./ }));
     equal(await page.getByRole("link", { name: "See why" }).count(), 1);
-    // a terminal says it in its own line, and it takes no room of it: that would make it smaller for everybody
     await page.evaluate("because('relay')");
     await see(says.filter({ hasText: /^Relay not reached\. Check your network\./ }));
     await page.evaluate("because('places')");
@@ -2593,12 +2592,15 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Check again" }).tap();
     await page.getByRole("button", { name: "Checking…" }).tap({ force: true });
     equal(await page.evaluate("tries"), 1);
+    // that a relay or the PC has answered is known better than what a phone says of its network
     await page.context().setOffline(true);
+    await see(says.filter({ hasText: /^Open in too many windows\./ }));
+    await page.evaluate("because()");
     await see(says.filter({ hasText: /^This device seems to have no network\./ }));
     await page.context().setOffline(false);
     // beside the list a pane says it no second time
     await page.setViewportSize({ width: 1280, height: 800 });
-    await see(foot.getByText(/^Open in too many windows\. · Last seen/));
+    await see(foot.getByText(/^No answer\. Is the PC awake and Ovis on\? · Last seen/));
     equal(await says.filter({ hasText: /\S/ }).count(), 0);
     await foot.getByRole("button").tap();
     equal(await page.evaluate("tries"), 2);
@@ -2807,7 +2809,7 @@ export const WAYS: Ways = {
     await Bun.sleep(1_500);
     equal(await page.locator(".connection").textContent(), "");
     for (const pc of pcs.values()) { pc.off = true; pc.cut(); }
-    await see(page.locator(".connection").getByText(/No connection/));
+    await see(page.locator(".connection").getByText(/No answer/));
     equal(await top(), before);
   } },
 
@@ -3207,7 +3209,7 @@ export const WAYS: Ways = {
     await open("/next/");
     await see(page.getByText("landing"));
     pcs.get("")!.hung = true;
-    await page.locator(".connection").getByText(/No connection/).waitFor({ timeout: 15_000 });
+    await page.locator(".connection").getByText(/No answer/).waitFor({ timeout: 15_000 });
   } },
 };
 
