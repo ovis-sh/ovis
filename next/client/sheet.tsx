@@ -43,10 +43,10 @@ export function Side({ label, open, onClose, children }: { label: string; open: 
   );
 }
 
-/** The menu of `More` on a phone. */
-export function PhoneMenu({ label, head, button, choices, row, inside, tapped }: { tapped: boolean; label: string; head: string | undefined; button: ReactElement; choices: readonly Choice[]; row: string; inside: (choice: Choice) => ReactNode }) {
+/** The menu of `More` on a phone; without a button that of a row a finger rested on. */
+export function PhoneMenu({ label, head, button, onClose, choices, row, inside, tapped = false }: { label: string; head: ReactNode; choices: readonly Choice[]; row: string; inside: (choice: Choice) => ReactNode } & ({ tapped: boolean; button: ReactElement; onClose?: never } | { onClose: () => void; button?: never; tapped?: never })) {
   return (
-    <Sheet label={label} trigger={button} tapped={tapped}>
+    <Sheet label={label} {...button ? { trigger: button, tapped } : { open: true, onClose, focus: () => null }}>
       <div className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-5">
         {head && <p className="truncate px-2 pt-2 pb-2.5 font-mono text-xs">{head}</p>}
         {choices.map((choice) => <Drawer.Close key={choice.href ?? choice.label} className={`${row} min-h-12 gap-3`} {...choice.uses} {...choice.href ? { nativeButton: false, render: <a href={choice.href} data-replace={choice.replace} /> } : { onClick: choice.act }}>{inside(choice)}</Drawer.Close>)}
