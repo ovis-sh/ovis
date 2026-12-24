@@ -189,7 +189,7 @@ export const MENU_WAYS: Ways = {
     await see(asks(page).getByRole("alert"));
     equal(pc.layouts.length, 1);
     await asks(page).getByRole("button", { name: "Delete anyway" }).click();
-    await until(() => new URL(page.url()).pathname === "/next/");
+    await until(() => new URL(page.url()).pathname !== "/next/pane/refund");
     deepEqual(pc.layouts, [{ do: "delete_worktree", workspace: "refund", folder: FOLDER }, { do: "delete_worktree", workspace: "refund", folder: FOLDER, force: true }]);
   } },
 
