@@ -222,6 +222,9 @@ const underBox = (screen: Screen): string[] => { const lines = linesOf(screen); 
 /** The mode it is in, which stands under its box whatever it is: "manual", "plan" or "auto mode", "accept edits". A dialog covers it. */
 export const modeOf = (screen: Screen): string | undefined => box(screen) ? underBox(screen).flatMap((line) => /^ *(?:⏸|⏵⏵) (\S.*?) on\b/.exec(line)?.[1] ?? []).at(-1) : undefined;
 
+export const opened = (screen: Screen): boolean =>
+  box(screen) === null && /\besc to (?!interrupt\b)/i.test(joined(linesOf(screen).filter((line) => !UNDER.test(line)).slice(-3)));
+
 /** "2 shells still running" it says of what its last turn started; in the line under its box it counts all that runs. */
 export const background = {
   told: (words: string): boolean => /\bstill running$/.test(words),

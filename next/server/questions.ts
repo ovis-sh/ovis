@@ -16,7 +16,7 @@ export interface Look {
   question: Question | null;
 }
 
-/** For a dialog that nobody can read: the person is told that there is one. */
+/** For a dialog that nobody can read, or a page that a person opened: they are told that there is one. */
 const UNREADABLE: Asked = { text: "", about: null, options: [], many: false, write: false };
 
 /** herdr does not know every dialog, and calls an agent now one and now the other of these while it waits in one. */
@@ -111,7 +111,8 @@ export class Questions {
       const state = await this.runtime.state(pane);
       if (!state) return null;
       let screen = await this.runtime.screen(pane);
-      const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane);
+      const agent = agentOf(state.agent), last = this.#last.get(pane);
+      const shown = agent?.question?.(screen) ?? (state.status !== "working" && agent?.opened?.(screen) ? UNREADABLE : null);
       const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state)));
       // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
       const same = shown && stands && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? last.asked : shown;

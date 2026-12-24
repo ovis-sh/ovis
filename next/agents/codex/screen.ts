@@ -21,6 +21,8 @@ const TITLE = /^ {2}(?:Would you like to |Do you want to approve |Implement this
 const KEYS = /^(?:press enter to confirm or esc to cancel|enter to submit [|]? ?esc to cancel|enter (?:select|continue|default|confirm|session|apply) · .*|tab to add notes [|]? ?enter to submit .*|tab or esc to clear notes [|]? ?enter to submit (?:answer|all))$/i;
 /** `[… 76 lines] ^a view all` under the part of a long command that is shown. */
 const CUT = /^\s*\[… \d+ lines\]/;
+/** What closes a list or a page of its own. */
+const CLOSES = /\b(?:esc|q) (?:to )?(?:back|cancel|close|exit|dismiss|skip)\b/;
 /** Over its input line, while it goes on with its work: a question that waits for no answer. */
 const ASIDE = /^ {2}\? \d+ questions?(?: · \d+s)?\n {4}\S+ to answer$/m;
 
@@ -135,6 +137,11 @@ export function written(screen: Screen): string | null {
   return at && lines.slice(...at).join("\n").slice(1).trim();
 }
 
+export function opened(screen: Screen): boolean {
+  const lines = linesOf(screen);
+  return composer(lines) === null && CLOSES.test(joined(lines.filter(Boolean).slice(-3)));
+}
+
 /** Where the composer begins and ends. */
 function composer(lines: readonly string[]): [from: number, to: number] | null {
   const isRule = (line: string | undefined): boolean => /^─+$/.test(line ?? "");
@@ -143,7 +150,7 @@ function composer(lines: readonly string[]): [from: number, to: number] | null {
   const end = lines.findIndex((line, row) => row > at && (isRule(lines[at - 1]) ? isRule(line) : !line));
   const under = end < 0 ? [] : lines.slice(end + 1).filter(Boolean);
   // a list of Codex's has its keys there
-  if (under.length === 0 || under.length > 5 || under.some((line) => /\b(?:esc|q) (?:to )?(?:back|cancel|close|exit|dismiss|skip)\b|│/.test(line))) return null;
+  if (under.length === 0 || under.length > 5 || under.some((line) => CLOSES.test(line) || line.includes("│"))) return null;
   return [at, end];
 }
 

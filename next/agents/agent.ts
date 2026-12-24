@@ -51,6 +51,11 @@ export interface Agent {
    */
   input?(screen: Screen): "empty" | "draft" | null;
   /**
+   * Whether a page of its own that a person opened, as its settings or its earlier conversations, has the place of that
+   * line, by the key it names to close it. The agent asks nothing there, and herdr calls it at rest.
+   */
+  opened?(screen: Screen): boolean;
+  /**
    * What its terminal shows, by the last lines of that without colours, since it has started or begun a new conversation,
    * where nobody seems to have said anything there yet; null where somebody has, or that is not certain.
    */

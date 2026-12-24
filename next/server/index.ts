@@ -454,7 +454,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       try {
         const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request);
         if (!receipt) return failure(400, "invalid", `This is no ${what}`);
-        if (what === "message" && receipt.result !== "refused") list.expect(pane);
+        // also where it was not taken: something that nobody was told of may stand there
+        if (what === "message") list.expect(pane);
         writing.expect(pane);
         void list.refresh();
         return Response.json(receipt);

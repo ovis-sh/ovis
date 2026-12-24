@@ -333,6 +333,25 @@ export const WAYS: Ways = {
     equal(await page.locator(".answered").count(), 0);
   } },
 
+  "a long list in a dialog Ovis cannot read stays where somebody scrolled it to, while they move in it": { async walk({ page, pc, open }) {
+    const text = card(page).getByLabel("What the terminal shows"), place = (): Promise<number[]> => text.evaluate(({ scrollTop, clientHeight, scrollHeight }) => [Math.round(scrollTop), Math.round(scrollHeight - clientHeight - scrollTop)]);
+    let at = 0;
+    const shows = (): void => pc.put({ ...push(), text: "", about: null, options: [], screen: { id: `s${at}`, text: [...Array.from({ length: 60 }, (_, i) => `${i === at ? "❯" : " "} Setting ${i}`), "", "enter to change · esc to close"].join("\n") } });
+    pc.onAnswer = () => { at++; shows(); };
+    shows();
+    await open();
+    const down = async (): Promise<void> => { await tap(card(page).getByRole("button", { name: "Press ↓" })); await until(async () => (await text.innerText()).includes(`❯ Setting ${at}\n`) && at > 0); };
+    // it begins at its keys, and stays there for who has not scrolled
+    await until(async () => (await place())[1]! <= 1);
+    await down();
+    ok((await place())[1]! <= 1);
+    await text.evaluate((pre) => { pre.scrollTop = 40; });
+    await until(async () => (await place())[0] === 40);
+    await Bun.sleep(100);
+    await down();
+    equal((await place())[0], 40);
+  } },
+
   "the list lies over the chat, and a tap beside it goes back there": { async walk({ page, pc, open }) {
     await open();
     await see(card(page));
