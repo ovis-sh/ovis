@@ -25,7 +25,7 @@ const GRACE_MS = 5_000;
 /** So long words are still told that are written no more: the record gets them only when they are complete. */
 const HOLD_MS = 3_000;
 /** No record agreed with the terminal: it is asked again after this. */
-const AGAIN_MS = 1_000;
+const AGAIN_MS = 500;
 /** So long it is looked on for somebody who left, and may be back at once: a long answer cannot be read from its middle. */
 const LINGER_MS = 10_000;
 
@@ -33,12 +33,14 @@ interface Watched { changed: Set<() => void>; told: Told; until: number; left: n
 /** What is known of the agent in a pane, from one look to the next. */
 interface Turn {
   agent: Agent;
-  read(screen: Screen): Words | null;
+  /** Reads its words from the screen, where it does not tell them itself; that ends with `stop`. */
+  read: ((screen: Screen) => Words | null) | undefined;
+  stop: (() => void) | undefined;
   screen: Screen;
   asks: boolean;
   words: Words | null;
   /** Its record, how that was, and when it was last looked for, and for which part. */
-  chat: { records: Records; record: string } | null;
+  chat: Pick<Telling, "conversation" | "records" | "record"> | null;
   mark: string;
   tried: number;
   sought: number | undefined;
@@ -96,8 +98,9 @@ export class Writing implements Source {
       // herdr says for seconds of an agent at work that it does not know what that does, and of some it never does
       if ((status === "working" && !background) || (status !== was && (status === "unknown" || status === "blocked"))) this.expect(pane);
       was = status;
-      if (!agent?.writes || Date.now() > watched.until) turn = undefined;
-      else if (turn?.agent !== agent) turn = { agent, read: agent.writes(), screen: "", asks: false, words: null, chat: null, mark: "", tried: 0, sought: undefined, telling: null };
+      const works = (agent?.tells || agent?.writes) && Date.now() <= watched.until ? agent : undefined;
+      if (turn && turn.agent !== works) { turn.stop?.(); turn = undefined; }
+      if (works) turn ??= { agent: works, read: works.tells ? undefined : works.writes!(), stop: works.tells?.(null, () => {}), screen: "", asks: false, words: null, chat: null, mark: "", tried: 0, sought: undefined, telling: null };
       // a pane that ends just now, or a record that is written anew: the next look tells
       const told = turn ? await this.#look(pane, turn).catch(() => null) : { ...watched.told, text: "" };
       if (!told || (told.text === watched.told.text && (!told.text || told.conversation === watched.told.conversation))) continue;
@@ -105,29 +108,42 @@ export class Writing implements Source {
       for (const changed of watched.changed) changed();
     }
     this.#watched.delete(pane);
+    turn?.stop?.();
     (await listening)();
   }
 
   async #look(pane: string, turn: Turn): Promise<Told> {
-    const screen = await this.runtime.screen(pane), now = Date.now();
+    const { agent } = turn, screen = await this.runtime.screen(pane), now = Date.now();
     if (screen !== turn.screen) {
       if (this.list.pane(pane)?.status === "unknown") this.expect(pane);
-      const asks = Boolean(turn.agent.question?.(screen));
+      const asks = Boolean(agent.question?.(screen));
       if (asks && !turn.asks) {
         // the list looks once a second, and only where the runtime says that somebody has to answer
         this.list.expect(pane);
         void this.list.news();
       }
-      Object.assign(turn, { screen, asks, words: turn.read(screen) });
+      Object.assign(turn, { screen, asks, ...turn.read && { words: turn.read(screen) } });
     }
     const { words } = turn;
     if (!words) turn.sought = undefined;
     if (!words && turn.telling) turn.telling.part = null;
-    if ((!turn.chat || (words && words.part !== turn.telling?.part)) && (words?.part !== turn.sought || now - turn.tried >= AGAIN_MS)) {
+    const fresh = words !== null && words.part !== turn.telling?.part;
+    // one that tells its words itself is asked for those of its conversation, which it may have left while it tells none
+    if ((!turn.chat || fresh || (agent.tells && !words)) && ((fresh && words.part !== turn.sought) || now - turn.tried >= AGAIN_MS)) {
       const { chat } = await this.chats.find(pane);
-      Object.assign(turn, { chat, tried: now, sought: words?.part });
+      Object.assign(turn, { tried: now, sought: words?.part });
+      if (!agent.tells) turn.chat = chat;
+      else if (chat?.sure && chat.record !== turn.chat?.record) {
+        turn.stop?.();
+        Object.assign(turn, { chat, words: null });
+        const { writes } = this.chats, stop = agent.tells(chat.record, (said) => {
+          turn.words = said?.text.trim() ? said : null;
+          if (turn.words) writes.set(chat.record, turn.words.text); else writes.delete(chat.record);
+        });
+        turn.stop = () => { stop(); writes.delete(chat.record); };
+      }
       // what stays in its conversation though nothing on the screen is of that may show the words of a helper
-      if (words && chat?.agrees) turn.telling = { part: words.part, conversation: chat.conversation, records: chat.records, record: chat.record, at: now, mark: "", cursor: null, old: [], last: null, landed: false };
+      if (fresh && turn.chat && (agent.tells ? turn.words?.part === words.part : chat?.agrees)) turn.telling = { ...turn.chat, part: words.part, at: now, mark: "", cursor: null, old: [], last: null, landed: false };
     }
     const mark = await turn.chat?.records.mark(turn.chat.record) ?? "";
     // whoever looks is told at once that the record has more, and not at the list's next reading
@@ -135,11 +151,11 @@ export class Writing implements Source {
     turn.mark = mark;
     const { telling } = turn, before = this.now(pane);
     if (!telling) return { ...before, text: "" };
-    const own = words?.part === telling.part ? words : null;
+    const own = turn.words?.part === telling.part ? turn.words : null;
     if (own && !own.over) telling.at = now;
     await this.#record(telling);
     const over = telling.landed || now - telling.at > HOLD_MS || (own && telling.old.some(({ text }) => same(text, own.text)));
-    return { conversation: telling.conversation, after: telling.last, text: over ? "" : own?.text ?? before.text };
+    return { conversation: telling.conversation, after: telling.last, text: over ? "" : (own && agent.tells && !own.over ? settled(own.text) : own?.text) ?? before.text };
   }
 
   /** Reads what is new in the record. */
@@ -161,6 +177,26 @@ const letters = (text: string): string => text.normalize("NFC").replace(/^ *(?:`
 export function same(text: string, words: string): boolean {
   const all = letters(text), some = letters(words), parts = words.match(/[\p{L}\p{N}]{2,}/gu) ?? [];
   return all === some || (some.length > all.length * 0.8 && all.length > some.length * 0.8 && parts.filter((part) => all.includes(part)).length > parts.length * 0.9);
+}
+
+/**
+ * Markdown of which only the beginning is there, without the signs at its end that nothing closes or follows yet: they
+ * would stand in the text until something does, and a table would be lines until its second one is there.
+ */
+export function settled(text: string): string {
+  if ((text.match(/^ *(?:```|~~~)/gm)?.length ?? 0) % 2 > 0) return text;
+  const from = text.lastIndexOf("\n\n") + 1;
+  const end = text.slice(from).replace(/^\n?\|[^\n]*(?:\n[^\n]*)?$/, "").replace(/(^|\n)[ \t]*(?:[-*+=>#|`~]+|\d+[.)]?)[ \t]*$/, "$1").replace(/!?\[([^\]\n]*)(?:\](?:\([^)\n]*)?)?$/, "$1").replace(/[\uD800-\uDBFF]$/, "");
+  const open: { at: number; sign: string }[] = [];
+  // `code` that is closed and what is escaped are no signs
+  for (const { 0: sign, 1: code, index: at } of end.matchAll(/(`+)(?!`)[^]*?(?<!`)\1(?!`)|\\.|`+|\*+/g)) {
+    if (code || sign.startsWith("\\")) continue;
+    const next = end[at + sign.length], before = open.at(-1);
+    if (sign === before?.sign && /\S/.test(end[at - 1]!)) open.pop();
+    else if (next === undefined || /\S/.test(next)) open.push({ at, sign });
+    if (sign.startsWith("`")) break;
+  }
+  return text.slice(0, from) + open.reduceRight((all, { at, sign }) => all.slice(0, at) + all.slice(at + sign.length), end);
 }
 
 /** The same of another PC, which tells it once for all who look here. */

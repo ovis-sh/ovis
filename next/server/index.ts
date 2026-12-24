@@ -338,6 +338,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         done?.();
         return failure(400, "invalid", "This is no question");
       }
+      // it may answer before the receipt is there
+      writing.expect(pane);
       try {
         const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request);
         if (!receipt) return failure(400, "invalid", `This is no ${what}`);
