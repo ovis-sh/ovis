@@ -41,10 +41,11 @@ export function ask(chat: string, at: string, conversation: string | null, { tex
     const spare = kept.filter(({ exchanges, next }) => exchanges.at(-1)!.said && !next).slice(0, Math.max(0, kept.length + 1 - CARDS));
     return [...kept.filter((one) => !spare.includes(one)).map((one) => ({ ...one, folded: true })), side];
   });
+  const again = drafts.late(chat);
   void go(chat, { ...side, exchanges: [] }, question).then((answered) => {
     // the words are there again to be sent once more; where something else is written by now they stay on the card
     if (answered !== false || drafts.of(chat).text || drafts.of(chat).files.length > 0) return;
-    drafts.put(chat, { ...drafts.of(chat), text });
+    again({ text, files: [] });
     set(chat, side.id, () => ({ back: true }));
   });
   return null;

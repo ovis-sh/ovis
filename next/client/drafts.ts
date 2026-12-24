@@ -3,7 +3,7 @@ import { later } from "./later.ts";
 import type { PcView } from "./pc.ts";
 import { paneOf } from "./pcs.ts";
 import { isTaken, leased, LEASE_MS, oldName, oldPane, recall, remember } from "./remember.ts";
-import { fits, runOf } from "./run.ts";
+import { fits, keptRun, runOf } from "./run.ts";
 
 /** What somebody has written and not sent, for one pane; `to` is the question it was begun as an answer to. */
 export interface Draft { text: string; files: readonly File[]; to?: string | undefined }
@@ -84,43 +84,44 @@ export class Drafts {
   /** What the PCs run decides which words are of their panes. Called before anybody asks for a draft. */
   follow(pcs: readonly PcView[]): void {
     for (const pc of pcs) {
-      const { address } = pc, run = runOf(pc), sure = pc.connection === "live", was = this.#runs.get(address);
+      // while its runtime is down a PC cannot say what it runs: until then all is of the last one
+      const { address } = pc, said = runOf(pc), run = said ?? keptRun(address), sure = said !== undefined && pc.connection === "live", was = this.#runs.get(address);
       if (run === undefined || (was?.run === run && (was.sure || !sure))) { if (was) was.pc = pc; continue; }
       this.#runs.set(address, { pc, run, sure });
-      const old: [string, Own][] = [];
+      const old = new Map<string, Own>();
       for (const [id, own] of this.#own) if (addressOf(id) === address) {
-        const [pane = "", ran] = id.split(RAN);
-        // written before the PC said what it runs
-        if (ran === undefined) {
-          const now = idOf(pane, run), there = this.#own.get(now);
+        const [pane = "", ran] = id.split(RAN), now = idOf(pane, run);
+        if (id === now) continue;
+        if (ran === undefined && !this.#own.has(now)) {
+          // written before the PC ever said what it runs
+          this.#keep(now, own);
           this.#own.delete(id);
           this.#save(id);
-          this.#keep(now, there ? { ...own, files: [...there.files, ...own.files], text: [there.text, own.text].filter(Boolean).join("\n\n") } : own);
-        } else if (sure && ran !== run) {
+        } else if (sure) {
           // at once: the boxes are of other terminals now
-          old.push([id, own]);
+          old.set(id, own);
           this.#own.delete(id);
         }
       }
       this.#again();
-      if (sure && (old.length > 0 || !fits(address, run))) this.#settle(address, old, (pane) => was && paneOf(was.pc, pane)?.title);
+      if (sure && (old.size > 0 || !fits(address, run))) this.#settle(address, old, (pane) => was && paneOf(was.pc, pane)?.title);
     }
   }
-  /** The words of an earlier run leave the panes at `address`. Those that nothing can take stay on this device's disk, and are tried again. */
-  #settle(address: string, old: readonly [string, Own][], title: (pane: string) => string | undefined): void {
-    const stay = new Map(old);
-    import("./earlier.ts").then(async ({ settle }) => {
-      const texts = old.map(([id, { text = "" }]) => {
+  /** What was written in an earlier run leaves the panes at `address`: `old`, by `idOf`. What nothing can take stays on this device's disk, and is tried `again`. */
+  #settle(address: string, old: Map<string, Own>, title: (pane: string) => string | undefined, again = false): void {
+    import("./earlier.ts").then(async ({ inWords, settle }) => {
+      const texts = await Promise.all([...old].map(async ([id, own]) => {
         const pane = id.split(RAN)[0]!, line = pane.endsWith(LINE);
-        return { pane: pane.slice(address.length + 1, line ? -LINE.length : undefined), text: { kind: line ? "line" as const : "message" as const, text }, left: () => { stay.delete(id); this.#save(id); } };
-      });
-      const { left, all } = await settle(address, this.#runs.get(address)!.run, texts, title);
-      if (left > 0) this.#left.add(address);
+        return { pane: pane.slice(address.length + 1, line ? -LINE.length : undefined), text: { kind: line ? "line" as const : "message" as const, text: await inWords(own) }, left: () => { old.delete(id); this.#save(id); } };
+      }));
+      const { left, were, all } = await settle(address, this.#runs.get(address)!.run, texts, title);
+      // of those that were there before, this page has said so by the second time
+      if (left > 0 || (were > 0 && !again)) this.#left.add(address);
       this.#tell();
       // all that reads what is kept by a pane reads it again
       window.dispatchEvent(new StorageEvent("storage"));
       if (!all) throw new Error("no room for what was not sent");
-    }).catch((error: unknown) => { console.warn(error); setTimeout(() => { this.#settle(address, [...stay], title); }, 10_000); });
+    }).catch((error: unknown) => { console.warn(error); setTimeout(() => { this.#settle(address, old, title, true); }, 10_000); });
   }
   /** Whether words left the panes at `address`, as its runtime was started anew, and nobody has read so. */
   left(address: string): boolean { return this.#left.has(address); }
@@ -149,6 +150,11 @@ export class Drafts {
   add(pane: string, { text, files }: Draft, keeps: (all: string) => boolean = () => true): void {
     const now = this.of(pane), all = [now.text, text].filter(Boolean).join("\n");
     this.put(pane, { text: all, files: [...now.files, ...files] }, keeps(all));
+  }
+  /** The same for words that come later, as from a terminal that closes: where another run has the pane by then, they go where all of the earlier one went. */
+  late(pane: string): (draft: Draft, keeps?: (all: string) => boolean) => void {
+    const id = this.#id(pane);
+    return (draft, keeps) => { if (id === this.#id(pane)) this.add(pane, draft, keeps); else this.#settle(addressOf(pane), new Map([[id, draft]]), () => undefined); };
   }
   /** Puts `draft` into the box from elsewhere, in place of what stands there. */
   put(pane: string, draft: Draft, keeps = true): void { this.#given += 1; this.write(pane, draft, keeps); }

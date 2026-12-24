@@ -9,5 +9,7 @@ import { oldName, recall } from "./remember.ts";
  */
 export const RUN = "ovis:pane-lifetime:";
 export const runOf = ({ entities }: PcView): string | undefined => (entities.get("pc") as Pc | undefined)?.run;
-/** Whether what is kept of the panes at `address` is of `run`. */
-export const fits = (address: string, run: string | undefined): boolean => run !== undefined && recall(RUN + oldName(address)) === run;
+/** The one that what is kept of the panes at `address` is of. */
+export const keptRun = (address: string): string | undefined => recall(RUN + oldName(address)) ?? undefined;
+/** Whether that is `run`. */
+export const fits = (address: string, run: string | undefined): boolean => run !== undefined && keptRun(address) === run;

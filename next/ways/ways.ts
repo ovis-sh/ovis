@@ -2507,6 +2507,13 @@ export const WAYS: Ways = {
     await page.reload();
     await until(async () => (await kept()).length === 7);
     equal(await box(page).inputValue(), "an answer of the third");
+    // and a long paste, which became a file, is its text again
+    await open("/next/pane/export");
+    await page.locator("input[type=file]").first().setInputFiles({ name: "pasted-text.txt", mimeType: "text/plain", buffer: Buffer.from("a long paste") });
+    await see(page.getByText("pasted-text.txt"));
+    pc.put({ ...pc.entities.get("pc") as Pc, run: "fourth" });
+    await until(async () => (await kept() as { text: string }[]).some(({ text }) => text === "a long paste"));
+    await gone(page.getByText("pasted-text.txt"));
   } },
 
   "with one PC as well, the title and the icon of the app say how many agents need somebody: that ask, or whose turn failed": { async walk({ page, pc, open }) {

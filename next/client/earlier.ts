@@ -1,6 +1,6 @@
 import { looksLikeKey } from "../../packages/terminal/index.ts";
 import { commentsIn, withComments } from "./chat/comments.ts";
-import { uuid } from "./outbox.ts";
+import { PASTED, uuid } from "./outbox.ts";
 import { oldName, recall, remember, unsentIn } from "./remember.ts";
 import { RUN } from "./run.ts";
 
@@ -25,46 +25,50 @@ const TEXTS: Record<string, (raw: string, pane: string) => Text[]> = {
 /** The rest it keeps by a pane, worth nothing without it. */
 const MARKS = [...["sending", "command", "thread"].map((mark) => `ovis:composer-${mark}:ovis:composer-draft:`), AGENT_ONLY, "ovis:pane-docs:", VIEW];
 
+/** What somebody wrote as words alone: a long paste is its text again, and any other file its name. */
+export const inWords = async ({ text = "", files }: { text?: string; files: readonly File[] }): Promise<string> =>
+  [text, ...await Promise.all(files.map(async (file) => PASTED.test(file.name) ? await file.text().catch(() => `[${file.name}]`) : `[${file.name}]`))].filter(Boolean).join("\n\n");
+
 /**
  * The PC at `address` has a new run: what somebody wrote for its panes before leaves them, as in the old client, whichever
- * of the two is open first. `own` are texts of an earlier run that only this client has. Answers how many texts left now,
- * and whether that is `all`: one that cannot be written down stays where it is, and what is kept of the panes is still of
- * the run before.
+ * of the two is open first. `own` are texts of an earlier run that only this client has. Answers how many texts
+ * `left` now, how many `were` written down already, as by another tab, and whether that is `all`: one that cannot be
+ * written down stays where it is, and what is kept of the panes is still of the run before.
  */
 export const settle = async (...of: Parameters<typeof leavePanes>): Promise<ReturnType<typeof leavePanes>> =>
   // the tabs of this client hear of it at once, and what one has written another is to see
   "locks" in navigator ? navigator.locks.request("ovis-earlier", () => leavePanes(...of)) : leavePanes(...of);
-function leavePanes(address: string, run: string, own: readonly { pane: string; text: Text; left: () => void }[], title: (pane: string) => string | undefined): { left: number; all: boolean } {
+function leavePanes(address: string, run: string, own: readonly { pane: string; text: Text; left: () => void }[], title: (pane: string) => string | undefined): { left: number; were: number; all: boolean } {
   const pc = oldName(address), record = recall(RUN + pc), earlier = list(json(recall(EARLIER + pc) ?? "[]"));
   const same = ({ machine_id, pane_id, kind, text, message_id, agent_only }: Record<string, unknown>): string => JSON.stringify([machine_id, pane_id, kind, text, message_id, agent_only === true]);
   const there = new Set(Object.keys(localStorage).filter((key) => key.startsWith("ovis:unsent:")).map((key) => same(json(recall(key) ?? ""))));
-  let count = 0, all = true;
+  let left = 0, were = 0, all = true;
+  const now = (): { left: number; were: number; all: boolean } => ({ left, were, all });
   const leave = (pane: string, texts: readonly Text[]): boolean => texts.every((one) => {
     // what looks like a key to something is written down nowhere
     if (typeof one.text !== "string" || !one.text.trim() || (one.kind === "line" && looksLikeKey(one.text))) return true;
-    // another tab with the same words was first
-    if (there.has(same({ machine_id: pc, pane_id: pane, ...one }))) { count += 1; return true; }
+    if (there.has(same({ machine_id: pc, pane_id: pane, ...one }))) { were += 1; return true; }
     const key = `ovis:unsent:${uuid()}`, kept = JSON.stringify({ machine_id: pc, pane_id: pane, pane_title: title(pane), at: Date.now(), ...one });
     remember(key, kept);
-    if (recall(key) !== kept) return false;
-    count += 1;
+    if (recall(key) !== kept) return all = false;
+    left += 1;
     return true;
   });
-  for (const { pane, text, left } of own) if (leave(pane, [text])) left(); else all = false;
+  for (const { pane, text, left } of own) if (leave(pane, [text])) left();
   // a page that is behind another one, which knows a newer run already, leaves that alone
-  if (record === run || earlier.includes(run)) return { left: count, all };
+  if (record === run || earlier.includes(run)) return now();
   const far = `remote:${encodeURIComponent(pc)}:`, keys = Object.keys(localStorage);
   const of = (prefix: string): { key: string; pane: string }[] => keys.flatMap((key) => {
     const pane = key.startsWith(prefix) ? key.slice(prefix.length) : "";
     return pane && (address ? pane.startsWith(far) : !pane.startsWith("remote:")) ? [{ key, pane }] : [];
   });
   for (const [prefix, texts] of Object.entries(TEXTS)) for (const { key, pane } of of(prefix)) {
-    if (!leave(address ? decodeURIComponent(pane.slice(far.length)) : pane, texts(recall(key) ?? "", pane))) return { left: count, all: false };
+    if (!leave(address ? decodeURIComponent(pane.slice(far.length)) : pane, texts(recall(key) ?? "", pane))) return now();
     remember(key, null);
   }
   // what was kept before there was such a record names no run: a text then may be of any, and how a pane was looked at is no text
   for (const mark of MARKS) if (mark !== VIEW || record !== null) for (const { key } of of(mark)) remember(key, null);
   if (record !== null) remember(EARLIER + pc, JSON.stringify([...earlier.filter((one) => one !== record), record].slice(-16)));
   remember(RUN + pc, run);
-  return { left: count, all };
+  return now();
 }

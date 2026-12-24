@@ -9,7 +9,7 @@ import { type Drafts, useLeft } from "./drafts.ts";
 import { cameAlone } from "./go.ts";
 import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
-import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
+import { act, isTrouble, PASTED, type Sent, uuid } from "./outbox.ts";
 import { shortOf } from "./parts.tsx";
 import { isTaken, oldPane, recall, unsentIn } from "./remember.ts";
 import { settings } from "./settings.ts";
@@ -19,8 +19,8 @@ import { t } from "./chat/words.ts";
 
 const useAside = later(() => import("./chat/aside.tsx")), useShots = later(() => import("./chat/shots.tsx"));
 
-/** So much pasted text comes as a file, which `NAMED` tells from others: that can be put into the box after all. */
-const LONG_SIGNS = 1_500, LONG_LINES = 25, NAMED = /^pasted-text(?:-\d+)?\.txt$/;
+/** So much pasted text comes as a file, which `PASTED` tells from others: that can be put into the box after all. */
+const LONG_SIGNS = 1_500, LONG_LINES = 25;
 /** So near the limit the box says how much fits. */
 const FEW_LEFT = 200;
 
@@ -234,7 +234,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   const onPaste = (event: ClipboardEvent): void => {
     const files = event.clipboardData.files, text = event.clipboardData.getData("text/plain");
     if (settings.longPaste && !asked && text.trim() && (text.length >= LONG_SIGNS || text.split(/\r\n?|\n/).length >= LONG_LINES)) {
-      const others = drafts.of(draftKey).files.filter(({ name }) => NAMED.test(name)).map(({ name }) => Number(/\d+/.exec(name)?.[0] ?? 1));
+      const others = drafts.of(draftKey).files.filter(({ name }) => PASTED.test(name)).map(({ name }) => Number(/\d+/.exec(name)?.[0] ?? 1));
       event.preventDefault();
       return attach([new File([text], `pasted-text${others.length > 0 ? `-${Math.max(...others) + 1}` : ""}.txt`, { type: "text/plain" })]);
     }
@@ -287,7 +287,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
       {aside && <aside.Sides chat={draftKey} drafts={drafts} />}
       <form className={`mb-4 rounded-2xl border ${dragged ? "border-accent [box-shadow:0_0_0_1px_var(--accent)]" : "border-line-strong"} bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
         {draft.files.length > 0 && <ul className="flex flex-wrap gap-1.5 px-3 pt-3">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs">{shots && isPicture(file) ? <shots.Thumb file={file} /> : <FileIcon size={14} className="flex-none text-dim" />}<span className="truncate">{file.name}</span>
-          {NAMED.test(file.name) && <button type="button" className="min-h-8 flex-none rounded-sm px-1 text-accent touch:min-h-10" onClick={() => void unfold(file)}>{t.asText}</button>}
+          {PASTED.test(file.name) && <button type="button" className="min-h-8 flex-none rounded-sm px-1 text-accent touch:min-h-10" onClick={() => void unfold(file)}>{t.asText}</button>}
           <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}</ul>}
         <textarea ref={box} rows={1} maxLength={MOST} placeholder={hint} aria-label={hint} className="block max-h-[40vh] min-h-11 w-full resize-none bg-transparent px-4 pt-4 pb-1 text-[length:max(var(--chat-size),0.9375rem)]/6 text-strong outline-none [field-sizing:content] touch:px-3 touch:pt-3 touch:pb-0 touch:text-[length:max(16px,var(--chat-size))]"
           enterKeyHint={settings.enterSends ? "send" : "enter"} autoCapitalize="sentences" role="combobox" aria-expanded={menu.length > 0} aria-controls="commands"
