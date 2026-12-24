@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isOver, percentOf, serviceOf, sourcesOf, toneOf } from "./allowance.ts";
 import { later } from "./later.ts";
 import { Mark, useNow } from "./parts.tsx";
@@ -16,14 +16,12 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
   const change = (some: Partial<Choice>): void => { choose(some); setChosen({ ...chosen, ...some }); };
 
   // the ones without room go to a second line, which is not seen
-  const strip = useRef<HTMLSpanElement>(null), [hidden, setHidden] = useState(0), ids = services.map(([agent]) => agent).join();
-  useLayoutEffect(() => {
-    const line = strip.current;
-    if (!line) return;
+  const [hidden, setHidden] = useState(0), ids = services.map(([agent, accounts]) => `${agent} ${accounts.length > 1}`).join();
+  // entries that are others are counted anew
+  const strip = useCallback((line: HTMLSpanElement) => {
     const count = (): void => { const entries = [...line.children] as HTMLElement[]; setHidden(entries.filter(({ offsetTop }) => offsetTop > entries[0]!.offsetTop).length); };
     const watch = new ResizeObserver(count);
     watch.observe(line);
-    count();
     return () => watch.disconnect();
   }, [ids]);
 

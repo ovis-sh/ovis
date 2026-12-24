@@ -35,8 +35,8 @@ export function Limits({ pcs, services, chosen, change, now, tapped, children }:
                 <button type="button" className={`${SMALL} border border-hair px-2`} onClick={() => change({ count: chosen.count === "left" ? "used" : "left" })}>{t.counts[chosen.count]}</button>
                 <button type="button" className={`${SMALL} w-6 justify-center`} aria-label={t.readAgain} title={t.readAgain} aria-busy={asking} onClick={askAgain}><RefreshCw size={12} className={asking ? "animate-spin motion-reduce:animate-none" : ""} /></button>
               </header>
-              {services.some(([, accounts]) => accounts.length > 1) && <div role="group" aria-label={t.sortAccounts} className="flex gap-0.5 rounded-md border border-hair bg-input p-px">{SORTS.map((sort) =>
-                <button key={sort} type="button" aria-pressed={chosen.sort === sort} className="h-6 min-w-0 flex-1 truncate rounded-sm px-2 text-xs font-medium text-dim aria-pressed:bg-tab aria-pressed:font-semibold aria-pressed:text-strong aria-pressed:shadow-card touch:h-7.5" onClick={() => change({ sort })}>{t.sorts[sort]}</button>)}</div>}
+              {services.some(([, accounts]) => accounts.length > 1) && <div role="group" aria-label={t.sortAccounts} className="flex gap-0.5 rounded-md border border-hair bg-chrome p-px">{SORTS.map((sort) =>
+                <button key={sort} type="button" aria-pressed={chosen.sort === sort} className="h-6 min-w-0 flex-1 truncate rounded-sm px-2 text-xs font-medium text-dim aria-pressed:bg-tab aria-pressed:font-semibold aria-pressed:text-strong aria-pressed:shadow-[0_1px_2px_#0000002e] touch:h-7" onClick={() => change({ sort })}>{t.sorts[sort]}</button>)}</div>}
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain bg-well p-3">
               {services.length === 0 && <p className="py-4 text-center text-xs text-dim">{t.noAccounts}</p>}
