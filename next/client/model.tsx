@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import type { Pane, Runs } from "../protocol/v1.ts";
 import type { ChatReader } from "./chat/reader.ts";
 import { later } from "./later.ts";
-import { act, uuid } from "./outbox.ts";
+import { act, stops, uuid } from "./outbox.ts";
 import { Mark } from "./parts.tsx";
 import { shows } from "./used.ts";
 import { t } from "./chat/words.ts";
@@ -48,7 +48,7 @@ export function useModel(address: string, pane: Pane, reader: ChatReader, waits:
     const mine = ++latest.current;
     setFailed(null);
     setNow({ of: program, part: "model" in to ? "model" : "effort", waited: asked.current });
-    const receipt = await act(at, { request: uuid(), program, ...to }).catch(() => ({ result: "unclear" as const }));
+    const receipt = await act(at, { request: uuid(), program, stop: stops.get(`${address}|${pane.id}`), ...to }).catch(() => ({ result: "unclear" as const }));
     setNow((now) => now?.of === program ? { ...now, told: true } : now);
     // what it runs now is told with the chat
     if (receipt?.result === "delivered") await reader.read();
