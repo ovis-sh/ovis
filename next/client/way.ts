@@ -37,6 +37,8 @@ export interface Way {
   download?: (url: string) => Promise<"saved" | "again" | "too_large" | "update" | "failed" | null>;
   /** Is told what the PCs show, whenever that is something else: alerts of them that stand on this device may be over. */
   shows?: (pcs: readonly { readonly address: string; readonly connection: string; readonly entities: ReadonlyMap<string, Entity> }[]) => void;
+  /** Why the alerts somebody wants do not reach this device: it has no address for them, or the last one was refused. undefined: that is not known yet. Without it these screens look after them themselves. */
+  troubled?: () => Promise<"unmade" | "refused" | null | undefined>;
   /** Shows a file in a tab of its own. Without it that is not offered. */
   openAlone?: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
@@ -72,7 +74,7 @@ const browsers: Way = {
 };
 
 const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
-export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
+export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today, troubled } = way;
 /** The settings, which only today's Ovis has, at one of their pages. Where these screens come first, closing them leads back to the one that is open now. */
 export const settingsAt = (page = "menu"): string => FIRST_HERE ? way.settings?.(backHere(), page) ?? `/?${new URLSearchParams({ settings: page, [TODAY]: backHere() })}` : page === "menu" ? today() : `${today()}${today().includes("?") ? "&" : "?"}settings=${page}`;
 const backHere = (): string => (screenAt(location.href).slice(HOME.length) || "/") + location.search;

@@ -24,7 +24,7 @@ import { type Branch, branchNote, nameOf, pinnedFirst, treeOf, viewed } from "..
 import { Agents } from "./agents.tsx";
 import { Behind, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, TREE, troubleIn } from "./rows.tsx";
 
-const useNewHere = later(() => import("../new-here.tsx")), useUsage = later(() => import("../usage.tsx"));
+const useNotice = later(() => import("../notice.tsx")), useUsage = later(() => import("../usage.tsx"));
 /** Whoever knows the earlier screens is told once that these are new. */
 // who has seen no pane in the earlier screens does not know them; a browser that keeps nothing cannot say, and would be told at every load
 const KNOWS_EARLIER = recall("ovis:last-viewed-pane") !== null;
@@ -61,7 +61,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   const field = useRef<HTMLInputElement>(null), list = useOpenInSight(pcs.some(({ connection }) => connection === "connecting"));
   // a phone's list has to come first
   useKey("search", () => { if (narrow) go(`${HOME}/`); setWanted(wanted ?? ""); field.current?.focus(); field.current?.select(); });
-  const searching = wanted !== null, away = narrow && !covered, newHere = useNewHere(NEW_HERE);
+  const searching = wanted !== null, away = narrow && !covered, notice = useNotice(!away);
   useEffect(() => { if (searching && !away) field.current?.focus(); }, [searching, away]);
 
   const word = wanted?.trim().toLowerCase() ?? "";
@@ -178,7 +178,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
       {everyone.length > 0 && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen(half)) fold(half, true); }}
         className="relative z-10 h-px flex-none cursor-row-resize bg-line outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 hover:bg-line-strong focus-visible:bg-accent active:bg-accent touch:before:inset-x-[calc(50%-3rem)] touch:before:-top-6 touch:before:h-8 touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
       {everyone.length > 0 && <Agents places={everyone} pinned={pins.flatMap(({ on, kind, id }) => kind === "pane" ? everyone.filter(({ pc, pane }) => pc === on && todays(pane) === id).map(keyOf) : [])} searching={word !== ""} open={agents} turn={() => fold(half, !isOpen(half))} menuOf={({ pc, pane }) => menuOf("agent", pc, pane.id)} {...{ statusOf, chosen, sent, isOpen, fold }} />}
-      {newHere && !away && <newHere.NewHere />}
+      {notice && !away && <notice.Notice pc={own} newHere={NEW_HERE} />}
       <footer className="flex-none border-t border-line pb-safe">
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">
           <SettingsLink size={16} on={all.some(({ connection }) => connection === "live")} />
