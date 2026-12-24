@@ -1,0 +1,99 @@
+import { expect, it } from "bun:test";
+import { join } from "node:path";
+import { effortsNow } from "../protocol/models.ts";
+import type { Runs } from "../protocol/v1.ts";
+import { models as claude, runs as claudeRuns, runsAfter } from "./claude/models.ts";
+import { models as codex, runs } from "./codex/models.ts";
+
+const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, name)).text();
+const LISTED = [["gpt-6.3-astra", "GPT-6.3-Astra"], ["gpt-6.2-astra", "GPT-6.2-Astra"], ["gpt-5.6-sol", "GPT-5.6-Sol"], ["gpt-5.6-luna", "GPT-5.6-Luna"]]
+  .map(([id, name]) => ({ id: id!, name: name!, efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], usual: "low" }));
+
+const TO = { request: "r", program: "p" };
+
+it.each([
+  ["to a model above", "scrolled", { model: "gpt-6.2-astra" }, "up"],
+  ["to the one it stands at", "scrolled", { model: "gpt-5.6-sol" }, "enter"],
+  ["to one that is not in sight yet", "scrolled", { model: "gpt-5.6-luna" }, "down"],
+  ["to an effort in the first list", "effort", { effort: "high" }, "up"],
+  ["to one behind its last row", "effort", { effort: "ultra" }, "enter"],
+  ["with the effort it had", "effort", { model: "gpt-6.3-astra" }, "enter"],
+  ["to the second of the two greatest", "advanced", { effort: "ultra" }, "down"],
+  // Enter would make it the default for all that comes after
+  ["to the one it stands at, for this conversation alone", "advanced", { effort: "max" }, "s"],
+] as const)("goes through the menus of Codex %s", async (_, menu, to, key) => {
+  const press = codex.change({ ...TO, ...to }, { model: { id: "gpt-6.3-astra", name: "GPT-6.3-Astra" }, effort: "max" }, LISTED).press!(await recorded(`codex/recordings/0.179.0-models-${menu}.ansi`));
+  expect(press).toMatchObject({ key });
+});
+
+it("leaves a menu of Codex that has not what is wanted", async () => {
+  const change = codex.change({ ...TO, effort: "none" }, {}, LISTED), advanced = Bun.stripANSI(await recorded("codex/recordings/0.179.0-models-advanced.ansi"));
+  expect(change.press!(advanced)).toMatchObject({ key: "esc" });
+  expect(change.press!(await recorded("codex/recordings/0.179.0-input-idle.ansi"))).toBeNull();
+  // without its key for this conversation alone, Enter would make it the default
+  const max = codex.change({ ...TO, effort: "max" }, {}, LISTED).press!;
+  expect([max(advanced), max(advanced.replace(" · s session", "")), max(advanced.replace("default · s session", "session"))]).toMatchObject([{ key: "s" }, { key: "esc" }, { key: "enter" }]);
+});
+
+it("presses nothing in a menu of Codex about another model, nor in one that is over", () => {
+  // as 0.171.0 draws it in a narrow pane
+  const narrow = "  Select Reasoning Level for\n  GPT-5.6-Sol\n\n\n  1. Low\n› 2. Medium (default) (current)\n  3. High\n\n  enter default · s session ·\n  esc back\n";
+  const only = "  Select Model and Effort\n\n› 1. GPT-5.6-Sol (default)\n  2. GPT-5.6-Luna\n\n  enter default · s session · esc back\n";
+  const to = (model: string) => codex.change({ ...TO, model }, { effort: "medium" }, LISTED).press!;
+  expect(to("gpt-5.6-sol")(narrow)).toMatchObject({ key: "s" });
+  expect(to("gpt-5.6-luna")(narrow)).toBeNull();
+  // one with a single effort is taken in the first list
+  expect([to("gpt-5.6-sol")(only), to("gpt-5.6-luna")(only), to("gpt-5.6-sol")(only.replace(" · s session", ""))]).toMatchObject([{ key: "s" }, { key: "down" }, { key: "esc" }]);
+  expect(to("gpt-5.6-luna")(`${only}\n› hi\n\n  GPT-5.6-Sol low · ~/work\n`)).toBeNull();
+});
+
+it("says yes to Claude's question only about the model that was asked for", async () => {
+  const asked = await recorded("claude/recordings/2.1.356-model-switch.txt"), to = (model: string) => claude.change({ ...TO, model }, {}, []);
+  expect(to("claude-fable-5-2").press!(asked)).toMatchObject({ key: "enter" });
+  expect([to("claude-sonnet-5-6").press!(asked), to("claude-fable-5").press!(asked), claude.change({ ...TO, effort: "high" }, {}, []).press]).toEqual([null, null, undefined]);
+  const done = (model: string, line: string): boolean => to(model).done.test(`⎿ Set model to ${line}`);
+  expect([done("claude-sonnet-5-6", "Sonnet 5.6 and saved"), done("claude-sonnet-5-6[1m]", "Sonnet 5.6 (1M context) for this session"), done("us.anthropic.x", "`us.anthropic.x` with")]).toEqual([true, true, true]);
+  expect([done("claude-sonnet-5-6", "Fable 5.2 and saved"), done("claude-fable-5", "Fable 5.2 and saved"), done("claude-opus-5-5", "Opus 5.56")]).toEqual([false, false, false]);
+});
+
+it("knows by its box alone what stands in an agent's line", async () => {
+  // its list of commands shows the whole of what is only begun
+  expect(codex.written(await recorded("codex/recordings/0.179.0-input-slash.ansi"))).toBe("/mo");
+  expect(claude.written(await recorded("claude/recordings/2.1.354-input-draft.ansi"))).toBe("leftover 글");
+});
+
+it("takes only the program's own line about what was asked for its word", () => {
+  const told = (change: { done: RegExp }, line: string): boolean => change.done.test(line);
+  const model = codex.change({ ...TO, model: "gpt-5.6-sol" }, {}, LISTED), effort = codex.change({ ...TO, effort: "high" }, { model: { id: "gpt-6.3-astra", name: "" } }, LISTED);
+  expect(["• Model changed to gpt-5.6-sol low for this session only", "• Model changed to gpt-5x6-sol low", "• Model changed to gpt-5.6-sol-mini low"].map((line) => told(model, line))).toEqual([true, false, false]);
+  expect(["• Model changed to gpt-6.3-astra high for this session only", "• Model changed to gpt-6.3-astra low", "• Model changed to gpt-5.6-sol high"].map((line) => told(effort, line))).toEqual([true, false, false]);
+  expect(["⎿ Set effort level to high (saved", "⎿ Set effort level to xhigh (saved", "/effort high"].map((line) => told(claude.change({ ...TO, effort: "high" }, {}, []), line))).toEqual([true, false, false]);
+});
+
+it.each<[string, Runs | null]>([
+  ["Set model to Opus 5.6 and saved as your default for new sessions", { model: { id: "claude-opus-5-6", name: "Opus 5.6" } }],
+  ["Set model to `us.anthropic.claude-x` with `high` effort", { model: { id: "us.anthropic.claude-x", name: "us.anthropic.claude-x" }, effort: "high" }],
+  ["Set effort level to low (saved as your default for new sessions): Quick", { effort: "low" }],
+  ["Effort level set to auto", { effort: null }],
+  ["Kept model as Sonnet 5.6", null],
+])("knows what Claude runs after it says %s", (said, after) => { expect(runsAfter(said)).toEqual(after); });
+
+it("keeps what Claude's record said where it says nothing new, whatever its sign said when it began", () => {
+  const sign = " ▐▛███▛█   Claude Code v2.1.356\n▝▜██████▀  Opus 5.6 · API Usage Billing\n";
+  expect(claudeRuns(sign, null)).toEqual({});
+  expect(claudeRuns(sign, { effort: "low" })).toEqual({ model: { id: "claude-opus-5-6", name: "Opus 5.6" }, effort: "low" });
+  expect(claudeRuns(sign, {})).toEqual({ model: { id: "claude-opus-5-6", name: "Opus 5.6" } });
+});
+
+it("offers the efforts of what runs, and those of all models where nobody knows what does", () => {
+  const model = (id: string, name: string, ...efforts: string[]) => ({ id, name, efforts, usual: null }), models = [model("a", "A", "low", "high", "max"), model("b", "B", "low", "high")];
+  expect([effortsNow(models, { model: { id: "a", name: "" } }), effortsNow(models, { model: { id: "x", name: "B" } }), effortsNow(models, { model: { id: "x", name: "X" } }), effortsNow(models, {})])
+    .toEqual([["low", "high", "max"], ["low", "high"], [], ["low", "high"]]);
+});
+
+it("reads what Codex runs under its box, and keeps what was known while an animation covers that", () => {
+  const known = { model: { id: "gpt-6.2-astra", name: "GPT-6.2-Astra" }, effort: "low" };
+  expect(runs("› hi\n\n  GPT-6.3-Astra xhigh · ~/work · hello", known)).toEqual({ model: { id: "gpt-6.3-astra", name: "GPT-6.3-Astra" }, effort: "xhigh" });
+  expect(runs("  GPT-6.1 Terra high Fast · ~/work", known)).toEqual({ model: { id: "gpt-6.1-terra", name: "GPT-6.1 Terra" }, effort: "high" });
+  expect(runs("› hi\n\n        U  L T R  A", known)).toEqual(known);
+});

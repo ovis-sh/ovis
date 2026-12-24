@@ -1,5 +1,6 @@
 import type { Agent } from "../agent.ts";
 import { limits } from "./limits.ts";
+import { models, runs } from "./models.ts";
 import { records } from "./records.ts";
 import { input, press, question } from "./screen.ts";
 
@@ -15,7 +16,7 @@ export const codex: Agent = {
   start: ({ model, resume }) => ["codex", ...model ? ["--model", model] : [], ...resume ? ["resume", resume] : []],
   signIn: ["codex", "login"],
   question, press, input,
-  limits, records, staysAtWork: true,
+  runs, models, limits, records, staysAtWork: true,
   commands: async () => Object.entries(COMMANDS).map(([name, about]) => ({ name, about })),
   queueKey: "tab",
 };

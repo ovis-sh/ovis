@@ -184,6 +184,8 @@ function box(screen: Screen): Cell[] | null {
   });
 }
 
+export const written = (screen: Screen): string | null => box(screen)?.map(({ char }) => char).join("").replace(/^❯\s?/, "").trim() ?? null;
+
 /** Claude's own words in the empty box, null when somebody typed there; undefined where that cannot be told. */
 function greyIn(screen: Screen): string | null | undefined {
   const found = box(screen);

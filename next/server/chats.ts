@@ -1,6 +1,6 @@
-import type { Records, Stretch } from "../agents/agent.ts";
+import type { Agent, Records, Stretch } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
-import type { Chat } from "../protocol/v1.ts";
+import type { Chat, Runs } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
 import type { Runtime } from "./runtime.ts";
 
@@ -8,7 +8,7 @@ import type { Runtime } from "./runtime.ts";
  * A pane's terminal, and the record that agrees with it, where one does; `sure` unless it only did a
  * moment ago, or a fork of it has more of what is there: words said just now, or the pane has gone on in that one.
  */
-interface Found { terminal: string; chat: { conversation: string; records: Records; record: string; sure: boolean } | null }
+interface Found { terminal: string; agent: Agent | undefined; /** Names the program that runs. */ program: string; chat: { conversation: string; records: Records; record: string; sure: boolean } | null }
 
 export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined }
 
@@ -37,8 +37,9 @@ export class Chats {
     const at = Date.now();
     const [state, running, terminal] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane), this.runtime.history(pane, LINES)]);
     const agent = state && agentOf(state.agent), records = agent?.records;
-    if (!state || !records) return { terminal, chat: null };
-    const pid = running.processes[0]?.pid, { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked";
+    const pid = running.processes[0]?.pid, program = programOf(agent, pid);
+    if (!state || !records) return { terminal, agent: agent ?? undefined, program, chat: null };
+    const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked";
     const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
     const lines = await Promise.all(paths.map((path) => this.#linesOf(records, path)));
@@ -48,17 +49,29 @@ export class Chats {
     const record = agrees ?? (sameStatus || (stays && last?.busy && at - last.at < CLOSE_MS) ? known : undefined);
     // one that looked later may be done before this one: what it saw stays
     if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || !last ? mark : last.mark, busy, at });
-    return { terminal, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, sure: (agrees !== undefined && !ahead) || sameStatus } : null };
+    return { terminal, agent, program, chat: record ? { conversation: Bun.hash(record).toString(36), records, record, sure: (agrees !== undefined && !ahead) || sameStatus } : null };
   }
 
   async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {
     this.#watched = [pane, ...this.#watched.filter((other) => other !== pane)].slice(0, WATCHED);
-    const { terminal, chat } = await this.find(pane);
-    if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null };
+    const { terminal, agent, chat, ...found } = await this.find(pane), program = agent?.models && { program: found.program };
+    if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...program };
     const from = chat.conversation !== conversation ? null : after !== undefined ? { after } : before !== undefined ? { before } : null;
     const more = from && await chat.records.read(chat.record, from);
-    const { entries, ...ends } = more ?? (await chat.records.read(chat.record))!;
-    return { from: "record", conversation: chat.conversation, fresh: !more, entries, before: ends.before, after: more && from && "before" in from ? null : ends.after };
+    const { entries, runs, ...ends } = more ?? (await chat.records.read(chat.record))!;
+    return { from: "record", conversation: chat.conversation, fresh: !more, entries, before: ends.before, after: more && from && "before" in from ? null : ends.after, ...before === undefined || !more ? ran(agent, terminal, runs ?? (more ? null : {})) : {}, ...program };
+  }
+
+  /** Names the program that runs in the pane now. */
+  async program(pane: string): Promise<string> {
+    const [state, running] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane)]);
+    return programOf(state && agentOf(state.agent), running.processes[0]?.pid);
+  }
+
+  /** What the pane's program runs now, as far as anything says it. */
+  async runs(pane: string): Promise<Runs> {
+    const { terminal, agent, chat } = await this.find(pane);
+    return ran(agent, terminal, chat ? (await chat.records.read(chat.record))!.runs : undefined).runs ?? {};
   }
 
   /** The end of its record; no entries where no record agrees with its terminal, which leaves open what runs in the background. */
@@ -78,7 +91,7 @@ export class Chats {
     for (const pane of this.#known.keys()) if (!panes.includes(pane)) this.#known.delete(pane);
     const marks = await Promise.all(this.#watched.filter((pane) => panes.includes(pane)).map(async (pane) => {
       // a pane that ends just now has none
-      const mark = await this.find(pane).then(async ({ terminal, chat }) => chat ? `${chat.conversation}.${await chat.records.mark(chat.record)}` : Bun.hash(terminal).toString(36)).catch(() => null);
+      const mark = await this.find(pane).then(async ({ terminal, agent, program, chat }) => chat ? [chat.conversation, await chat.records.mark(chat.record), ...agent?.models ? [program, JSON.stringify(ran(agent, terminal))] : []].join(".") : Bun.hash(terminal).toString(36)).catch(() => null);
       return mark === null ? [] : [[pane, mark] as const];
     }));
     return new Map(marks.flat());
@@ -108,6 +121,13 @@ export class Chats {
     } catch { return []; /* one that cannot be read is nobody's */ }
   }
 }
+
+const programOf = (agent: Agent | null | undefined, pid: number | undefined): string => Bun.hash(`${agent?.id} ${pid}`).toString(36);
+
+const ran = (agent: Agent | undefined, terminal: string, recorded: Runs | null = {}): { runs?: Runs } => {
+  const runs = agent?.runs?.(terminal, recorded) ?? recorded ?? {};
+  return Object.keys(runs).length > 0 ? { runs } : {};
+};
 
 /** A terminal's text without the lines that only draw boxes. */
 const words = (terminal: string): string => terminal.split("\n").filter((line) => !/^[\s─-╿]+$/.test(line) || !line.trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
