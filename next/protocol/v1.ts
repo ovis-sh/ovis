@@ -94,6 +94,8 @@ export type Tab = z.infer<typeof Tab>;
 export const Pane = z.object({
   kind: z.literal("pane"),
   id,
+  /** herdr's own id of it, by which today's Ovis knows it, where that is another one: it went to another workspace. */
+  own: z.optional(id),
   /** The agent that runs in it; null for a plain terminal. */
   agent: z.nullable(z.object({ id, name: z.string() })),
   status: Status,
@@ -403,6 +405,10 @@ export type Detail = z.infer<typeof Detail>;
  *              again as it closes, so what happens in that same moment is not seen
  *   name       what a pane is called; "" gives it back the name it had by itself
  *   place_tab  a tab goes before another one of its workspace; null: behind them all
+ *   to_workspace  a pane goes into a tab of its own in another workspace, with what runs in it. The name of its tab goes
+ *              along where it was alone there. The pane keeps its id
+ *   bring      a pane of another tab comes right of the pane `beside`, and keeps its id too
+ *   swap       two panes of a tab change places
  *   share      another share for one split of a tab. `path` leads to it: false for `first`, true for `second`
  *   alone      a pane gets all of its tab, or the others are shown again
  */
@@ -426,6 +432,9 @@ export const Change = z.discriminatedUnion("do", [
   z.object({ do: z.literal("name_tab"), tab: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
   z.object({ do: z.literal("name_workspace"), workspace: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
   z.object({ do: z.literal("place_tab"), tab: id, before: z.nullable(id) }),
+  z.object({ do: z.literal("to_workspace"), pane: id, workspace: id }),
+  z.object({ do: z.literal("bring"), pane: id, beside: id }),
+  z.object({ do: z.literal("swap"), pane: id, with: id }),
   z.object({ do: z.literal("share"), tab: id, path: z.array(z.boolean()), share: z.number().check(z.gt(0), z.lt(1)) }),
   z.object({ do: z.literal("alone"), pane: id, on: z.boolean() }),
 ]);

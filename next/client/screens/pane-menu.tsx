@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ArrowRightToLine, Bot, Copy, CopyX, Eraser, ExternalLink, Maximize2, Minimize2, Pencil, X } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowRightToLine, Bot, Copy, CopyX, Eraser, ExternalLink, Maximize2, Minimize2, Pencil, X } from "lucide-react";
 import { useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Pane, Tab, Workspace } from "../../protocol/v1.ts";
@@ -14,6 +14,7 @@ import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
 import { lastOf } from "../workspaces.ts";
 import { words } from "./menu-words.ts";
+import { bringTo, toWorkspace } from "./moves.tsx";
 import { type Layout, nameOfTab, splits } from "./tabs.tsx";
 
 /** The menu of a tab, and that of a pane with what its face has `offered`. */
@@ -31,6 +32,7 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
       const place = (icon: Choice["icon"], label: string, to: number): Choice[] => from < 0 || !moved[to] ? [] : [{ icon, label, act: () => void layout.change({ do: "place_tab", tab: id, before: moved[to > from ? to + 1 : to]?.id ?? null }) }];
       return { title: nameOfTab(pc, tab, at), choices: [
         ...place(ArrowLeft, words.moveLeft, from - 1), ...place(ArrowRight, words.moveRight, from + 1),
+        ...toWorkspace(pc, layout, workspace, tab, nameOfTab(pc, tab, at)),
         { icon: Bot, label: words.newAgentTab, href: linkToNew(pc, workspace.id) },
         { icon: Pencil, label: t.renameTab, act: () => rename(tab) },
         { icon: X, label: t.closeTab, ends: true, act: () => layout.close(tab) },
@@ -44,7 +46,10 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
       ...pane.id === shown.id ? offered : [],
       { icon: Pencil, label: t.renamePane, act: () => rename(pane) },
       ...pane.named ? [{ icon: Eraser, label: words.clearName, act: () => void layout.change({ do: "name", pane: pane.id, name: "" }) }] : [],
-      ...tab.fixed ? [] : splits(pane.id, layout),
+      ...tab.fixed ? [] : [
+        ...pane.id !== shown.id && panesIn(tab.shape).includes(shown.id) ? [{ icon: ArrowLeftRight, label: words.swap, act: () => void layout.change({ do: "swap", pane: shown.id, with: pane.id }) }] : [],
+        ...splits(pane.id, layout), ...bringTo(pc, layout, workspace, tab, pane),
+      ],
       ...tab.fixed || panesIn(tab.shape).length < 2 ? [] : [{ icon: whole ? Minimize2 : Maximize2, label: whole ? t.unzoomPane : t.zoomPane, act: () => void zoom(pane.id, !whole) }],
       { icon: X, label: t.closePane, ends: true, act: () => layout.close(tab, pane.id) },
     ] } : null;
