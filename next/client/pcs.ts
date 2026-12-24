@@ -1,6 +1,8 @@
-import type { Pane, Pc, Question, Workspace } from "../protocol/v1.ts";
+import { panesIn } from "../protocol/shape.ts";
+import type { Pane, Pc, Question, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { PcConnection, type PcKept, type PcView } from "./pc.ts";
+import { HOME } from "./way.ts";
 
 const KEEP_EVERY_MS = 1_000;
 
@@ -14,7 +16,7 @@ export class Pcs {
   #written = new Map<string, number>();
 
   /** `before` is what was kept of each PC, by its address. The PC the page came from leads, and names the others. */
-  constructor(private readonly before: Map<string, PcKept>) { this.#look(); }
+  constructor(private readonly before: Map<string, PcKept>, private readonly usage = false) { this.#look(); }
 
   readonly views = (): readonly PcView[] => this.#views;
   readonly subscribe = (changed: () => void): (() => void) => {
@@ -28,10 +30,10 @@ export class Pcs {
   keepNow = (): void => {
     clearTimeout(this.#keeping);
     this.#keeping = undefined;
-    for (const { address, entities, seen } of this.#views) {
+    for (const { address, entities, seen, watch } of this.#views) {
       if (seen === null || seen === (this.#written.get(address) ?? this.before.get(address)?.seen)) continue;
       this.#written.set(address, seen);
-      void keep(`pc:${address}`, { entities: [...entities.values()], seen } satisfies PcKept);
+      void keep(`pc:${address}`, { entities: [...entities.values()], seen, watch } satisfies PcKept);
     }
   };
 
@@ -51,7 +53,7 @@ export class Pcs {
   #open(address: string): PcConnection {
     const open = this.#connections.get(address);
     if (open) return open;
-    const connection = new PcConnection(address, undefined, this.before.get(address));
+    const connection = new PcConnection(address, undefined, this.before.get(address), this.usage);
     this.#connections.set(address, connection);
     connection.subscribe(this.#look);
     return connection;
@@ -63,9 +65,10 @@ export const paneOf = ({ entities }: PcView, id: string): Pane | undefined => en
 export const panesOf = (pc: PcView, workspace: Workspace): Pane[] => workspace.panes.flatMap((id) => paneOf(pc, id) ?? []);
 export const workspacesOf = (pc: PcView): Workspace[] =>
   (pcOf(pc)?.workspaces ?? []).flatMap((id) => pc.entities.get(`workspace:${id}`) as Workspace | undefined ?? []);
+export const tabOf = ({ entities }: PcView, { id }: Pane): Tab | undefined => [...entities.values()].find((entity): entity is Tab => entity.kind === "tab" && panesIn(entity.shape).includes(id));
 export const questionIn = ({ entities }: PcView, pane: string): Question | undefined =>
   [...entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane);
-export const linkTo = (pc: PcView, pane: string, face = ""): string => `/next${pc.address}/pane/${encodeURIComponent(pane)}${face && `/${face}`}`;
+export const linkTo = (pc: PcView, pane: string, face = ""): string => `${HOME}${pc.address}/pane/${encodeURIComponent(pane)}${face && `/${face}`}`;
 /** Where agents wait for an answer, from `place` (`address|pane`) on and round again, so that one after the other has its turn. */
 export function waitingAfter(pcs: readonly PcView[], place: string | undefined): string[] {
   const all = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), here = all.findIndex(({ pc, pane }) => `${pc.address}|${pane.id}` === place);

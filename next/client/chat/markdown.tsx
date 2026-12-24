@@ -2,6 +2,7 @@ import { Globe } from "lucide-react";
 import { Marked, type Token, type Tokens } from "marked";
 import cjkFriendly from "marked-cjk-friendly";
 import { createContext, Fragment, memo, type ReactNode, useContext } from "react";
+import { withoutPart } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { Code } from "./code.tsx";
 import { Drawing, isDrawing } from "./drawing.tsx";
@@ -73,12 +74,12 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
   const address = useContext(BoxAddress);
   if (useContext(Within)) return children;
   if (!/^(?:https?:|mailto:)/i.test(href)) return <OfThePc path={href}>{children}</OfThePc>;
-  const box = address && isLocalPage(href);
-  return <a className="web" href={box ? address(href) : href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Globe aria-hidden />{children}</a>;
+  const box = isLocalPage(href) ? address(href) : null;
+  return <a className="web" href={box ?? href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Globe aria-hidden />{children}</a>;
 }
 
-/** The address of the box that shows a file or a local page of the PC, as the text names it; null where there is none. `whole`: all of it is the name of a file, also `notes:12`. */
-export const BoxAddress = createContext<((named: string, whole?: boolean) => string) | null>(null);
+/** The address of the box that shows a file or a local page of the PC, as the text names it; null where it has none. `whole`: all of it is the name of a file, also `notes:12`. */
+export const BoxAddress = createContext<(named: string, whole?: boolean) => string | null>(() => null);
 /** In the words of a link, which leads where it says and not to a file they name. */
 const Within = createContext(false);
 /** A word that is surely a file: it has a folder before it and an end after its name. */
@@ -88,12 +89,13 @@ function OfThePc({ path, children }: { path: string; children: ReactNode }) {
   const address = useContext(BoxAddress);
   if (useContext(Within)) return children;
   // what else has a scheme leads to another program or another PC, and `#part` to a place in the same text; `a.ts:12` is a file
-  if (!address || /^(?:(?!file:\/\/(?:localhost)?\/|[^:]+\.[a-z\d]+:\d+(?::\d+)?$)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return <span title={path}>{children}</span>;
-  let plain = path.replace(/^file:\/\/(?:localhost)?/i, "");
+  if (/^(?:(?!file:\/\/(?:localhost)?\/|[^:]+\.[a-z\d]+:\d+(?::\d+)?$)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return <span title={path}>{children}</span>;
+  let plain = withoutPart(path).replace(/^file:\/\/(?:localhost)?/i, "");
   try { plain = decodeURIComponent(plain); } catch { /* a percent sign of its own */ }
   // file:///C:/a.ts
   plain = plain.replace(/^\/(?=[a-z]:[\\/])/i, "");
-  return <a className="file" href={address(plain)}>{children}</a>;
+  const file = address(plain);
+  return file === null ? <span title={path}>{children}</span> : <a className="file" href={file}>{children}</a>;
 }
 
 /** Text with `&lt;` and the like as the signs they stand for, which the browser knows; the pattern lets no tag through. */

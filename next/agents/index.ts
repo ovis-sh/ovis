@@ -2,6 +2,8 @@ import type { Agent, Asked } from "./agent.ts";
 import { agy } from "./agy/agent.ts";
 import { claude } from "./claude/agent.ts";
 import { codex } from "./codex/agent.ts";
+import { copilot } from "./copilot/agent.ts";
+import { cursor } from "./cursor/agent.ts";
 import { grok } from "./grok/agent.ts";
 import { hermes } from "./hermes/agent.ts";
 import { omo } from "./omo/agent.ts";
@@ -10,7 +12,7 @@ import { opencode } from "./opencode/agent.ts";
 import { pi } from "./pi/agent.ts";
 
 /** Every agent with a folder here: a new one is its folder and its line. */
-export const AGENTS: readonly Agent[] = [claude, codex, agy, pi, omp, opencode, omo, hermes, grok];
+export const AGENTS: readonly Agent[] = [claude, codex, cursor, copilot, grok, agy, opencode, pi, omp, omo, hermes];
 
 const byName = new Map(AGENTS.flatMap((agent) => [agent.id, ...agent.reportedAs ?? []].map((name) => [name, agent] as const)));
 

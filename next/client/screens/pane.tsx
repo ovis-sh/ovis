@@ -19,6 +19,7 @@ import { linkTo, paneOf, panesOf, pcOf, waitingAfter, workspacesOf } from "../pc
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { settings } from "../settings.ts";
+import { HOME, screenAt, today } from "../way.ts";
 import { t } from "../words.ts";
 
 const useBoxes = later(() => import("../box/boxes.tsx"));
@@ -35,8 +36,6 @@ const FACES: readonly { face: string; icon: LucideIcon; label: string; Face: Com
   { face: "", icon: MessageCircle, label: t.chat, Face: Chat },
   { face: "terminal", icon: SquareTerminal, label: t.terminal, Face: OldTerminal },
 ];
-
-const oldOvis = (pc: string | undefined, pane: string, view: string): string => `/?${new URLSearchParams({ machine: pc ?? "local", pane, view })}`;
 
 /** One pane, as the face its address names. */
 export function PaneScreen(props: ScreenProps) {
@@ -59,10 +58,12 @@ export function PaneScreen(props: ScreenProps) {
   // the open list and the foot of a wide window say it themselves
   const count = narrow && !covered ? elsewhere.length : 0;
   const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), pull = workspace?.pull;
-  const home = pc && workspace ? `${pc.address}|${workspace.id}` : "", open = useOpen(home), busy = useRef(new Set<number>()), loaded = useBoxes();
+  const home = pc && workspace ? `${pc.address}|${workspace.id}` : "", kept = useOpen(home), busy = useRef(new Set<number>()), loaded = useBoxes();
+  // a device that may only watch is given no files: what it had open comes back once it may, and what somebody writes in one stays
+  const open = pc?.watch ? kept.filter(({ id, at }) => !/^(?:file\/|changes$)/.test(at) || busy.current.has(id)) : kept;
   /** On a PC a link to a box of this workspace opens it beside, and the address stays. */
   function openBeside(event: MouseEvent): void {
-    const link = (event.target as Element).closest<HTMLAnchorElement>("a[href^='/next/']"), place = link && placeOf(link.pathname);
+    const link = (event.target as Element).closest<HTMLAnchorElement>(`a[href^='${HOME}/']`), place = link && placeOf(screenAt(link.href));
     if (narrow || !place || place.pc !== pc?.address || !workspace?.panes.includes(place.pane) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const { at } = place, of = paneOf(pc, place.pane);
@@ -72,13 +73,14 @@ export function PaneScreen(props: ScreenProps) {
     change(home, (all) => withOpen(all, { pane: place.pane, at: of ? fixed(of, at) : at }, { from: from === undefined ? undefined : Number(from), busy: [...busy.current], instead: link.dataset["replace"] !== undefined }));
   }
 
-  const changes = useChanges(pc, narrow ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
+  const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!, faced = open.some(({ at }) => at === "face");
   const boxed = !narrow && open.length > 0 && loaded;
   const strip = pc && pane && workspace && <Strip pc={pc} workspace={workspace} pane={pane} face={shown} read={read} />;
   const toOther = pc && pane && linkTo(pc, pane.id, other.face);
   useKey("face", toOther && !covered ? () => go(toOther, true) : undefined);
-  const boxes = pc && pane ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || ".") }] : [];
+  // a device that may only watch is given no files
+  const boxes = pc && pane && !pc.watch ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || ".") }] : [];
   const more = pc && pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
@@ -91,13 +93,13 @@ export function PaneScreen(props: ScreenProps) {
       ...narrow && pull ? [{ icon: GitPullRequest, label: t.openPull(pull.number), hint: t.pullState[pull.state], act: () => { window.open(pull.url, "_blank", "noopener"); } }] : [],
       { icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, `web/${NO_PAGE}`) },
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
-      { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
+      { icon: ExternalLink, label: t.openInOld, href: today(address, pane.id, shown || "chat") },
     ]} />;
   return (
     <main className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
       <header className="flex-none border-b border-hair bg-chrome pt-safe">
         <div className="flex h-12.75 items-center gap-2 px-safe-3 wide:h-10.25">
-          {narrow && !covered && <a className={`back ${TOOL}`} href="/next/" aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
+          {narrow && !covered && <a className={`back ${TOOL}`} href={`${HOME}/`} aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
           {narrow && covered && <><span className="grid size-11 flex-none place-items-center"><img className="rounded-sm" width={22} height={22} src={icon} alt="Ovis" /></span>{pc && <span className="min-w-0 flex-1 truncate font-semibold tracking-tight text-strong">{pcOf(pc)?.name}{workspace && <small className="ml-2 text-xs font-normal text-dim">{workspace.name}</small>}</span>}</>}
           {narrow && !covered && pane && <Mark agent={pane.agent} />}
           <h1 className={narrow && !covered ? "min-w-0 flex-1 truncate font-semibold tracking-tight text-strong" : "sr-only"}>{pane?.title ?? "Ovis"}{narrow && workspace && <small className="ml-2 text-xs font-normal text-dim max-[600px]:hidden" aria-hidden>{workspace.name}</small>}</h1>
@@ -148,6 +150,6 @@ function Strip({ pc, workspace, pane, face, read }: { pc: PcView; workspace: Wor
   );
 }
 
-function OldTerminal({ at }: FaceProps) {
-  return <p className="m-auto p-8 text-center text-dim">{t.oldOvis}<br /><a className="text-accent" href={oldOvis(at["pc"], at["pane"]!, "terminal")}>{t.openTerminal}</a></p>;
+function OldTerminal({ pc, pane }: FaceProps) {
+  return <p className="m-auto p-8 text-center text-dim">{t.oldOvis}<br /><a className="text-accent" href={today(pc.address, pane.id, "terminal")}>{t.openTerminal}</a></p>;
 }

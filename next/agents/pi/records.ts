@@ -2,7 +2,9 @@ import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
+import type { Runs } from "../../protocol/v1.ts";
+import { type Json, jsonlRecords, type NoteKind, patched, type Told } from "../jsonl.ts";
+import { modelOf } from "./models.ts";
 
 /** A file's folder is named after the one pi ran in, `/` as `-`: whole in pi's own, from the home folder on in omp's. */
 const inFolder = (name: string, folder: string): boolean =>
@@ -21,10 +23,10 @@ const of = (sessions: string): Records["of"] => async ({ folder, session }) => {
   return found.flat().sort((a, b) => b.rank - a.rank || b.at - a.at).slice(0, 40).map(({ path }) => path);
 };
 
-export const note = (line: Json, text: unknown): Told[] =>
-  typeof text === "string" && text.trim() ? [{ type: "note", at: timeOf(line), text: text.trim() }] : [];
+export const note = (line: Json, text: unknown, kind: NoteKind = {}): Told[] =>
+  typeof text === "string" && text.trim() ? [{ type: "note", at: timeOf(line), text: text.trim(), ...kind }] : [];
 export const user = (line: Json, text: string): Told[] => text.trim() ? [{ type: "user", at: timeOf(line), text: text.trim(), files: [] }] : [];
-const timeOf = (line: Json): number | null => Date.parse(line["timestamp"]) || null;
+export const timeOf = (line: Json): number | null => Date.parse(line["timestamp"]) || null;
 
 export const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map((block) => block.type === "text" ? block.text : `[${block.type}]`).join("\n") : "";
@@ -42,12 +44,14 @@ function asked(text: string): string {
 export function tell(line: Json): Told[] {
   const at = timeOf(line), message: Json = line["message"] ?? {};
   switch (line["type"]) {
-    case "compaction": return note(line, `Conversation summarized\n\n${line["summary"] ?? ""}`);
+    case "compaction": return [{ type: "note", at, text: String(line["summary"] ?? "").trim(), of: "summary" }];
     case "branch_summary": return note(line, line["summary"]);
     // what an extension says, or wakes the agent with
     case "custom_message": return line["display"] === false ? []
       : line["customType"] === "skill-prompt" ? user(line, `/skill:${line["details"]?.name} ${line["details"]?.args ?? ""}`)
       : note(line, textOf(line["content"]).replace(/^<system-(?:notice|reminder)>\s*([^]*?)\s*<\/system-(?:notice|reminder)>$/, "$1"));
+    case "model_change": return ran(modelOf(line["provider"], line["modelId"]));
+    case "thinking_level_change": return typeof line["thinkingLevel"] === "string" ? [{ type: "runs", runs: { effort: line["thinkingLevel"] } }] : [];
     case "message": break;
     default: return [];
   }
@@ -60,22 +64,36 @@ export function tell(line: Json): Told[] {
           const { i, summary, task_summary, ...input }: Json = block["arguments"] ?? {};
           const tasks = Array.isArray(input["tasks"]) ? (input["tasks"] as Json[]).flatMap((task) => task["task_summary"] ?? task["description"] ?? []) : [];
           const purpose = i ?? summary ?? task_summary ?? (tasks.join(" · ") || undefined);
-          return [{ type: "call", at, call: block["id"], name: block["name"], input: { ...input, ...purpose === undefined ? {} : { description: purpose } } }];
+          return [{ type: "call", at, call: block["id"], name: block["name"], input: { ...input, ...purpose === undefined ? {} : { description: purpose } }, ...EDITS.test(block["name"]) && { edits: [input["path"]] } }];
         }
         const text = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
         return text?.trim() ? [{ type: block["type"], at, text }] : [];
       }),
       ...note(line, message["errorMessage"]).map((told) => ({ ...told, failed: true as const })),
+      ...ran(modelOf(message["provider"], message["model"])),
+      ...message["stopReason"] === "toolUse" ? [] : [{ type: "over" as const }],
     ];
-    case "toolResult": return [{ type: "answer", call: message["toolCallId"], ok: message["isError"] !== true, text: textOf(message["content"]) }];
+    case "toolResult": return [{ type: "answer", call: message["toolCallId"], ok: message["isError"] !== true, text: textOf(message["content"]), ...EDITS.test(message["toolName"]) && { edits: editedBy(message["details"] ?? {}) } }];
     // a command somebody ran with `!`
     case "bashExecution": return [
       ...user(line, `! ${message["command"]}`),
-      ...note(line, message["output"]),
+      ...note(line, message["output"], { of: "output" }),
     ];
     default: return [];
   }
 }
+
+const ran = (model: Runs["model"]): Told[] => model ? [{ type: "runs", runs: { model } }] : [];
+
+const EDITS = /^(?:edit|write|apply_patch)$/;
+/** omp and OmO name the files of an edit in its result, each in its own way. */
+const editedBy = ({ perFileResults, result, operation, ...details }: Json): unknown[] | "added" | undefined => {
+  if (result?.details?.appliedOperations) return result.details.appliedOperations.flatMap(({ preview }: Json) => patched(preview.operation, preview.filePath, preview.movePath));
+  if (operation === "add") return "added";
+  const files = (perFileResults ?? [details]) as Json[];
+  return files.some(({ path, resolvedPath }) => resolvedPath ?? path)
+    ? files.flatMap(({ isError, op, sourcePath, path, resolvedPath }) => isError ? [] : patched(op, sourcePath ?? resolvedPath ?? path, sourcePath && path)) : undefined;
+};
 
 /** Each line names the one it follows. What works beside the conversation writes lines that nothing follows. */
 const place = (line: Json) => typeof line["id"] !== "string" || line["type"] === "model_usage" ? null : line["type"] === "session" ? { id: "", parent: null, prompt: false } : {

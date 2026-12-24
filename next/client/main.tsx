@@ -2,6 +2,7 @@ import "./old.ts";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import type { Pane } from "../protocol/v1.ts";
+import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { Drafts } from "./drafts.ts";
 import { go, onNavigate } from "./go.ts";
@@ -19,7 +20,8 @@ import { BoxScreen } from "./screens/box.tsx";
 import { List } from "./screens/list.tsx";
 import { PaneScreen } from "./screens/pane.tsx";
 import { recall, remember } from "./remember.ts";
-import { followTheme } from "./settings.ts";
+import { followTheme, settings } from "./settings.ts";
+import { HOME, screenAt, SERVED } from "./way.ts";
 import { language, t } from "./words.ts";
 import { view } from "./workspaces.ts";
 import "./style.css";
@@ -47,7 +49,7 @@ const LAST = "ovis:next-last";
 
 function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
   const pcs = useSyncExternalStore(all.subscribe, all.views);
-  const path = useSyncExternalStore(onNavigate, () => location.pathname.slice("/next".length));
+  const path = useSyncExternalStore(onNavigate, () => screenAt(location.href).slice(HOME.length));
   const narrow = useNarrow();
   const find = (path: string) => SCREENS.flatMap(([pattern, Screen]) => { const at = match(pattern, path); return at ? [{ Screen, at, path }] : []; })[0];
   const here = find(path);
@@ -67,7 +69,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   // under the open list of a phone it waits: the list itself tells who asks
   const note = (here || !narrow) && <Note pcs={pcs} news={news} outbox={outbox} />;
   if (narrow) return <div className="relative h-full">{shown ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
-    {(ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`/next${shown.path}`); }}>{list}</Over>}{note}</div>;
+    {(ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list}</Over>}{note}</div>;
   return <Beside {...{ pcs, read, chosen, list }}><div className="relative h-full min-w-0">{screen}{note}</div></Beside>;
 }
 
@@ -101,8 +103,10 @@ async function start(): Promise<void> {
   document.documentElement.lang = language;
   followTheme();
   followKeyboard();
+  // somebody tapped an alert, which may be while this still starts
+  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) go(data.open); });
   const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open()]);
-  const all = new Pcs(before);
+  const all = new Pcs(before, settings.usage);
 
   let live = "";
   all.subscribe(() => {
@@ -118,6 +122,9 @@ async function start(): Promise<void> {
   window.addEventListener("pagehide", all.keepNow);
   window.addEventListener("online", () => { all.wake(); outbox.wake(); });
 
+  tellHere();
+  void stayOn().catch((error: unknown) => { console.warn(error); });
+
   const news = new News(all, outbox);
   createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
 }
@@ -125,4 +132,4 @@ void start();
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come
 setTimeout(() => { import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {}); }, navigator.serviceWorker?.controller ? 0 : 3_000);
-if (import.meta.env.PROD) void navigator.serviceWorker?.register("/next/sw.js").catch((error: unknown) => { console.warn(error); });
+if (import.meta.env.PROD && SERVED) void navigator.serviceWorker?.register("/next/sw.js").catch((error: unknown) => { console.warn(error); });

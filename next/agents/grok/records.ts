@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, patched, type Told } from "../jsonl.ts";
 
 const HOME = process.env["GROK_HOME"] || join(homedir(), ".grok");
 
@@ -31,7 +31,7 @@ const of: Records["of"] = async ({ folder, processes, session }) => {
 function tell(line: Json): Told[] {
   const { update, _meta: meta } = line["params"] as { update: Json; _meta?: Json };
   const at: number | null = meta?.["agentTimestampMs"] ?? (line["timestamp"] * 1000 || null);
-  const text = (type: "text" | "thinking" | "note", words: unknown): Told[] => typeof words === "string" && words.trim() ? [{ type, at, text: words.trim() }] : [];
+  const text = (type: "text" | "thinking", words: unknown): Told[] => typeof words === "string" && words.trim() ? [{ type, at, text: words.trim() }] : [];
   switch (update["sessionUpdate"]) {
     case "user_message_chunk": {
       const words = textOf([update["content"]]).trim();
@@ -39,22 +39,30 @@ function tell(line: Json): Told[] {
     }
     case "agent_message_chunk": return text("text", update["content"].text);
     case "agent_thought_chunk": return text("thinking", update["content"].text);
-    case "tool_call": return [{ type: "call", at, call: update["toolCallId"], name: update["_meta"]?.["x.ai/tool"]?.name ?? update["title"], input: update["rawInput"] ?? {} }];
+    case "tool_call": return [{ type: "call", at, call: update["toolCallId"], name: update["_meta"]?.["x.ai/tool"]?.name ?? update["title"], input: update["rawInput"] ?? {}, edits: update["kind"] === "edit" || /replace|write|edit|create/.test(update["_meta"]?.["x.ai/tool"]?.name) ? [update["rawInput"]?.file_path] : [] }];
     case "tool_call_update": {
       const { status, content, rawOutput: raw } = update;
       if (status !== "completed" && status !== "failed") return [];
       return [{
         type: "answer", call: update["toolCallId"], ok: status === "completed" && !raw?.exit_code,
         text: textOf((content ?? []).flatMap((block: Json) => block["content"] ?? [])) || String(raw?.Content?.content ?? raw?.EditsApplied?.tool_output_for_prompt ?? ""),
+        edits: editedBy(content ?? [], raw?.EditsApplied ?? {}),
       }];
     }
     // what the model's service answered in the place of a reply
     case "retry_state": return update["type"] === "failed" && typeof update["message"] === "string" && update["message"] ? [{ type: "note", at, text: update["message"].trim(), failed: true }] : [];
-    case "turn_completed": return update["stop_reason"] === "cancelled" ? text("note", "Turn cancelled") : [];
-    case "auto_compact_completed": return text("note", ["Conversation summarized", update["summary_preview"]].filter(Boolean).join("\n\n"));
+    case "turn_completed": return [...update["stop_reason"] === "cancelled" ? [{ type: "note" as const, at, text: "Turn cancelled", of: "stop" as const }] : [], { type: "over" }];
+    case "auto_compact_completed": return [{ type: "note", at, text: String(update["summary_preview"] ?? "").trim(), of: "summary" }];
     default: return [];
   }
 }
+
+/** Where nothing was before, there was no file, unless it says that it was one. */
+const editedBy = (content: readonly Json[], { absolute_path: whole, tool_output_for_prompt: said }: Json): unknown[] | undefined => {
+  const diffs = content.filter((block) => block["type"] === "diff");
+  if (diffs.length === 0) return whole ? [whole] : undefined;
+  return diffs.flatMap(({ path, oldText }) => patched(oldText || /has been updated/.test(said) ? "update" : "add", diffs.length === 1 && whole ? whole : path));
+};
 
 const textOf = (blocks: readonly Json[]): string => blocks.map((block) => block["type"] === "text" ? block["text"] : `[${block["type"]}]`).join("\n");
 

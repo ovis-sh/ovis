@@ -1,10 +1,80 @@
+import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import * as os from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import * as z from "zod/mini";
+import type { Account } from "./agent.ts";
 
 /** The person's own folder as every program finds it, by what its surroundings say first. */
 export const homedir = (): string => process.env[process.platform === "win32" ? "USERPROFILE" : "HOME"] || os.homedir();
+
+/** Where programs keep their settings, but for those that know better. */
+export const configs = (): string => process.env["XDG_CONFIG_HOME"] || join(homedir(), ".config");
+
+/** What tells a key from another one, and nothing of it. */
+export const digestOf = (key: string): string => createHash("sha256").update(key).digest("hex");
+
+/** What an account is known by that does not say whose it is: the place it was found in. */
+export const placeOf = (service: string, place: string): string => `${service}@${digestOf(place).slice(0, 12)}`;
+
+/** What a program wrote down as a name; null where that is empty. */
+export const named = (name: string | null | undefined): string | null => name?.trim() || null;
+
+/** One account for each key, by the names of all the places that have it: hidden in one, it is hidden in all. A place that is locked now leaves it to the next. */
+export function eachKey(found: readonly (readonly [key: string, account: Account])[]): Account[] {
+  const all = new Map<string, Account>();
+  for (const [key, account] of found) {
+    const first = all.get(key), renew = first?.renew ?? account.renew;
+    all.set(key, first ? { ...first, ids: [...new Set([...first.ids, ...account.ids])], ...renew ? { renew } : {}, key: async () => { const own = await first.key(); return "none" in own ? await account.key() : own; } } : account);
+  }
+  return [...all.values()];
+}
+
+/** What the person's own shell calls PATH, whose files a service never read: there nvm and the like put programs. */
+let shellPath: Promise<string> | undefined;
+/** One that did not say it is asked again after so long. */
+const RETRY_MS = 10 * 60_000;
+const ofShell = (): Promise<string> => shellPath ??= askShell().then((path) => { if (!path) setTimeout(() => { shellPath = undefined; }, RETRY_MS).unref(); return path; });
+async function askShell(): Promise<string> {
+  let shell = process.env["SHELL"];
+  try { shell ||= os.userInfo().shell ?? undefined; } catch { /* a user without an entry */ }
+  if (!shell || process.platform === "win32") return "";
+  try {
+    // a group of its own: an interactive shell would else take the terminal this may run in
+    const child = Bun.spawn([shell, "-ilc", "printf '\\n%s' ovis-path=; printenv PATH; printf '%s\\n' ovis-end"], { cwd: homedir(), stdin: "ignore", stdout: "pipe", stderr: "ignore", detached: true });
+    const said = new Response(child.stdout).text(), late = Bun.sleep(5_000).then(() => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* it has ended */ } return ""; });
+    return /\novis-path=(.*)\novis-end\n/.exec(await Promise.race([said, late]))?.[1] ?? "";
+  } catch { return ""; }
+}
+
+/** Where a program of the person's is, and the surroundings that let it find what it needs itself; null where it is not on this PC. */
+export async function locate(program: string, ms = 5_000): Promise<{ path: string; env: Record<string, string | undefined> } | null> {
+  // also where it is found without: a script needs its `node`
+  const PATH = [process.env["PATH"], join(homedir(), ".local", "bin"), await Promise.race([ofShell(), Bun.sleep(ms).then(() => "")])].filter(Boolean).join(delimiter), path = Bun.which(program, { PATH });
+  return path ? { path, env: { ...process.env, PATH } } : null;
+}
+
+/** What a name in the surroundings has where a secret stands there. */
+const SECRET = /(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS)(?:_|$)/i;
+
+/**
+ * What a program says; null where it is not there, fails or takes too long. It is given no key of the surroundings: that may be another maker's.
+ */
+export async function run([program, ...rest]: string[], ms = 5_000): Promise<string | null> {
+  const found = await locate(program!, ms);
+  if (!found) return null;
+  let end: Timer | undefined;
+  try {
+    const child = Bun.spawn([found.path, ...rest], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms, detached: process.platform !== "win32", env: Object.fromEntries(Object.entries(found.env).filter(([name]) => !SECRET.test(name))) }), said = new Response(child.stdout).text();
+    // one that does not listen is ended all the same, with what it started: that may hold its output open
+    const late = new Promise<null>((resolve) => { end = setTimeout(() => {
+      try { if (process.platform === "win32") child.kill("SIGKILL"); else process.kill(-child.pid, "SIGKILL"); } catch { /* it has ended by itself */ }
+      resolve(null);
+    }, ms + 1_000); });
+    const text = await Promise.race([Promise.all([said, child.exited]).then(([text]) => text), late]);
+    return child.exitCode === 0 ? text?.trim() ?? null : null;
+  } catch { return null; } finally { clearTimeout(end); }
+}
 
 /** The folders a program keeps an account in: its usual one, where `set` points, and `~/.claude-work` and the like, by which people have a second one. */
 export async function homesOf(name: string, set: string | undefined): Promise<string[]> {
@@ -28,7 +98,10 @@ export async function fromKeychain<Schema extends z.ZodMiniType>(name: string, s
   if (run.signalCode) unanswered.set(name, Date.now());
   // 44: there is none of this name
   if (run.exitCode !== 0) return run.exitCode === 44 ? null : "locked";
-  try { return schema.safeParse(JSON.parse(text)).data ?? null; } catch { return null; }
+  let kept: unknown = text.trim();
+  // most keep more than the bare key
+  try { kept = JSON.parse(text); } catch { /* one that does not */ }
+  return schema.safeParse(kept).data ?? null;
 }
 
 /** What a signed token says of its owner, unproven: only the maker can tell whether it holds. */

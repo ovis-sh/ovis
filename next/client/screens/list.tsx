@@ -1,6 +1,7 @@
-import { ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Search, Settings } from "lucide-react";
+import { Bell, BellRing, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Search, Settings } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
+import { alertsOn, canAlert, turnOff, turnOn } from "../alerts.ts";
 import { Edge, useSize } from "../edge.tsx";
 import { go } from "../go.ts";
 import { useKey } from "../keys.ts";
@@ -8,12 +9,13 @@ import type { ScreenProps } from "../main.tsx";
 import { isTrouble, type Sent } from "../outbox.ts";
 import { Mark, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, panesOf, pcOf, workspacesOf } from "../pcs.ts";
+import { linkTo, panesOf, pcOf, tabOf, workspacesOf } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { remember } from "../remember.ts";
 import { saved } from "../settings.ts";
 import { Usage } from "../usage.tsx";
+import { HOME, today } from "../way.ts";
 import { age, clock, t } from "../words.ts";
 import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
 
@@ -45,7 +47,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   const many = pcs.length > 1;
   const field = useRef<HTMLInputElement>(null);
   // a phone's list has to come first
-  useKey("search", () => { if (narrow) go("/next/"); setWanted(wanted ?? ""); field.current?.select(); });
+  useKey("search", () => { if (narrow) go(`${HOME}/`); setWanted(wanted ?? ""); field.current?.select(); });
   const searching = wanted !== null, away = narrow && !covered;
   useEffect(() => { if (searching && !away) field.current?.focus(); }, [searching, away]);
 
@@ -53,7 +55,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   const branchesOf = (pc: PcView): Branch[] => treeOf(workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0));
   /** A folder that is found by its own name or branch brings its worktrees along, and their agents. */
   const along = new Set(word ? pcs.flatMap(branchesOf).filter(({ workspace }) => [workspace.name, workspace.branch, pullOf(workspace)].some((text) => text?.toLowerCase().includes(word))).flatMap(({ under }) => under) : []);
-  const fits = ({ pc, workspace, pane }: Place): boolean => !word || along.has(workspace) || [pane.title, pane.agent?.name, workspace.name, workspace.branch, pullOf(workspace), pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
+  const fits = ({ pc, workspace, pane }: Place): boolean => !word || along.has(workspace) || [pane.title, pane.topic, tabOf(pc, pane)?.name, pane.agent?.name, workspace.name, workspace.branch, pullOf(workspace), pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
   const placesOf = (pc: PcView, workspace: Workspace): Place[] => panesOf(pc, workspace).map((pane) => ({ pc, workspace, pane })).filter(fits);
   const places = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => placesOf(pc, workspace)));
   /** Finished and looked at on this device is as good as at rest. */
@@ -75,7 +77,8 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   /** A finger often comes back at once, so its rows wait a moment longer. */
   const letGo = (ms: number): void => { clearTimeout(letting.current); letting.current = setTimeout(() => setHeld(null), ms); };
   const agent = (place: Place) => <li key={keyOf(place)}><a href={linkTo(place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${OPENS} pl-2`}>
-    <Mark agent={place.pane.agent} tint="text-text" /><span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="title truncate">{place.pane.title}</span><small className="min-w-12 flex-1 truncate text-xs font-normal text-dim touch:sr-only">{nameOf(place.workspace)}</small></span>
+    <Mark agent={place.pane.agent} tint="text-text" />{/* where the name leaves too little room for what stands behind it, that falls below the line, unseen */}
+    <span className="flex h-5 min-w-0 flex-1 flex-wrap items-baseline gap-x-2 overflow-hidden"><span className="title max-w-full truncate leading-5">{place.pane.title}</span><small className="min-w-[4.5em] flex-[1_1_4.5em] truncate text-xs font-normal text-dim touch:sr-only">{[place.pane.topic, nameOf(place.workspace)].filter((name) => name && name !== place.pane.title).join(" · ")}</small></span>
     {place.pane.since !== undefined && statusOf(place) !== "unknown" && <small className="flex-none text-xs font-normal tabular-nums">{age(now - place.pane.since)}</small>}<State place={place} status={statusOf(place)} sent={sent} />
   </a></li>;
 
@@ -110,7 +113,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   };
   const trees = pcs.map((pc) => ({ pc, branches: branchesOf(pc).flatMap((branch) => shownOf(pc, branch)) }));
 
-  if (pcs[0]!.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href="/">{t.openOvis}</a></section>;
+  if (pcs[0]!.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></section>;
   return (
     <section className="list flex h-full min-h-0 flex-col border-hair bg-chrome max-wide:border-r" aria-label={t.workspaces}>
       <div className={`min-h-0 flex-1 px-safe-3 py-2 ${SCROLLS}`} style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
@@ -146,9 +149,10 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
         {agents && <ul>{ready.filter(isShown).map(agent)}</ul>}
       </section>}
       <footer className="flex-none px-safe-3 pb-safe">
-        <div className="flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
-          <a className={`${TOOL} text-dim`} href="/" aria-label={t.settings} title={t.settings}><Settings size={18} /></a>
+        <div className="relative flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
+          <a className={`${TOOL} text-dim`} href={today()} aria-label={t.settings} title={t.settings}><Settings size={18} /></a>
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
+          <AlertSwitch />
           {wanted !== null ? <input ref={field} autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={(event) => setWanted(event.target.value)}
             onKeyDown={({ key, nativeEvent }) => {
               if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
@@ -161,6 +165,23 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
       </footer>
     </section>
   );
+}
+
+/** Turns the alerts on or off, on this device. It stands here until the settings have their window. */
+function AlertSwitch() {
+  const [on, setOn] = useState(alertsOn), [said, setSaid] = useState("");
+  useEffect(() => { const timer = setTimeout(() => setSaid(""), 4_000); return () => clearTimeout(timer); }, [said]);
+  const turn = async (): Promise<void> => {
+    try {
+      const now = on ? (await turnOff(), false) : await turnOn();
+      setOn(now);
+      setSaid(now ? t.alertsOn : on ? t.alertsOff : t.alertsBlocked);
+    } catch (error) { console.warn(error); setSaid(t.alertsFailed); }
+  };
+  return canAlert() && <>
+    <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.alerts} title={t.alerts} aria-pressed={on} onClick={() => void turn()}>{on ? <BellRing size={18} /> : <Bell size={18} />}</button>
+    <p role="status" className="absolute right-3 z-1 bg-chrome py-2 text-xs text-dim empty:hidden">{said}</p>
+  </>;
 }
 
 /** A head that folds what stands under it. */

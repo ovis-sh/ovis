@@ -1,4 +1,6 @@
 import { expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Chats } from "./chats.ts";
 import { Questions } from "./questions.ts";
@@ -8,16 +10,17 @@ import { Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 
 /** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
-function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({})) {
+function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({}), history?: (typed: number) => string) {
   const typed: Input[] = [];
   const none = (): never => { throw new Error("Nobody asks for this"); };
   const runtime: Runtime = {
-    kind: "herdr", read: none, history: none, running: none, open: none, watched: none, seen: none, screen: async () => screen(typed.length),
+    kind: "herdr", read: none, history: history ? async () => history(typed.length) : none, running: history ? async () => ({ folder: "/none", processes: [{ pid: 1, argv: [agent] }], session: null }) : none, open: none, change: none, watched: none, seen: none, screen: async () => screen(typed.length),
     state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { typed.push(input); },
   };
   const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns());
+  let program = "";
   return {
-    typed, stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
+    typed, look: async () => { program = (await chats.program("p"))!; }, change: async (to: { model: string } | { effort: string }) => await talk.model("p", { request: crypto.randomUUID(), program, ...to }), stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null })).result,
     answer: async (text: string) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text })).result,
   };
@@ -54,6 +57,16 @@ it("gives an agent at work the keys that queue a message, and those that stop it
   expect(typed.splice(0)).toEqual([{ text: words }, { key: "ctrl+x" }, { key: "enter" }]);
   await stop();
   expect(typed).toEqual([{ key: "esc" }, { key: "esc" }]);
+}, 10_000);
+
+it("takes Codex for at work where herdr calls it blocked for a question that it goes on without", async () => {
+  const working = await recorded("codex/recordings/0.179.0-aside.ansi"), draft = working.replace("Ask Codex to do anything", "\x1b[0mthe first one");
+  const { message, stop, typed } = pane("codex", (after) => after === 1 ? draft : working, (after) => ({ status: "blocked", mark: after > 1 ? "2" : "1" }));
+  await message("the first one");
+  // Enter could say yes to a dialog that comes up meanwhile
+  expect(typed.splice(0)).toEqual([{ text: "the first one" }, { key: "tab" }]);
+  await stop();
+  expect(typed).toEqual([{ key: "esc" }]);
 }, 10_000);
 
 it("answers a question whose program cuts an answer short once its pointer has left it", async () => {
@@ -101,3 +114,39 @@ it("sends a message of so many lines that nothing but them is on the screen, and
   expect(await message(lines.join("\n"))).toBe("delivered");
   expect(typed.at(-1)).toEqual({ key: "enter" });
 }, 10_000);
+
+// its stand-in for Claude Code is a script of a shell
+it.skipIf(process.platform === "win32")("calls a change of the model done only by a line the program adds, and types none where somebody else's words or its own work stand", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "models-")), path = process.env["PATH"];
+  const answer = { type: "control_response", response: { response: { models: [{ value: "sonnet", resolvedModel: "claude-sonnet-5-6", supportedEffortLevels: ["low", "high"] }] } } };
+  writeFileSync(join(folder, "claude"), `#!/bin/sh\nread asked\necho '${JSON.stringify(answer)}'\n`, { mode: 0o755 });
+  process.env["PATH"] = `${folder}:${path}`;
+  try {
+    const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), line = (words: string): string => draft.replace("leftover 글", words), before = "❯ /model x\n  ⎿  Set model to Sonnet 5.6\n";
+    let since = 0;
+    // it says so half a second after Enter; that it did it once before is no answer
+    const told = (after: number): string => { if (after < 2) return before; since ||= Date.now(); return Date.now() - since > 500 ? `${before}${before}` : before; };
+    const { look, change, typed } = pane("claude", (after) => after === 1 ? line("/model claude-sonnet-5-6") : line(""), () => ({}), told);
+    // another program runs there since somebody picked it
+    expect(await change({ model: "claude-sonnet-5-6" })).toMatchObject({ result: "refused", why: "conversation" });
+    await look();
+    expect(await change({ model: "claude-sonnet-5-6" })).toMatchObject({ result: "delivered" });
+    expect(Date.now() - since).toBeGreaterThan(500);
+    expect(typed).toEqual([{ text: "/model claude-sonnet-5-6" }, { key: "enter" }]);
+    for (const [screen, state, to, why] of [
+      [draft, {}, { model: "claude-sonnet-5-6" }, "draft"], [line(""), { status: "working" }, { effort: "low" }, "working"], [line(""), {}, { model: "claude-opus-5-6" }, "failed"], [line(""), {}, { effort: "max" }, "failed"],
+    ] as const) {
+      const { look, change, typed } = pane("claude", () => screen, () => state, () => before);
+      await look();
+      expect(await change(to)).toMatchObject({ result: "refused", why });
+      expect(typed).toEqual([]);
+    }
+    // no Enter where somebody typed too, where it began to work, or where another program came
+    await Promise.all(([["half a thou/model claude-sonnet-5-6", {}], ["/model claude-sonnet-5-6", { status: "working" }], ["/model claude-sonnet-5-6", { agent: "codex" }]] as const).map(async ([stands, state]) => {
+      const { look, change, typed } = pane("claude", (after) => line(after ? stands : ""), (after) => after ? state : {}, () => before);
+      await look();
+      expect(await change({ model: "claude-sonnet-5-6" })).toMatchObject({ result: "unclear" });
+      expect(typed).toEqual([{ text: "/model claude-sonnet-5-6" }]);
+    }));
+  } finally { process.env["PATH"] = path; rmSync(folder, { recursive: true }); }
+}, 20_000);

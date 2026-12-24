@@ -1,4 +1,4 @@
-import { Answer, type Changes, type Commands, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
+import { Answer, type Changes, type Commands, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Question, type Receipt, type Runs } from "../protocol/v1.ts";
 import { join, normalize, resolve } from "node:path";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
@@ -8,6 +8,11 @@ export class ScriptedPc {
   readonly chats = new Map<string, Entry[]>();
   readonly details = new Map<string, string>();
   commands: Commands["commands"] = [];
+  /** By pane, what its program runs and offers. */
+  readonly runs = new Map<string, Runs>();
+  readonly models = new Map<string, Models>();
+  /** A change of the model is done only after this. */
+  changing: Promise<void> = Promise.resolve();
   /** By whole path, the texts on its disk. A path that begins nowhere is from the folder of its pane. */
   readonly files = new Map<string, string>();
   /** A save is answered only after this. */
@@ -20,8 +25,14 @@ export class ScriptedPc {
   /** Everything that was typed into a terminal, in order: one line for each time, so that twice shows. */
   readonly typed: string[] = [];
   readonly uploads: { name: string; size: number }[] = [];
+  /** How often it was told that somebody looked at a pane. */
+  looked = 0;
+  /** What was asked of it that a device which may only watch is refused. */
+  forbidden = 0;
   /** How often each request came. */
   readonly asked = new Map<string, number>();
+  /** The device may only look. */
+  watch = false;
   /** Off: every request ends without an answer. */
   off = false;
   /** Hung: nothing is answered or said, and nothing closes either. */
@@ -38,6 +49,10 @@ export class ScriptedPc {
 
   /** What a person is told who wants the limits read again. */
   onRead: () => void = () => {};
+
+  /** What the sign-in that somebody follows shows now, and all that was asked of it. */
+  signIn = { url: null as string | null, user_code: null as string | null, wants_code: false, ended: false, succeeded: undefined as boolean | undefined, account: null as string | null };
+  readonly signIns: string[] = [];
 
   #receipts = new Map<string, Receipt>();
   #readers = new Set<{ tell(event: Event): void; end(): void }>();
@@ -80,17 +95,21 @@ export class ScriptedPc {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
     if (path === "/v1/events") return this.#events();
-    if (path === "/v1/files") return this.#file(request, query);
     if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
     if (path === "/v1/load") return Response.json(this.load);
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen|changes)(?:\/(.+))?$/.exec(path) ?? [];
+    // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go
+    if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+    if (path === "/v1/files") return this.#file(request, query);
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|seen|changes|model)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
     if (what === "chat") return entry ? Response.json({ text: this.details.get(decodeURIComponent(entry)) ?? "" }) : this.#chat(pane, query);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
+    if (what === "model" && request.method === "GET") return this.models.has(pane) ? Response.json(this.models.get(pane)) : new Response(null, { status: 502 });
     if (what === "seen") {
+      this.looked += 1;
       if (this.loseNext > 0) { this.loseNext -= 1; return new Response(null, { status: 504 }); }
       const seen = await request.json() as { since: number | null }, { status, since } = this.entities.get(`pane:${pane}`) as Pane;
       if (status === "done" && (since ?? null) === seen.since) this.change(pane, { status: "idle" });
@@ -102,8 +121,16 @@ export class ScriptedPc {
       return Response.json({ path: `/shop/.ovis/${file.name}` });
     }
     const receipt = this.#act(pane, what, await request.json() as { request: string });
+    if (what === "model") await this.changing;
     if (this.loseNext > 0) { this.loseNext -= 1; return new Response(null, { status: 504 }); }
     return Response.json(receipt);
+  }
+
+  async login(request: Request, path: string): Promise<Response> {
+    if (request.method === "GET") return Response.json(this.signIn);
+    const asked = await request.json() as Record<string, unknown>;
+    this.signIns.push([path, ...Object.values(asked)].filter(Boolean).join(" "));
+    return path || !asked["follow"] ? path ? new Response(null, { status: 204 }) : Response.json({ pane_id: "pay" }) : Response.json({ login_id: "one" });
   }
 
   async #file(request: Request, query: URLSearchParams): Promise<Response> {
@@ -121,7 +148,7 @@ export class ScriptedPc {
       await this.saving;
       return new Response(null, { status: 204, headers: { etag: tag(this.files.get(path)!) } });
     }
-    return new Response(text, { headers: { "content-type": "text/plain; charset=utf-8", etag: tag(text), allow: "GET, PUT" } });
+    return new Response(text, { headers: { "content-type": path.endsWith(".svg") ? "image/svg+xml" : "text/plain; charset=utf-8", etag: tag(text), allow: "GET, PUT" } });
   }
 
   #act(pane: string, what: string, body: { request: string }): Receipt {
@@ -149,6 +176,12 @@ export class ScriptedPc {
       if (message.conversation && message.conversation !== this.#conversationOf(pane)) return { request, result: "refused", why: "conversation" };
       this.typed.push(`${pane} gets ${[message.text, ...message.files].join(" ")}`);
       this.onMessage(pane, message);
+    } else if (what === "model") {
+      const to = body as ModelChange, runs = this.runs.get(pane);
+      if (open) return { request, result: "refused", why: "question" };
+      this.typed.push(`${pane} takes ${"model" in to ? to.model : to.effort}`);
+      this.runs.set(pane, "model" in to ? { ...runs, model: { id: to.model, name: this.models.get(pane)!.models.find(({ id }) => id === to.model)!.name } } : { ...runs, effort: to.effort });
+      this.change(pane, { chat: `${this.#conversation.get(pane) ?? 0}.runs.${Math.random()}` });
     } else {
       this.typed.push(`${pane} stops`);
       this.change(pane, { status: "idle" });
@@ -168,6 +201,7 @@ export class ScriptedPc {
     return Response.json({
       from: "record", conversation, fresh: before === null && after === null, entries: all.slice(start, end),
       before: after === null && start > 0 ? String(start) : null, after: before === null ? String(open < 0 ? all.length : open) : null,
+      ...this.runs.has(pane) && { runs: this.runs.get(pane) }, ...this.models.has(pane) && { program: `p${this.entities.has(`pane:${pane}`) ? (this.entities.get(`pane:${pane}`) as Pane).agent?.id : ""}` },
     });
   }
 
@@ -181,7 +215,7 @@ export class ScriptedPc {
         reader = { tell, end: () => { clearInterval(pulse); readers.delete(reader); stream.close(); } };
         pulse = setInterval(() => { if (!this.hung) stream.enqueue(encoder.encode(":\n\n")); }, 1_000);
         readers.add(reader);
-        tell({ type: "all", entities: [...this.entities.values()] });
+        tell({ type: "all", entities: [...this.entities.values()], ...this.watch && { watch: true } });
       },
       cancel: () => { clearInterval(pulse); readers.delete(reader); },
     }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
@@ -200,6 +234,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams) ?? new Response(null, { status: 502 });
       // the first one hands out the page too
       if (pcs().get("")!.off) return new Response(null, { status: 502 });
+      if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const file = Bun.file(join(dist, normalize(pathname)));
       if (pathname.startsWith("/next/assets/")) return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
       if (pathname === "/next/sw.js") return new Response(Bun.file(join(dist, "next", "sw.js")));

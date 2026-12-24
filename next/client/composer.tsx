@@ -3,8 +3,10 @@ import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, use
 import { Commands, type Pane, type Question } from "../protocol/v1.ts";
 import { askedIn, FRESH_MS } from "./card.tsx";
 import type { Drafts } from "./drafts.ts";
+import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
 import { settings } from "./settings.ts";
+import { fetch } from "./way.ts";
 import { t } from "./words.ts";
 
 /** Where a keyboard is at hand a pane is opened to write to it. */
@@ -34,7 +36,7 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 contrast-more:bg-raised contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, drafts, draftKey, asked, send }: { address: string; pane: Pane; drafts: Drafts; draftKey: string; asked: Asked | undefined; send: (text: string, files: readonly File[]) => void }) {
+export function Composer({ address, pane, drafts, draftKey, model, asked, send }: { address: string; pane: Pane; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; send: (text: string, files: readonly File[]) => void }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
@@ -70,7 +72,7 @@ export function Composer({ address, pane, drafts, draftKey, asked, send }: { add
     box.current!.style.height = `${box.current!.scrollHeight}px`;
   }, [draft.text, given]);
 
-  const write = (text: string, files = drafts.of(draftKey).files): void => { setMarked(0); setClosed(""); setRefused(null); drafts.write(draftKey, { text, files, to: empty ? asked?.question.id : draft.to }); };
+  const write = (text: string, files = drafts.of(draftKey).files): void => { setMarked(0); setClosed(""); setRefused(null); if (model.trouble) model.look(null); drafts.write(draftKey, { text, files, to: empty ? asked?.question.id : draft.to }); };
   // a question takes no files, and they must not go out with the message after it
   const attach = (files: Iterable<File>): void => asked ? setRefused(t.why.question) : write(box.current!.value, [...drafts.of(draftKey).files, ...files]);
   const put = (text: string): void => { box.current!.value = text; write(text); box.current!.focus(); };
@@ -105,6 +107,14 @@ export function Composer({ address, pane, drafts, draftKey, asked, send }: { add
     if (asked) return reply(asked);
     const { files, to } = drafts.of(draftKey);
     if (!field.value.trim() && files.length === 0) return;
+    // the choice opens here in place of the program's own; a change that still goes on is no message either
+    const part = model.program && files.length === 0 && /^\/(model|effort)$/i.exec(field.value.trim())?.[1]!.toLowerCase();
+    if (part) {
+      if (model.changing) return;
+      field.value = "";
+      write("");
+      return model.look(part as Part);
+    }
     // an answer whose question is gone: said once, and then it is a message for whoever sends it again
     if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); return setRefused(t.answerGone); }
     send(field.value, files);
@@ -154,7 +164,7 @@ export function Composer({ address, pane, drafts, draftKey, asked, send }: { add
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
   const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
   return (
-    <form className={`composer relative mx-auto w-full max-w-211 flex-none px-safe-3 pb-safe ${asked || offers || refused ? "" : OVER}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
+    <form className={`composer relative mx-auto w-full max-w-211 flex-none px-safe-3 pb-safe ${asked || offers || refused || model.trouble ? "" : OVER}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
       {menu.length > 0 && <ul className="absolute inset-x-3 bottom-full z-10 mb-1 max-h-[40vh] overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-pop p-1 shadow-menu" role="listbox" id="commands">{menu.map(({ name, about }, i) => (
         <li key={name} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
           className="flex min-h-8.5 cursor-pointer items-center gap-3 rounded-lg px-3 aria-selected:bg-hover touch:min-h-11"
@@ -164,7 +174,7 @@ export function Composer({ address, pane, drafts, draftKey, asked, send }: { add
         {suggestion && <button type="button" className={chips} onClick={() => chip(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
         {replies.map((text, i) => <button key={i} type="button" className={chips} onClick={() => chip(text)}>{text}</button>)}
       </div>}
-      {refused && <p className="px-3 pb-2 text-xs text-notice" role="alert">{refused}</p>}
+      {(refused ?? (model.open ? null : model.trouble)) && <p className="px-3 pb-2 text-xs text-notice" role="alert">{refused ?? model.trouble}</p>}
       <div className={`mb-4 rounded-2xl border border-line-strong bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
         {draft.files.length > 0 && <ul className="flex flex-wrap gap-1.5 px-3 pt-3">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs"><FileIcon size={14} className="flex-none text-dim" /><span className="truncate">{file.name}</span>
           <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}</ul>}
@@ -175,8 +185,7 @@ export function Composer({ address, pane, drafts, draftKey, asked, send }: { add
         <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-2 touch:px-1 touch:pt-1.5">
           <button type="button" className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
-          {/* the plan, the model and its effort stand here once a PC tells them */}
-          <span className="flex-1" />
+          <span className="flex min-w-0 flex-1 justify-end"><ModelPill control={model} pane={pane} /></span>
           {working && <Stop at={at} round={round} />}
           {(!empty || !working) && <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} disabled={empty} onMouseDown={(event) => event.preventDefault()}><i className={`${round} group-disabled:opacity-70`}><ArrowUp size={16} /></i></button>}
         </div>

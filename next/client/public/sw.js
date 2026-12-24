@@ -3,6 +3,8 @@ const PAGE = "/next/";
 /** So long the PC may take before the kept page is shown instead. */
 const PATIENCE_MS = 1_500;
 const cache = caches.open("ovis-next");
+/** Under this name it has what the PC was told of this device for its alerts (next/client/alerts.ts). */
+const DEVICE = "/v1/alerts";
 
 // the page that installs this one came past it, so it is read once more: here, for while it activates every page waits
 self.addEventListener("install", (event) => { event.waitUntil(fetch(PAGE).then(keep).catch(() => {}).then(() => self.skipWaiting())); });
@@ -56,5 +58,105 @@ async function keepPage(answer) {
   await Promise.all([...named].map((path) => all.add(path).catch(() => {})));
   await all.put(PAGE, answer);
   // letters stay: they are many files, and the same in the next page
-  for (const { url } of await all.keys()) if (!url.endsWith(".woff2") && ![PAGE, ...files, ...named].includes(new URL(url).pathname)) await all.delete(url);
+  for (const { url } of await all.keys()) if (!url.endsWith(".woff2") && ![PAGE, DEVICE, ...files, ...named].includes(new URL(url).pathname)) await all.delete(url);
+}
+
+// ── Alerts (next/server/alerts.ts sends them, `Alert` in next/protocol/v1.ts says what is in one) ─────────────────────
+
+const ALERT_WORDS = {
+  en: { elsewhere: "Answered elsewhere.", gone: "The question changed or was answered already. Tap to see it.", unsure: "The answer may not have arrived. Tap to see the question." },
+  ko: { elsewhere: "다른 곳에서 답했어요.", gone: "질문이 바뀌었거나 이미 답했어요. 눌러서 확인하세요.", unsure: "답이 전달되지 않았을 수 있어요. 눌러서 질문을 확인하세요." },
+};
+/** So long the words that stand in for a call that is over stay. */
+const OVER_MS = 8_000;
+const LOOKS = { icon: "/icons/icon-192.png?v=sheep2", badge: "/icons/badge-96.png?v=sheep2" };
+const quiet = (alert, body) => self.registration.showNotification(alert.title ?? "Ovis", { ...LOOKS, body, tag: alert.tag, silent: true, renotify: false, data: { ...alert, buttons: [] } });
+
+self.addEventListener("push", (event) => { event.waitUntil(event.data.json().kind === "over" ? takeBack(event.data.json()) : call(event.data.json())); });
+self.addEventListener("notificationclick", (event) => {
+  const { data } = event.notification, option = event.action;
+  event.notification.close();
+  event.waitUntil(option ? answer(data, option) : open(data));
+});
+
+/** The browser gave this device a new address, perhaps while no page is open: the PC is told as the page told it (next/client/alerts.ts). */
+self.addEventListener("pushsubscriptionchange", (event) => { event.waitUntil(moved(event)); });
+// in turn with a page that turns them off
+const moved = ({ newSubscription, oldSubscription }) => navigator.locks.request("ovis-next-alerts", async () => {
+  const told = await (await cache).match(DEVICE);
+  if (!told) return;
+  const wanted = oldSubscription?.options.applicationServerKey ?? (newSubscription ? null : (await reach("/v1/alerts"))?.said?.key);
+  const { endpoint, keys } = (newSubscription ?? await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: wanted })).toJSON();
+  // where it does not get there, the next page that opens tells it
+  await reach("/v1/alerts", "PUT", { ...await told.json(), endpoint, keys });
+});
+
+/** What the PC answers, asked again where it does not, for a phone that was asleep has no network yet; null where it never did. */
+async function reach(path, method = "GET", wanted) {
+  const asks = wanted ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(wanted) } : { method };
+  for (const wait of [0, 2_000, 5_000]) {
+    await new Promise((resolve) => { setTimeout(resolve, wait); });
+    const over = new AbortController(), timer = setTimeout(() => { over.abort(); }, 10_000);
+    try {
+      const answer = await fetch(path, { ...asks, signal: over.signal });
+      // one to sign in, say, is no answer of the PC and has nothing of what it says
+      if (answer.status < 500) return { said: await answer.json().catch(() => null) };
+    } catch { /* once more */ } finally { clearTimeout(timer); }
+  }
+  return null;
+}
+
+/** `crypto.randomUUID` is younger than some browsers this runs in. */
+function newId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = bytes[6] & 0x0f | 0x40;
+  bytes[8] = bytes[8] & 0x3f | 0x80;
+  return [...bytes].map((byte, i) => (i === 4 || i === 6 || i === 8 || i === 10 ? "-" : "") + byte.toString(16).padStart(2, "0")).join("");
+}
+
+const windows = async () => (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter(({ url }) => `${new URL(url).pathname}/`.startsWith(PAGE));
+const watched = async () => (await windows()).some(({ visibilityState }) => visibilityState === "visible");
+
+async function call(alert) {
+  const before = new Set((await self.registration.getNotifications({ tag: alert.tag })).map(({ data }) => data?.shown)), silent = await watched();
+  await self.registration.showNotification(alert.title, {
+    ...LOOKS, body: alert.text, tag: alert.tag, data: { ...alert, shown: newId() }, silent, renotify: !silent,
+    actions: (alert.buttons ?? []).map(({ option, label }) => ({ action: option, title: label })),
+  });
+  // an iPhone keeps the one before beside the new one, whatever its tag. Elsewhere the one from before stands for the new one now, so they are asked for again
+  for (const old of await self.registration.getNotifications({ tag: alert.tag })) if (before.has(old.data?.shown)) old.close();
+}
+
+/** Takes back the call that is over, and no other: a newer one of the same pane stays. */
+async function takeBack(alert) {
+  const shown = await self.registration.getNotifications(), mine = shown.filter(({ data }) => data?.tag === alert.tag && data.mark === alert.mark);
+  // a browser shows words of its own when a push leaves nothing to see
+  if (await watched() || shown.length > mine.length) return mine.forEach((old) => old.close());
+  await quiet({ ...alert, ...mine[0]?.data }, ALERT_WORDS[alert.language].elsewhere);
+  // the push is over before: the browser looks then whether something is there, and holds the next push until then
+  setTimeout(() => { void self.registration.getNotifications({ tag: alert.tag }).then((all) => { for (const old of all) if (old.data?.mark === alert.mark) old.close(); }); }, OVER_MS);
+}
+
+/** Answers from the alert. Whoever does not hear that it arrived is told so. */
+async function answer(alert, option) {
+  // the PC knows a request that it had before
+  const answered = await reach(`/v1/panes/${encodeURIComponent(alert.pane)}/answer`, "POST", { request: newId(), question: alert.question, options: [option], text: null });
+  const result = answered?.said?.result, words = ALERT_WORDS[alert.language];
+  if (result !== "delivered") await unanswered(alert, result === "gone" ? words.gone : words.unsure);
+}
+async function unanswered(alert, body) {
+  // what the pane calls for now says more
+  if ((await self.registration.getNotifications({ tag: alert.tag })).length === 0) await quiet(alert, body);
+}
+
+/** Of two taps the last one counts, whichever window comes to the front first. */
+let taps = 0;
+async function open({ pane }) {
+  const tap = ++taps;
+  const there = pane ? `/next/pane/${encodeURIComponent(pane)}` : PAGE, all = await windows();
+  const window = all.find(({ focused }) => focused) ?? all[0];
+  if (!window) return self.clients.openWindow(there);
+  // before it is in front, for a phone may refuse that; and after, for a page that slept did not hear it
+  window.postMessage({ open: there });
+  await window.focus().then(() => tap === taps && window.postMessage({ open: there }), () => tap === taps && self.clients.openWindow(there));
 }

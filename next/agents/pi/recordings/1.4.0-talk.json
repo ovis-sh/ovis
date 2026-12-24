@@ -80,7 +80,8 @@
    "id": "4946.1",
    "type": "note",
    "at": 1798044330930,
-   "text": "by hand"
+   "text": "by hand",
+   "of": "output"
   },
   {
    "id": "6010.0",
@@ -112,5 +113,12 @@
   "Understood: a message that is taken back"
  ],
  "before": null,
- "after": "6795"
+ "after": "6795",
+ "runs": {
+  "model": {
+   "id": "stub/stub-small",
+   "name": "stub-small"
+  },
+  "effort": "medium"
+ }
 }

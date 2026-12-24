@@ -1,4 +1,5 @@
-import type { Answer, Commands, Entry, Limit, Question } from "../protocol/v1.ts";
+import type { Answer, Commands, Entry, Limit, Question, Runs } from "../protocol/v1.ts";
+import type { ModelChoice } from "./models.ts";
 
 /**
  * All that is known about one agent program lives in its folder here, and nowhere else. The rest of next/ asks through
@@ -10,7 +11,7 @@ export interface Agent {
   id: string;
   /** What a person reads. */
   name: string;
-  /** The names herdr and herdr-core have for it, where they differ from `id`. */
+  /** The names herdr, herdr-core and the Herdr app have for it, where they differ from `id`. */
   reportedAs?: readonly string[];
   /** The agent it is built on, where a runtime takes it for that one, and how its own command is told from that one's. */
   builtOn?: { id: string; runs(argv: readonly string[]): boolean };
@@ -21,10 +22,11 @@ export interface Agent {
   signIn?: readonly string[];
 
   /**
-   * The dialog that waits on the screen, whole and for certain; null where there is none, or none that can be read. Whether
-   * it is still the one that was read before, `sameQuestion` tells.
+   * The dialog that waits on the screen, whole and for certain; null where there is none, or none that can be read, and
+   * false where nothing waits though the runtime may say so. Whether it is still the one that was read before,
+   * `sameQuestion` tells.
    */
-  question?(screen: Screen): Asked | null;
+  question?(screen: Screen): Asked | null | false;
   /**
    * The next key on the way to `answer`, by what the screen shows now: one at a time, and a look after each. The same
    * press again means that the last one has not arrived yet. null where this dialog does not take that answer.
@@ -43,6 +45,11 @@ export interface Agent {
    * record's `background` leaves that out.
    */
   background?: { told(words: string): boolean; shown(screen: Screen): boolean | null };
+  /**
+   * What it calls the conversation, by the title it gives its terminal: null while that has no name, undefined where the
+   * title only tells what it does now. Without this function all of the title is the name.
+   */
+  topic?(title: string): string | null | undefined;
   /** The next message it proposes by itself. */
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */
@@ -54,6 +61,10 @@ export interface Agent {
    * key that stops one agent quits another that has just come to rest.
    */
   stop?(screen: Screen): string | null;
+
+  /** The model and the effort it runs, by what its terminal shows and what its record said last; null where the record says nothing new. */
+  runs?(screen: Screen, recorded: Runs | null): Runs;
+  models?: ModelChoice;
 
   /** What it does for a message that starts with `/` and one of these names, in `folder`. */
   commands?(folder: string): Promise<Command[]>;
@@ -72,22 +83,32 @@ export interface Agent {
 export interface Limits {
   /** The accounts it is signed in to on this PC. Nobody is asked yet, and no key is read that does not lie beside the name. */
   accounts(): Promise<Account[]>;
-  /** Asks the program's maker as the program itself does, for the account that `ask` signs in. */
-  read(ask: Ask, account: Pick<Account, "workspace">): Promise<Pick<Limit, "plan" | "windows" | "extra">>;
+  /** Asks the program's maker as the program itself does, for the account that `ask` signs in. null: that account has none of it. */
+  read(ask: Ask, account: Pick<Account, "ids" | "name" | "workspace">, /** Throws where it was hidden meanwhile: for one that does without `ask`. */ check?: () => void): Promise<Pick<Limit, "plan" | "windows" | "extra" | "spare"> & { /** Its name, and what it may be hidden by, where only the answer tells it. */ name?: string; ids?: readonly string[] } | null>;
+  /** The hub knows this service too. */
+  inHub?: true;
 }
 
 export interface Account {
   /** By any of which a person has hidden it. */
   ids: readonly string[];
+  /** What tells its owner from the next one at the same place, where the first id does not: a digest of its key, say. */
+  whose?: string;
+  /** By this name the old Ovis signs the program in to it again, which tells of a page to do that on. */
+  renew?: string;
   /** Its address, or another name to know it by. */
   name: string;
   /** Whose allowance it uses, where one person has more than one. */
   workspace: string | null;
-  /** The key the program has now, or why there is none: it has ended, and only the program makes a new one; or the keychain does not give it. */
-  key(): Promise<{ key: string } | { none: "signed_out" | "locked" }>;
+  /** The name does not say whose it is: another PC may have the same for somebody else. */
+  here?: true;
+  /** The key the program has now, with the plan it notes beside it, or why there is none: it has ended, and only the program makes a new one; or the keychain does not give it. `as`: how the maker wants it, where that is not `Bearer`. */
+  key(): Promise<{ key: string; as?: string; plan?: string | null } | { none: "signed_out" | "locked" }>;
+  /** What the program itself showed last, and when, for the time its maker does not answer. */
+  shown?(): Promise<Pick<Limit, "windows"> & { read: number } | null>;
 }
-/** The JSON at an address, asked as an account. Whoever does it keeps the key. */
-export type Ask = (url: string, headers?: Record<string, string>) => Promise<unknown>;
+/** The JSON at an address, asked as an account; `body` is posted. Whoever does it keeps the key. What it throws has the maker's `status`. */
+export type Ask = (url: string, headers?: Record<string, string>, body?: unknown) => Promise<unknown>;
 
 export type Command = Commands["commands"][number];
 
@@ -114,9 +135,10 @@ export interface Records {
   /**
    * A stretch of a record: the newest entries, those before `before`, or what came after `after`. null when what stood
    * before `after` is not so any more, as somebody went back to an earlier message: read the newest again. With `turn` the
-   * newest go back to where the last turn began, if that is not too far.
+   * newest go back to where the last turn began, if that is not too far. With `files` a turn that ends tells what it
+   * changed, for which more of the record is read.
    */
-  read(record: string, from?: { before?: string; turn?: boolean } | { after: string }): Promise<Stretch | null>;
+  read(record: string, from?: ({ before?: string; turn?: boolean } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<string | null>;
   /** Another one whenever the record has changed: cheap enough to ask of every candidate, every second. */
@@ -145,4 +167,6 @@ export interface Stretch {
   background?: true | "unknown";
   /** When it goes on by itself, as its last turn set. */
   wakes?: number;
+  /** The model and the effort as these lines say them last. */
+  runs?: Runs;
 }

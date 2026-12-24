@@ -1,9 +1,15 @@
 import type { Changes, Failure, Folder, Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 import { linkTo } from "../pcs.ts";
+import { fetch } from "../way.ts";
 import { isLocalPage } from "./pages.ts";
 
-const WHOLE = /^(?:[\\/~]|[a-z]:)/i;
+/** Git's letter for what happened to a file, where it is more than a change, and its colour. */
+export const SIGNS: Partial<Record<Changes["files"][number]["what"], [letter: string, tint: string]>> = {
+  new: ["U", "text-done"], added: ["A", "text-done"], renamed: ["R", "text-dim"], deleted: ["D", "text-blocked"], conflict: ["!", "text-blocked"],
+};
+
+const WHOLE = /^(?:[\\/]|~(?:[\\/]|$)|[a-z]:(?:[\\/]|$))/i;
 
 const linkToNamed = (pc: PcView, pane: string, named: string): string => linkTo(pc, pane, `file/${encodeURIComponent((/^\.{1,2}$/.test(named) ? `./${named}` : named).replace(/\p{Surrogate}/gu, "\uFFFD"))}`);
 /** The address of the box that shows `path`; one that begins nowhere is from the folder of the pane. A file may be named `notes:12`, which is no line of `notes`. */
@@ -17,6 +23,11 @@ export const addressOf = (pc: PcView, pane: string, named: string, folder = ""):
 export function placed(at: string): { path: string; line: number | null } {
   const [, path, colon, hash] = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(at) ?? [];
   return path === undefined ? { path: at, line: null } : { path, line: Number(colon ?? hash) };
+}
+/** The file a link leads to, without the heading in it. What stays: a line, `a.ts#L12`, and names with the sign in them, `C#/a.md` and `notes#1.md`. */
+export function withoutPart(link: string): string {
+  const at = link.lastIndexOf("#");
+  return at >= 0 && /\.[a-z\d]{1,8}$/i.test(link.slice(0, at)) && !/[\\/]|^L\d+(?:-L?\d+)?$/.test(link.slice(at + 1)) ? link.slice(0, at) : link;
 }
 /** Without the slashes at its end, but for one that is all there is. A pattern would take minutes over a name of a hundred thousand slashes. */
 function bare(path: string): string {

@@ -4,7 +4,7 @@ import type { Changes } from "../../protocol/v1.ts";
 import type { Token } from "../chat/code.tsx";
 import { TOOL } from "../parts.tsx";
 import { t } from "../words.ts";
-import { folderOf, linkToFile, nameOf, patchOf, read } from "./files.ts";
+import { folderOf, linkToFile, nameOf, patchOf, read, SIGNS } from "./files.ts";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
 import { type Line, Lines, Parts } from "./lines.tsx";
 import { type Hunk, hunksOf } from "./patch.ts";
@@ -12,10 +12,6 @@ import { Source, useColours } from "./source.tsx";
 import { useChanges } from "./use-changes.ts";
 
 type Changed = Changes["files"][number];
-/** Git's letter for what happened to a file, where it is more than a change, and its colour. */
-const SIGNS: Partial<Record<Changed["what"], [letter: string, tint: string]>> = {
-  new: ["U", "text-done"], added: ["A", "text-done"], renamed: ["R", "text-dim"], deleted: ["D", "text-blocked"], conflict: ["!", "text-blocked"],
-};
 const why = (code: string): string => t.noFile[code as keyof typeof t.noFile] ?? t.noFile.failed;
 
 /** What changed in the pane's repository, now or since the branch began: the files, and the lines of the one that is chosen. */
@@ -40,7 +36,7 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
           {on && one.what !== "deleted" && <a className={`${TOOL} size-8 text-dim`} href={href} aria-label={t.openFile(nameOf(one.path))} title={t.openFile(nameOf(one.path))}><ExternalLink size={14} /></a>}
         </li>;
       })}{changes.cut && <li className="p-2 text-sm text-dim">{t.andMore}</li>}</ul>
-      <Patch key={`${changes.from}|${file.path}`} pc={pc} pane={pane} changes={changes} file={file} />
+      <Patch key={JSON.stringify([changes.from, file.was, file.path])} pc={pc} pane={pane} changes={changes} file={file} />
     </>}
   </Frame>;
 }

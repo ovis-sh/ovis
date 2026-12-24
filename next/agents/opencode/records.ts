@@ -1,31 +1,34 @@
 import { Database } from "bun:sqlite";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Records, Stretch } from "../agent.ts";
-import { givenOf, type Json, type Line, PAGE, stretch, type Told } from "../jsonl.ts";
+import { homedir } from "../homes.ts";
+import { endedOf, givenOf, type Json, type Line, type NoteKind, PAGE, patched, rowsBefore, stretch, type Told } from "../jsonl.ts";
 
 /**
  * OpenCode 2 keeps all conversations in one database. A message is a row, counted up in `seq`, which is never given
  * twice; the answer being written is changed in its row. `/undo` hides the rows from a message on, and the next message
  * removes them. A record is named `<database>#<conversation>`.
  */
-const STORE = resolve(process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share"), "opencode", process.env["OPENCODE_DB"] || "opencode.db");
+export const storeOf = (): string => resolve(folderOf(), process.env["OPENCODE_DB"] || "opencode.db");
+/** The folder of all it keeps, wherever its database is. */
+export const folderOf = (): string => join(process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share"), "opencode");
 
 const of: Records["of"] = ({ folder, processes, session }) => {
   try {
-    using store = new Database(STORE, { readonly: true });
+    const path = storeOf();
+    using store = new Database(path, { readonly: true });
     const argv = processes.flatMap(({ argv }) => argv), named = [session, ...argv.filter((_, at) => /^(?:-s|--session)$/.test(argv[at - 1] ?? ""))];
     const rows = store.query<{ id: string }, [string, string]>(
       "SELECT id FROM session_v2 ORDER BY id IN (SELECT value FROM json_each(?)) DESC, directory = ? DESC, parent_id IS NULL DESC, time_updated DESC LIMIT 40",
     ).all(JSON.stringify(named), folder);
-    return Promise.resolve(rows.map(({ id }) => `${STORE}#${id}`));
+    return Promise.resolve(rows.map(({ id }) => `${path}#${id}`));
   } catch { return Promise.resolve([]); }
 };
 
 /** What a row says to a person. A call is told where it stands, its answer after all else, so that each keeps its place. */
 function tell(line: Json): Told[] {
   const at: number | null = line["time"]?.created ?? null;
-  const note = (text: unknown): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: text.trim() }] : [];
+  const note = (text: unknown, kind: NoteKind = {}): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: text.trim(), ...kind }] : [];
   switch (line["type"]) {
     case "user": {
       const text: string = line["metadata"]?.displayText ?? line["text"] ?? "", files = ((line["files"] ?? []) as Json[]).map((file) => String(file["name"] ?? file["mime"] ?? "file"));
@@ -35,22 +38,33 @@ function tell(line: Json): Told[] {
       const content = (line["content"] ?? []) as Json[];
       return [
         ...content.map((block): Told => block["type"] === "tool"
-          ? { type: "call", at: block["time"]?.created ?? at, call: block["id"], name: block["name"], input: block["state"]?.input ?? {} }
+          ? { type: "call", at: block["time"]?.created ?? at, call: block["id"], name: block["name"], input: block["state"]?.input ?? {}, edits: editedBy(block, line["folder"]) }
           : { type: block["type"] === "reasoning" ? "thinking" : "text", at, text: block["text"] ?? "" }),
-        ...content.flatMap(({ id, state }): Told[] => state?.status === "completed" ? [{ type: "answer", call: id, ok: !state.metadata?.exit, text: outputOf(state) }]
+        ...content.flatMap(({ id, name, state }): Told[] => state?.status === "completed" ? [{ type: "answer", call: id, ok: !state.metadata?.exit, text: outputOf(state), ...name === "write" && outputOf(state).startsWith("Created file ") && { edits: "added" as const } }]
           : state?.status === "error" ? [{ type: "answer", call: id, ok: false, text: state.error?.message ?? "" }] : []),
         ...line["error"]?.type === "aborted" ? [] : note(line["error"]?.message).map((told) => ({ ...told, failed: true as const })),
+        ...line["time"]?.completed && line["finish"] !== "tool-calls" ? [{ type: "over" as const }] : [],
       ];
     }
     // a command of the person's own, behind `!`
-    case "shell": return [{ type: "user", at, text: `! ${line["command"]}`, files: [] }, ...note(line["output"]?.output)];
+    case "shell": return [{ type: "user", at, text: `! ${line["command"]}`, files: [] }, ...note(line["output"]?.output, { of: "output" })];
     // what woke the model: work in the background that ended. The person's own command comes this way too, and was told
     case "synthetic": return line["metadata"]?.source === "shell" && line["metadata"].jobID === undefined ? []
-      : note([line["description"], String(line["text"] ?? "").replace(/^\s*<(shell|subagent)\b[^>]*>([^]*)<\/\1>\s*$/, "$2").trim()].filter(Boolean).join("\n"));
-    case "compaction": return line["status"] === "completed" ? note(`Conversation summarized\n\n${line["summary"] ?? ""}`) : [];
+      : line["description"] || line["text"] ? [{ type: "note", at, text: String(line["text"] ?? "").replace(/^\s*<(shell|subagent)\b[^>]*>([^]*)<\/\1>\s*$/, "$2").trim(), of: "task", ...line["description"] && { title: line["description"] }, .../^(?:error|cancelled)$/.test(line["metadata"]?.state) && endedOf(line["metadata"].state) }] : [];
+    case "compaction": return line["status"] === "completed" ? [{ type: "note", at, text: String(line["summary"] ?? "").trim(), of: "summary" }] : [];
     default: return [];
   }
 }
+/** Its patch names the files as seen from the conversation's folder, one that moved only by where it is now; an edit names them as the model did. */
+const editedBy = ({ name, state }: Json, folder: string): unknown[] | undefined => {
+  const whole = (path: unknown): unknown => typeof path === "string" ? resolve(folder, path) : path;
+  if (!/patch$/.test(name)) return /^(?:edit|write|multiedit)$/.test(name) ? [whole(state?.input?.path ?? state?.input?.filePath)] : undefined;
+  const moves = new Map(Array.from(String(state?.input?.patchText).matchAll(/^\*\*\* Update File: (.+)\r?\n\*\*\* Move to: (.+)$/gm), ([, from, to]) => [whole(to!.trim()), whole(from!.trim())]));
+  return ((state?.metadata?.files ?? []) as Json[]).flatMap(({ type, status, movePath, filePath, file }) => {
+    const now = whole(movePath ?? file ?? filePath);
+    return patched(status ?? type, status === "modified" && moves.get(now) || whole(filePath ?? file), now);
+  });
+};
 const outputOf = (state: Json): string => ((state["content"] ?? []) as Json[]).map((item) => item["type"] === "text" ? item["text"] : `[${item["type"]}]`).join("\n");
 
 interface Row { id: string; seq: number; type: string; data: string }
@@ -58,7 +72,8 @@ interface Row { id: string; seq: number; type: string; data: string }
 function conversation<Result>(record: string, read: (rows: (from: number, to: number, most: number) => Line[]) => Result): Result {
   const cut = record.lastIndexOf("#"), id = record.slice(cut + 1);
   using store = new Database(record.slice(0, cut), { readonly: true });
-  const undone = JSON.parse(store.query<{ revert: string | null }, [string]>("SELECT revert FROM session_v2 WHERE id = ?").get(id)?.revert ?? "null")?.messageID as string | undefined;
+  const session = store.query<{ revert: string | null; directory: string }, [string]>("SELECT revert, directory FROM session_v2 WHERE id = ?").get(id);
+  const undone = JSON.parse(session?.revert ?? "null")?.messageID as string | undefined;
   const end = undone && store.query<{ seq: number }, [string]>("SELECT seq FROM session_message WHERE id = ?").get(undone)?.seq || Infinity;
   const apart = store.query("SELECT 1 FROM sqlite_master WHERE name = 'session_part'").get() !== null;
   const line = ({ id: message, seq, type, data }: Row): Line => {
@@ -68,7 +83,7 @@ function conversation<Result>(record: string, read: (rows: (from: number, to: nu
       const parts = store.query<{ data: string }, [string]>("SELECT data FROM session_part WHERE message_id = ? ORDER BY ordinal").all(message);
       value["content"] = [...parts.map((part) => JSON.parse(part.data) as Json), ...value["content"] ?? []];
     }
-    return { at: seq, end: seq + 1, value: { ...value, type } };
+    return { at: seq, end: seq + 1, value: { ...value, type, folder: session?.directory ?? "/" } };
   };
   return read((from, to, most) => store.query<Row, [string, number, number, number]>(
     "SELECT id, seq, type, data FROM session_message WHERE session_id = ? AND seq >= ? AND seq < ? ORDER BY seq DESC LIMIT ?",
@@ -79,7 +94,7 @@ export const records: Records = {
   of,
   read: (record, from = {}) => Promise.resolve(conversation(record, (rows) => {
     const page = (lines: readonly Line[], before: string | null, next = 0, seen = -1): Stretch => {
-      const last = lines.at(-1), told = stretch(lines, tell, before, last?.end ?? next);
+      const last = lines.at(-1), told = stretch(lines, tell, before, last?.end ?? next, rowsBefore(lines, tell, rows, from));
       // the answer still being written is read again
       const writing = last?.value["type"] === "assistant" && !last.value["time"]?.completed ? last.at : Infinity;
       return { ...told, after: `${Math.min(Number(told.after), writing)}.${last?.at ?? seen}` };

@@ -3,7 +3,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Running } from "../agent.ts";
-import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
+import { modelOf } from "./models.ts";
+import { type Json, jsonlRecords, patched, type Told } from "../jsonl.ts";
 
 const HOME = process.env["CODEX_HOME"] ?? join(homedir(), ".codex");
 
@@ -23,21 +24,35 @@ function newest({ folder, processes, session }: Running): string[] {
 /** What Codex tells the model in the person's place. */
 const CONTEXT = /^\s*(?:# AGENTS\.md instructions[^]*<\/INSTRUCTIONS>\s*$|<(?:environment_context|permissions instructions|turn_aborted|subagent_notification|skill|image|\/image|user_instructions)\b)/;
 
+const ASIDE = "request_user_input_async";
+const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", edits: Object.entries(changes).flatMap(([path, { type, move_path }]) => patched(type, path, move_path)) }];
+
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null, payload: Json = line["payload"] ?? {};
   const note = (text: unknown): Told[] => typeof text === "string" && text ? [{ type: "note", at, text }] : [];
   const text = (type: "text" | "thinking", words: string): Told[] => words.trim() ? [{ type, at, text: words.trim() }] : [];
-  if (line["type"] === "compacted") return note("Context compacted");
+  if (line["type"] === "compacted") return [{ type: "note", at, text: "", of: "summary" }];
   // going back to an earlier message goes on in a new file, which begins there
   if (line["type"] === "session_meta") return payload["history_base"] ? note("Conversation reverted to this point") : [];
+  if (line["type"] === "turn_context") return [{ type: "runs", runs: { model: modelOf(payload["model"]), effort: payload["effort"] ?? null } }];
   switch (payload["type"]) {
-    case "turn_aborted": return note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null);
-    case "task_complete": return note(payload["error"]?.message).map((told) => ({ ...told, failed: true }));
+    case "turn_aborted": return [...note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null).map((told) => ({ ...told, of: "stop" as const })), { type: "over" }];
+    case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }];
     case "reasoning": return text("thinking", textOf(payload["summary"]));
     case "message": return payload["role"] === "user" ? said(payload["content"], at)
       : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", textOf(payload["content"])) : [];
+    case "item_completed": {
+      const item: Json = payload["item"] ?? {};
+      if (item["type"] === "FileChange" && item["status"] === "completed") return editedBy(item["changes"]);
+      // what it says while its turn goes on. What it asks then is told with the call
+      return item["delivery"] === "async" && !item["questions"] ? text("text", textOf(item["content"])) : [];
+    }
+    // the same in a conversation that an older Codex began
+    case "patch_apply_end": return payload["success"] ? editedBy(payload["changes"]) : [];
     case "function_call": case "custom_tool_call": {
       const input = inputOf(payload["arguments"] ?? payload["input"]);
+      // a question it goes on without: a message answers it
+      if (payload["name"] === ASIDE) return text("text", ((input["questions"] ?? []) as Json[]).map(({ title, options }) => [title, ...(options ?? []).map((option: string) => `- ${option}`)].join("\n")).join("\n\n")).map((told) => ({ ...told, call: payload["call_id"] }));
       return [{ type: "call", at, call: payload["call_id"], name: payload["name"], input }];
     }
     case "function_call_output": case "custom_tool_call_output": {
@@ -51,13 +66,14 @@ function tell(line: Json): Told[] {
 function said(content: unknown, at: number | null): Told[] {
   const words = (Array.isArray(content) ? content : []).map((part) => String(part.text ?? "")).filter((part) => !CONTEXT.test(part)).join("\n").trim();
   const [, command, result] = /^<user_shell_command>\s*<command>\n([\s\S]*?)\n<\/command>\s*<result>\n([\s\S]*?)\s*<\/result>/.exec(words) ?? [];
-  if (command) return [{ type: "user", at, text: `! ${command}`, files: [] }, { type: "note", at, text: result! }];
+  if (command) return [{ type: "user", at, text: `! ${command}`, files: [] }, { type: "note", at, text: result!.replace(/^Exit code: 0\nDuration: [^\n]*\nOutput:\n/, ""), of: "output" }];
   const [, reply] = /^<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>$/.exec(words) ?? [];
   let answers = words;
   try {
     if (reply) answers = (JSON.parse(reply) as { answer?: string }[]).map(({ answer }) => answer ?? "").join("\n");
   } catch { /* somebody's own words after all */ }
-  return answers ? [{ type: "user", at, text: answers, files: [] }] : [];
+  // the answer to what it asked by the way begins no turn
+  return answers ? [{ type: "user", at, text: answers, files: [], ...reply && { during: true } }] : [];
 }
 
 /** What a tool was given: JSON, or a script or a patch as it is. */

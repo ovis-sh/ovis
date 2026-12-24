@@ -8,13 +8,13 @@ import { records } from "./records.ts";
 
 const file = join(mkdtempSync(join(tmpdir(), "opencode-")), "opencode.db"), record = `${file}#ses_1`;
 const store = new Database(file);
-store.run("CREATE TABLE session_v2 (id TEXT, revert TEXT)");
+store.run("CREATE TABLE session_v2 (id TEXT, revert TEXT, directory TEXT)");
 store.run("CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT)");
 const row = (seq: number, type: string, data: Json): void => { store.run("INSERT INTO session_message VALUES (?, 'ses_1', ?, ?, ?)", [`msg_${seq}`, type, seq, JSON.stringify(data)]); };
 beforeEach(() => {
   store.run("DELETE FROM session_message");
   store.run("DELETE FROM session_v2");
-  store.run("INSERT INTO session_v2 VALUES ('ses_1', NULL)");
+  store.run("INSERT INTO session_v2 VALUES ('ses_1', NULL, '/shop')");
   row(1, "user", { text: "build it" });
 });
 const shell = (status: string, command: string): Json => ({
@@ -30,6 +30,15 @@ it("tells a call again under its id once it has ended, beside another that still
   expect(next.entries).toMatchObject([{ id: "2.0", ok: true }, { id: "2.1", ok: false }, { id: "2.2", text: "It broke" }]);
   expect((await records.read(record, { after: next.after }))!.entries).toEqual([]);
   expect(await records.detail(record, "2.0")).toBe("command: make\n\ndone");
+});
+
+it("tells which files a turn changed once it is over, wherever reading began", async () => {
+  const edit = (name: string, input: Json, status = "completed", metadata: Json = {}): Json => ({ type: "tool", id: `${name}${status}`, name, state: { status, input, metadata, content: [] } });
+  row(2, "assistant", { time: { completed: 5 }, finish: "tool-calls", content: [{ ...edit("write", {}), state: { status: "completed", input: { path: "/shop/a.ts" }, content: [{ type: "text", text: "Created file successfully: a.ts" }] } }, edit("edit", { path: "/shop/not.ts" }, "error"), edit("patch", { patchText: "*** Begin Patch\n*** Update File: old.ts\n*** Move to: b.ts\n*** Update File: older.ts\n*** Move to: by.ts\n*** Delete File: by.ts\n" }, "completed", { files: [{ file: "b.ts", status: "modified" }, { file: "by.ts", status: "modified" }, { file: "by.ts", status: "deleted" }, { file: "src/c.ts", status: "added" }] })] });
+  const { entries, after } = (await records.read(record, { files: true }))!;
+  expect(entries.some(({ type }) => type === "files")).toBe(false);
+  row(3, "assistant", { time: { completed: 6 }, finish: "stop", content: [{ type: "text", text: "Done" }] });
+  expect((await records.read(record, { after, files: true }))!.entries).toMatchObject([{ text: "Done" }, { type: "files", changed: ["/shop/a.ts", "/shop/old.ts", "/shop/b.ts", "/shop/older.ts", "/shop/src/c.ts"], added: ["/shop/a.ts", "/shop/b.ts", "/shop/src/c.ts"], deleted: ["/shop/old.ts", "/shop/older.ts"] }]);
 });
 
 it("has another mark after each change, also of a row or of what was taken back, and else the same", async () => {

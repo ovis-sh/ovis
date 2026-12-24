@@ -11,6 +11,7 @@ import { ClientConnectionLog } from "./routes/client-connection-log.ts";
 import { RequestLog } from "./routes/request-log.ts";
 import { AuditLog } from "./services/access/audit-log.ts";
 import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
+import { nextPcs } from "./services/machines/next-pcs.ts";
 import { randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
 import { accessSync, chmodSync, constants, lstatSync, rmSync, statSync } from "node:fs";
@@ -699,12 +700,21 @@ export function createServer(
   stoppedSessions.start();
   const services: RequestServices = {
     next: nextOvis(stateDir, {
+      usage() {
+        const { showUsage } = preferences.get().settings;
+        return typeof showUsage === "boolean" ? showUsage : null;
+      },
       hidden() {
-        const skipped = preferences.get().settings.showUsage ? skippedAccounts() : null;
+        const skipped = skippedAccounts();
         return removedReadable ? skipped : null;
+      },
+      order: () => {
+        const saved: unknown = preferences.get().settings.usageOrder;
+        return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : [];
       },
       access: alertAccess(devices),
       muted: (pane) => paneAlertsMuted(preferences.get().muted_panes, LOCAL_MACHINE, pane),
+      others: () => machines ? nextPcs(machines) : [],
     }),
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({

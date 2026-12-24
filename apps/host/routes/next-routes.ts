@@ -1,8 +1,9 @@
 import { jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { connectionData } from "../core/index.ts";
-import { isNextApi } from "../services/access/auth.ts";
+import { nextPath } from "../services/access/auth.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
+import { passOn, passOnSocket } from "../services/machines/next-pcs.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 /** Who has no device of their own here: let in because nothing on this PC is locked. */
@@ -13,20 +14,30 @@ export const alertAccess = (devices: Pick<DeviceStore, "gated" | "failsClosed" |
   owner === null || (owner === OPEN && !devices.gated) ? "all" : owner === OPEN || devices.failsClosed || !devices.has(owner) ? null : devices.canDrive(owner) ? "all" : "watch";
 
 /**
- * The one door from this host to the new Ovis (next/server). Who may come in is decided before it, as for every route
- * here; next/ itself knows neither devices nor tokens.
+ * The one door from this host to the new Ovis (next/server), of this PC or behind `/pc/:id` of another one. Who may come
+ * in is decided before it, as for every route here; next/ itself knows neither devices nor tokens.
  */
 export function nextRoutes({ request, url, pathname, ctx, permissions }: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
-  const { next, devices } = ctx.services;
-  if (!isNextApi(pathname)) return NO_ROUTE;
-  setRequestRoute("/v1");
-  if (next === null) return jsonResponse({ error: { code: "not_found", message: "This server shows another machine's terminals" } }, 404);
+  const { next, devices, core: { machines } } = ctx.services, path = nextPath(pathname);
+  if (path === null) return NO_ROUTE;
+  const pc = pathname === path ? null : pathname.split("/")[2]!;
+  setRequestRoute(pc === null ? "/v1" : "/pc/:id/v1");
+  if (next === null) return failure(404, "not_found", "This server shows another machine's terminals");
   // only `upgrade` knows whether it can be one: what comes through the relay has no header that says so
-  const relay = next.socket(url, !permissions.readOnly);
-  if (relay) {
-    if (!sameOrigin(request)) return jsonResponse({ error: { code: "invalid_origin", message: "Another page asks for this" } }, 403);
-    if (ctx.upgrade(request, { data: connectionData({ relay, ...permissions.terminalGrant() }) })) return undefined;
-  }
+  const relay = pc === null ? next.socket(url, !permissions.readOnly)
+    : machines && isTerminal(path) ? passOnSocket(machines, pc, path + url.search, permissions.readOnly) : null;
+  // nor does another page draw a file of another PC, which cannot see who asks
+  if ((relay || pc !== null) && !sameOrigin(request)) return failure(403, "invalid_origin", "Another page asks for this");
+  if (relay && ctx.upgrade(request, { data: connectionData({ relay, ...permissions.terminalGrant() }) })) return undefined;
   ctx.timeout(request, 60);
-  return next.fetch(request, permissions.streamLifetime(devices), permissions.alertOwner === undefined ? OPEN : permissions.alertOwner).then((answer) => answer ?? NO_ROUTE);
+  const until = permissions.streamLifetime(devices);
+  if (pc !== null) {
+    // a device of this PC is called by this PC, about every PC of the list: another one does not know whom to stop calling, nor who is here
+    if (path === "/v1/alerts" || path === "/v1/here" || !machines) return failure(404, "not_found", "Only this PC itself has that");
+    return passOn(machines, pc, path + url.search, request, permissions.readOnly, until);
+  }
+  return next.fetch(request, until, permissions.alertOwner === undefined ? OPEN : permissions.alertOwner, !permissions.readOnly).then((answer) => answer ?? NO_ROUTE);
 }
+
+const failure = (status: number, code: string, message: string): Response => jsonResponse({ error: { code, message } }, status);
+const isTerminal = (path: string): boolean => /^\/v1\/panes\/[^/]+\/terminal$/.test(path);

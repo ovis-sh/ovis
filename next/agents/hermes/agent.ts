@@ -8,4 +8,6 @@ export const hermes: Agent = {
   question, press, input, stop,
   // before 0.23 it stays in the line: only `/queue` keeps one there
   queueKey: "tab", records,
+  // "<name> · <model> · <folder>"
+  topic: (title) => title.split(" · ").slice(0, -2).join(" · ") || null,
 };
