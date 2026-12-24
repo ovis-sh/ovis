@@ -1219,6 +1219,11 @@ export const WAYS: Ways = {
     await write(page, "이어서 해줘");
     await until(() => pcs.get("mini")!.typed.length === 1);
     equal(pc.typed.length, 0);
+    // what was kept of it says later on which PC it is
+    await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const [store] = target.result.objectStoreNames, asked = target.result.transaction(store).objectStore(store).getKey("pc:/pc/mini");
+      asked.onsuccess = () => { target.result.close(); done(asked.result !== undefined); };
+    }; })`));
     // its own way is gone. The list shows it by that all the same, and an address through the page's PC still opens it
     await page.evaluate("sessionStorage.closed = '1'");
     pcs.get("mini")!.cut();

@@ -138,8 +138,8 @@ async function start(): Promise<void> {
   createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
 }
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other
-const opened = ["/pane/:pane", "/pc/:pc/pane/:pane"].map((pattern) => match(pattern, screenAt(location.href).slice(HOME.length))).find((at) => at !== null);
-if (opened) { fetchChat(); askAhead(opened["pc"] === undefined ? "" : `/pc/${encodeURIComponent(opened["pc"])}`, opened["pane"]!); }
+const opened = match("/pane/:pane", screenAt(location.href).slice(HOME.length));
+if (opened) { fetchChat(); askAhead(opened["pc"]!, opened["pane"]!); }
 void start();
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come
