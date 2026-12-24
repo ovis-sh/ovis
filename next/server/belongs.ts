@@ -15,9 +15,10 @@ const LONG = 12, HEAD = 40;
  * of two records begin alike, a place is only that one's which goes on there as the terminal does. `known` is the one
  * that agreed last, `just` when that was only a moment ago. `ahead`: it is `known`, though a fork of it has more of what is
  * there. `thin`: so little speaks for it that the program itself knows better, where it tells. `said` stands in the line for
- * messages and is no evidence: any conversation may have had the same words.
+ * messages and is no evidence: any conversation may have had the same words. `named`: herdr names the first of
+ * them. That is no word against the known one, as Codex names another only once something is said in it, and a fork never.
  */
-export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = ""): { at: number; ahead: boolean; thin: boolean } {
+export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = "", named = false): { at: number; ahead: boolean; thin: boolean } {
   const rows = terminal.split("\n").map(bare).filter(Boolean), text = rows.join("");
   let length = 0;
   const starts = rows.map((row) => (length += row.length) - row.length);
@@ -34,9 +35,21 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     }
     return [best, most];
   };
+  /**
+   * That of a line which began above the terminal, whose first or second row then goes on in the middle of it: in the first
+   * Codex keeps what was asked. How that row goes on and how the line ends are enough, as a link between may be drawn otherwise.
+   */
+  const rest = (line: string): [at: number, much: number] => {
+    const end = line.length > HEAD ? text.lastIndexOf(line.slice(-HEAD)) : -1, at = starts.slice(0, 2).find((row) => row <= end && line.includes(text.slice(row, row + HEAD)));
+    return at === undefined ? [-1, 0] : [at, end + HEAD - at];
+  };
+  const likely = known < 0 && named ? 0 : known;
   const top = new Map<number, number>(), unsent = said.split("\n").map(bare);
-  const found = records.map((lines) => {
+  const found = records.map((lines, index) => {
     const newest = [...new Set(lines.map(bare).filter(Boolean).reverse())].slice(0, NEWEST).filter((line) => !unsent.includes(line)), stand = newest.map(place), places = new Map<number, number>();
+    // other lines may end like it, so that counts only for the likely one, and only where all that came later is there
+    const above = index === likely ? stand.findIndex(([at]) => at < 0) : -1;
+    if (above >= 0) stand[above] = rest(newest[above]!);
     for (const [at, much] of stand) {
       if (at < 0) continue;
       places.set(at, Math.max(much, places.get(at) ?? 0));
@@ -47,10 +60,10 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     const fit = Math.min(rows.length, newest.filter((line) => (room -= line.length) >= 0).length);
     return { all: newest.length, fit, places, ends: stand[0] !== undefined && stand[0][0] >= 0, last: newest[0]?.length ?? 0 };
   });
-  const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST);
+  const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST), alone = found.filter(({ places }) => places.has(lowest[0]!)).length === 1;
   /** Where the newest lines are the same, as of two agents that gave the same long answer: in how many places they stand with those before them. */
   const older = (index: number, least = 1): number => new Set([...new Set(records[index]!.map(bare))].flatMap((line) => line.length >= least && !unsent.includes(line) ? place(line)[0] : []).filter((at) => at >= 0)).size;
-  let best = -1, most = [0, 0, 0], agrees = false;
+  let best = -1, most = [0, 0, 0, 0, 0], agrees = false;
   for (const [index, { all, fit, ends, last, places }] of found.entries()) {
     // a third of them, where two or more have room. Or the very last one with another, or alone where it is a long one of the
     // known record: a diagram is drawn as no record has it, and may push the rest away
@@ -59,8 +72,10 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     const own = [...places].flatMap(([at, much]) => much === top.get(at) ? [at] : []);
     if (own.length === 0) continue;
     if (index === known) agrees = true;
-    // then how many there are, and how few are missing. Of two that say the same it is the known one, then the likelier, which comes first
-    const here = [lowest.filter((at) => own.includes(at)).length, own.length, own.length / all];
+    // then whether all of it is there and it alone has the lowest, as a fork in which the last words were said again. Then how many
+    // there are, then whether it ends there and is known and named, then how few are missing. Of two that say the same it is the
+    // known one, then the likelier, which comes first
+    const here = [lowest.filter((at) => own.includes(at)).length, Number(alone && places.size === all && own.includes(lowest[0]!)), own.length, Number(ends && named && index === 0 && index === known), own.length / all];
     const differs = here.findIndex((value, at) => value !== most[at]);
     if (differs < 0 ? older(index) + (index === known ? 0.5 : 0) > older(best) : here[differs]! > most[differs]!) { best = index; most = here; }
   }

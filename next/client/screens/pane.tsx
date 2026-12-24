@@ -8,7 +8,7 @@ import { NO_PAGE } from "../box/pages.ts";
 import { change, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
-import { copy } from "../copy.ts";
+import { copyTold } from "../copy.ts";
 import { useLeft } from "../drafts.ts";
 import { go } from "../go.ts";
 import { Held } from "../held.tsx";
@@ -136,7 +136,7 @@ export function PaneScreen(props: ScreenProps) {
       ],
       { icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, `web/${NO_PAGE}`) },
       ...workspace && !pc.watch ? [{ icon: Plus, label: t.newHere, href: linkToNew(pc, workspace.id) }] : [],
-      { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
+      { icon: Link, label: t.copyLink, act: () => void copyTold(location.href, "link") },
       FIRST_HERE ? { icon: Undo2, label: t.toEarlier, act: () => leaveFor(today(address, pane.own ?? pane.id, shown || "chat")) } : { icon: ExternalLink, label: t.openInOld, href: today(address, pane.own ?? pane.id, shown || "chat") },
       ...narrow && pulls ? pullChoices(pulls) : [],
       ...workspace && !workspace.loose && !pc.watch ? [{ icon: X, label: t.closeWorkspace, ends: true as const, act: () => setClosing(home) }] : [],
