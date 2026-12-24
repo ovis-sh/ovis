@@ -9,17 +9,22 @@ let changed = (): void => {};
 /** How many things lie over the screen that a phone's back closes first (`useBack`). */
 export const overlays = (): number => (history.state as { over?: number } | null)?.over ?? 0;
 
-/** Goes to a screen; with `replace` it is another face of the same place. */
-export function go(href: string, replace = false): void {
+/** Whether the screen shown came by itself, to somebody who may type elsewhere: it takes no keyboard. */
+export const cameAlone = (): boolean => alone;
+let alone = false;
+
+/** Goes to a screen; with `replace` it is another face of the same place. `byItself`: nobody asked for it. */
+export function go(href: string, replace = false, byItself = false): void {
   const screen = screenAt(href), here = screenAt(location.href);
   if (leaving || screen === here) return;
   // what lies over this screen goes first, and its places in the history with it
   const over = overlays();
   if (over) {
     leaving = true;
-    addEventListener("popstate", () => go(href, replace), { once: true });
+    addEventListener("popstate", () => go(href, replace, byItself), { once: true });
     return history.go(-over);
   }
+  alone = byItself;
   if (screen === cameFrom()) { leaving = true; return history.back(); }
   if (replace) history.replaceState(history.state, "", href); else history.pushState({ from: here }, "", href);
   changed();
@@ -34,7 +39,7 @@ export function onNavigate(tell: () => void): () => void {
     event.preventDefault();
     go(link.href, link.dataset["replace"] !== undefined);
   };
-  const moved = (): void => { leaving = false; tell(); };
+  const moved = (): void => { if (!leaving) alone = false; leaving = false; tell(); };
   document.addEventListener("click", follow);
   window.addEventListener("popstate", moved);
   return () => { document.removeEventListener("click", follow); window.removeEventListener("popstate", moved); };
