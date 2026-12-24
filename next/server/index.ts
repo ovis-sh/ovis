@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { Answer, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
@@ -21,17 +22,38 @@ export interface Next {
   fetch(request: Request, until?: Until): Promise<Response | null>;
 }
 
+/** What the host knows that next/ does not. Without it no allowance is read. */
+export interface Host {
+  /** The ids of accounts whose allowance is not to be read, null for all. */
+  hidden(): ReadonlySet<string> | null;
+  /** Folders with the host's records, beside its own one: nobody reaches into them. */
+  kept: readonly string[];
+}
+
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands)|chat(?:\/([^/]+))?)$/;
+/** Why a file was not given, not written or not compared. */
+function refusal(error: unknown): Response {
+  if (error instanceof Refused) {
+    const answer = failure(error.status, error.code, error.message);
+    if (error.tag) answer.headers.set("etag", error.tag);
+    return answer;
+  }
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === "ENOENT" || code === "ENOTDIR") return failure(404, "not_found", "There is no such file");
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return failure(403, "not_allowed", "This PC does not allow it");
+  return failure(500, "failed", "This could not be read or written");
+}
+
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands|changes)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does.
- * `hidden` are the ids of accounts whose allowance is not to be read, null for all; without it none is read.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, hidden?: () => ReadonlySet<string> | null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && hidden ? new Limits(folder, hidden) : null), files = new Files(folder ? [folder] : [])): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.hidden()) : null)): Next {
+  const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")));
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal) => Promise<Receipt> | null> = {
@@ -73,17 +95,16 @@ export function createNext(runtime: Runtime, folder: string | null = null, hidde
         parts.push(part);
       }
       return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, Buffer.concat(parts), access.signal) } });
-    } catch (error) {
-      if (error instanceof Refused) {
-        const answer = failure(error.status, error.code, error.message);
-        if (error.tag) answer.headers.set("etag", error.tag);
-        return answer;
-      }
-      const { code } = error as NodeJS.ErrnoException;
-      if (code === "ENOENT" || code === "ENOTDIR") return failure(404, "not_found", "There is no such file");
-      if (code === "EACCES" || code === "EPERM" || code === "EROFS") return failure(403, "not_allowed", "This PC does not allow it");
-      return failure(500, "failed", "The file could not be read or written");
-    } finally { done?.(); }
+    } catch (error) { return refusal(error); } finally { done?.(); }
+  }
+
+  /** What changed in the pane's repository, or in one file of it. */
+  async function changed(pane: string, asked: URLSearchParams): Promise<Response> {
+    try {
+      const { folder } = await runtime.running(pane), path = asked.get("path");
+      if (path === null) return Response.json(await changes(folder, asked.get("of") === "branch", files) satisfies Changes, { headers: { "cache-control": "no-store" } });
+      return new Response(await patch(folder, asked.get("from") ?? "", path, asked.get("was"), files), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+    } catch (error) { return refusal(error); }
   }
 
   async function commands(pane: string): Promise<Response> {
@@ -97,11 +118,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, hidde
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
-      if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
+      if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
       const pane = decodeURIComponent(id!);
+      if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
       const refused = use("POST");

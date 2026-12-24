@@ -47,7 +47,7 @@ export class Files {
 
   /** The folder's entries, or the file, whole or the part that `range` wants, `until` the right to it ends. `folder` is the pane's, for a path that begins nowhere. */
   async read(path: string, folder: string, { range = null, download = false, until }: { range?: string | null; download?: boolean; until?: Until | undefined } = {}): Promise<Response> {
-    const real = await this.#place(path, folder);
+    const real = await this.reach(path, folder);
     if ((await lstat(real)).isDirectory()) return Response.json(await list(real), { headers: { "cache-control": "no-store" } });
     const file = await this.#open(real, constants.O_RDONLY);
     let streams = false;
@@ -88,7 +88,7 @@ export class Files {
     if (!isText(text)) throw new Refused(415, "no_text", "Only text can be written here");
     // one after the other: two that began with the same text would both find it unchanged
     const saved = this.#saving.then(async () => {
-      const real = await this.#place(path, folder);
+      const real = await this.reach(path, folder);
       if (!await this.#editable(real, folder)) throw new Refused(403, "outside", "Only a file below the pane's folder can be edited");
       const file = await this.#open(real, constants.O_RDWR);
       try {
@@ -112,7 +112,7 @@ export class Files {
   }
 
   /** Where `path` really leads, if a person may go there. */
-  async #place(path: string, folder: string): Promise<string> {
+  async reach(path: string, folder: string): Promise<string> {
     const written = path === "~" ? homedir() : /^~[\\/]/.test(path) ? join(homedir(), path.slice(2)) : path;
     if (!written || /\p{Cc}/u.test(written) || (!isAbsolute(written) && !isAbsolute(folder))) throw new Refused(400, "invalid", "This is no path");
     const named = resolve(folder, written);
