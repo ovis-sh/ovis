@@ -49,8 +49,9 @@ export async function askProgram<T>([program, ...rest]: readonly string[], input
   try {
     void child.stdin.write(input);
     await child.stdin.flush();
-    let text = "";
-    for (let part; text.length < ASK_CHARS && !(part = await lines.read()).done;) {
+    let text = "", length = 0;
+    for (let part; length < ASK_CHARS && !(part = await lines.read()).done;) {
+      length += part.value.length;
       const whole = (text + part.value).split("\n");
       text = whole.pop()!;
       for (const line of whole) {
@@ -73,7 +74,7 @@ export function keptList<T>(ask: () => Promise<T | null>): () => Promise<T | nul
   return () => {
     if (known && Date.now() < known.until) return known.list;
     const now = known = { list: ask(), until: Date.now() + KEPT_MS };
-    void now.list.then((list) => { if (!list) now.until = Date.now() + MISSED_MS; });
+    void now.list.then((list) => { if (!list || (Array.isArray(list) && list.length === 0)) now.until = Date.now() + MISSED_MS; });
     return now.list;
   };
 }

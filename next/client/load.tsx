@@ -2,7 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { useEffect, useState } from "react";
 import type { Load } from "../protocol/v1.ts";
 import type { PcView } from "./pc.ts";
-import { pcOf } from "./pcs.ts";
+import { fetch } from "./way.ts";
 import { age, t } from "./words.ts";
 
 const EVERY_MS = 5_000;
@@ -45,12 +45,12 @@ export function PcLoad({ pc }: { pc: PcView }) {
   const memory = load.memory && load.memory.used / load.memory.size;
   const parts = [...load.cpu === null ? [] : [{ name: "CPU", part: load.cpu }], ...memory === null ? [] : [{ name: t.memory, part: memory }], ...fullest ? [{ name: t.disk, part: fullest.part }] : []];
   return <Popover.Root>
-    <Popover.Trigger className="flex h-6 min-w-0 items-center gap-2 truncate rounded-sm px-1 text-dim tabular-nums hover:bg-hover" title={t.loadOf(pcOf(pc)?.name ?? "")}>
+    <Popover.Trigger className="flex h-6 min-w-0 items-center gap-2 truncate rounded-sm px-1 text-dim tabular-nums hover:bg-hover" title={t.loadOf(pc.name)}>
       {parts.map(({ name, part }) => <span key={name} className={isHigh(part) ? "text-blocked" : ""}>{name} {percent(part)}</span>)}
     </Popover.Trigger>
     <Popover.Portal><Popover.Positioner side="top" align="start" sideOffset={6}>
       <Popover.Popup className="flex w-80 max-w-[calc(100vw-1rem)] flex-col gap-3 rounded-lg border border-hair-strong bg-pop p-3 text-xs shadow-menu outline-none">
-        <Popover.Title className="truncate text-sm font-semibold text-strong">{pcOf(pc)?.name}</Popover.Title>
+        <Popover.Title className="truncate text-sm font-semibold text-strong">{pc.name}</Popover.Title>
         {load.cpu !== null && <Bar name="CPU" part={load.cpu} note={t.cores(load.cores)} />}
         {load.memory && memory !== null && <Bar name={t.memory} part={memory} note={`${bytes(load.memory.used)} / ${bytes(load.memory.size)}`} />}
         {disks.map(({ path, part, note }) => <Bar key={path} name={disks.length > 1 ? `${t.disk} ${path}` : t.disk} part={part} note={note} />)}

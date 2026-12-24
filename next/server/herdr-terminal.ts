@@ -1,79 +1,106 @@
 import { AHEAD, type Grid, type Look, type Reader, same, type Terminal } from "./terminal.ts";
 
-/** An update of the screen as herdr's attach writes it. Between two of them stand the modes, and where the cursor is. */
+/** An update of the screen as herdr writes it. Between two of them stand the modes, and where the cursor is. */
 const BEGIN = "\x1b[?2026h", DONE = "\x1b[?2026l";
-/** What it asks the terminal it runs in, before it attaches: its answer, or 250 ms. An answer later than that is typed into the pane. */
-const ASKS = "\x1b[?1016$p\x1b[c", ANSWER = "\x1b[?1016;4$y\x1b[?1;2c", ANSWER_MS = 150;
-/** How it ends: the screen it began with is back, and its last words stand there. */
-const LEFT = "\x1b[?1049l";
+/** How a hold ends: the screen it began with is back, and its last words stand there. */
+export const LEFT = "\x1b[?1049l";
 const MODES = new RegExp(`${"\x1b"}\\[(?:\\?(\\d+)[hl]|([<>])[\\d;]*([um])|\\d* q)`, "g");
 /** The first part of a sequence whose rest is still to come. */
 const CUT = new RegExp(`${"\x1b"}(?:\\[[<=>?]?[\\d;]*[$ ]?)?$`);
+/** How long a whole screen is waited for before it is asked for again, and herdr's window needs to give its panes their sizes. */
+const AGAIN_MS = 300, LAID_OUT_MS = 250;
 /**
- * Its own key as it is pressed: plainly, in kitty's way, also with Caps Lock or Num Lock on or with its letter as text, or in xterm's. `ctrl+b q`
- * leaves it, and twice is the key itself for the program. Held or let go of, it is a key like others.
+ * How long a hold's first screen is waited for with what is typed, and then for a word that herdr did not let it in: it
+ * says so at once when it has answered, and its command waits 5 s for that answer.
  */
-const KEYS = new RegExp(`${"\x1b"}\\[20([01])~|${"\x02"}|${"\x1b"}\\[(?:(\\d+)(?:::(\\d+))?;(?:5|69|133|197)(?::1)?(?:;[\\d:]+)?u|27;5;98~)`, "g"), LEAVE = "\x02q";
-/** Kitty's way names the letter, and where it is on an English keyboard. That place counts where the letter is not Latin: ctrl+ㅠ is ctrl+b. */
-const isB = (letter: number, place: number): boolean => letter === 98 || (place === 98 && letter >= 0x370 && !/\p{Script=Latin}/u.test(String.fromCodePoint(letter)));
-/** What is typed, with that key twice, and once in a paste, where it is text. A paste and a key may come in parts. */
-function typing(): (bytes: Uint8Array) => Buffer {
-  let before = "", pasting = false;
-  return (bytes) => {
-    const text = before + Buffer.from(bytes).toString("latin1");
-    const typed = text.replace(KEYS, (key: string, edge: string | undefined, letter: string | undefined, place: string | undefined, at: number) => {
-      if (at + key.length <= before.length) return key;
-      if (edge) pasting = edge === "0";
-      if (edge || pasting || (letter && !isB(Number(letter), Number(place)))) return key;
-      // by its Latin name every herdr knows it: 0.9.3 does not go by the place
-      const own = letter ? key.replace(/\d+(?:::\d+)?(;[\d:]+)(?:;[\d:]+)?/, "98$1") : key;
-      return (at < before.length ? key : own) + own;
-    }).slice(before.length);
-    // more than any of them is long
-    before = text.slice(-32);
-    return Buffer.from(typed, "latin1");
-  };
-}
-/** How long a whole screen is waited for before it is asked for again, a size needs to reach herdr, and its window to give its panes theirs. */
-const AGAIN_MS = 300, SIZED_MS = 100, LAID_OUT_MS = 250;
+const READY_MS = 2_000, LET_IN_MS = 8_000;
 /** How often it is seen whether herdr's window has given the pane another place. */
 const LOOK_MS = 2_000;
 
+/**
+ * What a command prints is given on so, a character for each byte. `update`: it is one, of a screen of that size, and
+ * paints all of it or not. Left out where the command does not say.
+ */
+export type Took = (part: string, update?: Grid & { whole: boolean }) => void;
+
+/** One of herdr's own commands that hold a terminal open. */
+export interface Hold {
+  /** Settles once it is over, by itself or let go of, and all it had to say has been given on. */
+  over: Promise<unknown>;
+  /** Throws where the command cannot have got it. herdr has it only if it has let the command in. */
+  type(bytes: Uint8Array): void | Promise<void>;
+  size(grid: Grid): void;
+  /** Has the whole screen painted once more. */
+  paint(): void;
+  /** Goes, once all that was said to it is through. */
+  leave(): void;
+  kill(): void;
+}
+
 /** What is asked of herdr about the pane. */
 export interface Asked {
-  /** The terminal's id, and the process its size can be read from. */
-  terminal: string;
-  pid: number | null;
+  hold(grid: Grid, take: boolean, took: Took): Hold;
+  /** The size it has now. */
+  size(): Promise<Grid>;
   /** Changes when herdr's window gives the pane another place. */
   place(): Promise<string>;
 }
 
+/** herdr makes no terminal smaller. */
+const least = ({ columns, rows }: Grid): Grid => ({ columns: Math.max(4, columns), rows: Math.max(2, rows) });
+
+const PLACE = new RegExp(`${"\x1b"}\\[(\\d+);(\\d+)H`);
+/** Letters not every terminal gives the same cells: pictures, flags, and those that are newer than this program. */
+const MAYBE_TWO = /[\p{Extended_Pictographic}\p{RI}\p{Cn}]/gu;
+/** How many cells they have; those for private use, as in the prompts of shells, one each. */
+const cells = (text: string): number => Bun.stringWidth(text.replace(/\p{Co}/gu, " "));
 /**
- * The size a program's terminal has now. herdr tells only the place it has for it, which borders and a scrollbar take from.
- * `ps` knows it on every system, but takes 160 ms on a busy one.
+ * Whether an update paints every cell of a screen of this size, and none beside it: it may have been painted before the
+ * size it has now. herdr says the place of what stands after a letter that may have two cells.
  */
-const SIZE = 'stty size < "/proc/$0/fd/0" || stty size < "/dev/$(ps -o tty= -p "$0" | tr -d " ")"';
-async function sizeOf(pid: number | null): Promise<Grid> {
-  const child = Bun.spawn(["sh", "-c", SIZE, String(pid)], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-  const [rows, columns] = (await new Response(child.stdout).text()).trim().split(" ").map(Number);
-  return rows && columns ? { columns, rows } : { columns: 80, rows: 24 };
+function isWhole(update: string, { columns, rows }: Grid): boolean {
+  /** For each row the first cell after those that are painted. */
+  const next = new Map<number, number>(), parts = Buffer.from(update, "latin1").toString().split(PLACE);
+  for (let at = 1; at < parts.length; at += 3) {
+    const row = Number(parts[at]), column = Number(parts[at + 1]), text = Bun.stripANSI(parts[at + 2]!), most = cells(text.replace(MAYBE_TWO, "  "));
+    if (most === 0) continue;
+    if (row > rows || column + cells(text.replace(MAYBE_TWO, "")) > columns + 1) return false;
+    if (column <= (next.get(row) ?? 1)) next.set(row, column + most);
+  }
+  return Array.from({ length: rows }, (_, row) => next.get(row + 1) ?? 0).every((end) => end > columns);
 }
 
-/** Whether an update paints each row from its first cell, as one of the whole screen does. */
-const isWhole = (update: string, rows: number): boolean =>
-  !update.includes(`\x1b[${rows + 1};1H`) && Array.from({ length: rows }, (_, row) => `\x1b[${row + 1};1H`).every((start) => update.includes(start));
+/** herdr takes 1 MiB at once at most. What is longer goes in several, none of which ends in the middle of a letter or of a line's end. */
+export function inPieces(text: string): string[] {
+  const all: string[] = [];
+  for (let from = 0, to: number; from < text.length; from = to) {
+    to = from + 1_000_000;
+    if (to < text.length) to -= (/(?:[\xc0-\xff][\x80-\xbf]{1,3}|\r\n)$/.exec(text.slice(to - 3, to + 1))?.[0].length ?? 1) - 1;
+    all.push(text.slice(from, to));
+  }
+  return all;
+}
+const PASTE = new RegExp(`(${"\x1b"}\\[200~)([^]*?)(${"\x1b"}\\[201~)`, "g");
+/** A longer paste would be thrown away as a whole: each piece is one of its own. */
+function pastes(bytes: Uint8Array): Uint8Array {
+  if (bytes.length < 1_000_000) return bytes;
+  return Buffer.from(Buffer.from(bytes).toString("latin1").replace(PASTE, (_, begin: string, text: string, end: string) => inPieces(text).map((piece) => begin + piece + end).join("")), "latin1");
+}
 
 /**
- * A terminal of herdr 1, through its own `herdr terminal attach` on a PTY. herdr lets only one in, so it is one for all who
- * look here. It holds the terminal at a size of its own: the one somebody wants, else the one the pane had without it, which
+ * A terminal of herdr 1, through one of its own commands. herdr lets only one in, so it is one for all who look
+ * here. It holds the terminal at a size of its own: the one somebody wants, else the one the pane had without it, which
  * it also leaves behind, as herdr gives the size back only where a window of its own is open.
  */
-export async function herdrTerminal(command: readonly string[], socket: string, asked: Asked, wanted: Grid | null, take: boolean): Promise<Terminal> {
+export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boolean): Promise<Terminal> {
   /** `waits`: for a whole screen. `ahead`: what it was sent and has not read. */
   const readers = new Map<Reader, { waits: boolean; ahead: number }>();
   const modes = new Map<string, string>();
-  let [own, place] = await Promise.all([sizeOf(asked.pid), asked.place()]);
-  let grid = wanted ?? own, sized = 0, rest = "", words = "", over = false, again: ReturnType<typeof setTimeout> | undefined;
+  // in this order: a window that changes meanwhile is found to have done so. What is taken from somebody has their size
+  // until then: it is asked for once more
+  let place = take ? "" : await asked.place(), own = least(await asked.size());
+  if (wanted) wanted = least(wanted);
+  let grid = wanted ?? own, rest = "", words = "", over = false, again: ReturnType<typeof setTimeout> | undefined;
 
   const give = (reader: Reader, state: { ahead: number }, text: string): void => {
     if (!text) return;
@@ -90,10 +117,13 @@ export async function herdrTerminal(command: readonly string[], socket: string, 
       if (stack !== "<") modes.set(name, mode);
     }
   };
-  const show = (update: string): void => {
+  const show = (update: string, says?: Grid & { whole: boolean }): void => {
     ready.resolve();
+    letIn.resolve(true);
     keep(update);
-    const waiting = [...readers.values()].some(({ waits }) => waits), whole = waiting && isWhole(update, grid.rows);
+    // painted before the size it has now
+    if (says && !same(says, grid)) return;
+    const waiting = [...readers.values()].some(({ waits }) => waits), whole = waiting && (says ? says.whole : isWhole(update, grid));
     for (const [reader, state] of readers) {
       if (state.waits && whole && state.ahead <= AHEAD / 2) {
         state.waits = false;
@@ -106,7 +136,8 @@ export async function herdrTerminal(command: readonly string[], socket: string, 
       }
     }
   };
-  const took = (part: string): void => {
+  const took: Took = (part, says) => {
+    if (says) return show(part, says);
     for (rest += part; rest;) {
       const begin = rest.indexOf(BEGIN);
       if (begin === 0) {
@@ -127,71 +158,72 @@ export async function herdrTerminal(command: readonly string[], socket: string, 
     }
   };
 
-  /** Settles when it reads what is typed: before its first screen it would throw it away. */
+  /** Settles when it reads what is typed: at its start it would throw it away. No screen comes while a program stops in the middle of an update. */
   let ready = Promise.withResolvers<void>();
-  const start = (takes: boolean): Bun.Subprocess => {
-    const from = Date.now();
+  /** Settles with whether herdr let it in, as far as it says so: by a screen, or by its end without one. */
+  let letIn = Promise.withResolvers<boolean>();
+  const start = (takes: boolean): Hold => {
     // who waits for the one before looks again
     ready.resolve();
-    ready = Promise.withResolvers();
-    const silent = Promise.withResolvers<void>();
+    const { promise, resolve } = ready = Promise.withResolvers();
+    void Promise.race([promise, Bun.sleep(READY_MS)]).then(resolve);
+    const inside = letIn = Promise.withResolvers();
+    void Bun.sleep(LET_IN_MS).then(() => inside.resolve(true));
     rest = words = "";
     modes.clear();
-    const child: Bun.Subprocess = Bun.spawn([...command, "terminal", "attach", asked.terminal, ...takes ? ["--takeover"] : []], {
-      // not the pane this server may have been started from, nor its secrets
-      env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:HERDR|OVIS)_/.test(name))), HERDR_SOCKET_PATH: socket, TERM: "xterm-256color" },
-      terminal: { cols: grid.columns, rows: grid.rows, data(terminal, bytes) {
-        const text = Buffer.from(bytes).toString("latin1");
-        if (text.includes(ASKS) && Date.now() - from < ANSWER_MS) terminal.write(ANSWER);
-        took(text);
-      }, exit: () => silent.resolve() },
+    gone = false;
+    const started = asked.hold(grid, takes, took);
+    void started.over.then(() => {
+      gone = true;
+      inside.resolve(false);
+      if (!moving) end(/taken over|already has an attached client/.test(words) ? "taken" : undefined);
     });
-    // its last words may still be on their way when it is gone
-    void Promise.all([child.exited, Promise.race([silent.promise, Bun.sleep(500)])]).then(() => {
-      if (attach !== child || moving) return;
-      over = true;
-      stop();
-      ready.resolve();
-      for (const reader of readers.keys()) reader.end(/taken over|already has an attached client/.test(words) ? "taken" : undefined);
-    });
-    return child;
+    return started;
+  };
+  const end = (why?: "taken"): void => {
+    over = gone = true;
+    stop();
+    ready.resolve();
+    for (const reader of readers.keys()) reader.end(why);
   };
   const resize = (to: Grid): void => {
     grid = to;
-    sized = Date.now();
-    attach.terminal!.resize(to.columns, to.rows);
+    hold.size(to);
   };
   /** All it was typed goes through first, and its last size. It is there for a moment longer where herdr does not answer. */
   const letGo = async (): Promise<void> => {
-    const child = attach;
-    if (child.exitCode !== null) return;
+    if (gone) return;
     if (!same(grid, own)) resize(own);
-    await Bun.sleep(Math.max(0, sized + SIZED_MS - Date.now()));
-    child.terminal!.write(LEAVE);
-    const late = setTimeout(() => child.kill(), 1_000);
-    await child.exited;
+    hold.leave();
+    const late = setTimeout(() => hold.kill(), 1_000);
+    await hold.over;
     clearTimeout(late);
   };
+  /** Whether the last one is over. */
+  let gone = false;
   /** Set while there is none: it leaves, herdr gives the pane its own size back, and it comes again in that. */
   let moving: Promise<void> | undefined;
-  let attach = start(take);
+  let hold = start(take);
 
   /** Has the whole screen painted, for those who wait for one and have read what they were sent. */
   const paint = (): void => {
     clearTimeout(again);
     if (over || ![...readers.values()].some(({ waits, ahead }) => waits && ahead <= AHEAD / 2)) return;
-    if (!moving) attach.kill("SIGWINCH");
+    if (!moving) hold.paint();
     again = setTimeout(paint, AGAIN_MS);
   };
   const follow = (): void => {
     moving ??= (async () => {
+      await writing;
       await letGo();
       await Bun.sleep(LAID_OUT_MS);
-      own = await sizeOf(asked.pid);
+      // asked again at the next look where herdr did not say
+      own = await asked.size().then(least, () => { place = ""; return own; });
       if (over) return;
       grid = wanted ?? own;
       for (const state of readers.values()) state.waits = true;
-      attach = start(false);
+      // herdr's program may be away for a moment, as while it is brought up to date: who looks comes again
+      try { hold = start(false); } catch { end(); }
     })().finally(() => { moving = undefined; });
   };
   const seePlace = async (): Promise<void> => {
@@ -201,16 +233,19 @@ export async function herdrTerminal(command: readonly string[], socket: string, 
     place = now;
     follow();
   };
-  const typedAs = typing();
-  /** Settles once herdr has all that was typed. */
-  let typed: Promise<unknown> = Promise.resolve();
+  /** Settles once herdr has all that was typed; and all that was given to the hold there is, which goes no sooner. */
+  let typed: Promise<unknown> = Promise.resolve(), writing: Promise<unknown> = typed;
   const type = async (bytes: Uint8Array): Promise<void> => {
     do {
       await moving;
       await ready.promise;
     } while (moving);
-    if (over) throw new Error("herdr's attach is over");
-    attach.terminal!.write(typedAs(bytes));
+    if (over) throw new Error("herdr's terminal is over");
+    const { promise } = letIn, done = Promise.resolve(hold.type(pastes(bytes))).then(async () => {
+      if (!await promise) throw new Error("herdr did not let anybody in to type");
+    });
+    writing = done.catch(() => {});
+    await done;
   };
   const looking = setInterval(() => void seePlace(), LOOK_MS);
   const stop = (): void => {
@@ -235,11 +270,11 @@ export async function herdrTerminal(command: readonly string[], socket: string, 
     },
     type(bytes) {
       const done = type(bytes);
-      typed = Promise.allSettled([typed, done]);
+      typed = Promise.allSettled([typed, done]).then(() => {});
       return done;
     },
     size(next) {
-      wanted = next;
+      wanted = next && least(next);
       const now = wanted ?? own;
       if (over || moving || same(now, grid)) return;
       for (const state of readers.values()) state.waits = true;
