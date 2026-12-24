@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Entity, Event, Pane } from "../protocol/v1.ts";
 import { ask, type Refusal } from "./ask.ts";
@@ -63,9 +63,22 @@ describe("the list of a real runtime", () => {
     await until(() => changes().flatMap(({ put }) => put).at(-1), (last) => last?.kind === "pane" && last.status === "working" && last.title === "Stop double payments");
 
     await live.kill();
-    const lost = await until(() => events.at(-1), (event) => event?.type === "change" && event.put[0]?.kind === "pc");
-    expect(lost).toMatchObject({ put: [{ kind: "pc", problem: expect.any(String), workspaces: [expect.any(String), expect.any(String)] }], gone: [] });
+    // what was asked just then may end without an answer; from then on there is nobody to ask
+    const lost = await until(() => events.at(-1), (event) => event?.type === "change" && event.put[0]?.kind === "pc" && event.put[0].off === true);
+    expect(lost).toMatchObject({ put: [{ kind: "pc", problem: expect.any(String), off: true, workspaces: [expect.any(String), expect.any(String)] }], gone: [] });
     end();
+  }, 60_000);
+
+  it.skipIf(!LIVE[0].here)("herdr: says which terminal it could not bring back, and why", async () => {
+    await using live = await LIVE[0].start();
+    for (const folder of ["shop", "worktree"]) {
+      mkdirSync(join(live.root, folder));
+      await ask(live.socket, "workspace.create", { cwd: join(live.root, folder) });
+    }
+    rmSync(join(live.root, "worktree"), { recursive: true });
+    await live.startAnew!();
+    const { panes } = await live.runtime.read();
+    expect(panes.map(({ folder, unrestored }) => [folder.slice(live.root.length + 1).replace(" (deleted)", ""), unrestored])).toEqual([["shop", undefined], ["worktree", expect.stringMatching(/^Saved directory/)]]);
   }, 60_000);
 
   for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: says which workspaces are of one repository, on which branch, and what stands in front`, async () => {
