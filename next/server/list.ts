@@ -52,6 +52,11 @@ export class List {
     return () => { if (this.#listeners.delete(listener) && wantsLimits) this.#wantLimits -= 1; };
   }
 
+  /** As it was at the last reading. */
+  pane(id: string): Pane | undefined {
+    return this.#entities.get(`pane:${id}`)?.entity as Pane | undefined;
+  }
+
   all(): Event {
     // what the host says does not wait for the runtime to be read
     return { type: "all", entities: [...this.#entities.values()].map(({ entity }) => entity.kind === "pc" ? { ...entity, ...this.told() } : entity) };
@@ -81,6 +86,12 @@ export class List {
   /** Asks the runtime now and tells what changed; who asks while it is being asked shares that answer. */
   refresh(): Promise<void> {
     return this.#reading ??= this.#read().finally(() => { this.#reading = undefined; });
+  }
+
+  /** The same for who knows of something new: what is being read since before may not have it. */
+  async news(): Promise<void> {
+    await this.#reading;
+    await this.refresh();
   }
 
   /** Reads the accounts' limits again for somebody who wants to know now. */

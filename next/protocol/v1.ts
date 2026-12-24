@@ -203,6 +203,26 @@ export const Event = z.discriminatedUnion("type", [
 ]);
 export type Event = { type: "all"; pc?: string; entities: Entity[]; watch?: true } | { type: "change"; pc?: string; put: Entity[]; gone: string[] } | { type: "away"; pc: string; why: "off" | "update" | "refused" };
 
+/**
+ * POST /v1/look: the chats this page shows now, none while nobody sees it. `reader` is a name the page made up for its
+ * `/v1/events?reader=`, which from then on tells what their agents write, until that ends. 404: there is no such stream any more.
+ */
+export const Look = z.object({ reader: id, panes: z.array(z.object({ pc, pane: id })).check(z.maxLength(12)) });
+export type Look = z.infer<typeof Look>;
+
+/**
+ * One more event: what the agent of a pane writes now, before its record has it. The first `keep` characters of what was
+ * told of this pane before stay, and `text` follows them; nothing at all is nothing that is being written. The first one
+ * comes at once. So it is on GET /v1/panes/:pane/writing, which tells of this pane alone and is for the PC that passes it on.
+ */
+export const Writing = z.object({
+  type: z.literal("writing"), pc, pane: id,
+  /** The chat's `conversation` it belongs to, and the newest entry there when this was told: once there is a text after that, these words are in it. */
+  conversation: z.nullable(id), after: z.nullable(id),
+  keep: z.number(), text: z.string(),
+});
+export type Writing = z.infer<typeof Writing>;
+
 /** The items of a list this version knows; the others belong to a newer one. */
 export const known = <Schema extends z.ZodMiniType>(schema: Schema, items: readonly unknown[]): z.infer<Schema>[] =>
   items.flatMap((item) => { const read = schema.safeParse(item); return read.success ? [read.data] : []; });

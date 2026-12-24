@@ -1,56 +1,62 @@
 import { CircleHelp, Columns2, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, X } from "lucide-react";
-import { type ComponentProps, type ComponentType, type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Pane, Workspace } from "../../protocol/v1.ts";
+import { type ComponentType, type MouseEvent, useEffect, useRef, useState } from "react";
+import { panesIn } from "../../protocol/shape.ts";
+import type { Pane } from "../../protocol/v1.ts";
 import { fixed, linkToFile } from "../box/files.ts";
 import { NO_PAGE } from "../box/pages.ts";
 import { change, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
-import { copy } from "../chat/code.tsx";
-import { Chat } from "../chat/face.tsx";
+import { Awaited } from "../awaited.tsx";
+import { copy } from "../copy.ts";
 import { go } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
-import { later } from "../later.ts";
+import { type Later, later } from "../later.ts";
 import { change as ask } from "../layout.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import icon from "../icon.png";
-import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
+import { Mark, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { isAway, linkTo, linkToNew, paneOf, panesOf, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
+import { faceOf, isAway, linkTo, linkToNew, paneOf, tabsOf, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullMark } from "../pull.tsx";
-import { isRead } from "../read.ts";
 import { Restarted } from "../restarted.tsx";
 import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
 import { HOME, screenAt, today } from "../way.ts";
 import { t } from "../words.ts";
+import { Panes } from "./split.tsx";
+import { Ask, Strip, useLayout } from "./tabs.tsx";
 
 const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
-const useSure = later(() => import("../sure.tsx"));
 
 /** What a face of a pane is given. `front`: it is the one shown of the pane the address names, and so what somebody types into. `behind`: the other face covers it. `offer` puts what else can be done with it into the pane's menu. */
 export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane; front: boolean; behind?: boolean; offer: ((choices: readonly Choice[]) => void) | undefined }
 
 /** The engine that draws a terminal is as large as all the rest: it comes with the first terminal somebody opens. */
 const useTerminal = later(() => import("../terminal/face.tsx"));
-function Terminal(given: FaceProps) {
-  const terminal = useTerminal();
-  return terminal && <terminal.TerminalFace {...given} />;
-}
+/** What reads and draws a conversation. The list alone does without it; main.tsx fetches it at once where the page opens at a chat, and else after the list. */
+export const useChat = later(() => import("../chat/face.tsx"));
+/** A face that comes later. What stands there until then is where the chat says that it is read. */
+const arriving = <T,>(part: Later<T>, faceIn: (part: T) => ComponentType<FaceProps>, says: string) => function Arriving(given: FaceProps) {
+  const here = part(), Face = here && faceIn(here);
+  return Face ? <Face {...given} /> : <div className="min-h-0 flex-1 px-safe-4 pt-4"><Awaited part={part} says={says} /></div>;
+};
 
 /** The faces of one pane, one tap apart, and what each adds to the pane's address. One that `stays` is as it was left when it is opened again. Files and web pages are boxes of their own, and hang on a pane the same way. */
 const FACES: readonly { face: string; icon: LucideIcon; label: string; Face: ComponentType<FaceProps>; stays?: true }[] = [
-  { face: "", icon: MessageCircle, label: t.chat, Face: Chat, stays: true },
-  { face: "terminal", icon: SquareTerminal, label: t.terminal, Face: Terminal },
+  { face: "", icon: MessageCircle, label: t.chat, Face: arriving(useChat, ({ Chat }) => Chat, t.loading), stays: true },
+  { face: "terminal", icon: SquareTerminal, label: t.terminal, Face: arriving(useTerminal, ({ TerminalFace }) => TerminalFace, t.opening) },
 ];
+/** What an address ends with names a face, and any other word the first. */
+const named = (word = "") => FACES.find(({ face }) => face === word) ?? FACES[0]!;
 
 /** One pane, as the face its address names. */
 export function PaneScreen(props: ScreenProps) {
   const { pcs, read, at, covered } = props;
   const address = at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
-  const { face: shown } = FACES.find(({ face }) => face === (at["face"] ?? "")) ?? FACES[0]!;
+  const { face: shown } = named(at["face"]);
   const narrow = useNarrow(), load = useLoad();
   const [offered, offer] = useState<readonly Choice[]>([]);
 
@@ -99,7 +105,8 @@ export function PaneScreen(props: ScreenProps) {
   const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!, faced = open.some(({ at }) => at === "face");
   const boxed = !narrow && open.length > 0 && loaded;
-  const strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} />;
+  const layout = useLayout(pc, workspace, pane);
+  const strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} />;
   const toOther = pc && pane && linkTo(pc, pane.id, other.face), kind = (face: string) => face === "terminal" ? "terminal" as const : "chat" as const;
   useKey("face", toOther && !covered ? () => { go(toOther, true); if (!address) used(...viewed(kind(other.face), "shortcut", pane.agent)); } : undefined);
   /** For what opens another face: which one, and whose. */
@@ -146,8 +153,10 @@ export function PaneScreen(props: ScreenProps) {
       {closing && workspace && <Ask title={t.closeWhat(workspace.name)} text={[closing.failed, t.closesAll(workspace.panes.length)].filter(Boolean).join(" ")} yes={closing.sent ? t.closing : t.close} busy={!!closing.sent} act={() => void close(workspace.id)} onClose={() => setClosing(null)} />}
       <Restarted pcs={pcs} />
       {narrow && strip}
+      {layout.said}
       {pc && pane ? <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col"><Restarted key={`stopped ${address}|${pane.id}`} pcs={[pc]} pane={pane.id} /><Faces key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} shown={shown} beside={!!boxed && faced} front={!covered} offer={offer} /></div>
+        <div className="flex min-w-0 flex-1 flex-col"><Restarted key={`stopped ${address}|${pane.id}`} pcs={[pc]} pane={pane.id} /><Panes key={address} pc={pc} tab={workspace && tabsOf(pc, workspace).find(({ shape }) => panesIn(shape).includes(pane.id))} shown={pane} layout={layout}
+          face={(one) => <Faces {...props} pc={pc} pane={one} shown={one === pane ? shown : named(faceOf(pc, one.id)).face} beside={one === pane && !!boxed && faced} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} face={faced && <other.Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} front={false} offer={offer} />} />}
       </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}</p>}
       {!narrow && pc && <footer {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">
@@ -160,30 +169,6 @@ export function PaneScreen(props: ScreenProps) {
         <span className={`flex flex-none items-center gap-1 text-dim ${waiting ? "before:mr-2 before:h-3 before:w-px before:bg-hair" : "ml-auto"}`}><i className={`size-1.5 rounded-full ${pc.connection === "live" ? "bg-done" : "bg-notice"}`} />{t.connection[pc.connection]}</span>
       </footer>}
     </main>
-  );
-}
-
-type Asked = ComponentProps<NonNullable<ReturnType<typeof useSure>>["Sure"]>;
-function Ask(asked: Asked) {
-  const part = useSure();
-  return part && <part.Sure {...asked} />;
-}
-
-/** What is open in the pane's workspace, one tap apart. Until the PC tells of its tabs, each pane is one. */
-function Strip({ pc, away, workspace, pane, read }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"] }) {
-  const seen = useSyncExternalStore(read.subscribe, read.panes);
-  const here = useRef<HTMLAnchorElement>(null);
-  useEffect(() => { here.current?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [pane.id]);
-  return (
-    <nav className="flex flex-none gap-1 overflow-x-auto bg-chrome [scrollbar-width:none] max-wide:border-b max-wide:border-line max-wide:px-safe-3" aria-label={workspace.name}>
-      {panesOf(pc, workspace).map((other) => (
-        <a key={other.id} ref={other === pane ? here : undefined} href={linkTo(pc, other.id)} data-replace aria-current={other === pane ? "page" : undefined}
-          className="flex h-11 max-w-56 flex-none items-center gap-1 px-2 text-sm text-dim aria-[current]:bg-tab aria-[current]:font-semibold aria-[current]:text-strong wide:h-7.25 wide:min-w-30 wide:gap-1.5 wide:rounded-sm wide:border wide:border-transparent wide:tracking-tight wide:hover:bg-row-hover wide:aria-[current]:border-hair-strong wide:aria-[current]:shadow-edge">
-          {other.agent && !away && <span className="grid flex-none place-items-center empty:hidden wide:order-last wide:ml-auto"><StatusSign status={isRead(seen, `${pc.address}|${other.id}`, other) ? "idle" : other.status} failed={other.failed} background={other.background} /></span>}
-          <Mark agent={other.agent} size={14} /><span className="truncate">{other.title}</span>
-        </a>
-      ))}
-    </nav>
   );
 }
 
