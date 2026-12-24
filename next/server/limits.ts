@@ -65,8 +65,8 @@ export class Limits {
   /** The hub's accounts as they were told last. */
   #files: { of: string; at: number; files: readonly unknown[] } | undefined;
 
-  /** `folder` has the hub's address and key. `hidden` are the ids of accounts whose keys nobody may use; null: none is to be read at all. */
-  constructor(private readonly folder: string, private readonly hidden: () => ReadonlySet<string> | null) {}
+  /** `folder` has the hub's address and key. `hidden` are the ids of accounts whose keys nobody may use; null: none is to be read at all. `sorted`: the ids in the order somebody put them in. */
+  constructor(private readonly folder: string, private readonly hidden: () => ReadonlySet<string> | null, private readonly sorted: () => readonly string[] = () => []) {}
 
   now(): Limit[] {
     const hidden = this.hidden();
@@ -75,7 +75,11 @@ export class Limits {
       this.#looked = Date.now();
       this.#reading = this.#read().catch(() => { /* the next look finds what is wrong now */ }).finally(() => { this.#reading = null; });
     }
-    return [...this.#known].sort(([a], [b]) => this.#order.indexOf(a) - this.#order.indexOf(b)).flatMap(([, { limit, names }]) => limit && !this.#isHidden(names) ? [limit] : []);
+    const sorted = this.sorted(), place = (id: string, names: readonly string[]): number => {
+      const at = sorted.findIndex((name) => names.includes(name));
+      return at < 0 ? sorted.length + this.#order.indexOf(id) : at;
+    };
+    return [...this.#known].sort(([a, one], [b, two]) => place(a, one.names) - place(b, two.names)).flatMap(([, { limit, names }]) => limit && !this.#isHidden(names) ? [limit] : []);
   }
 
   /** The same, once what is being read has come. */

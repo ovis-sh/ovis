@@ -701,6 +701,10 @@ export function createServer(
         const skipped = preferences.get().settings.showUsage ? skippedAccounts() : null;
         return removedReadable ? skipped : null;
       },
+      order: () => {
+        const saved: unknown = preferences.get().settings.usageOrder;
+        return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : [];
+      },
     }),
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({

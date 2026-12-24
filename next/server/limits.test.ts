@@ -45,7 +45,7 @@ there("reads each account that is signed in here, not a hidden one, and not agai
   const codex = token({ exp: real() / 1000 + 3600, "https://api.openai.com/auth": { chatgpt_account_user_id: "me__shop" }, "https://api.openai.com/profile": { email: "me@example.com" } });
   await write(".codex/auth.json", { tokens: { access_token: codex, account_id: "shop" } });
   answers = (url) => Response.json(url.includes("anthropic") ? USAGE : OTHER);
-  const hidden = new Set(["claude:two"]), limits = new Limits(state, () => hidden);
+  const hidden = new Set(["claude:two"]), sorted: string[] = [], limits = new Limits(state, () => hidden, () => sorted);
   const all = ["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05", "claude|three@example.com|, signed_out", "codex|me@example.com|shop, session 0.4, week 0.1"];
   expect(await read(limits)).toEqual(all);
   expect(asked.map((ask) => ask.split(" ")[0]!).sort()).toEqual(["key-one", codex].sort());
@@ -55,6 +55,10 @@ there("reads each account that is signed in here, not a hidden one, and not agai
   later = 2 * 60_000;
   expect(await read(limits)).toEqual(all);
   expect(asked).toEqual([]);
+  // in the order somebody chose, the others after them as they were
+  expect(limits.now().map(({ agent }) => agent)).toEqual(["claude", "claude", "codex"]);
+  sorted.push("claude:gone", "codex:me__shop", "claude:three");
+  expect(limits.now().map(({ account }) => account)).toEqual(["me@example.com", "three@example.com", "one@example.com"]);
   // hidden now, it is gone at once; and with all of them off nobody is asked
   hidden.add("claude:one");
   expect(limits.now().map(({ id }) => id)).not.toContain("claude|one@example.com|");
