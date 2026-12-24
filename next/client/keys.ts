@@ -1,8 +1,9 @@
 import { useLayoutEffect } from "react";
 import { settings } from "./settings.ts";
+import { used } from "./used.ts";
 
 /** Everything a key does, wherever one types, with the old client's name for it. The one for who waits is new; no browser takes it for itself. */
-const KEYS = { waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"], quote: ["9", "quote-chat"] } as const;
+const KEYS = { waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"], quote: ["9", "quote-chat"], find: ["f", "find"] } as const;
 export type Key = keyof typeof KEYS;
 
 const MAC = /Mac|iP/.test(navigator.platform);
@@ -25,14 +26,21 @@ function nameOf({ key, code, altKey }: KeyboardEvent): string {
 const pressed = (event: KeyboardEvent): string =>
   [event.ctrlKey && "ctrl", event.altKey && "alt", event.shiftKey && "shift", event.metaKey && "meta", nameOf(event)].filter(Boolean).join("+");
 
+/** The key ends a syllable or picks a Chinese character. Safari says so only by the number. */
+export const composes = ({ isComposing, keyCode }: KeyboardEvent): boolean => isComposing || keyCode === 229;
+
 const acts = new Map<Key, () => void>();
 // before the terminal and the message box: what is a key here is none there
 window.addEventListener("keydown", (event) => {
-  const key = event.isComposing || event.keyCode === 229 ? undefined : chords.get(pressed(event)), act = key && acts.get(key);
+  const key = composes(event) ? undefined : chords.get(pressed(event)), act = key && acts.get(key);
   if (!act) return;
   event.preventDefault();
   event.stopPropagation();
-  if (!event.repeat) act();
+  if (event.repeat) return;
+  act();
+  // one somebody chose for themselves
+  const [, name] = KEYS[key];
+  if (name !== null && settings.keys[name] !== undefined) used("own_shortcut");
 }, true);
 
 /** What `key` does while this is on the page, from the moment it is drawn; without `act` it is nobody's, and goes where one types. */

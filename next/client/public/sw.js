@@ -76,7 +76,7 @@ self.addEventListener("push", (event) => { event.waitUntil(event.data.json().kin
 self.addEventListener("notificationclick", (event) => {
   const { data } = event.notification, option = event.action;
   event.notification.close();
-  event.waitUntil(option ? answer(data, option) : open(data));
+  event.waitUntil(option ? answer(data, option) : Promise.all([open(data), tapped(data)]));
 });
 
 /** The browser gave this device a new address, perhaps while no page is open: the PC is told as the page told it (next/client/alerts.ts). */
@@ -151,6 +151,9 @@ async function unanswered(alert, body) {
   // what the pane calls for now says more
   if ((await self.registration.getNotifications({ tag: alert.tag })).length === 0) await quiet(alert, body);
 }
+
+/** That it was tapped is for the anonymous counts, and told only where the PC counted as it sent this. */
+const tapped = async ({ since }) => since !== undefined && fetch("/v1/alerts/opened", { method: "POST", body: JSON.stringify({ since }) }).catch(() => {});
 
 /** Of two taps the last one counts, whichever window comes to the front first. */
 let taps = 0;

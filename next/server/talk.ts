@@ -52,7 +52,8 @@ const rests = ({ status }: Look["state"]): boolean => status === "idle" || statu
 export class Talk {
   #stopped = new Map<string, number>();
 
-  constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts, private readonly turns: Turns) {}
+  /** `writes` is told of each pane that somebody writes into or stops, in the moment they do. An answer is none: with it the agent goes on with the work it has. */
+  constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts, private readonly turns: Turns, private readonly writes: (pane: string) => void = () => {}) {}
 
   /** `access` ends when the one who asks may type no more: from then on no key goes in for them. */
   answer(pane: string, given: Answer, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
@@ -129,6 +130,7 @@ export class Talk {
 
       access?.throwIfAborted();
       typed = true;
+      this.writes(pane);
       await this.runtime.type(pane, { text: words });
       // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer
       const old = shown(before.screen, words), [held0, began0] = rows(before.screen, words);
@@ -205,12 +207,13 @@ export class Talk {
       if (held !== "empty" || models.written(look.screen) === null) return { result: "refused", why: "no_input" };
       access?.throwIfAborted();
       typed = true;
+      this.writes(pane);
       await this.runtime.type(pane, { text: change.words });
       // Enter only for these words and nothing else in the line of this program, while it still rests
       const still = async (): Promise<boolean> => await this.chats.program(pane) === to.program;
       const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && quiet(now!) && line(now!) === "draft" && squeeze(models.written(now!.screen)) === squeeze(change.words);
       const { seen, look: pasted } = await this.#see(pane, stands, 1);
-      if (!seen || !await still() || !stands(await stillAs(pasted))) return { result: "unclear" };
+      if (!seen || !pasted || !await still() || !stands(await stillAs(await this.#look(pane)))) return { result: "unclear" };
       await this.#press(pane, "enter", access);
 
       let last: { press: Press; at: number } | undefined, lost = 0;
@@ -266,6 +269,7 @@ export class Talk {
       if (!key) return { result: "refused", why: "failed" };
       access?.throwIfAborted();
       typed = true;
+      this.writes(pane);
       this.#stopped.set(pane, Date.now());
       await this.#press(pane, key, access);
       // one that has messages in its own queue goes on with the next at once, and nobody can tell whether it stopped

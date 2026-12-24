@@ -2,6 +2,7 @@ import type { Way } from "../../../../next/client/way.ts";
 import { APP_BACK_EVENT } from "../lib/nativeApp.ts";
 import { countBack, nextHome, nextPane, nextShows, setReady, stillReady } from "../lib/nextShell.ts";
 import { notificationTargets } from "../lib/notificationTarget.ts";
+import { nobodyChanged } from "../lib/otherClient.ts";
 import { serverIdOfPath } from "../lib/shellMode.ts";
 import { Shown } from "./shown.ts";
 import { nextWay, todays } from "./way.ts";
@@ -9,6 +10,7 @@ import { nextWay, todays } from "./way.ts";
 /** Before the new client starts: the page at `/s/<server_id>/next/` hands it the way to the PCs of this device. */
 const page = serverIdOfPath(location.pathname)!;
 
+nobodyChanged();
 const shown = new Shown(page), root = document.getElementById("root")!;
 new MutationObserver((_, shows) => { if (root.childElementCount) { shows.disconnect(); nextShows(); } }).observe(root, { childList: true });
 // WebKit shows a page that somebody comes back to as it was left: another may be signed in by now, and in the app nothing that it waits for comes any more
@@ -21,6 +23,7 @@ const opensToday = (serverId: string): void => {
   if (serverId !== page || leaving) return;
   leaving = true;
   countBack(page, false);
+  nobodyChanged();
   const [, pc, pane, view] = /^#((?:\/pc\/[^/]+)+)\/pane\/([^/]+)(?:\/(terminal))?/.exec(location.hash) ?? [];
   location.replace(pc?.startsWith(`/pc/${page}`) ? todays(page, pc, decodeURIComponent(pane!), view) : todays(page));
 };
