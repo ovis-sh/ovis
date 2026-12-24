@@ -1,7 +1,8 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Maximize2, Minus, Plus, Scan, X } from "lucide-react";
-import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { TOOL } from "../parts.tsx";
+import { useBack } from "../terminal/back.ts";
 import { t } from "../words.ts";
 import { more } from "./more-words.ts";
 
@@ -70,13 +71,7 @@ export function Viewer({ src, name, at, close }: { src: string; name: string; at
     return { scale, x: (width - w * scale) / 2, y: (height - h * scale) / 2 };
   }, []);
   // a phone's own back closes it, as if it were a screen
-  useEffect(() => {
-    const mine = crypto.getRandomValues(new Uint32Array(1))[0]!, back = (): void => close(null);
-    history.pushState({ ...history.state as object | null, picture: mine }, "");
-    addEventListener("popstate", back);
-    // taken away with what it hung on, it leaves no step back that does nothing
-    return () => { removeEventListener("popstate", back); if ((history.state as { picture?: number } | null)?.picture === mine) history.back(); };
-  }, [close]);
+  const leave = useBack(() => close(null));
   /** One whose words could not be read as it fits opens at its own size, where it was pressed. */
   const begin = (): void => {
     const fit = fitted(), { clientWidth: width, clientHeight: height } = stage.current!, { naturalWidth: w, naturalHeight: h } = image.current!;
@@ -113,7 +108,7 @@ export function Viewer({ src, name, at, close }: { src: string; name: string; at
     event.preventDefault();
   };
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) history.back(); }}>
+    <Dialog.Root open onOpenChange={(open) => { if (!open) leave(); }}>
       <Dialog.Portal>
         <Dialog.Popup className="still fixed inset-0 z-30 bg-bg text-text outline-none" onKeyDown={onKeyDown}>
           <Dialog.Title className="sr-only">{name}</Dialog.Title>

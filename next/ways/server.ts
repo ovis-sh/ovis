@@ -1,7 +1,14 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
-import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace, type Writing } from "../protocol/v1.ts";
+import { panesIn } from "../protocol/shape.ts";
+import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
+
+const without = (shape: Shape, pane: string): Shape | null => {
+  if ("pane" in shape) return shape.pane === pane ? null : shape;
+  const first = without(shape.first, pane), second = without(shape.second, pane);
+  return first && second ? { ...shape, first, second } : first ?? second;
+};
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
 export class ScriptedPc {
@@ -104,6 +111,18 @@ export class ScriptedPc {
   gone(...keys: string[]): void {
     for (const key of keys) this.entities.delete(key);
     this.#tell({ type: "change", put: [], gone: keys });
+  }
+
+  /** The program of a pane ends. Its tab goes with it, and its workspace, where nothing else is in them. */
+  ends(pane: string): void {
+    const all = [...this.entities.values()], pc = this.entities.get("pc") as Pc;
+    const home = all.find((one): one is Workspace => one.kind === "workspace" && one.panes.includes(pane))!, tab = all.find((one): one is Tab => one.kind === "tab" && panesIn(one.shape).includes(pane))!;
+    const shape = without(tab.shape, pane), last = home.panes.length === 1;
+    const put = last ? [{ ...pc, workspaces: pc.workspaces.filter((id) => id !== home.id) }] : [{ ...home, panes: home.panes.filter((id) => id !== pane), tabs: home.tabs.filter((id) => shape || id !== tab.id) }, ...shape ? [{ ...tab, shape }] : []];
+    const gone = [`pane:${pane}`, ...shape ? [] : [keyOf(tab)], ...last ? [keyOf(home)] : []];
+    for (const entity of put) this.entities.set(keyOf(entity), entity);
+    for (const key of gone) this.entities.delete(key);
+    this.#tell({ type: "change", put, gone });
   }
 
   change(pane: string, change: Partial<Pane>): void { this.put({ ...this.entities.get(`pane:${pane}`) as Pane, ...change }); }
