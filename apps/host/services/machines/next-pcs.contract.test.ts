@@ -76,7 +76,8 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   await until(async () => (await firstOf(await ask("/v1/events"))).some((entity) => entity.kind === "pane" && entity.id === pane));
   a.app.context.services.preferences.set({ settings: {}, pins: [`${id}:${pane}`, `local:${pane}`] });
   const { move_result } = await herdrRpc<{ move_result: { pane: { pane_id: string } } }>("pane.move", { pane_id: pane, destination: { type: "new_tab", workspace_id: to.workspace.workspace_id }, focus: false });
-  await until(kept, ({ pins }) => !pins.includes(`${id}:${pane}`));
+  // each of the two hears of it by itself
+  await until(kept, ({ pins }) => !pins.some((key) => key.endsWith(`:${pane}`)));
   expect((await kept()).pins).toEqual([`${id}:${move_result.pane.pane_id}`, `local:${move_result.pane.pane_id}`]);
 
   // what a phone does there stands in the log here, which knows the phone, and in the one there, which knows this PC
