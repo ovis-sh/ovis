@@ -5,10 +5,10 @@ import { type Found, folderName, isShells } from "./runtime.ts";
 
 /**
  * Files a person sent along, by whose message some agents call the conversation: "@/shop/a.png" as today's Ovis writes
- * them, and what either Ovis put into its folder `.ovis`. A path in a message with `@` may hold blanks.
+ * them, and what either Ovis put into its folder `.ovis`. A path may hold blanks after an `@`, and where it is the pane's folder.
  */
 const PATH = String.raw`(?:[\\/]|~[\\/]|[A-Za-z]:[\\/])`, SENT = String.raw`[\\/]\.ovis[\\/]\S+`;
-const ATTACHED = new RegExp(String.raw`(?<=^|\s)(?:@${PATH}(?:(?!\s@?${PATH}).)*?${SENT}|@?(?:${PATH}\S*)?${SENT}|@${PATH}\S*)(?:\s+|$)`, "g");
+const attached = (folder: string): RegExp => new RegExp(String.raw`(?<=^|\s)(?:@?${RegExp.escape(folder)}${SENT}|@${PATH}(?:(?!\s@?${PATH}).)*?${SENT}|@?${PATH}\S*${SENT}|@${PATH}\S*)(?:\s+|$)`, "g");
 
 /**
  * What panes are called: what a person called one, or the tab of an agent, before what the agent calls its conversation,
@@ -38,8 +38,7 @@ export class Names {
     // many set a sign before it for how they stand ("✳ Fix the login")
     const bare = titled.replace(/^[\p{S}\p{Po}]\s+/u, "").trim(), known = agentOf(agent.id), said = known?.topic ? known.topic(bare) : bare, before = this.#topics.get(id);
     if (said === undefined) return before?.agent === agent.id && before.terminal === terminal ? before.topic : null;
-    // the pane's folder may hold blanks
-    const topic = said?.replace(new RegExp(String.raw`${RegExp.escape(folder)}(?=[\\/]\.ovis[\\/])`, "g"), "").replace(ATTACHED, "").trim();
+    const topic = said?.replace(attached(folder), "").trim();
     if (!topic || [folder, folderName(folder), agent.name].includes(topic)) return null;
     // some shells call the terminal by the command they run: `cd /shop && codex resume 1`. What the agent itself has written is in its own form
     const [program = ""] = titled.split("&&").at(-1)!.trim().split(/\s+/);
