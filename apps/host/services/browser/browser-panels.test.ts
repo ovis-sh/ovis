@@ -59,26 +59,35 @@ describe("opening a panel", () => {
     expect(panels.list()).toHaveLength(3);
   }));
 
-  it("knows the page an agent opened last from its pane as long as a tab holds it, and none that a person opened", () => withTempDir("ovis-panels-", async (dir) => {
-    let now = 1_000;
-    const panels = new BrowserPanels({ stateDir: dir, machines: here, now: () => now++ });
-    const open = (paneId: string, url: string, byAgent?: boolean) => panels.open({ machineId: "local", paneId, url, byAgent });
+  it("knows the page an agent opened last, as long as the tab it was put into holds it and that agent is there", () => withTempDir("ovis-panels-", async (dir) => {
+    let now = 1_000, machines = here();
+    const panels = new BrowserPanels({ stateDir: dir, machines: () => machines, now: () => now++ });
+    const open = (paneId: string, url: string, agentPane?: string) => panels.open({ machineId: "local", paneId, url, agentPane });
     await open("w1:p1", "http://localhost:3000/");
     expect(panels.openedByAgent("w1:p1")).toBeUndefined();
-    const first = await open("w1:p1", "http://localhost:5173/", true);
+    await open("w1:p1", "http://localhost:5173/", "w1:p1");
     const opened = panels.openedByAgent("w1:p1");
     expect(opened?.url).toBe("http://localhost:5173/");
     await open("w1:p1", "http://localhost:3000/");
     expect(panels.openedByAgent("w1:p1")).toEqual(opened);
     // the same page once more is news again
-    await open("w1:p1", "http://localhost:5173/", true);
+    await open("w1:p1", "http://localhost:5173/", "w1:p1");
     expect(panels.openedByAgent("w1:p1")!.at).toBeGreaterThan(opened!.at);
-    const site = await open("w1:p1", "https://example.com/", true);
+    // put beside another pane, it is still that of who asked
+    const site = await open("w1:p2", "https://example.com/", "w1:p1");
     expect(panels.openedByAgent("w1:p1")?.url).toBe("https://example.com/");
     expect(panels.openedByAgent("w1:p2")).toBeUndefined();
-    panels.close(first.id);
+    // another tab that has the same page does not keep the line
+    await open("w1:p1", "https://example.com/");
+    panels.close(site.id, "w1:t2");
+    expect(panels.get(site.id).owners).toHaveLength(1);
+    expect(panels.openedByAgent("w1:p1")).toBeUndefined();
+    await open("w1:p1", "https://example.com/", "w1:p1");
     expect(panels.openedByAgent("w1:p1")?.url).toBe("https://example.com/");
-    panels.close(site.id);
+    // another agent in that pane, or another terminal by its id, did not open it
+    machines = [pc("local", "local", roster([{ ...pane("w1:p1", "w1:t1", "term-a"), agent: "codex" }]))];
+    expect(panels.openedByAgent("w1:p1")).toBeUndefined();
+    machines = [pc("local", "local", roster([pane("w1:p1", "w1:t1", "term-c")]))];
     expect(panels.openedByAgent("w1:p1")).toBeUndefined();
   }));
 

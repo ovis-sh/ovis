@@ -140,8 +140,10 @@ it("takes a page for the agent's where an SDK caller opened it, and not where a 
     expect((await handleRequest(window, { ...context, requestIP: () => ({ address: "127.0.0.1" }) }))?.status).toBe(200);
     expect(panels.list()).toHaveLength(1);
     expect(panels.openedByAgent("t1")).toBeUndefined();
-    await sdk.browser.open("t1", PAGE);
+    const { paneId } = await sdk.browser.open("t1", PAGE, { place: "tab" });
+    expect(paneId).not.toBe("t1");
     expect(panels.openedByAgent("t1")?.url).toBe(PAGE);
+    expect(panels.openedByAgent(paneId)).toBeUndefined();
   }));
 
 it("opens a site beside the agent's pane, in a split and in a new tab, each in that pane's own panel", () =>
