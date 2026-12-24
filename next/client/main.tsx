@@ -219,7 +219,7 @@ async function start(): Promise<void> {
   tellHere();
   void stayOn().catch((error: unknown) => { console.warn(error); });
 
-  const news = new News(all, outbox, (item, workspace) => { useSpoken.get().then(({ tell }) => tell(item, workspace), () => {}); });
+  const news = new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); });
   root.render(<StrictMode><Held as="page"><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other

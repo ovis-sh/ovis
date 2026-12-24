@@ -9,23 +9,42 @@ import { isPersons } from "./rows.ts";
 /** The record of an agent may get its last words a moment after the agent rests. */
 const SETTLES_MS = 1_000;
 
-/** Has a screen reader say what comes in the chat somebody is at (`here`), each thing once: a question at once, and the last words of a turn when it is over. The steps in between and an answer that grows would be read without an end. */
-export function Aloud({ reader, pane, question, here }: { reader: ChatReader; pane: Pane; question: Question | undefined; here: boolean }): null {
-  useEffect(() => { if (here && question) say(`${t.question}: ${[question.text || t.unreadable, question.about].filter(Boolean).join(" ")}`); }, [here, question?.id]);
+/** The questions that were said: who comes back to one that still waits knows it. */
+const asked = new Set<string>();
+const seen = (changed: () => void): (() => void) => { document.addEventListener("visibilitychange", changed); return () => document.removeEventListener("visibilitychange", changed); };
 
-  const view = useSyncExternalStore(reader.subscribe, reader.view), conversation = view?.conversation;
-  const resting = pane.status !== "blocked" && (pane.status !== "working" || pane.background === true);
-  const turn = view?.from === "record" ? view.entries.slice(view.entries.findLastIndex(isPersons) + 1) : [];
-  const last = turn.findLast((entry) => (entry.type === "text" && !entry.update) || (entry.type === "note" && entry.failed)), id = last?.id ?? null;
-  const words = last && "text" in last ? plainly(last.text).trim() : "";
-  const told = useRef<{ of: typeof conversation; id: string | null }>(undefined);
+/**
+ * Has a screen reader say what comes in the chat somebody is at (`here`), each thing once: a question at once, and the last
+ * words of a turn when it is over, or once somebody sees the page again. The steps in between and an answer that grows would be read without an end.
+ */
+export function Aloud({ reader, address, pane, question, here, live }: { reader: ChatReader; address: string; pane: Pane; question: Question | undefined; here: boolean; live: boolean }): null {
+  const hidden = useSyncExternalStore(seen, () => document.hidden), hears = here && live && !hidden;
+  // what could not be read at first is said once it can be
+  const key = question && `${address}|${question.id}|${question.text !== ""}`;
   useEffect(() => {
-    if (!here || conversation === undefined) { told.current = undefined; return; }
-    // what stood there when somebody came is not said
-    if (!told.current || told.current.of !== conversation) told.current = { of: conversation, id: resting ? id : null };
-    if (!resting || id === null || id === told.current.id) return;
+    if (!hears || !question || asked.has(key!)) return;
+    asked.add(key!);
+    say(`${t.question}: ${[question.text || t.unreadable, question.about].filter(Boolean).join(" ")}`);
+  }, [hears, key]);
+
+  const view = useSyncExternalStore(reader.subscribe, reader.view), heard = useSyncExternalStore(reader.subscribe, reader.heard), conversation = view?.conversation;
+  // of one that nobody knows the status of it may be only a step, and so it is where anything but the text ends the turn
+  const resting = pane.status === "done" || pane.status === "idle" || (pane.status === "working" && pane.background === true);
+  const turn = view?.from === "record" && !view.writing ? view.entries.slice(view.entries.findLastIndex(isPersons) + 1) : [];
+  const last = turn.findLast((entry) => entry.type !== "files" && (entry.type !== "note" || entry.failed || entry.of === "stop"));
+  const answer = last?.type === "text" ? !last.update : last?.type === "note" && last.failed, id = answer ? last!.id : null, words = answer && "text" in last! ? plainly(last.text).trim() : "";
+  /** The last answer that needs no word any more, and its conversation: null while there is no record. */
+  const told = useRef<{ of: string | null; id: string | null }>(undefined);
+  useEffect(() => {
+    if (!here) { told.current = undefined; return; }
+    if (!live || !heard || conversation === undefined) return;
+    if (conversation === null) { told.current ??= { of: null, id: null }; return; }
+    // what stood there when somebody came is not said, but the first answer of a new conversation is
+    if (told.current?.of === null) told.current = { of: conversation, id: null };
+    else if (told.current?.of !== conversation) told.current = { of: conversation, id: resting ? id : null };
+    if (hidden || !resting || id === null || id === told.current.id) return;
     const timer = setTimeout(() => { told.current = { of: conversation, id }; say(words); }, SETTLES_MS);
     return () => clearTimeout(timer);
-  }, [here, conversation, resting, id, words]);
+  }, [here, live, heard, hidden, conversation, resting, id, words]);
   return null;
 }

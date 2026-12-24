@@ -9,7 +9,7 @@ const WORDS = {
 /** More than this is for reading, not for hearing by itself. */
 const MOST = 300;
 /** So long after the last line all are gone, not to be found again in the page. One that went while the next is read would take that with it. */
-const STAYS_MS = 10_000;
+const STAYS_MS = 30_000;
 
 let lines: readonly { n: number; words: string }[] = [], n = 0, over: ReturnType<typeof setTimeout>;
 const readers = new Set<() => void>();
@@ -25,7 +25,7 @@ export function say(words: string): void {
 }
 
 /** Something happened in a pane nobody looks at. */
-export const tell = ({ pane, question }: Item, workspace: string): void => say(WORDS[question ? "asks" : pane.failed ? "failed" : "done"](pane.title, workspace));
+export const tell = ({ pane, question }: Item, where: string): void => say(WORDS[question ? "asks" : pane.failed ? "failed" : "done"](pane.title, where));
 
 /** What Ovis has a screen reader say by itself. `aria-live` on the element: an open dialog hides all else of the page from it, but not this. */
 export const Spoken = () => <div className="sr-only" aria-live="polite">{useSyncExternalStore(listen, () => lines).map(({ n, words }) => <p key={n}>{words}</p>)}</div>;

@@ -34,6 +34,7 @@ const AHEAD_MS = 2_000;
 export class ChatReader {
   #view: ChatView | null = null;
   #failed = false;
+  #heard = false;
   /** The last thing asked of the PC: one at a time, or an older page and the news could cross. */
   #last: Promise<unknown> = Promise.resolve();
   #changed = new Set<() => void>();
@@ -61,6 +62,8 @@ export class ChatReader {
   /** The conversation; null until something of it is known. */
   readonly view = (): ChatView | null => this.#view;
   readonly failed = (): boolean => this.#failed;
+  /** Whether the PC has told what is new: until then this is what the device kept. */
+  readonly heard = (): boolean => this.#heard;
   readonly subscribe = (changed: () => void): (() => void) => {
     this.#changed.add(changed);
     return () => { this.#changed.delete(changed); };
@@ -109,6 +112,7 @@ export class ChatReader {
       let chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {});
       // another program goes on with the same conversation: what the last one ran says nothing of it
       if (!chat.fresh && chat.program !== now?.program) chat = { ...await this.#ask({}), fresh: true };
+      this.#heard = true;
       this.#show(chat.fresh || !now ? this.#anew(chat)
         : { ...now, entries: joined(now.entries, chat.entries), after: chat.after, runs: { ...now.runs, ...chat.runs }, program: chat.program });
       await this.#keep();

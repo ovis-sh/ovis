@@ -46,8 +46,8 @@ export class News {
   #back = 0;
   #looked: string | undefined;
 
-  /** `say` has a screen reader tell of each once, with the name of its workspace: also of short work, and while the alerts are off. */
-  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly say?: (item: Item, workspace: string) => void) {
+  /** `say` has a screen reader tell of each once, with where that is: also of short work, and while the alerts are off. */
+  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly say?: (item: Item, where: string) => void) {
     pcs.subscribe(this.#follow);
     outbox.subscribe(this.#follow);
     document.addEventListener("visibilitychange", () => {
@@ -112,7 +112,7 @@ export class News {
       known.set(pane.id, { busy, working, told: tells(news, before?.told), said: tells(aloud, before?.said) });
       if ((!news && !aloud) || first || pane.quiet || silent) continue;
       const key = asked ?? `${address}|${pane.id} ${rest} ${pane.since}`, shown = !document.hidden && `${address}|${pane.id}` === this.#looked;
-      if (aloud && !old && !this.#sees({ key, address, pane, question })) this.say?.({ key, address, pane, question }, workspacesOf(view).find(({ panes }) => panes.includes(pane.id))?.name ?? view.name);
+      if (aloud && !old && !this.#sees({ key, address, pane, question })) this.say?.({ key, address, pane, question }, [workspacesOf(view).find(({ panes }) => panes.includes(pane.id))?.name, this.pcs.views().length > 1 && view.name].filter(Boolean).join(" · "));
       if (!news) continue;
       if (!shown || document.hasFocus()) void sounds?.then((loaded) => { loaded?.sound(question || pane.failed ? "question" : "done", key, shown); });
       if (!old) found.push({ key, address, pane, question });
