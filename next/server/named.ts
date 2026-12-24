@@ -60,9 +60,12 @@ function inOrder(text: string, query: string): boolean {
 }
 
 async function listed(folder: string): Promise<string[]> {
+  const ask = (...which: string[]): Promise<string[] | null> => git(folder, ["ls-files", "-z", ...which], MOST_LIST).then((said) => said && said.text.split("\0").slice(0, -1), () => null);
   // on a disk that hangs Git never ends
-  const told = await Promise.race([git(folder, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], MOST_LIST).catch(() => null), Bun.sleep(GIT_MS).then(() => null)]);
-  return told ? told.text.split("\0").slice(0, -1) : await walked(folder);
+  const [all, gone] = await Promise.race([Promise.all([ask("--cached", "--others", "--exclude-standard"), ask("--deleted")]), Bun.sleep(GIT_MS).then(() => [null, null])]);
+  if (!all) return await walked(folder);
+  const without = new Set(gone);
+  return all.filter((path) => !without.has(path));
 }
 
 async function walked(folder: string): Promise<string[]> {

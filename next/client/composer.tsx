@@ -123,8 +123,9 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   const put = (text: string, caret = text.length): void => { box.current!.value = text; write(text); box.current!.focus(); box.current!.setSelectionRange(caret, caret); setCaret(caret); };
   const choose = ({ words }: Offer): void => {
     if (!address && meant === null) used("composer_slash");
-    const text = box.current!.value, { from, to } = word!, before = text.slice(0, from) + words, rest = text.slice(to);
-    put(`${before}${rest.startsWith(" ") ? "" : " "}${rest}`, before.length + 1);
+    const text = box.current!.value, { from, to } = word!, before = text.slice(0, from) + words, rest = text.slice(to), whole = `${before}${rest.startsWith(" ") ? "" : " "}${rest}`;
+    if (whole.length > MOST) return setRefused(t.tooMuch(MOST));
+    put(whole, before.length + 1);
   };
 
   // as on the card: what was sent just as the question came was not meant for it, nor an answer for what stood here once it went

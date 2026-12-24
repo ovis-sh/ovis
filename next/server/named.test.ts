@@ -18,6 +18,11 @@ it("finds the files somebody means, in a repository without what it ignores, and
   expect(Bun.spawnSync(["git", "-C", folder, "init", "-q"]).exitCode).toBe(0);
   const named = new Named();
   expect(await named.find(folder, "ORDERS.ts")).toEqual(["src/orders.ts", "src/orders.test.ts"]);
+  // one that Git still knows and nobody has any more
+  expect(Bun.spawnSync(["git", "-C", folder, "add", "src"]).exitCode).toBe(0);
+  rmSync(join(folder, "src/orders.test.ts"));
+  expect(await new Named().find(folder, "orders")).toEqual(["src/orders.ts"]);
+  write("shop/src/orders.test.ts");
   expect(await named.find(folder, "srcord")).toEqual(["src/orders.ts", "src/orders.test.ts"]);
   expect((await named.find(folder, "사과")).map((name) => name.normalize("NFC"))).toEqual(["사과.txt"]);
   // another repository inside is no file, and what is closed is not told
