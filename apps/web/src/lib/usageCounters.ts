@@ -208,7 +208,10 @@ export const usageCounters: UsageCounters = createUsageCounters({
 
 if (typeof document !== "undefined") {
   onTelemetryStatus(usageCounters.heard);
-  if (cameFromNext()) usageCounters.countAtStart("to_today");
+  const arrive = (): void => { if (cameFromNext()) usageCounters.countAtStart("to_today"); };
+  arrive();
+  // also where the browser goes back to a page it has kept
+  window.addEventListener("pageshow", arrive);
   onFeatureUse((name) => tally(() => usageCounters.count(name)));
   // a phone's page is often closed by leaving it: what it used goes as it is hidden; back, what is drawn is told for today
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") usageCounters.flush(true); else usageCounters.reshow(); });

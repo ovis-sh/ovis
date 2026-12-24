@@ -121,7 +121,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
         {trees.every(({ branches }) => branches.length === 0) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
         {trees.map(({ pc, branches }) => {
           const shut = many && !word && !isOpen(`pc:${pc.address}`);
-          return branches.length > 0 && <section key={pc.address} className="pc mb-2">
+          return branches.length > 0 && <section key={pc.address} data-away={pc.address ? "" : undefined} className="pc mb-2">
             {many && <h2><Fold open={!shut} onClick={() => fold(`pc:${pc.address}`)}><Monitor size={14} className="flex-none" /><span className="truncate">{pcOf(pc)?.name}</span>
               {!isOn(pc) && pc.seen !== null && <small className="ml-auto truncate font-normal">{t.lastSeen(clock(pc.seen))}</small>}</Fold></h2>}
             {!shut && <ul className={isOn(pc) ? "" : "opacity-60"}>{branches.map(({ workspace, under }) => {

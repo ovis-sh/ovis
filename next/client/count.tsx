@@ -5,7 +5,7 @@ import { NOTICE, SHOWN } from "../protocol/counted.ts";
 import type { Counting, Told } from "../protocol/v1.ts";
 import { within } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
-import { shown, used, uses } from "./used.ts";
+import { came, namesOf, shown, used, uses } from "./used.ts";
 import { APP, fetch, width } from "./way.ts";
 import { language } from "./words.ts";
 
@@ -17,7 +17,10 @@ const WORDS = {
 }[language];
 const WHAT = "https://github.com/ovis-sh/ovis/blob/main/docs/guide.md#anonymous-usage-counts";
 
-const TELL_MS = 60_000;
+/** What stood here for less than this was hardly seen. */
+const LOOK_MS = 5_000;
+/** After so many looks the PC is told. */
+const LOOKS = 12;
 
 /** The kind of screen this is, as today's client tells them apart. */
 function kindOfScreen(): string {
@@ -30,20 +33,12 @@ function kindOfScreen(): string {
 }
 const SCREEN = kindOfScreen();
 
-/** Which of the two clients this tab showed last; today's writes itself there too (apps/web/src/lib/otherClient.ts). */
-const LAST = "ovis:client";
-function cameFromToday(): boolean {
-  try {
-    const last = sessionStorage.getItem(LAST);
-    sessionStorage.setItem(LAST, "next");
-    return last === "today";
-  } catch { return false; }
-}
-
 /** The counting that what is gathered here belongs to; null while nothing is counted, or until the PC has said whether it is. */
 let since: number | null = null;
-/** Somebody came from today's client. The PC is told once it has said that it counts. */
-let changedOver = cameFromToday();
+/** One more each time that becomes another: what the PC answered to a question from before says nothing about now. */
+let turn = 0;
+/** How wide the window is that what is gathered here was done in. */
+let at = width();
 /** The PC has answered once. Until then it is asked again. */
 let heard = false;
 /** The PC takes nothing from this device, or has nobody who counts. */
@@ -51,36 +46,41 @@ let over = false;
 /** What the PC knows to have been shown today, on this width. */
 let known = new Set<string>(), knownFor = "";
 
+/** What was shown and the PC does not know of. */
+const newly = (): string[] => [...shown].filter((name) => SHOWN.some((other) => other === name) && !known.has(name));
+
 /** What stands on the page now and does not always stand there. */
 function look(): void {
   for (const element of document.querySelectorAll<HTMLElement>("[data-shown], [data-use]")) {
     if (element.closest("[data-away]") || element.getClientRects().length === 0) continue;
-    for (const name of `${element.dataset["shown"] ?? ""} ${element.dataset["use"] ?? ""}`.split(" ")) if (SHOWN.some((other) => other === name)) shown.add(name);
+    for (const name of namesOf(element)) shown.add(name);
   }
 }
 
 /** What is told and not answered is not told again: once too few is better than twice. */
 async function tell(more: Pick<Told, "seen" | "off"> = {}): Promise<boolean> {
   if (over) return false;
-  look();
-  const day = `${new Date().toISOString().slice(0, 10)} ${width()}`;
+  if (at === width()) look();
+  const day = `${new Date().toISOString().slice(0, 10)} ${at}`, asked = turn;
   if (day !== knownFor) { known = new Set(); knownFor = day; }
   // nothing from before the notice, or from while the counts are off, is ever told
   if (since === null) { uses.length = 0; shown.clear(); }
-  const now = [...shown].filter((name) => !known.has(name));
+  const now = newly(), knows = known;
   const body: Told = { opened: SCREEN, ...since !== null && { since, used: uses.splice(0, 100), shown: now }, ...more };
   shown.clear();
-  const answer = await fetch("/v1/counts", { method: "POST", body: JSON.stringify(body), keepalive: true, signal: within(20_000) }).catch(() => null);
+  const answer = await fetch("/v1/counts", { method: "POST", headers: { "x-ovis-screen": at }, body: JSON.stringify(body), keepalive: true, signal: within(20_000) }).catch(() => null);
   // a device that may do nothing here, or a PC from before this
   if (answer?.status === 403 || answer?.status === 404) over = true;
   const counting = answer?.ok ? await answer.json().catch(() => null) as Counting | null : null;
   if (!counting) return false;
+  if (asked !== turn && !more.off) return true;
   const before = since;
   since = counting.since;
+  if (before !== since || more.off) turn++;
   heard = true;
-  if (before === since) { for (const name of now) known.add(name); } else { uses.length = 0; known.clear(); }
-  if (changedOver && since !== null && more.seen === undefined) used("to_next");
-  changedOver = false;
+  if (before === since) { for (const name of now) knows.add(name); } else { uses.length = 0; shown.clear(); known.clear(); }
+  if (came.over && since !== null && more.seen === undefined) used("to_next");
+  came.over = false;
   if (counting.untold) show();
   // it took nothing that came with the old one
   return before !== null && since !== null && before !== since ? tell() : true;
@@ -129,8 +129,12 @@ function Notice() {
 }
 
 document.addEventListener("visibilitychange", () => void tell());
+// what was done in a narrow window is told as that
+window.addEventListener("resize", () => { if (at !== width()) { void tell(); at = width(); } });
+let looks = 0;
 setInterval(() => {
+  if (document.hidden) return;
   look();
-  if (!document.hidden && (!heard || uses.length > 0 || [...shown].some((name) => !known.has(name)) || !knownFor.startsWith(new Date().toISOString().slice(0, 10)))) void tell();
-}, TELL_MS);
+  if (++looks % LOOKS === 0 && (!heard || uses.length > 0 || newly().length > 0 || !knownFor.startsWith(new Date().toISOString().slice(0, 10)))) void tell();
+}, LOOK_MS);
 void tell();

@@ -40,6 +40,6 @@ const browsers: Way = {
 const way = globalThis.ovisWay ?? browsers;
 export const { home: HOME, app: APP, openSocket, address, openAlone, download, today } = way;
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
-export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { ...init.headers as Record<string, string>, "x-ovis-screen": width() } } : init);
+export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
 /** What is done is counted by how wide the window is (`Told` in next/protocol/v1.ts), and as today's client measures it. */
 export const width = (): "narrow" | "wide" => matchMedia("(max-width: 640px)").matches ? "narrow" : "wide";

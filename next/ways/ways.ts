@@ -400,7 +400,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     pc.change("pay", { status: "idle", suggestion: "run the load test" });
     await open();
     await page.locator("main > header").getByRole("button", { name: "More" }).tap();
-    const notice = page.getByRole("status", { name: "Anonymous usage counts" }), used = (): string[] => pc.told.flatMap(({ used }) => used ?? []);
+    const notice = page.getByRole("status", { name: "Anonymous usage counts" }), used = (): string[] => pc.told.flatMap(({ used }) => used ?? []), shown = (): string[] => pc.told.flatMap(({ shown }) => shown ?? []);
     await until(() => pc.told.length > 0);
     // under the open menu nobody reads it
     await Bun.sleep(1_500);
@@ -414,11 +414,18 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.getByRole("button", { name: "run the load test" }).tap();
     await until(() => pc.typed.length > 0);
     await page.getByRole("link", { name: "Terminal", exact: true }).tap();
+    // a name somebody gave their agent goes nowhere, and what was done in the narrow window stays that
+    pc.change("pay", { agent: { id: "acme-bot", name: "Acme" } });
+    await page.setViewportSize({ width: 900, height: 700 });
+    await until(() => used().length > 0);
+    deepEqual([used(), pc.told.at(-1)!.width], [["composer_suggestion", "view_terminal_by_header", "view_terminal_claude"], "narrow"]);
+    ok(shown().includes("composer_suggestion"));
+    await page.getByRole("link", { name: "Chat", exact: true }).tap();
     // as somebody leaves
     await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
-    await until(() => used().length > 0);
-    deepEqual(used(), ["composer_suggestion", "view_terminal_by_header", "view_terminal_claude"]);
-    ok(!JSON.stringify(pc.told).includes("load test"));
+    await until(() => used().length > 3);
+    deepEqual([used().slice(3), pc.told.at(-1)!.width], [["view_chat_by_header", "view_chat_other"], "wide"]);
+    ok(!/load test|acme/i.test(JSON.stringify(pc.told)));
   } },
 
   "the counts are turned off where they are told of, and a pane of another PC is not counted": { async walk({ page, pc, open }) {

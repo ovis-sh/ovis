@@ -43,7 +43,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
     const timer = setTimeout(() => news.drop(key), HOLD_MS);
     return () => clearTimeout(timer);
   }, [news, key, question === undefined, form === null]);
-  useEffect(() => { if (address === "") wasShown("in_app_alert"); }, [address]);
+  useEffect(() => { if (address === "" && form !== null) wasShown("in_app_alert"); }, [address, form === null]);
   const from = useRef(0), swiped = useRef(false);
 
   if (form === null) return null;

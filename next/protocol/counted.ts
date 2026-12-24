@@ -16,5 +16,7 @@ export const PRESSED = [
   "composer_attach", "composer_quick_reply", "composer_slash", "composer_suggestion", "files_by_button", "in_app_alert", "own_shortcut", "settings_by_button",
   "sidebar_filter", "status_bar_waiting", "to_next", "usage_open",
 ] as const;
+/** The agents a switch of the view is told of by name. Any other is `other`: a name somebody gave theirs goes nowhere. */
+export const AGENTS = ["agy", "claude", "cmd", "codex", "copilot", "devin", "dsh-tui", "gemini", "gjc", "grok", "hermes", "kimi", "kiro", "muse", "omo", "omp", "opencode", "pi"] as const;
 /** What does not always stand there, so that nobody using it can be told from nobody having seen it. */
 export const SHOWN = ["composer", "composer_quick_reply", "composer_stop", "composer_suggestion", "in_app_alert", "model_picker", "pr_badge", "status_bar", "view_switch_header"] as const;
