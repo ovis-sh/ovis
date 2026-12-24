@@ -369,6 +369,8 @@ export const WAYS: Ways = {
     const [words, list] = ["/v1/panes/pay/chat", "/v1/events"].map((path) => asked.indexOf(path)) as [number, number];
     ok(words >= 0 && words < list);
     ok(await page.locator("link[rel=modulepreload][href*='/face-']").count() > 0);
+    // the chat's, and not the terminal's
+    equal(new Set(asked.filter((path) => /\/face-.*\.js$/.test(path))).size, 1);
   } },
 
   "a part that an update took away is said to be missing, and comes with the new page": { async walk({ page, pc, open }) {
@@ -1018,6 +1020,32 @@ export const WAYS: Ways = {
     await see(page.locator(".composer").getByRole("button", { name: "Plan: 1 of 2 done · Lock up" }));
   } },
 
+  "the pages Claude put on the web are a button of the box for who turned that on, and each opens in a tab of its own": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.work.set("pay", { tasks: [], plan: [], pages: [{ url: "https://claude.ai/code/artifact/a-1", title: "The plan", at: Date.now() - 3.5 * 3_600_000 }, { url: "https://claude.ai/artifact/b_2", title: null, at: null }] });
+    await open();
+    await see(box(page));
+    const chip = page.locator(".composer").getByRole("button", { name: "2 artifacts" }), all = page.getByRole("dialog", { name: "Artifacts" });
+    await until(() => pc.worked > 0);
+    await Bun.sleep(300);
+    equal(await chip.count(), 0);
+    await page.addInitScript(`localStorage["ovis:composer-artifacts"] = "true"`);
+    await page.reload();
+    await tap(chip);
+    await see(all.getByText("3h ago"));
+    const link = all.getByRole("link", { name: "The plan" });
+    deepEqual([await link.getAttribute("href"), await link.getAttribute("target")], ["https://claude.ai/code/artifact/a-1", "_blank"]);
+    await see(all.getByRole("link", { name: "https://claude.ai/artifact/b_2" }));
+    await page.keyboard.press("Escape");
+    await gone(all);
+    // with something beside the answer there are two
+    pc.work.set("pay", { tasks: [], plan: [{ title: "Sweep", state: "now", began: null, ended: null }], pages: [{ url: "https://claude.ai/artifact/b_2", title: "The till", at: null }] });
+    pc.change("pay", { status: "working" });
+    await see(page.locator(".composer").getByRole("button", { name: "Plan: 0 of 1 done · Sweep" }));
+    await tap(page.locator(".composer").getByRole("button", { name: "1 artifact" }));
+    await see(all.getByRole("link", { name: "The till" }));
+  } },
+
   "many models are found by a word, and those with a star are the old client's": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const names = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-5.6-luna", "gpt-5.6", "gpt-5.5", "gpt-5.4", "gpt-5.3", "anthropic/claude-opus-5-6"], models = names.map((id) => ({ id, name: id, efforts: ["low", "high"], usual: null }));
     pc.gone("question:q1");
@@ -1441,7 +1469,7 @@ export const WAYS: Ways = {
     equal(await page.getByRole("link", { name: "ovis-sh/ovis#7825" }).getAttribute("href"), "https://github.com/ovis-sh/ovis/pull/7825");
     await see(page.getByRole("link", { name: "the issue" }));
     await see(page.getByText("5 <br> 6"));
-    equal(await page.getByRole("link", { name: "docs/plan.md", exact: true }).getAttribute("href"), "/next/pane/pay/file/docs%2Fplan.md");
+    equal(await page.getByRole("link", { name: "docs/plan.md", exact: true }).getAttribute("href"), "/next/pane/pay/file/docs%2Fplan.md;docs%2Fplan.md");
     await see(page.getByRole("link", { name: "notes.md", exact: true }));
   } },
 
@@ -2676,6 +2704,91 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await tap(named);
     await see(page.locator("[data-box]").getByText('import { db } from "./db";'));
     await see(named);
+  } },
+  "a file that an agent named without its folders opens where it is, and of several somebody chooses": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    for (const path of ["src/orders/refund.ts", "web/total.ts", "api/total.ts", "문서/정산.md".normalize("NFD"), "archive/old.md"]) pc.files.set(`/home/me/shop/${path}`, `// this is ${path.normalize("NFC")}\n// and more\n`);
+    pc.files.set("/home/me/shop/web/shots/first.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='30'/>");
+    // a text in a folder names files from there, or as the agent does elsewhere
+    pc.files.set("/home/me/shop/docs/plan.md", "Begin with `refund.ts`.");
+    pc.writes("pay", "It is in `refund.ts:2` and `total.ts`, the talk in [the notes](문서/정산.md), the way in `docs/plan.md`, and `/home/me/shop/old.md` is gone.\n\n![The page](first.svg)");
+    const chat = page.getByRole("log"), box = page.locator(".box"), back = page.getByRole("link", { name: "Back", exact: true }), named = (name: string): Locator => chat.getByRole("link", { name });
+    await open("/next/pane/pay/chat");
+    // a picture shows itself
+    await until(() => chat.getByRole("button", { name: "The page" }).locator("img").evaluate((picture) => (picture as unknown as { naturalWidth: number }).naturalWidth === 40));
+    await tap(named("refund.ts"));
+    await see(box.getByText("// this is src/orders/refund.ts"));
+    await see(box.getByText("src/orders", { exact: true }));
+    ok(decodeURIComponent(page.url()).endsWith("/file//home/me/shop/src/orders/refund.ts#L2"));
+    // back is the chat, and not the place where nothing was
+    await tap(back);
+    await tap(named("the notes"));
+    await see(box.getByText("this is 문서/정산.md"));
+    await tap(back);
+    await tap(named("total.ts"));
+    await see(box.getByText("Several files are named total.ts:"));
+    await tap(box.getByRole("button", { name: "web/total.ts" }));
+    await see(box.getByText("// this is web/total.ts"));
+    await see(box.getByRole("button", { name: "Edit" }));
+    await tap(back);
+    await tap(named("docs/plan.md"));
+    await tap(box.getByRole("link", { name: "refund.ts" }));
+    await see(box.getByText("// this is src/orders/refund.ts"));
+    await page.goBack();
+    await see(box.getByText("Begin with"));
+    await page.goBack();
+    // one whose whole path is told is that one or none
+    await tap(named("old.md"));
+    await see(box.getByText("There is no such file."));
+    await tap(back);
+    // of very many it tells some
+    for (let n = 0; n < 11; n++) pc.files.set(`/home/me/shop/old/${n}/refund.ts`, "");
+    await tap(named("refund.ts"));
+    await see(box.getByText("There are more."));
+  } },
+
+  "a file found by its short name is one box however often it is pressed, and no other takes its place while it is away": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const root = "/home/me/shop/notes.md", other = "/home/me/shop/docs/notes.md", deep = "/home/me/shop/src/orders/refund.ts";
+    for (const path of [root, other, deep]) pc.files.set(path, `this is ${path}`);
+    pc.writes("pay", "See `refund.ts` and `notes.md`.");
+    await open("/next/pane/pay/chat");
+    const chat = page.getByRole("log"), boxes = page.locator("[data-box]"), refund = chat.getByRole("link", { name: "refund.ts" }), notes = chat.getByRole("link", { name: "notes.md" });
+    for (let n = 0; n < 2; n++) { await tap(refund); await see(boxes.getByText(`this is ${deep}`)); await Bun.sleep(200); }
+    deepEqual([await boxes.count(), await boxes.getByRole("button", { name: "Back" }).count()], [1, 0]);
+    await tap(boxes.getByRole("button", { name: "Keep it here" }));
+    await tap(refund);
+    await Bun.sleep(500);
+    equal(await boxes.count(), 1);
+    await see(boxes.getByText(`this is ${deep}`));
+    // the one that stands where it says is meant, and what somebody writes there stays in sight while it is away
+    await tap(notes);
+    const second = boxes.nth(1), field = second.getByRole("textbox", { name: "notes.md" });
+    await see(second.getByText(`this is ${root}`));
+    // the box is that file's, also after the page was loaded anew
+    pc.files.delete(root);
+    pc.change("pay", { status: "working" });
+    await see(second.getByText("There is no such file."));
+    await page.reload();
+    await see(second.getByText("There is no such file."));
+    // pressed again it is looked for
+    await tap(notes);
+    await see(second.getByText(`this is ${other}`));
+    pc.files.set(root, `this is ${root}`);
+    await tap(notes);
+    await see(second.getByText(`this is ${root}`));
+    await tap(second.getByRole("button", { name: "Edit" }));
+    await field.fill("mine");
+    await written(page);
+    pc.files.delete(root);
+    pc.change("pay", { status: "idle" });
+    await see(second.getByText("There is no such file."));
+    await tap(notes);
+    await Bun.sleep(300);
+    equal(await second.getByText(other).count(), 0);
+    pc.files.set(root, `this is ${root}`);
+    pc.change("pay", { status: "working" });
+    await until(async () => await field.inputValue() === "mine");
   } },
   "boxes beside a pane on a PC: the next file takes the place of the last, never that of a pinned one, and all stand there after a reload": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
     const boxes = page.locator("[data-box]"), names = () => page.locator("[data-box] h2 > span").allTextContents(), stand = (...wanted: string[]) => until(async () => String(await names()) === String(wanted));

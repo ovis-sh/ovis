@@ -65,6 +65,8 @@ export const settings = {
   /** What the models thought is shown among their work, and opened at once. */
   get thinking() { return all["showThinking"] === true; },
   thoughtsOpen: saved("ovis:expand-thinking") === true,
+  /** The pages that Claude put on the web are listed at the message box. */
+  artifacts: saved("ovis:composer-artifacts") === true,
   /** The same while the page is open; null where the alerts are off, which another window may have done. */
   get alerts() { return alertsOff() ? null : alertsOf; },
   /** An open page sounds for the same, also while nobody looks at it. */
