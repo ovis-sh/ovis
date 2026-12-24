@@ -27,9 +27,9 @@ const ASK_MS = 20_000, ASK_CHARS = 8_000_000, KEPT_MS = 10 * 60_000, MISSED_MS =
 
 /**
  * Asks a program of an agent that is started for this alone, in the home folder, and ended with the first line of its
- * answer that `read` takes. null where it did not start, or said nothing of the kind in time.
+ * output that `read` answers to. null where it did not start, or said nothing of the kind in time.
  */
-export async function askProgram<T>(argv: readonly string[], input: string, read: (line: any) => T | undefined): Promise<T | null> {
+export async function askProgram<T>(argv: readonly string[], input: string, read: (line: string) => T | undefined | void): Promise<T | null> {
   let child: Bun.Subprocess<"pipe", "pipe", "ignore">;
   // a group of its own, as some start the real program below themselves
   try { child = Bun.spawn([...argv], { cwd: homedir(), env: process.env, stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true, windowsHide: true }); } catch { return null; }
@@ -50,14 +50,18 @@ export async function askProgram<T>(argv: readonly string[], input: string, read
       const whole = (text + part.value).split("\n");
       text = whole.pop()!;
       for (const line of whole) {
-        let answer: T | undefined;
-        try { answer = read(JSON.parse(line)); } catch { /* another line */ }
-        if (answer !== undefined) return answer;
+        const answer = read(line);
+        if (answer !== undefined) return answer as T;
       }
     }
     return null;
   } catch { return null; } finally { clearTimeout(over); end(); void lines.cancel().catch(() => {}); }
 }
+
+/** For a program that answers in lines of JSON; what `read` fails on is another line. */
+export const jsonOf = <T>(read: (line: any) => T | undefined) => (line: string): T | undefined => { try { return read(JSON.parse(line)); } catch { return undefined; } };
+/** Text as a pattern that finds it. */
+export const literal = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
 
 /** `ask`, asked again only after a while. */
 export function keptList<T>(ask: () => Promise<T | null>): () => Promise<T | null> {

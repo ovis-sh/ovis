@@ -21,6 +21,8 @@ const AGAIN_MS = 2_000;
 const CHANGE_MS = 10_000, TOLD_MS = 150, TOLD_LINES = 200;
 /** So many looks in a row the line must be empty before that alone says a command was taken: "/clear" leaves nothing else to see. */
 const STAYS_EMPTY = 10;
+/** What works moves something on its screen within this time. */
+const STILL_MS = 500;
 
 /** What the line for messages holds, as `Agent.input` tells it; undefined for an agent that cannot tell. */
 const line = ({ agent, screen }: Look): "empty" | "draft" | null | undefined => agent?.input?.(screen);
@@ -168,7 +170,9 @@ export class Talk {
   async #model(pane: string, to: ModelChange, access?: AbortSignal): Promise<Result> {
     let typed = false;
     try {
-      const ready = (now: Look | null): boolean => !now || now.question !== null || (rests(now.state) && line(now) !== null);
+      // of pi and Antigravity herdr knows nothing before their first turn
+      const quiet = ({ state }: Look): boolean => rests(state) || state.status === "unknown";
+      const ready = (now: Look | null): boolean => !now || now.question !== null || (quiet(now) && line(now) !== null);
       const agent = (await this.#look(pane))?.agent, models = agent?.models, listed = await models?.list();
       if (!models) return { result: "refused", why: "no_agent" };
       const runs = listed && await this.chats.runs(pane);
@@ -181,17 +185,20 @@ export class Talk {
       // another program may have come in its place since somebody picked this
       if (await this.chats.program(pane) !== to.program) return { result: "refused", why: "conversation" };
       // the last look before it types
-      const look = await this.#look(pane), held = look && line(look);
+      let look = await this.#look(pane);
+      const earlier = look?.state.status === "unknown" ? look.screen : null;
+      if (earlier !== null) { await Bun.sleep(STILL_MS); look = await this.#look(pane); }
+      const held = look && line(look);
       if (look?.agent !== agent) return { result: "refused", why: "no_agent" };
       if (look.question) return { result: "refused", why: "question" };
       if (held === "draft") return { result: "refused", why: "draft" };
-      if (!rests(look.state)) return { result: "refused", why: "working" };
+      if (!quiet(look) || (earlier !== null && earlier !== look.screen)) return { result: "refused", why: "working" };
       if (held !== "empty") return { result: "refused", why: "no_input" };
       access?.throwIfAborted();
       typed = true;
       await this.runtime.type(pane, { text: change.words });
       // Enter only for these words and nothing else in the line of this program, while it still rests
-      const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && rests(now!.state) && line(now!) === "draft" && squeeze(models.written(now!.screen)) === squeeze(change.words);
+      const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && quiet(now!) && line(now!) === "draft" && squeeze(models.written(now!.screen)) === squeeze(change.words);
       if (!(await this.#see(pane, stands, 1)).seen || await this.chats.program(pane) !== to.program) return { result: "unclear" };
       await this.#press(pane, "enter", access);
 

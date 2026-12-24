@@ -88,6 +88,9 @@ export function holds(line: string, text: string, columns: number): boolean {
   return shown === whole || (whole.endsWith(shown) && Bun.stringWidth(line) >= columns - 5);
 }
 
+/** All that stands in its line; null where that is not on the screen. */
+export const written = (screen: Screen): string | null => input(screen) && slot(linesOf(screen))!.inner.join("\n").trim();
+
 /** Nothing of pi's own stands in the line. An extension draws it a column in, with `>` before it. */
 export function input(screen: Screen): "empty" | "draft" | null {
   const lines = linesOf(screen), found = slot(lines);

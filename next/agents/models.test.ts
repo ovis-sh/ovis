@@ -2,8 +2,11 @@ import { expect, it } from "bun:test";
 import { join } from "node:path";
 import { effortsNow } from "../protocol/models.ts";
 import type { Runs } from "../protocol/v1.ts";
+import { listed, models as agy, runs as agyRuns } from "./agy/models.ts";
 import { models as claude, runs as claudeRuns, runsAfter } from "./claude/models.ts";
 import { models as codex, runs } from "./codex/models.ts";
+import { runs as omoRuns } from "./omo/models.ts";
+import { models as pi, runs as piRuns } from "./pi/models.ts";
 
 const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, name)).text();
 const LISTED = [["gpt-6.3-astra", "GPT-6.3-Astra"], ["gpt-6.2-astra", "GPT-6.2-Astra"], ["gpt-5.6-sol", "GPT-5.6-Sol"], ["gpt-5.6-luna", "GPT-5.6-Luna"]]
@@ -33,6 +36,35 @@ it("leaves a menu of Codex that has not what is wanted", async () => {
   // without its key for this conversation alone, Enter would make it the default
   const max = codex.change({ ...TO, effort: "max" }, {}, LISTED).press!;
   expect([max(advanced), max(advanced.replace(" · s session", "")), max(advanced.replace("default · s session", "session"))]).toMatchObject([{ key: "s" }, { key: "esc" }, { key: "enter" }]);
+});
+
+it("reads what pi, OmO and Antigravity run under their boxes", async () => {
+  const at = (line: string, name: string): string => `────────\n${line.padEnd(40)}${name}\n`, model = (id: string, name = id) => ({ id, name });
+  expect(piRuns(await recorded("pi/recordings/1.4.0-changed.ansi"), {})).toEqual({ model: model("stub-plain") });
+  expect(piRuns(at("0.0%/128k (auto)", "(stub) stub-small • medium"), {})).toEqual({ model: model("stub/stub-small", "stub-small"), effort: "medium" });
+  expect(piRuns(at("↑1 ↓1 0.0%/128k (auto)", "stub-small • thinking off"), {})).toEqual({ model: model("stub-small"), effort: "off" });
+  expect(omoRuns(await recorded("omo/recordings/5.1.188-changed.ansi"), {})).toEqual({ model: model("stub-plain") });
+  expect(omoRuns(await recorded("omo/recordings/5.1.188-working-56.ansi"), {})).toEqual({ model: model("stub-small"), effort: "medium" });
+  expect(omoRuns(at("~/work • 0/200K (0.0%) (auto)", "stub-large • effort max (shift+tab)"), {})).toEqual({ model: model("stub-large"), effort: "max" });
+  expect(agyRuns(await recorded("agy/recordings/1.6.3-changed.ansi"), {})).toEqual({ model: model("Gemini 4 Carbon"), effort: "high" });
+  // what their records said is the whole of it
+  const known = { model: model("a/b", "b"), effort: "low" };
+  for (const runs of [piRuns, omoRuns]) expect([runs(at("0.0%/128k (auto)", "x • high"), known), runs(at("0.0%/128k (auto)", "x • high"), null)]).toEqual([known, {}]);
+});
+
+it("makes one model of Antigravity's rows for each effort, and none of what nothing tells apart", () => {
+  const rows = ["Fetching available models...", "gemini-4-neon-high\tGemini 4 Neon (High)", "gemini-4-neon-low\tGemini 4 Neon (Low)", "plain\tPlain", "one-low\tTwin (Low)", "two-low\tTwin (Low)"];
+  expect(listed(rows)).toEqual([{ id: "gemini-4-neon", name: "Gemini 4 Neon", usual: null, efforts: ["low", "high"] }, { id: "plain", name: "Plain", usual: null, efforts: [] }]);
+  expect(listed(["You are not signed in."])).toEqual([]);
+});
+
+it("takes the word of pi and Antigravity only for what was asked for", () => {
+  const all = listed(["gemini-4-neon-high\tGemini 4 Neon (High)", "gemini-4-neon-lite-high\tGemini 4 Neon Lite (High)"]);
+  const [neon, high] = [agy.change({ ...TO, model: "gemini-4-neon" }, {}, all), agy.change({ ...TO, effort: "high" }, {}, all)], [large, low] = [pi.change({ ...TO, model: "stub/large" }, {}, []), pi.change({ ...TO, effort: "low" }, {}, [])];
+  expect(["⎿ Model set to Gemini 4 Neon (High) ───", "⎿ Model already set to Gemini 4 Neon (High)", "⎿ Model set to Gemini 4 Neon Lite (High)", "⎿ Invalid model \"gemini-4-neon\""].map((line) => neon.done.test(line))).toEqual([true, true, false, false]);
+  expect(["⎿ Effort set to high ───", "⎿ Effort set to xhigh", "⎿ gemini-4-neon has no \"high\" effort"].map((line) => high.done.test(line))).toEqual([true, false, false]);
+  expect([" Model: large ───", " Model: large-2", "/model stub/large"].map((line) => large.done.test(line))).toEqual([true, false, false]);
+  expect([" Thinking level: low ───", " Thinking level: lower", " Default thinking level: low"].map((line) => low.done.test(line))).toEqual([true, false, false]);
 });
 
 it("presses nothing in a menu of Codex about another model, nor in one that is over", () => {
@@ -87,8 +119,8 @@ it("keeps what Claude's record said where it says nothing new, whatever its sign
 
 it("offers the efforts of what runs, and those of all models where nobody knows what does", () => {
   const model = (id: string, name: string, ...efforts: string[]) => ({ id, name, efforts, usual: null }), models = [model("a", "A", "low", "high", "max"), model("b", "B", "low", "high")];
-  expect([effortsNow(models, { model: { id: "a", name: "" } }), effortsNow(models, { model: { id: "x", name: "B" } }), effortsNow(models, { model: { id: "x", name: "X" } }), effortsNow(models, {})])
-    .toEqual([["low", "high", "max"], ["low", "high"], [], ["low", "high"]]);
+  expect([effortsNow(models, { model: { id: "a", name: "" } }), effortsNow(models, { model: { id: "x", name: "B" } }), effortsNow(models, { model: { id: "x", name: "X" } }), effortsNow(models, {}), effortsNow([model("x/a", "", "low"), model("y/b", "", "max")], { model: { id: "a", name: "a" } })])
+    .toEqual([["low", "high", "max"], ["low", "high"], [], ["low", "high"], ["low"]]);
 });
 
 it("reads what Codex runs under its box, and keeps what was known while an animation covers that", () => {
