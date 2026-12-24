@@ -69,8 +69,8 @@ export const answerOf = (what: Extract<Sent["what"], { kind: "answer" }>): strin
  * The question of a pane and its answers. `sent` is the last answer given to it, which the outbox keeps, so the card
  * may close and open again and still says what was pressed. Give it the question's id as `key`: another question is another card.
  */
-export function Card({ question, sent, answer, watch, terminal }: {
-  question: Question; sent: Sent | undefined; answer: (options: string[], text: string | null) => void; /** Nobody can answer from here. */ watch: boolean; terminal: ReactNode;
+export function Card({ question, behind, sent, answer, watch, terminal }: {
+  question: Question; /** Something covers it: nobody has read it before that is gone. */ behind: boolean; sent: Sent | undefined; answer: (options: string[], text: string | null) => void; /** Nobody can answer from here. */ watch: boolean; terminal: ReactNode;
 }) {
   const { text, about, options, many, write } = question;
   const given = sent?.what.kind === "answer" ? sent.what : undefined;
@@ -78,7 +78,7 @@ export function Card({ question, sent, answer, watch, terminal }: {
   const out = sent && !isTrouble(sent) ? given : undefined;
   const [chosen, setChosen] = useState<readonly string[]>(given?.options ?? []);
   const [own, setOwn] = useState(given?.text ?? "");
-  const { fresh, anew, begins, isMeant } = useRead(askedIn(question) + (sent && isTrouble(sent) ? sent.request : ""));
+  const { fresh, anew, begins, isMeant } = useRead(`${askedIn(question)}${sent && isTrouble(sent) ? sent.request : ""}${behind}`);
   /** Down to one line, so that what the answer depends on can be read above it. */
   const [folded, setFolded] = useState(false);
   const still = fresh || watch || out !== undefined;

@@ -5,10 +5,11 @@ import { limits } from "./limits.ts";
 import { models, runs } from "./models.ts";
 import { records } from "./records.ts";
 import { background, input, press, question, suggestion } from "./screen.ts";
+import { writes } from "./writes.ts";
 
 export const claude: Agent = {
   id: "claude", name: "Claude Code", reportedAs: ["claude-code"],
   start: ({ model, resume }) => ["claude", ...model ? ["--model", model] : [], ...resume ? ["--resume", resume] : []],
   signIn: ["claude", "auth", "login"],
-  question, press, input, suggestion, background, runs, models, commands, limits, aside, records, staysAtWork: true,
+  question, press, input, suggestion, background, writes, runs, models, commands, limits, aside, records, staysAtWork: true,
 };

@@ -1,11 +1,12 @@
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, TextSearch } from "lucide-react";
 import { type ClipboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import type { Drafts } from "../drafts.ts";
 import type { Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
-import { useKey } from "../keys.ts";
+import { useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
+import type { FaceProps } from "../screens/pane.tsx";
 import { settings } from "../settings.ts";
 import { t } from "../words.ts";
 import { Drawing } from "./drawing.tsx";
@@ -36,7 +37,7 @@ const copying = ({ currentTarget }: ClipboardEvent): void => { currentTarget.cla
 const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]";
 
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
-export function ChatBox({ reader, pane, connected, known, sent, carded, act, drafts, draftKey }: { reader: ChatReader; pane: Pane; connected: boolean; /** What the PC said of the pane still holds. */ known: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
+export function ChatBox({ reader, pane, connected, known, sent, carded, act, drafts, draftKey, front, offer }: Pick<FaceProps, "front" | "offer"> & { reader: ChatReader; pane: Pane; connected: boolean; /** What the PC said of the pane still holds. */ known: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   const view = useSyncExternalStore(reader.subscribe, reader.view);
   const failed = useSyncExternalStore(reader.subscribe, reader.failed);
   const [older, setOlder] = useState(false);
@@ -70,7 +71,12 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   }, [before, connected, failed, unbegun, readOlder]);
   /** What somebody found in it: older ones are read until it is here. */
   const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching);
-  useKey("find", () => setSearching(true));
+  useKey("find", offer && front ? () => setSearching(true) : undefined);
+  useEffect(() => {
+    if (!offer || !pane.agent) return;
+    offer([{ icon: TextSearch, label: t.findInChat, keys: front ? written("find") : undefined, act: () => setSearching(true) }]);
+    return () => offer([]);
+  }, [offer, front, pane.agent]);
   const reveal = async (entry: string, over: AbortSignal): Promise<Revealed> => {
     for (let at; !reader.view()?.entries.some(({ id }) => id === entry);) {
       const now = reader.view();
