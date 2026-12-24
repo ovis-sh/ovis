@@ -2170,7 +2170,7 @@ export const WAYS: Ways = {
     await see(page.getByRole("heading", { name: "--retry 옵션" }));
     await page.getByRole("link", { name: /brave-valley/ }).first().click();
     await stands("/next/pane/count/terminal");
-    await page.getByRole("link", { name: /landing/ }).first().click();
+    await page.getByRole("link", { name: /--retry 옵션/ }).first().click();
     await stands("/next/pc/mini/pane/flag/terminal");
     // who looks at a pane when its PC goes stays there
     mini.off = true;

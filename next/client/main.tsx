@@ -81,14 +81,14 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const pane = shown?.Screen === PaneScreen ? shown.at["pane"]! : undefined, key = pane === undefined ? "" : `${shown!.at["pc"]}|${pane}`, pc = views.find(({ address }) => address === shown?.at["pc"]);
   const gone = stood.current?.key === key && pc?.connection === "live" && !paneOf(pc, pane!) ? stood.current : undefined, pcs = gone && here ? gone.views : views;
   // where nothing stands beside the list of a wide window, what was looked at last does; and what was before that, where its PC now says that it has ended, or does not answer while others do
-  const opened = useRef<string>(undefined), came = opened.current === HOME + path, ended = pane !== undefined && (!pc || (pc.connection === "live" && !paneOf(pc, pane)));
-  const last = !narrow && (!shown || (came && (ended || isAway(views, pc!)))) ? lastLooked(views) : undefined;
+  const opened = useRef<string>(undefined), came = opened.current === HOME + path, missing = pane !== undefined && (!pc || (pc.connection === "live" && !paneOf(pc, pane)));
+  const last = !narrow && (!shown || (came && (missing || isAway(views, pc!)))) ? lastLooked(views) : undefined;
   useLayoutEffect(() => {
     // its keyboard is for who types nowhere else, nor had begun to in the one before it
     if (last !== undefined) return go(opened.current = last, true, came || cameAlone() || document.activeElement !== document.body);
-    if (came && ended) go(`${HOME}/`, true);
+    if (came && missing) go(`${HOME}/`, true);
     // from here on it stands there as one that somebody chose
-    if (!came || ended || pc?.connection === "live") opened.current = undefined;
+    if (!came || missing || pc?.connection === "live") opened.current = undefined;
   });
   useLayoutEffect(() => {
     if (!gone) {
