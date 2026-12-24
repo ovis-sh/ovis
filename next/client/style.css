@@ -151,6 +151,7 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .says a { color: var(--accent); text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 4px; }
 /* code keeps its colours */
 .linked, .says .linked { color: inherit; text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 4px; }
+.linked .wide { text-decoration: inherit; }
 .says .file { color: var(--strong); text-decoration-style: dotted; }
 .says .file:is(:hover, :focus-visible) { color: var(--accent); text-decoration: underline; }
 .says hr { width: 32%; margin: 1rem auto; border-top: 1px solid var(--line); }
