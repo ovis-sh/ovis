@@ -564,6 +564,39 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     deepEqual(pc.typed, []);
   } },
 
+  "a diagram, a formula and a drawing are drawn, and nothing in them reaches the page or another server": { async walk({ page, pc, open }) {
+    const away: string[] = [], evil = "<img src='https://away.example/a.png' onerror='document.title=1'>";
+    page.on("request", (request) => { if (request.url().includes("away.example")) away.push(request.url()); });
+    const fence = (language: string, code: string): string => `\`\`\`${language}\n${code}\n\`\`\``;
+    pc.another("pay", talk({ type: "text", text: [
+      fence("mermaid", `%%{init: {"securityLevel": "loose"}}%%\nflowchart LR\n  title["${evil}주문"] --> B\n  click B "javascript:document.title=1"`),
+      fence("mermaid", "flowchart LR\n  이건 -->|"),
+      fence("svg", `<svg viewBox="0 0 40 20"><title>재고</title><rect width="40" height="20" fill="var(--accent)" onclick="document.title=1"/><script>document.title=1</script><image href="https://away.example/b.png"/></svg>`),
+      "질량은 $E = mc^2$, 값은 $5 와 $10. $\\href{https://away.example}{x}$",
+      "$$\\nosuchthing$$",
+    ].join("\n\n") }));
+    await open();
+    const drawn = page.locator(".says img");
+    await see(page.getByRole("img", { name: "재고" }));
+    await until(async () => await drawn.count() === 2);
+    for (const image of await drawn.all()) equal(await image.evaluate(async (one) => { const image = one as unknown as { decode(): Promise<void>; naturalWidth: number; src: string }; await image.decode(); return image.naturalWidth > 20 && image.src.startsWith("data:image/svg+xml,"); }), true);
+    // what cannot be drawn stays as it was written
+    await see(page.locator("code", { hasText: "이건 -->|" }));
+    await see(page.getByText("$$\\nosuchthing$$"));
+    await see(page.locator(".katex", { hasText: "mc" }));
+    await see(page.getByText("값은 $5 와 $10."));
+    equal(await page.locator(".says svg:not(.lucide), .says .katex a").count(), 0);
+    // over the whole window, and back
+    await page.getByRole("button", { name: "Enlarge diagram" }).first().tap();
+    const whole = page.getByRole("dialog");
+    await whole.getByRole("button", { name: "Zoom in" }).tap();
+    await see(whole.getByText(/^(?:1[1-9]\d|[2-9]\d\d)%$/));
+    await whole.getByRole("button", { name: "Close" }).tap();
+    await until(async () => await whole.count() === 0);
+    deepEqual(away, []);
+    equal(await page.title() === "1", false);
+  } },
+
   "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
     pc.details.set("e1", "the whole file");
     await open();

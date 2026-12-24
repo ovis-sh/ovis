@@ -1,7 +1,7 @@
 import mermaid from "mermaid";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNarrow } from "../parts.tsx";
-import { Picture } from "./picture.tsx";
+import { addressOf, colour, Picture, root, useTheme } from "./picture.tsx";
 
 /** Longer ones stay code: drawing one takes the page with it for as long as it lasts. */
 const LONGEST = 20_000, KEPT = 64;
@@ -12,35 +12,46 @@ const WIDTH = 820;
 const drawn = new Map<string, string | null>();
 let coloured = "", count = 0, turn = Promise.resolve();
 
-const root = document.documentElement;
-const theme = (): string => `${root.dataset["theme"]} ${root.dataset["palette"]}`;
-function onTheme(changed: () => void): () => void {
-  const watch = new MutationObserver(changed);
-  watch.observe(root, { attributeFilter: ["data-theme", "data-palette"] });
-  return () => watch.disconnect();
-}
-
 /** Its own colours are lilac on white; these are the page's. */
 function colours(): Record<string, string | boolean | object> {
-  const style = getComputedStyle(root), of = (name: string): string => style.getPropertyValue(`--${name}`).trim().slice(0, 7);
+  const of = (name: string): string => colour(name).slice(0, 7);
   const [panel, raised, line, text, dim, strong, accent] = ["panel", "raised", "line-strong", "text", "dim", "strong", "accent"].map(of) as [string, string, string, string, string, string, string];
-  const dark = root.dataset["theme"] !== "light", on = dark ? of("bg") : "#ffffff", many = ["accent", "s-string", "s-number", "s-meta", "s-keyword", "s-type", "s-function", "done"].map(of);
+  const dark = root.dataset["theme"] !== "light", on = dark ? of("bg") : "#ffffff", many = ["accent", "s-string", "s-number", "s-meta", "s-keyword", "s-type", "notice", "s-function", "done", "blocked", "working", "s-variable"].map(of).filter((one, i, all) => all.indexOf(one) === i);
   const each = (name: string, n: number, value: (i: number) => string, from = 0): object => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${name}${i + from}`, value(i)]));
-  const nth = (i: number): string => many[i % many.length]!, turns = (i: number): string => i % 2 ? raised : panel;
+  const nth = (i: number): string => many[i % many.length]!;
   return {
     darkMode: dark, background: panel, fontFamily: "sans-serif", fontSize: "14px", textColor: text, titleColor: strong, lineColor: dim, dropShadow: "none", useGradient: false,
     primaryColor: raised, primaryTextColor: text, primaryBorderColor: line, secondaryColor: raised, secondaryTextColor: text, secondaryBorderColor: line, tertiaryColor: panel, tertiaryTextColor: text, tertiaryBorderColor: line,
     mainBkg: raised, nodeBorder: line, clusterBkg: of("bg"), clusterBorder: line, edgeLabelBackground: panel, noteBkgColor: raised, noteTextColor: text, noteBorderColor: accent,
     actorBkg: raised, actorBorder: line, actorTextColor: text, actorLineColor: dim, signalColor: dim, signalTextColor: text, sequenceNumberColor: on, activationBkgColor: raised, activationBorderColor: accent,
-    taskBkgColor: accent, taskBorderColor: accent, taskTextColor: on, taskTextDarkColor: on, taskTextLightColor: on, taskTextOutsideColor: text, activeTaskBkgColor: nth(6), activeTaskBorderColor: nth(6), doneTaskBkgColor: dim, doneTaskBorderColor: dim,
-    critBkgColor: nth(4), critBorderColor: nth(4), gridColor: line, todayLineColor: nth(4), sectionBkgColor: raised, altSectionBkgColor: panel, sectionBkgColor2: raised,
+    taskBkgColor: accent, taskBorderColor: accent, taskTextColor: on, taskTextDarkColor: on, taskTextLightColor: on, taskTextOutsideColor: text, activeTaskBkgColor: nth(7), activeTaskBorderColor: nth(7), doneTaskBkgColor: dim, doneTaskBorderColor: dim,
+    critBkgColor: nth(4), critBorderColor: nth(4), gridColor: line, todayLineColor: nth(6), sectionBkgColor: raised, altSectionBkgColor: panel, sectionBkgColor2: raised,
     pieStrokeColor: panel, pieOuterStrokeColor: line, pieTitleTextColor: strong, pieSectionTextColor: on, pieLegendTextColor: text, pieOpacity: "1", scaleLabelColor: on, commitLabelColor: text, commitLabelBackground: raised, tagLabelColor: text, tagLabelBackground: raised, tagLabelBorder: line,
     quadrantPointFill: accent, quadrantPointTextFill: text, quadrantTitleFill: strong, quadrantXAxisTextFill: text, quadrantYAxisTextFill: text, quadrantInternalBorderStrokeFill: line, quadrantExternalBorderStrokeFill: line,
     xyChart: { backgroundColor: panel, titleColor: strong, plotColorPalette: many.join(","), xAxisLabelColor: dim, xAxisTitleColor: text, xAxisTickColor: line, xAxisLineColor: line, yAxisLabelColor: dim, yAxisTitleColor: text, yAxisTickColor: line, yAxisLineColor: line },
-    ...each("pie", 12, nth, 1), ...each("cScale", 12, nth), ...each("cScaleLabel", 12, () => on), ...each("git", 8, nth), ...each("gitBranchLabel", 8, () => on), ...each("quadrant", 4, turns, 1).valueOf(),
+    arrowheadColor: dim, defaultLinkColor: dim, labelBoxBkgColor: raised, labelBoxBorderColor: line, vertLineColor: text, taskTextClickableColor: on, secondBkg: raised, vennSetTextColor: strong,
+    treeView: { labelColor: text, lineColor: dim, iconColor: dim, descriptionColor: dim, highlightStroke: accent },
+    packet: { startByteColor: dim, endByteColor: dim, labelColor: text, titleColor: text, blockStrokeColor: line, blockFillColor: raised },
+    cynefin: { complexBg: raised, complicatedBg: raised, clearBg: raised, chaoticBg: raised, confusionBg: panel, labelColor: text, textColor: text, boundaryColor: dim, arrowColor: dim, cliffColor: nth(4) },
+    // it writes black and white into a Wardley map: in the dark that is a light card
+    ...dark && { wardley: { backgroundColor: text, axisColor: on, axisTextColor: on, componentLabelColor: on, componentFill: text, componentStroke: on, linkStroke: on } },
+    ...each("venn", 8, nth, 1), ...each("pie", 12, nth, 1), ...each("cScale", 12, nth), ...each("cScaleLabel", 12, () => on), ...each("git", 8, nth), ...each("gitBranchLabel", 8, () => on), ...Object.fromEntries([1, 2, 3, 4].map((i) => [`quadrant${i}Fill`, i % 2 ? raised : panel])),
     quadrant1TextFill: text, quadrant2TextFill: text, quadrant3TextFill: text, quadrant4TextFill: text,
   };
 }
+
+/** What it has no colour for: words beside a bar or over a line, arrowheads, a Kanban board, a treemap, a commit's name on a branch; and labels a pixel wider than measured. */
+const rules = (of: Record<string, unknown>): string => `
+  .node rect { rx: 8px; ry: 8px; } .edgeLabel { font-size: 12px; } .label > * { overflow: visible; }
+  text[class*="taskTextOutside"][class], text[fill="#444444"] { fill: ${of["textColor"]} !important; stroke: ${of["background"]}; stroke-width: 3px; paint-order: stroke; }
+  .grid .tick { opacity: 1; } .grid .tick line { opacity: .8; } [stroke="#444444"] { stroke: ${of["lineColor"]}; } marker[id$="-arrowhead"] path, marker[id$="-arrowend"] path { fill: ${of["lineColor"]}; }
+  ${Array.from({ length: 11 }, (_, i) => `.cluster.section-${i + 1} rect { fill: ${of[`cScale${(i + 2) % 12}`]}; }`).join(" ")}
+  .cluster[class*="section-"] .cluster-label, .cluster[class*="section-"] .cluster-label * { color: ${of["scaleLabelColor"]}; fill: ${of["scaleLabelColor"]}; }
+  rect.treemapSection, rect.treemapLeaf { fill-opacity: .06; } .treemapContainer text { fill: ${of["titleColor"]} !important; }
+  .eventWrapper { filter: none; } .commit-label-bkg { opacity: 1; }`;
+
+/** It is measured in the page, where a picture would fetch what an agent named, and a field pass for one of ours. */
+const NO_TAGS = "style form input button select textarea label fieldset dialog img picture source track video audio object embed iframe frame frameset link meta base".split(" ");
 
 /** On a phone a flowchart across the page would shrink until nobody can read it: there it goes down. */
 const downwards = (code: string): string => code.replace(/^((?:\s*%%.*\n|\s*\n|---\n[\s\S]*?\n---\n)*\s*(?:flowchart|graph))[ \t]+(?:LR|RL)(?=[ \t]*(?:;|\n|$))/, "$1 TD");
@@ -50,7 +61,8 @@ function draw(code: string, key: string, now: string): Promise<string | null> {
   const done = turn.then(async () => {
     if (drawn.has(key)) return drawn.get(key)!;
     // what an agent wrote sets no rules: `strict` lets no HTML and no click through, and `secure` names what its first lines may not change
-    if (coloured !== now) mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", themeVariables: colours(), themeCSS: ".node rect { rx: 8px; ry: 8px; } .edgeLabel { font-size: 12px; } foreignObject { overflow: visible; }", secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "theme", "themeVariables", "themeCSS", "fontFamily", "altFontFamily", "dompurifyConfig"] });
+    const page = coloured === now ? null : colours();
+    if (page) mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", themeVariables: page, themeCSS: rules(page), dompurifyConfig: { FORBID_TAGS: NO_TAGS }, secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "theme", "themeVariables", "themeCSS", "fontFamily", "altFontFamily", "dompurifyConfig"] });
     coloured = now;
     const desk = document.createElement("div");
     desk.style.cssText = `max-width:${WIDTH}px`;
@@ -60,8 +72,9 @@ function draw(code: string, key: string, now: string): Promise<string | null> {
       const { svg } = await mermaid.render(`diagram-${count++}`, code, desk), image = new DOMParser().parseFromString(svg, "text/html").querySelector("svg")!, [, , width, height] = image.getAttribute("viewBox")!.split(/[\s,]+/);
       image.setAttribute("width", width!);
       image.setAttribute("height", height!);
+      image.setAttribute("color", colour("text"));
       // shown as a picture: whatever got through, a picture runs nothing, fetches nothing and has no way to the page
-      picture = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(image))}`;
+      picture = addressOf(image);
     } catch { /* it stays code */ } finally { desk.remove(); }
     if (drawn.size >= KEPT) drawn.delete(drawn.keys().next().value!);
     // a Gantt chart has a line for today
@@ -74,7 +87,7 @@ function draw(code: string, key: string, now: string): Promise<string | null> {
 
 /** A Mermaid diagram; `children`, its code, until it is drawn and where it cannot be. */
 export function Diagram({ code: written, children }: { code: string; children: ReactNode }) {
-  const now = useSyncExternalStore(onTheme, theme), code = useNarrow() ? downwards(written) : written, key = `${now}\n${code}`;
+  const now = useTheme(), code = useNarrow() ? downwards(written) : written, key = `${now}\n${code}`;
   const [shown, setShown] = useState<{ key: string; picture: string | null } | null>(null);
   const picture = drawn.get(key) ?? (shown?.key === key ? shown.picture : null);
   useEffect(() => {

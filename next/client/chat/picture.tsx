@@ -1,9 +1,40 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Maximize2, Minus, Plus, Scan, X } from "lucide-react";
-import { type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { TOOL } from "../parts.tsx";
 import { t } from "../words.ts";
 import { more } from "./more-words.ts";
+
+export const root = document.documentElement;
+export const colour = (name: string): string => getComputedStyle(root).getPropertyValue(`--${name}`).trim();
+const theme = (): string => `${root.dataset["theme"]} ${root.dataset["palette"]}`;
+function onTheme(changed: () => void): () => void {
+  const watch = new MutationObserver(changed);
+  watch.observe(root, { attributeFilter: ["data-theme", "data-palette"] });
+  return () => watch.disconnect();
+}
+/** Another word with every change of the colours. */
+export const useTheme = (): string => useSyncExternalStore(onTheme, theme);
+
+/** A drawing as the address of a picture. */
+export const addressOf = (svg: Element): string => `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(svg).replace(/\p{Surrogate}/gu, "\ufffd"))}`;
+
+/** The page's colours by the names an agent knows them by: `fill="var(--c1)"`. */
+const COLOURS = new Map(Object.entries({ fg: "text", muted: "dim", border: "line", surface: "raised", accent: "accent", success: "done", warning: "notice", error: "blocked", c1: "s-function", c2: "s-keyword", c3: "s-string", c4: "s-number", c5: "s-type", c6: "s-variable" }));
+
+/** An SVG that somebody drew in a reply; `children`, its code, where it is none. */
+export function Figure({ code, children }: { code: string; children: ReactNode }) {
+  const now = useTheme(), figure = useMemo(() => {
+    // a picture sees none of the page's colours
+    const text = colour("text"), svg = new DOMParser().parseFromString(code.replace(/var\(\s*--([\w-]{1,64})\s*(?:,((?:[^()]|\([^()]*\)){0,200}))?\)/g, (_, name: string, other?: string) => COLOURS.has(name) ? colour(COLOURS.get(name)!) : other?.trim() || text), "text/html").querySelector("svg");
+    if (!svg) return null;
+    const [, , width, height] = svg.getAttribute("viewBox")?.trim().split(/[\s,]+/) ?? [];
+    for (const [name, value] of Object.entries({ color: text, "font-family": "sans-serif", ...width && height && !svg.hasAttribute("width") && !svg.hasAttribute("height") && { width, height } })) if (!svg.hasAttribute(name)) svg.setAttribute(name, value);
+    return { src: addressOf(svg), label: svg.querySelector("title")?.textContent || null };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, now]);
+  return figure ? <Picture {...figure} /> : <>{children}</>;
+}
 
 interface Point { x: number; y: number }
 /** Where the picture lies in the window: its corner, and how large one of its points is. */
