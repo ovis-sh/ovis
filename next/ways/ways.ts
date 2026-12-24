@@ -612,6 +612,39 @@ export const WAYS: Ways = {
     equal(await waits.count(), 0);
   } },
 
+  "a file that is too large says so where it is chosen, and those beside it go": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    // made there, as that many bytes take long on the way into a browser
+    await page.evaluate(`(() => { const picker = document.querySelector("input[type=file]"), all = new DataTransfer(); for (const [name, size] of [["whole.mov", 33 * 2 ** 20], ["half.mov", 16]]) all.items.add(new File([new Uint8Array(size)], name, { type: "video/quicktime" })); picker.files = all.files; picker.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    const why = page.getByText("Too large to attach: whole.mov (33 MB). A file can have 32 MB.");
+    await see(why);
+    await write(page, "Look at this");
+    await until(() => pc.typed.length === 1);
+    deepEqual([pc.typed, pc.uploads], [["pay gets Look at this /shop/.ovis/half.mov"], [{ name: "half.mov", size: 16 }]]);
+    await gone(why);
+  } },
+
+  "a photo goes as a JPEG of a size to look at, without the place it was taken at, and several pictures have numbers": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const plain = Buffer.from(await page.evaluate<string>(`(() => { const canvas = document.createElement("canvas"); canvas.width = 3000; canvas.height = 1500; canvas.getContext("2d").fillRect(0, 0, 3000, 1500); return canvas.toDataURL("image/jpeg").split(",")[1]; })()`), "base64");
+    const told = Buffer.from("Exif\0\0taken at 37.5665 N"), photo = Buffer.concat([plain.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, told.length + 2]), told, plain.subarray(2)]);
+    const picker = page.locator("input[type=file]"), number = (n: number): Locator => page.getByText(`Image ${n}`, { exact: true });
+    await picker.setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") });
+    await see(page.getByText("shot.png"));
+    equal(await number(1).count(), 0);
+    // what an iPhone calls so; that it can be drawn is up to the browser
+    await picker.setInputFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") }, { name: "IMG_2034.HEIC", mimeType: "image/heic", buffer: photo }]);
+    for (const [n, name] of [[1, "shot.png"], [2, "IMG_2034.HEIC"]] as const) await see(page.locator("li").filter({ has: number(n) }).filter({ hasText: name }));
+    await write(page, "Look");
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay gets Look Image 1: /shop/.ovis/shot.png /shop/.ovis/notes.txt Image 2: /shop/.ovis/IMG_2034.jpg"]);
+    ok(!pc.uploaded.includes("taken at"));
+    equal(await page.evaluate<string>(`createImageBitmap(new Blob([Uint8Array.from(atob("${pc.uploaded.toString("base64")}"), (sign) => sign.charCodeAt(0))], { type: "image/jpeg" })).then(({ width, height }) => width + " x " + height)`), "2048 x 1024");
+  } },
+
   "a key that is held sends no command it took from the list, and stops nobody": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.commands = [{ name: "clear", about: "Start anew" }];

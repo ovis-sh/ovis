@@ -1,5 +1,6 @@
 import { Failure, Receipt, type Question, Uploaded } from "../protocol/v1.ts";
 import { keep, keptUnder, onKept } from "./kept.ts";
+import { numberedPictures, photo } from "./photo.ts";
 import { fetch } from "./way.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
@@ -178,16 +179,17 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
   if (what.kind === "message") for (const attached of what.files) {
     if (attached.path !== undefined) continue;
-    const answer = await post(`${at}/files?name=${encodeURIComponent(attached.name)}`, attached.file, 10 * PATIENCE_MS).catch(() => null);
+    const file = await photo(attached.file), answer = await post(`${at}/files?name=${encodeURIComponent(file === attached.file ? attached.name : file.name)}`, file, 10 * PATIENCE_MS).catch(() => null);
     if (!answer) { never(); return null; }
     if (!answer.ok) return { request, result: "refused", why: "failed" };
     attached.path = Uploaded.parse(answer.said).path;
   }
   // somebody took it back while its files were on their way
   if (!open()) { never(); return null; }
+  const numbers = what.kind === "message" ? numberedPictures(what.files.map(({ name }) => name)) : [];
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
     ? { request, question: what.question.id, options: what.options, text: what.text, screen: what.question.screen?.id }
-    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }) => path), over: what.over, stop: stops.get(`${address}|${pane}`) });
+    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }, i) => numbers[i] ? `Image ${numbers[i]}: ${path}` : path), over: what.over, stop: stops.get(`${address}|${pane}`) });
   if (!receipt) never();
   return receipt;
 }

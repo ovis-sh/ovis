@@ -10,6 +10,7 @@ import { behind, isCommand, MOST } from "../chat/comments.ts";
 import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { pcOf } from "../pcs.ts";
+import { fitting, photo } from "../photo.ts";
 import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
@@ -253,15 +254,18 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   const upload = async (files: readonly File[], there = to): Promise<void> => {
     if (files.length === 0 || !box) return;
     if (shown.question !== null) return box.note(t.asksSecret);
+    const { fit, large } = fitting(files), tell = (): void => { if (large) box.note(t.tooLarge(large)); };
+    if (fit.length === 0) return tell();
     box.note(t.uploading);
     try {
-      const paths = await Promise.all(files.map(async (file) => {
-        const answer = await fetch(`${at}/files?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+      const paths = await Promise.all(fit.map(async (file) => {
+        const body = await photo(file), answer = await fetch(`${at}/files?name=${encodeURIComponent(body.name)}`, { method: "POST", body });
         const { path } = Uploaded.parse(await answer.json());
         // a line break in it would be an Enter
         if (!answer.ok || CONTROL.test(path)) throw new Error(path);
         return `'${path.replaceAll("'", "'\\''")}'`;
       }));
+      tell();
       put.current(`${paths.join(" ")} `, there);
     } catch { box.note(t.notUploaded); }
   };

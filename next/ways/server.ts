@@ -61,6 +61,8 @@ export class ScriptedPc {
   /** Everything that was typed into a terminal, in order: one line for each time, so that twice shows. */
   readonly typed: string[] = [];
   readonly uploads: { name: string; size: number }[] = [];
+  /** The last of them. */
+  uploaded = Buffer.alloc(0);
   /** How often it was told that somebody looked at a pane. */
   looked = 0;
   /** What was asked of it that a device which may only watch is refused. */
@@ -298,7 +300,8 @@ export class ScriptedPc {
       return new Response(null, { status: 204 });
     }
     if (what === "files") {
-      const file = { name: query.get("name") ?? "", size: (await request.arrayBuffer()).byteLength };
+      this.uploaded = Buffer.from(await request.arrayBuffer());
+      const file = { name: query.get("name") ?? "", size: this.uploaded.byteLength };
       this.uploads.push(file);
       return Response.json({ path: `/shop/.ovis/${file.name}` });
     }
