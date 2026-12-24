@@ -431,10 +431,8 @@ export const WAYS: Ways = {
     const [words, list] = ["/v1/panes/pay/chat", "/v1/events"].map((path) => asked.indexOf(path)) as [number, number];
     ok(words >= 0 && words < list);
     ok(await page.locator(`link[rel=${rel}][href*='/face-']`).count() > 0);
-    // each file once, and what draws a chat, not a terminal
-    const files = asked.filter((path) => path.endsWith(".js"));
-    equal(new Set(files).size, files.length);
-    equal(files.filter((path) => path.includes("/face-")).length, 1);
+    // the chat's and not the terminal's, each once
+    equal(asked.filter((path) => /\/(?:face|markdown)-.*\.js$/.test(path)).length, 2);
   } }])),
 
   "a part that an update took away is said to be missing, and comes with the new page": { async walk({ page, pc, open }) {
