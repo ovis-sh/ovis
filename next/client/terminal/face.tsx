@@ -12,12 +12,11 @@ import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Attached, openedIn, uuid } from "../outbox.ts";
 import { isOn, linkTo, pcOf } from "../pcs.ts";
-import { fitting } from "../photo.ts";
 import { handOver, leave, typesAhead } from "../typed-ahead.ts";
 import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
-import { uploadTo } from "../upload.ts";
+import { fitting, uploadTo } from "../upload.ts";
 import { type Use, used } from "../used.ts";
 import { fetch } from "../way.ts";
 import { t } from "./words.ts";
@@ -65,7 +64,7 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
     void fontsReady().then(() => {
       if (left) return;
       open = new TerminalBox(room.current!, host.current!, {
-        url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, keeps, pc: machine, pane: id, agent: () => agent.current, whole: () => whole.current,
+        url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, lines: `${address}/v1/panes/${encodeURIComponent(id)}/lines`, keeps, pc: machine, pane: id, agent: () => agent.current, whole: () => whole.current,
         said: async (over) => {
           const answer = await fetch(`${address}/v1/panes/${encodeURIComponent(id)}/chat?once`, { signal: over });
           return known(Entry, Chat.parse(await answer.json()).entries).flatMap((one) => one.type === "text" ? [one.text] : []);
@@ -141,7 +140,7 @@ function Over({ box, quote, again, trouble, children }: { box: TerminalBox; quot
   const [shown, line] = useBox(box);
   const { above, foreign, theirs, asked, copy, note, marked } = shown;
   return <>
-    <Notices {...{ box, line, shown, again, trouble }}>{children}{copy !== null && <Said><span className="min-w-0 flex-1 truncate">{t.wantsCopy}</span><button type="button" className={`${SMALL} bg-hover`} onClick={() => void box.copy(copy)}>{t.copy}</button><button type="button" className={`${SMALL} text-dim`} onClick={() => box.uncopied()}>{t.dismiss}</button></Said>}
+    <Notices {...{ box, line, shown, again, trouble }}>{children}{copy !== null && <Said><span className="min-w-0 flex-1 truncate">{copy.all ? t.partCopied : t.wantsCopy}</span><button type="button" className={`${SMALL} bg-hover`} onClick={() => void box.copy(copy.text)}>{copy.all ? t.copyAll : t.copy}</button><button type="button" className={`${SMALL} text-dim`} onClick={() => box.uncopied()}>{t.dismiss}</button></Said>}
       {marked && quote && <button type="button" className="pointer-events-auto flex min-h-8.5 items-center gap-2 self-center rounded-lg border border-hair-strong bg-raised px-3 text-sm font-medium text-strong shadow-card" onMouseDown={(event) => event.preventDefault()} onClick={() => quote(marked)}><Quote size={16} />{t.quote}</button>}</Notices>
     {note !== null && <p className="pointer-events-none absolute inset-x-0 bottom-3 z-10 mx-auto w-max max-w-[90%] rounded-2xl border border-hair-strong bg-raised px-3 py-1.5 text-center text-sm shadow-card [overflow-wrap:anywhere]" role="status">{note}</p>}
     {above && <button type="button" className={ROUND} aria-label={t.toEnd} title={t.toEnd} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}

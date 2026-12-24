@@ -48,7 +48,9 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).others).toMatchObject([{ id, name: "Desk", way: "address" }]);
   // it passes on what is its own only: there the list goes no further. What was chosen there for all devices is told, as far as the new screens know it
   b.app.context.services.preferences.set({ settings: { codexLaunchMode: "readOnly", usageSort: "name" } });
-  expect(await pcOf(await ask("/v1/events"))).toMatchObject({ kind: "pc", others: [], settings: { codexLaunchMode: "readOnly" } });
+  const told = await pcOf(await ask("/v1/events"));
+  expect(told).toMatchObject({ kind: "pc", others: [] });
+  expect(told.settings).toEqual({ codexLaunchMode: "readOnly" });
   expect((await fetch(`${a.base}/pc/nobody/v1/load`, { headers: signedIn })).status).toBe(404);
   expect([await status("/v1/alerts"), await status("/v1/here", { method: "POST" }), await status("/v1/counts", { method: "POST" }), await status("/v1/alerts/opened", { method: "POST" })]).toEqual([404, 404, 404, 404]);
 

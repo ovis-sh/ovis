@@ -1,6 +1,5 @@
 import { Failure, Receipt, type Question } from "../protocol/v1.ts";
 import { keep, keptUnder, onKept } from "./kept.ts";
-import { numberedPictures } from "./photo.ts";
 import { fetch } from "./way.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
@@ -204,15 +203,19 @@ export const stops = new Map<string, string>();
  */
 async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void, far: (part: number) => void, goes: () => Promise<void>): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
+  // both are here already where files were chosen; a page that was loaded again waits for them as for the PC
+  const later = what.kind === "message" && what.files.length > 0 ? await Promise.all([import("./upload.ts"), import("./photo.ts")]).catch(() => null) : undefined;
+  if (later === null) { never(); return null; }
+  const [sends, pictures] = later ?? [];
   if (what.kind === "message" && what.files.some(({ path }) => path === undefined)) {
-    const done = await import("./upload.ts").then(({ uploadTo }) => uploadTo(at, what.files, request, open, far)).catch(() => null);
+    const done = await sends!.uploadTo(at, what.files, request, open, far).catch(() => null);
     if (done === null) { never(); return null; }
     if (!done) return { request, result: "refused", why: "failed" };
     await goes();
   }
   // somebody took it back while its files were on their way
   if (!open()) { never(); return null; }
-  const numbers = what.kind === "message" ? numberedPictures(what.files.map(({ name }) => name)) : [];
+  const numbers = what.kind === "message" ? pictures?.numberedPictures(what.files.map(({ name }) => name)) ?? [] : [];
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
     ? { request, question: what.question.id, options: what.options, text: what.text, screen: what.question.screen?.id }
     : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }, i) => numbers[i] ? `Image ${numbers[i]}: ${path}` : path), over: what.over, stop: stops.get(`${address}|${pane}`) });
