@@ -18,13 +18,6 @@ let refused = false;
 const broken = (): boolean => refused || recall(FAILED) === "failed";
 /** An iPhone can only as an app on the home screen, and a page without https nowhere. */
 export const canAlert = (): boolean => SERVED && "Notification" in window && "PushManager" in window && "serviceWorker" in navigator && "locks" in navigator;
-/** Why this page can have none, on a page that a PC has served: an app looks after them itself. */
-export const whyNone = (): "https" | "home" | "browser" | null => {
-  if (!SERVED || canAlert()) return null;
-  if (!isSecureContext) return "https";
-  const { userAgent, maxTouchPoints } = navigator;
-  return (/iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1)) && !matchMedia("(display-mode: standalone)").matches ? "home" : "browser";
-};
 
 /** Only Chrome and what is built from it, on Android and on a PC, may show less after a push than before. */
 const TAKES_BACK = "userAgentData" in navigator;

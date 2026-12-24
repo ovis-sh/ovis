@@ -1,10 +1,10 @@
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import type { Notices } from "../protocol/v1.ts";
-import { unmade } from "./alert-switch.tsx";
 import { alertTrouble, turnOn, turnOnAnew } from "./alerts.ts";
 import { useRead } from "./card.tsx";
 import { settingsLink, TOOL } from "./parts.tsx";
+import { whyNone } from "./no-alerts.ts";
 import type { PcView } from "./pc.ts";
 import { pcOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
@@ -110,7 +110,7 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
       ...devices.map(({ id, name, at, by }) => { const line = { name: `device:${id}`, device: id }; return { ...line, text: WORDS.joined(name, clock(at), by), does: settings(WORDS.devices, "environments", line) }; }),
       ...pcs.flatMap((one) => { const lost = pcOf(one)?.lost; return lost === undefined || Date.now() - lost > LOST_MS ? [] : [{ name: `lost:${one.address}:${lost}`, text: whose(one) + WORDS.lost(clock(lost)) }]; }),
       ...pcs.flatMap((one) => { const ends = pcOf(one)?.logout; return ends ? [{ name: `logout:${one.address}`, text: <>{whose(one)}{WORDS.logout}<code className="font-mono select-all">sudo loginctl enable-linger -- {ends.user === null ? "<user>" : inShell(ends.user)}</code></> }] : []; }),
-      ...alerts === "unmade" ? [{ name: "alerts:unmade", text: unmade(), does: again(turnOn) }] : [],
+      ...alerts === "unmade" ? [{ name: "alerts:unmade", text: whyNone(), does: again(turnOn) }] : [],
       ...alerts === "refused" ? [{ name: "alerts:refused", text: WORDS.refused, does: again(turnOnAnew) }] : [],
       // nothing here puts it on: that is asked for where one reads what it brings
       ...version ? [{ name: `version:${version.id}`, text: WORDS.version(version.name), does: settings(WORDS.news, "about") }] : [],
