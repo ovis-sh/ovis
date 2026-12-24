@@ -538,7 +538,7 @@ export const TERMINAL_WAYS: Ways = {
     const columns = (): number => Number(terminal.sizes.at(-1)!.split("x")[0]), before = columns();
     await page.setViewportSize({ width: 1000, height: 800 });
     await until(() => columns() < before);
-    // behind another window it says so when its connection comes back: it takes the size from nobody then
+    // behind another window it says so when its connection comes back, as it takes the size from nobody then, and once somebody is there
     const comes = async (here: boolean): Promise<void> => {
       await page.evaluate(`document.hasFocus = () => ${here}`);
       const { opened } = terminal;
@@ -546,6 +546,9 @@ export const TERMINAL_WAYS: Ways = {
       await until(() => terminal.opened > opened);
       equal(terminal.behind, !here);
     };
+    await comes(false);
+    await page.evaluate(`document.hasFocus = () => true; dispatchEvent(new Event("focus"))`);
+    await until(() => !terminal.behind);
     await comes(false);
     await comes(true);
     const asked = terminal.sizes.length;

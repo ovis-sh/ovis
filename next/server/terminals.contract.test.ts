@@ -200,28 +200,48 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     phone.leave();
   }, 30_000);
 
-  it("gives a window that nobody is at no size that somebody has, until something is typed there or the others have gone", async () => {
-    const pane = await shell(), query = { viewer: crypto.randomUUID(), fit: "always", behind: "1" } as const, first = look(terminals, pane, query);
+  it("gives a window that nobody is at no size that somebody has, until somebody is there or the others have gone", async () => {
+    const pane = await shell(), query = { fit: "always", behind: "1" } as const, first = look(terminals, pane, query);
+    const has = (one: typeof first, wanted: string) => until(one.size, (size) => size === wanted).then((size) => expect(size).toBe(wanted));
     // with nobody else there it has its size at once
-    expect(await first.size()).toBe("90x30");
+    await has(first, "90x30");
     const other = look(terminals, pane, { columns: "50", rows: "20", fit: "always" });
-    expect(await until(other.size, (size) => size === "50x20")).toBe("50x20");
-    // it was away for so long that its place is gone, as after its PC slept
+    await has(other, "50x20");
+    // it was away for so long that its place is gone, as after its PC slept. Somebody comes to it, or types there
     first.leave();
-    const back = look(terminals, pane, { ...query, mark: first.mark });
+    let back = first;
+    for (const come of [() => back.say({ type: "front" }), () => back.type("\r")]) {
+      back = look(terminals, pane, query);
+      expect(await back.size()).toBe("50x20");
+      come();
+      await has(back, "90x30");
+      back.leave();
+      await has(other, "50x20");
+    }
+    back = look(terminals, pane, query);
     expect(await back.size()).toBe("50x20");
-    other.type("stty size\r");
-    await other.shows("20 50");
-    back.type("\r");
-    expect(await until(back.size, (size) => size === "90x30")).toBe("90x30");
-    // the same with nothing typed: it is the next one
-    back.leave();
-    expect(await until(other.size, (size) => size === "50x20")).toBe("50x20");
-    const again = look(terminals, pane, query);
-    expect(await again.size()).toBe("50x20");
     other.leave();
-    expect(await until(again.size, (size) => size === "90x30")).toBe("90x30");
-    again.leave();
+    await has(back, "90x30");
+
+    // whoever comes has it before such a window, also who takes it from nobody, and keeps it when its page is loaded again
+    const phone = { columns: "45", rows: "20", fit: "alone" } as const, before = look(terminals, pane, phone);
+    await has(before, "45x20");
+    const page = look(terminals, pane, phone), told = back.words.length;
+    expect(await page.size()).toBe("45x20");
+    before.leave();
+    page.say({ type: "size", columns: 46, rows: 21 });
+    await has(page, "46x21");
+    expect(back.words.slice(told)).not.toContainEqual(expect.objectContaining({ type: "screen", columns: 90 }));
+    page.leave();
+    await has(back, "90x30");
+    back.leave();
+
+    // also where the window is back while the terminal is still being opened for the other one
+    const both = await shell(), early = look(terminals, both, phone), late = look(terminals, both, query);
+    await early.size();
+    await until(late.size, (size) => size === "90x30", 1_000).catch(() => {});
+    expect(await late.size()).toBe("45x20");
+    for (const one of [early, late]) one.leave();
   }, 30_000);
 
   it("goes on where a lost connection was: types what that sent once, tells how much that is, and shows only what is new", async () => {
@@ -490,11 +510,14 @@ it.skipIf(!core.here)("herdr-core: gives the size to nobody whose screen loses t
 
 it.skipIf(!core.here)("herdr-core: leaves the size to whoever has it on the PC, where a phone wants it only as long as nobody does", async () => {
   await using live = await core.start();
-  const pane = await live.open(live.root, ["sh"]), phone = look(new Terminals(live.runtime, new Turns()), pane, { columns: "50", rows: "20", fit: "alone" });
+  const pane = await live.open(live.root, ["sh"]), terminals = new Terminals(live.runtime, new Turns()), phone = look(terminals, pane, { columns: "50", rows: "20", fit: "alone" });
   expect(await phone.size()).toBe("50x20");
   for (const [columns, rows] of [[45, 22], [44, 21], [46, 23]] as const) phone.say({ type: "size", columns, rows });
   expect(await until(phone.size, (size) => size === "46x23")).toBe("46x23");
   expect(phone.words.findLast((word) => word.type === "screen")).toMatchObject({ yours: true });
+  // nor does a window get it that nobody is at
+  const behind = look(terminals, pane, { fit: "always", behind: "1" });
+  expect(await behind.size()).toBe("46x23");
   // herdr-core knows no difference between that and a program of its own
   const pc = look(new Terminals(live.runtime, new Turns()), pane, { columns: "120", rows: "40", fit: "always" });
   await until(phone.size, (size) => size === "120x40");
@@ -503,8 +526,7 @@ it.skipIf(!core.here)("herdr-core: leaves the size to whoever has it on the PC, 
   phone.type("stty size\r");
   await pc.shows("40 120");
   expect(await pc.size()).toBe("120x40");
-  phone.leave();
-  pc.leave();
+  for (const one of [phone, behind, pc]) one.leave();
 }, 30_000);
 
 it.skipIf(!core.here)("herdr-core: a phone that is far behind and types does not take the size it has not heard of", async () => {
@@ -621,6 +643,9 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   phone.say({ type: "size", columns: 45, rows: 22 });
   expect(await until(phone.size, (size) => size === "45x22")).toBe("45x22");
   wants.say({ type: "size", columns: 50, rows: 20, wish: 1 });
+  // a window that nobody is at does not have it before the one of herdr
+  const behind = look(terminals, first, { fit: "always", behind: "1" });
+  expect(await behind.size()).toBe("45x22");
   const window = Bun.spawn([HERDR!, "--session", "next"], { env: live.env, terminal: { cols: 160, rows: 50 } });
   await until(phone.size, (size) => Number(size?.split("x")[0]) > 100);
   expect(phone.words.findLast((word) => word.type === "screen")).toMatchObject({ yours: false });
@@ -633,7 +658,7 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   // one who takes it away and wants no size gets that of the window, and not what the other made of it
   const taken = look(new Terminals(live.runtime, new Turns()), second, { take: "1" });
   await until(taken.size, (size) => size?.split("x").every((cells) => Number(cells) > 40) ?? false);
-  for (const one of [phone, wants, taken]) one.leave();
+  for (const one of [phone, wants, taken, behind]) one.leave();
   window.kill();
   await window.exited;
 }, 30_000);

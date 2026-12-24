@@ -505,8 +505,8 @@ export type Begun = z.infer<typeof Begun>;
  *                  itself for all who look, and the wheel moves them there
  *   take           from whoever has the terminal open, where the runtime gives it to one only (`end`, "taken")
  *   watches        whoever looks may do no more than that, though the PC may that passes it on
- *   behind         nobody is at its window: with "always" it does not take the size from who has it, and gets it with the
- *                  first that is typed there, or once the others have gone
+ *   behind         nobody is at its window: with "always" it takes the size from nobody, and whoever wants one has it before.
+ *                  It gets it with "front" or the first that is typed there, or once the others have gone
  */
 export const TerminalQuery = z.object({
   viewer: id, seen: z.optional(z.coerce.number().check(z.int(), z.gte(0))),
@@ -575,6 +575,7 @@ export type Found = z.infer<typeof Found>;
  *          size types, presses the mouse or says so. By looking alone, or by typing alone, nobody changes it
  *   own    this viewer wants no size any more
  *   alone  it wants the one it has only as long as nobody looks on the PC itself: for a viewer that nobody uses just now
+ *   front  somebody is at its window now, which was "behind" when it connected
  *   there  asks a PC that has been quiet for long whether it is there. `typed` is the answer
  *   looks  the colours here and the pixels of a cell, for a program that asks: it is told those of who typed last, where
  *          the runtime knows how
@@ -584,7 +585,7 @@ export const ViewerWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("seen"), frames: z.int() }),
   z.object({ type: z.literal("size"), columns: cells, rows: cells, wish: z.optional(z.int()) }),
   z.object({ type: z.enum(["own", "alone"]), wish: z.int() }),
-  z.object({ type: z.literal("there") }),
+  z.object({ type: z.enum(["front", "there"]) }),
   z.object({ type: z.literal("looks"), text: colour, back: colour, cursor: colour, cell: z.tuple([pixels, pixels]) }),
 ]);
 export type ViewerWord = z.infer<typeof ViewerWord>;

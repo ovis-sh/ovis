@@ -22,7 +22,7 @@ export class ScriptedTerminal {
   grid = { columns: 100, rows: 30 };
   /** The sizes somebody wanted, `own` where one gave it back, and `alone` where it is for the PC once somebody looks there. */
   readonly sizes: string[] = [];
-  /** Who came last said that nobody is at its window. */
+  /** Who came last said that nobody is at its window, and not since then that somebody is. */
   behind = false;
   /** What it typed it does not say. */
   quiet = false;
@@ -92,6 +92,7 @@ export class ScriptedTerminal {
         if (word.wish !== undefined || this.#sizer === viewer) this.#wants(viewer, word.type === "size" ? { columns: word.columns, rows: word.rows } : null);
         now.wish = word.wish ?? now.wish;
       }
+      if (word.type === "front") this.behind = false;
       if (word.type === "looks") this.back = word.back;
       if (word.type === "there") wire.send(JSON.stringify({ type: "typed", bytes: now.typed } satisfies TerminalWord));
     } else if (!this.types) this.refused++;
