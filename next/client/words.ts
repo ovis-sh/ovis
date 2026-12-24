@@ -2,7 +2,8 @@ import { settings } from "./settings.ts";
 
 /** Every word a person reads, in the languages there are. A new language is one more of these; what is missing is English. */
 const en = {
-  noConnection: "No connection", connecting: "Connecting…", lastSeen: (when: string) => `Last seen ${when}`,
+  connection: { connecting: "Connecting…", live: "Connected", lost: "No connection", signed_out: "No connection", off: "No connection", update: "Update Ovis there to see it here", refused: "Does not let this PC in any more" }, lastSeen: (when: string) => `Last seen ${when}`,
+  host: "Host", ways: { address: "Address" } as Readonly<Record<string, string>>, updateOvis: "Update Ovis", updatesOvis: "Updating Ovis there…", notUpdated: "Ovis there could not be updated.",
   signIn: "Sign in to this PC first.", openOvis: "Open Ovis", runtimeSilent: (what: string) => `${what} does not answer. Trying again.`,
   workspaces: "Workspaces", worktreesOf: (name: string) => `Worktrees of ${name}`, agents: "Agents", hideList: "Hide workspace list", showList: "Show workspace list", listWidth: "Width of the list. Drag it, or double-click to put it back", agentsHeight: "Height of the agents. Drag it, or double-click to put it back", ready: (n: number) => `+${n} ready`, nothingOpen: "Nothing is open on this PC.",
   nothingFound: "Nothing found.", search: "Search", settings: "Settings", back: "Back", backWaiting: (n: number) => `Back, ${n} waiting elsewhere`,
@@ -27,9 +28,9 @@ const en = {
   working: "Working", background: "Background",
   gone: "This terminal is not open any more.", pick: "Pick an agent on the left.",
   more: "More", nextWaiting: "Open the next one that waits", toFace: { terminal: "Switch to the terminal", chat: "Switch to the chat" }, copyLink: "Copy link", openInOld: "Open in the old Ovis",
-  openPull: (n: number) => `Open pull request #${n}`, pullState: { failing: "Checks fail", changes: "Changes requested", pending: "Checks are running", open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" },
+  pulls: (n: number, state: string) => `${n} pull requests, first: ${state}`, pullState: { failing: "Checks fail", changes: "Changes requested", pending: "Checks are running", open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" },
   memory: "Memory", disk: "Disk", load: "Load", loadOf: (name: string) => `What ${name} has to do`, loadAverage: "On average over 1, 5 and 15 minutes", cores: (n: number) => n === 1 ? "1 core" : `${n} cores`, upFor: (time: string) => `up for ${time}`,
-  connected: "Connected", needYou: (n: number) => n === 1 ? "1 needs you" : `${n} need you`,
+  needYou: (n: number) => n === 1 ? "1 needs you" : `${n} need you`,
   // the note on top
   news: "News from other panes", yes: "Yes", no: "No", view: "View", others: (n: number) => `${n} more`,
   // the question card
@@ -72,6 +73,9 @@ const en = {
   notCommitted: "Not committed", wholeBranch: "Whole branch", nothingChanged: "Nothing has changed.", what: { new: "New", added: "Added", changed: "Changed", renamed: "Renamed", deleted: "Deleted", conflict: "In conflict" },
   reading: "Read", source: "Source", noWrap: "Do not wrap lines", copyAll: "Copy all of it", copyPath: "Copy path", download: "Download", openAlone: "Open in a tab of its own", notShown: "Ovis cannot show this file.",
   changedFiles: (n: number) => `Changed files ${n}`, unchanged: (n: number) => `${n} unchanged ${n === 1 ? "line" : "lines"}`, sideBySide: "Chat and terminal side by side",
+  // a note on a changed line
+  lineAt: { added: (n: number) => `Added line ${n}`, removed: (n: number) => `Removed line ${n}`, unchanged: (n: number) => `Unchanged line ${n}` }, pickLine: "Pick a line to add a note.", pickByKeys: "Arrow keys pick one, Enter writes.", addNote: "Add a note", note: "Note",
+  aboutThisLine: "What should the agent know about this line?", addToMessage: "Add to next message", noteAdded: (chat: string) => `Note added. It goes first in your next message to “${chat}”.`, noteNotKept: "This note could not be saved on this device.",
   close: "Close", pin: "Keep it here", unpin: "Do not keep it here", widthOfBoxes: "Width of the boxes. Drag it, or double-click to put it back",
   webPage: "Web page", reload: "Load again", whichPage: "Address on this PC", onlyLocalPages: "Only a page this PC serves opens here, such as localhost:5173.", notFramed: "This page comes over http, and a browser does not show it inside Ovis, which came over https.", onOtherPc: (name: string) => `Only ${name} itself reaches this page.`,
   save: "Save", saving: "Saving…", notSaved: "Not saved.", dropEdit: "Drop what you changed?",
@@ -86,7 +90,8 @@ const en = {
 export type Words = typeof en;
 
 const ko: Words = {
-  noConnection: "연결 안 됨", connecting: "연결하는 중…", lastSeen: (when) => `${when}에 마지막으로 봄`,
+  connection: { connecting: "연결하는 중…", live: "연결됨", lost: "연결 안 됨", signed_out: "연결 안 됨", off: "연결 안 됨", update: "여기서 보려면 그 PC의 Ovis를 업데이트하세요", refused: "이 PC를 더는 들여보내지 않아요" }, lastSeen: (when) => `${when}에 마지막으로 봄`,
+  host: "호스트", ways: { address: "주소" }, updateOvis: "Ovis 업데이트", updatesOvis: "그 PC의 Ovis를 업데이트하는 중…", notUpdated: "그 PC의 Ovis를 업데이트하지 못했어요.",
   signIn: "먼저 이 PC에 로그인하세요.", openOvis: "Ovis 열기", runtimeSilent: (what) => `${what}가 대답하지 않아요. 다시 해 보는 중이에요.`,
   workspaces: "워크스페이스", worktreesOf: (name) => `${name}의 워크트리`, agents: "에이전트", hideList: "워크스페이스 목록 숨기기", showList: "워크스페이스 목록 보이기", listWidth: "목록 너비. 끌어서 바꾸고, 두 번 누르면 처음대로", agentsHeight: "에이전트 칸 높이. 끌어서 바꾸고, 두 번 누르면 처음대로", ready: (n) => `+${n} 준비됨`, nothingOpen: "이 PC에 열린 것이 없어요.",
   nothingFound: "찾은 것이 없어요.", search: "찾기", settings: "설정", back: "뒤로", backWaiting: (n) => `뒤로, 다른 곳에서 ${n}개가 기다려요`,
@@ -111,9 +116,9 @@ const ko: Words = {
   working: "일하는 중", background: "백그라운드",
   gone: "이 터미널은 이제 없어요.", pick: "왼쪽에서 에이전트를 고르세요.",
   more: "더 보기", nextWaiting: "다음 응답 필요 패널 열기", toFace: { terminal: "터미널로 바꾸기", chat: "채팅으로 바꾸기" }, copyLink: "링크 복사", openInOld: "이전 Ovis에서 열기",
-  openPull: (n) => `PR #${n} 열기`, pullState: { failing: "검사 실패", changes: "수정 요청됨", pending: "검사 중", open: "열림", draft: "초안", merged: "병합됨", closed: "닫힘" },
+  pulls: (n, state) => `PR ${n}개, 먼저 볼 것: ${state}`, pullState: { failing: "검사 실패", changes: "수정 요청됨", pending: "검사 중", open: "열림", draft: "초안", merged: "병합됨", closed: "닫힘" },
   memory: "메모리", disk: "디스크", load: "부하", loadOf: (name) => `${name}의 상태`, loadAverage: "1분, 5분, 15분 평균", cores: (n) => `코어 ${n}개`, upFor: (time) => `켜진 지 ${time}`,
-  connected: "연결됨", needYou: (n) => `응답 필요 ${n}개`,
+  needYou: (n) => `응답 필요 ${n}개`,
   news: "다른 패널의 소식", yes: "예", no: "아니요", view: "보기", others: (n) => `외 ${n}개`,
   grants: { once: "이번만", always: "계속 허용", deny: "거부" }, orOwnWords: "또는 직접 답변 입력",
   typeNumber: (range) => `${range} 중 하나를 입력…`, typeNumberOrWords: (range) => `${range} 또는 직접 답변 입력…`, typeNumbers: "고른 번호를 입력하세요. 예: 1 3", typeAnswer: "답변 입력…",
@@ -150,6 +155,8 @@ const ko: Words = {
   notCommitted: "커밋 전", wholeBranch: "브랜치 전체", nothingChanged: "바뀐 것이 없어요.", what: { new: "새 파일", added: "추가됨", changed: "바뀜", renamed: "이름 바뀜", deleted: "지워짐", conflict: "충돌" },
   reading: "읽기", source: "원문", noWrap: "줄 바꿈 끄기", copyAll: "전체 복사", copyPath: "경로 복사", download: "내려받기", openAlone: "새 탭에서 열기", notShown: "Ovis가 보여 줄 수 없는 파일이에요.",
   changedFiles: (n) => `바뀐 파일 ${n}`, unchanged: (n) => `그대로인 줄 ${n}개`, sideBySide: "채팅과 터미널 나란히",
+  lineAt: { added: (n) => `추가된 줄 ${n}`, removed: (n) => `삭제된 줄 ${n}`, unchanged: (n) => `변경 없는 줄 ${n}` }, pickLine: "메모할 줄을 선택하세요.", pickByKeys: "화살표 키로 고르고 Enter로 씁니다.", addNote: "메모 추가", note: "메모",
+  aboutThisLine: "이 줄에 대해 에이전트가 알아야 할 점은?", addToMessage: "다음 메시지에 추가", noteAdded: (chat) => `메모를 추가했습니다. “${chat}”에 보내는 다음 메시지 맨 앞에 들어갑니다.`, noteNotKept: "이 기기에 메모를 저장할 수 없습니다.",
   close: "닫기", pin: "여기에 고정", unpin: "고정 풀기", widthOfBoxes: "상자 너비. 끌어서 바꾸고, 두 번 누르면 처음대로",
   webPage: "웹 페이지", reload: "다시 불러오기", whichPage: "이 PC에서의 주소", onlyLocalPages: "이 PC가 띄운 페이지만 여기서 열려요. 예: localhost:5173", notFramed: "http로 오는 페이지라서, https로 연 Ovis 안에는 브라우저가 보여 주지 않아요.", onOtherPc: (name) => `${name}에서만 열리는 페이지예요.`,
   save: "저장", saving: "저장하는 중…", notSaved: "저장하지 못했어요.", dropEdit: "고친 내용을 버릴까요?",

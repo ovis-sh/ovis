@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Records } from "../agent.ts";
 import type { Runs } from "../../protocol/v1.ts";
 import { type Json, jsonlRecords, type NoteKind, patched, picturesOf, type Told } from "../jsonl.ts";
@@ -8,10 +8,11 @@ import { modelOf } from "./models.ts";
 
 /** A file's folder is named after the one pi ran in, `/` as `-`: whole in pi's own, from the home folder on in omp's. */
 const inFolder = (name: string, folder: string): boolean =>
-  folder.replace(/[/\\:]/g, "-").endsWith(`-${name.replace(/^-+|-+$/g, "")}`);
+  // on Windows no `-` stands before the whole of one, and letters are the same in either case
+  `-${folder.replace(/[/\\:]/g, "-")}`.toLowerCase().endsWith(`-${name.replace(/^-+|-+$/g, "")}`.toLowerCase());
 
 /** The one herdr names, then those of this folder, then all others, the newest first. */
-const of = (sessions: string): Records["of"] => async ({ folder, session }) => {
+const of = (sessions: string): Records["of"] => async ({ folder, session, past }) => {
   // a store somebody chose has no folders in it
   const files = await Promise.all(["*.jsonl", "*/*.jsonl"].map((names) => Array.fromAsync(new Bun.Glob(names).scan({ cwd: sessions, absolute: true })).catch(() => [])));
   // one that is kept elsewhere is found by its path alone
@@ -20,7 +21,9 @@ const of = (sessions: string): Records["of"] => async ({ folder, session }) => {
     const rank = session && path.includes(session) ? 2 : inFolder(basename(dirname(path)), folder) ? 1 : 0;
     return await stat(path).then(({ mtimeMs }) => [{ path, rank, at: mtimeMs }], () => []);
   }));
-  return found.flat().sort((a, b) => b.rank - a.rank || b.at - a.at).slice(0, 40).map(({ path }) => path);
+  const all = found.flat().sort((a, b) => b.rank - a.rank || b.at - a.at);
+  // in a store without folders, and in omp's for the home folder and what is temporary, only the conversations tell theirs
+  return (past ? all.filter(({ rank, path }) => rank > 0 || dirname(path) === resolve(sessions) || /^-(?:tmp-.*)?$/.test(basename(dirname(path)))).slice(0, 400) : all.slice(0, 40)).map(({ path }) => path);
 };
 
 export const note = (line: Json, text: unknown, kind: NoteKind = {}): Told[] =>
@@ -105,7 +108,15 @@ const place = (line: Json) => typeof line["id"] !== "string" || line["type"] ===
 };
 
 export const piRecords = (home: string, own: (line: Json) => Told[] = tell, sessions = join(homedir(), home, "agent", "sessions")): Records =>
-  jsonlRecords({ of: of(sessions), tell: own, place });
+  jsonlRecords({
+    of: of(sessions), tell: own, place,
+    about(_, lines) {
+      const first = lines.find((line) => line["type"] === "session");
+      // omp writes the title over the file's first line, pi each name on a line of its own
+      const title = lines.findLast((line) => line["type"] === "session_info")?.["name"] ?? lines.find((line) => line["type"] === "title")?.["title"];
+      return first ? { resume: first["id"], folder: first["cwd"], title } : null;
+    },
+  });
 
 const { PI_CODING_AGENT_SESSION_DIR: store, PI_CODING_AGENT_DIR: home } = process.env;
 export const records = piRecords(".pi", tell, store || (home ? join(home, "sessions") : undefined));

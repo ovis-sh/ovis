@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { join, resolve } from "node:path";
 import type { Records, Stretch } from "../agent.ts";
 import { homedir } from "../homes.ts";
-import { endedOf, type Json, type Line, type NoteKind, PAGE, patched, rowsBefore, stretch, type Told } from "../jsonl.ts";
+import { endedOf, type Json, type Line, type NoteKind, PAGE, patched, rowsBefore, stretch, titled, type Told } from "../jsonl.ts";
 
 /**
  * OpenCode 2 keeps all conversations in one database. A message is a row, counted up in `seq`, which is never given
@@ -123,4 +123,13 @@ export const records: Records = {
   })),
   // the answer being written stands in one of the last rows, before what was sent meanwhile
   mark: async (record) => conversation(record, (rows) => Bun.hash(JSON.stringify(rows(0, Infinity, 3))).toString(36)),
+  about(record) {
+    const cut = record.lastIndexOf("#"), resume = record.slice(cut + 1);
+    using store = new Database(record.slice(0, cut), { readonly: true });
+    const row = store.query<{ folder: string; title: string | null; at: number }, [string]>(
+      "SELECT directory AS folder, title, time_updated AS at FROM session_v2 WHERE id = ?1 AND parent_id IS NULL AND EXISTS (SELECT 1 FROM session_message WHERE session_id = ?1 AND type = 'user')",
+    ).get(resume);
+    const title = row && (row.title || conversation(record, (rows) => rows(0, Infinity, -1).flatMap(({ value }) => tell(value)).find((item) => item.type === "user"))?.text);
+    return Promise.resolve(row && title ? { ...row, resume, title: titled(title) } : null);
+  },
 };
