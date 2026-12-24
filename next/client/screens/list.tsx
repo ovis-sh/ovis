@@ -28,6 +28,9 @@ const KNOWS_EARLIER = recall("ovis:last-viewed-pane") !== null;
 if (FIRST_HERE && !KNOWS_EARLIER) remember("ovis:next-told", "1");
 const NEW_HERE = FIRST_HERE && KNOWS_EARLIER && recall("ovis:next-told") === null;
 
+/** What a right click and a resting finger have for a row; main.tsx fetches it after the list. */
+export const useListMenu = later(() => import("./list-menu.tsx"));
+
 /** A pane where it stands. */
 interface Place { pc: PcView; workspace: Workspace; pane: Pane }
 
@@ -52,7 +55,9 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
   const seen = useSyncExternalStore(read.subscribe, read.panes);
   /** What is looked for; null while nobody looks for anything. */
   const [wanted, setWanted] = useState<string | null>(null);
-  const [isOpen, fold] = useFolds();
+  const [isOpen, fold] = useFolds(), menu = useListMenu(false);
+  /** What the menu of a row is known by. A device that may only watch gets none. */
+  const menuOf = (kind: "pc" | "workspace" | "agent", pc: PcView, id = ""): string | undefined => isOn(pc) && canBegin(all, pc) ? `${kind}:${pc.address}|${id}` : undefined;
   const narrow = useNarrow();
   /** How high the folders are above the agents, once somebody moved the edge between them. */
   const [height, resize] = useSize("ovis:next-folders-height", "ovis:sidebar-split");
@@ -89,7 +94,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
   const hold = (): void => { clearTimeout(letting.current); setHeld({ busy: busy.map(keyOf), ready: ready.map(keyOf) }); };
   /** A finger often comes back at once, so its rows wait a moment longer. */
   const letGo = (ms: number): void => { clearTimeout(letting.current); letting.current = setTimeout(() => setHeld(null), ms); };
-  const agent = (place: Place) => <li key={keyOf(place)}><a href={linkTo(place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${OPENS} pl-2`}>
+  const agent = (place: Place) => <li key={keyOf(place)}><a href={linkTo(place.pc, place.pane.id)} data-menu={menuOf("agent", place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${OPENS} pl-2`}>
     <Mark agent={place.pane.agent} tint="text-text" />{/* where the name leaves too little room for what stands behind it, that falls below the line, unseen */}
     <span className="flex h-5 min-w-0 flex-1 flex-wrap items-baseline gap-x-2 overflow-hidden"><span className="title max-w-full truncate leading-5">{place.pane.title}</span><small className="min-w-[4.5em] flex-[1_1_4.5em] truncate text-xs font-normal text-dim touch:sr-only">{[place.pane.topic, nameOf(place.workspace), place.pc.id !== null && place.pc.name].filter((name) => name && name !== place.pane.title).join(" · ")}</small></span>
     {place.pane.since !== undefined && statusOf(place) !== "unknown" && <small className="flex-none text-xs font-normal tabular-nums">{age(now - place.pane.since)}</small>}<State place={place} status={statusOf(place)} sent={sent} />
@@ -110,7 +115,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
     };
     const first = [...own, ...hidden].filter(({ pane }) => pane.agent).sort((a, b) => urgency(a) - urgency(b))[0];
     const note = branchNote(workspace);
-    return <a href={linkTo(pc, opens.pane.id)} title={[workspace.folder, workspace.branch].filter(Boolean).join(" · ") || undefined} aria-current={chosen !== undefined && keys.includes(chosen) ? "page" : undefined} className={`peer group ${OPENS} ${{ top: "pl-2", head: "pl-8.5", under: "relative pl-10.5" }[place]}`}>
+    return <a href={linkTo(pc, opens.pane.id)} data-menu={menuOf("workspace", pc, workspace.id)} title={[workspace.folder, workspace.branch].filter(Boolean).join(" · ") || undefined} aria-current={chosen !== undefined && keys.includes(chosen) ? "page" : undefined} className={`peer group ${OPENS} ${{ top: "pl-2", head: "pl-8.5", under: "relative pl-10.5" }[place]}`}>
       {place === "top" ? <Folder size={18} className="flex-none touch:text-text" /> : place === "under" && (opens.pane.agent ? <Mark agent={opens.pane.agent} tint="text-text" /> : <GitBranch size={18} className="flex-none touch:text-text" />)}
       <span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="title truncate">{nameOf(workspace)}</span>
         {note && <small className="invisible min-w-0 shrink-[9999] truncate text-xs font-normal text-dim group-hover:visible group-focus-visible:visible touch:visible">{note}</small>}
@@ -129,13 +134,14 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
   if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></section>;
   return (
     <section className="list flex h-full min-h-0 flex-col border-hair bg-chrome max-wide:border-r" aria-label={t.workspaces}>
+      {menu && <menu.ListMenu {...{ pcs: all, chosen, fold }} isOpen={word ? undefined : isOpen} />}
       <div className={`min-h-0 flex-1 px-safe-3 py-2 ${SCROLLS}`} style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
         {(word || !many) && trees.every(({ branches }) => branches.length === 0) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
         {trees.map(({ pc, branches }) => {
           // as it was folded in the old client, until somebody turns it here
           const shut = many && !word && !isOpen(`pc:${pc.address}`, recall(`ovis:pc-collapsed:${pc.id ?? "local"}`) !== "1");
           return (branches.length > 0 || (many && !word)) && <section key={pc.address} data-away={pc.address ? "" : undefined} className={`pc pb-2 ${many ? "-mx-3 border-hair px-3 not-first:border-t" : ""}`} aria-label={many ? pc.name : undefined}>
-            {many && <h2 className="group/pc relative"><button type="button" className={`${ROW} pl-2 text-xs group-focus-within/pc:pr-9 group-hover/pc:pr-9 hover:bg-row-hover touch:pr-11 ${chosen?.startsWith(`${pc.address}|`) ? "font-semibold text-strong" : "text-dim"} ${isAway(all, pc) ? "opacity-60" : ""}`} aria-expanded={!shut} onClick={() => fold(`pc:${pc.address}`)}><Monitor size={18} className="flex-none text-dim" /><span className="truncate">{pc.name}</span>
+            {many && <h2 className="group/pc relative" data-menu={menuOf("pc", pc)}><button type="button" className={`${ROW} pl-2 text-xs group-focus-within/pc:pr-9 group-hover/pc:pr-9 hover:bg-row-hover touch:pr-11 ${chosen?.startsWith(`${pc.address}|`) ? "font-semibold text-strong" : "text-dim"} ${isAway(all, pc) ? "opacity-60" : ""}`} aria-expanded={!shut} onClick={() => fold(`pc:${pc.address}`)}><Monitor size={18} className="flex-none text-dim" /><span className="truncate">{pc.name}</span>
               {(pc.id === null || t.ways[pc.way ?? ""]) && <small className="flex-none text-xs font-normal text-dim">{pc.id === null ? t.host : t.ways[pc.way!]}</small>}
               {pc.connection === "connecting" && isOn(own) && <small className="ml-auto truncate text-xs font-normal">{t.connection.connecting}</small>}</button>
               {isOn(pc) && canBegin(all, pc) && <span className="absolute inset-y-0 right-0 grid items-center opacity-0 group-focus-within/pc:opacity-100 group-hover/pc:opacity-100 touch:-right-2.5 touch:opacity-100"><a className="grid size-7 place-items-center rounded-sm text-dim hover:bg-hover touch:size-11" href={`${HOME}${pc.address}/new`} aria-label={`${t.newWork} · ${pc.name}`} title={t.newWork}><Plus size={18} /></a></span>}</h2>}
@@ -149,7 +155,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
                 <div className="relative">
                   {row(pc, workspace, under.filter((other) => !shown.includes(other)), under.length > 0 ? "head" : "top")}
                   {/* as wide as a finger needs, over the edge of the list, with the folder where the other rows have theirs */}
-                  {under.length > 0 && <button type="button" className="absolute inset-y-0 left-0 grid w-8.5 place-items-center rounded-md text-dim hover:bg-hover peer-aria-[current]:text-strong touch:-left-2.5 touch:text-text touch:w-11 touch:pl-2.5" aria-label={t.worktreesOf(nameOf(workspace))} aria-expanded={open} onClick={() => fold(key)}>{open ? <FolderOpen size={18} /> : <Folder size={18} />}</button>}
+                  {under.length > 0 && <button type="button" data-menu={menuOf("workspace", pc, workspace.id)} className="absolute inset-y-0 left-0 grid w-8.5 place-items-center rounded-md text-dim hover:bg-hover peer-aria-[current]:text-strong touch:-left-2.5 touch:text-text touch:w-11 touch:pl-2.5" aria-label={t.worktreesOf(nameOf(workspace))} aria-expanded={open} onClick={() => fold(key)}>{open ? <FolderOpen size={18} /> : <Folder size={18} />}</button>}
                 </div>
                 {shown.length > 0 && <ul>{shown.map((other) => <li key={other.id} className={TREE}>{row(pc, other, [], "under")}</li>)}</ul>}
               </li>;

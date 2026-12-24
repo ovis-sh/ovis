@@ -6,7 +6,7 @@ import { used } from "./used.ts";
 const KEYS = { waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"], quote: ["9", "quote-chat"], find: ["f", "find"] } as const;
 export type Key = keyof typeof KEYS;
 
-const MAC = /Mac|iP/.test(navigator.platform);
+export const MAC = /Mac|iP/.test(navigator.platform);
 const NAMES: Readonly<Record<string, string>> = MAC ? { ctrl: "⌃", alt: "⌥", shift: "⇧", meta: "⌘" } : { ctrl: "Ctrl", alt: "Alt", shift: "Shift", meta: "Meta" };
 
 /** As the old client keeps a key somebody chose instead: `k` goes with Ctrl or ⌘ and Shift, `ctrl+alt+k` is all of it, null is none. */

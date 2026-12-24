@@ -41,7 +41,7 @@ const shows = (page: Page, text: string): Promise<void> => until(async () => (aw
 
 type At = [x: number, y: number];
 /** Fingers, by their numbers: where each is at each step, until it is lifted. WebKit lets no script make a touch, so it gets an event that has all of one that is read. */
-const fingers = (page: Page, steps: readonly Record<number, At>[], ms = 16): Promise<void> => page.locator("body").evaluate(async (body, { steps, ms }) => {
+export const fingers = (page: Page, steps: readonly Record<number, At>[], ms = 16): Promise<void> => page.locator("body").evaluate(async (body, { steps, ms }) => {
   const down = new Map<string, { identifier: number; target: Element; clientX: number; clientY: number; pageX: number; pageY: number }>();
   for (const step of [...steps, {}] as Record<string, [number, number]>[]) {
     for (const id of new Set([...down.keys(), ...Object.keys(step)])) {
@@ -55,7 +55,7 @@ const fingers = (page: Page, steps: readonly Record<number, At>[], ms = 16): Pro
     await new Promise((done) => setTimeout(done, ms));
   }
 }, { steps, ms });
-const middle = async (part: Locator): Promise<At> => { const { x, y, width, height } = (await part.boundingBox())!; return [x + width / 2, y + height / 2]; };
+export const middle = async (part: Locator): Promise<At> => { const { x, y, width, height } = (await part.boundingBox())!; return [x + width / 2, y + height / 2]; };
 /** With 50 ms from one place to the next it stands before it is lifted, and nothing glides on. */
 const swipe = async (page: Page, by: number, ms?: number): Promise<void> => {
   const [x, y] = await middle(canvas(page));

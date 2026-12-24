@@ -56,7 +56,7 @@ export function Panes({ pc, tab, shown, layout, face }: { pc: PcView; tab: Tab |
     <div ref={canvas} className="relative min-h-0 flex-1 overflow-hidden">
       {panes.flatMap(({ id, area }) => {
         const pane = paneOf(pc, id);
-        return pane ? [<Frame key={id} pc={pc} pane={pane} on={pane === shown} area={area} head={several && <Head pc={pc} tab={tab} pane={pane} on={pane === shown} layout={layout} />}>{face(pane)}</Frame>] : [];
+        return pane ? [<Frame key={id} pc={pc} pane={pane} on={pane === shown} may={layout.may} area={area} head={several && <Head pc={pc} tab={tab} pane={pane} on={pane === shown} layout={layout} />}>{face(pane)}</Frame>] : [];
       })}
       {layout.may && !tab?.fixed && dividers.map((divider) => <Handle key={`${divider.path.map(Number).join("")} ${divider.between}`} {...divider} canvas={canvas} onDraw={(to) => setDrawn(to === null ? null : { of: tab!.shape, path: divider.path, share: to })} onDone={(to) => void share(divider.path, to)} />)}
     </div>
@@ -64,10 +64,10 @@ export function Panes({ pc, tab, shown, layout, face }: { pc: PcView; tab: Tab |
 }
 
 /** One pane. Whatever in it is pressed or gets the focus makes it the one the address names. */
-function Frame({ pc, pane, on, area, head, children }: { pc: PcView; pane: Pane; on: boolean; area: Area; head: ReactNode; children: ReactNode }) {
+function Frame({ pc, pane, on, may, area, head, children }: { pc: PcView; pane: Pane; on: boolean; may: boolean; area: Area; head: ReactNode; children: ReactNode }) {
   const choose = (): void => { if (!on) go(linkTo(pc, pane.id), true); };
   return (
-    <section style={css(area)} aria-label={pane.title} onPointerDownCapture={choose} onFocusCapture={choose}
+    <section style={css(area)} aria-label={pane.title} data-menu={may ? `pane:${pane.id}` : undefined} onPointerDownCapture={choose} onFocusCapture={choose}
       className={`absolute flex flex-col overflow-hidden ${head ? `rounded-md border ${on ? "border-accent/45" : "border-hair"}` : ""}`}>
       {head}{children}
     </section>
