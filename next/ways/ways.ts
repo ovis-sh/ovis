@@ -2,17 +2,26 @@ import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Question } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
-import { push } from "./shop.ts";
+import { push, talk } from "./shop.ts";
 
 /** The ways people use the client. Each stands for a promise somebody relies on; the faults they once met are in the names. */
 export const WAYS: Record<string, { size?: { width: number; height: number }; walk(way: Way): Promise<void> }> = {
+  "from an alert to an answer": { async walk({ page, pc, open }) {
+    await open();
+    await tap(option(page, 1));
+    await gone(card(page));
+    await see(page.getByText("예 · git push origin feat/idempotency"));
+    deepEqual(pc.typed, ["pay answers q1: 1"]);
+  } },
+
   "a tap on a card nobody can have read yet does nothing": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
-    await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+    await see(page.getByText("원인은 재시도였습니다."));
+    // pressed in the frame it comes in: a busy runner is too slow for a tap from outside
+    const pressed = page.evaluate(`new Promise((done) => { const look = () => { const yes = document.querySelector(".option"); if (!yes) return requestAnimationFrame(look); yes.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); yes.click(); done(); }; look(); })`);
     pc.put(push());
-    await see(card(page));
-    await option(page, 1).tap({ force: true });
+    await pressed;
     await Bun.sleep(300);
     deepEqual(pc.typed, []);
     await tap(option(page, 1));
@@ -41,6 +50,27 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.getByRole("link", { name: "Terminal", exact: true }).tap();
     await page.getByRole("link", { name: "Chat", exact: true }).tap();
     equal(await option(page, 2).getAttribute("aria-pressed"), "true");
+  } },
+
+  "an answer whose receipt was lost is typed once": { async walk({ page, pc, open }) {
+    pc.loseNext = 1;
+    pc.onAnswer = () => {};
+    await open();
+    await tap(option(page, 1));
+    await until(() => [...pc.asked.values()][0] === 2);
+    pc.gone("question:q1");
+    await see(page.locator(".answered"));
+    deepEqual(pc.typed, ["pay answers q1: 1"]);
+  } },
+
+  "a late answer says that it was too late": { async walk({ page, pc, open }) {
+    pc.next = (request) => { pc.gone("question:q1"); return { request, result: "gone", now: null }; };
+    await open();
+    await tap(option(page, 1));
+    await see(page.getByText("Too late: the question was gone. Nothing was typed."));
+    await page.getByRole("button", { name: "Dismiss" }).tap();
+    await gone(page.locator(".answered"));
+    deepEqual(pc.typed, []);
   } },
 
   "an answer without a connection waits, and goes out with it": { async walk({ page, pc, open }) {
@@ -145,6 +175,64 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(new URL(page.url()).pathname, "/next/pane/pay");
     // a phone's own back leads out of the pane and not through the list again
     equal(await page.evaluate<number>("history.length"), entries);
+  } },
+
+  "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
+    pc.details.set("e1", "the whole file");
+    await open();
+    const work = page.getByRole("button", { name: /Worked 6m · 2 edits · 1 read · 3 commands/ });
+    await show(work);
+    await Bun.sleep(300);
+    await work.tap();
+    await page.getByRole("button", { name: /src\/routes\/payments.ts/ }).first().tap();
+    await see(page.getByText("the whole file"));
+  } },
+
+  "what is read stays where it is while the chat grows above and below": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 200 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    await open();
+    await see(page.getByText("Line 199."));
+    const line = page.getByText("Line 170.");
+    await show(line);
+    await Bun.sleep(300);
+    const top = async (): Promise<number> => Math.round((await line.boundingBox())!.y);
+    const before = await top();
+    for (let i = 0; i < 5; i++) { pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}\n\nand more\n\nand more` }); await Bun.sleep(60); }
+    await see(page.getByRole("button", { name: "New below" }));
+    // looked at between two frames it may stand elsewhere for a moment, which nobody sees
+    await until(async () => Math.abs(await top() - before) <= 2);
+
+    const oldest = page.getByText("Line 150.");
+    await show(page.getByRole("button", { name: "Show earlier messages" }));
+    await Bun.sleep(300);
+    const at = Math.round((await oldest.boundingBox())!.y);
+    await page.getByRole("button", { name: "Show earlier messages" }).dispatchEvent("click");
+    await see(page.getByText("Line 101."));
+    const now = Math.round((await oldest.boundingBox())!.y);
+    ok(Math.abs(now - at) <= 2, `moved from ${at} to ${now} when it grew above`);
+
+    await page.getByRole("button", { name: "New below" }).tap();
+    await see(page.getByText("News 4"));
+    pc.say("pay", { type: "text", id: "last", at: Date.now(), text: "The very last" });
+    await until(() => inView(page.getByText("The very last")));
+  } },
+
+  "the chat follows the terminal to another conversation": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(page.getByText("원인은 재시도였습니다."));
+    pc.another("pay", talk({ type: "text", text: "A new beginning" }));
+    await see(page.getByText("A new beginning"));
+    await gone(page.getByText("원인은 재시도였습니다."));
+  } },
+
+  "nothing an agent writes runs in the page": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk({ type: "text", text: `<img src=x onerror="document.title='run'"> [a](javascript:document.title='run') **중요(important)**은 굵게` }));
+    await open();
+    await see(page.locator("strong", { hasText: "중요(important)" }));
+    equal(await page.locator(".says img, .says a").count(), 0);
   } },
 
   "the list: the folders of every PC, found by what is in them": { async walk({ page, open }) {
@@ -431,6 +519,9 @@ async function written(page: Page): Promise<void> {
   await until(() => page.evaluate<boolean>(`caches.open("ovis-next").then((all) => all.match("/next/")).then((kept) => kept !== undefined)`));
   await Bun.sleep(1_200);
 }
+
+/** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
+const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
 
 /** Taps once the card has been there long enough to be read. */
 async function tap(what: Locator): Promise<void> {
