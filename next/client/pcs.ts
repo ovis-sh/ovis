@@ -3,7 +3,7 @@ import type { Pane, Pc, Question, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
 import { settings } from "./settings.ts";
-import { HOME, type Reached, reached } from "./way.ts";
+import { HOME, isElsewhere, isReached, type Reached, reached } from "./way.ts";
 import { t } from "./words.ts";
 
 const KEEP_EVERY_MS = 1_000;
@@ -46,8 +46,7 @@ export class Pcs {
     }
     for (const address of this.#written.keys()) if (!views.some((view) => view.address === address)) {
       this.#written.delete(address);
-      // what stands behind one that is not asked for others here is shown by the page of that one
-      if (!this.#reached.some((pc) => pc.id !== null && address.startsWith(`${pc.address}/`))) void keep(`pc:${address}`, undefined);
+      if (!isElsewhere(address)) void keep(`pc:${address}`, undefined);
     }
   };
 
@@ -70,10 +69,15 @@ export class Pcs {
     for (const changed of this.#changed) changed();
   };
 
-  /** One that this device reaches by itself is not shown as one behind another too. */
+  /** One that this device reaches by itself may stand behind another too. The list shows it once: by its own way, or by the other while only that is there. */
   #known(): readonly PcView[] {
-    const itself = new Set(this.#reached.flatMap(({ server }) => server ?? []));
-    return this.#reached.flatMap(({ address }) => this.#connections.get(address)!.views().filter((pc) => pc.address === address || !pc.server || !itself.has(pc.server)));
+    const all = this.#reached.flatMap(({ address }) => this.#connections.get(address)!.views());
+    return all.map((pc) => {
+      const same = all.filter(({ server }) => server && server === pc.server), own = same.find(({ address }) => isReached(address));
+      if (same.length < 2 || !own) return pc;
+      const shown = isOn(own) || own.connection === "connecting" ? own : same.find(isOn) ?? own;
+      return pc === shown ? pc : { ...pc, twin: true as const };
+    });
   }
 }
 
@@ -94,8 +98,8 @@ function arranged(pcs: readonly PcView[]): PcView[] {
 export const ownOf = (pcs: readonly PcView[]): PcView => pcs.find(({ id }) => id === null) ?? pcs[0]!;
 /** Those that are not hidden on this device, in the old client; a link and an alert open a pane of any. */
 export function shownOf(pcs: readonly PcView[]): readonly PcView[] {
-  const shown = pcs.filter(({ id }) => !settings.hiddenPcs.includes(id ?? "local"));
-  return shown.length > 0 ? shown : pcs;
+  const all = pcs.filter(({ twin }) => !twin), shown = all.filter(({ id }) => !settings.hiddenPcs.includes(id ?? "local"));
+  return shown.length > 0 ? shown : all;
 }
 export const isOn = ({ connection, brief }: PcView): boolean => connection === "live" || brief;
 /** It does not answer, and that is not for this device having no connection: what stood there last asks nobody now. */
@@ -114,7 +118,7 @@ export const questionIn = ({ entities }: PcView, pane: string): Question | undef
 export const linkTo = (pc: PcView, pane: string, face = ""): string => `${HOME}${pc.address}/pane/${encodeURIComponent(pane)}${face && `/${face}`}`;
 /** Where agents wait for an answer, from `place` (`address|pane`) on and round again, so that one after the other has its turn. On a PC that is hidden they do while somebody is there. */
 export function waitingAfter(pcs: readonly PcView[], place: string | undefined): string[] {
-  const shown = shownOf(pcs);
-  const all = pcs.filter((pc) => (shown.includes(pc) || place?.startsWith(`${pc.address}|`)) && !isAway(pcs, pc)).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), here = all.findIndex(({ pc, pane }) => `${pc.address}|${pane.id}` === place);
+  const there = pcs.find(({ address }) => place?.startsWith(`${address}|`)), shown = shownOf(pcs).filter(({ server }) => !server || server !== there?.server);
+  const all = pcs.filter((pc) => (pc === there || shown.includes(pc)) && !isAway(pcs, pc)).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), here = all.findIndex(({ pc, pane }) => `${pc.address}|${pane.id}` === place);
   return [...all.slice(here + 1), ...all.slice(0, Math.max(0, here))].filter(({ pane }) => pane.agent && pane.status === "blocked").map(({ pc, pane }) => linkTo(pc, pane.id));
 }

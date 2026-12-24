@@ -10,10 +10,14 @@ export interface Comment { id: string; quote: string; comment: string; source?: 
 
 /** The old client's, under its keys: what waits in one waits in the other. */
 const KEPT = "ovis:reply-comments:", SENDING = "ovis:composer-sending:", DRAFT = "ovis:composer-draft:", LEASE_MS = 120_000;
-/** `chat` names a pane as its draft does: the address of its PC, `|`, its id. */
+/**
+ * `chat` names a pane as its draft does: the address of its PC, `|`, its id. A PC with a name of its own keeps them under
+ * that, though the old client calls it `local` on the PC's own page: every such page is of one origin, and what is said
+ * to an agent of one PC must not go to that of another.
+ */
 export function keyOf(chat: string): string {
-  const [, address, pane] = /^([^|]*)\|(.*)$/s.exec(chat)!, pc = oldName(address!);
-  return KEPT + (pc === "local" ? pane : `remote:${encodeURIComponent(pc)}:${encodeURIComponent(pane!)}`);
+  const [, address, pane] = /^([^|]*)\|(.*)$/s.exec(chat)!;
+  return KEPT + (address ? `remote:${encodeURIComponent(oldName(address))}:${encodeURIComponent(pane!)}` : pane);
 }
 
 const NONE: readonly Comment[] = [];

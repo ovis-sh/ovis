@@ -904,7 +904,9 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
       let now = list("Kitchen"), changed = [];
       globalThis.rename = (mini) => { now = list(mini); for (const one of changed) one(); };
       globalThis.ovisWay = {
-        home: "/next/app/#", served: false, page: null, fetch: (url, init) => fetch(url.replace(/^\\/pc\\/own/, ""), init), openSocket: () => { throw new Error("none here"); },
+        home: "/next/app/#", served: false, page: null, openSocket: () => { throw new Error("none here"); },
+        // the PC of the page is asked at no address, as an Ovis serves it
+        fetch: async (url, init) => sessionStorage.closed && url.startsWith("/pc/mini/") ? new Response("{}", { status: 503 }) : fetch(url.replace(/^\\/pc\\/own/, ""), init),
         openAlone: () => {}, today: () => "/today", pcs: { list: () => now, follow: (one) => { changed.push(one); } },
       };
     }`);
@@ -920,11 +922,40 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await write(page, "이어서 해줘");
     await until(() => pcs.get("mini")!.typed.length === 1);
     equal(pc.typed.length, 0);
-    pcs.get("mini")!.off = true;
+    // its own way is gone: it is shown and written to by the one through the page's PC, until it is back
+    await page.evaluate("sessionStorage.closed = '1'");
     pcs.get("mini")!.cut();
-    await open("/next/app/#/pc/own/pc/hatch/pane/copy");
-    await write(page, "여기도 이어서");
-    await until(() => pcs.get("hatch")!.typed.length === 1);
+    await open("/next/app/#/");
+    await see(page.locator("a[href*='/pc/own/pc/mini/pane/']"));
+    deepEqual([await names(), await page.getByRole("link", { name: /cli-tools/ }).count()], [["Desk", "맥미니", "호스트해치"], 1]);
+    await page.getByRole("link", { name: /cli-tools/ }).tap();
+    await write(page, "다른 길로");
+    await until(() => pcs.get("mini")!.typed.length === 2);
+    equal(pc.typed.length, 0);
+  } },
+
+  "on an origin of several PCs, what waits for an agent of one goes to no pane of another that is called the same": { async walk({ page, pc, pcs, open }) {
+    pc.put({ ...pcs.get("hatch")!.entities.get("pane:copy") as Pane, title: "책상의 문구" });
+    await page.addInitScript(`{
+      const list = [{ address: "/pc/own", id: null, name: "Desk" }];
+      globalThis.ovisWay = {
+        home: "/next/app/#", served: false, page: "own", fetch: (url, init) => fetch(url.replace(/^\\/pc\\/own/, ""), init), openSocket: () => { throw new Error("none here"); },
+        openAlone: () => {}, today: () => "/today", pcs: { list: () => list, follow: () => {} },
+      };
+      if (!localStorage.seeded) {
+        localStorage.seeded = "1";
+        for (const [of, comment] of [["copy", "of some page"], ["remote:own:copy", "for the desk"], ["remote:hatch:copy", "for the hatch"]])
+          localStorage["ovis:reply-comments:" + of] = JSON.stringify([{ id: of, quote: "a word", comment }]);
+      }
+    }`);
+    for (const [at, to, said] of [["/pc/own/pc/hatch", pcs.get("hatch")!, "for the hatch"], ["/pc/own", pc, "for the desk"]] as const) {
+      await open("/next/app/");
+      await open(`/next/app/#${at}/pane/copy`);
+      await see(page.getByRole("button", { name: /1 comment / }));
+      await write(page, "이것도");
+      await until(() => to.typed.length === 1);
+      deepEqual(["of some page", "for the desk", "for the hatch"].filter((words) => to.typed[0]!.includes(words)), [said]);
+    }
   } },
 
   "a file the chat names opens beside it on a PC, and on a phone in its place": { async walk({ page, open }) {

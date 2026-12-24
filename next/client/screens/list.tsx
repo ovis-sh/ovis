@@ -15,7 +15,7 @@ import { isRead } from "../read.ts";
 import { recall, remember } from "../remember.ts";
 import { saved } from "../settings.ts";
 import { Usage } from "../usage.tsx";
-import { fetch, HOME, PAGE, today } from "../way.ts";
+import { fetch, HOME, isReached, PAGE, today } from "../way.ts";
 import { age, clock, t } from "../words.ts";
 import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
 
@@ -168,7 +168,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
               if (opens) go(linkTo(found.pc, found.pane.id));
               if (opens || key === "Escape") setWanted(null);
             }} />
-            : <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} /><Usage pcs={all} /></div>}
+            : <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} /><Usage pcs={all.filter(({ twin }) => !twin)} /></div>}
         </div>
       </footer>
     </section>
@@ -188,7 +188,7 @@ function AlertSwitch() {
   };
   return canAlert() && <>
     <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.alerts} title={t.alerts} aria-pressed={on} onClick={() => void turn()}>{on ? <BellRing size={18} /> : <Bell size={18} />}</button>
-    <p role="status" className="absolute right-3 z-1 bg-chrome py-2 text-xs text-dim empty:hidden">{said}</p>
+    <p role="status" className="absolute right-3 z-2 bg-chrome py-2 text-xs text-dim empty:hidden">{said}</p>
   </>;
 }
 
@@ -231,7 +231,7 @@ function Whereabouts({ pc, away, watch }: { pc: PcView; away: boolean; /** This 
   return <div role="status" className="flex items-center gap-2 pr-2 pb-1 pl-8.5 text-xs text-dim empty:hidden">
     {why && <p className="min-w-0 flex-1">{why}{away && (connection === "lost" || connection === "off") && seen !== null && ` · ${t.lastSeen(clock(seen))}`}</p>}
     {away && !watch && connection === "update" && update && update !== "runs" && <button type="button" aria-disabled={asked === "asks"} className="min-h-7 flex-none rounded-md border border-line-strong px-2 font-medium text-strong hover:bg-hover aria-disabled:opacity-50 touch:min-h-11" onClick={() => { if (asked !== "asks") void ask(); }}>{t.updateOvis}</button>}
-    {/* this device reaches it by itself, so today's Ovis shows it */ away && connection === "update" && update === undefined && <a className="flex-none text-accent" href={today(pc.address)}>{t.openOvis}</a>}
+    {/* so today's Ovis shows it */ away && connection === "update" && id !== null && isReached(pc.address) && <a className="flex-none text-accent" href={today(pc.address)}>{t.openOvis}</a>}
   </div>;
 }
 

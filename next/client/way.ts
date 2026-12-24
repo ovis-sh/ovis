@@ -61,5 +61,9 @@ export function screenAt(href: string): string {
 
 /** Where the PC stands that the page belongs to. */
 export const ownAddress = (): string => reached?.list()[0]?.address ?? "";
+/** Whether this device reaches the PC at `address` by itself. */
+export const isReached = (address: string): boolean => reached?.list().some((pc) => pc.address === address) ?? address === "";
+/** Whether the PC at `address` stands behind one that is not asked for others here: the page of that one shows it, and what is kept of it is not forgotten here. */
+export const isElsewhere = (address: string): boolean => reached?.list().some((pc) => pc.id !== null && address.startsWith(`${pc.address}/`)) ?? false;
 /** The address of the PC that the path of a screen begins with. One that this device reaches by itself may have another behind it. */
 export const pcIn = (path: string): string => /^(?:\/pc\/[^/]+)*/.exec(path)![0];
