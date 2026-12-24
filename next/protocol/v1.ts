@@ -107,9 +107,15 @@ export const Limit = z.object({
   /** `used` from 0 to 1. `of`: what it is about alone, a model say; null for all. Past `resets` it is used no more. */
   windows: z.array(z.object({ span: z.enum(["session", "day", "week", "month"]), of: z.nullable(z.string()), used: z.number(), resets: z.nullable(time) })),
   /** What may be used beyond that: money (`currency`) or the program's own credits, spent and at most, or what is left of them. */
-  extra: z.nullable(z.object({ currency: z.nullable(z.string()), used: z.nullable(z.number()), most: z.nullable(z.number()), left: z.nullable(z.number()) })),
-  /** Why the numbers are not read now. `signed_out`: somebody has to sign in with the program itself; `locked`: this PC does not open its keychain. */
-  problem: z.nullable(z.enum(["signed_out", "locked", "failed"])),
+  extra: z.nullable(z.object({ currency: z.nullable(z.string()), used: z.nullable(z.number()), most: z.nullable(z.number()), left: z.nullable(z.number()), unlimited: z.optional(z.boolean()) })),
+  /** How many times it may be started anew before its time, and when the first of these ends. */
+  spare: z.optional(z.object({ count: z.number(), ends: z.nullable(time) })),
+  /**
+   * Why the numbers are not read now. `signed_out`: somebody has to sign in with the program itself; `locked`: this PC does
+   * not open its keychain; `slow_down`: the maker wants to be asked less; `down`: it has trouble itself; `offline`: this PC
+   * does not reach it; `unreadable`: what it says is not understood; `hub`: the hub does not tell.
+   */
+  problem: z.nullable(z.enum(["signed_out", "locked", "slow_down", "down", "timeout", "offline", "unreadable", "hub", "failed"])),
 });
 export type Limit = z.infer<typeof Limit>;
 

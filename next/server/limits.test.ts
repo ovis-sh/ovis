@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, it, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
 import { limits as codex } from "../agents/codex/limits.ts";
@@ -26,9 +26,7 @@ const claude = async (folder: string, id: string, email: string, key: string, ex
 };
 /** What is known after the makers have answered. */
 async function read(limits: Limits): Promise<string[]> {
-  limits.now();
-  await Bun.sleep(150);
-  return limits.now().map(({ id, windows, problem }) => [id, ...windows.map(({ span, of, used }) => [span, of, used].filter((part) => part !== null).join(" ")), ...problem ? [problem] : []].join(", ")).sort();
+  return (await limits.whole()).map(({ id, windows, problem }) => [id, ...windows.map(({ span, of, used }) => [span, of, used].filter((part) => part !== null).join(" ")), ...problem ? [problem] : []].join(", ")).sort();
 }
 
 beforeAll(() => { mkdirSync(state); process.env["HOME"] = process.env["USERPROFILE"] = home; for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete process.env[name]; });
@@ -47,7 +45,7 @@ there("reads each account that is signed in here, not a hidden one, and not agai
   const codex = token({ exp: real() / 1000 + 3600, "https://api.openai.com/auth": { chatgpt_account_user_id: "me__shop" }, "https://api.openai.com/profile": { email: "me@example.com" } });
   await write(".codex/auth.json", { tokens: { access_token: codex, account_id: "shop" } });
   answers = (url) => Response.json(url.includes("anthropic") ? USAGE : OTHER);
-  const hidden = new Set(["claude:two"]), limits = new Limits(state, () => hidden);
+  const hidden = new Set(["claude:two"]), sorted: string[] = [], limits = new Limits(state, () => hidden, () => sorted);
   const all = ["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05", "claude|three@example.com|, signed_out", "codex|me@example.com|shop, session 0.4, week 0.1"];
   expect(await read(limits)).toEqual(all);
   expect(asked.map((ask) => ask.split(" ")[0]!).sort()).toEqual(["key-one", codex].sort());
@@ -57,6 +55,10 @@ there("reads each account that is signed in here, not a hidden one, and not agai
   later = 2 * 60_000;
   expect(await read(limits)).toEqual(all);
   expect(asked).toEqual([]);
+  // in the order somebody chose, the others after them as they were
+  expect(limits.now().map(({ agent }) => agent)).toEqual(["claude", "claude", "codex"]);
+  sorted.push("claude:gone", "codex:me__shop", "claude:three");
+  expect(limits.now().map(({ account }) => account)).toEqual(["me@example.com", "three@example.com", "one@example.com"]);
   // hidden now, it is gone at once; and with all of them off nobody is asked
   hidden.add("claude:one");
   expect(limits.now().map(({ id }) => id)).not.toContain("claude|one@example.com|");
@@ -71,7 +73,7 @@ there("keeps the last numbers when the maker does not answer, and waits as long 
   await read(limits);
   answers = () => new Response("", { status: 429, headers: { "retry-after": new Date(real() + 16 * 60_000).toUTCString() } });
   later = 6 * 60_000;
-  expect(await read(limits)).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05, failed"]);
+  expect(await read(limits)).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05, slow_down"]);
   asked = [];
   later = 15 * 60_000;
   await read(limits);
@@ -112,6 +114,30 @@ there("asks at once for somebody who wants to know now, but not whom it asked a 
   expect(limits.now()).toMatchObject([{ problem: null }]);
 });
 
+there("shows what the status line said last while the maker does not answer, and no longer than that", async () => {
+  await claude(".claude", "one", "one@example.com", "key-one");
+  const limits = new Limits(state, () => new Set(["claude:two", "claude:three", "codex:me__shop"])), all = "claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05";
+  answers = () => Response.json(USAGE);
+  expect(await read(limits)).toEqual([all]);
+  answers = () => new Response("", { status: 503 });
+  later = 6 * 60_000;
+  expect(await read(limits)).toEqual([`${all}, down`]);
+  // it is of now, as the file is written now
+  const line = (id: string): Promise<number> => write(".herdr/statusline-last.json", { rate_limits: { five_hour: { used_percentage: 90, resets_at: (Date.now() + HOUR) / 1000 } }, _herdr: { account: { id } } });
+  await line("another");
+  later = 8 * 60_000;
+  expect(await read(limits)).toEqual([`${all}, down`]);
+  await line("one");
+  later = 10 * 60_000;
+  // the file's own time is the real one, which is behind the later one of this test
+  utimesSync(join(home, ".herdr/statusline-last.json"), Date.now() / 1000, Date.now() / 1000);
+  expect(await read(limits)).toEqual(["claude|one@example.com|, session 0.9, week 0.6, week Fable 0.05"]);
+  answers = () => Response.json(USAGE);
+  later = 16 * 60_000;
+  expect(await read(limits)).toEqual([all]);
+  rmSync(join(home, ".herdr"), { recursive: true });
+});
+
 there("has the hub ask where this PC cannot, one account once, and stops at a refused key", async () => {
   for (const name of [".claude", ".claude-work", ".claude-old", ".codex"]) rmSync(join(home, name), { recursive: true, force: true });
   await claude(".claude", "one", "One@example.com", "key-one", Date.now() - 1);
@@ -137,12 +163,62 @@ there("has the hub ask where this PC cannot, one account once, and stops at a re
   expect(await read(new Limits(state, () => new Set(["claude:cliproxy:before.json", "codex:cliproxy:gone.json"])))).toEqual(["claude|one@example.com|, signed_out"]);
   expect(asked).toEqual([]);
 
+  // hidden by its workspace, whatever else it is called now
+  await write("ovis/cliproxy-hidden.json", { hub: null, accounts: { "codex:cliproxy:before.json": [JSON.stringify(["codex", JSON.stringify(["two@example.com", "shop"])])] }, keys: ["codex:cliproxy:before.json"], blind: false });
+  expect(await read(new Limits(state, () => new Set(["codex:cliproxy:before.json"])))).toEqual(["hidden", "one"].map((name) => `claude|${name}@example.com|, session 0.25, week 0.6, week Fable 0.05`));
+  await write("ovis/cliproxy-hidden.json", { hub: null, accounts: { "claude:cliproxy:before.json": ["index:claude:7"] }, keys: ["claude:cliproxy:before.json"], blind: false });
+
+  // what a maker says of when to ask again comes through the hub too
+  asked = [];
+  maker.mockImplementation((async (url: string, { body }: { body?: string }) => {
+    if (body) asked.push(body);
+    return Response.json(body ? { status_code: 429, body: "", header: { "Retry-After": ["3600"] } } : { files: files.slice(1, 2) });
+  }) as typeof fetch);
+  const waiting = new Limits(state, hidden);
+  expect(await read(waiting)).toEqual(["claude|one@example.com|, signed_out", "codex|two@example.com|shop, slow_down"]);
+  later = 50 * 60_000;
+  await waiting.again();
+  expect(asked).toHaveLength(1);
+  // another hub, which does not answer, has not those accounts
+  later = 70 * 60_000;
+  await write("ovis/cliproxy.json", { url: "http://other", management_key: "hub-key" });
+  maker.mockImplementation((async () => { throw new Error("offline"); }) as unknown as typeof fetch);
+  expect(await read(waiting)).toEqual(["claude|one@example.com|, signed_out"]);
+  await write("ovis/cliproxy.json", { url: "http://hub", management_key: "hub-key" });
+  later = 0;
+
   maker.mockImplementation((async (url: string) => { asked.push(url); return new Response("", { status: 401 }); }) as unknown as typeof fetch);
+  asked = [];
   const limits = new Limits(state, hidden);
   await read(limits);
   later = 10 * 60_000;
   await read(limits);
   expect(asked).toEqual(["http://hub/v8/management/credentials"]);
+});
+
+there("leaves a maker alone also after an account was hidden, and gives nobody the numbers of somebody else", async () => {
+  for (const name of [".codex", "ovis/cliproxy.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  await claude(".claude", "one", "one@example.com", "key-one");
+  maker.mockImplementation((async (url: string, { headers }: { headers: Record<string, string> }) => { asked.push(`${headers["authorization"]!.slice("Bearer ".length)} ${url}`); return answers(url); }) as typeof fetch);
+  const hidden = new Set<string>(), limits = new Limits(state, () => hidden), all = "claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05";
+  answers = () => Response.json(USAGE);
+  expect(await read(limits)).toEqual([all]);
+  answers = () => new Response("", { status: 429, headers: { "retry-after": "3600" } });
+  later = 6 * 60_000;
+  expect(await read(limits)).toEqual([`${all}, slow_down`]);
+  hidden.add("claude:one");
+  later = 8 * 60_000;
+  expect(await read(limits)).toEqual([]);
+  hidden.clear();
+  later = 10 * 60_000;
+  await limits.again();
+  expect(asked).toHaveLength(2);
+  // the same address, and another account
+  answers = () => new Response("", { status: 500 });
+  await claude(".claude", "new", "one@example.com", "key-new");
+  later = 12 * 60_000;
+  expect(await read(limits)).toEqual(["claude|one@example.com|, down"]);
+  expect(asked.at(-1)).toStartWith("key-new ");
 });
 
 there("uses no key that was hidden while it was read, and the one that Codex has now", async () => {

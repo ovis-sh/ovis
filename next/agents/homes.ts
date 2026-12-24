@@ -1,10 +1,28 @@
+import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import * as os from "node:os";
 import { join } from "node:path";
 import * as z from "zod/mini";
+import type { Account } from "./agent.ts";
 
 /** The person's own folder as every program finds it, by what its surroundings say first. */
 export const homedir = (): string => process.env[process.platform === "win32" ? "USERPROFILE" : "HOME"] || os.homedir();
+
+/** What an account is known by that does not say whose it is: the place it was found in. */
+export const placeOf = (service: string, place: string): string => `${service}@${createHash("sha256").update(place).digest("hex").slice(0, 12)}`;
+
+/** What a program wrote down as a name; null where that is empty. */
+export const named = (name: string | null | undefined): string | null => name?.trim() || null;
+
+/** One account for each key, by the names of all the places that have it: hidden in one, it is hidden in all. */
+export function eachKey(found: readonly (readonly [key: string, account: Account])[]): Account[] {
+  const all = new Map<string, Account>();
+  for (const [key, account] of found) {
+    const first = all.get(key);
+    all.set(key, first ? { ...first, ids: [...new Set([...first.ids, ...account.ids])] } : account);
+  }
+  return [...all.values()];
+}
 
 /** The folders a program keeps an account in: its usual one, where `set` points, and `~/.claude-work` and the like, by which people have a second one. */
 export async function homesOf(name: string, set: string | undefined): Promise<string[]> {
@@ -28,7 +46,10 @@ export async function fromKeychain<Schema extends z.ZodMiniType>(name: string, s
   if (run.signalCode) unanswered.set(name, Date.now());
   // 44: there is none of this name
   if (run.exitCode !== 0) return run.exitCode === 44 ? null : "locked";
-  try { return schema.safeParse(JSON.parse(text)).data ?? null; } catch { return null; }
+  let kept: unknown = text.trim();
+  // most keep more than the bare key
+  try { kept = JSON.parse(text); } catch { /* one that does not */ }
+  return schema.safeParse(kept).data ?? null;
 }
 
 /** What a signed token says of its owner, unproven: only the maker can tell whether it holds. */

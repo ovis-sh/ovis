@@ -26,6 +26,8 @@ export interface Next {
 export interface Host {
   /** The ids of accounts whose allowance is not to be read, null for all. */
   hidden(): ReadonlySet<string> | null;
+  /** The same ids in the order somebody put them in. */
+  order(): readonly string[];
   /** Folders with the host's records, beside its own one: nobody reaches into them. */
   kept: readonly string[];
 }
@@ -52,7 +54,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.hidden()) : null)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.hidden(), () => host.order()) : null)): Next {
   const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")));
   /** What types: each checks its body, and answers with a receipt. */
