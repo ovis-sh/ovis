@@ -29,9 +29,9 @@ function pc(host: Host | null = null, agent = "claude") {
 type Next = ReturnType<typeof createNext>;
 
 /** A page: the events of its stream, and the words it shows of each pane. */
-async function page(next: Next, name: string) {
+async function page(next: Next, name: string, before = "") {
   const events: Told[] = [], words = new Map<string, string>(), asks: string[] = [];
-  const reader = (await next.fetch(new Request(`http://pc/v1/events?others&reader=${name}`)))!.body!.pipeThrough(new TextDecoderStream()).getReader();
+  const reader = (await next.fetch(new Request(`http://pc/v1/events?others&reader=${name}&before=${before}`)))!.body!.pipeThrough(new TextDecoderStream()).getReader();
   void (async () => {
     for (let had = ""; ;) {
       const { done, value = "" } = await reader.read().catch(() => ({ done: true, value: "" }));
@@ -143,8 +143,9 @@ it("looks at a screen only while somebody looks at its chat and its agent works"
   expect(now.looks).toBe(0);
   await one.look({ pane: "p" });
   await until(async () => now.looks > 2);
-  // the page lost its stream, begins another one and leaves the chat: the old one looks no more
-  await using again = await page(next, "one");
+  // the page lost its stream, begins another one and leaves the chat: the old one looks no more, also when a word to it comes late
+  await using again = await page(next, "again", "one");
+  expect(await one.look({ pane: "p" })).toBe(404);
   await again.look();
   // whoever is back at once has missed nothing
   const rest = async (): Promise<number> => { await Bun.sleep(300); const looks = now.looks; await Bun.sleep(500); return now.looks - looks; };

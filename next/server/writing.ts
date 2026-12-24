@@ -246,7 +246,7 @@ export class FarWriting implements Source {
         // one with an older Ovis: whoever looks next asks again
         if (answer?.status === 404) { followed.stream.close(); if (this.#followed.get(pane) === followed) this.#followed.delete(pane); }
         // it mostly goes on at once; of a PC that is off nobody knows what it writes
-        followed.gone ??= setTimeout(() => tell({ ...followed.told, text: "" }), HOLD_MS);
+        followed.gone ??= setTimeout(() => tell(NOTHING), HOLD_MS);
       },
     }) };
     followed.changed.add(changed);

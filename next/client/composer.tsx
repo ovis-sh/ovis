@@ -9,6 +9,7 @@ import type { Drafts } from "./drafts.ts";
 import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
+import { shortOf } from "./parts.tsx";
 import { settings } from "./settings.ts";
 import { shows, use, used } from "./used.ts";
 import { fetch, isOwn } from "./way.ts";
@@ -126,7 +127,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     setRefused(null);
   }, [content]);
   const range = asked && (asked.question.options.length > 1 ? `1–${asked.question.options.length}` : "1");
-  const hint = !asked ? t.messageTo(pane.agent?.name ?? t.terminal) : asked.question.options.length === 0 ? t.typeAnswer
+  const hint = !asked ? t.messageTo(pane.agent ? shortOf(pane.agent) : t.terminal) : asked.question.options.length === 0 ? t.typeAnswer
     : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
 
   const reply = ({ question, answered, answer }: Asked): void => {

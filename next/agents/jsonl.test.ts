@@ -46,7 +46,7 @@ it("follows a record that grows, and tells a call again once it is answered", as
   const file = record(line(said("go")), line(call("build")));
   const first = (await records.read(file))!;
   expect(words(first.entries)).toEqual(["go", "build null"]);
-  expect(await records.detail(file, first.entries[1]!.id)).toBe("command:\nrun build\nand more");
+  expect(await records.detail(file, first.entries[1]!.id)).toEqual({ given: { command: "run build\nand more" }, answer: null });
   const last = line(answer("build"));
   appendFileSync(file, last.slice(0, 20));
   expect(words((await records.read(file, { after: first.after }))!.entries)).toEqual(["build null"]);
@@ -55,7 +55,7 @@ it("follows a record that grows, and tells a call again once it is answered", as
   expect(words(next.entries)).toEqual(["build true", "built"]);
   expect(next.entries[0]!.id).toBe(first.entries[1]!.id);
   expect((await records.read(file, { after: next.after }))!.entries).toEqual([]);
-  expect(await records.detail(file, first.entries[1]!.id)).toBe("command:\nrun build\nand more\n\ndone");
+  expect(await records.detail(file, first.entries[1]!.id)).toEqual({ given: { command: "run build\nand more" }, answer: "done" });
 });
 
 it("reads on over a line it does not know", async () => {

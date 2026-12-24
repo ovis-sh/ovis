@@ -132,8 +132,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     const [conversation, before, after] = ["conversation", "before", "after"].map((name) => asked.get(name) ?? undefined);
     try {
       if (!entry) return Response.json(await chats.read(pane, { conversation, before, after }) satisfies Chat);
-      const text = await chats.detail(pane, conversation ?? "", entry);
-      if (text !== null) return Response.json({ text } satisfies Detail);
+      const detail = await chats.detail(pane, conversation ?? "", entry);
+      if (detail) return Response.json(detail satisfies Detail);
     } catch { /* no such pane, or a place that is none */ }
     return failure(404, "not_found", entry ? "This entry is not in the pane's conversation" : `There is no chat of ${pane}`);
   }
@@ -149,6 +149,11 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         if (!access.signal.aborted) return answer;
         await answer.body?.cancel();
         throw revoked();
+      }
+      if (request.headers.get("if-none-match") === "*") {
+        const etag = await files.make(path, folder, asked.has("folder") ? "folder" : "file", access.signal);
+        named.forget();
+        return new Response(null, { status: 201, headers: etag ? { etag } : {} });
       }
       const tag = request.headers.get("if-match");
       if (!tag) return failure(428, "no_tag", "Say with If-Match which text this one follows");
@@ -314,10 +319,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         const wanted = searchParams.has("usage");
         const others = (shown: boolean): Far[] => searchParams.has("others") ? host?.others().map(({ id }) => far(id, shown ? "?usage" : "")) ?? [] : [];
         return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted }, others, writes, (look) => {
-          const reader = searchParams.has("reader") && `${owner} ${searchParams.get("reader")}`;
-          // a page that lost its stream begins another one, and the old one may not know yet
-          if (reader) { readers.get(reader)?.([]); readers.set(reader, look); }
-          return () => { if (reader && readers.get(reader) === look) readers.delete(reader); };
+          const named = (as: string): string => `${owner} ${searchParams.get(as)}`, reader = named("reader"), before = named("before");
+          // it lost that one, which may not know it yet
+          readers.get(before)?.([]);
+          readers.delete(before);
+          if (searchParams.has("reader")) readers.set(reader, look);
+          return () => { readers.delete(reader); };
         });
       }
       if (pathname === "/v1/look") return use("POST") ?? look(request, owner);
@@ -355,8 +362,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (what === "writing") return use("GET") ?? streamed(until, ({ tell, atEnd }) => atEnd(follow(writing, pane, undefined, tell)));
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
       if (what === "files" && request.method === "GET") {
-        const files = await runtime.running(pane).then(({ folder }) => isAbsolute(folder) ? named.find(folder, searchParams.get("named") ?? "") : []).catch(() => null);
-        return files ? Response.json({ files } satisfies NamedFiles) : failure(404, "not_found", `Nobody knows the files of ${pane}`);
+        const words = searchParams.get("named") ?? "", below = searchParams.get("below"), how = { most: Math.min(Math.max(Math.trunc(Number(searchParams.get("most"))) || 20, 1), 100), plain: searchParams.has("plain") };
+        const found = await runtime.running(pane).then(async ({ folder }) => below !== null ? named.find(await files.reach(below, folder), words, how) : isAbsolute(folder) ? named.find(folder, words, how) : []).catch(() => null);
+        return found ? Response.json({ files: found } satisfies NamedFiles) : failure(404, "not_found", `Nobody knows the files of ${pane}`);
       }
       const refused = use("POST");
       if (refused) return refused;
