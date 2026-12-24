@@ -1,4 +1,4 @@
-import { type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { address } from "../way.ts";
 import { Live } from "./markdown.tsx";
 import { more } from "./more-words.ts";
@@ -7,14 +7,14 @@ import { type Point, Viewer } from "./picture.tsx";
 const isHere = (url: string): boolean => /^(?:data|blob):/.test(url);
 /** Where the browser finds the picture at `url`; null until that is known. One that did not come is asked for again with the next connection. */
 function useSource(url: string, live: boolean): string | null {
-  const [made, setMade] = useState<{ url: string; src: string | null } | null>(null), failed = made?.url === url && made.src === null;
+  const [made, setMade] = useState<{ url: string; src: string | null } | null>(null), failed = useRef(false);
   const [again, setAgain] = useState(0);
-  useEffect(() => { if (live && failed) setAgain((n) => n + 1); /* only with a new connection */ /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [live]);
+  useEffect(() => { if (live && failed.current) setAgain((n) => n + 1); }, [live]);
   useEffect(() => {
     if (!address || isHere(url)) return;
-    const over = new AbortController(), show = (src: string | null): void => { if (!over.signal.aborted) setMade({ url, src }); };
+    const over = new AbortController(), show = (src: string | null): void => { if (over.signal.aborted) return; failed.current = src === null; setMade({ url, src }); };
     address(url, over.signal).then(show, () => show(null));
-    return () => { over.abort(); setMade(null); };
+    return () => { over.abort(); failed.current = false; setMade(null); };
   }, [url, again]);
   return address && !isHere(url) ? made?.url === url ? made.src : null : url;
 }
