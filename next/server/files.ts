@@ -114,10 +114,10 @@ export class Files {
     const named = resolve(folder, written);
     if (isSecret(named)) throw secret();
     if (WINDOWS) await onThisPc(named, folder);
-    const real = await realpath(named);
-    if (isSecret(real) || (process.platform === "linux" && /^\/(?:proc|sys)(?:\/|$)/.test(real))) throw secret();
+    const real = await realpath(named), names = await namesOf(real);
+    if (names.some((name) => isSecret(name) || (process.platform === "linux" && /^\/(?:proc|sys)(?:\/|$)/.test(name)))) throw secret();
     const kept = await this.#kept();
-    for (const name of [real, ...await otherNames(real)]) {
+    for (const name of names) {
       for (let at = name; ; at = dirname(at)) {
         const id = await identity(at);
         if (id && kept.has(id)) throw secret();
@@ -137,7 +137,7 @@ export class Files {
   async #editable(real: string, folder: string): Promise<boolean> {
     if (!isAbsolute(folder)) return false;
     const own = await realpath(folder), above = await Promise.all(homes().map(async (home) => inside(own, await realpath(home).catch(() => home))));
-    return own !== real && inside(own, real) && !above.includes(true) && !parts(real).includes(".git");
+    return own !== real && inside(own, real) && !above.includes(true) && !(await namesOf(real)).some((name) => parts(name).includes(".git"));
   }
 
   /** Opens the file that stands at `real`: one with a second name may be a secret by that, and a pipe or a device is none. */
@@ -167,9 +167,9 @@ async function identity(path: string): Promise<string | null> {
   }
 }
 
-/** The other paths that lead to the same place where Linux has a part of a disk mounted twice. */
-async function otherNames(path: string): Promise<string[]> {
-  if (process.platform !== "linux") return [];
+/** The path, and the others that lead to the same place where Linux has a part of a disk mounted twice. */
+async function namesOf(path: string): Promise<string[]> {
+  if (process.platform !== "linux") return [path];
   const mounts = (await readFile("/proc/self/mountinfo", "utf8")).trim().split("\n").map((line) => {
     const [, , disk, root, at] = line.split(" ").map((field) => field.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8))));
     return { disk: disk!, root: root!, at: at! };
@@ -177,7 +177,7 @@ async function otherNames(path: string): Promise<string[]> {
   // of two at one place the later one is on top
   const own = mounts.filter(({ at }) => inside(at, path)).reduce((found, mount) => mount.at.length >= found.at.length ? mount : found);
   const onDisk = join(own.root, relative(own.at, path));
-  return mounts.filter(({ disk, root }) => disk === own.disk && inside(root, onDisk)).map(({ root, at }) => join(at, relative(root, onDisk)));
+  return [path, ...mounts.filter(({ disk, root }) => disk === own.disk && inside(root, onDisk)).map(({ root, at }) => join(at, relative(root, onDisk)))];
 }
 
 /** Windows signs in to whatever host a path names, with the person's password: so none but the pane's own, also behind a link. */
