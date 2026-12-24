@@ -368,12 +368,14 @@ describe("push delivery", () => {
     expect(fake.received).toHaveLength(1);
   });
 
-  it("leaves a device that subscribed with the new screens to them, but for a terminal that ended, until it subscribes here again", async () => {
-    const push = subscribed(), theirs = new Set<string>();
-    push.besideNew({ has: (endpoint) => theirs.has(endpoint), drop: (endpoint) => { theirs.delete(endpoint); } });
-    theirs.add(fake.subscription.endpoint);
+  it("leaves to the new screens what they call a device for, and tells it all that they do not know of", async () => {
+    const push = subscribed(), calls = new Set(["null w1:p1"]), { endpoint } = fake.subscription;
+    push.besideNew({ calls: (to, pc, name) => to === endpoint && calls.has(`${pc} ${name}`), drop: () => { calls.clear(); } });
     push.seed([{ ...pane("w1:p1", "working", "claude"), agent: "claude" }]);
     await push.onStatus("w1:p1", "blocked");
+    await push.settled();
+    // it still has to be told, should it change over now
+    expect([fake.received.length, push.told(endpoint, "local", "w1:p1")]).toEqual([0, false]);
     await push.onStatus("w1:p1", "working");
     await push.onStatus("w1:p1", "done");
     await push.onFailed("w1:p1");
@@ -382,11 +384,11 @@ describe("push delivery", () => {
     await push.onEnded("w1:p1");
     await push.settled();
     expect(fake.received.map(({ payload }) => payload.kind)).toEqual(["ended"]);
-    push.subscribe(fake.subscription);
-    expect(theirs.size).toBe(0);
-    push.seed([{ ...pane("w1:p2", "working", "claude"), agent: "claude" }]);
-    await push.onStatus("w1:p2", "blocked");
-    expect(fake.received.map(({ payload }) => payload.kind)).toEqual(["ended", "input"]);
+    // a PC with an older Ovis, whose panes the new screens never see
+    push.seed([{ ...pane("w1:p1", "working", "claude"), agent: "claude" }], "old");
+    await push.onStatus("w1:p1", "blocked", "old");
+    await push.settled();
+    expect([fake.received.length, push.told(endpoint, "old", "w1:p1"), push.told("https://push.example/other", "old", "w1:p1")]).toEqual([2, true, false]);
   });
 
   it("tells of the next agent's terminal under the ID of one that ended, whose status came before any roster", async () => {

@@ -496,7 +496,7 @@ export function createPushService(options: PushServiceOptions): PushService {
   /** Who hears of a question this pane asks now, by what the book names them. */
   function questionTo(machineId: string, paneId: string): string[] {
     if (muted(machineId, paneId)) return [];
-    const to = wanting(({ endpoint, alerts = DEFAULT_ALERTS }) => !newScreens?.has(endpoint) && alertPcAllowed(alerts, ...pcKeys(machineId)) && delayFor(alerts, "blocked", null) !== null);
+    const to = wanting(({ alerts = DEFAULT_ALERTS }) => alertPcAllowed(alerts, ...pcKeys(machineId)) && delayFor(alerts, "blocked", null) !== null);
     return [...new Set(to.map(deviceName))];
   }
 
@@ -532,9 +532,11 @@ export function createPushService(options: PushServiceOptions): PushService {
   // that shows none), so a device's alert choices are applied here, not on the device.
   const wants = (subscription: PushSubscriptionRecord, kind: AlertKind, machineId: string): boolean => {
     const prefs = subscription.alerts ?? DEFAULT_ALERTS;
-    // the new screens tell their devices what a pane asks, and that it finished or failed, but never that one ended
-    return (kind === "ended" || !newScreens?.has(subscription.endpoint)) && alertKindAllowed(prefs, kind) && alertPcAllowed(prefs, ...pcKeys(machineId));
+    return alertKindAllowed(prefs, kind) && alertPcAllowed(prefs, ...pcKeys(machineId));
   };
+  /** Of these, whom the new screens do not tell what the pane calls for. Asked as it is sent: a device may change over while an alert waits. */
+  const oursToTell = (to: readonly PushSubscriptionRecord[], machineId: string, paneId: string): PushSubscriptionRecord[] =>
+    to.filter(({ endpoint }) => newScreens?.calls(endpoint, machineId === "local" ? null : machineId, paneId) !== true);
 
   const delayFor = alertDelays(timing);
 
@@ -701,7 +703,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const kind: AlertKind = status === "blocked" ? blockedAlertKind(agentKind) : "done";
       // a device that dropped out meanwhile is not written to, nor one that does not want this kind, or such a finish, any more
       const still = (prefs: AlertPrefs): boolean => delayFor(prefs, status, turn) !== null && finishDue(prefs, word) !== "never";
-      const live = oncePerPhone(stillRegistered(to).filter((subscription) => wants(subscription, kind, machineId) && still(subscription.alerts ?? DEFAULT_ALERTS)));
+      const live = oncePerPhone(oursToTell(stillRegistered(to), machineId, pane.paneId).filter((subscription) => wants(subscription, kind, machineId) && still(subscription.alerts ?? DEFAULT_ALERTS)));
       if (live.length === 0) return [];
       const sent = pane.sent === true;
       pane.sent = true;
@@ -751,7 +753,6 @@ export function createPushService(options: PushServiceOptions): PushService {
         ...(browser === undefined ? {} : { browser_keys: browser }) });
       if (retiredUnwritten) persistRetired();
       persist(next);
-      newScreens?.drop(subscription.endpoint);
       // the record of the subscription this replaces (another owner, other keys) is not the new one's
       const identity = identityOf({ ...subscription, device_id: deviceId });
       const replacedHashes = new Set(over.map((held) => endpointHash(held.endpoint)));
@@ -1027,7 +1028,7 @@ export function createPushService(options: PushServiceOptions): PushService {
         const { title } = await lookUp(pane, machineId);
         if (stopped() || muted(machineId, pane.paneId) || ((overtime || !first) && changes.get(pane.key) !== at)) return [];
         if (!overtime && options.inUse?.()) return "held";
-        const live = oncePerPhone(stillRegistered(group).filter((subscription) => wants(subscription, "error", machineId)));
+        const live = oncePerPhone(oursToTell(stillRegistered(group), machineId, pane.paneId).filter((subscription) => wants(subscription, "error", machineId)));
         if (live.length === 0) return [];
         const message = failedMessage(pane.paneId, title);
         return broadcast({ ...message, ...where(pane.key, machineId), tag: paneNotificationTag(pane.paneId, machineId) }, pushUrgency("error"), live, options.onAlertDelivered);
@@ -1073,6 +1074,11 @@ export function createPushService(options: PushServiceOptions): PushService {
     },
 
     besideNew(alerts) { newScreens = alerts; },
+    takeOver(endpoint) { newScreens?.drop(endpoint); },
+    told(endpoint, machineId, paneId) {
+      const held = store().get(endpoint), owed = questions.owed(paneStorageId(machineId, paneId));
+      return held !== undefined && owed !== undefined && !owed.includes(deviceName(held));
+    },
 
     mutesChanged() {
       for (const entry of [...unsent]) {

@@ -4,7 +4,7 @@
  *
  * It opens the page while its PC is off or far: keeps the newest one and its own files, and nothing of /v1.
  */
-const PAGE = "/next/";
+const PAGE = "/next/", OURS = /^\/next(?:\/|$)/;
 /** So long the PC may take before the kept page is shown instead. */
 const PATIENCE_MS = 1_500;
 const cache = caches.open("ovis-next");
@@ -21,7 +21,8 @@ self.addEventListener("message", (event) => {
 self.addEventListener("fetch", (event) => {
   const { request } = event, { origin, pathname } = new URL(request.url);
   if (request.method !== "GET" || origin !== location.origin) return;
-  if (request.mode === "navigate") event.respondWith(page(event));
+  // a file that is opened alone or drawn in a frame is a page of its own, and so is the way back from a sign-in
+  if (request.mode === "navigate") { if (OURS.test(pathname)) event.respondWith(page(event)); }
   else if (pathname.startsWith("/next/assets/")) event.respondWith(file(request));
 });
 

@@ -403,6 +403,7 @@ describe("a PC's worker in the hosted shell", () => {
       registration: { scope: `https://app.test${scope}`, getNotifications: async () => [], showNotification: async (_title: string, options: { silent: boolean; body: string }) => { shown.push(options); } },
       clients: { matchAll: async () => windows, openWindow: async (url: string) => { opened.push(url); return null; } },
       addEventListener: (type: string, listener: (event: unknown) => void) => listeners.push([type, listener]),
+      location: { origin: "https://app.test" },
     };
     new Function("self", "caches", "location", source)(self, { open: async () => ({}) }, { origin: "https://app.test" });
     const fire = async (type: string, event: Record<string, unknown>): Promise<void> => {
@@ -410,8 +411,14 @@ describe("a PC's worker in the hosted shell", () => {
       for (const [name, listener] of listeners) if (name === type) listener({ ...event, waitUntil: (work: unknown) => { done.push(work); } });
       await Promise.all(done);
     };
+    /** Whether the worker answers for the page at `path`, or leaves it to the PC. */
+    const answers = async (path: string): Promise<boolean> => {
+      let answered = false;
+      await fire("fetch", { request: { method: "GET", mode: "navigate", url: `https://app.test${path}` }, respondWith: (page: Promise<unknown>) => { answered = true; page.catch(() => {}); } });
+      return answered;
+    };
     const tap = (data: object) => fire("notificationclick", { notification: { data, close: () => undefined } });
-    return { tap, click: (paneId: string | null) => tap({ pane_id: paneId, machine_id: "local" }), push: (alert: object = { title: "t" }) => fire("push", { data: { json: () => alert } }), opened, shown };
+    return { tap, answers, click: (paneId: string | null) => tap({ pane_id: paneId, machine_id: "local" }), push: (alert: object = { title: "t" }) => fire("push", { data: { json: () => alert } }), opened, shown };
   }
 
   it("opens a tap in the PC's own scope, not the shell's front page", async () => {
@@ -455,6 +462,12 @@ describe("a PC's worker in the hosted shell", () => {
     await worker.click("w1:p2");
     await worker.tap(theirs);
     expect({ opened: worker.opened, told: next.told }).toEqual({ opened: ["/?machine=local&pane=w1%3Ap2&view=chat"], told: [{ open: "/next/pane/w1%3Ap1" }, { open: "/next/pane/w1%3Ap1" }] });
+  });
+
+  it("answers in that worker for the pages of either screens, and never for a file, an API or the return from a sign-in", async () => {
+    const worker = scoped([], "/", withNewScreens(today));
+    const pages = ["/next/", "/next/pane/p"], others = ["/api/fs/file?path=a.pdf", "/v1/files?path=a.pdf", "/pc/b/v1/files?path=a.pdf", "/callback?code=1"];
+    expect(await Promise.all([...pages, ...others].map(worker.answers))).toEqual([true, true, false, false, false, false]);
   });
 
   it("does not take a window of the new Ovis for one of its own", async () => {

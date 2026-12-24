@@ -80,9 +80,11 @@ export class Push {
     return "taken";
   }
 
-  /** `owner` ends its own; the person at this PC ends any. */
-  unsubscribe(endpoint: string, owner: string | null): void {
-    this.#put(this.#all().filter((device) => device.gone || device.endpoint !== endpoint || (owner !== null && device.owner !== owner)));
+  /** `owner` ends its own; the person at this PC ends any. Whether that one had been told here. */
+  unsubscribe(endpoint: string, owner: string | null): boolean {
+    const others = this.#all().filter((device) => device.gone || device.endpoint !== endpoint || (owner !== null && device.owner !== owner)), ends = others.length < this.#all().length;
+    if (ends) this.#put(others);
+    return ends;
   }
 
   /** Sends what `alertFor` the device there is, again and again while the push service is busy and there is one; whether that took it. */

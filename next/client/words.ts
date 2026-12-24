@@ -235,18 +235,3 @@ export function spent(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000)), rest = seconds % 60, whole = lasted((seconds - rest) * 1000);
   return [...whole ? [whole] : [], ...!whole || (rest > 0 && seconds < 3600) ? [t.seconds(rest)] : []].join(" ");
 }
-
-/** What a yes or a no to an agent grants: this once, every time from now on, or nothing. Read off its own words and never guessed: any others have none. */
-export type Grant = keyof Words["grants"];
-export function grants(labels: readonly string[]): (Grant | null)[] {
-  const said = labels.map((label): Grant | "yes" | null => {
-    const words = label.replace(/\s*[([][^)\]]*[)\]]\s*$/u, "").trim().toLowerCase();
-    if (/^(?:(?:no|deny|reject|block)\b|always (?:deny|reject|block)\b)/u.test(words)) return "deny";
-    if (!/^(?:yes|allow|approve|always)\b/u.test(words)) return null;
-    if (/\balways\b|\b(?:don'?t|do not|never) ask(?: me)? again\b|\ballow all\b|\b(?:for|during) (?:the rest of )?this (?:session|project)\b|\bfrom now on\b/u.test(words)) return "always";
-    if (/\bonce\b|\bone time\b|\bthis time\b|\bjust this\b/u.test(words)) return "once";
-    return /^(?:yes|allow|approve)(?:,? (?:proceed|allow|approve|run (?:it|command)))?$/u.test(words) ? "yes" : null;
-  });
-  // a bare yes means this once where another one keeps allowing, and says nothing by itself
-  return said.map((grant) => grant !== "yes" ? grant : said.includes("always") ? "once" : null);
-}

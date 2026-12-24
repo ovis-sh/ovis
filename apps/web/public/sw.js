@@ -231,8 +231,8 @@ async function relayResourceResponse(event, target) {
   return new Response("Open this PC in Ovis to load its files.", { status: 503, headers: { "cache-control": "no-store" } });
 }
 
-/** The new Ovis (next/) on the same address: neither its pages nor its windows are this app's. */
-const NEW_OVIS = /^\/(?:next|v1)(?:\/|$)/;
+/** The new Ovis (next/) on the same address, and its files of this PC or another: neither its pages nor its windows are this app's. */
+const NEW_OVIS = /^\/(?:next|(?:pc\/[^/]+\/)?v1)(?:\/|$)/;
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
@@ -603,6 +603,7 @@ async function handOver(row) {
 self.addEventListener("sync", (event) => {
   if (event.tag !== HAND_OVER_SYNC || shellServerId() !== null) return;
   event.waitUntil((async () => {
+    if (await newScreensAlert()) return;
     const row = await withPendingPush(OWN_PC, (held) => held);
     // the browser tries a sync that failed again, later each time
     if (row && !(await handOver(row))) throw new Error(NOT_TAKEN);

@@ -112,12 +112,15 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
   await phone(session, true, async (page) => {
     await page.context().grantPermissions(["notifications"], { origin });
     await page.addInitScript((keys) => {
-      // the push service of a browser is not to be had here
-      const kept = "test:subscription", held = (key: string): object => ({ endpoint: "https://push.example/phone", options: { applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), (sign) => sign.charCodeAt(0)).buffer }, toJSON: () => ({ endpoint: "https://push.example/phone", keys }), unsubscribe: async () => { localStorage.removeItem(kept); return true; } });
+      // the push service of a browser is not to be had here; it gives a new address each time
+      const kept = "test:subscription", held = (said: string): object => {
+        const [key, at] = said.split(" "), endpoint = `https://push.example/phone/${at}`;
+        return { endpoint, options: { applicationServerKey: Uint8Array.from(atob(key!.replace(/-/g, "+").replace(/_/g, "/")), (sign) => sign.charCodeAt(0)).buffer }, toJSON: () => ({ endpoint, keys }), unsubscribe: async () => { localStorage.removeItem(kept); return true; } };
+      };
       PushManager.prototype.getSubscription = async () => { const key = localStorage.getItem(kept); return key === null ? null : held(key) as PushSubscription; };
-      PushManager.prototype.subscribe = async (options) => { const key = options!.applicationServerKey, text = typeof key === "string" ? key : btoa(String.fromCharCode(...new Uint8Array(key as ArrayBuffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); localStorage.setItem(kept, text); return held(text) as PushSubscription; };
+      PushManager.prototype.subscribe = async (options) => { const key = options!.applicationServerKey, text = typeof key === "string" ? key : btoa(String.fromCharCode(...new Uint8Array(key as ArrayBuffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); const said = `${text} ${Date.now()}`; localStorage.setItem(kept, said); return held(said) as PushSubscription; };
     }, { p256dh: Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString("base64url"), auth: Buffer.alloc(16, 1).toString("base64url") });
-    const told = (file: string): number => { try { return (JSON.parse(readFileSync(join(root, "state", file), "utf8")) as { endpoint: string }[]).filter(({ endpoint }) => endpoint === "https://push.example/phone").length; } catch { return 0; } };
+    const told = (file: string): number => { try { return (JSON.parse(readFileSync(join(root, "state", file), "utf8")) as { endpoint: string }[]).filter(({ endpoint }) => endpoint.startsWith("https://push.example/phone/")).length; } catch { return 0; } };
     const alerted = async (wanted: { today: number; next: number }): Promise<void> => {
       const now = (): { today: number; next: number } => ({ today: told("push-subscriptions.json"), next: told("next-alerts.json") });
       for (let i = 0; i < 100 && JSON.stringify(now()) !== JSON.stringify(wanted); i++) await Bun.sleep(100);
@@ -131,21 +134,27 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await alerted({ today: 1, next: 1 });
     assert.equal(await alerts.getAttribute("aria-pressed"), "true");
     assert.deepEqual(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map(({ scope }) => new URL(scope).pathname)), ["/"]);
-    await page.getByRole("link", { name: "Settings" }).tap();
-    await alerted({ today: 1, next: 0 });
+    // who only looks into the settings changes nothing of who tells them
+    const [heard] = await Promise.all([page.waitForResponse((answer) => answer.url().endsWith("/api/push/subscribe")), page.getByRole("link", { name: "Settings" }).tap()]);
+    assert.equal(heard.status(), 204);
+    await alerted({ today: 1, next: 1 });
     await page.getByRole("button", { name: "Close settings" }).tap();
     await at(page, "/next/");
-    await alerted({ today: 1, next: 1 });
     // off in one is off in both
     await alerts.tap();
     await page.getByText("Alerts are off.").waitFor();
     await page.goto(`${origin}/?today=1`);
     await page.locator(".conn-live").waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem("test:subscription")), null, "today's screens do not turn the alerts on again");
-    await alerted({ today: 1, next: 0 });
+    await alerted({ today: 0, next: 0 });
     await page.goto(`${origin}/next/`);
     await alerts.tap();
     await page.getByText("Alerts are on.").waitFor();
+    // who goes back to an Ovis without these screens has their alerts
+    await alerted({ today: 1, next: 1 });
+    await page.goto(`${origin}/?today=1`);
+    await alerted({ today: 1, next: 0 });
+    await page.goto(`${origin}/next/`);
     await alerted({ today: 1, next: 1 });
 
     // without the PC both ways lead to the page that was kept

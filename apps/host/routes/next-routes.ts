@@ -9,6 +9,8 @@ import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.t
 
 /** Who has no device of their own here: let in because nothing on this PC is locked. */
 const OPEN = "open";
+/** The owner of an alert, as the devices of this PC and its own alerts name it. */
+export const deviceOf = (owner: string | null): string | null | undefined => owner === OPEN ? undefined : owner;
 
 /** What the owner of an alert may do now, for next/server: a device paired to watch gets the alert, never its buttons. While a removal could not be written nobody knows whose it was, and only this PC itself is let in. */
 export const alertAccess = (devices: Pick<DeviceStore, "gated" | "failsClosed" | "has" | "canDrive">) => (owner: string | null): "all" | "watch" | null =>

@@ -26,12 +26,12 @@ function browser(name: string, more: Partial<AlertDevice> = {}) {
 }
 
 let folder: string, service: Mock<typeof fetch>, status: number, posts: { to: string; headers: Record<string, string> }[], browsers: ReturnType<typeof browser>[];
-let access: (owner: string | null) => Access, busy: boolean, tell: (event: Event) => void, listening: boolean, others: Source[];
+let access: (owner: string | null) => Access, busy: boolean, toldBefore: string[], tell: (event: Event) => void, listening: boolean, others: Source[];
 
 beforeEach(() => {
   jest.useFakeTimers();
   folder = mkdtempSync(join(tmpdir(), "next-alerts-"));
-  [status, posts, browsers, access, busy, listening, others] = [201, [], [], () => "all", false, false, []];
+  [status, posts, browsers, access, busy, listening, others, toldBefore] = [201, [], [], () => "all", false, false, [], []];
   service = spyOn(globalThis, "fetch").mockImplementation((async (to: string, init: { headers: Record<string, string>; body: Uint8Array }) => {
     posts.push({ to, headers: init.headers });
     if (status === 201) { const one = browsers.find(({ device }) => device.endpoint === to)!; one.heard.push(one.read(Buffer.from(init.body))); }
@@ -46,7 +46,7 @@ async function start(...entities: Entity[]) {
   const alerts = new Alerts(push, join(folder, "next-called.json"), () => [{
     id: null, name: "desk", server: "a0",
     listen: async (listener) => { listening = true; tell = listener; listener({ type: "all", entities }); return () => { listening = false; }; },
-  }, ...others], () => busy);
+  }, ...others], () => busy, undefined, (endpoint, pane, pc) => toldBefore.includes(`${endpoint} ${pc} ${pane}`));
   alerts.follow();
   return { push, alerts };
 }
@@ -285,19 +285,33 @@ it("tries again while the push service is busy, and lets go of a device that is 
   for (const endpoint of ["http://push.example/x", "https://192.168.0.1/admin", "https://[::1]/", "https://2130706433/", "https://router/", "https://printer.local/"]) expect(ovis.push.subscribe({ ...browser("x").device, endpoint }, null)).toBe("invalid");
 });
 
-it("tells a device nothing of what waited before it subscribed, and nothing once the earlier screens have it", async () => {
-  const ovis = await start(pane("working")), first = await subscribe(ovis, "first");
-  put(pane("blocked"), question());
+it("tells a device that changed over once of each question, whichever screens it was told by, and nothing once those have it again", async () => {
+  // its own question was told by the earlier screens, the one of the other pane was still to be told
+  toldBefore = ["https://push.example/first null p"];
+  let ovis = await start(pane("blocked"), question(), pane("blocked", { id: "late" }), question({ id: "q2", pane: "late", about: "bun lint" }));
+  const first = await subscribe(ovis, "first"), calls = (name: string): boolean[] => [ovis.alerts.calls(`https://push.example/${name}`, null, "p"), ovis.alerts.calls(`https://push.example/${name}`, "b", "p")];
   await pass(11);
-  const second = await subscribe(ovis, "second");
+  expect([first.map(({ tag }) => tag), calls("first"), calls("nobody")]).toEqual([["late"], [true, false], [false, false]]);
+  // Ovis is started anew, and the earlier screens have forgotten it
+  ovis.alerts.end();
+  toldBefore = [];
+  ovis = await start(pane("blocked"), question(), pane("blocked", { id: "late" }), question({ id: "q2", pane: "late", about: "bun lint" }));
   await pass(11);
-  expect([first.length, second.length]).toEqual([1, 0]);
-  put(question({ about: "bun lint" }));
-  await pass(11);
-  expect([first.length, second.length]).toEqual([3, 1]);
-  ovis.push.drop("https://push.example/second");
+  expect(first).toHaveLength(1);
+  ovis.push.drop("https://push.example/first");
   ovis.push.drop("https://push.example/nobody");
   put(question({ about: "bun run build" }));
   await pass(11);
-  expect([ovis.push.has("https://push.example/first"), second.length]).toEqual([true, 1]);
+  expect([first.length, calls("first")]).toEqual([1, [false, false]]);
+});
+
+it("asks for a permission or for a word, as each device wishes", async () => {
+  const wishes = { finished: "off" as const, failed: false, off: [] }, ovis = await start(pane("working"));
+  const both = await subscribe(ovis, "both", { wishes: { ...wishes, questions: true } }), words = await subscribe(ovis, "words", { wishes: { ...wishes, questions: true, permissions: false } });
+  put(pane("blocked"), question());
+  await pass(11);
+  put(question({ text: "Which colour?", about: null, options: [{ id: "0", label: "Red", detail: null }] }));
+  await pass(11);
+  const texts = (heard: Alert[]): number => heard.filter(({ kind }) => kind === "call").length;
+  expect([texts(both), texts(words)]).toEqual([2, 1]);
 });

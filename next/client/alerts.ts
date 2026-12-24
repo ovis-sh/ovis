@@ -17,7 +17,7 @@ export const canAlert = (): boolean => SERVED && "Notification" in window && "Pu
 /** Only Chrome and what is built from it, on Android and on a PC, may show less after a push than before. */
 const TAKES_BACK = "userAgentData" in navigator;
 
-const WISHES: AlertDevice["wishes"] = { off: settings.silentPcs, questions: alertsOf.question || alertsOf.permission, finished: alertsOf.done, failed: alertsOf.error, workers: alertsOf.workers };
+const WISHES: AlertDevice["wishes"] = { off: settings.silentPcs, questions: alertsOf.question, permissions: alertsOf.permission, finished: alertsOf.done, failed: alertsOf.error, workers: alertsOf.workers };
 
 /** What the PC was told, for the worker, in the cache it has: a browser may give the device a new address while no page is open. */
 const kept = (): Promise<Cache> => caches.open("ovis-next");

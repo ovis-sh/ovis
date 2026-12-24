@@ -102,7 +102,7 @@ import { defaultCodexHome } from "./agents/codex/codex-home.ts";
 import { holdOpenCodeNative } from "./panes/opencode-native.ts";
 import { holdCommandHistory } from "./agents/claude/claude-command-history.ts";
 import { holdFilePool } from "./platform/file-pool.ts";
-import { alertAccess } from "./routes/next-routes.ts";
+import { alertAccess, deviceOf } from "./routes/next-routes.ts";
 import { handleRequest, type RequestServices, type ServerContext } from "./routes/dispatch.ts";
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
@@ -722,6 +722,12 @@ export function createServer(
       typed: core.personTyped,
       seen: (pane) => { core.workers.seen(pane); },
       ...nextHost(machines),
+      alerts: {
+        subscribed({ endpoint, keys }, owner) { const device = push.parse({ endpoint, keys }); if (device) push.subscribe(device, undefined, deviceOf(owner)); },
+        unsubscribed: (endpoint) => { push.unsubscribe(endpoint); },
+        told: (endpoint, pane, pc) => push.told(endpoint, pc ?? LOCAL_MACHINE, pane),
+        busy: core.inUse,
+      },
     }),
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({

@@ -51,8 +51,8 @@ export const settings = {
   /** What the models thought is shown among their work, and opened at once. */
   thinking: all["showThinking"] === true,
   thoughtsOpen: all["expandThinking"] === true,
-  /** The same while the page is open; null where the alerts are off. */
-  alerts: all["alertsOn"] === false ? null : alertsOf,
+  /** The same while the page is open; null where the alerts are off, which another window may have done. */
+  get alerts() { return alertsOff() ? null : alertsOf; },
   /** An open page sounds for the same, also while nobody looks at it. */
   sound: all["alertSound"] === true,
   /** The keys somebody chose for themselves, by the old client's names; null where they want none. */
@@ -65,7 +65,6 @@ export const alertsOff = (): boolean => fields(saved("ovis:settings"))["alertsOn
 
 /** One switch for both clients. The old one takes a record without a theme for one from before there were any, and paints its own colours then. */
 export function setAlerts(on: boolean): void {
-  settings.alerts = on ? alertsOf : null;
   const kept = saved("ovis:settings");
   if (on === alertsOff()) remember("ovis:settings", JSON.stringify({ ...kept === null ? { darkTheme: "codex", lightTheme: "codex" } : fields(kept), alertsOn: on }));
 }
