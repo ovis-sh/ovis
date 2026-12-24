@@ -3,16 +3,17 @@ const SLOP = 6, EDGE = 28, STEP = 8;
 
 /**
  * The tabs in `row` (`data-tab`, their id) are drawn to another place with a mouse, and with Alt, Shift and an arrow. The
- * arrows alone, Home and End go from one to the next. `put` places a tab before another, or last; false: nobody may. One
+ * arrows alone, Home and End go from one to the next. `put` places a tab before another, or last, and is told whether the
+ * keys did it; false: nobody may. One
  * that is `data-fixed` has its place from somebody else. A finger moves the row itself; it has the menu of a tab.
  */
-export function orders(row: HTMLElement, put: false | ((tab: string, before: string | null) => void)): () => void {
+export function orders(row: HTMLElement, put: false | ((tab: string, before: string | null, byKeys: boolean) => void)): () => void {
   const stop = new AbortController(), { signal } = stop;
   const all = (): HTMLElement[] => [...row.querySelectorAll<HTMLElement>("[data-tab]")], idOf = (tab: HTMLElement | undefined): string | null => tab?.dataset["tab"] ?? null;
-  /** The tabs that have a place, and before which of them `tab` is to go: undefined where it stands there. */
+  /** Before which tab `tab` is to go of those that have a place of their own, or behind the `last` one of all: undefined where it stands there. */
   const to = (tab: HTMLElement, place: (others: HTMLElement[]) => number): { before: HTMLElement | undefined; last: HTMLElement } | undefined => {
     const movable = all().filter((one) => one.dataset["fixed"] === undefined), from = movable.indexOf(tab), at = place(movable);
-    return from < 0 || at < 0 || at > movable.length || at === from || at === from + 1 ? undefined : { before: movable[at], last: movable.at(-1)! };
+    return from < 0 || at < 0 || at > movable.length || at === from || at === from + 1 ? undefined : { before: movable[at], last: all().at(-1)! };
   };
 
   row.addEventListener("keydown", (event) => {
@@ -22,13 +23,15 @@ export function orders(row: HTMLElement, put: false | ((tab: string, before: str
       if (!by || !put) return;
       event.preventDefault();
       const there = to(tab, (movable) => movable.indexOf(tab) + (by > 0 ? 2 : -1));
-      if (there && !event.repeat) put(idOf(tab)!, idOf(there.before));
+      if (there && !event.repeat) put(idOf(tab)!, idOf(there.before), true);
       return;
     }
     const next = by ? tabs[at + by] : key === "Home" ? tabs[0] : key === "End" ? tabs.at(-1) : undefined;
     if (!next && !by) return;
     event.preventDefault();
     next?.querySelector("a")?.focus();
+    // a browser leaves one where it is of which it sees a part
+    next?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, { signal });
 
   let ends = (): void => {};
@@ -67,7 +70,7 @@ export function orders(row: HTMLElement, put: false | ((tab: string, before: str
       ends();
       if (!frame) return;
       aim();
-      if (there) put(idOf(tab)!, idOf(there.before));
+      if (there) put(idOf(tab)!, idOf(there.before), false);
     }, held);
     // of the window, and not of the field that had the focus
     for (const over of ["pointercancel", "blur"]) addEventListener(over, ({ type, target }) => { if (type !== "blur" || target === window) ends(); }, held);

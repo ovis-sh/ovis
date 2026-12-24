@@ -1,10 +1,34 @@
 import { expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
 import type { Runtime } from "./runtime.ts";
+
+it("knows a conversation that nobody has begun, also under what is left of another one", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-"));
+  try {
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    writeFileSync(join(home, "projects/-shop/a.jsonl"), ["Fix the login", "The login works again."].map((text, at) => `${JSON.stringify({ type: at ? "assistant" : "user", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+    const head = " ▐▛███▛█   Claude Code v2.1.357\n▝▜██████▀  Opus 5.6", line = "──────────\n❯ \n──────────", said = "❯ Fix the login\n\n● The login works again.\n";
+    let terminal = "", status: "idle" | "working" = "idle";
+    const none = (): never => { throw new Error("Only looks"); };
+    const chats = new Chats({
+      kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
+      state: async () => ({ agent: "claude", status, background: false, mark: status, since: 1 }),
+      history: async () => terminal,
+      running: async () => ({ folder: "/shop", processes: [], session: null }),
+    });
+    const found: unknown[] = [];
+    for (const [shows, does] of [[[head, line], "idle"], [[head, said, line], "idle"], [[head, said, "$ claude", head, line], "idle"], [[head, line], "working"], [[head, "❯ 1. Yes, I trust this folder"], "idle"], [["$ claude"], "idle"], [[head, "❯ /compact\n  ⎿  Compacted", line], "idle"]] as const) {
+      [terminal, status] = [shows.join("\n"), does];
+      const { from, conversation, entries } = await chats.read("p");
+      found.push([from, conversation !== null, entries.length]);
+    }
+    expect(found).toEqual([["record", false, 0], ["record", true, 2], ["record", false, 0], ["record", false, 0], ["screen", false, 1], ["screen", false, 1], ["screen", false, 1]]);
+  } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
+});
 
 it("keeps the conversation of an agent at work whose screen shows nothing of it only where the agent is known to stay in it, and its turn is not over", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), claude = agentOf("claude")!, stays = claude.staysAtWork;
@@ -75,4 +99,23 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     Object.assign(claude, { staysAtWork: stays });
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+it("tells the end of a pane's record and what goes on after it, both anew once it has more", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), file = join(home, "projects/-shop/a.jsonl");
+  try {
+    const line = (type: string, content: unknown, more: object = {}): string => `${JSON.stringify({ type, uuid: crypto.randomUUID(), message: { content }, ...more })}\n`;
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    writeFileSync(file, line("user", "Run the tests", { permissionMode: "default" }) + line("assistant", [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "bun test" } }])
+      + line("user", [{ type: "tool_result", tool_use_id: "t1", content: "" }], { toolUseResult: { backgroundTaskId: "b1" } }) + line("assistant", [{ type: "text", text: "The tests are running now." }]));
+    let terminal = "Run the tests\nThe tests are running now.";
+    const chats = new Chats({ kind: "herdr", state: async () => ({ agent: "claude", status: "idle", mark: "1", since: 1 }), history: async () => terminal, running: async () => ({ folder: "/shop", processes: [], session: null }) } as unknown as Runtime);
+    const told = async (): Promise<unknown[]> => { const { entries, background } = await chats.last("p", true), last = entries.at(-1); return [last && "text" in last && last.text, background]; };
+    expect([await told(), await told()]).toEqual([["The tests are running now.", true], ["The tests are running now.", true]]);
+    appendFileSync(file, `${JSON.stringify({ type: "queue-operation", content: "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Done</summary>\n</task-notification>" })}\n` + line("assistant", [{ type: "text", text: "They all passed." }]));
+    expect(await told()).toEqual(["They all passed.", undefined]);
+    // nothing agrees with it
+    terminal = "Another program";
+    expect(await told()).toEqual([undefined, "unknown"]);
+  } finally { rmSync(home, { recursive: true }); }
 });

@@ -1,6 +1,6 @@
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Change, Pane, Workspace } from "../protocol/v1.ts";
+import type { Change, Pane, Pc, Workspace } from "../protocol/v1.ts";
 import type { ScriptedPc } from "./server.ts";
 import { gone, see, tap, until, type Ways } from "./ways.ts";
 import { fingers, middle } from "./ways.terminal.ts";
@@ -52,6 +52,7 @@ const field = (page: Page, name: string): Locator => page.getByRole("textbox", {
 
 /** What moves the tabs has come. */
 const movable = async (page: Page): Promise<void> => {
+  await page.locator("[data-tab]").first().hover();
   await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/order-') && responseEnd > 0)"));
   await Bun.sleep(200);
 };
@@ -213,9 +214,20 @@ export const MENU_WAYS: Ways = {
     await entry(page, "Earlier sessions…").click();
     await see(page.getByRole("heading", { name: "Go on with an earlier conversation" }));
     await see(page.getByRole("button", { name: /환불 메일 문구/ }));
-    deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["New workspace"]);
+    deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["New workspace", "Rename…", "Disconnect", "Hide on this device", "Remove PC…"]);
     await entry(page, "New workspace").click();
     await until(() => new URL(page.url()).pathname === "/next/pc/mini/new");
+  } },
+
+  "an agent is muted from its row, one of another PC too, and heard again": { ...PC, async walk({ page, pcs, open }) {
+    await open("/next/pane/pay");
+    for (const [address, pane, pc] of [["", "export", ""], ["/pc/mini", "flag", "mini"]] as const) for (const [does, undoes] of [["Mute alerts", "Unmute alerts"], ["Unmute alerts", "Mute alerts"]] as const) {
+      const agent = row(page, "agent", `${address}|${pane}`);
+      await menuOf(page, agent);
+      await entry(page, does).click();
+      await until(() => ((pcs.get(pc)!.entities.get(`pane:${pane}`) as Pane).quiet ?? false) === (does === "Mute alerts"));
+      await until(async () => { const said = await menuOf(page, agent); await page.keyboard.press("Escape"); return said[0] === undoes; });
+    }
   } },
 
   "the tab of an agent in the list is renamed and closed from there": { ...PC, async walk({ page, pc, open }) {
@@ -224,7 +236,7 @@ export const MENU_WAYS: Ways = {
     await come(page);
     await page.locator("section.terminal .pane-canvas").first().click();
     const agent = row(page, "agent", "|export");
-    deepEqual(await menuOf(page, agent), ["Move to workspace…", "New tab with agent…", "Rename tab", "Close tab"]);
+    deepEqual(await menuOf(page, agent), ["Mute alerts", "Move to workspace…", "New tab with agent…", "Rename tab", "Close tab"]);
     await entry(page, "Rename tab").click();
     const name = page.getByRole("dialog").getByRole("textbox", { name: "Tab name" });
     equal(await name.inputValue(), "내보내기 버튼");
@@ -300,7 +312,6 @@ export const MENU_WAYS: Ways = {
     ok(await inWindow(strip.getByRole("button", { name: "New tab" })));
     // the first ones are in the menu now, and one that is chosen there comes into sight
     await rest.click();
-    ok(!await entry(page, "Logs 8").isVisible());
     await entry(page, "결제 중복 막기").click();
     await until(async () => (await whole()).includes("pay-tab"));
     await rest.click();
@@ -312,12 +323,27 @@ export const MENU_WAYS: Ways = {
     await until(async () => (await whole()).includes("more7-tab") && await counted());
     places(pc);
     await movable(page);
-    await row(page, "tab", "export-tab").getByRole("link").focus();
+    await row(page, "tab", "pay-tab").getByRole("link").focus();
+    await page.keyboard.press("ArrowRight");
     await until(async () => (await whole()).includes("export-tab"));
     for (const n of [1, 2, 3, 4]) {
       await page.keyboard.press("Alt+Shift+ArrowRight");
       await until(async () => pc.layouts.length === n && (await whole()).includes("export-tab"));
     }
+    // the row stays where a mouse is at work, though the focus is on a tab that is out of sight there
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.mouse.wheel(0, 3000);
+    await row(page, "tab", "more8-tab").hover();
+    await page.mouse.wheel(0, 3000);
+    await until(async () => (await whole()).includes("more8-tab") && !(await whole()).includes("export-tab"));
+    const before = (await row(page, "tab", "more7-tab").boundingBox())!;
+    await page.mouse.move(...await middle(row(page, "tab", "more8-tab")));
+    await page.mouse.down();
+    await page.mouse.move(before.x + 20, before.y + 10, { steps: 5 });
+    await page.mouse.up();
+    await until(async () => (await strip.locator("[data-tab]").last().getAttribute("data-tab")) === "more7-tab");
+    await Bun.sleep(100);
+    ok((await whole()).includes("more7-tab"));
     // with room for all there is no such button
     pc.put(SHOP);
     await page.setViewportSize({ width: 1500, height: 800 });
@@ -383,6 +409,11 @@ export const MENU_WAYS: Ways = {
     await see(page.locator("[data-tab='retry-tab'][data-fixed]"));
     await draw("retry", "pay", .2);
     equal(await page.locator("[data-line], [data-drawn]").count(), 0);
+    await page.mouse.up();
+    // it stands with the one it belongs to, so that behind all is behind it too
+    await draw("export", "pay", .8);
+    await see(page.locator("[data-tab='retry-tab'][data-line=after]"));
+    await page.keyboard.press("Escape");
     await page.mouse.up();
     pc.watch = true;
     await page.reload();
@@ -534,6 +565,56 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.layouts, [{ do: "alone", pane: "retry", on: true }]);
   } },
 
+  "a PC is renamed, disconnected, hidden and removed from its row, and its workspaces are put in order": { ...PC, async walk({ page, pc, pcs, open }) {
+    pc.onChange = () => null;
+    const desk = pc.entities.get("pc") as Pc, mini = row(page, "pc", "/pc/mini|"), hatch = row(page, "pc", "/pc/hatch|");
+    await open("/next/pc/mini/pane/flag");
+    deepEqual(await menuOf(page, row(page, "pc", "|")), ["New workspace", "Sort workspaces by name"]);
+    await entry(page, "Sort workspaces by name").click();
+    await until(() => pc.layouts.length === 1);
+    // a worktree stays under its repository
+    deepEqual(pc.layouts, [{ do: "order_workspaces", workspaces: ["checkout", "stock", "refund"] }]);
+    await menuOf(page, mini);
+    await entry(page, "Rename…").click();
+    await page.getByRole("dialog").getByRole("textbox", { name: "PC name" }).fill("Desk");
+    await page.keyboard.press("Enter");
+    await menuOf(page, mini);
+    await entry(page, "Disconnect").click();
+    await until(() => pc.keeps.length === 2);
+    pcs.get("mini")!.off = true;
+    pc.put({ ...desk, others: desk.others!.map((other) => other.id === "mini" ? { ...other, cut: true } : other) });
+    await see(page.getByText("Disconnected"));
+    await until(async () => (await menuOf(page, mini)).includes("Connect") || (await page.keyboard.press("Escape"), false));
+    await entry(page, "Connect").click();
+    await until(() => pc.keeps.length === 3);
+    // nobody stays at a pane of one that goes from the list
+    await menuOf(page, mini);
+    await entry(page, "Hide on this device").click();
+    await gone(mini);
+    await until(() => new URL(page.url()).pathname === "/next/");
+    await menuOf(page, hatch);
+    await entry(page, "Remove PC…").click();
+    await asks(page).getByRole("button", { name: "Remove PC" }).click();
+    await until(() => pc.keeps.length === 4);
+    deepEqual(pc.keeps, [["mini", "PATCH", { name: "Desk" }], ["mini", "PATCH", { enabled: false }], ["mini", "PATCH", { enabled: true }], ["hatch", "DELETE", null]]);
+    await page.reload();
+    await see(hatch);
+    equal(await mini.count(), 0);
+    // today's Ovis has PCs of its own in what is kept; there, or in another tab, one is shown again
+    const keeps = (ids: string[]) => page.evaluate(`localStorage.setItem("ovis:hidden-pcs", ${JSON.stringify(JSON.stringify(ids))}); dispatchEvent(new Event("pageshow"))`);
+    await keeps(["shell-pc-1"]);
+    await see(mini);
+    // on a phone the pane behind the list goes with it
+    await page.setViewportSize({ width: 390, height: 800 });
+    await open("/next/pc/mini/pane/flag/terminal");
+    await open("/next/");
+    await menuOf(page, mini);
+    await entry(page, "Hide on this device").click();
+    await gone(mini);
+    equal(await page.evaluate("localStorage.getItem('ovis:hidden-pcs')"), '["shell-pc-1","mini"]');
+    equal(await page.evaluate("localStorage.getItem('ovis:next-last')"), null);
+  } },
+
   "a link in a chat opens and is copied from its own menu, beside that of the pane": { ...PC, async walk({ page, open }) {
     await open("/next/pane/pay");
     const link = page.locator(".scroller a[href*=\"/file/\"]").first();
@@ -571,6 +652,9 @@ export const MENU_WAYS: Ways = {
     await open("/next/pane/pay");
     await see(page.getByRole("link", { name: /checkout-api/ }));
     await Bun.sleep(4_000);
-    equal(await page.locator("[data-menu]").count(), 0);
+    equal(await page.locator("[data-menu]:not([data-menu^='pc:'])").count(), 0);
+    // which PCs this device lists is its own affair
+    deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["Hide on this device"]);
+    equal(await row(page, "pc", "|").count(), 0);
   } },
 };

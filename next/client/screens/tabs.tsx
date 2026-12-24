@@ -23,6 +23,10 @@ export function Ask(asked: ComponentProps<NonNullable<ReturnType<typeof useSure>
   return part && <part.Sure {...asked} />;
 }
 
+/** What went wrong, until somebody has read it. */
+export const Failed = ({ why, onClose }: { why: string; onClose: () => void }): ReactNode => <p className="flex flex-none items-center gap-2 border-b border-hair px-safe-3 py-1 text-xs text-blocked" role="alert"><span className="min-w-0 flex-1">{why}</span>
+  <button type="button" className="grid size-7 flex-none place-items-center text-dim touch:size-11" aria-label={t.dismiss} onClick={onClose}><X size={14} /></button></p>;
+
 /** What a person does to the tabs of a workspace and to the panes in them, for everybody who looks at that PC. */
 export interface Layout {
   /** A device that may only watch changes nothing. */
@@ -94,8 +98,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   const stale = asked !== null && (sureOf?.text ?? null) === null || asked !== null && sureOf?.ending.join() !== asked.ending;
   useEffect(() => { if (stale) setAsked(null); }, [stale]);
   return { may: pc?.watch === false, change, close, naming, name, said: <>
-    {failed !== null && <p className="flex flex-none items-center gap-2 border-b border-hair px-safe-3 py-1 text-xs text-blocked" role="alert"><span className="min-w-0 flex-1">{failed}</span>
-      <button type="button" className="grid size-7 flex-none place-items-center text-dim touch:size-11" aria-label={t.dismiss} onClick={() => setFailed(null)}><X size={14} /></button></p>}
+    {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}
     {asked && sureOf?.text && !stale && <Ask title={sureOf.title} text={sureOf.text} yes={t.close} act={() => void end(asked.tab.id, asked.pane)} onClose={() => setAsked(null)} />}
   </> };
 }
@@ -122,8 +125,8 @@ export const nameOfTab = (pc: PcView, tab: Tab, place: number, agent = panesIn(t
 
 const PRESSING = ["blocked", "working", "done"] as const;
 
-/** What puts the tabs in another order, with a mouse and by the keys; main.tsx fetches it after the first picture. */
-export const useOrder = later(() => import("./order.ts"));
+/** What puts the tabs in another order, with a mouse and by the keys: it comes with the first of them that is near. */
+const useOrder = later(() => import("./order.ts"));
 
 /** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
 export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout }) {
@@ -144,10 +147,10 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
   };
   useEffect(measure);
   /** Somebody has moved the row away from the open tab. Until then that stays in sight, also when the row gets less room or another order. */
-  const looks = useRef(false), order = tabs.map(({ tab }) => tab.id).join();
+  const looks = useRef(false), /** The tab that has the focus was given another place by the keys, and is followed there. */ byKeys = useRef(false), order = tabs.map(({ tab }) => tab.id).join();
   const bring = (tab = row.current!.querySelector("[data-on]")): void => { tab?.scrollIntoView({ block: "nearest", inline: "nearest" }); };
   useEffect(() => { looks.current = false; bring(); }, [pane.id]);
-  useEffect(() => { bring(row.current!.querySelector("[data-tab]:focus-within") ?? (looks.current ? null : undefined)); }, [order]);
+  useEffect(() => { bring((byKeys.current ? row.current!.querySelector("[data-tab]:focus-within") : null) ?? (looks.current ? null : undefined)); byKeys.current = false; }, [order]);
   useEffect(() => {
     const on = row.current!, stop = new AbortController(), { signal } = stop;
     let width = 0;
@@ -166,12 +169,12 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
     }, { signal, passive: false });
     return () => { stop.abort(); sizes.disconnect(); };
   }, []);
-  const put = useRef<(tab: string, before: string | null) => void>(undefined);
-  put.current = (tab, before) => void layout.change({ do: "place_tab", tab, before });
-  useEffect(() => part?.orders(row.current!, layout.may && ((tab, before) => put.current!(tab, before))), [part, layout.may]);
+  const put = useRef<(tab: string, before: string | null, keys: boolean) => void>(undefined);
+  put.current = (tab, before, keys) => { byKeys.current = keys; void layout.change({ do: "place_tab", tab, before }); };
+  useEffect(() => part?.orders(row.current!, layout.may && ((...given) => put.current!(...given))), [part, layout.may]);
   return (
     <nav className="flex bg-chrome max-wide:flex-none max-wide:border-b max-wide:border-line wide:items-center" aria-label={workspace.name}>
-      <div ref={row} className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none] max-wide:px-safe-3">
+      <div ref={row} onPointerEnter={useOrder.want} onFocus={useOrder.want} className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none] max-wide:px-safe-3">
         {tabs.map(({ tab, ids, on, panes, front, agent, label, sign }) => {
           const key = `tab:${tab.id}`, named = layout.naming === key;
           const choices: Choice[] = [

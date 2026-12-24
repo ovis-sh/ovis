@@ -2,7 +2,7 @@ import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
-import { settings, touch } from "./settings.ts";
+import { onHidden, settings, touch } from "./settings.ts";
 import { HOME, isElsewhere, isReached, type Reached, reached } from "./way.ts";
 import { t } from "./words.ts";
 import { lastOf } from "./workspaces.ts";
@@ -26,6 +26,7 @@ export class Pcs {
     this.#written = new Map([...before].map(([address, { seen }]) => [address, seen]));
     this.#open();
     reached?.follow(this.#open);
+    onHidden(this.#tell);
   }
 
   readonly views = (): readonly PcView[] => this.#views ??= arranged(this.#known());

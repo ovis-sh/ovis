@@ -45,13 +45,13 @@ export class Rests {
   #known: Map<string, Known> | undefined;
   #due: Due[] = [];
   #looking = 0;
-  /** By pane, when the work ended that somebody looked at: where the runtime keeps no word of it. */
-  #seen: Map<string, number>;
+  /** By pane, when the work ended that somebody looked at, or the mark of it where its record says no time: where the runtime keeps no word of it. */
+  #seen: Map<string, number | string>;
 
   /** `file` null keeps what was seen only while this runs. */
   constructor(private readonly runtime: Runtime, private readonly chats: Chats, private readonly file: string | null = null) {
     this.#seen = new Map();
-    if (file) try { this.#seen = new Map(Object.entries(JSON.parse(readFileSync(file, "utf8")) as Record<string, number>)); } catch { /* none yet */ }
+    if (file) try { this.#seen = new Map(Object.entries(JSON.parse(readFileSync(file, "utf8")) as Record<string, number | string>)); } catch { /* none yet */ }
   }
 
   /** Somebody looked at the work of `pane` that ended at `since`; of work that ended later it says nothing. */
@@ -62,17 +62,17 @@ export class Rests {
   }
 
   /** Whether somebody looked at it, which is forgotten with its next work. */
-  #wasSeen(pane: string, status: Pane["status"], { seen }: Known, since: number | undefined): boolean {
-    const kept = this.#seen.get(pane);
+  #wasSeen(pane: string, status: Pane["status"], { seen, mark }: Known, since: number | undefined): boolean {
+    const kept = this.#seen.get(pane), end = since ?? mark;
     if (status !== "done") {
       if (this.#seen.delete(pane)) this.#write();
       return false;
     }
-    if (seen && since !== undefined && since !== kept) {
-      this.#seen.set(pane, since);
+    if (seen && end !== kept) {
+      this.#seen.set(pane, end);
       this.#write();
     }
-    return seen || (since !== undefined && since === kept);
+    return seen || end === kept;
   }
 
   #write(): void {
