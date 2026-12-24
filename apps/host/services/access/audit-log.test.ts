@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDone } from "../../../../next/server/terminals.ts";
 import type { Access } from "./access.ts";
 import { bounded } from "../../../../packages/protocol/time.test-helpers.ts";
 import { AUDIT_FILE, AuditLog, auditActor, auditStatus, auditTail, firstWord, type AuditActor } from "./audit-log.ts";
@@ -233,6 +234,112 @@ describe("an approval", () => {
     expect(lines(dir).map(({ target }) => target)).toEqual([{ pane: "w1:p2", option: "1" }, { pane: "w1:p2", option: "0,2" }, { pane: "w1:p2" }]);
     const raw = readFileSync(join(dir, AUDIT_FILE), "utf8");
     for (const secret of ["my secret note", "typed answer"]) expect(raw).not.toContain(secret);
+  });
+});
+
+describe("the new screens", () => {
+  /** The lines that these leave: method, path, what the body says, and the answer. */
+  const left = async (...asked: [method: string, path: string, body?: unknown, status?: number][]) => {
+    const dir = stateDir(), log = new AuditLog(dir);
+    for (const [method, path, body, status = 200] of asked) {
+      const request = new Request(`https://pc.invalid${path}`, { method, ...body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) } });
+      const pending = log.beginRequest(phoneActor, request, new URL(request.url));
+      await request.text();
+      await pending?.end("/v1", status);
+    }
+    const raw = readFileSync(join(dir, AUDIT_FILE), "utf8");
+    for (const secret of ["hunter2", "my "]) expect(raw).not.toContain(secret);
+    return lines(dir).map(({ what, target, outcome }) => [what, target, outcome]);
+  };
+
+  it("say what was done and on which pane, and nothing that was written", async () => {
+    const start = { agent: "claude", words: "my plans hunter2" }, pane = "/v1/panes/w1%3Ap2", request = crypto.randomUUID();
+    expect(await left(
+      ["POST", `${pane}/message`, { request, text: "my diary hunter2", files: [], conversation: "c" }],
+      ["POST", `${pane}/answer`, { request, question: "q", options: ["1", "3"], text: "my note hunter2" }],
+      ["POST", `${pane}/answer`, { request, question: "q", options: [], text: "hunter2" }],
+      ["POST", `${pane}/answer`, { request, question: "q", options: ["7"], text: null, screen: "s" }],
+      ["POST", `${pane}/stop`, { request }],
+      ["POST", `${pane}/files?name=my hunter2.json`, { path: "/hunter2", command: "hunter2", do: "hunter" }],
+      ["POST", "/v1/layout", { do: "split", pane: "w1:p2", to: "right" }],
+      ["POST", "/v1/layout", { do: "close", pane: "w1:p2" }],
+      ["POST", "/v1/layout", { do: "close_tab", tab: "w1:t1" }],
+      ["POST", "/v1/layout", { do: "close_workspace", workspace: "w1" }],
+      ["POST", "/v1/layout", { do: "name", pane: "w1:p2", name: "my hunter2" }],
+      ["POST", "/v1/layout", { do: "swap", pane: "w1:p2", with: "w1:p3" }],
+      ["POST", "/v1/layout", { do: "new_workspace", folder: "/home/me/shop", name: "my shop", start }],
+      ["POST", "/v1/layout", { do: "new_worktree", workspace: "w1", branch: "my-hunter2", start }, 409],
+      ["POST", "/v1/layout", { do: "delete_worktree", workspace: "w2", folder: "/home/me/shop-2", force: true }],
+      ["POST", "/v1/mute", { pane: "w1:p2", on: true }],
+      ["POST", "/v1/mute", { pane: "p", pc: "b1", on: false }],
+      ["POST", "/v1/stopped", { restart: "x", do: "start", panes: ["w1:p2", "w1:p3"] }],
+    )).toEqual([
+      ["POST /v1/panes/:id/message", { pane: "w1:p2" }, "handled"],
+      ["POST /v1/panes/:id/answer", { pane: "w1:p2", option: "1,3" }, "handled"],
+      ["POST /v1/panes/:id/answer", { pane: "w1:p2" }, "handled"],
+      ["POST /v1/panes/:id/answer keys", { pane: "w1:p2" }, "handled"],
+      ["POST /v1/panes/:id/stop", { pane: "w1:p2" }, "handled"],
+      ["POST /v1/panes/:id/files", { pane: "w1:p2" }, "ok"],
+      ["POST /v1/layout split", { pane: "w1:p2" }, "ok"],
+      ["POST /v1/layout close", { pane: "w1:p2" }, "ok"],
+      ["POST /v1/layout close_tab", { tab: "w1:t1" }, "ok"],
+      ["POST /v1/layout close_workspace", { workspace: "w1" }, "ok"],
+      ["POST /v1/layout name", { pane: "w1:p2" }, "ok"],
+      ["POST /v1/layout swap", { pane: "w1:p2", to_pane: "w1:p3" }, "ok"],
+      ["POST /v1/layout new_workspace", { cwd: "/home/me/shop", command: "claude" }, "ok"],
+      ["POST /v1/layout new_worktree", { workspace: "w1", command: "claude" }, "refused"],
+      ["POST /v1/layout delete_worktree", { workspace: "w2", cwd: "/home/me/shop-2" }, "ok"],
+      ["POST /v1/mute on", { pane: "w1:p2" }, "ok"],
+      ["POST /v1/mute off", { pane: "p", pc: "b1" }, "ok"],
+      ["POST /v1/stopped start", { pane: "w1:p2,w1:p3" }, "handled"],
+    ]);
+  });
+
+  it("name the file that was read or written and the other PC, and leave out what a page does by itself", async () => {
+    expect(await left(
+      ["GET", "/v1/files?path=notes.md&pane=w1%3Ap2"],
+      // a page reads a change that is open again every few seconds
+      ["GET", "/v1/files?path=notes.md&pane=w1%3Ap2"],
+      ["PUT", "/v1/files?path=package.json&pane=w1%3Ap2", { path: "/hunter2", command: "hunter2" }, 204],
+      ["GET", "/v1/panes/p/changes?path=src/app.ts"],
+      ["POST", "/pc/b1/v1/panes/p/message", { request: "r", text: "hunter2", files: [] }],
+      ["POST", "/pc/b1/v1/layout", { do: "close", pane: "p" }, 502],
+      ["POST", "/v1/here"], ["POST", "/v1/look", { reader: "r", panes: [{ pane: "p" }] }], ["POST", "/v1/counts", {}], ["POST", "/v1/panes/p/seen", { since: 1 }], ["POST", "/v1/panes/p/find", { words: "hunter2" }],
+      ["GET", "/v1/events"], ["GET", "/v1/panes/p/chat"], ["GET", "/v1/panes/p/changes"], ["GET", "/v1/panes/p/files?named=hunter2"],
+    )).toEqual([
+      ["GET /v1/files", { pane: "w1:p2", path: "notes.md" }, "ok"],
+      ["PUT /v1/files", { pane: "w1:p2", path: "package.json" }, "ok"],
+      ["GET /v1/panes/:id/changes", { pane: "p", path: "src/app.ts" }, "ok"],
+      ["POST /pc/:id/v1/panes/:id/message", { pane: "p", pc: "b1" }, "handled"],
+      ["POST /pc/:id/v1/layout close", { pane: "p", pc: "b1" }, "failed"],
+    ]);
+  });
+
+  it("say what the PC did, whatever else somebody wrote beside it", async () => {
+    const splits = { do: "split", pane: "w1:p2", to: "right" }, odd = { toString: 1, valueOf: 1 };
+    expect(await left(
+      ["POST", "/v1/layout?pane=decoy&path=/decoy", { ...splits, panes: ["decoy"], beside: "decoy", path: "/decoy", options: ["decoy"] }],
+      ["POST", "/v1/layout", { ...splits, panes: [odd], options: [odd] }],
+      ["POST", "/v1/layout", `\ufeff${JSON.stringify(splits)}`],
+      ["POST", "/v1/layout", JSON.stringify(splits) + " ".repeat(70_000)],
+      ["POST", "/v1/panes/p/answer", { do: "hunter2" }, 400],
+      ["POST", "/v1/constructor", {}, 404],
+    )).toEqual([
+      ...Array.from({ length: 3 }, () => ["POST /v1/layout split", { pane: "w1:p2" }, "ok"]),
+      ["POST /v1/layout (unread)", undefined, "ok"],
+      ["POST /v1/panes/:id/answer (unread)", { pane: "p" }, "refused"],
+      ["POST /v1/constructor", undefined, "refused"],
+    ]);
+    // a path that leads round about to a file still says which one, and each of them is there
+    const about = "/.".repeat(600), read = await left(["GET", `/v1/files?path=${about}/one.txt`], ["GET", `/v1/files?path=${about}/two.txt`]);
+    expect(read.map(([, target]) => (target as { path: string }).path.slice(-8))).toEqual(["/one.txt", "/two.txt"]);
+  });
+
+  it("know what a person did in a terminal from what comes by itself, also where both come at once", () => {
+    const done = (text: string) => isDone(Buffer.from(text));
+    const [focus, away, moves, wheel, press] = ["\x1b[I", "\x1b[O", "\x1b[<35;4;5M", "\x1b[<64;4;5M", "\x1b[<0;4;5M"] as const;
+    expect([focus, away, moves, wheel + wheel, focus + moves].map(done)).toEqual([false, false, false, false, false]);
+    expect([press, "a", "\x03", "\x1b[A", moves + "rm\r", wheel + press, "\x1b[?rm\r", "\x1b]1rm\r", "\x03[I"].map(done)).toEqual(Array.from({ length: 9 }, () => true));
   });
 });
 
