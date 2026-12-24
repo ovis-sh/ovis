@@ -10,23 +10,25 @@ export type Row =
 
 /**
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
- * record has them. `resting`: the last turn is over too. Without `thinking` nothing is told of what the model thought.
+ * record has them. `resting`: the last turn is over too. `begun`: its beginning is here; without it nothing sums up what the
+ * oldest turn said and how long it took. Without `thinking` nothing is told of what the model thought.
  */
-export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking }: { resting: boolean; thinking: boolean }): Row[] {
+export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true }: { resting: boolean; thinking: boolean; begun?: boolean }): Row[] {
   const answers = sent.filter(({ what }) => what.kind === "answer").sort((a, b) => askedAt(a) - askedAt(b));
   const rows: Row[] = [];
-  let turn: Entry[] = [], since: number | null = null, work: Extract<Row, { kind: "work" }> | undefined;
+  let turn: Entry[] = [], since: number | null = null, whole = begun, work: Extract<Row, { kind: "work" }> | undefined;
   const over = (): void => {
     const { id, at } = turn[0] ?? {}, end = turn.at(-1)?.at, start = since ?? at;
-    if (work && start && end && end > start) work.took = end - start;
+    if (whole && work && start && end && end > start) work.took = end - start;
     const said = turn.flatMap((entry) => entry.type === "text" && !entry.update ? [entry.text] : []);
-    if (said.length > 0) rows.push({ kind: "foot", id: `foot:${id}`, text: said.join("\n\n"), at: at ?? null });
+    if (whole && said.length > 0) rows.push({ kind: "foot", id: `foot:${id}`, text: said.join("\n\n"), at: at ?? null });
     turn = [];
+    whole = true;
     work = undefined;
   };
   for (const entry of entries) {
     while (answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at) rows.push(row(answers.shift()!));
-    const begins = entry.type === "note" && (entry.of === "session" || entry.of === "task") && (turn.length === 0 || turn.at(-1)!.type === "text");
+    const begins = entry.type === "note" && (entry.of === "session" || entry.of === "task") && isOver(turn);
     if (isPersons(entry) || begins) { over(); since = entry.at; } else turn.push(entry);
     const last = rows.at(-1);
     if (entry.type !== "tool" && entry.type !== "thinking") rows.push({ kind: "entry", id: entry.id, entry, begins });
@@ -39,6 +41,12 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   return [...rows, ...sent.filter(({ what }) => what.kind === "message").map(row)];
 }
 
+/** Whether an agent had nothing more to do: it answered, was stopped, or failed. What it changed is told after its last words. */
+function isOver(turn: readonly Entry[]): boolean {
+  const last = turn.findLast(({ type }) => type !== "files");
+  return !last || last.type === "text" || (last.type === "note" && (last.of === "stop" || last.failed === true));
+}
+
 /** Whether a person said it, or ran it. */
 export const isPersons = (entry: Entry): boolean => entry.type === "user" || (entry.type === "note" && entry.of === "output");
 
@@ -49,17 +57,17 @@ const row = (sent: Sent): Row => ({ kind: "sent", id: sent.request, sent });
 
 const words = (text: string): string => text.replace(/\s+/g, " ").trim();
 
-/** Whether the record has the message by now: its words, after the entry that was the newest when it was written. */
-export function hasArrived({ what, state, unsure }: Sent, entries: readonly Entry[]): boolean {
+/** The entry that is this message, where the record has it by now: its words, after the entry that was the newest when it was written. */
+function arrived({ what, state, unsure }: Sent, entries: readonly Entry[], taken: ReadonlySet<Entry>): Entry | undefined {
   // what never left is not there, though somebody may have written the same elsewhere
-  if (what.kind !== "message" || state === "refused" || (state === "waiting" && !unsure)) return false;
+  if (what.kind !== "message" || state === "refused" || (state === "waiting" && !unsure)) return undefined;
   const from = entries.findIndex(({ id }) => id === what.after) + 1;
   // what it came after is not in sight: only one that was delivered may be anywhere here
-  if (from === 0 && what.after !== null && state !== "delivered") return false;
+  if (from === 0 && what.after !== null && state !== "delivered") return undefined;
   // files follow the words as paths, or as whatever the agent makes of them
-  const mine = words(what.text), isMine = (said: string): boolean => what.files.length === 0 ? said === mine
+  const mine = words(what.text), pictures = what.files.filter(({ file }) => isPicture(file)).length, isMine = (said: string): boolean => what.files.length === 0 ? said === mine
     : mine ? said.startsWith(mine) : what.files.some(({ name, path }) => said.includes(words(path ?? name)));
-  return entries.slice(from).some((entry) => entry.type === "user" && (isMine(words(entry.text)) || (!mine && entry.pictures !== undefined)));
+  return entries.slice(from).find((entry) => entry.type === "user" && !taken.has(entry) && (isMine(words(entry.text)) || (!mine && pictures > 0 && entry.pictures === pictures)));
 }
 
 /** What stands in a chat for an agent of which no record is found: it is no conversation yet. */
@@ -71,12 +79,18 @@ const SCREEN = "terminal";
  * and `/clear` as soon as nothing is left of the conversation it was said in, with all that was said there before it.
  * A key that went into a dialog only where that went wrong: the dialog showed itself what came of it.
  */
-export const shown = (sent: readonly Sent[], entries: readonly Entry[], resting: boolean, now = Date.now()): Sent[] => {
-  const since = entries.find(({ at }) => at !== null)?.at ?? Infinity;
+export function shown(sent: readonly Sent[], entries: readonly Entry[], resting: boolean, conversation: string | null = null, now = Date.now()): Sent[] {
+  const since = entries.find(({ at }) => at !== null)?.at ?? Infinity, taken = new Set<Entry>();
   const cleared = entries.length > 0 ? -1 : sent.findLastIndex(({ state, what }) => state === "delivered" && what.kind === "message" && what.after !== null && what.after !== SCREEN);
-  return sent.filter((item, i) => item.what.kind === "answer" ? item.what.question.screen ? isTrouble(item) : item.state !== "delivered" || askedAt(item) >= since
-    : !hasArrived(item, entries) && !(item.state === "delivered" && resting && (now - item.settled! > GONE_MS || i <= cleared)));
-};
+  return sent.filter((item, i) => {
+    if (item.what.kind === "answer") return item.what.question.screen ? isTrouble(item) : item.state !== "delivered" || askedAt(item) >= since;
+    // what arrived in another conversation stands there, and is not the same words said again in this one; the first words of one that is still empty may have been said before it had a name
+    if (item.state === "delivered" && (entries.length > 0 || i <= cleared) && conversation !== null && item.what.conversation !== null && item.what.conversation !== conversation) return false;
+    const entry = arrived(item, entries, taken);
+    if (entry) taken.add(entry);
+    return !entry && !(item.state === "delivered" && resting && (now - item.settled! > GONE_MS || i <= cleared));
+  });
+}
 const GONE_MS = 20_000;
 
 /** A file of this device that the chat shows as a picture. */

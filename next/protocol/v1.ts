@@ -397,6 +397,14 @@ export const Commands = z.object({ commands: z.array(z.object({ name: z.string()
 export type Commands = z.infer<typeof Commands>;
 
 /**
+ * GET /v1/panes/:pane/chat/search?words=&conversation=&before=: what somebody wrote and the agent's answers that hold these words, newest
+ * first, with a little of the text around them. One answer may stop on the way: `before` goes on from there. `409 gone` where the pane is
+ * in another conversation than that.
+ */
+export const Finds = z.object({ conversation: z.string(), before: z.nullable(z.string()), finds: z.array(z.object({ entry: z.string(), mine: z.boolean(), at: z.nullable(z.number()), lead: z.string(), words: z.string(), rest: z.string() })) });
+export type Finds = z.infer<typeof Finds>;
+
+/**
  * GET /v1/panes/:pane/files?named=: the files below its folder, or the one that `below` names, that somebody means by
  * these letters, by their paths from there, the likeliest first: 20 of them, or as many as `most` says, up to 100; `plain`: without what begins with a dot.
  */
