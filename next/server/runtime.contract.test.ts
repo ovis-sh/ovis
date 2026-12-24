@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Entity, Event, Pane } from "../protocol/v1.ts";
-import { ask } from "./ask.ts";
+import { ask, type Refusal } from "./ask.ts";
+import { herdr as connect } from "./herdr.ts";
 import { List } from "./list.ts";
 import { LIVE, type Live, until } from "./live.fixture.ts";
 
@@ -96,6 +97,26 @@ describe("the list of a real runtime", () => {
     expect(await until(agents, (found) => JSON.stringify(found).includes("OmO"))).toMatchObject({ [omo]: "OmO", [pi]: "Pi" });
     expect([(await runtime.state(omo))?.agent, (await runtime.state(pi))?.agent]).toEqual(["omo", "pi"]);
   }, 60_000);
+
+  it.skipIf(!herdr!.here)("herdr: tells how one agent is without a word of all others, also of one that has just gone to another workspace", async () => {
+    await using live = await herdr!.start();
+    await furnish(live);
+    const { panes } = await live.runtime.read(), of = (there: boolean): string => panes.find(({ agent }) => Boolean(agent) === there)!.id;
+    const asked: string[] = [], path = join(live.root, "between");
+    using _between = Bun.listen({ unix: path, socket: { data(socket, line) {
+      const { method, params } = JSON.parse(line.toString()) as { method: string; params: object };
+      asked.push(method);
+      void ask(live.socket, method, params).then((result) => ({ result }), ({ message, kind }: Refusal) => ({ error: { message, code: kind } })).then((said) => socket.end(`${JSON.stringify(said)}\n`));
+    } } });
+    const runtime = connect(path);
+    await runtime.read();
+    asked.length = 0;
+    expect((await runtime.state(of(true)))?.status).toBe("blocked");
+    expect(asked).toEqual(["agent.get"]);
+    expect(await runtime.state(of(false))).toBeNull();
+    await ask(live.socket, "pane.move", { pane_id: of(true), destination: { type: "new_workspace" } });
+    expect((await runtime.state(of(true)))?.status).toBe("blocked");
+  });
 
   it.skipIf(!herdr!.here)("herdr: says of which agent nothing is above what shows, as of one that takes the whole screen", async () => {
     await using live = await herdr!.start();
