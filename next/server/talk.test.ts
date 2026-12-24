@@ -12,16 +12,16 @@ import { Turns } from "./turns.ts";
 
 /** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
 function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({}), history?: (typed: number) => string) {
-  const typed: Input[] = [];
+  const typed: Input[] = [], written: string[] = [];
   const none = (): never => { throw new Error("Nobody asks for this"); };
   const runtime: Runtime = {
     kind: "herdr", read: none, history: history ? async () => history(typed.length) : none, running: history ? async () => ({ folder: "/none", processes: [{ pid: 1, argv: [agent] }], session: null }) : none, open: none, change: none, watched: none, seen: none, screen: async () => screen(typed.length),
     state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { typed.push(input); },
   };
-  const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns());
+  const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns(), (pane) => { written.push(pane); });
   let program = "";
   return {
-    typed, talk, look: async () => { program = (await chats.program("p"))!; }, change: async (to: { model: string } | { effort: string }) => await talk.model("p", { request: crypto.randomUUID(), program, ...to }), stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
+    typed, written, talk, look: async () => { program = (await chats.program("p"))!; }, change: async (to: { model: string } | { effort: string }) => await talk.model("p", { request: crypto.randomUUID(), program, ...to }), stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null })).result,
     answer: async (text: string) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text })).result,
   };
@@ -35,8 +35,8 @@ it("stops an agent also where the runtime does not know what it does, and does n
 }, 10_000);
 
 it("presses no key to stop an agent whose turn is over while its command goes on", async () => {
-  const { stop, typed } = pane("claude", () => "", () => ({ status: "working", background: true }));
-  expect([await stop(), typed]).toEqual(["delivered", []]);
+  const { stop, typed, written } = pane("claude", () => "", () => ({ status: "working", background: true }));
+  expect([await stop(), typed, written]).toEqual(["delivered", [], []]);
 });
 
 it("lets 2 s pass before it presses again what stops an agent, as twice quits Hermes", async () => {
@@ -53,11 +53,12 @@ it("lets 2 s pass before it presses again what stops an agent, as twice quits He
 it("gives an agent at work the keys that queue a message, and those that stop it, one after the other", async () => {
   const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
   const words = "and the tests", line = draft!.replace("a draft", words);
-  const { message, stop, typed } = pane("opencode", (after) => after === 1 || after === 2 ? line : start!, (after) => ({ status: "working", mark: after > 2 ? "2" : "1" }));
+  const { message, stop, typed, written } = pane("opencode", (after) => after === 1 || after === 2 ? line : start!, (after) => ({ status: "working", mark: after > 2 ? "2" : "1" }));
   expect(await message(words)).toBe("delivered");
   expect(typed.splice(0)).toEqual([{ text: words }, { key: "ctrl+x" }, { key: "enter" }]);
   await stop();
   expect(typed).toEqual([{ key: "esc" }, { key: "esc" }]);
+  expect(written).toEqual(["p", "p"]);
 }, 10_000);
 
 it("takes Codex for at work where herdr calls it blocked for a question that it goes on without", async () => {
