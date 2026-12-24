@@ -58,6 +58,7 @@ function Strip({ pcs, read, chosen, unfold }: StripProps & { unfold: () => void 
         })))}
       </ul>
       {line}
+      <button type="button" className={`${TOOL} text-dim`} aria-label={t.search} title={[t.search, written("search")].filter(Boolean).join(" ")} onClick={find}><Search size={16} /></button>
       <a className={`${TOOL} text-dim`} href="/" aria-label={t.settings} title={t.settings}><Settings size={16} /></a>
     </nav>
   );

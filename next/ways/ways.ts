@@ -351,7 +351,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.locator(".list"));
     equal(await width(), 256);
     equal(await height(), low + 16);
-    await page.getByRole("button", { name: "Hide the list" }).click();
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
     await until(async () => await page.locator(".list").count() === 0);
     await page.reload();
     await page.getByRole("link", { name: /^내보내기 버튼/ }).click();
@@ -359,7 +359,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     // who waits elsewhere is said once, at the foot
     await see(page.locator("footer").getByRole("link", { name: /1/ }));
     equal(await page.getByRole("button", { name: "More" }).locator("b").count(), 0);
-    await page.getByRole("button", { name: "Show the list" }).click();
+    await page.getByRole("button", { name: "Show workspace list" }).click();
     equal(await width(), 256);
   } },
 
@@ -395,12 +395,33 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
 
   "a tap on a note nobody can have read yet does nothing": { async walk({ page, pc, open }) {
     await elsewhere(page, open);
+    // pressed in the frame it comes in: a busy runner is too slow for a tap from outside
+    const pressed = page.evaluate(`new Promise((done) => { const look = () => { const all = document.querySelectorAll(".note a, .note button"); if (!all.length) return requestAnimationFrame(look); for (const one of all) one.click(); done(all.length); }; look(); })`);
     asks(pc, "refund");
-    for (const name of ["Yes", "View", "Dismiss"]) await note(page).getByText(name, { exact: true }).or(note(page).getByRole("button", { name })).first().dispatchEvent("click");
+    equal(await pressed, 5);
     await Bun.sleep(300);
     deepEqual(pc.typed, []);
     await see(note(page));
     equal(new URL(page.url()).pathname, "/next/pane/count");
+  } },
+
+  "a press on a note counts for the words it began on": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    await elsewhere(page, open);
+    asks(pc, "refund");
+    await see(note(page).locator("[aria-disabled=false]"));
+    const { x, y } = (await note(page).getByRole("button", { name: "Yes" }).boundingBox())!;
+    await page.mouse.move(x + 20, y + 10);
+    await page.mouse.down();
+    pc.put({ ...push("refund?"), pane: "refund", about: "git push --force" });
+    await see(note(page).getByText("git push --force"));
+    await Bun.sleep(900);
+    await page.mouse.up();
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    await page.mouse.down();
+    await page.mouse.up();
+    await gone(note(page));
+    deepEqual(pc.typed, ["refund answers refund?: 1"]);
   } },
 
   "a note has a yes and a no only where all that is asked can be seen": { async walk({ page, pc, open }) {
@@ -479,6 +500,22 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByRole("heading", { name: "환불 단추 만들기" }));
   } },
 
+  "what ended while a question was on top is told after it, and an error learned of late is told too": { async walk({ page, pc, open }) {
+    await elsewhere(page, open);
+    asks(pc, "refund");
+    await see(note(page).getByText("환불 단추 만들기"));
+    pc.change("retry", { status: "done", since: Date.now() });
+    await see(note(page).getByText("1 more"));
+    // the PC learns when it really ended
+    pc.change("retry", { since: Date.now() - 2_000 });
+    await Bun.sleep(300);
+    await tap(note(page).getByRole("button", { name: "Dismiss" }));
+    await see(note(page).getByText("재시도 테스트"));
+    pc.change("retry", { failed: true });
+    await see(note(page).getByText("Stopped on an error"));
+    await gone(note(page));
+  } },
+
   "a note leaves the question that is open and the message box alone": { size: { width: 390, height: 480 }, async walk({ page, pc, open }) {
     await open();
     await see(card(page));
@@ -515,7 +552,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
     await at("/pane/refund");
     // as a Korean keyboard says it, with the list folded
-    await page.getByRole("button", { name: "Hide the list" }).click();
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
     await page.evaluate(`dispatchEvent(new KeyboardEvent("keydown", { key: "ㅏ", code: "KeyK", shiftKey: true, [/Mac/.test(navigator.platform) ? "metaKey" : "ctrlKey"]: true, cancelable: true }))`);
     await see(search(page));
     await page.keyboard.type("재고");

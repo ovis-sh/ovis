@@ -11,7 +11,7 @@ import type { PcView } from "./pc.ts";
 import { pcOf, workspacesOf } from "./pcs.ts";
 import { t } from "./words.ts";
 
-/** So long the line of something that needs no answer stays. */
+/** So long the line of something that needs no answer stays, once there is room for it. */
 const HOLD_MS = 3_600;
 /** What one line takes, with the room under it, in the size of the page's letters. */
 const LINE_REM = 4.5;
@@ -34,13 +34,13 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
 }) {
   const said = sent && saidOf(sent), trouble = sent && isTrouble(sent) ? sent : undefined;
   const box = useRef<HTMLElement>(null), words = useRef<HTMLDivElement>(null);
-  const { form, whole } = useFit(place, box, words, question ? askedIn(question) : null);
+  const { form, whole } = useFit(place, box, words, question ? askedIn(question) : null, said);
   const { fresh, begins, isMeant } = useRead(JSON.stringify([question && askedIn(question), form, whole, trouble?.request]));
   useEffect(() => {
-    if (question) return;
+    if (question || form === null) return;
     const timer = setTimeout(() => news.drop(key), HOLD_MS);
     return () => clearTimeout(timer);
-  }, [news, key, question === undefined]);
+  }, [news, key, question === undefined, form === null]);
   const from = useRef(0), swiped = useRef(false);
 
   if (form === null) return null;
@@ -59,7 +59,8 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
       {...begins} onPointerDownCapture={(event) => { from.current = event.clientY; swiped.current = false; begins.onPointerDownCapture(event); }}
       onPointerMove={(event) => { if (event.buttons > 0 && event.clientY - from.current < -SWIPE_PX) swiped.current = true; }}
       onPointerUp={() => { if (swiped.current && isMeant()) news.drop(key); }}
-      onClickCapture={(event) => { if (!isMeant() || swiped.current) { event.preventDefault(); event.stopPropagation(); } }}>
+      // a key's click has no `detail`, and no swipe before it
+      onClickCapture={(event) => { if (!isMeant() || (swiped.current && event.detail > 0)) { event.preventDefault(); event.stopPropagation(); } }}>
       <header className="flex items-center gap-2.5">
         <a href={href} draggable={false} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 pl-1">
           <Mark agent={pane.agent} size={22} />
@@ -89,25 +90,25 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
  * How much of a note there is room for above the message box, or above the question or the keyboard that took its
  * place: all of it, its one line, or nothing. `whole`: every word of what is asked can be seen, also by somebody who has not drawn the page larger than the screen.
  */
-function useFit(place: RefObject<HTMLElement | null>, box: RefObject<HTMLElement | null>, words: RefObject<HTMLElement | null>, content: string | null): { form: "all" | "line" | null; whole: boolean } {
-  const [room, setRoom] = useState(Infinity), [size, setSize] = useState({ of: "", height: 0, whole: false });
+function useFit(place: RefObject<HTMLElement | null>, box: RefObject<HTMLElement | null>, words: RefObject<HTMLElement | null>, content: string | null, said: string | null | undefined): { form: "all" | "line" | null; whole: boolean } {
+  const [room, setRoom] = useState(Infinity), [size, setSize] = useState({ of: "", said, height: 0, whole: false });
   const of = `${window.innerWidth} ${content}`, known = size.of === of;
   useLayoutEffect(() => {
     // a note that comes with its place is there before React names that
-    const top = place.current ?? box.current!.parentElement!, screen = top.parentElement!, floors = [...screen.querySelectorAll(".card, .composer")];
+    const top = place.current ?? box.current!.parentElement!, screen = top.parentElement!, view = window.visualViewport, floors = [...screen.querySelectorAll(".card, .composer")];
     const measure = (): void => {
       setRoom(Math.min(screen.getBoundingClientRect().bottom, ...floors.map((floor) => floor.getBoundingClientRect().top)) - top.getBoundingClientRect().top);
       if (!box.current || !words.current) return;
-      const next = { of, height: box.current.offsetHeight, whole: words.current.offsetHeight <= words.current.parentElement!.clientHeight && (visualViewport?.scale ?? 1) < 1.01 };
-      setSize((now) => now.of === next.of && now.height === next.height && now.whole === next.whole ? now : next);
+      const next = { of, said, height: box.current.offsetHeight, whole: words.current.offsetHeight <= words.current.parentElement!.clientHeight && (view?.scale ?? 1) < 1.01 };
+      setSize((now) => now.of === next.of && now.said === next.said && now.height === next.height && now.whole === next.whole ? now : next);
     };
     measure();
     // before the next picture: what grew is never seen under the note
     const again = (): void => flushSync(measure), observer = new ResizeObserver(again);
-    visualViewport?.addEventListener("resize", again);
+    view?.addEventListener("resize", again);
     for (const element of [screen, ...floors, box.current, words.current]) if (element) observer.observe(element);
-    return () => { observer.disconnect(); visualViewport?.removeEventListener("resize", again); };
+    return () => { observer.disconnect(); view?.removeEventListener("resize", again); };
   });
   if (room < LINE_REM * Number.parseFloat(getComputedStyle(document.documentElement).fontSize)) return { form: null, whole: false };
-  return content !== null && (!known || size.height + 8 <= room) ? { form: "all", whole: known && size.whole } : { form: "line", whole: false };
+  return content !== null && (!known || size.said !== said || size.height + 8 <= room) ? { form: "all", whole: known && size.whole } : { form: "line", whole: false };
 }

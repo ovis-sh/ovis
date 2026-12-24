@@ -13,8 +13,8 @@ export const FRESH_MS = 600;
 export const askedIn = ({ id, text, about, options }: Question): string => JSON.stringify([id, text, about, options]);
 
 /**
- * Whether `content` has stood long enough to be read. A press before that is none, and so is one that began before it,
- * however late the finger or the key is let go: `begins` hears on the box where a press begins, `isMeant` says at its end
+ * Whether `content` has stood long enough to be read. A press before that is none, and so is one that began before it or
+ * on other words, however late the finger or the key is let go: `begins` hears on the box where a press begins, `isMeant` says at its end
  * whether it counts.
  */
 export function useRead(content: string) {
@@ -27,17 +27,18 @@ export function useRead(content: string) {
     const timer = setTimeout(() => setStands({ ...stands, read: true }), FRESH_MS);
     return () => clearTimeout(timer);
   }, [stands]);
-  const began = useRef(true);
+  /** What stood there when the press began; null where that could not be read, undefined where nobody heard it begin. */
+  const began = useRef<typeof stands | null>(undefined);
   return {
     fresh,
     /** The same words are new again, as where they came to stand under the finger. */
     anew: (): void => setStands({ content, read: false }),
     begins: {
-      onPointerDownCapture: (event: PointerEvent): void => { began.current = !fresh; if (fresh) event.preventDefault(); },
+      onPointerDownCapture: (event: PointerEvent): void => { began.current = fresh ? null : stands; if (fresh) event.preventDefault(); },
       // any other key, pressed while one of these is held, begins nothing
-      onKeyDownCapture: ({ key, repeat }: KeyboardEvent): void => { if (key === "Enter" || key === " ") began.current = !fresh && !repeat; },
+      onKeyDownCapture: ({ key, repeat }: KeyboardEvent): void => { if (key === "Enter" || key === " ") began.current = fresh || repeat ? null : stands; },
     },
-    isMeant: (): boolean => { const meant = began.current && !fresh; began.current = true; return meant; },
+    isMeant: (): boolean => { const on = began.current; began.current = undefined; return !fresh && (on === undefined || on === stands); },
   };
 }
 
