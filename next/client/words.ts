@@ -1,8 +1,8 @@
 import { settings } from "./settings.ts";
 
 /**
- * Every word a person reads in the first picture, and those more than one part says, in the languages there are. What only the chat, the
- * terminal, the boxes or the usage limits say comes with them (`chat/words.ts`, `terminal/words.ts`, `box/words.ts`, `limits-words.ts`).
+ * Every word a person reads in the first picture, and those more than one part says, in the languages there are. What only a part says
+ * that is fetched later belongs beside that part, as the words of the chat, the terminal, the boxes, the usage limits and the menus are.
  */
 const en = {
   connection: { connecting: "Connecting…", live: "Connected", lost: "No connection", signed_out: "No connection", off: "No connection", update: "Update Ovis there to see it here", refused: "Does not let this PC in any more" }, lastSeen: (when: string) => `Last seen ${when}`,
