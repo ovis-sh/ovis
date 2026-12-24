@@ -3,7 +3,7 @@ import { type ComponentType, type MouseEvent, useEffect, useRef, useSyncExternal
 import type { Pane, Workspace } from "../../protocol/v1.ts";
 import { fixed, linkToFile } from "../box/files.ts";
 import { NO_PAGE } from "../box/pages.ts";
-import { change, placeOf, useOpen, withOpen } from "../box/open.ts";
+import { change, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
 import { copy } from "../chat/code.tsx";
 import { later } from "../later.ts";
@@ -60,7 +60,8 @@ export function PaneScreen(props: ScreenProps) {
     if (narrow || !place || place.pc !== pc?.address || !workspace?.panes.includes(place.pane) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const { at } = place, of = paneOf(pc, place.pane);
-    if (link.dataset["toggle"] !== undefined && open.some((box) => box.at === at)) return change(home, (all) => all.filter((box) => box.at !== at));
+    const stands = (box: Place): boolean => box.at === at && box.pane === place.pane;
+    if (link.dataset["toggle"] !== undefined && open.some(stands)) return change(home, (all) => all.filter((box) => !stands(box)));
     const from = link.closest<HTMLElement>("[data-box]")?.dataset["box"];
     change(home, (all) => withOpen(all, { pane: place.pane, at: of ? fixed(of, at) : at }, { from: from === undefined ? undefined : Number(from), busy: [...busy.current], instead: link.dataset["replace"] !== undefined }));
   }
