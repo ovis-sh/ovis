@@ -386,7 +386,7 @@ export const LaunchModel = z.string().check(z.regex(/^[A-Za-z0-9][\w.:/-]{0,199}
 export const Start = z.object({ agent: id, resume: z.optional(Resume), permission: z.optional(id), model: z.optional(LaunchModel), effort: z.optional(id) });
 export type Start = z.infer<typeof Start>;
 /** Of the new workspace or tab, where somebody gave it one. */
-const GivenName = z.optional(z.string().check(z.trim(), z.minLength(1), z.maxLength(200)));
+const GivenName = z.optional(z.string().check(z.trim(), z.minLength(1), z.maxLength(80)));
 export const Change = z.discriminatedUnion("do", [
   z.object({ do: z.literal("new_workspace"), folder: z.string().check(z.minLength(1)), name: GivenName, start: z.optional(Start) }),
   z.object({ do: z.literal("close_workspace"), workspace: id }),
@@ -404,8 +404,8 @@ export type Change = z.infer<typeof Change>;
 export const Changed = z.object({ pane: z.nullable(id) });
 export type Changed = z.infer<typeof Changed>;
 
-/** `GET /v1/agents`: the agents a shell on this PC finds, and what each can be started with. */
-export const Agents = z.object({ agents: z.array(z.object({ id, name: z.string(), permissions: z.optional(z.array(id)), efforts: z.optional(z.array(id)) })) });
+/** `GET /v1/agents`: the agents a shell on this PC finds, and what each can be started with. `takes`: also a `name` and a `model`, which an older PC leaves out without a word. */
+export const Agents = z.object({ takes: z.optional(z.literal(true)), agents: z.array(z.object({ id, name: z.string(), permissions: z.optional(z.array(id)), efforts: z.optional(z.array(id)) })) });
 export type Agents = z.infer<typeof Agents>;
 
 /** `GET /v1/conversations?folder=`: the earlier conversations of a folder, the newest first. `pane`: where it is open now. */

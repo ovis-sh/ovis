@@ -1333,7 +1333,7 @@ export const WAYS: Ways = {
 
   "an agent starts as the settings of today's client say, unless somebody chooses otherwise this once": { async walk({ page, pc, open }) {
     const folder = "/home/me/notes", begins = async (more: object) => { await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder, ...more })); };
-    await page.addInitScript(`localStorage.setItem("ovis:settings", '{"claudeLaunchMode":"bypassPermissions","claudeLaunchModel":"opus[1m]","claudeLaunchEffort":"high","codexLaunchMode":"fullAccess"}'); localStorage.setItem("ovis:recent-directories:local", '["${folder}","/tmp/once"]')`);
+    await page.addInitScript(`localStorage.setItem("ovis:settings", '{"claudeLaunchMode":"bypassPermissions","claudeLaunchModel":"opus[1m]","claudeLaunchEffort":"high","codexLaunchMode":"fullAccess"}'); localStorage.setItem("ovis:recent-directories:local", '["${folder}","${folder}/","/tmp/once"]')`);
     await open("/next/new");
     await page.getByRole("button", { name: "notes", exact: true }).tap();
     equal(await page.getByRole("button", { name: "once" }).count(), 0);
@@ -1357,6 +1357,11 @@ export const WAYS: Ways = {
     equal(await may.count(), 0);
     await start.tap();
     await begins({ start: { agent: "codex" } });
+
+    // an earlier conversation goes on as it was, whatever the settings say, but for what is chosen on the form
+    await open("/next/new/checkout");
+    const talks = page.getByRole("button", { name: /환불 메일 문구/ }), goesOn = async (more: object) => { await talks.tap(); await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4", ...more } })); };
+    await goesOn({});
   } },
 
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {

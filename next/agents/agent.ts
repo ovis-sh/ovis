@@ -1,14 +1,14 @@
 import type { Answer, Commands, Entry, Limit, Question, Runs } from "../protocol/v1.ts";
 import type { ModelChoice } from "./models.ts";
 
+/** What one option of a command takes, each with its words. */
+export const option = (name: string, ...values: string[]): Readonly<Record<string, readonly string[]>> => Object.fromEntries(values.map((value) => [value, [name, value]]));
+
 /**
  * All that is known about one agent program lives in its folder here, and nowhere else. The rest of next/ asks through
  * this shape, and does without what an agent leaves out: its terminal's text is the chat, and a question is answered in
  * the terminal. Everything here only reads. Who reads the terminal, and who types into it, is the server.
  */
-/** What one option of a command takes, each with its words. */
-export const option = (name: string, ...values: string[]): Readonly<Record<string, readonly string[]>> => Object.fromEntries(values.map((value) => [value, [name, value]]));
-
 export interface Agent {
   /** The folder's name, which the protocol carries. */
   id: string;

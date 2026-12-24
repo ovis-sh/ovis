@@ -8,8 +8,8 @@ export function saved(key: string): unknown {
   try { return JSON.parse(recall(key) ?? "null"); } catch { return null; }
 }
 
-const record = saved("ovis:settings");
-export const all = typeof record === "object" && record !== null ? record as Record<string, unknown> : {};
+const written = (): Record<string, unknown> => { const record = saved("ovis:settings"); return typeof record === "object" && record !== null ? record as Record<string, unknown> : {}; };
+export const all = written();
 const oneOf = <T extends string>(name: string, words: readonly T[]): T | null => words.find((word) => word === all[name]) ?? null;
 const size = all["chatFontSize"];
 const replies = all["quickReplies"];
@@ -57,9 +57,9 @@ export const settings = {
   chatFontSize: typeof size === "number" && size >= 9 && size <= 40 ? size : null,
 };
 
-/** How somebody has an agent started: what it may do without asking, its model, and how hard it thinks; "" where they chose nothing. */
+/** How somebody has an agent started: what it may do without asking, its model, and how hard it thinks; "" where they chose nothing. As it is now: they may have changed it beside this page. */
 export function startsWith(agent: string): Record<"permission" | "model" | "effort", string> {
-  const text = (value: unknown): string => typeof value === "string" ? value : "";
+  const all = written(), text = (value: unknown): string => typeof value === "string" ? value : "";
   // the two that today's client knew first have keys of their own
   if (agent === "claude" || agent === "codex") return { permission: text(all[`${agent}LaunchMode`]), model: text(all[`${agent}LaunchModel`]), effort: text(all[`${agent}LaunchEffort`]) };
   const of = (key: string): unknown => { const kept = all[key]; return typeof kept === "object" && kept !== null && Object.hasOwn(kept, agent) ? (kept as Record<string, unknown>)[agent] : undefined; };
@@ -82,7 +82,7 @@ const ONE_SIDED: Readonly<Record<string, "dark" | "light">> = { "catppuccin-latt
  */
 function chosen(mode: "dark" | "light"): string {
   const own = mode === "dark" ? "Dark" : "Light", themes = saved("ovis:themes") as Record<string, unknown> | null;
-  const name = themes?.[`${mode}Theme`] ?? all[`${mode}Theme`] ?? (all["theme"] === mode ? undefined : all[`palette${own}`]) ?? all["palette"] ?? (record === null ? "codex" : "amber");
+  const name = themes?.[`${mode}Theme`] ?? all[`${mode}Theme`] ?? (all["theme"] === mode ? undefined : all[`palette${own}`]) ?? all["palette"] ?? (saved("ovis:settings") === null ? "codex" : "amber");
   return typeof name === "string" ? name : "codex";
 }
 

@@ -98,8 +98,8 @@ export async function changeCore(
     case "new_tab": {
       mayChange(seen);
       const workspace = spaceOf(change.workspace), [beside] = workspace.panes, folder = change.folder ?? workspace.folder ?? seen.panes.find(({ id }) => id === beside)!.folder;
-      return await run(folder, workspace.id === OTHER ? {} : {
-        ...shared(workspace), ...change.name ? { "ovis.tab": change.name } : {}, "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}`,
+      return await run(folder, {
+        ...change.name ? { "ovis.tab": change.name } : {}, ...workspace.id === OTHER ? {} : { ...shared(workspace), "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}` },
       });
     }
     case "split": {

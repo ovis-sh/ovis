@@ -90,7 +90,7 @@ async function isHeld(shell: number): Promise<boolean> {
   return (await Promise.all(children.split(" ").filter(Boolean).map(async (pid) => await group(pid) === job && ([own, null].includes(await input(pid)) || await asks(pid))))).includes(true);
 }
 
-function argvOf({ agent: id, resume, model, permission, effort }: Start): string[] {
+export function argvOf({ agent: id, resume, model, permission, effort }: Start): string[] {
   const agent = agentOf(id), argv = agent?.start?.({ ...resume && { resume }, ...model && { model } });
   if (!argv) throw new Error(`Nobody knows how to start ${id}`);
   const words = (known: Agent["efforts"] = {}, chosen: string | undefined): readonly string[] => {
@@ -120,7 +120,7 @@ function places(): Promise<Map<string, string>> {
 export async function installed(runtime: Runtime): Promise<Agents> {
   if (runtime.elsewhere) return { agents: [] };
   const here = await places();
-  return { agents: AGENTS.filter((agent) => agent.start && here.has(agent.start({})[0]!)).map(({ id, name, permissions, efforts }) => ({ id, name, ...permissions && { permissions: Object.keys(permissions) }, ...efforts && { efforts: Object.keys(efforts) } })) };
+  return { takes: true, agents: AGENTS.filter((agent) => agent.start && here.has(agent.start({})[0]!)).map(({ id, name, permissions, efforts }) => ({ id, name, ...permissions && { permissions: Object.keys(permissions) }, ...efforts && { efforts: Object.keys(efforts) } })) };
 }
 
 async function find(): Promise<Map<string, string>> {
