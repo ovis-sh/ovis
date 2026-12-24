@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import * as os from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import * as z from "zod/mini";
-import type { Account } from "./agent.ts";
+import type { Account, Running } from "./agent.ts";
 
 /** The person's own folder as every program finds it, by what its surroundings say first. */
 export const homedir = (): string => process.env[process.platform === "win32" ? "USERPROFILE" : "HOME"] || os.homedir();
@@ -60,12 +60,12 @@ const SECRET = /(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS)(?:_|$)
 /**
  * What a program says; null where it is not there, fails or takes too long. It is given no key of the surroundings: that may be another maker's.
  */
-export async function run([program, ...rest]: string[], ms = 5_000, { cwd, signal }: { cwd?: string; signal?: AbortSignal } = {}): Promise<string | null> {
+export async function run([program, ...rest]: string[], ms = 5_000, { cwd, env, signal }: { cwd?: string; env?: Record<string, string | undefined>; signal?: AbortSignal } = {}): Promise<string | null> {
   const found = await locate(program!, ms);
   if (!found || signal?.aborted) return null;
   let end: Timer | undefined, kill = (): void => {};
   try {
-    const child = Bun.spawn([found.path, ...rest], { ...cwd !== undefined && { cwd }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms, detached: process.platform !== "win32", env: Object.fromEntries(Object.entries(found.env).filter(([name]) => !SECRET.test(name))) }), said = new Response(child.stdout).text();
+    const child = Bun.spawn([found.path, ...rest], { ...cwd !== undefined && { cwd }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms, detached: process.platform !== "win32", env: Object.fromEntries(Object.entries({ ...found.env, ...env }).filter(([name]) => !SECRET.test(name))) }), said = new Response(child.stdout).text();
     // one that does not listen is ended all the same, with what it started: that may hold its output open
     const late = new Promise<null>((resolve) => {
       kill = () => {
@@ -85,6 +85,53 @@ export async function homesOf(name: string, set: string | undefined): Promise<st
   const beside = (await readdir(homedir()).catch(() => [])).filter((folder) => folder.startsWith(`${name}-`)).sort();
   return [...new Set([join(homedir(), name), ...set ? [set] : [], ...beside.map((folder) => join(homedir(), folder))])];
 }
+
+/** What stands under `name` in the surroundings a process was started with, as Linux shows them; null where nobody may see them. */
+const inEnviron = async (pid: number | string, name: string): Promise<string | null> => {
+  const all = await readFile(`/proc/${pid}/environ`, "utf8").catch(() => null);
+  return all && (all.split("\0").find((one) => one.startsWith(`${name}=`))?.slice(name.length + 1) ?? "");
+};
+
+/** The folders a running process may keep what it has in, the likeliest first: the one it was given under `name`, else its usual one. All that are known where nobody may see it, as on Windows, and as Codex hides it. */
+async function homesOfOne(pid: number, usual: string, name: string): Promise<string[]> {
+  const own = join(homedir(), usual), likely: string[] = [];
+  if (process.platform === "linux") {
+    const given = await inEnviron(pid, name);
+    if (given !== null) return [given || own];
+    // what started it is mostly given the same
+    const parent = /^.*\) \S+ (\d+)/s.exec(await readFile(`/proc/${pid}/stat`, "utf8").catch(() => ""))?.[1], same = parent && await inEnviron(parent, name);
+    if (same) likely.push(same);
+  } else if (process.platform === "darwin") {
+    // its command stands first, and a value ends where the next name begins
+    const all = await Bun.$`/bin/ps -E -ww -p ${pid} -o command=`.quiet().nothrow().text().catch(() => ""), given = new RegExp(` ${name}=(.*?)(?= \\w+=|\\s*$)`, "s").exec(all)?.[1];
+    if (given || / (?:HOME|PATH)=/.test(all)) return [given || own];
+  }
+  return [...likely, ...await anyHome(usual, name)];
+}
+const anyHome = async (usual: string, name: string): Promise<string[]> => [process.env[name] || join(homedir(), usual), ...await homesOf(usual, process.env[name])];
+/** They never change while the process runs, but its number may be another one's later; a pane is looked at every second. */
+const kept = new Map<string, { at: number; homes: Promise<string[]> }>(), KEPT_MS = 30_000;
+
+/**
+ * The folders these processes may keep what they have in, the likeliest first: people with two accounts give the second one
+ * a folder of its own by the variable `name`. `usual` is what it is called in the person's folder. What is `past` and starts
+ * again is given ours.
+ */
+export async function homesFor({ processes, past }: { processes: Running["processes"]; past?: true | undefined }, usual: string, name: string): Promise<string[]> {
+  if (past) return [process.env[name] || join(homedir(), usual)];
+  const all = processes.length === 0 ? [await anyHome(usual, name)] : await Promise.all(processes.map(({ pid, argv }) => {
+    const key = [name, pid, ...argv].join(" "), before = kept.get(key);
+    if (before && Date.now() - before.at < KEPT_MS) return before.homes;
+    if (kept.size > 1_000) kept.clear();
+    const homes = homesOfOne(pid, usual, name);
+    kept.set(key, { at: Date.now(), homes });
+    return homes;
+  }));
+  return [...new Set(all.flat())];
+}
+
+/** What a program is given so that it works in the folder `home`; one that is told its usual one takes that for another. */
+export const inHome = (home: string, usual: string, name: string): Record<string, string | undefined> => ({ [name]: home === join(homedir(), usual) && process.env[name] !== home ? undefined : home });
 
 /** The file as `schema` reads it; null where it is none, or another one. */
 export const readJson = async <Schema extends z.ZodMiniType>(path: string, schema: Schema): Promise<z.infer<Schema> | null> =>

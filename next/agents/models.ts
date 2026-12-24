@@ -27,7 +27,7 @@ export interface Typed {
 /** So long a program gets to answer, and so long its list is kept, or that it gave none. */
 const ASK_MS = 20_000, ASK_CHARS = 8_000_000, KEPT_MS = 10 * 60_000, MISSED_MS = 30_000;
 
-interface How { folder?: string; env?: Readonly<Record<string, string>>; ms?: number; signal?: AbortSignal }
+interface How { folder?: string; env?: Readonly<Record<string, string | undefined>>; ms?: number; signal?: AbortSignal }
 /**
  * Runs a program of an agent that is started for this alone, and gives `heard` each line of its output until that answers
  * true, which ends it. `done`: ended so, or by itself and well. `open`: its input stays open behind `input`.

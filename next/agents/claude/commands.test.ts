@@ -22,7 +22,7 @@ it("lists the skills and command files of the person, the project and the plugin
   write(".claude/commands/above.md", top("Above the repository"));
   process.env["CLAUDE_CONFIG_DIR"] = join(root, "home");
   try {
-    const all = await commands(join(root, "shop"));
+    const all = await commands(join(root, "shop"), []);
     expect(all.filter(({ name }) => ["deploy", "hidden", "not-here", "review", "git:commit", "above", "hud:setup", "off:setup"].includes(name))).toEqual([
       { name: "deploy", about: "Mine", inside: true }, { name: "git:commit", about: "", inside: true }, { name: "hud:setup", about: "Set it up", inside: true },
     ]);

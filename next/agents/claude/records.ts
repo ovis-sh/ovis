@@ -1,16 +1,16 @@
 import { readdir, readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
+import { homesFor } from "../homes.ts";
 import { modelOf, runsAfter } from "./models.ts";
 import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, type Told } from "../jsonl.ts";
 
-const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
+const homesOf = (running: Parameters<typeof homesFor>[0]): Promise<string[]> => homesFor(running, ".claude", "CLAUDE_CONFIG_DIR");
 
 /** What Claude notes of this process, the conversation it is in among it. */
-const noteOf = async (pid: number): Promise<Json | null> => {
-  const own = await readFile(join(home(), "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null);
-  return typeof own?.sessionId === "string" ? own : null;
+const noteOf = async (homes: readonly string[], pid: number): Promise<Json | null> => {
+  const notes = await Promise.all(homes.map((home) => readFile(join(home, "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null)));
+  return notes.find((note) => typeof note?.sessionId === "string") ?? null;
 };
 /** Whether that note is not of a dead process that had the same number: by the start of it, as Claude writes that. On Windows nobody tells. */
 async function isOf(pid: number, start: string): Promise<boolean> {
@@ -22,36 +22,37 @@ async function isOf(pid: number, start: string): Promise<boolean> {
 
 /** The conversation Claude says this process is in, or herdr, then the newest of its folder: among them the one its command names, which `/clear` leaves. */
 const of: Records["of"] = async ({ folder, processes, session, past }) => {
-  const named: string[] = [], begun: string[] = [];
+  const named: string[] = [], begun: string[] = [], homes = await homesOf({ processes, past });
   for (const { pid, argv } of processes) {
-    const own = await noteOf(pid);
+    const own = await noteOf(homes, pid);
     // one that went on in the background and was opened again here is another by now, and the note stays on the old one
     if (own && !own["parkedJobId"]) named.unshift(own["sessionId"]);
     begun.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
   }
   if (session) named.push(basename(session, ".jsonl"));
   const ids = [...named, ...begun].filter((name) => /^[\da-f-]{36}$/.test(name));
-  const projects = await readdir(join(home(), "projects")).catch(() => []);
-  const files = [...ids.flatMap((id) => projects.map((project) => ({ project, name: `${id}.jsonl` }))), ...await inFolder(folder)];
-  const found = await Promise.all(files.map(async ({ project, name }) => {
-    const path = join(home(), "projects", project, name);
-    return await stat(path).then(({ mtimeMs }) => ({ path, mtimeMs, id: name.slice(0, -6) }), () => null);
-  }));
+  const files = (await Promise.all(homes.map(async (home) => {
+    const all = join(home, "projects"), projects = await readdir(all).catch(() => []);
+    return [...ids.flatMap((id) => projects.map((project) => join(all, project, `${id}.jsonl`))), ...await inFolder(all, folder)];
+  }))).flat();
+  const found = await Promise.all(files.map((path) => stat(path).then(({ mtimeMs }) => ({ path, mtimeMs, id: basename(path, ".jsonl") }), () => null)));
   const there = found.flatMap((file) => file ?? []).sort((a, b) => b.mtimeMs - a.mtimeMs);
   let room = past ? 100 : 20;
   const newest = there.filter(({ id }) => !named.includes(id) && (begun.includes(id) || room-- > 0));
   return [...new Set([...named.flatMap((name) => there.filter(({ id }) => id === name)), ...newest].map(({ path }) => path))];
 };
 
-async function inFolder(folder: string): Promise<{ project: string; name: string }[]> {
+async function inFolder(projects: string, at: string): Promise<string[]> {
+  // macOS may name a folder with its letters taken apart, and Claude puts them together first
+  const folder = at.normalize("NFC");
   let project = folder.replace(/[^A-Za-z0-9]/g, "-"), hash = 0;
   // Claude cuts a long name, and tells it apart by a sum of the whole path
   if (project.length > 200) {
     for (let i = 0; i < folder.length; i++) hash = (hash * 31 + folder.charCodeAt(i)) | 0;
     project = `${project.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
   }
-  const names = await readdir(join(home(), "projects", project)).catch(() => []);
-  return names.filter((name) => name.endsWith(".jsonl")).map((name) => ({ project, name }));
+  const names = await readdir(join(projects, project)).catch(() => []);
+  return names.filter((name) => name.endsWith(".jsonl")).map((name) => join(projects, project, name));
 }
 
 /** A report without what frames it; its first line may be set in, as code is. */
@@ -170,8 +171,9 @@ const printed = (text: string): string | null =>
 
 export const records: Records = {
   async own({ processes }, records) {
+    const homes = await homesOf({ processes });
     for (const { pid } of processes) {
-      const note = await noteOf(pid);
+      const note = await noteOf(homes, pid);
       if (!note) continue;
       const own = records.find((path) => basename(path, ".jsonl") === note["sessionId"]);
       return own && !note["parkedJobId"] && await isOf(pid, String(note["procStart"])) ? own : undefined;

@@ -98,8 +98,8 @@ export interface Agent {
   /** How it is asked something beside its conversation. */
   aside?: Aside;
 
-  /** What it does for a message that starts with `/` and one of these names, in `folder`. */
-  commands?(folder: string): Promise<Command[]>;
+  /** What it does for a message that starts with `/` and one of these names, in `folder`; `processes` are the pane's, as one may have settings of its own. */
+  commands?(folder: string, processes: Running["processes"]): Promise<Command[]>;
 
   /** Its own record of what was said. */
   records?: Records;
@@ -112,7 +112,7 @@ export interface Agent {
   limits?: Limits;
 }
 
-interface Run { argv: readonly string[]; input: string; folder: string; env?: Readonly<Record<string, string>>; /** What it keeps all the same, where that is known before. */ left?: string }
+interface Run { argv: readonly string[]; input: string; folder: string; env?: Readonly<Record<string, string | undefined>>; /** What it keeps all the same, where that is known before. */ left?: string }
 /** A run of its own command without a terminal, that may only read, starts nothing of the person's own that it can do without, answers once and leaves nothing behind: neither in the conversation nor beside it. */
 export interface Aside {
   /** The run has the whole conversation. Without this it is told the end of it in words. */
