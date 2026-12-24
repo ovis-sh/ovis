@@ -162,6 +162,16 @@ function said({ box, line: { state, since, held, unsure }, shown: { ready, broke
 
 const CONTROL = /\p{Cc}/u;
 
+/** What the clipboard has: a picture only where there is no text, as one from a page brings its address along. */
+async function copied(): Promise<{ text: string; picture?: File | undefined }> {
+  const { clipboard } = navigator;
+  if (!clipboard.read) return { text: await clipboard.readText() };
+  const items = await clipboard.read(), texts = items.filter(({ types }) => types.includes("text/plain"));
+  const text = (await Promise.all(texts.map(async (item) => (await item.getType("text/plain")).text()))).join("");
+  const [item, type] = items.flatMap((item) => item.types.filter((type) => type.startsWith("image/")).map((type) => [item, type] as const))[0] ?? [];
+  return { text, picture: !text && item ? new File([await item.getType(type!)], `image.${/[a-z]+/.exec(type!.slice(6))?.[0] ?? "png"}`, { type: type! }) : undefined };
+}
+
 /** What stands under the screen: a line of its own to type in, and the keys. They take their room before there is a terminal, or it would change its size at once, for everybody. */
 function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { box: TerminalBox | null; at: string; pc: string; drafts: FaceProps["drafts"]; draftKey: string; room: { current: HTMLDivElement | null }; keys: boolean; front: boolean; finding: boolean }) {
   const [shown, { state, types, caught }] = useBox(box);
@@ -223,7 +233,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
     else if (runs(text)) { toWrite(text.replace(/\r?\n$|\r$/, "")); box.note(t.lookFirst); }
     else box.view.paste(text);
   };
-  const upload = async (files: readonly File[]): Promise<void> => {
+  const upload = async (files: readonly File[], there = to): Promise<void> => {
     if (files.length === 0 || !box) return;
     if (shown.question !== null) return box.note(t.asksSecret);
     box.note(t.uploading);
@@ -235,14 +245,15 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
         if (!answer.ok || CONTROL.test(path)) throw new Error(path);
         return `'${path.replaceAll("'", "'\\''")}'`;
       }));
-      put.current(`${paths.join(" ")} `, to);
+      put.current(`${paths.join(" ")} `, there);
     } catch { box.note(t.notUploaded); }
   };
   const paste = async (): Promise<void> => {
-    let text: string;
-    try { text = await navigator.clipboard.readText(); } catch { return box?.note(t.cannotPaste); }
+    let text: string, picture: File | undefined;
+    try { ({ text, picture } = await copied()); } catch { return box?.note(t.cannotPaste); }
     // as it is by now, and not before the browser had asked for its permission
-    put.current(text, to);
+    if (picture) void files.current([picture], to);
+    else put.current(text, to);
   };
   /** Of a pane of this PC. */
   const count = (name: Use): void => { if (!room.current!.closest("[data-away]")) used(name); };
