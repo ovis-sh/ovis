@@ -52,7 +52,7 @@ async function walk(browser: Browser, way: Ways[string]): Promise<void> {
 }
 
 if (!["chromium", "webkit", undefined].includes(process.env["OVIS_WAYS_BROWSER"])) throw new Error("OVIS_WAYS_BROWSER is chromium, webkit, or both without it");
-let failed = 0;
+let failed = 0, walked = 0;
 const began = performance.now();
 await Promise.all(browsers.filter(([name]) => (process.env["OVIS_WAYS_BROWSER"] ?? name) === name).map(async ([engine, type]) => {
   const browser = await type.launch(engine === "chromium" && process.env["CHROME_PATH"] ? { executablePath: process.env["CHROME_PATH"] } : {});
@@ -61,6 +61,7 @@ await Promise.all(browsers.filter(([name]) => (process.env["OVIS_WAYS_BROWSER"] 
     for (let next = queue.shift(); next; next = queue.shift()) {
       const [name, way] = next, start = performance.now();
       const fault = await walk(browser, way).then(() => null, (error: unknown) => error instanceof Error ? error : new Error(JSON.stringify(error)));
+      walked += 1;
       if (fault) failed += 1;
       console.log(`${fault ? "FAIL" : "ok  "} ${engine.padEnd(8)} ${name} (${((performance.now() - start) / 1000).toFixed(1)} s)${fault ? `\n${fault.stack}` : ""}`);
     }
@@ -68,4 +69,4 @@ await Promise.all(browsers.filter(([name]) => (process.env["OVIS_WAYS_BROWSER"] 
   await browser.close();
 }));
 console.log(`${ways.length} ways, ${failed} failed, ${((performance.now() - began) / 1000).toFixed(1)} s`);
-process.exit(failed > 0 || ways.length === 0 ? 1 : 0);
+process.exit(failed > 0 || walked === 0 ? 1 : 0);

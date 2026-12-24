@@ -140,17 +140,18 @@ function Notices({ children, ...given }: Parameters<typeof said>[0] & { children
 
 function said({ box, line: { state, since, held, unsure }, shown: { ready, broken }, again }: { box: TerminalBox; line: Line; shown: Shown; again: () => void }): ReactNode {
   const words = (text: string): ReactNode => <code className="min-w-0 flex-1 basis-40 truncate rounded-sm bg-code-word px-1.5 py-0.5 text-xs">{text}</code>;
-  const button = (label: string, act: () => void, strong = false): ReactNode => <button type="button" className={`${SMALL} ${strong ? "bg-hover text-strong" : "text-dim"}`} onClick={act}>{label}</button>;
+  const button = (label: string, act: () => void, strong = false): ReactNode => <button type="button" className={`${SMALL} ${strong ? "bg-hover text-strong" : "text-dim"}`} onMouseDown={(event) => event.preventDefault()} onClick={act}>{label}</button>;
   if (broken) return <Said><span className="min-w-0 flex-1">{t.notDrawn}</span>{button(t.openAgain, again, true)}</Said>;
   if (state === "opening" || state === "lost" || (state === "live" && !ready)) {
     const gone = Date.now() - since, typed = held ?? unsure;
     return gone < SAY_MS ? null : <Said><span className="min-w-0 flex-auto">{ready ? t.comesBack : t.opensTerminal} · {t.seconds(Math.floor(gone / 1000))}</span>{typed !== null && words(typed)}</Said>;
   }
-  if (state === "live") return held === null && unsure === null ? null : <Said>
+  const left = <>
     {unsure !== null && <><span className="basis-full">{t.unsureTyped}</span>{words(unsure)}{button(t.dismiss, () => box.line.sure())}</>}
-    {held !== null && <><span className="basis-full">{t.heldTyped}</span>{words(held)}{button(t.typeNow, () => box.line.settle(true), true)}{button(t.drop, () => box.line.settle(false))}</>}
-  </Said>;
-  return <Said><span className="min-w-0 flex-1">{{ exited: t.exited, gone: t.gone, taken: t.taken }[state]}</span>{state === "taken" && button(t.openHere, () => box.line.reopen(), true)}</Said>;
+    {held !== null && <><span className="basis-full">{t.heldTyped}</span>{words(held)}{state === "live" && <>{button(t.typeNow, () => box.line.settle(true), true)}{button(t.drop, () => box.line.settle(false))}</>}</>}
+  </>;
+  if (state === "live") return held === null && unsure === null ? null : <Said>{left}</Said>;
+  return <Said><span className="min-w-0 flex-1">{{ exited: t.exited, gone: t.gone, taken: t.taken }[state]}</span>{state === "taken" && button(t.openHere, () => box.line.reopen(), true)}{left}</Said>;
 }
 
 const CONTROL = /\p{Cc}/u;
@@ -162,12 +163,15 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
   useLayoutEffect(() => { if (box) box.view.field.inputMode = held ? "none" : ""; }, [box, held]);
   // words that were not sent bring their line
   const [line, setLine] = useState<boolean>(() => settings.line || drafts.of(draftKey).text !== ""), [plain, setPlain] = useState<string | null>(null), [unfolded, unfold] = useState(false);
+  // also those of the terminal that was here before, which come once it is closed
+  const given = useSyncExternalStore(drafts.subscribe, drafts.given);
+  useEffect(() => { if (drafts.of(draftKey).text) setLine(true); }, [given]);
   const typed = useRef<TypedLine>(null), answer = useRef<HTMLInputElement>(null), picker = useRef<HTMLInputElement>(null);
   // a line is kept until it is sent, and a password never: with a line to type in it has its own field whatever is set
   const hidden = settings.hiddenField || line ? shown.question : null, open = line && hidden === null;
   const folds = touch && settings.foldBar && open, bar = keys && (!folds || unfolded);
   /** Nobody would get what is typed now. */
-  const over = !box || shown.broken || state === "exited" || state === "gone" || state === "taken";
+  const over = !box || !types || shown.broken || state === "exited" || state === "gone" || state === "taken";
   // no key is held that nobody sees
   useEffect(() => () => { if (bar) box?.unhold(); }, [box, bar]);
 
@@ -199,8 +203,9 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
 
   // ── What is put there ──
   /** Where it goes. What was asked for in another place, or before there was a question for a password or after it, goes nowhere. */
-  const to = `${where} ${shown.question}`;
-  const put = useRef<(text: string, there: string) => void>(() => {});
+  const place = `${where} ${shown.question}`, asked = useRef({ place, turn: 0 }), to = asked.current.place === place ? asked.current.turn : asked.current.turn + 1;
+  asked.current = { place, turn: to };
+  const put = useRef<(text: string, there: number) => void>(() => {});
   put.current = (text, there) => {
     if (!box || over) return;
     if (there !== to) box.note(shown.question === null ? t.notPut : t.asksSecret);

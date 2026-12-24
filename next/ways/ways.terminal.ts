@@ -119,7 +119,7 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.press("Escape");
     // the other way round there is one chat still, and it is not behind the terminal
     await page.getByRole("link", { name: "Terminal", exact: true }).click();
-    await until(async () => await box(page).count() === 1 && await face(page).count() === 1);
+    await until(async () => await box(page).count() === 1 && await page.locator("section.terminal").count() === 1);
     ok((await face(page).boundingBox())!.x < (await box(page).boundingBox())!.x);
   } },
 
@@ -311,6 +311,18 @@ export const TERMINAL_WAYS: Ways = {
     await tap(page.getByRole("button", { name: "Type it now" }));
     await page.clock.runFor(500);
     await until(() => terminal.typed === "ls -a");
+    // and stays in sight where the program ends before that
+    const { opened } = terminal;
+    pc.off = true;
+    pc.cut();
+    await page.keyboard.type("pwd");
+    await page.clock.runFor(12_000);
+    pc.off = false;
+    await until(async () => { await page.clock.runFor(1_000); return terminal.opened > opened; });
+    await see(page.getByRole("button", { name: "Type it now" }));
+    terminal.end();
+    await gone(page.getByRole("button", { name: "Type it now" }));
+    await see(page.getByText("pwd"));
   } },
 
   "a command goes in once, also when the PC begins anew and what it says first is lost": { async walk({ page, pc, open }) {
