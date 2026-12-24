@@ -57,6 +57,7 @@ export class Alerts {
   }
 
   #hear(event: Event): void {
+    if (event.type === "away") return;
     const now = Date.now();
     if (event.type === "all") { this.#panes.clear(); this.#questions.clear(); }
     for (const entity of event.type === "all" ? event.entities : event.put) this.#take(entity);

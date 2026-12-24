@@ -5,6 +5,7 @@ import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts } from "./alerts.ts";
 import { Chats } from "./chats.ts";
+import { Far } from "./far.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
@@ -45,6 +46,8 @@ export interface Host {
   muted(pane: string): boolean;
   /** The other PCs it passes requests on to, in the order they are listed. */
   others(): { id: string; name: string }[];
+  /** Asks one of them for `path` of its /v1. `waits`: somebody waits for it, so one that is off is tried again now. */
+  ask(pc: string, path: string, signal: AbortSignal, waits: boolean): Promise<Response>;
 }
 
 const failure = (status: number, code: string, message: string): Response =>
@@ -72,7 +75,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined, host ? () => host.others() : undefined)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined, host ? () => ({ others: host.others(), usage: host.usage() }) : undefined)): Next {
   const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const turns = new Turns(), terminals = new Terminals(runtime, turns);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
@@ -160,6 +163,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       : failure(known ? 502 : 404, known ? "not_told" : "not_found", known ? "The program did not say which models it has" : `The model of ${pane} is chosen in its terminal`);
   }
 
+  /** The lists of the other PCs, with the accounts and without. */
+  const lists = new Map<string, Far>();
+  const far = (id: string, usage: string): Far => {
+    const known = lists.get(id + usage) ?? new Far(id, (signal, waits) => host!.ask(id, `/v1/events${usage}`, signal, waits));
+    lists.set(id + usage, known);
+    return known;
+  };
+
   let here = -Infinity;
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
   const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS);
@@ -189,7 +200,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") {
         const wanted = searchParams.has("usage");
-        return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted });
+        const others = (shown: boolean): Far[] => searchParams.has("others") ? host?.others().map(({ id }) => far(id, shown ? "?usage" : "")) ?? [] : [];
+        return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted }, others);
       }
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
@@ -238,53 +250,73 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 const PULSE_MS = 3_000;
 
 /**
- * The list, as it changes. Nothing is kept for a reader: what is told is written when it reads, and who was slower than
- * the changes is told everything afresh. So a reader that stops reading costs nothing, however long the list is.
+ * The list, as it changes, and those of the `others`. Nothing is kept for a reader: what is told is written when it reads,
+ * and who was slower than the changes of a PC is told everything of it afresh. So a reader that stops reading costs nothing,
+ * however long the lists are, and no PC waits for another one. One that is off is tried again soon only for a reader who `types`.
  */
-function events(list: List, until: Until | undefined, types: boolean, limits: { wanted: boolean; shown: () => boolean }): Response {
+function events(list: List, until: Until | undefined, types: boolean, limits: { wanted: boolean; shown: () => boolean }, others: (limits: boolean) => readonly Far[]): Response {
   const encoder = new TextEncoder();
   const ends: (() => void)[] = [];
   let open = true;
-  let due: (() => string) | undefined;
+  /** By PC, what is told of it next, the one that has waited longest first. */
+  const due = new Map<string, () => string>();
   let wake = (): void => {};
   const end = (): void => {
     open = false;
-    due = undefined;
+    due.clear();
     wake();
     for (const stop of ends.splice(0)) stop();
   };
-  let shown = limits.shown();
-  const all = (): Event => ({ ...only(list.all(), shown = limits.shown()), ...!types && { watch: true } }) as Event;
+  let shown = limits.shown(), began = false;
+  // asked again for each: who reads slowly is not told of accounts that were turned off meanwhile
+  const say = (event: Event): string => {
+    const told = limits.shown() ? event : without(event);
+    return line(told.type === "all" && !types ? { ...told, watch: true } : told);
+  };
   /** Undone at the end, or at once where the end came first. */
   const atEnd = (stop: () => void): void => { if (open) ends.push(stop); else stop(); };
-  const tell = (text: () => string): void => {
+  const tell = (pc: string, text: () => string): void => {
     if (!open) return;
-    due = text;
+    due.set(pc, text);
     wake();
   };
+  const far = new Map<Far, () => void>();
+  const follow = (): void => {
+    const now = others(shown);
+    for (const [pc, leave] of far) if (!now.includes(pc)) { leave(); far.delete(pc); due.delete(pc.id); }
+    for (const pc of now) if (!far.has(pc)) far.set(pc, pc.listen((event) => tell(pc.id, due.has(pc.id) ? () => say(pc.all()!) : () => say(event)), types));
+  };
   const body = new ReadableStream<Uint8Array>({
-    async start(stream) {
+    start(stream) {
       const pulse = setInterval(() => {
         // somebody turned it on or off for all: nothing of that is news of the list
-        if (!due) tell(shown === limits.shown() ? () => ":\n\n" : () => line(all()));
+        if (shown !== (shown = limits.shown())) tell("", () => say(list.all()));
+        if (!began) tell("", () => say(list.late()));
+        follow();
+        if (!due.size) tell("", () => ":\n\n");
       }, PULSE_MS);
       atEnd(() => clearInterval(pulse));
       if (until) atEnd(until(() => { if (open) stream.close(); end(); }));
-      atEnd(await list.listen((event) => tell(due || event.type === "all" ? () => line(all()) : () => line(only(event, shown))), limits.wanted));
+      atEnd(() => { for (const leave of far.values()) leave(); });
+      if (open) follow();
+      // nothing is read before this has ended: it does not wait for this PC's runtime, which may be slow, and the others are there
+      void list.listen((event) => { began = true; tell("", due.has("") ? () => say(list.all()) : () => say(event)); }, limits.wanted).then(atEnd);
     },
     async pull(stream) {
-      while (open && !due) await new Promise<void>((resolve) => { wake = resolve; });
-      if (open && due) stream.enqueue(encoder.encode(due()));
-      due = undefined;
+      while (open && !due.size) await new Promise<void>((resolve) => { wake = resolve; });
+      for (const [pc, text] of due) {
+        due.delete(pc);
+        return stream.enqueue(encoder.encode(text()));
+      }
     },
     cancel: end,
   }, { highWaterMark: 0 });
   return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
 }
 
-/** The same without the accounts, where they are not `shown`. */
-function only(event: Event, shown: boolean): Event {
-  if (shown) return event;
+/** The same without the accounts. */
+function without(event: Event): Event {
+  if (event.type === "away") return event;
   return event.type === "all" ? { ...event, entities: event.entities.filter(({ kind }) => kind !== "limit") } : { ...event, put: event.put.filter(({ kind }) => kind !== "limit"), gone: event.gone.filter((key) => !key.startsWith("limit:")) };
 }
 

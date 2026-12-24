@@ -1,7 +1,6 @@
 import { ExternalLink, Globe, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { TOOL } from "../parts.tsx";
-import { pcOf } from "../pcs.ts";
 import { t } from "../words.ts";
 import { type BoxProps, Frame, Note } from "./frame.tsx";
 import { NO_PAGE, pageTyped, reached } from "./pages.ts";
@@ -24,6 +23,6 @@ export function WebBox({ pc, at, ends }: BoxProps & { at: string }) {
     <a className={TOOL} href={page.url} target="_blank" rel="noreferrer" aria-label={t.openAlone} title={t.openAlone}><ExternalLink size={16} /></a>
   </>}>
     {page?.framed ? <iframe key={loads} className="min-h-0 w-full flex-1 bg-[#fff]" src={page.url} title={name} sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads" />
-      : <Note>{page ? <>{t.notFramed}<br />{alone}</> : pc.address === "" ? t.onlyLocalPages : t.onOtherPc(pcOf(pc)?.name ?? "")}</Note>}
+      : <Note>{page ? <>{t.notFramed}<br />{alone}</> : pc.address === "" ? t.onlyLocalPages : t.onOtherPc(pc.name)}</Note>}
   </Frame>;
 }

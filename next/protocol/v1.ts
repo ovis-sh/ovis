@@ -31,6 +31,8 @@ export const Pc = z.object({
   workspaces: z.array(id),
   /** The other PCs this one passes requests on to: each answers all of /v1 under /pc/:id. */
   others: z.optional(z.array(z.object({ id, name: z.string() }))),
+  /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
+  usage: z.optional(z.nullable(z.boolean())),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -165,12 +167,18 @@ export const keyOf = (entity: Entity): string => entity.kind === "pc" ? "pc" : `
  * One event. `all` comes first on every connection, and again to a reader too slow for the changes; it replaces
  * everything known, so there is nothing to catch up on. A `change` carries whole entities, never parts, and the keys
  * of those that are gone. `watch`: the device that reads may only look, and whatever would type or change something is refused.
+ *
+ * With `?others` the stream also tells of each PC of `Pc.others`, for a browser opens only six to one address: `pc` says of
+ * which, and is not there for the PC that is asked. One is `away` that says nothing: it is `off` or out of reach; its Ovis
+ * is older than this and has to be `update`d; or it `refused` the PC that asks for it. An `all` says that it is back.
  */
+const pc = z.optional(id);
 export const Event = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("all"), entities: z.array(z.unknown()), watch: z.optional(z.literal(true)) }),
-  z.object({ type: z.literal("change"), put: z.array(z.unknown()), gone: z.array(z.string()) }),
+  z.object({ type: z.literal("all"), pc, entities: z.array(z.unknown()), watch: z.optional(z.literal(true)) }),
+  z.object({ type: z.literal("change"), pc, put: z.array(z.unknown()), gone: z.array(z.string()) }),
+  z.object({ type: z.literal("away"), pc: id, why: z.enum(["off", "update", "refused"]) }),
 ]);
-export type Event = { type: "all"; entities: Entity[]; watch?: true } | { type: "change"; put: Entity[]; gone: string[] };
+export type Event = { type: "all"; pc?: string; entities: Entity[]; watch?: true } | { type: "change"; pc?: string; put: Entity[]; gone: string[] } | { type: "away"; pc: string; why: "off" | "update" | "refused" };
 
 /** The items of a list this version knows; the others belong to a newer one. */
 export const known = <Schema extends z.ZodMiniType>(schema: Schema, items: readonly unknown[]): z.infer<Schema>[] =>

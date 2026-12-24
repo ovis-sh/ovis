@@ -1,0 +1,87 @@
+import { afterEach, expect, it } from "bun:test";
+import type { Event, Pc } from "../protocol/v1.ts";
+import { createNext, type Host, type Next } from "./index.ts";
+import { until } from "./live.fixture.ts";
+import type { Runtime } from "./runtime.ts";
+
+const runtime = { kind: "herdr", read: async () => ({ version: "1", workspaces: [], tabs: [], panes: [], marks: new Map() }) } as unknown as Runtime;
+const quiet: Host = { usage: () => false, hidden: () => null, order: () => [], kept: [], access: () => "all", muted: () => false, others: () => [], ask: async () => Response.json({}, { status: 404 }) };
+const desk: Pc = { kind: "pc", name: "far", runtime: "herdr", version: "1", problem: null, workspaces: [] };
+
+const ends: (() => void)[] = [];
+afterEach(() => { for (const end of ends.splice(0)) end(); });
+
+/** What somebody who reads the stream is told, as it comes. */
+async function reads(next: Next, query = "?others"): Promise<Event[]> {
+  const told: Event[] = [], leave = new AbortController();
+  const { body } = (await next.fetch(new Request(`http://pc/v1/events${query}`), (end) => { leave.signal.addEventListener("abort", end); return () => {}; }))!;
+  ends.push(() => leave.abort());
+  void (async () => {
+    let text = "";
+    for await (const part of body!) {
+      const lines = (text + new TextDecoder().decode(part)).split("\n\n");
+      text = lines.pop()!;
+      told.push(...lines.filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice("data: ".length)) as Event));
+    }
+  })();
+  return told;
+}
+
+/** Another PC whose stream the test writes. */
+function far() {
+  const asked: string[] = [];
+  let say: ((event: Event) => void) | undefined, cut = (): void => {};
+  type Say = NonNullable<typeof say>;
+  const answer = (path: string, signal: AbortSignal): Response => {
+    asked.push(path);
+    return new Response(new ReadableStream<Uint8Array>({ start(stream) {
+      say = (event) => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+      cut = () => { say = undefined; stream.close(); };
+      signal.addEventListener("abort", () => { try { cut(); } catch { /* it was cut before */ } });
+    } }));
+  };
+  return { asked, answer, say: async (event: Event) => (await until(() => say) as Say)(event), cut: () => cut(), read: () => say !== undefined };
+}
+
+it("tells of every PC on one stream, asks each once for all who read, and only while somebody does", async () => {
+  const there = far(), next = createNext(runtime, null, { ...quiet, others: () => [{ id: "b", name: "far" }], ask: async (_, path, signal) => there.answer(path, signal) });
+  const [one, two, alone] = await Promise.all([reads(next), reads(next), reads(next, "")]);
+  await there.say({ type: "all", entities: [desk] });
+  await there.say({ type: "change", put: [{ ...desk, version: "2" }], gone: [] });
+  const ofB = (told: Event[]) => told.filter(({ pc }) => pc === "b");
+  await until(() => ofB(one!).length >= 2 && ofB(two!).length >= 2);
+  expect(ofB(one!).at(-1)).toEqual({ type: "change", pc: "b", put: [{ ...desk, version: "2" }], gone: [] });
+  // who comes later is told what is known, and a PC that is asked by another one tells of itself only
+  expect(ofB(await until(async () => { const late = await reads(next); await until(() => ofB(late).length); return late; }))).toEqual([{ type: "all", pc: "b", entities: [{ ...desk, version: "2" }] }]);
+  expect(alone!.every(({ pc }) => pc === undefined)).toBe(true);
+  expect(there.asked).toEqual(["/v1/events"]);
+  for (const end of ends.splice(0)) end();
+  await until(() => !there.read());
+});
+
+it("says of a PC at once that it is away and why, and that it is back, while the others go on", async () => {
+  const there = far();
+  const next = createNext(runtime, null, { ...quiet, others: () => ["b", "off", "old", "slow"].map((id) => ({ id, name: id })), ask: async (pc, path, signal) => {
+    if (pc === "b") return there.answer(path, signal);
+    if (pc === "slow") return new Promise<Response>((_, fail) => signal.addEventListener("abort", fail));
+    return Response.json({ error: { code: pc === "old" ? "pc_update_required" : "machine_offline" } }, { status: 503 });
+  } });
+  const told = await reads(next);
+  await there.say({ type: "all", entities: [desk] });
+  await until(() => told.length >= 4);
+  there.cut();
+  await until(() => told.length >= 5);
+  await there.say({ type: "all", entities: [desk] });
+  await until(() => told.length >= 6);
+  expect(told.slice(0, 4).map((event) => event.type === "away" ? `${event.pc} ${event.why}` : event.pc ?? "own").sort()).toEqual(["b", "off off", "old update", "own"]);
+  expect(told.slice(4)).toEqual([{ type: "away", pc: "b", why: "off" }, { type: "all", pc: "b", entities: [desk] }]);
+});
+
+it("tells of the others also while the runtime of this PC does not answer", async () => {
+  const there = far(), hangs = { ...runtime, read: () => new Promise(() => {}) } as unknown as Runtime;
+  const told = await reads(createNext(hangs, null, { ...quiet, others: () => [{ id: "b", name: "far" }], ask: async (_, path, signal) => there.answer(path, signal) }));
+  await there.say({ type: "all", entities: [desk] });
+  const own = await until(() => told.find(({ pc }) => pc === undefined));
+  expect(own).toMatchObject({ type: "all", entities: [{ kind: "pc", problem: expect.any(String), others: [{ id: "b", name: "far" }] }] });
+  expect(told[0]!.pc).toBe("b");
+});
