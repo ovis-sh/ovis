@@ -1,6 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, Tapped, Told, type Uploaded, type Writing as Written } from "../protocol/v1.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Writing as Written } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
@@ -68,6 +68,8 @@ export interface Host {
   counts?: Counts;
   /** Whether this agent, which does everything without asking by itself, is to ask. Where nobody says so it is. */
   asks?(agent: string): boolean;
+  /** The agents a restart ended. Today's Ovis keeps that record, and which of them were started again since: both offer the same ones, and none is started twice. */
+  stopped?: { offers(): Stopped | undefined; again(asked: Again): Promise<Begun> };
   /** The alerts of the earlier screens. They know every device, and tell it what these do not know of. `told`: one was told there of the question that the pane asks now; `tell`: it was here. `busy`: somebody uses those screens. */
   alerts?: { subscribed(device: AlertDevice, owner: string | null): void; unsubscribed(endpoint: string): void; told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void; busy(): boolean };
 }
@@ -91,15 +93,18 @@ function refusal(error: unknown): Response {
   return failure(500, "failed", "This could not be read or written");
 }
 
+/** Another page, also one of another port of this PC, must not even draw what it cannot read. */
+const isForeign = (request: Request): boolean => !["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"));
+
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing)|chat(?:\/([^/]+))?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane) }) : undefined, host ? () => ({ server: host.server(), others: host.others(), usage: host.usage() }) : undefined)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane) }) : undefined, host ? () => ({ server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers() }) : undefined)): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const writing = new Writing(runtime, chats, list);
   const asides = new Asides(chats), named = new Named();
@@ -114,6 +119,15 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   };
   const answered = (pane: string): Begins => () => { const ends = counts?.answering(pane); return ({ result }) => ends?.(result === "delivered"); };
 
+  /** A picture out of a record, which stays what it is: the browser asks for it once. */
+  async function picture(request: Request, pane: string, entry: string, n: number, conversation: string): Promise<Response> {
+    if (isForeign(request)) return failure(403, "cross_site", "Only Ovis itself reads pictures here");
+    const found = await chats.picture(pane, conversation, entry, n).catch(() => null);
+    return !found ? failure(404, "not_found", "This entry has no such picture") : new Response(Buffer.from(found.data, "base64"), {
+      headers: { "content-type": found.type, "cache-control": "private, max-age=86400, immutable", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin", "content-security-policy": "sandbox; default-src 'none'" },
+    });
+  }
+
   async function chat(pane: string, entry: string | undefined, asked: URLSearchParams): Promise<Response> {
     const [conversation, before, after] = ["conversation", "before", "after"].map((name) => asked.get(name) ?? undefined);
     try {
@@ -126,8 +140,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   /** A file or a folder of this PC. */
   async function file(request: Request, asked: URLSearchParams, until: Until | undefined): Promise<Response> {
-    // another page, also one of another port of this PC, must not even draw a file it cannot read
-    if (!["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"))) return failure(403, "cross_site", "Only Ovis itself reads files here");
+    if (isForeign(request)) return failure(403, "cross_site", "Only Ovis itself reads files here");
     const path = asked.get("path") ?? "", pane = asked.get("pane"), access = new AbortController(), done = until?.(() => access.abort());
     try {
       const folder = pane === null ? "" : (await runtime.running(pane)).folder;
@@ -185,6 +198,17 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       over?.();
       void list.refresh();
     }
+  }
+
+  /** Starts agents again that a restart ended, or lets them be. */
+  async function again(request: Request): Promise<Response> {
+    const asked = Again.safeParse(await request.json().catch(() => null));
+    if (!asked.success) return failure(400, "invalid", "This names no agents to start again");
+    if (!host?.stopped) return failure(404, "not_found", "Nobody here knows what a restart ended");
+    const done = await host.stopped.again(asked.data);
+    if (!asked.data.counted && done.panes.some(({ result }) => result === "started")) counts?.used(request, ["stopped_restore"]);
+    void list.refresh();
+    return Response.json(done satisfies Begun);
   }
 
   /** Scrolls the pane for everybody, and so ends with the right to that. */
@@ -299,6 +323,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/look") return use("POST") ?? look(request, owner);
       if (runtime.elsewhere && DISK.test(pathname)) return failure(404, "elsewhere", "The files of that machine are not on this PC");
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
+      if (pathname === "/v1/stopped") return use("POST") ?? again(request);
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
       if (pathname === "/v1/agents") return use("GET") ?? Response.json(await installed(runtime) satisfies Agents);
@@ -319,11 +344,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         if (!refused) { here = Date.now(); host?.here?.(here + HERE_MS); }
         return refused ?? new Response(null, { status: 204 });
       }
-      const [found, id, what, entry] = PANE.exec(pathname) ?? [];
+      const [found, id, what, entry, n] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
       if (what === "terminal") return failure(426, "upgrade_required", "This is a WebSocket, whose address says who looks and with what room");
       const pane = decodeURIComponent(id!);
       if (what === "changes") return use("GET") ?? changed(pane, searchParams);
+      if (n !== undefined) return use("GET") ?? picture(request, pane, entry!, Number(n), searchParams.get("conversation") ?? "");
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
       if (what === "writing") return use("GET") ?? streamed(until, ({ tell, atEnd }) => atEnd(follow(writing, pane, undefined, tell)));
