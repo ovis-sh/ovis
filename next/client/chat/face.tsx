@@ -16,6 +16,7 @@ import type { FaceProps } from "../screens/pane.tsx";
 import { use, viewed } from "../used.ts";
 import { t } from "./words.ts";
 import { look } from "../writing.ts";
+import { Aloud } from "./aloud.ts";
 import { ChatBox, type Shown } from "./chat.tsx";
 import { type Acts, RowView } from "./entries.tsx";
 import { BoxAddress } from "./linked.tsx";
@@ -84,6 +85,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
   };
   return (
     <BoxAddress.Provider value={box}><PictureAddress.Provider value={picture}><Live.Provider value={pc.connection === "live"}>
+      <Aloud reader={reader} address={address} pane={pane} question={question} here={front} live={connected} />
       {/* one can still answer and write, and sees what did not go */}
       <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{sent.filter((one) => isOpen(one) || isTrouble(one)).map((sent) => <RowView key={sent.request} row={{ kind: "sent", id: sent.request, sent }} reader={reader} act={act} />)}</div>}><ChatBox ref={chat} reader={reader} pc={pc} pane={pane} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} offer={offer} /></Held>
       {question && <Card key={question.id} question={question} behind={behind} sent={answered} answer={answer} watch={pc.watch} terminal={terminal} />}
