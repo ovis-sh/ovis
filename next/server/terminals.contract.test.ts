@@ -54,10 +54,11 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
 // herdr-core is there with OVIS_TEST_HC_BIN
 for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(!here)(name, () => {
   let live: Live, turns: Turns, terminals: Terminals;
+  const typedInto: string[] = [];
   beforeAll(async () => {
     live = await start();
     turns = new Turns();
-    terminals = new Terminals(live.runtime, turns);
+    terminals = new Terminals(live.runtime, turns, (pane) => { typedInto.push(pane); });
   });
   afterAll(() => live[Symbol.asyncDispose]());
   const shell = (): Promise<string> => live.open(live.root, ["sh"]);
@@ -68,9 +69,11 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     const one = look(terminals, pane, { fit: "always" });
     expect(await one.size()).toBe("90x30");
     expect(one.words.slice(0, 3)).toEqual([{ type: "here", mark: one.mark, typed: null, goes_on: false, types: true }, { type: "screen", columns: 90, rows: 30, yours: true }, { type: "shown" }]);
+    expect(typedInto).not.toContain(pane);
     const start = "stty size; stty raw -echo; printf '\\033[?2004h'; exec cat -v\r";
     one.type(start);
     await one.shows("30 90 ");
+    expect(typedInto).toContain(pane);
     await Bun.sleep(200);
     // ctrl+b is herdr's own key, and `q` after it would leave
     for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "\x1b[200~c\x02d\x1b[201~\x02", ...KEYS, "!"]) one.type(part);
