@@ -19,6 +19,7 @@ import type { PcView } from "../pc.ts";
 import { isAway, linkTo, linkToNew, paneOf, panesOf, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
+import { Restarted } from "../restarted.tsx";
 import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
 import { HOME, screenAt, today } from "../way.ts";
@@ -139,7 +140,7 @@ export function PaneScreen(props: ScreenProps) {
       {closing && workspace && <Ask title={t.closeWhat(workspace.name)} text={[closing.failed, t.closesAll(workspace.panes.length)].filter(Boolean).join(" ")} yes={closing.sent ? t.closing : t.close} busy={!!closing.sent} act={() => void close(workspace.id)} onClose={() => setClosing(null)} />}
       {narrow && strip}
       {pc && pane ? <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col"><Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /></div>
+        <div className="flex min-w-0 flex-1 flex-col"><Restarted key={`${address}|${pane.id}`} pcs={[pc]} pane={pane.id} /><Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} face={faced && <other.Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} />} />}
       </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}</p>}
       {!narrow && pc && <footer {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">

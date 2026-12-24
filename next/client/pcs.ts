@@ -1,5 +1,5 @@
 import { panesIn } from "../protocol/shape.ts";
-import type { Pane, Pc, Question, Tab, Workspace } from "../protocol/v1.ts";
+import type { Pane, Pc, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
 import { settings } from "./settings.ts";
@@ -84,6 +84,8 @@ export const workspacesOf = (pc: PcView): Workspace[] =>
 export const tabOf = ({ entities }: PcView, { id }: Pane): Tab | undefined => [...entities.values()].find((entity): entity is Tab => entity.kind === "tab" && panesIn(entity.shape).includes(id));
 export const questionIn = ({ entities }: PcView, pane: string): Question | undefined =>
   [...entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane);
+/** What a restart ended there, and this device may start again: a terminal that is gone, or in which an agent runs again, offers none. */
+export const stoppedIn = (pc: PcView): Stopped["panes"] => pc.watch || !isOn(pc) ? [] : (pcOf(pc)?.stopped?.panes ?? []).filter(({ pane }) => paneOf(pc, pane)?.agent === null);
 /** Where new work begins in a new tab of `workspace`. */
 export const linkToNew = (pc: PcView, workspace: string): string => `${HOME}${pc.address}/new/${encodeURIComponent(workspace)}`;
 export const linkTo = (pc: PcView, pane: string, face = ""): string => `${HOME}${pc.address}/pane/${encodeURIComponent(pane)}${face && `/${face}`}`;

@@ -1,5 +1,5 @@
 import { join, normalize, resolve } from "node:path";
-import { type Agents, Answer, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace } from "../protocol/v1.ts";
+import { Again, type Agents, Answer, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
@@ -23,6 +23,8 @@ export class ScriptedPc {
   agents: Agents["agents"] = [];
   /** By folder, the earlier conversations. */
   readonly earlier = new Map<string, Conversations["conversations"]>();
+  /** Where something else runs by now, so that no agent is started there again. */
+  readonly busy = new Set<string>();
   /** Why nothing new can be opened. */
   refuses: string | null = null;
   readonly patches = new Map<string, string>();
@@ -130,6 +132,14 @@ export class ScriptedPc {
     if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
     if (path === "/v1/agents") return Response.json({ agents: this.agents } satisfies Agents);
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
+    if (path === "/v1/stopped") {
+      const asked = Again.parse(await request.json()), stopped = (this.entities.get("pc") as Pc).stopped!;
+      this.typed.push(`${asked.do} ${asked.panes.join(" ")}`);
+      const all = asked.panes.map((pane) => asked.do === "leave" ? { pane, result: "left" as const } : this.busy.has(pane) ? { pane, result: "refused" as const, why: "Something runs in the pane now: nothing was started." } : { pane, result: "started" as const });
+      for (const { pane, result } of all) if (result === "started") this.change(pane, { agent: stopped.panes.find((one) => one.pane === pane)!.agent, status: "idle" });
+      this.put({ ...this.entities.get("pc") as Pc, stopped: { ...stopped, panes: stopped.panes.filter(({ pane }) => all.some((one) => one.pane === pane && one.result === "refused") || !asked.panes.includes(pane)) } });
+      return Response.json({ panes: all } satisfies Begun);
+    }
     if (path === "/v1/layout") {
       if (this.delayMs) await Bun.sleep(this.delayMs);
       const made = this.#layout(Change.parse(await request.json()));

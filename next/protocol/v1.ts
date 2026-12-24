@@ -27,6 +27,10 @@ export type Status = z.infer<typeof Status>;
 export const OtherPc = z.object({ id, name: z.string(), server: z.optional(z.string()), way: z.optional(z.string()), update: z.optional(z.enum(["offered", "runs", "failed"])) });
 export type OtherPc = z.infer<typeof OtherPc>;
 
+/** The agents a restart of the PC or of its runtime ended, each while its terminal stands there again with only a shell: `at` is when it last ran. What the runtime brings back by itself is not among them. */
+export const Stopped = z.object({ restart: id, panes: z.array(z.object({ pane: id, agent: z.object({ id, name: z.string() }), at: time })) });
+export type Stopped = z.infer<typeof Stopped>;
+
 export const Pc = z.object({
   kind: z.literal("pc"),
   name: z.string(),
@@ -41,6 +45,7 @@ export const Pc = z.object({
   others: z.optional(z.array(OtherPc)),
   /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
   usage: z.optional(z.nullable(z.boolean())),
+  stopped: z.optional(Stopped),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -362,6 +367,15 @@ export type Change = z.infer<typeof Change>;
 /** What it answers: the pane it made. When it was not done, a `Failure` says why; with a status from 500 on, that nobody knows whether it was. */
 export const Changed = z.object({ pane: z.nullable(id) });
 export type Changed = z.infer<typeof Changed>;
+
+/**
+ * POST /v1/stopped: starts agents that `Pc.stopped` offers, each anew in its own terminal, or offers them no more. Each
+ * is started once, whoever asks: `refused` says `why` and stays offered, and of one that is `unsure` nobody knows.
+ */
+export const Again = z.object({ restart: id, do: z.enum(["start", "leave"]), panes: z.array(id).check(z.minLength(1), z.maxLength(256)) });
+export type Again = z.infer<typeof Again>;
+export const Begun = z.object({ panes: z.array(z.object({ pane: id, result: z.enum(["started", "left", "refused", "unsure"]), why: z.optional(z.string()) })) });
+export type Begun = z.infer<typeof Begun>;
 
 /** `GET /v1/agents`: the agents a shell on this PC finds. */
 export const Agents = z.object({ agents: z.array(z.object({ id, name: z.string() })) });

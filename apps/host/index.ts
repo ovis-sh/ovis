@@ -84,6 +84,7 @@ import { openAccountMove } from "./account/account-move-open.ts";
 import { openPcAccountSocket } from "./account/recovery-server.ts";
 import { JoinNotices } from "./services/access/join-notices.ts";
 import { nextCounts } from "./services/next-counts.ts";
+import { nextStopped } from "./services/next-stopped.ts";
 import { Telemetry } from "./services/telemetry.ts";
 import { UsageService } from "./services/usage/usage.ts";
 import { createSystemSampler } from "./services/system-stats.ts";
@@ -719,6 +720,7 @@ export function createServer(
       finish: (pane) => core.workers.alertOf(pane),
       typed: core.personTyped,
       seen: (pane) => { core.workers.seen(pane); },
+      stopped: nextStopped(stoppedSessions),
       ...nextHost(machines),
     }),
     stoppedSessions,

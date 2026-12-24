@@ -13,6 +13,7 @@ import { isAway, isOn, linkTo, ownOf, panesOf as panesNow, pcOf, shownOf, tabOf,
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { recall, remember } from "../remember.ts";
+import { Restarted } from "../restarted.tsx";
 import { lastOpen, saved } from "../settings.ts";
 import { Usage } from "../usage.tsx";
 import { fetch, HOME, today } from "../way.ts";
@@ -121,6 +122,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
   if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></section>;
   return (
     <section className="list flex h-full min-h-0 flex-col border-hair bg-chrome max-wide:border-r" aria-label={t.workspaces}>
+      {narrow && <Restarted pcs={all} />}
       <div className={`min-h-0 flex-1 px-safe-3 py-2 ${SCROLLS}`} style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
         {(word || !many) && trees.every(({ branches }) => branches.length === 0) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
         {trees.map(({ pc, branches }) => {
