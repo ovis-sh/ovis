@@ -9,7 +9,7 @@ import type { ScreenProps } from "./main.tsx";
 import { within } from "./outbox.ts";
 import { Mark, TOOL, useNow } from "./parts.tsx";
 import { isSaid, type PcView } from "./pc.ts";
-import { linkTo, ownOf, paneOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
+import { agentsFace, linkTo, ownOf, paneOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { oldName, recall, remember } from "./remember.ts";
 import { saved, startsWith } from "./settings.ts";
 import { fetch, HOME } from "./way.ts";
@@ -72,7 +72,7 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
   // the one that was started last may not be on this PC; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
-  const [state, setState] = useState<{ sending?: true; pane?: string; failed?: string; maybe?: Change }>({});
+  const [state, setState] = useState<{ sending?: true; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>({});
   const { pane: made = null, failed, maybe } = state, starting = state.sending || (made !== null && pc.connection === "live"), stands = made !== null && paneOf(pc, made) !== undefined;
   const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, pickFolder), setPicked = choose(agent, pickAgent);
   /** What an agent is started with: as in the settings, but for what was chosen here, and only what this PC knows of it. */
@@ -81,7 +81,7 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
   // a conversation that is gone on with keeps its own two
   const runs = { ...LaunchModel.safeParse(kept.model).success && { model: kept.model }, ...one?.efforts?.includes(kept.effort) && { effort: kept.effort } };
   // the terminal is shown as soon as the PC tells of it, but not to somebody who has left: they find it in the list
-  useEffect(() => { if (made !== null && covered) setState({}); else if (stands) go(linkTo(pc, made!), true); });
+  useEffect(() => { if (made !== null && covered) setState({}); else if (stands) go(linkTo(pc, made!, state.agent ? agentsFace() : undefined), true); });
   // one that ended at once is never told of
   useEffect(() => {
     if (made === null || stands || !live) return;
@@ -100,7 +100,7 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
     if (open) return setState({ pane: open.pane! });
     const outcome = await ask(pc.address, change);
     if (!("failed" in outcome) && change.do === "new_workspace") rememberFolder(pc, change.folder);
-    setState("unsure" in outcome ? { failed: t.maybeStarted, maybe: change } : "failed" in outcome ? { ...outcome, ...again } : { pane: outcome.pane ?? "" });
+    setState("unsure" in outcome ? { failed: t.maybeStarted, maybe: change } : "failed" in outcome ? { ...outcome, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined });
   };
   const begin = (chosen: Start | undefined): void => void start({ ...workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...name.trim() ? { name: name.trim() } : {}, ...chosen ? { start: chosen } : {} });
   // terminals that are in no workspace have no folder in common

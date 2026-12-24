@@ -90,7 +90,8 @@ export const tabsOf = (pc: PcView, workspace: Workspace): Tab[] => workspace.tab
 const faces = new Map<string, string>();
 export function seenWith(address: string, pane: string, face: string): void { faces.set(`${address}|${pane}`, face); }
 /** As the old client opens one that was not looked at yet: by its setting, or an agent's chat on a phone and the terminal on a PC. */
-const firstFace = (pc: PcView, pane: string): string => paneOf(pc, pane)?.agent !== null && (settings.opensWith ?? (touch ? "chat" : "terminal")) === "chat" ? "" : "terminal";
+export const agentsFace = (): string => (settings.opensWith ?? (touch ? "chat" : "terminal")) === "chat" ? "" : "terminal";
+const firstFace = (pc: PcView, pane: string): string => paneOf(pc, pane)?.agent !== null ? agentsFace() : "terminal";
 
 export const faceOf = (pc: PcView, pane: string): string => faces.get(`${pc.address}|${pane}`) ?? firstFace(pc, pane);
 

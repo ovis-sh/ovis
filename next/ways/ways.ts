@@ -1307,6 +1307,8 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Start", exact: true }).tap();
     await see(page.getByRole("heading", { name: "Codex" }));
     equal(pc.typed.at(-1), JSON.stringify({ do: "new_workspace", folder: "/home/me/shop/src", start: { agent: "codex" } }));
+    // a phone shows the chat of an agent, also of one that the PC did not know yet
+    ok(!page.url().endsWith("/terminal"));
     // a phone's own back leads to where one was, and not to the form that is done with
     await page.goBack();
     equal(new URL(page.url()).pathname, "/next/");
