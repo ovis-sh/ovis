@@ -28,16 +28,18 @@ function sizeOf({ columns, rows }: Grid): Buffer {
 export function coreTerminal(socket: string, terminal: string, now: Grid, wanted: Grid | null): Terminal {
   const frames = new Frames(socket);
   let hand: Promise<Channel> | undefined, display: object | undefined;
-  /** `leaves`: whose screen it is does not type there, and so takes the size from nobody. */
-  const typing = (leaves = false): Promise<Channel> => {
+  /** What is printed goes to the observers; here it is only let go by. `resumed`: it takes the size from nobody. */
+  const attachment = (resumed: boolean, lost = (): void => {}): Promise<Channel> => {
     const { columns: cols, rows } = wanted ?? now;
-    if (hand) return hand;
-    // what is printed goes to the observers; here it is only let go by
-    const mine = hand = frames.attach({ terminal, cols, rows, resumed: leaves, ...display && { display } }, (kind, payload, channel) => {
+    return frames.attach({ terminal, cols, rows, resumed, ...display && { display } }, (kind, payload, channel) => {
       if (kind === DATA) channel.credit(payload.length);
       if (kind === CLOSE) lost();
     });
+  };
+  const typing = (): Promise<Channel> => {
+    if (hand) return hand;
     const lost = (): void => { if (hand === mine) hand = undefined; };
+    const mine = hand = attachment(false, lost);
     mine.catch(lost);
     return mine;
   };
@@ -48,12 +50,14 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
   let typed: Promise<unknown> = Promise.resolve();
   const type = async (bytes: Uint8Array): Promise<void> => {
     const focus = focusOf(bytes);
-    const channel = await typing(focus === false);
+    // whose screen loses the focus types nothing: where nobody here does, no attachment stays, which herdr-core would take the size of
+    const passing = focus === false && !hand, channel = await (passing ? attachment(true) : typing());
     if (focus !== false) channel.send(RESIZE, sizeOf(wanted ?? now));
     if (focus === null) channel.send(DATA, bytes);
     else channel.send(FOCUS, new Uint8Array([Number(focus)]));
     // it takes what was typed before it answers this
     const { state } = await frames.call("terminal.get", { terminal }) as { state: string };
+    if (passing) channel.send(CLOSE);
     if (state !== "live") throw new Error(`${terminal} is over`);
   };
 
