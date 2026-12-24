@@ -137,10 +137,6 @@ const shownOf = (input: Json): string | null =>
   [input["command"], input["file_path"], input["notebook_path"], input["target_file"], input["path"], input["pattern"], input["query"], input["url"], input["target_directory"], input["questions"]?.[0]?.question ?? input["questions"]?.[0]?.title].map(firstLine).find(Boolean) ?? null;
 const firstLine = (value: unknown): string | null => typeof value === "string" && value.trim() ? value.trim().split("\n")[0]! : null;
 
-/** Everything a tool was given, its texts as they are and not as JSON has them. */
-export const givenOf = (input: Json): string => Object.entries(input).map(([key, value]) =>
-  typeof value !== "string" ? `${key}: ${JSON.stringify(value, null, 1)}` : value.includes("\n") ? `${key}:\n${value}` : `${key}: ${value}`).join("\n");
-
 /** A file of a patch, as `edits` has it. One that moved is gone from where it was. */
 export const patched = (what: unknown, path: unknown, moved?: unknown): unknown[] =>
   /^(?:add|added|create)$/.test(String(what)) ? [{ added: path }] : /^deleted?$/.test(String(what)) ? [{ deleted: path }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [path];
@@ -308,7 +304,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
     }),
     detail: async (record, entry) => {
       const { item, answer } = await found(record, entry);
-      return item?.type !== "call" ? null : answer ? `${givenOf(item.input)}\n\n${answer.text}` : givenOf(item.input);
+      return item?.type === "call" ? { given: item.input, answer: answer?.text ?? null } : null;
     },
     picture: async (record, entry, n) => {
       const { item, answer } = await found(record, entry), { pictures } = answer ?? (item && "pictures" in item ? item : {});

@@ -74,10 +74,10 @@ export class ChatReader {
   }
 
   /** All of an entry that shows only its summary. */
-  readonly detail = async (entry: string): Promise<string> => {
+  readonly detail = async (entry: string): Promise<Detail> => {
     const answer = await fetch(`${this.#at}/${encodeURIComponent(entry)}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`, { signal: AbortSignal.timeout(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`${answer.status}`);
-    return Detail.parse(await answer.json()).text;
+    return Detail.parse(await answer.json());
   };
 
   /** Where the picture `n` of an entry is. */

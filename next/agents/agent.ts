@@ -1,4 +1,4 @@
-import type { Answer, Commands, Entry, Limit, Question, Runs } from "../protocol/v1.ts";
+import type { Answer, Commands, Detail, Entry, Limit, Question, Runs } from "../protocol/v1.ts";
 import type { ModelChoice } from "./models.ts";
 
 /**
@@ -159,7 +159,7 @@ export interface Records {
    */
   read(record: string, from?: ({ before?: string; turn?: boolean } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
-  detail(record: string, entry: string): Promise<string | null>;
+  detail(record: string, entry: string): Promise<Detail | null>;
   /** The picture `n` of an entry that has `pictures`, which only such records tell. */
   picture?(record: string, entry: string, n: number): Promise<Picture | null>;
   /** Another one whenever the record has changed: cheap enough to ask of every candidate, every second. */

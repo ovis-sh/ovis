@@ -744,7 +744,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   } },
 
   "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
-    pc.details.set("e1", "the whole file");
+    pc.details.set("e1", { given: { file_path: "src/routes/payments.ts" }, answer: "the whole file" });
     await open();
     const work = page.getByRole("button", { name: /2 edits · 1 read · 3 commands/ });
     await show(work);
@@ -752,6 +752,23 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await work.tap();
     await page.getByRole("button", { name: /src\/routes\/payments.ts/ }).first().tap();
     await see(page.getByText("the whole file"));
+
+    // a change by its lines, a command as one types it, a plan by its steps
+    pc.another("pay", talk({ type: "tool", name: "Edit", summary: "src/a.ts" }, { type: "tool", name: "Bash", summary: "Run the tests" }, { type: "tool", name: "TodoWrite", summary: "Plan" }));
+    pc.details.set("e0", { given: { file_path: "src/a.ts", old_string: "one\ntwo\nthree", new_string: "one\n2\nthree" }, answer: "The file was updated" });
+    pc.details.set("e1", { given: { command: "bun test\nbun run lint", description: "Run the tests" }, answer: Array.from({ length: 40 }, (_, i) => `test ${i + 1}`).join("\n") });
+    pc.details.set("e2", { given: { todos: [{ content: "Look", status: "completed" }, { content: "Write", status: "in_progress" }] }, answer: null });
+    await page.getByRole("button", { name: /1 edit · 1 command/ }).tap();
+    for (const name of [/src\/a.ts/, /Run the tests/, /Plan/]) await page.getByRole("button", { name }).tap();
+    const lines = async (): Promise<string[]> => (await page.locator(".work pre").first().locator("div div").allTextContents()).map((line) => line.trimEnd());
+    await until(async () => JSON.stringify(await lines()) === JSON.stringify(["  one", "- two", "+ 2", "  three"]));
+    equal(await page.getByText("The file was updated").count(), 0);
+    await see(page.getByText("bun run lint"));
+    equal(await page.getByText("description").count(), 0);
+    equal(await page.getByText("test 40").count(), 0);
+    await page.getByRole("button", { name: "Show all 40 lines" }).tap();
+    await see(page.getByText("test 40"));
+    await see(page.getByRole("listitem").filter({ hasText: "Write" }).last());
   } },
 
   "a message has its time, and can be copied": { size: { width: 1100, height: 800 }, async walk({ page, pc, open }) {

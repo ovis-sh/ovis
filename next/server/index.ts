@@ -105,8 +105,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     const [conversation, before, after] = ["conversation", "before", "after"].map((name) => asked.get(name) ?? undefined);
     try {
       if (!entry) return Response.json(await chats.read(pane, { conversation, before, after }) satisfies Chat);
-      const text = await chats.detail(pane, conversation ?? "", entry);
-      if (text !== null) return Response.json({ text } satisfies Detail);
+      const detail = await chats.detail(pane, conversation ?? "", entry);
+      if (detail) return Response.json(detail satisfies Detail);
     } catch { /* no such pane, or a place that is none */ }
     return failure(404, "not_found", entry ? "This entry is not in the pane's conversation" : `There is no chat of ${pane}`);
   }

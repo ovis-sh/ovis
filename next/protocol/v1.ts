@@ -320,7 +320,7 @@ export type NamedFiles = z.infer<typeof NamedFiles>;
 
 /** GET /v1/panes/:pane/chat/:entry/:n?conversation= is the picture `n` of an entry that has `pictures`: a PNG, a JPEG, a GIF or a WebP. */
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
-export const Detail = z.object({ text: z.string() });
+export const Detail = z.object({ given: z.looseObject({}), answer: z.nullable(z.string()) });
 export type Detail = z.infer<typeof Detail>;
 
 /**

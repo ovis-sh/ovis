@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { closed, givenOf, type Json, type Line, PAGE, patched, rowsBefore, stretch, type Told } from "../jsonl.ts";
+import { closed, type Json, type Line, PAGE, patched, rowsBefore, stretch, type Told } from "../jsonl.ts";
 
 /** Hermes keeps all conversations in one database, a row for each message. A record is named `<database>#<conversation>`. */
 export const STORE = join(process.env["HERMES_HOME"] || (process.platform === "win32" ? join(process.env["LOCALAPPDATA"] ?? homedir(), "hermes") : join(homedir(), ".hermes")), "state.db");
@@ -105,7 +105,7 @@ export const records: Records = {
     const [at, index] = entry.split(".").map(Number) as [number, number], call = rows(at, at + 1, 1).flatMap(({ value }) => tell(value))[index];
     if (call?.type !== "call") return null;
     const answer = rows(at, END, -1).flatMap(({ value }) => value["role"] === "tool" && value["tool_call_id"] === call.call ? tell(value) : [])[0];
-    return [givenOf(call.input), answer?.type === "answer" ? answer.text : ""].filter(Boolean).join("\n\n");
+    return { given: call.input, answer: answer?.type === "answer" ? answer.text : null };
   })),
   // a row stays as it was written, and is only taken back later
   mark(record) {

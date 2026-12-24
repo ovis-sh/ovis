@@ -1,4 +1,4 @@
-import { Answer, type AsideAnswer, type AsideQuestion, type Changes, type Commands, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type NamedFiles, type Pane, type Question, type Receipt, type Runs } from "../protocol/v1.ts";
+import { Answer, type AsideAnswer, type AsideQuestion, type Changes, type Commands, type Detail, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type NamedFiles, type Pane, type Question, type Receipt, type Runs } from "../protocol/v1.ts";
 import { join, normalize, resolve } from "node:path";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
@@ -6,7 +6,7 @@ export class ScriptedPc {
   readonly entities = new Map<string, Entity>();
   /** By pane, the conversation, oldest first. */
   readonly chats = new Map<string, Entry[]>();
-  readonly details = new Map<string, string>();
+  readonly details = new Map<string, Detail>();
   commands: Commands["commands"] = [];
   /** What was asked beside a conversation, and what is answered to it, once `answering` is over. */
   readonly asides: AsideQuestion[] = [];
@@ -112,7 +112,7 @@ export class ScriptedPc {
     if (this.delayMs) await Bun.sleep(this.delayMs);
     const picture = entry && /^.+\/(\d+)$/.exec(entry) && this.pictures.get(entry);
     if (picture) return new Response(Buffer.from(picture, "base64"), { headers: { "content-type": "image/png" } });
-    if (what === "chat") return entry ? Response.json({ text: this.details.get(decodeURIComponent(entry)) ?? "" }) : this.#chat(pane, query);
+    if (what === "chat") return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(pane, query);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "aside") {
       const asked = await request.json() as AsideQuestion;

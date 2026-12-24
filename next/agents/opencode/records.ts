@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { join, resolve } from "node:path";
 import type { Records, Stretch } from "../agent.ts";
 import { homedir } from "../homes.ts";
-import { endedOf, givenOf, type Json, type Line, type NoteKind, PAGE, patched, rowsBefore, stretch, type Told } from "../jsonl.ts";
+import { endedOf, type Json, type Line, type NoteKind, PAGE, patched, rowsBefore, stretch, type Told } from "../jsonl.ts";
 
 /**
  * OpenCode 2 keeps all conversations in one database. A message is a row, counted up in `seq`, which is never given
@@ -119,7 +119,7 @@ export const records: Records = {
     const told = rows(at, at + 1, 1).flatMap(({ value }) => tell(value)), call = told[index];
     if (call?.type !== "call") return null;
     const answer = told.find((item) => item.type === "answer" && item.call === call.call);
-    return [givenOf(call.input), answer?.type === "answer" ? answer.text : ""].filter(Boolean).join("\n\n");
+    return { given: call.input, answer: answer?.type === "answer" ? answer.text : null };
   })),
   // the answer being written stands in one of the last rows, before what was sent meanwhile
   mark: async (record) => conversation(record, (rows) => Bun.hash(JSON.stringify(rows(0, Infinity, 3))).toString(36)),
