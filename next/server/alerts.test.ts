@@ -1,0 +1,177 @@
+import { afterEach, beforeEach, expect, it, jest, type Mock, spyOn } from "bun:test";
+import { createDecipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Alert, AlertDevice, Entity, Event, Pane, Question } from "../protocol/v1.ts";
+import { Alerts } from "./alerts.ts";
+import { type Access, Push } from "./push.ts";
+
+/** A browser that subscribed: it reads what it is sent, as RFC 8291 says, and nobody else can. */
+function browser(name: string, more: Partial<AlertDevice> = {}) {
+  const ecdh = createECDH("prime256v1"), auth = randomBytes(16), heard: Alert[] = [];
+  ecdh.generateKeys();
+  const read = (body: Buffer): Alert => {
+    const salt = body.subarray(0, 16), sender = body.subarray(21, 86), sealed = body.subarray(86);
+    const shared = Buffer.from(hkdfSync("sha256", ecdh.computeSecret(sender), auth, Buffer.concat([Buffer.from("WebPush: info\0"), ecdh.getPublicKey(), sender]), 32));
+    const part = (what: string, length: number): Buffer => Buffer.from(hkdfSync("sha256", shared, salt, `Content-Encoding: ${what}\0`, length));
+    const open = createDecipheriv("aes-128-gcm", part("aes128gcm", 16), part("nonce", 12));
+    open.setAuthTag(sealed.subarray(-16));
+    const text = Buffer.concat([open.update(sealed.subarray(0, -16)), open.final()]).toString();
+    // what follows the last bracket is padding
+    return JSON.parse(text.slice(0, text.lastIndexOf("}") + 1)) as Alert;
+  };
+  const device: AlertDevice = { endpoint: `https://push.example/${name}`, keys: { p256dh: ecdh.getPublicKey("base64url"), auth: auth.toString("base64url") }, language: "en", wishes: { questions: true, finished: "long", failed: true }, over: true, ...more };
+  return { device, heard, read };
+}
+
+let folder: string, service: Mock<typeof fetch>, status: number, posts: { to: string; headers: Record<string, string> }[], browsers: ReturnType<typeof browser>[];
+let access: (owner: string | null) => Access, busy: boolean, tell: (event: Event) => void, listening: boolean;
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  folder = mkdtempSync(join(tmpdir(), "next-alerts-"));
+  [status, posts, browsers, access, busy, listening] = [201, [], [], () => "all", false, false];
+  service = spyOn(globalThis, "fetch").mockImplementation((async (to: string, init: { headers: Record<string, string>; body: Uint8Array }) => {
+    posts.push({ to, headers: init.headers });
+    if (status === 201) { const one = browsers.find(({ device }) => device.endpoint === to)!; one.heard.push(one.read(Buffer.from(init.body))); }
+    return new Response(null, { status });
+  }) as unknown as typeof fetch);
+});
+afterEach(() => { service.mockRestore(); jest.useRealTimers(); rmSync(folder, { recursive: true }); });
+
+/** Ovis as it starts, on a PC that shows `entities`. */
+async function start(...entities: Entity[]) {
+  const push = new Push(folder, (owner) => access(owner));
+  const alerts = new Alerts(push, join(folder, "next-called.json"), {
+    listen: async (listener) => { listening = true; tell = listener; listener({ type: "all", entities }); return () => { listening = false; }; },
+  }, () => busy);
+  await alerts.follow();
+  return { push, alerts };
+}
+async function subscribe({ push, alerts }: Awaited<ReturnType<typeof start>>, name: string, more?: Partial<AlertDevice>, owner: string | null = null) {
+  const one = browser(name, more);
+  browsers.push(one);
+  expect(push.subscribe(one.device, owner)).toBe("taken");
+  await alerts.follow();
+  return one.heard;
+}
+const pass = async (seconds: number): Promise<void> => {
+  for (let i = 0; i < seconds; i++) { jest.advanceTimersByTime(1_000); for (let turn = 0; turn < 20; turn++) await Promise.resolve(); }
+};
+const put = (...entities: Entity[]): void => tell({ type: "change", put: entities, gone: [] });
+
+const pane = (status: Pane["status"], more: Partial<Pane> = {}): Pane => ({ kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status, title: "Fix the shop", folder: "/shop", since: Date.now(), ...more });
+const question = (more: Partial<Question> = {}): Question => ({
+  kind: "question", id: "q1", pane: "p", asked: 1, text: "Do you want to proceed?", about: "bun test", many: false, write: false,
+  options: ["Yes", "Yes, and don't ask again for: bun *", "No, and tell Claude what to do differently"].map((label, i) => ({ id: String(i), label, detail: null })), ...more,
+});
+
+it("calls for a question after ten seconds with a yes and a no, once, and takes that back where the device can when it was answered elsewhere, also over a new start", async () => {
+  const ovis = await start(pane("working"));
+  expect(listening).toBe(false);
+  const phone = await subscribe(ovis, "phone"), safari = await subscribe(ovis, "safari", { over: undefined, language: "ko" }), none = await subscribe(ovis, "none", { wishes: { questions: false, finished: "off", failed: false } });
+  put(pane("blocked"), question());
+  await pass(8);
+  expect(phone).toEqual([]);
+  await pass(4);
+  const call = { kind: "call" as const, language: "en" as const, tag: "p", mark: expect.any(String), pane: "p", title: "Fix the shop", text: "Do you want to proceed?\nbun test", question: "q1", buttons: [{ option: "0", label: "Yes" }, { option: "2", label: "No" }] };
+  expect(phone).toEqual([call]);
+  expect(safari).toMatchObject([{ buttons: [{ label: "예" }, { label: "아니요" }] }]);
+  // the same question has another id after a new start of Ovis, and is not told again
+  await start(pane("blocked"), question({ id: "q2" }));
+  await pass(60);
+  expect(phone).toHaveLength(1);
+  tell({ type: "change", put: [pane("working")], gone: ["question:q2"] });
+  await pass(1);
+  expect(phone.slice(1)).toEqual([{ kind: "over", language: "en", tag: "p", mark: (phone[0] as { mark: string }).mark }]);
+  expect([safari.length, none.length]).toEqual([1, 0]);
+  // answered within the ten seconds: nobody hears anything
+  put(pane("blocked"), question({ about: "ls" }));
+  await pass(5);
+  tell({ type: "change", put: [pane("working")], gone: ["question:q1"] });
+  await pass(60);
+  expect(phone).toHaveLength(2);
+});
+
+it("lets nobody answer from an alert what it does not show whole, or what has no plain yes and no", async () => {
+  const ovis = await start(pane("working")), phone = await subscribe(ovis, "phone"), watcher = await subscribe(ovis, "watcher", {}, "w");
+  access = (owner) => owner === "w" ? "watch" : "all";
+  const options = (...labels: string[]) => ({ options: labels.map((label, i) => ({ id: String(i), label, detail: null })) });
+  const cases: [Partial<Question>, string[] | undefined][] = [
+    [{ about: "rm -rf build" }, ["0", "2"]],
+    [{ about: `echo ${"x".repeat(300)}; rm -rf ~` }, []],
+    [{ about: "a\nb\nc\nd" }, []],
+    // what turns the text around, or hides in it
+    [{ about: "ls \u202e fr- mr" }, []],
+    [{ about: null }, []],
+    [{ many: true }, []],
+    [options("Yes, and don't ask again for: bun *", "No"), []],
+    [options("Yes", "Yes, proceed", "No"), []],
+    [options("Red", "Blue"), []],
+    [{ write: true }, []],
+    [{ options: [] }, []],
+  ];
+  for (const [i, [more, buttons]] of cases.entries()) {
+    put(pane("blocked"), question({ id: `c${i}`, ...more }));
+    await pass(12);
+    expect([i, phone.at(-1)]).toEqual([i, expect.objectContaining({ kind: "call", question: `c${i}` })]);
+    expect((phone.at(-1) as { buttons: { option: string }[] }).buttons.map(({ option }) => option)).toEqual(buttons!);
+    expect(watcher.at(-1)).toMatchObject({ kind: "call", buttons: [] });
+    tell({ type: "change", put: [pane("working")], gone: [`question:c${i}`] });
+  }
+});
+
+it("calls for the end of a long turn and for an error, not for what was there before, is muted, or while somebody uses Ovis", async () => {
+  const ovis = await start(), phone = await subscribe(ovis, "phone"), always = await subscribe(ovis, "always", { wishes: { questions: true, finished: "always", failed: true } });
+  tell({ type: "all", entities: [pane("working"), pane("working", { id: "short" }), pane("working", { id: "muted" })] });
+  await pass(30);
+  put(pane("done", { id: "short", said: "Hi" }));
+  await pass(12);
+  expect([phone.length, always.length]).toEqual([0, 1]);
+  await pass(50);
+  put(pane("done", { said: "All tests pass." }), pane("done", { id: "muted", quiet: true }));
+  await pass(55);
+  expect(phone).toEqual([]);
+  await pass(10);
+  expect(phone).toEqual([{ kind: "call", language: "en", tag: "p", mark: expect.any(String), pane: "p", title: "Fix the shop", text: "All tests pass." }]);
+  busy = true;
+  put(pane("done", { failed: true }));
+  await pass(120);
+  expect(phone).toHaveLength(1);
+  await pass(200);
+  expect(phone).toHaveLength(2);
+  busy = false;
+  await start(pane("done", { id: "old" }));
+  await pass(120);
+  expect(phone).toHaveLength(2);
+});
+
+it("tries again while the push service is busy, and lets go of a device that is gone, was locked out, or ends it", async () => {
+  const ovis = await start(pane("working")), phone = await subscribe(ovis, "phone", {}, "d1");
+  status = 503;
+  put(pane("blocked"), question());
+  await pass(13);
+  status = 201;
+  await pass(12);
+  expect([phone.length, posts.length]).toEqual([1, 3]);
+  expect(posts[0]!.headers).toMatchObject({ Urgency: "high", TTL: "43200", Topic: expect.stringMatching(/^[\w-]{32}$/) });
+  access = () => null;
+  tell({ type: "change", put: [pane("working")], gone: ["question:q1"] });
+  await pass(5);
+  expect(posts).toHaveLength(3);
+  // let in again, as after a list of devices that could not be read for a while
+  access = () => "all";
+  await pass(60);
+  ovis.push.unsubscribe("https://push.example/phone", "d2");
+  expect(ovis.push.devices()).toHaveLength(1);
+  status = 410;
+  put(pane("blocked"), question({ about: "ls" }));
+  await pass(12);
+  expect(ovis.push.devices()).toEqual([]);
+  await pass(1);
+  expect(listening).toBe(false);
+  expect(ovis.push.subscribe(browsers[0]!.device, null)).toBe("gone");
+  // the way into the PC's own network
+  for (const endpoint of ["http://push.example/x", "https://192.168.0.1/admin", "https://[::1]/", "https://2130706433/", "https://router/", "https://printer.local/"]) expect(ovis.push.subscribe({ ...browser("x").device, endpoint }, null)).toBe("invalid");
+});
