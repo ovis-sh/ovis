@@ -193,7 +193,7 @@ export class TerminalBox {
   toEnd(): void {
     this.#touch?.stop();
     this.view.toEnd();
-    if (this.#jumped) return this.#finder.toEnd();
+    if (this.#finder.drop() || this.#jumped) return this.#finder.toEnd();
     const { left, top, width, height } = this.box.getBoundingClientRect(), at = { clientX: left + width / 2, clientY: top + height / 2 };
     for (let left = this.#up; left > 0; left--) this.view.wheel(1, at);
     this.#up = 0;
@@ -237,7 +237,7 @@ export class TerminalBox {
   #typed(bytes: Uint8Array<ArrayBuffer>, mouse: boolean): void {
     if (this.#closed) return void this.line.type(bytes, false);
     // who types looks at the newest line, and what still glides would leave it
-    if (!mouse) this.#touch?.stop();
+    if (!mouse) { this.#touch?.stop(); this.#finder.drop(); }
     if (!this.line.type(bytes, this.#shown.question !== null)) return;
     const [, turned, page] = this.opened.keeps ? [] : WHEEL.exec(new TextDecoder().decode(bytes)) ?? [];
     if (turned || page) this.#up = Math.max(0, this.#up + (turned === "4" || page === "5" ? 1 : -1) * (page ? Math.ceil(this.view.rows / HERDR_MOUSE_SCROLL_LINES) : 1));

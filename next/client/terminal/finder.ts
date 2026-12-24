@@ -36,6 +36,8 @@ export class Finder {
   #turn = 0;
   /** What is asked is for nothing once nobody looks for it any more: it would move the lines under everybody. */
   #over = new AbortController();
+  /** How much is asked and not answered. */
+  #open = 0;
 
   /** `behind`: so many lines are further down than what the runtime shows now. */
   constructor(private readonly view: TerminalView, private readonly keeps: boolean, private readonly url: string, private readonly tells: { count(count: Count): void; behind(lines: number): void }) {}
@@ -89,11 +91,19 @@ export class Finder {
     this.end();
   }
 
-  /** Nothing is marked any more. */
-  end(): void {
+  /** What is still asked moves nothing any more. Whether there was something. */
+  drop(): boolean {
+    if (!this.#open) return false;
     this.#turn++;
     this.#over.abort();
     this.#over = new AbortController();
+    this.tells.count(null);
+    return true;
+  }
+
+  /** Nothing is marked any more. */
+  end(): void {
+    this.drop();
     clearTimeout(this.#looking);
     this.#looking = undefined;
     this.#text = "";
@@ -108,14 +118,15 @@ export class Finder {
 
   #ask(asked: Find): Promise<Found | null> {
     const { signal } = this.#over;
+    this.#open++;
     const answer = this.#asked.then(async () => {
-      if (signal.aborted) return null;
       try {
+        if (signal.aborted) return null;
         const answer = await fetch(this.url, { method: "POST", signal, headers: { "content-type": "application/json" }, body: JSON.stringify(asked) });
         const found = answer.ok ? Found.parse(await answer.json()) : null;
         if (found && !signal.aborted) this.tells.behind(found.behind);
         return found;
-      } catch { return null; }
+      } catch { return null; } finally { this.#open--; }
     });
     this.#asked = answer;
     return answer;
