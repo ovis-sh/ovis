@@ -55,7 +55,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   const branchesOf = (pc: PcView): Branch[] => treeOf(workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0));
   /** A folder that is found by its own name or branch brings its worktrees along, and their agents. */
   const along = new Set(word ? pcs.flatMap(branchesOf).filter(({ workspace }) => [workspace.name, workspace.branch, pullOf(workspace)].some((text) => text?.toLowerCase().includes(word))).flatMap(({ under }) => under) : []);
-  const fits = ({ pc, workspace, pane }: Place): boolean => !word || along.has(workspace) || [pane.title, pane.topic, tabOf(pc, pane)?.name, pane.agent?.name, workspace.name, workspace.branch, pullOf(workspace), pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
+  const fits = ({ pc, workspace, pane }: Place): boolean => !word || along.has(workspace) || [pane.title, pane.topic, tabOf(pc, pane)?.name, pane.agent?.name, workspace.name, workspace.branch, pullOf(workspace), pc.name].some((text) => text?.toLowerCase().includes(word));
   const placesOf = (pc: PcView, workspace: Workspace): Place[] => panesOf(pc, workspace).map((pane) => ({ pc, workspace, pane })).filter(fits);
   const places = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => placesOf(pc, workspace)));
   /** Finished and looked at on this device is as good as at rest. */
@@ -121,7 +121,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
         {trees.map(({ pc, branches }) => {
           const shut = many && !word && !isOpen(`pc:${pc.address}`);
           return branches.length > 0 && <section key={pc.address} className="pc mb-2">
-            {many && <h2><Fold open={!shut} onClick={() => fold(`pc:${pc.address}`)}><Monitor size={14} className="flex-none" /><span className="truncate">{pcOf(pc)?.name}</span>
+            {many && <h2><Fold open={!shut} onClick={() => fold(`pc:${pc.address}`)}><Monitor size={14} className="flex-none" /><span className="truncate">{pc.name}</span>
               {!isOn(pc) && pc.seen !== null && <small className="ml-auto truncate font-normal">{t.lastSeen(clock(pc.seen))}</small>}</Fold></h2>}
             {!shut && <ul className={isOn(pc) ? "" : "opacity-60"}>{branches.map(({ workspace, under }) => {
               const key = `${pc.address}|${workspace.id}`, open = word !== "" || isOpen(key);
@@ -211,13 +211,13 @@ function Connections({ pcs }: { pcs: readonly PcView[] }) {
   const rank = (pc: PcView): number => isOn(pc) ? 1 : pc.connection === "connecting" ? 2 : 0;
   for (const pc of [...pcs].sort((a, b) => rank(a) - rank(b))) {
     const entity = pcOf(pc);
-    const why = isOn(pc) ? entity?.problem && t.runtimeSilent(entity.runtime) : pc.connection === "connecting" ? t.connecting : t.noConnection;
+    const why = isOn(pc) ? entity?.problem && t.runtimeSilent(entity.runtime) : t.connection[pc.connection];
     if (why) said.set(why, [...said.get(why) ?? [], pc]);
   }
   // of several PCs each says it at its name
-  const last = ([pc, other]: PcView[]): string => !other && !isOn(pc!) && pc!.seen !== null ? ` · ${t.lastSeen(clock(pc!.seen))}` : "";
+  const last = ([pc, other]: PcView[]): string => !other && pc!.connection === "lost" && !pc!.brief && pc!.seen !== null ? ` · ${t.lastSeen(clock(pc!.seen))}` : "";
   return <p className="connections absolute inset-0 flex flex-col justify-center bg-chrome px-1 text-xs/tight text-notice empty:hidden" role="status">{[...said].map(([why, those]) => (
-    <span key={why} className="line-clamp-1 only:line-clamp-2">{why}{pcs.length > 1 && <>: <b className="font-medium">{those.map((pc) => pcOf(pc)?.name ?? pc.address).join(", ")}</b></>}{last(those)}</span>
+    <span key={why} className="line-clamp-1 only:line-clamp-2">{why}{pcs.length > 1 && <>: <b className="font-medium">{those.map((pc) => pc.name).join(", ")}</b></>}{last(those)}</span>
   ))}</p>;
 }
 

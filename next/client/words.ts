@@ -2,7 +2,7 @@ import { settings } from "./settings.ts";
 
 /** Every word a person reads, in the languages there are. A new language is one more of these; what is missing is English. */
 const en = {
-  noConnection: "No connection", connecting: "Connecting…", lastSeen: (when: string) => `Last seen ${when}`,
+  connection: { connecting: "Connecting…", live: "Connected", lost: "No connection", signed_out: "No connection", update: "Update Ovis there to see it here", refused: "Does not let this PC in any more" }, lastSeen: (when: string) => `Last seen ${when}`,
   signIn: "Sign in to this PC first.", openOvis: "Open Ovis", runtimeSilent: (what: string) => `${what} does not answer. Trying again.`,
   workspaces: "Workspaces", worktreesOf: (name: string) => `Worktrees of ${name}`, agents: "Agents", hideList: "Hide workspace list", showList: "Show workspace list", listWidth: "Width of the list. Drag it, or double-click to put it back", agentsHeight: "Height of the agents. Drag it, or double-click to put it back", ready: (n: number) => `+${n} ready`, nothingOpen: "Nothing is open on this PC.",
   nothingFound: "Nothing found.", search: "Search", settings: "Settings", back: "Back", backWaiting: (n: number) => `Back, ${n} waiting elsewhere`,
@@ -29,7 +29,7 @@ const en = {
   more: "More", nextWaiting: "Open the next one that waits", toFace: { terminal: "Switch to the terminal", chat: "Switch to the chat" }, copyLink: "Copy link", openInOld: "Open in the old Ovis",
   openPull: (n: number) => `Open pull request #${n}`, pullState: { failing: "Checks fail", changes: "Changes requested", pending: "Checks are running", open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" },
   memory: "Memory", disk: "Disk", load: "Load", loadOf: (name: string) => `What ${name} has to do`, loadAverage: "On average over 1, 5 and 15 minutes", cores: (n: number) => n === 1 ? "1 core" : `${n} cores`, upFor: (time: string) => `up for ${time}`,
-  connected: "Connected", needYou: (n: number) => n === 1 ? "1 needs you" : `${n} need you`,
+  needYou: (n: number) => n === 1 ? "1 needs you" : `${n} need you`,
   // the note on top
   news: "News from other panes", yes: "Yes", no: "No", view: "View", others: (n: number) => `${n} more`,
   // the question card
@@ -86,7 +86,7 @@ const en = {
 export type Words = typeof en;
 
 const ko: Words = {
-  noConnection: "연결 안 됨", connecting: "연결하는 중…", lastSeen: (when) => `${when}에 마지막으로 봄`,
+  connection: { connecting: "연결하는 중…", live: "연결됨", lost: "연결 안 됨", signed_out: "연결 안 됨", update: "여기서 보려면 그 PC의 Ovis를 업데이트하세요", refused: "이 PC를 더는 들여보내지 않아요" }, lastSeen: (when) => `${when}에 마지막으로 봄`,
   signIn: "먼저 이 PC에 로그인하세요.", openOvis: "Ovis 열기", runtimeSilent: (what) => `${what}가 대답하지 않아요. 다시 해 보는 중이에요.`,
   workspaces: "워크스페이스", worktreesOf: (name) => `${name}의 워크트리`, agents: "에이전트", hideList: "워크스페이스 목록 숨기기", showList: "워크스페이스 목록 보이기", listWidth: "목록 너비. 끌어서 바꾸고, 두 번 누르면 처음대로", agentsHeight: "에이전트 칸 높이. 끌어서 바꾸고, 두 번 누르면 처음대로", ready: (n) => `+${n} 준비됨`, nothingOpen: "이 PC에 열린 것이 없어요.",
   nothingFound: "찾은 것이 없어요.", search: "찾기", settings: "설정", back: "뒤로", backWaiting: (n) => `뒤로, 다른 곳에서 ${n}개가 기다려요`,
@@ -113,7 +113,7 @@ const ko: Words = {
   more: "더 보기", nextWaiting: "다음 응답 필요 패널 열기", toFace: { terminal: "터미널로 바꾸기", chat: "채팅으로 바꾸기" }, copyLink: "링크 복사", openInOld: "이전 Ovis에서 열기",
   openPull: (n) => `PR #${n} 열기`, pullState: { failing: "검사 실패", changes: "수정 요청됨", pending: "검사 중", open: "열림", draft: "초안", merged: "병합됨", closed: "닫힘" },
   memory: "메모리", disk: "디스크", load: "부하", loadOf: (name) => `${name}의 상태`, loadAverage: "1분, 5분, 15분 평균", cores: (n) => `코어 ${n}개`, upFor: (time) => `켜진 지 ${time}`,
-  connected: "연결됨", needYou: (n) => `응답 필요 ${n}개`,
+  needYou: (n) => `응답 필요 ${n}개`,
   news: "다른 패널의 소식", yes: "예", no: "아니요", view: "보기", others: (n) => `외 ${n}개`,
   grants: { once: "이번만", always: "계속 허용", deny: "거부" }, orOwnWords: "또는 직접 답변 입력",
   typeNumber: (range) => `${range} 중 하나를 입력…`, typeNumberOrWords: (range) => `${range} 또는 직접 답변 입력…`, typeNumbers: "고른 번호를 입력하세요. 예: 1 3", typeAnswer: "답변 입력…",

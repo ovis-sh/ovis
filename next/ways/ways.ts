@@ -1101,6 +1101,21 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.locator(".connections").getByText(/^No connection: 맥미니, 호스트해치/));
   } },
 
+  "one connection tells of every PC, also why one is away": { async walk({ page, pcs, open }) {
+    const asked: string[] = [];
+    page.on("request", (request) => { if (request.url().includes("/v1/events")) asked.push(request.url()); });
+    pcs.get("hatch")!.old = true;
+    await open("/next/");
+    await see(page.getByText("cli-tools"));
+    await see(page.locator(".connections").getByText(/^Update Ovis there to see it here: 호스트해치$/));
+    pcs.get("mini")!.off = true;
+    pcs.get("mini")!.cut();
+    await see(page.locator(".connections").getByText(/^No connection: 맥미니 · Last seen/));
+    pcs.get("hatch")!.old = false;
+    await see(page.getByText("landing"));
+    equal(asked.length, 1);
+  } },
+
   "a browser that lets the page store nothing shows the list all the same": { async walk({ page, open }) {
     await page.addInitScript(() => { for (const name of ["localStorage", "indexedDB"]) Object.defineProperty(globalThis, name, { get() { throw new DOMException("denied", "SecurityError"); } }); });
     await open("/next/");

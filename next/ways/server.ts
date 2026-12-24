@@ -39,6 +39,8 @@ export class ScriptedPc {
   watch = false;
   /** Off: every request ends without an answer. */
   off = false;
+  /** Its Ovis is from before /v1. */
+  old = false;
   /** Hung: nothing is answered or said, and nothing closes either. */
   hung = false;
   /** Loses the next so many: the answer to one that types, after it was carried out, or the word that a pane was looked at. */
@@ -95,10 +97,10 @@ export class ScriptedPc {
   /** Every open connection ends, as in a tunnel; `off` keeps new ones out. */
   cut(): void { for (const reader of [...this.#readers]) reader.end(); }
 
-  async fetch(request: Request, path: string, query: URLSearchParams): Promise<Response> {
+  async fetch(request: Request, path: string, query: URLSearchParams, behind: ReadonlyMap<string, ScriptedPc>): Promise<Response> {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
-    if (path === "/v1/events") return this.#events();
+    if (path === "/v1/events") return this.#events(query.has("others") ? behind : new Map());
     if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
     if (path === "/v1/load") return Response.json(this.load);
     // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go
@@ -215,20 +217,39 @@ export class ScriptedPc {
     });
   }
 
-  #events(): Response {
-    const encoder = new TextEncoder();
-    let reader: { tell(event: Event): void; end(): void }, pulse: ReturnType<typeof setInterval>;
-    const readers = this.#readers;
+  /** What it tells, and what each PC `behind` it does. */
+  #events(behind: ReadonlyMap<string, ScriptedPc>): Response {
+    const encoder = new TextEncoder(), ends: (() => void)[] = [];
+    let end = (): void => {};
     return new Response(new ReadableStream<Uint8Array>({
       start: (stream) => {
         const tell = (event: Event): void => stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
-        reader = { tell, end: () => { clearInterval(pulse); readers.delete(reader); stream.close(); } };
-        pulse = setInterval(() => { if (!this.hung) stream.enqueue(encoder.encode(":\n\n")); }, 1_000);
-        readers.add(reader);
-        tell({ type: "all", entities: [...this.entities.values()], ...this.watch && { watch: true } });
+        const pulse = setInterval(() => { if (!this.hung) stream.enqueue(encoder.encode(":\n\n")); }, 1_000);
+        end = () => { clearInterval(pulse); for (const leave of ends) leave(); };
+        ends.push(this.#listen({ tell, end: () => { end(); stream.close(); } }));
+        for (const [id, pc] of behind) if (pc !== this) {
+          let away: "" | "on" | "off" | "update" = "", leave = (): void => {};
+          const look = (): void => {
+            const now = pc.old ? "update" as const : pc.off || pc.hung ? "off" as const : "on" as const;
+            if (now === away) return;
+            away = now;
+            leave();
+            if (now === "on") leave = pc.#listen({ tell: (event) => tell({ ...event, pc: id, ...event.type === "all" && this.watch && { watch: true } } as Event), end: () => { leave(); tell({ type: "away", pc: id, why: away = "off" }); } });
+            else tell({ type: "away", pc: id, why: now });
+          };
+          look();
+          const looks = setInterval(look, 100);
+          ends.push(() => { clearInterval(looks); leave(); });
+        }
       },
-      cancel: () => { clearInterval(pulse); readers.delete(reader); },
+      cancel: () => end(),
     }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+  }
+
+  #listen(reader: { tell(event: Event): void; end(): void }): () => void {
+    this.#readers.add(reader);
+    reader.tell({ type: "all", entities: [...this.entities.values()], ...this.watch && { watch: true } });
+    return () => { this.#readers.delete(reader); };
   }
 
   #tell(event: Event): void { for (const reader of this.#readers) reader.tell(event); }
@@ -241,7 +262,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
     async fetch(request) {
       const { pathname, searchParams } = new URL(request.url);
       const [, other, path] = /^(?:\/pc\/([^/]+))?(\/v1\/.*)$/.exec(pathname) ?? [];
-      if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams) ?? new Response(null, { status: 502 });
+      if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams, pcs()) ?? new Response(null, { status: 502 });
       // the first one hands out the page too
       if (pcs().get("")!.off) return new Response(null, { status: 502 });
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));

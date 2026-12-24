@@ -6,58 +6,39 @@ import { HOME } from "./way.ts";
 
 const KEEP_EVERY_MS = 1_000;
 
-/** Every PC of the list, each on a connection of its own: one that is off takes nothing from the others. */
+/** Every PC of the list, and what is kept of each between two visits. */
 export class Pcs {
-  #connections = new Map<string, PcConnection>();
-  #views: readonly PcView[] = [];
-  #changed = new Set<() => void>();
+  readonly #connection: PcConnection;
   #keeping: ReturnType<typeof setTimeout> | undefined;
   /** How old what was written last is: a tab that has heard nothing since has nothing to write, and another one may. */
-  #written = new Map<string, number>();
+  #written: Map<string, number>;
 
-  /** `before` is what was kept of each PC, by its address. The PC the page came from leads, and names the others. */
-  constructor(private readonly before: Map<string, PcKept>, private readonly usage = false) { this.#look(); }
+  /** `before` is what was kept of each PC, by its address. */
+  constructor(before: Map<string, PcKept>, usage = false) {
+    this.#written = new Map([...before].map(([address, { seen }]) => [address, seen]));
+    this.#connection = new PcConnection("", undefined, before, usage);
+    this.subscribe(() => { this.#keeping ??= setTimeout(this.keepNow, KEEP_EVERY_MS); });
+  }
 
-  readonly views = (): readonly PcView[] => this.#views;
-  readonly subscribe = (changed: () => void): (() => void) => {
-    this.#changed.add(changed);
-    return () => { this.#changed.delete(changed); };
-  };
-
-  wake(): void { for (const connection of this.#connections.values()) connection.wake(); }
+  readonly views = (): readonly PcView[] => this.#connection.views();
+  readonly subscribe = (changed: () => void): (() => void) => this.#connection.subscribe(changed);
+  wake(): void { this.#connection.wake(); }
 
   /** Writes down what the PCs show, at once: a page put away may never come back. */
   keepNow = (): void => {
     clearTimeout(this.#keeping);
     this.#keeping = undefined;
-    for (const { address, entities, seen, watch } of this.#views) {
-      if (seen === null || seen === (this.#written.get(address) ?? this.before.get(address)?.seen)) continue;
+    const views = this.views();
+    for (const { address, entities, seen, watch } of views) {
+      if (seen === null || seen === this.#written.get(address)) continue;
       this.#written.set(address, seen);
       void keep(`pc:${address}`, { entities: [...entities.values()], seen, watch } satisfies PcKept);
     }
-  };
-
-  #look = (): void => {
-    const own = this.#open("");
-    const addresses = ["", ...(pcOf(own.view())?.others ?? []).map(({ id }) => `/pc/${encodeURIComponent(id)}`)];
-    for (const [address, connection] of this.#connections) if (!addresses.includes(address)) {
-      connection.close();
-      for (const known of [this.#connections, this.#written, this.before]) known.delete(address);
+    for (const address of this.#written.keys()) if (!views.some((view) => view.address === address)) {
+      this.#written.delete(address);
       void keep(`pc:${address}`, undefined);
     }
-    this.#views = addresses.map((address) => this.#open(address).view());
-    this.#keeping ??= setTimeout(this.keepNow, KEEP_EVERY_MS);
-    for (const changed of this.#changed) changed();
   };
-
-  #open(address: string): PcConnection {
-    const open = this.#connections.get(address);
-    if (open) return open;
-    const connection = new PcConnection(address, undefined, this.before.get(address), this.usage);
-    this.#connections.set(address, connection);
-    connection.subscribe(this.#look);
-    return connection;
-  }
 }
 
 export const pcOf = ({ entities }: PcView): Pc | undefined => entities.get("pc") as Pc | undefined;
