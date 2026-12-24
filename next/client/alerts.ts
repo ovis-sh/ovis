@@ -15,8 +15,8 @@ const TAKES_BACK = "userAgentData" in navigator;
 /** What to be told of. Who had them off in the old client and turns them on here gets the usual ones. */
 const WISHES: AlertDevice["wishes"] = settings.alerts ? { questions: settings.alerts.question || settings.alerts.permission, finished: settings.alerts.done, failed: settings.alerts.error } : { questions: true, finished: "long", failed: true };
 
-/** What the PC was told, for the worker: a browser may give the device a new address while no page is open. */
-const DEVICE = "ovis-next-alerts";
+/** What the PC was told, for the worker, in the cache it has: a browser may give the device a new address while no page is open. */
+const kept = (): Promise<Cache> => caches.open("ovis-next");
 const READY_MS = 10_000;
 
 const where = (endpoint = ""): string => `/v1/alerts${endpoint && `?endpoint=${encodeURIComponent(endpoint)}`}`;
@@ -31,10 +31,13 @@ export async function turnOn(): Promise<boolean> {
   return canAlert() && await Notification.requestPermission() === "granted" && inTurn(subscribe);
 }
 
+/** This client's own worker once it is ready. Where it was never made, the browser would hand out that of the old client, with the old client's alerts. */
+const worker = (): Promise<ServiceWorkerRegistration> => navigator.serviceWorker.register("/next/sw.js").then(() => navigator.serviceWorker.ready);
+
 async function subscribe(): Promise<boolean> {
   // one that is not allowed or never gets ready would leave the button without a word
   const late = new Promise<never>((_, reject) => { setTimeout(() => reject(new Error("The service worker is not ready")), READY_MS); });
-  const [{ pushManager }, answer] = await Promise.all([Promise.race([navigator.serviceWorker.ready, late]), fetch(where())]);
+  const [{ pushManager }, answer] = await Promise.all([Promise.race([worker(), late]), fetch(where())]);
   if (!answer.ok) throw new Error(`The PC has no alerts: ${answer.status}`);
   const { key } = await answer.json() as AlertKey;
   let subscription = await pushManager.getSubscription();
@@ -47,7 +50,7 @@ async function subscribe(): Promise<boolean> {
     const { ok, status } = await fetch(where(), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(device) });
     if (ok) {
       remember(ON, "on");
-      await (await caches.open(DEVICE)).put(where(), new Response(JSON.stringify(device)));
+      await (await kept()).put(where(), new Response(JSON.stringify(device)));
       return true;
     }
     if (status !== 410) throw new Error(`The PC did not take this device: ${status}`);
@@ -59,8 +62,8 @@ async function subscribe(): Promise<boolean> {
 
 export const turnOff = (): Promise<void> => inTurn(async () => {
   remember(ON, "off");
-  await caches.delete(DEVICE);
-  const subscription = await (await navigator.serviceWorker.getRegistration("/next/"))?.pushManager.getSubscription();
+  await (await kept()).delete(where());
+  const own = await navigator.serviceWorker.getRegistration("/next/"), subscription = own?.scope.endsWith("/next/") ? await own.pushManager.getSubscription() : null;
   if (!subscription) return;
   // a PC that is off finds the address gone when it uses it next
   await Promise.all([subscription.unsubscribe(), fetch(where(subscription.endpoint), { method: "DELETE" }).catch(() => {})]);
@@ -89,6 +92,10 @@ export function tellHere(): void {
     used = Date.now();
     if (timer === undefined) tell();
   };
+  // who comes back within the time is here still, before any touch
+  const back = (): void => { if (timer === undefined) tell(); };
+  window.addEventListener("focus", back);
+  document.addEventListener("visibilitychange", back);
   for (const kind of ["keydown", "pointerdown", "pointermove", "wheel"]) window.addEventListener(kind, use, { capture: true, passive: true });
   tell();
 }

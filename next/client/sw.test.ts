@@ -17,7 +17,7 @@ beforeEach(() => {
     addEventListener: (name: string, handler: Handler) => { handlers[name] = handler; },
     clients: { matchAll: async () => pages, openWindow: async (url: string) => { opened.push(url); } },
     registration: {
-      pushManager: { subscribe: async ({ applicationServerKey }: { applicationServerKey: string }) => ({ toJSON: () => ({ endpoint: "https://push/new", keys: { auth: `for ${applicationServerKey}` } }) }) },
+      pushManager: { getSubscription: async () => ({ unsubscribe: async () => { opened.push("unsubscribed"); } }), subscribe: async ({ applicationServerKey }: { applicationServerKey: string }) => ({ toJSON: () => ({ endpoint: "https://push/new", keys: { auth: `for ${applicationServerKey}` } }) }) },
       getNotifications: async ({ tag }: { tag?: string } = {}) => standing().filter((one) => tag === undefined || one.tag === tag),
       showNotification: async (title: string, options: Omit<Shown, "title">) => {
         for (const old of standing()) if (old.tag === options.tag) old.closed = true;
@@ -26,7 +26,7 @@ beforeEach(() => {
     },
   };
   const ask = async (path: string, { body }: { body: string } = { body: "null" }): Promise<Response> => { asked.push({ path, body: JSON.parse(body) as Record<string, unknown> }); return answer(); };
-  runInNewContext(source, { self, URL, crypto, caches: { open: async () => ({ match: async () => told && Response.json(told) }) }, location: { origin: "https://pc" }, fetch: ask, setTimeout: (go: () => void) => setTimeout(go, 0) });
+  runInNewContext(source, { self, URL, crypto, AbortSignal, caches: { open: async () => ({ match: async () => told && Response.json(told) }) }, location: { origin: "https://pc" }, fetch: ask, setTimeout: (go: () => void) => setTimeout(go, 0) });
 });
 
 const happen = async (name: string, event: object): Promise<void> => { let done: unknown; handlers[name]!({ ...event, waitUntil: (work: unknown) => { done = work; } }); await done; };
@@ -87,4 +87,9 @@ it("tells the PC the new address a browser gave this device, with the wishes it 
   told = { endpoint: "https://push/old", keys: { auth: "old" }, language: "ko" };
   await happen("pushsubscriptionchange", {});
   expect(asked.at(-1)).toEqual({ path: "/v1/alerts", body: { endpoint: "https://push/new", keys: { auth: "for k" }, language: "ko" } });
+  // turned off while it was under way
+  asked = [];
+  answer = () => { told = null; return Response.json({ key: "k" }); };
+  await happen("pushsubscriptionchange", {});
+  expect([asked.length, opened]).toEqual([1, ["unsubscribed"]]);
 });

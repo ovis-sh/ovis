@@ -3,6 +3,8 @@ const PAGE = "/next/";
 /** So long the PC may take before the kept page is shown instead. */
 const PATIENCE_MS = 1_500;
 const cache = caches.open("ovis-next");
+/** Under this name it has what the PC was told of this device for its alerts (next/client/alerts.ts). */
+const DEVICE = "/v1/alerts";
 
 // the page that installs this one came past it, so it is read once more: here, for while it activates every page waits
 self.addEventListener("install", (event) => { event.waitUntil(fetch(PAGE).then(keep).catch(() => {}).then(() => self.skipWaiting())); });
@@ -56,7 +58,7 @@ async function keepPage(answer) {
   await Promise.all([...named].map((path) => all.add(path).catch(() => {})));
   await all.put(PAGE, answer);
   // letters stay: they are many files, and the same in the next page
-  for (const { url } of await all.keys()) if (!url.endsWith(".woff2") && ![PAGE, ...files, ...named].includes(new URL(url).pathname)) await all.delete(url);
+  for (const { url } of await all.keys()) if (!url.endsWith(".woff2") && ![PAGE, DEVICE, ...files, ...named].includes(new URL(url).pathname)) await all.delete(url);
 }
 
 // ── Alerts (next/server/alerts.ts sends them, `Alert` in next/protocol/v1.ts says what is in one) ─────────────────────
@@ -80,11 +82,27 @@ self.addEventListener("notificationclick", (event) => {
 /** The browser gave this device a new address, perhaps while no page is open: the PC is told as the page told it (next/client/alerts.ts). */
 self.addEventListener("pushsubscriptionchange", (event) => { event.waitUntil(moved(event)); });
 async function moved({ newSubscription }) {
-  const told = await (await caches.open("ovis-next-alerts")).match("/v1/alerts");
+  const told = await (await cache).match(DEVICE);
   if (!told) return;
   const { key } = await (await fetch("/v1/alerts")).json();
   const { endpoint, keys } = (newSubscription ?? await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })).toJSON();
-  await fetch("/v1/alerts", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...await told.json(), endpoint, keys }) });
+  // somebody turned them off meanwhile
+  if (!await (await cache).match(DEVICE)) return void await (await self.registration.pushManager.getSubscription())?.unsubscribe();
+  // where it does not get there, the next page that opens tells it
+  await reach("/v1/alerts", "PUT", { ...await told.json(), endpoint, keys });
+}
+
+/** What the PC answers, asked again where it does not, for a phone that was asleep has no network yet; null where it never did. */
+async function reach(path, method, wanted) {
+  const body = JSON.stringify(wanted);
+  for (const wait of [0, 2_000, 5_000]) {
+    await new Promise((resolve) => { setTimeout(resolve, wait); });
+    try {
+      const said = await fetch(path, { method, headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(10_000) });
+      if (said.status < 500) return { ok: said.ok, text: await said.text() };
+    } catch { /* once more */ }
+  }
+  return null;
 }
 
 const windows = async () => (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter(({ url }) => `${new URL(url).pathname}/`.startsWith(PAGE));
@@ -112,18 +130,10 @@ async function takeBack(alert) {
 
 /** Answers from the alert. Whoever does not hear that it arrived is told so. */
 async function answer(alert, option) {
-  const words = ALERT_WORDS[alert.language], body = JSON.stringify({ request: crypto.randomUUID(), question: alert.question, options: [option], text: null });
-  // a phone that was asleep has no network yet; the PC knows a request that it had before
-  for (const wait of [0, 2_000, 5_000]) {
-    await new Promise((resolve) => { setTimeout(resolve, wait); });
-    try {
-      const said = await fetch(`/v1/panes/${encodeURIComponent(alert.pane)}/answer`, { method: "POST", headers: { "content-type": "application/json" }, body });
-      if (said.status >= 500) continue;
-      const result = said.ok ? (await said.json()).result : "unclear";
-      return result === "delivered" ? undefined : unanswered(alert, result === "gone" ? words.gone : words.unsure);
-    } catch { /* once more */ }
-  }
-  await unanswered(alert, words.unsure);
+  // the PC knows a request that it had before
+  const said = await reach(`/v1/panes/${encodeURIComponent(alert.pane)}/answer`, "POST", { request: crypto.randomUUID(), question: alert.question, options: [option], text: null });
+  const result = said?.ok ? JSON.parse(said.text).result : "unclear", words = ALERT_WORDS[alert.language];
+  if (result !== "delivered") await unanswered(alert, result === "gone" ? words.gone : words.unsure);
 }
 async function unanswered(alert, body) {
   // what the pane calls for now says more
