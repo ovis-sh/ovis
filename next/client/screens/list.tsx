@@ -148,7 +148,8 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
           {wanted !== null ? <input ref={field} autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={(event) => setWanted(event.target.value)}
             onKeyDown={({ key, nativeEvent }) => {
-              const found = everyone[0] ?? places[0], opens = key === "Enter" && !nativeEvent.isComposing && nativeEvent.keyCode !== 229 && word !== "" && found;
+              if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
+              const found = everyone[0] ?? places[0], opens = key === "Enter" && word !== "" && found;
               if (opens) go(linkTo(found.pc, found.pane.id));
               if (opens || key === "Escape") setWanted(null);
             }} />
@@ -204,6 +205,8 @@ function State({ place, status, sent }: { place: Place; status: Status; sent: re
 
 /** The part of an account's allowance that is left, of the window that ends it first. */
 function Left({ limit }: { limit: Limit }) {
+  // nothing is known yet, or no more
+  if (limit.windows.length === 0) return null;
   const left = Math.round(100 * (1 - Math.max(0, ...limit.windows.map(({ used }) => used))));
   return <span className={`flex items-center gap-1 tabular-nums ${left <= 20 ? "text-notice" : ""}`} title={limit.account}><Mark agent={{ id: limit.agent, name: limit.agent }} size={13} />{left}%</span>;
 }

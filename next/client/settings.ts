@@ -34,7 +34,7 @@ export const settings = {
   /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
   quickReplies: Array.isArray(replies) ? replies.filter((text): text is string => typeof text === "string" && text.trim() !== "") : null,
   /** The keys somebody chose for themselves, by the old client's names; null where they want none. */
-  keys: (typeof own === "object" && own !== null ? own : {}) as Readonly<Record<string, string | null | undefined>>,
+  keys: Object.fromEntries(Object.entries(typeof own === "object" && own !== null ? own : {}).filter((key): key is [string, string | null] => key[1] === null || typeof key[1] === "string")) as Readonly<Record<string, string | null | undefined>>,
   chatFontSize: typeof size === "number" && size >= 9 && size <= 40 ? size : null,
 };
 

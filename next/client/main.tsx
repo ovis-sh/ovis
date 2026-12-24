@@ -53,7 +53,7 @@ function App({ all, outbox, drafts, read }: { all: Pcs } & Pick<ScreenProps, "ou
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
   const chosen = at["pane"] === undefined ? undefined : `${at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`}|${at["pane"]}`;
   useEffect(() => { if (here && chosen !== undefined) view(chosen); });
-  const waiting = waitingAfter(pcs, chosen)[0];
+  const waiting = waitingAfter(pcs, here && chosen)[0];
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   const list = <List {...given} chosen={chosen} />;
   const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
