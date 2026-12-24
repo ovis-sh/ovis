@@ -8,7 +8,7 @@ import type { Runtime } from "./runtime.ts";
  * A pane's terminal, and the record that agrees with it, where one does; `sure` unless it only did a
  * moment ago, or a fork of it has more of what is there: words said just now, or the pane has gone on in that one.
  */
-interface Found { terminal: string; agent: Agent | undefined; /** Names the program that runs. */ program: string; chat: { conversation: string; records: Records; record: string; sure: boolean } | null }
+interface Found { terminal: string; agent: Agent | undefined; /** Names the program that runs, where that can be told. */ program: string | undefined; chat: { conversation: string; records: Records; record: string; sure: boolean } | null }
 
 export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined }
 
@@ -54,16 +54,16 @@ export class Chats {
 
   async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {
     this.#watched = [pane, ...this.#watched.filter((other) => other !== pane)].slice(0, WATCHED);
-    const { terminal, agent, chat, ...found } = await this.find(pane), program = agent?.models && { program: found.program };
+    const { terminal, agent, chat, ...found } = await this.find(pane), program = agent?.models && found.program && { program: found.program };
     if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...program };
     const from = chat.conversation !== conversation ? null : after !== undefined ? { after } : before !== undefined ? { before } : null;
     const more = from && await chat.records.read(chat.record, from);
     const { entries, runs, ...ends } = more ?? (await chat.records.read(chat.record))!;
-    return { from: "record", conversation: chat.conversation, fresh: !more, entries, before: ends.before, after: more && from && "before" in from ? null : ends.after, ...before === undefined || !more ? ran(agent, terminal, runs ?? (more ? null : {})) : {}, ...program };
+    return { from: "record", conversation: chat.conversation, fresh: !more, entries, before: ends.before, after: more && from && "before" in from ? null : ends.after, ...before === undefined || !more ? ran(agent, terminal, runs, !more) : {}, ...program };
   }
 
-  /** Names the program that runs in the pane now. */
-  async program(pane: string): Promise<string> {
+  /** Names the program that runs in the pane now, where that can be told. */
+  async program(pane: string): Promise<string | undefined> {
     const [state, running] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane)]);
     return programOf(state && agentOf(state.agent), running.processes[0]?.pid);
   }
@@ -122,10 +122,11 @@ export class Chats {
   }
 }
 
-const programOf = (agent: Agent | null | undefined, pid: number | undefined): string => Bun.hash(`${agent?.id} ${pid}`).toString(36);
+const programOf = (agent: Agent | null | undefined, pid: number | undefined): string | undefined => agent && pid !== undefined ? Bun.hash(`${agent.id} ${pid}`).toString(36) : undefined;
 
-const ran = (agent: Agent | undefined, terminal: string, recorded: Runs | null = {}): { runs?: Runs } => {
-  const runs = agent?.runs?.(terminal, recorded) ?? recorded ?? {};
+/** `whole`: `recorded` is all that the record says, and not only what is new in it. */
+const ran = (agent: Agent | undefined, terminal: string, recorded: Runs = {}, whole = true): { runs?: Runs } => {
+  const runs = whole ? agent?.runs?.(terminal, recorded) ?? recorded : { ...recorded, ...agent?.runs?.(terminal, null) };
   return Object.keys(runs).length > 0 ? { runs } : {};
 };
 

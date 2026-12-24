@@ -43,15 +43,16 @@ export const models: ModelChoice = {
   keeps: true, written,
   change(to) {
     if ("effort" in to) return { words: `/effort ${to.effort}`, done: new RegExp(`⎿ Set effort level to ${to.effort}\\b`) };
-    const { id, name } = modelOf(to.model.replace(/\[1m\]$/, "")), called = `(?:${[to.model, id, name].map(literal).join("|")})`;
+    // one with the greater context is another choice, and is called so
+    const large = to.model.endsWith("[1m]"), { id, name } = modelOf(to.model.replace(/\[1m\]$/, "")), called = `(?:${(large ? [to.model, `${name} (1M context)`] : [id, name]).map(literal).join("|")})`;
     return {
       words: `/model ${to.model}`,
       // with much said already it asks once more. Somebody at the terminal may have asked for another one
       press: (screen) => {
         const asked = question(screen);
-        return asked?.text.startsWith("Switch model?") && new RegExp(`^Yes, switch to ${called}(?![\\w.-])`).test(asked.options[0]?.label ?? "") ? press(screen, { options: ["1"], text: null }) : null;
+        return asked?.text.startsWith("Switch model?") && new RegExp(`^Yes, switch to ${called}(?![\\w.-]| \\(1M)`).test(asked.options[0]?.label ?? "") ? press(screen, { options: ["1"], text: null }) : null;
       },
-      done: new RegExp(`⎿ Set model to \`?${called}(?![\\w-]|\\.\\w)`),
+      done: new RegExp(`⎿ Set model to \`?${called}(?![\\w-]|\\.\\w| \\(1M)`),
     };
   },
 };

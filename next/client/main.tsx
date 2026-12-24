@@ -2,6 +2,7 @@ import "./old.ts";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import type { Pane } from "../protocol/v1.ts";
+import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { Drafts } from "./drafts.ts";
 import { go, onNavigate } from "./go.ts";
@@ -101,6 +102,8 @@ async function start(): Promise<void> {
   document.documentElement.lang = language;
   followTheme();
   followKeyboard();
+  // somebody tapped an alert, which may be while this still starts
+  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith("/next/")) go(data.open); });
   const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open()]);
   const all = new Pcs(before, settings.usage);
 
@@ -117,6 +120,9 @@ async function start(): Promise<void> {
   document.addEventListener("visibilitychange", () => { if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
   window.addEventListener("pagehide", all.keepNow);
   window.addEventListener("online", () => { all.wake(); outbox.wake(); });
+
+  tellHere();
+  void stayOn().catch((error: unknown) => { console.warn(error); });
 
   const news = new News(all, outbox);
   createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
