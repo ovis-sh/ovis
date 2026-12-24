@@ -20,6 +20,8 @@ const WAIT_MS = 500;
 interface Known {
   /** The runtime's mark of it: a change that nobody was there to see counts too. */
   mark: string; agent: string; looks: number; looking: boolean; more: More;
+  /** It rested before anybody asked, so its last line is long said: once that is found it is looked at no more. */
+  old: boolean;
   /** Each `since` told of it, for the record may tell a better one within the first seconds. */
   told: Set<number | null>;
   seen: boolean;
@@ -70,14 +72,13 @@ export class Rests {
 
   /** `panes` with what is known of them. A first look is waited for, but not long: the next reading tells what it saw. */
   async of(panes: readonly Pane[], marks: ReadonlyMap<string, string>): Promise<Pane[]> {
-    // those that rested before anybody asked have long said their last line: one look tells all
-    const looks = this.#known ? 0 : LOOKS - 1, all = this.#known ??= new Map();
+    const old = !this.#known, all = this.#known ??= new Map();
     for (const known of [all, this.#seen]) for (const id of known.keys()) if (!panes.some((pane) => pane.id === id)) known.delete(id);
     const first: Promise<void>[] = [], due: Due[] = [];
     for (const pane of panes) {
       if (!pane.agent) { all.delete(pane.id); continue; }
       const mark = marks.get(pane.id) ?? pane.status, before = all.get(pane.id), same = before?.mark === mark && before?.agent === pane.agent.id;
-      const known: Known = same ? before! : { mark, agent: pane.agent.id, looks, looking: false, more: {}, told: new Set(), seen: false };
+      const known: Known = same ? before! : { mark, agent: pane.agent.id, looks: 0, looking: false, more: {}, old: old && pane.status !== "working", told: new Set(), seen: false };
       all.set(pane.id, known);
       const resting = pane.status === "idle" || pane.status === "done";
       if (known.looks >= LOOKS || known.looking || !(resting || (pane.status === "working" && !pane.since))) continue;
@@ -108,7 +109,7 @@ export class Rests {
       known.looking = true;
       this.#looking += 1;
       // of a pane that ends just now nothing can be read
-      void this.#read(pane).then((more) => { known.more = more; }, () => { known.looks -= 1; }).finally(() => { known.looking = false; this.#looking -= 1; looked(); this.#look(); });
+      void this.#read(pane).then((more) => { known.more = more; if (known.old && more.since) known.looks = LOOKS; }, () => { known.looks -= 1; }).finally(() => { known.looking = false; this.#looking -= 1; looked(); this.#look(); });
     }
   }
 

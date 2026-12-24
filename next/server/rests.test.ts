@@ -32,13 +32,17 @@ it("says that an error ended the turn, and with which words", async () => {
 });
 
 it("tells the new last words of an agent that worked while nobody was there, and keeps those of one that was read", async () => {
-  let words = "One", looks = 0;
-  const rests = new Rests({ screen: async () => "" } as unknown as Runtime, { last: async () => { looks++; return [{ ...said, text: words }]; } } as unknown as Chats);
+  let words = "", looks = 0;
+  const rests = new Rests({ screen: async () => "" } as unknown as Runtime, { last: async () => { looks++; return words ? [{ ...said, text: words }] : []; } } as unknown as Chats);
   const now = async (status: Pane["status"], mark: string): Promise<string | undefined> => (await rests.of([{ ...pane, status }], new Map([["p", mark]])))[0]!.said;
+  // its record is not there yet
+  expect(await now("done", "1")).toBeUndefined();
+  words = "One";
+  await now("done", "1");
   expect(await now("done", "1")).toBe("One");
   words = "Two";
   // it rested before anybody asked, so it is not looked at again
-  expect([await now("idle", "1"), looks]).toEqual(["One", 1]);
+  expect([await now("idle", "1"), looks]).toEqual(["One", 2]);
   expect(await now("idle", "2")).toBe("Two");
 });
 
