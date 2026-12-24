@@ -32,6 +32,7 @@ it("knows a conversation that nobody has begun, also under what is left of anoth
 
 it("keeps the conversation of an agent at work whose screen shows nothing of it only where the agent is known to stay in it, and its turn is not over", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), claude = agentOf("claude")!, stays = claude.staysAtWork;
+  let agent: Bun.Subprocess | undefined;
   try {
     const words = ["Fix the login", "The login works again."];
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
@@ -76,12 +77,14 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     expect((await chats.read("p")).from).toBe("record");
     // after a start of ours in the middle of a long answer only the program itself tells, and at rest in a terminal that is too small
     if (process.platform !== "linux") return;
-    const id = "11111111-2222-4333-8444-555555555555", start = readFileSync("/proc/self/stat", "utf8").split(") ").at(-1)!.split(" ")[19];
-    const note = (more: object): void => writeFileSync(join(home, `sessions/${process.pid}.json`), JSON.stringify({ sessionId: id, procStart: start, ...more }));
+    const { pid } = agent = Bun.spawn(["sleep", "60"], { env: { ...process.env, CLAUDE_CONFIG_DIR: home } });
+    while (!readFileSync(`/proc/${pid}/environ`, "utf8")) await Bun.sleep(5);
+    const id = "11111111-2222-4333-8444-555555555555", start = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
+    const note = (more: object): void => writeFileSync(join(home, `sessions/${pid}.json`), JSON.stringify({ sessionId: id, procStart: start, ...more }));
     mkdirSync(join(home, "sessions"));
     writeFileSync(join(home, `projects/-shop/${id}.jsonl`), JSON.stringify({ type: "user", uuid: "0", message: { content: "Count to sixty" } }));
     note({});
-    processes = [{ pid: 1, argv: ["claude.sh"] }, { pid: process.pid, argv: ["claude"] }];
+    processes = [{ pid: 1, argv: ["claude.sh"] }, { pid, argv: ["claude"] }];
     terminal = "Fifty nine of them are done\nand sixty is the last";
     const anew = new Chats(runtime), after: unknown[] = [];
     for (const says of ["unknown", "unknown", "working", "working", "blocked", "working", "idle"] as const) {
@@ -107,6 +110,7 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     writeFileSync(join(home, "projects/-shop/a.jsonl"), [...Array.from({ length: 10 }, (_, at) => `Something else, number ${at}, that is nowhere on this terminal`), ...terminal.split("\n")].map((text, at) => `${JSON.stringify({ type: "assistant", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
     expect((await anew.find("p")).chat).toMatchObject({ sure: true, record: expect.stringMatching(`${id}.jsonl$`) });
   } finally {
+    agent?.kill();
     Object.assign(claude, { staysAtWork: stays });
     rmSync(home, { recursive: true, force: true });
   }
