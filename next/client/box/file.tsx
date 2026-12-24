@@ -60,7 +60,16 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
   /** Puts `edit` in the place of the kept one, or nothing, while that is still `text`: another box on this file may have kept its own since. */
   const settle = useCallback((text: string, edit?: Edit | null): void => { void keep(key, edit ?? undefined, (now) => (now as Edit | undefined)?.text === text); }, [key]);
 
-  useEffect(() => { if (opened?.kind === "text" && edit === null && madeNow.delete(key)) setEdit({ tag: opened.tag, text: opened.text }); }, [opened, edit, key]);
+  useEffect(() => { if (opened?.kind === "text" && edit !== undefined && madeNow.delete(key) && !edit && !opened.text) setEdit({ tag: opened.tag, text: "" }); }, [opened, edit, key]);
+  // where nobody has typed yet, what is written there meanwhile is what stands there
+  const last = useRef<Opened | null>(null);
+  useEffect(() => {
+    const before = last.current;
+    last.current = opened;
+    if (before?.kind !== "text" || opened?.kind !== "text" || before.tag === opened.tag || edit?.tag !== before.tag || edit.text !== before.text) return;
+    setEdit({ tag: opened.tag, text: opened.text });
+    settle(edit.text);
+  }, [opened]);
 
   if (opened?.kind === "folder") return <FolderBox pc={pc} pane={pane} ends={ends} folder={opened.folder} takes={opened.takes} again={() => setReads(reads + 1)} />;
   const given = { pc, pane, path, ends };

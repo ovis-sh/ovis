@@ -29,7 +29,7 @@ export function Boxes({ pc, pane: beside, workspace, boxes, face, busy }: { pc: 
       className="peer relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-0.5 before:w-2 after:absolute after:inset-y-0 after:-left-px after:w-px after:bg-hair hover:after:bg-line-strong focus-visible:after:bg-accent active:after:bg-accent" />
     {/* a page in a box would take the pointer from the edge */}
     <div style={{ width: size === null ? "50%" : `clamp(25%, 100% - ${size}px, 75%)` }} className="flex flex-none flex-col divide-y divide-hair overflow-y-auto peer-active:pointer-events-none">
-      {boxes.map((box) => box.at === "face" ? <div key={box.id} className="flex min-h-48 flex-1 basis-0 flex-col">{face}</div> : <OneBox key={box.id} pc={pc} pane={paneOf(pc, box.pane) ?? beside} workspace={workspace} box={box} busy={busy} />)}
+      {boxes.map((box) => box.at === "face" ? <div key={box.id} className="flex min-h-48 flex-1 basis-0 flex-col">{face}</div> : <OneBox key={`${workspace}|${box.id}`} pc={pc} pane={paneOf(pc, box.pane) ?? beside} workspace={workspace} box={box} busy={busy} />)}
     </div>
   </>;
 }

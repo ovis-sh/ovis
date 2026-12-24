@@ -1162,6 +1162,12 @@ export const WAYS: Ways = {
     // it finds no hidden one while those are not shown
     await find.fill("env.ex");
     await see(page.getByText("No matching files."));
+    // nor does an Enter that found nothing open what comes later
+    await find.press("Enter");
+    await menu("Show hidden files");
+    await see(page.getByRole("link", { name: ".env.example" }));
+    await menu("Hide hidden files");
+    await see(page.getByText("No matching files."));
 
     // what begins with a dot stands there only when it is asked for
     await find.fill("");
@@ -1219,6 +1225,10 @@ export const WAYS: Ways = {
     await see(box.getByRole("textbox", { name: "wide.md" }));
     equal(await box.count(), 1);
     ok(page.url().endsWith("/next/pane/pay"));
+    // what an agent writes there before anybody typed is what stands there
+    pc.files.set("/home/me/shop/wide.md", "by an agent");
+    pc.change("pay", { status: "working" });
+    await until(async () => await box.getByRole("textbox", { name: "wide.md" }).inputValue() === "by an agent");
   } },
 
   "an edit stays with its file: the pane goes to another folder, and a second box on it saves first": { async walk({ page, pc, open }) {

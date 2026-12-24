@@ -27,8 +27,9 @@ function wayTo(folder: string, path: string): string[] {
 
 /** The files of a folder, each folder in it opens in its place; those of a name that is typed, from all folders below it. `again` reads it anew. */
 export function FolderBox({ pc, pane, ends, folder, takes, again }: BoxProps & { folder: Folder; /** New ones may be made in it. */ takes: boolean; again: () => void }) {
-  const key = `${pc.address}|${folder.path}`, [view, setView] = useState<View>(() => views.get(key) ?? { words: "", open: [], top: 0 }), [hidden, setHidden] = useState(dots);
-  const change = (how: (was: View) => Partial<View>): void => setView((was) => { const now = { ...was, top: views.get(key)?.top ?? was.top, ...how(was) }; views.set(key, now); return now; });
+  const key = `${pc.address}|${folder.path}`, [view, setView] = useState<View>(() => views.get(key) ?? { words: "", open: [], top: 0 }), now = useRef(view), [hidden, setHidden] = useState(dots);
+  const leave = (how: Partial<View>): void => { now.current = { ...now.current, ...how }; views.set(key, now.current); };
+  const change = (how: Partial<View>): void => { leave(how); setView(now.current); };
   const show = (all: boolean): void => { dots = all; setHidden(all); };
   const [naming, setNaming] = useState<"file" | "folder" | null>(null);
   const field = useRef<HTMLInputElement>(null), found = useRef<HTMLUListElement>(null), entered = useRef(""), list = useRef<HTMLDivElement>(null);
@@ -37,12 +38,13 @@ export function FolderBox({ pc, pane, ends, folder, takes, again }: BoxProps & {
   useEffect(() => {
     const box = list.current!, { top } = view;
     if (top === 0) return;
-    const grown = new ResizeObserver(() => { if (box.scrollHeight - box.clientHeight >= top) { box.scrollTop = top; grown.disconnect(); } }), late = setTimeout(() => grown.disconnect(), 3_000);
+    const grown = new ResizeObserver(() => { box.scrollTop = top; }), end = (): void => grown.disconnect(), late = setTimeout(end, 3_000), own = ["pointerdown", "wheel", "keydown"] as const;
     grown.observe(box.firstElementChild!);
-    return () => { clearTimeout(late); grown.disconnect(); };
+    for (const kind of own) addEventListener(kind, end, { passive: true, capture: true });
+    return () => { clearTimeout(late); end(); for (const kind of own) removeEventListener(kind, end, { capture: true }); };
   }, []);
-  const turn = (path: string): void => change(({ open }) => ({ open: open.includes(path) ? open.filter((other) => other !== path) : [...open, path] }));
-  const name = (what: "file" | "folder"): void => { change(() => ({ words: "" })); setNaming(what); };
+  const turn = (path: string): void => { const { open } = now.current; change({ open: open.includes(path) ? open.filter((other) => other !== path) : [...open, path] }); };
+  const name = (what: "file" | "folder"): void => { change({ words: "" }); setNaming(what); };
   /** Where a new one is likely meant: in the folder that was opened last, of those in sight. */
   const last = view.open.filter((path) => wayTo(folder.path, path).every((one) => view.open.includes(one))).at(-1);
   return <Frame icon={FolderOpen} name={nameOf(folder.path)} {...ends} tools={<More label={t.more} head={folder.path} trigger={<Ellipsis size={18} />} choices={[
@@ -52,25 +54,25 @@ export function FolderBox({ pc, pane, ends, folder, takes, again }: BoxProps & {
   ]} />}>
     <div className="flex-none px-safe-2 pt-2"><label className="flex h-8 items-center gap-2 rounded-md border border-hair-strong bg-input px-2 text-dim focus-within:border-accent touch:h-11"><Search size={16} className="flex-none" />
       <input ref={field} type="search" value={view.words} aria-label={t.findFile} placeholder={t.findFile} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="go" className="min-w-0 flex-1 bg-transparent text-sm text-text outline-none touch:text-lg"
-        onChange={({ target }) => { entered.current = ""; setNaming(null); change(() => ({ words: target.value })); }}
+        onChange={({ target }) => { entered.current = ""; setNaming(null); change({ words: target.value }); }}
         onKeyDown={(event) => {
           if (composes(event.nativeEvent) || !words) return;
-          const first = found.current?.dataset["of"] === words ? found.current.querySelector("a") : null;
-          if (event.key === "Enter") { if (first) first.click(); else entered.current = words; }
+          const known = found.current?.dataset["of"] === words, first = known ? found.current!.querySelector("a") : null;
+          if (event.key === "Enter") { if (known) first?.click(); else entered.current = words; }
           if (event.key === "ArrowDown" && first) { event.preventDefault(); first.focus(); }
-          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); change(() => ({ words: "" })); }
+          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); change({ words: "" }); }
         }} />
     </label></div>
     {naming && <NewOne key={naming} pc={pc} pane={pane} ends={ends} folder={folder.path} what={naming} into={last ? `${last.slice(joined(folder.path, "").length)}${signOf(folder.path)}` : ""} onEnd={(path) => {
       setNaming(null);
       if (path === undefined) return field.current?.focus();
-      if (naming === "file") return;
       const way = wayTo(folder.path, path);
       if (way.some((one) => nameOf(one).startsWith("."))) show(true);
-      change(({ open }) => ({ open: [...open.filter((one) => !way.includes(one)), ...way] }));
+      if (naming === "file") way.pop();
+      change({ open: [...now.current.open.filter((one) => !way.includes(one)), ...way] });
       again();
     }} />}
-    <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-2 py-2 pb-safe" onScroll={({ currentTarget }) => { views.set(key, { ...view, top: currentTarget.scrollTop }); }}><div>
+    <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-2 py-2 pb-safe" onScroll={({ currentTarget }) => leave({ top: currentTarget.scrollTop })}><div>
       {words ? <Found pc={pc} pane={pane} folder={folder} words={words} hidden={hidden} list={found} entered={entered} /> : <>
         {above && <a className={`${ROW} pl-2 text-dim`} href={linkToFile(pc, pane.id, above)}><FolderIcon size={16} className="flex-none" />{t.folderAbove}</a>}
         <Entries pc={pc} pane={pane} folder={folder} depth={0} open={view.open} hidden={hidden} turn={turn} />
@@ -95,10 +97,10 @@ function Found({ pc, pane, folder, words, hidden, list, entered }: Pick<BoxProps
     entered.current = "";
     list.current?.querySelector("a")?.click();
   }, [found]);
-  if (found === null || typeof found.files === "string") return <Line>{found === null ? t.opening : why(found.files as string)}</Line>;
-  const { of, files } = found;
+  if (found === null) return <Line>{t.opening}</Line>;
+  const { of } = found, files = typeof found.files === "string" ? [] : found.files;
   return <>
-    {files.length === 0 && <Line>{t.noneNamed}</Line>}
+    {files.length === 0 && <Line>{typeof found.files === "string" ? why(found.files) : t.noneNamed}</Line>}
     <ul ref={list} data-of={of}>{files.map((path) => <li key={path}><a className={`${ROW} pl-2`} href={linkToFile(pc, pane.id, joined(folder.path, path))} title={path}><FileText size={16} className="flex-none text-dim" /><span className="max-w-full flex-none truncate">{nameOf(path)}</span><small className="min-w-0 truncate text-xs text-dim">{folderOf(path)}</small></a></li>)}</ul>
     {files.length >= MOST_NAMED && <Line>{t.bestNamed(MOST_NAMED)}</Line>}
   </>;
@@ -118,11 +120,12 @@ function NewOne({ pc, pane, ends: { editing }, folder, what, into, onEnd }: BoxP
     if (!link.current) return;
     if (failed !== null) return setState({ why: failed });
     editing?.(false);
-    if (what === "file") {
-      madeNow.add(editOf(pc, pane, path));
-      link.current.click();
-    }
     onEnd(path);
+    if (what === "folder") return;
+    // the keys stay with whoever writes elsewhere meanwhile: it is only shown then
+    const { activeElement: at } = document;
+    if (!at || at === document.body || link.current.parentElement!.contains(at)) madeNow.add(editOf(pc, pane, path));
+    link.current.click();
   }
   return <form className="flex-none px-safe-2 pt-2" onSubmit={(event) => { event.preventDefault(); void store(); }}>
     <div className="flex items-center gap-2 pl-2 text-dim">{what === "file" ? <FilePlus size={16} className="flex-none" /> : <FolderPlus size={16} className="flex-none" />}
