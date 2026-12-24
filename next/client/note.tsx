@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { plain } from "../protocol/plain.ts";
 import { askedIn, saidOf, useRead } from "./card.tsx";
 import { Drawing } from "./chat/drawing.tsx";
+import { Held } from "./held.tsx";
 import { answerTo, type Item, type News } from "./news.ts";
 import { isOpen, isTrouble, type Outbox, type Sent } from "./outbox.ts";
 import { Mark, TOOL } from "./parts.tsx";
@@ -26,9 +27,15 @@ export function Note({ pcs, news, outbox }: { pcs: readonly PcView[]; news: News
   const place = useRef<HTMLDivElement>(null);
   return (
     <div ref={place} role="status" className="absolute inset-x-3 top-[calc(4rem+var(--top))] z-1 mx-auto max-w-85 wide:top-[calc(3.375rem+var(--top))] wide:max-w-99">
-      {item && <One key={item.key} {...{ item, news, outbox, place }} sent={item.question && answerTo(all, item.address, item.question)} pc={pcs.find(({ address }) => address === item.address)} many={pcs.length > 1} others={items.length - 1} />}
+      {item && <Held key={item.key} instead={() => <Gone news={news} item={item} />}><One {...{ item, news, outbox, place }} sent={item.question && answerTo(all, item.address, item.question)} pc={pcs.find(({ address }) => address === item.address)} many={pcs.length > 1} others={items.length - 1} /></Held>}
     </div>
   );
+}
+
+/** One that cannot be drawn holds up no other. */
+function Gone({ news, item: { key } }: { news: News; item: Item }) {
+  useEffect(() => news.drop(key), [news, key]);
+  return null;
 }
 
 function One({ item: { key, address, pane, question }, sent, news, outbox, place, pc, many, others }: {
@@ -76,7 +83,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
       </header>
       {question && form === "all" && <>
         <div className={`mt-1 max-h-44 overflow-hidden ${whole ? "" : "[mask-image:linear-gradient(#000_70%,transparent)]"}`}><div ref={words} className="flex flex-col gap-2 px-1 pb-1">
-          <p className="text-sm whitespace-pre-wrap">{question.text || (pc?.watch ? t.unreadable : t.answerInTerminal)}</p>
+          <p className="text-sm whitespace-pre-wrap">{question.text || (pc?.watch || question.screen ? t.unreadable : t.answerInTerminal)}</p>
           {question.about && <pre className="rounded-md bg-raised px-2.5 py-2 text-xs/normal break-words whitespace-pre-wrap text-strong"><Drawing text={question.about} /></pre>}
         </div></div>
         <div className="mt-2 flex gap-2">
