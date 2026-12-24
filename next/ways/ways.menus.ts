@@ -21,7 +21,7 @@ async function menuOf(page: Page, on: Locator): Promise<string[]> {
   await see(on);
   await come(page);
   await on.click({ button: "right" });
-  await see(menu(page));
+  await has(menu(page));
   return menu(page).getByRole("menuitem").locator("span").allInnerTexts();
 }
 /** What the browser itself does with a right click there: its own menu comes only where the page did not take it. */
