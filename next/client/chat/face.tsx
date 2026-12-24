@@ -27,15 +27,15 @@ export function Chat({ pc, pane, outbox, drafts }: FaceProps) {
   const box = useCallback((named: string, whole?: boolean): string | null => pc.watch && (whole || !isLocalPage(named)) ? null : (whole ? linkToFile : addressOf)(pc, pane.id, named), [address, pane.id, pc.watch]);
   const act = useMemo((): Acts => ({
     forget: ({ request }) => outbox.forget(request),
-    again: pc.watch ? null : ({ request, what }) => { outbox.forget(request); outbox.send(address, pane.id, what.kind === "message" && reader.view() ? { ...what, ...reader.end() } : what); },
+    again: pc.watch ? null : ({ request, what }) => { outbox.forget(request); void outbox.send(address, pane.id, what.kind === "message" && reader.view() ? { ...what, ...reader.end() } : what); },
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
   }), [outbox, drafts, reader, address, pane.id, draftKey, pc.watch]);
-  const send = (what: Sent["what"]): void => outbox.send(address, pane.id, what);
+  const send = (what: Sent["what"]): Promise<void> => outbox.send(address, pane.id, what);
   const answered = question && answerTo(sent, address, question);
-  const answer = (options: string[], text: string | null): void => { if (question) send({ kind: "answer", question, options, text }); };
+  const answer = (options: string[], text: string | null): void => { if (question) void send({ kind: "answer", question, options, text }); };
   return (
     <BoxAddress.Provider value={box}>
-      <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} />
+      <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} />
       {question && <Card key={question.id} question={question} sent={answered} answer={answer} watch={pc.watch} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}

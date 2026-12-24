@@ -472,6 +472,62 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await pill.count(), 0);
   } },
 
+  "what is selected in a reply is quoted, or commented on for the next message": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", talk({ type: "user", text: "왜 두 번?" }, { type: "text", text: "원인은 재시도였습니다.\n\n한 번 더 보냅니다." }, { type: "text", text: "고쳤습니다." }));
+    // left waiting by the old client
+    await page.addInitScript(`localStorage.seeded ??= localStorage["ovis:reply-comments:pay"] = JSON.stringify([{ id: "a", quote: "an old one", comment: "still there" }])`);
+    await open();
+    const chip = page.getByRole("button", { name: /comments? / }), select = (from: string, to = from): Promise<void> => page.evaluate(`{
+      const [from, to] = ${JSON.stringify([from, to])}.map((text) => { const all = document.createTreeWalker(document.querySelector(".scroller"), NodeFilter.SHOW_TEXT); while (all.nextNode()) if (all.currentNode.data.includes(text)) return all.currentNode; });
+      getSelection().setBaseAndExtent(from, 0, to, to.length);
+    }`);
+    await see(chip.filter({ hasText: "1 comment on the reply" }));
+    const comment = page.getByRole("button", { name: "Comment", exact: true });
+    await see(page.getByText("고쳤습니다."));
+    // the words of two replies have no one place to be quoted from, and a person's own are none
+    for (const [from, to] of [["한 번 더 보냅니다.", "고쳤습니다."], ["왜 두 번?"]] as const) { await select(from, to); await Bun.sleep(100); equal(await comment.count(), 0); }
+    await select("원인은", "한 번 더");
+    await comment.tap();
+    await page.getByRole("textbox", { name: "Comment" }).fill("왜 재시도?");
+    // what is not saved yet outlives the page
+    await page.reload();
+    await see(page.getByText("고쳤습니다."));
+    await select("원인은", "한 번 더");
+    await comment.tap();
+    equal(await page.getByRole("textbox", { name: "Comment" }).inputValue(), "왜 재시도?");
+    await page.getByRole("button", { name: "Save", exact: true }).tap();
+    await see(chip.filter({ hasText: "2 comments on the reply" }));
+    // a command goes without them
+    await write(page, "/clear");
+    await until(() => pc.typed.length === 1);
+    await see(chip.filter({ hasText: "2 comments on the reply" }));
+    await chip.first().tap();
+    await page.getByRole("button", { name: /^Remove comment: / }).first().tap();
+    await see(chip.filter({ hasText: "1 comment on the reply" }));
+    await page.keyboard.press("Escape");
+    // what an agent wrote is not put behind a command, which would run it
+    await box(page).fill("!ls");
+    await select("고쳤습니다.");
+    equal(await page.getByRole("button", { name: "Quote", exact: true }).getAttribute("aria-disabled"), "true");
+    await box(page).fill("하나 더");
+    // the old client is sending it: it goes out once
+    const sending = "localStorage['ovis:composer-sending:ovis:composer-draft:pay']";
+    await page.evaluate(`${sending} = JSON.stringify({ sent: "", at: Date.now() })`);
+    await box(page).fill("하나");
+    await see(page.getByText("1 comment waiting"));
+    await page.evaluate(`delete ${sending}`);
+    await box(page).fill("하나 더");
+    await select("고쳤습니다.");
+    await page.getByRole("button", { name: "Quote", exact: true }).tap();
+    equal(await box(page).inputValue(), "하나 더\n\n> 고쳤습니다.\n\n");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 2);
+    // WebKit leaves no empty line between two paragraphs
+    deepEqual(pc.typed.map((typed) => typed.replace("\n>\n", "\n")), ["pay gets /clear", "pay gets > 원인은 재시도였습니다.\n> 한 번 더 보냅니다.\n왜 재시도?\n\n하나 더\n\n> 고쳤습니다.\n\n"]);
+    equal(await chip.count(), 0);
+  } },
+
   "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
     pc.details.set("e1", "the whole file");
     await open();
