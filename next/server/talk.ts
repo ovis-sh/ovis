@@ -20,6 +20,10 @@ const FRESH_MS = 400;
 const LOOKS = 12;
 /** What stops an agent is not pressed again sooner: Hermes quits at a second Ctrl+C within 2 s. */
 const AGAIN_MS = 2_000;
+/** So many times more it is pressed all the same where something else took it: in Claude's vim mode the list behind "/" does, and then the mode. */
+const MORE = 2;
+/** By so much the seconds of a turn that began after the key may be more than have passed. */
+const ROUND_MS = 1_000;
 /** Between the two keys of what stops an agent or queues a message. */
 const KEY_MS = 50;
 /** How long a change of the model may take, through whatever the program asks for it, and how often its terminal is read for the word that it did it. */
@@ -346,7 +350,7 @@ export class Talk {
       this.#stopped.set(pane, Date.now());
       await this.#press(pane, key, access);
       // one that has messages in its own queue goes on with the next at once, and nobody can tell whether it stopped
-      if (!(await this.#see(pane, (now) => !works(now))).seen) return { result: "unclear" };
+      if (!await this.#rests(pane, key, look, (now) => !works(now), access)) return { result: "unclear" };
       if (held !== "empty" || !said) return { result: "delivered" };
       const { look: after } = await this.#see(pane, (now) => now !== null && line(now) === "draft", 2, BACK_MS), put = after && draftIn(after), back = put && madeOf(put, said);
       if (!back) return { result: "delivered" };
@@ -361,6 +365,36 @@ export class Talk {
   async #isIn(pane: string, conversation: string, words?: string): Promise<boolean> {
     const { chat } = await this.chats.find(pane, words);
     return chat !== null && chat.sure && chat.conversation === conversation;
+  }
+
+  /**
+   * Whether it came to rest after the key that stops it. Where a list, a record or its way of writing took that key, it goes
+   * again: the agent draws on, and is still in the turn it was in, as it counts more seconds than have passed since or, where it
+   * counts none, neither said since that it was stopped nor counted less. At rest that key would do something else, and in the
+   * turn after stop what nobody meant.
+   */
+  async #rests(pane: string, key: string, { agent, screen }: Look, isOver: (now: Look | null) => boolean, access?: AbortSignal): Promise<boolean> {
+    const first = this.#stopped.get(pane)!;
+    let last = screen, isNext = false;
+    for (let more = agent?.turn ? MORE : 0; ; more--) {
+      const pressed = this.#stopped.get(pane)!;
+      let over = 0, draws = 0;
+      await this.#see(pane, (now) => {
+        over = isOver(now) ? over + 1 : 0;
+        if (more > 0 && over === 0 && now && !now.question && !now.early && now.screen !== last) {
+          const { seconds, stops } = agent!.turn!(now.screen), counted = seconds === null ? null : seconds * 1_000 - (Date.now() - first);
+          isNext ||= stops > agent!.turn!(last).stops || (counted !== null && counted < 0);
+          last = now.screen;
+          if (Date.now() - pressed >= DRAWN_MS && (counted === null ? !isNext : counted > ROUND_MS)) draws++;
+        }
+        return over === 2 || draws === 2;
+      }, 1);
+      if (over === 2) return true;
+      if (draws < 2) return false;
+      access?.throwIfAborted();
+      this.#stopped.set(pane, Date.now());
+      await this.#press(pane, key, access);
+    }
   }
 
   /** One key, or two parted by a space. */

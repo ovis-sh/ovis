@@ -13,7 +13,8 @@ const WORDS = new Set(["38;2;255;255;255", "38;2;0;0;0", "38;5;15", "38;5;0"]);
 const GREY = /^38;2;(\d+);\1;\1$/, GREY16 = /^38;5;[78]$/;
 const RULE = /^─{8,}$/;
 /** It works: so says the line under its input, or, while something stands in that, the one over it. */
-const HINT = /\besc to interrupt\b/, WORKS = /^[·✢✳✶✻✽*] \S.*…(?: \(.*\))?$/;
+const HINT = /\besc to interrupt\b/;
+export const WORKS = /^[·✢✳✶✻✽*] \S.*…(?: \(.*\))?$/;
 /** What Claude draws over its last line for somebody who has scrolled up: an earlier part of the conversation is there. */
 const SCROLLED = /(?:^|\s{2,})(?:Jump to bottom · \S+ to scroll|\d+ new messages? \(\S+\) ↓)$/;
 
