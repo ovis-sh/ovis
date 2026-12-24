@@ -96,6 +96,8 @@ const hold = async (page: Page, word: string): Promise<void> => fingers(page, [{
 
 /** What was measured before the letters were here is in the end as with a page that has them from its start. */
 const lettersLate = (measured: (terminal: ScriptedTerminal) => string | undefined): Ways[string]["walk"] => async ({ page, pc, open }) => {
+  // what stands in for them until then has another width on every machine
+  await chosen(page, { settings: { terminalFontFamily: '"Ovis Mono", serif' } });
   const terminal = pc.terminal("pay"), letters = pc.hold(/\/JetBrainsMono-/), opened = open(TERMINAL);
   await until(() => !!measured(terminal));
   const others = measured(terminal);
