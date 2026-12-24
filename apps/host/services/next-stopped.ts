@@ -1,11 +1,13 @@
 import { agentNamed } from "../../../next/agents/index.ts";
 import type { Host } from "../../../next/server/index.ts";
-import type { StoppedSessions } from "../core/index.ts";
+import type { StoppedSessionsOutcome, StoppedSessionsResponse } from "../../../packages/protocol/stopped-sessions.ts";
+
+type Answers = (restart: string, panes: readonly string[]) => Promise<StoppedSessionsOutcome>;
 
 const RESULTS = { started: "started", dismissed: "left", refused: "refused", unconfirmed: "unsure" } as const;
 
 /** What a restart of the runtime stopped, for the new client (next/): from the one record both clients offer from. */
-export const nextStopped = (service: StoppedSessions): NonNullable<Host["stopped"]> => ({
+export const nextStopped = (service: { offers(): StoppedSessionsResponse; restore: Answers; dismiss: Answers }): NonNullable<Host["stopped"]> => ({
   offers() {
     const { restart, sessions } = service.offers();
     return restart === null ? undefined : { restart, panes: sessions.map(({ pane_id, agent, last_seen_at }) => ({ pane: pane_id, agent: agentNamed(agent), at: last_seen_at })) };

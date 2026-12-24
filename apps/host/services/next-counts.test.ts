@@ -4,7 +4,6 @@ import { TELEMETRY_COUNTERS, TELEMETRY_HARNESSES } from "../../../packages/proto
 import { NOTICE_VERSION } from "../../../packages/protocol/telemetry-notice.ts";
 import { createNext } from "../../../next/server/index.ts";
 import type { Runtime } from "../../../next/server/runtime.ts";
-import type { StoppedSessions } from "../core/index.ts";
 import { cameBy, NEXT_AGENTS, NEXT_COUNTED, nextCounts } from "./next-counts.ts";
 import { nextStopped } from "./next-stopped.ts";
 import { Telemetry } from "./telemetry.ts";
@@ -89,7 +88,7 @@ test("a tab or a workspace counts once it is there, and one that was refused doe
 
 test("agents started again after a restart count once for a press, and only when one started", async () => {
   const { counts, today } = server(), record = { offers: () => ({ restart: null, sessions: [] }), dismiss: none, restore: async (_: string, panes: readonly string[]) => ({ results: panes.map((pane_id) => ({ pane_id, outcome: pane_id === "busy" ? "refused" as const : "started" as const, error: { code: "x", message: "why" } })) }) };
-  const next = createNext(runtime, null, { ...host, counts, stopped: nextStopped(record as unknown as StoppedSessions) });
+  const next = createNext(runtime, null, { ...host, counts, stopped: nextStopped(record) });
   const start = async (pane: string, more = {}): Promise<unknown> => (await next.fetch(new Request("http://pc/v1/stopped", { method: "POST", headers: { "x-ovis-screen": "wide" }, body: JSON.stringify({ restart: "r", do: "start", panes: [pane], ...more }) }), undefined, null, true))!.json();
   counts.told(NOTICE_VERSION);
   expect(await start("busy")).toEqual({ panes: [{ pane: "busy", result: "refused", why: "why" }] });
