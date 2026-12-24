@@ -1,10 +1,11 @@
 import { GitBranch } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { type Failure, type Workspace, Worktrees } from "../protocol/v1.ts";
+import { type Workspace, Worktrees } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
 import { ROW } from "./box/frame.tsx";
 import { within } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
+import { refused } from "./refused.ts";
 import { fetch } from "./way.ts";
 import { language, t } from "./words.ts";
 
@@ -60,7 +61,7 @@ export function Trees({ pc, workspace, onPick }: { pc: PcView; workspace: Worksp
     fetch(`${pc.address}/v1/worktrees?${new URLSearchParams({ workspace: workspace.id })}`, { signal: within(20_000, stop.signal) }).then(async (answer) => {
       if (answer.status >= 500) throw new Error();
       const said: unknown = await answer.json();
-      setFound(answer.ok ? Worktrees.parse(said).worktrees : (said as Failure).error.message);
+      setFound(answer.ok ? Worktrees.parse(said).worktrees : (await refused(said)).message);
     }).catch(() => {
       if (stop.signal.aborted) return;
       setFound((before) => before ?? t.connection.lost);

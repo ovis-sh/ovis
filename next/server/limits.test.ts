@@ -275,6 +275,17 @@ there("leaves a maker alone also after an account was hidden, and gives nobody t
   expect(asked.at(-1)).toStartWith("key-new ");
 });
 
+there("asks nobody to sign in again where Claude's maker refuses the numbers of a sign-in that holds, as a company's", async () => {
+  for (const name of [".codex", "ovis/cliproxy.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  await claude(".claude", "one", "one@example.com", "key-one");
+  const codex = token({ exp: real() / 1000 + 3600, "https://api.openai.com/auth": { chatgpt_account_user_id: "me__shop" }, "https://api.openai.com/profile": { email: "me@example.com" } });
+  await write(".codex/auth.json", { tokens: { access_token: codex, account_id: "shop" } });
+  maker.mockImplementation((async (url: string) => { asked.push(url); return new Response("", { status: 403 }); }) as unknown as typeof fetch);
+  const limits = new Limits(state, () => new Set());
+  expect(await read(limits)).toEqual(["claude|one@example.com|, failed", "codex|me@example.com|shop, signed_out"]);
+  expect(limits.now().flatMap(({ agent, renew }) => renew ? [agent] : [])).toEqual(["codex"]);
+});
+
 there("uses no key that was hidden while it was read, and the one that Codex has now", async () => {
   for (const name of [".claude", ".claude-work", ".claude-old", ".claude.json", "ovis/cliproxy.json"]) rmSync(join(home, name), { recursive: true, force: true });
   // it says no more than the workspace

@@ -2200,6 +2200,39 @@ export const WAYS: Ways = {
     equal(await page.getByRole("log").getByText("count the bolts").count(), 0);
   } },
 
+  "what a PC says went wrong is read in Korean, but for the words of herdr and Git": { async walk({ page, pc, open }) {
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ language: "ko" }))`);
+    await open("/next/new");
+    const start = page.getByRole("button", { name: "시작", exact: true });
+    for (const [said, read] of [["There is no folder /home/me/shop", "폴더가 없어요: /home/me/shop"], ["workspace.create: too many", "workspace.create: too many"]] as const) {
+      pc.refuses = said;
+      await start.tap();
+      await see(page.getByText(read, { exact: true }));
+    }
+  } },
+
+  "a link and a path that are copied from a menu are told of, and what could not be copied": { async walk({ page, open }) {
+    await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { if (globalThis.forbids) throw new Error(); taken.push(text); } } })");
+    await open("/next/pane/pay");
+    const said = page.locator("body > p[role=status]"), copy = async (what: string): Promise<void> => {
+      await page.getByRole("button", { name: "More", exact: true }).tap();
+      await page.getByText(what, { exact: true }).tap();
+    };
+    await copy("Copy link");
+    await see(said.getByText("Link copied", { exact: true }));
+    // it goes by itself
+    await until(async () => await said.textContent() === "");
+    await page.evaluate("globalThis.forbids = true; document.execCommand = () => false");
+    await copy("Copy link");
+    await see(said.getByText("Not copied: the browser did not allow it"));
+    await page.evaluate("globalThis.forbids = false");
+    await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop")}`);
+    await see(page.getByRole("searchbox", { name: "Find a file by its name" }));
+    await copy("Copy path");
+    await see(said.getByText("Path copied", { exact: true }));
+    deepEqual(await page.evaluate("taken"), ["/home/me/shop"]);
+  } },
+
   "new work: an agent in a folder, an earlier conversation in a new tab, and all of it closed again": { async walk({ page, pc, open }) {
     await open("/next/");
     await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();

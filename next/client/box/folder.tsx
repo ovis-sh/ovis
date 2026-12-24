@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronRight, Ellipsis, Eye, EyeOff, FilePlus, FileText, Folder as FolderIcon, FolderOpen, FolderPlus, Link, Search, X } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import type { Folder } from "../../protocol/v1.ts";
-import { copy } from "../copy.ts";
+import { copyTold } from "../copy.ts";
 import { composes } from "../keys.ts";
 import { More } from "../more.tsx";
 import { TOOL } from "../parts.tsx";
@@ -50,7 +50,7 @@ export function FolderBox({ pc, pane, ends, folder, takes, again }: BoxProps & {
   return <Frame icon={FolderOpen} name={nameOf(folder.path)} {...ends} tools={<More label={t.more} head={folder.path} trigger={<Ellipsis size={18} />} choices={[
     ...takes ? [{ icon: FilePlus, label: t.newFile, act: () => name("file") }, { icon: FolderPlus, label: t.newFolder, act: () => name("folder") }] : [],
     { icon: hidden ? EyeOff : Eye, label: hidden ? t.hideHidden : t.showHidden, act: () => show(!hidden) },
-    { icon: Link, label: t.copyPath, act: () => void copy(folder.path) },
+    { icon: Link, label: t.copyPath, act: () => void copyTold(folder.path, "path") },
   ]} />}>
     <div className="flex-none px-safe-2 pt-2"><label className="flex h-8 items-center gap-2 rounded-md border border-hair-strong bg-input px-2 text-dim focus-within:border-accent touch:h-11"><Search size={16} className="flex-none" />
       <input ref={field} type="search" value={view.words} aria-label={t.findFile} placeholder={t.findFile} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="go" className="min-w-0 flex-1 bg-transparent text-sm text-text outline-none touch:text-lg"
