@@ -1,8 +1,10 @@
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { offBy } from "../moves.ts";
 
-/** So near the end, a reader is at the end and stays there. */
+/** So near the end, a reader has seen what stands there. */
 const NEAR = 32;
+/** What comes in is followed only from the very end: whoever has gone up a little reads there. The browser rounds. */
+const AT_END = 4;
 /** So far below the upper edge stands what somebody looked for. */
 const UPPER = 80;
 /** What a press opens has come after so long, or it was fetched and opens later. */
@@ -19,7 +21,7 @@ const places = new Map<string, { row: string; below: number }>();
  * to be made up for: the first row on the screen is remembered, and put back where it was. `settle` does so at once, for
  * whoever is about to change the rows.
  */
-export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null): { atEnd: boolean; onScroll: () => void; toEnd: () => void; settle: () => boolean; /** What was pressed may open, and stays in sight then. */ onPress: (target: Element) => void; /** Brings a row to the reader; false where it is not here. */ toRow: (id: string) => boolean; under: RefObject<boolean>; /** What comes now is not read yet, also at the end. */ marking: RefObject<boolean> } {
+export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null): { atEnd: boolean; onScroll: () => void; toEnd: () => void; settle: () => boolean; /** What was pressed may open, and stays in sight then. */ onPress: (target: Element) => void; /** Brings a row to the reader; false where it is not here. */ toRow: (id: string) => boolean; under: RefObject<boolean>; /** What is held: with something, what comes now is not read yet, also near the end. */ held: RefObject<object | null> } {
   const [now, setNow] = useState({ key, end: true });
   /** Where it was left holds from the first moment on. */
   const atEnd = now.key === key ? now.end : key === null || !places.has(key);
@@ -43,7 +45,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (!box || !rows) return;
     const edge = box.getBoundingClientRect().top, gap = gapIn(rows), at = gap?.getBoundingClientRect();
     if (at && at.top <= edge) under.current = true; else if (at && at.top >= edge + box.clientHeight) under.current = false;
-    const near = box.scrollTop > -NEAR, end = near && !marking.current;
+    const near = box.scrollTop > -NEAR, end = box.scrollTop > -AT_END && !marking.current;
     left.current = null;
     setAtEnd(near);
     // more comes in between it and the rows after it, where those are read
@@ -62,10 +64,9 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // what was open in it when it was left may not be any more
     const top = topOf(box) + Math.max(below, NEAR - row.getBoundingClientRect().height);
     box.scrollTop += topOf(row) - top;
-    const end = box.scrollTop > -NEAR;
     // at the beginning of the chat it does not get so far down
-    held.current = end ? null : { row, top: topOf(row), foot: footOf(box), at: box.scrollTop, last: lastOf(box) };
-    setAtEnd(end);
+    held.current = box.scrollTop > -AT_END ? null : { row, top: topOf(row), foot: footOf(box), at: box.scrollTop, last: lastOf(box) };
+    setAtEnd(box.scrollTop > -NEAR);
     return true;
   }, [scroller, content, setAtEnd]);
 
@@ -96,7 +97,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
     // cannot be reached at the very beginning can be once older ones have come in
     held.current = { row, top: wanted, foot: footOf(box), at: box.scrollTop, last: lastOf(box) };
-    if (marking.current) setAtEnd(box.scrollTop > -NEAR);
+    setAtEnd(box.scrollTop > -NEAR);
     return Math.abs(scrolled) >= 1;
   }, [scroller, hold, stand, setAtEnd]);
 
@@ -105,8 +106,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // where only `settle` or the browser scrolled, the place that is wanted stays the same, also one out of reach for now.
     // The rows that this brought near have their own height only by now
     const scrolled = settle(), to = scroller.current?.scrollTop ?? 0;
-    if (scrolled && marking.current) follows.current = to > -NEAR ? to : null;
-    if (scrolled || to > -NEAR) hold();
+    if (scrolled && marking.current) follows.current = to > -AT_END ? to : null;
+    if (scrolled || to > -AT_END) hold();
   }, [scroller, settle, hold]);
 
   useLayoutEffect(() => {
@@ -181,7 +182,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const box = scroller.current, what = target.closest("[aria-expanded], summary") && target.closest("figure, li, .work, .me, .row");
     if (box && what) pressed.current = { what, below: what.getBoundingClientRect().top - box.getBoundingClientRect().top, when: Date.now() };
   }, [scroller]);
-  return { atEnd, onScroll, toEnd, settle, onPress, toRow, under, marking };
+  return { atEnd, onScroll, toEnd, settle, onPress, toRow, under, held };
 }
 
 /** Where a row stands in the window, also while its pane is on its way there. */
