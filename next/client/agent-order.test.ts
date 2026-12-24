@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { familiesOf, inOrder, type Order, type Ranked } from "./agent-order.ts";
+import type { Order, Ranked } from "./agent-order.ts";
+
+// it belongs to a browser: what it reads of one while it loads
+Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
+const { familiesOf, inOrder } = await import("./agent-order.ts");
 
 const starters: Record<string, string> = { b: "a", c: "b", d: "gone", x: "y", y: "x", z: "x" };
 const families = (all: string): string[] => familiesOf([...all], (one) => [...all].find((other) => other === starters[one])).map((family) => family.join(""));
