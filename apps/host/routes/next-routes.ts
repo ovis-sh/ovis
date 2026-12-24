@@ -1,8 +1,16 @@
 import { jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { connectionData } from "../core/index.ts";
 import { isNextApi } from "../services/access/auth.ts";
+import type { DeviceStore } from "../services/access/devices.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
+
+/** Who has no device of their own here: let in because nothing on this PC is locked. */
+const OPEN = "open";
+
+/** What the owner of an alert may do now, for next/server: a device paired to watch gets the alert, never its buttons. While a removal could not be written nobody knows whose it was, and only this PC itself is let in. */
+export const alertAccess = (devices: Pick<DeviceStore, "gated" | "failsClosed" | "has" | "canDrive">) => (owner: string | null): "all" | "watch" | null =>
+  owner === null || (owner === OPEN && !devices.gated) ? "all" : owner === OPEN || devices.failsClosed || !devices.has(owner) ? null : devices.canDrive(owner) ? "all" : "watch";
 
 /**
  * The one door from this host to the new Ovis (next/server). Who may come in is decided before it, as for every route
@@ -20,5 +28,5 @@ export function nextRoutes({ request, url, pathname, ctx, permissions }: RouteRe
     if (ctx.upgrade(request, { data: connectionData({ relay, ...permissions.terminalGrant() }) })) return undefined;
   }
   ctx.timeout(request, 60);
-  return next.fetch(request, permissions.streamLifetime(devices)).then((answer) => answer ?? NO_ROUTE);
+  return next.fetch(request, permissions.streamLifetime(devices), permissions.alertOwner === undefined ? OPEN : permissions.alertOwner).then((answer) => answer ?? NO_ROUTE);
 }
