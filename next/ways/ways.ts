@@ -444,6 +444,50 @@ export const WAYS: Ways = {
     await gone(page.getByRole("button", { name: "Stop" }));
   } },
 
+  "a message refused for words in the terminal's line shows them, and takes their place once somebody says so": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.lines.set("pay", "half a thou");
+    await open();
+    await write(page, "Fix it");
+    const row = page.locator(".mine", { hasText: "Fix it" });
+    await see(row.locator("q", { hasText: "half a thou" }));
+    await see(row.getByRole("link", { name: "See the terminal" }));
+    deepEqual(pc.typed, []);
+    // somebody went on with it meanwhile: that is another one to be asked about
+    pc.lines.set("pay", "half a thought");
+    await row.getByRole("button", { name: "Clear it and send" }).tap();
+    await see(row.locator("q", { hasText: "half a thought" }));
+    deepEqual(pc.typed, []);
+    await row.getByRole("button", { name: "Clear it and send" }).tap();
+    await until(() => pc.typed.length === 2);
+    deepEqual(pc.typed, ["pay clears half a thought", "pay gets Fix it"]);
+  } },
+
+  "what a stop gives back is in the box again with its files, and the next message takes its place in the terminal": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await open();
+    await write(page, "The first one");
+    await until(() => pc.typed.length === 1);
+    await box(page).fill("And this");
+    await page.locator("input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") });
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 2);
+    // the last one came from another device
+    pc.puts = ["The first one", "And this\n/shop/.ovis/shot.png", "Theirs"];
+    await Bun.sleep(1_000);
+    await page.getByRole("button", { name: "Stop" }).tap();
+    await until(async () => await box(page).inputValue() === "The first one\nAnd this\nTheirs");
+    await see(page.locator("form").getByText("shot.png"));
+    equal(await page.locator(".mine", { hasText: "The first one" }).count(), 0);
+    await write(page, "Another one");
+    await until(() => pc.typed.length === 5);
+    deepEqual(pc.typed.slice(2), ["pay stops", "pay clears The first one And this\n/shop/.ovis/shot.png Theirs", "pay gets Another one /shop/.ovis/shot.png"]);
+    await write(page, "And one more");
+    await until(() => pc.typed.length === 6);
+    deepEqual(pc.typed[5], "pay gets And one more");
+  } },
+
   "a key that is held sends no command it took from the list, and stops nobody": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.commands = [{ name: "clear", about: "Start anew" }];

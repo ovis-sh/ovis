@@ -50,6 +50,11 @@ export interface Agent {
    */
   input?(screen: Screen): "empty" | "draft" | null;
   /**
+   * All that stands in that line, without the sign before it; null where it is not on the screen, or takes an answer.
+   * Ctrl+U takes out what stands before its cursor and Ctrl+K what stands behind it, a row for one or two of either.
+   */
+  written?(screen: Screen): string | null;
+  /**
    * What tells that its turn has ended while something it started in it goes on, and wakes it when it ends: `told`, its
    * words to the runtime beside its status; or, where the runtime does not hand those on, `shown`, its screen at rest,
    * null while something covers that. The screen counts what an earlier turn started too, which nobody waits for: a

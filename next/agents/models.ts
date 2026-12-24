@@ -10,8 +10,6 @@ export interface ModelChoice {
   keeps?: true;
   /** The runtime knows nothing of it before its first turn, and calls it `unknown`. */
   late?: true;
-  /** All that stands in its line for messages, without the sign before it; null where the line is not on the screen, or takes an answer. */
-  written(screen: Screen): string | null;
   /** How the terminal is told to take one of `models`, or one of the efforts of the model it runs. */
   change(to: ModelChange, runs: Runs, models: Models["models"]): Typed;
 }

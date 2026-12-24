@@ -1,6 +1,6 @@
 import { ArrowUp, ChevronsRight, File as FileIcon, Plus, Square, X } from "lucide-react";
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Commands, NamedFiles, type Pane, type Question } from "../protocol/v1.ts";
+import { Commands, NamedFiles, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
 import { askedIn, FRESH_MS } from "./card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
@@ -41,6 +41,9 @@ function matching(commands: readonly Command[], { typed, from }: { typed: string
   return [...commands.filter((command) => at(command) === 0 && (from === 0 || command.inside)), ...from === 0 ? commands.filter((command) => at(command) > 0) : []];
 }
 
+/** What an agent that was stopped had not begun on. */
+export type Back = NonNullable<Extract<Receipt, { result: "delivered" }>["back"]>;
+
 /** The question above the box, which then takes its answer: a number, or words where the question takes some. */
 interface Asked { question: Question; answered: Sent | undefined; answer: (options: string[], text: string | null) => void }
 
@@ -55,7 +58,7 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 contrast-more:bg-raised contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, front, drafts, draftKey, model, asked, conversation, send }: { address: string; pane: Pane; front: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void> }) {
+export function Composer({ address, pane, front, drafts, draftKey, model, asked, conversation, send, returned }: { address: string; pane: Pane; front: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[], over: string | undefined) => Promise<void>; /** Takes what a stop gave back. */ returned: (back: Back) => void }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
@@ -185,8 +188,9 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     return true;
   };
   const say = (text: string, files: readonly File[]): void => {
-    const first = waiting(text);
-    went(draftKey, first, send(withComments(first, text), files));
+    const first = waiting(text), over = drafts.over.get(draftKey);
+    drafts.over.delete(draftKey);
+    went(draftKey, first, send(withComments(first, text), files, over));
   };
 
   /** Ends what the agent does now. It is worth nothing later, so without a connection it only says so. */
@@ -195,7 +199,8 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   const stop = async (): Promise<void> => {
     if (stopped === t.stopping) return;
     setStopped(t.stopping);
-    const receipt = await act(`${at}/stop`, { request: uuid() }).catch(() => navigator.onLine ? { result: "unclear" } : null);
+    const receipt = await act(`${at}/stop`, { request: uuid() }).catch(() => navigator.onLine ? { result: "unclear" as const } : null);
+    if (receipt?.result === "delivered" && receipt.back) returned(receipt.back);
     setStopped(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
   };
 

@@ -4,7 +4,7 @@ import { commands } from "./commands.ts";
 import { limits } from "./limits.ts";
 import { models, runs } from "./models.ts";
 import { records } from "./records.ts";
-import { background, input, press, question, suggestion } from "./screen.ts";
+import { background, input, press, question, suggestion, written } from "./screen.ts";
 import { writes } from "./writes.ts";
 
 export const claude: Agent = {
@@ -13,5 +13,5 @@ export const claude: Agent = {
   permissions: option("--permission-mode", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"),
   efforts: option("--effort", "low", "medium", "high", "xhigh", "max"),
   signIn: ["claude", "auth", "login"],
-  question, press, input, suggestion, background, writes, runs, models, commands, limits, aside, records, staysAtWork: true,
+  question, press, input, written, suggestion, background, writes, runs, models, commands, limits, aside, records, staysAtWork: true,
 };

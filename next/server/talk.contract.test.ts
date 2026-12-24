@@ -95,11 +95,44 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await using ovis = await open();
     await ovis.agent({ draft: "half a thou" });
     await until(() => ovis.screen(), (screen) => screen.includes("half a thou"));
-    expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "draft" });
+    expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "draft", draft: "half a thou" });
+    // they are cleared only for somebody who has seen all of them
+    expect(await ovis.message("Fix it", { over: "half a" })).toMatchObject({ result: "refused", why: "draft", draft: "half a thou" });
     await ovis.agent({ draft: "", ask: ["npm test"] });
     await ovis.asked();
     expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "question" });
     expect(await ovis.agent()).toMatchObject({ typed: "", messages: [], answers: [] });
+  }, 60_000);
+
+  it("puts a message in the place of the words that stand in the line, once somebody has seen them", async () => {
+    await using ovis = await open();
+    await ovis.agent({ draft: "half a thou\n\nand more" });
+    await until(() => ovis.screen(), (screen) => screen.includes("and more"));
+    const refused = await ovis.message("Fix it");
+    expect(refused).toMatchObject({ result: "refused", why: "draft", draft: "half a thou and more" });
+    expect(await ovis.message("Fix it", { over: "half a thou and more" })).toMatchObject({ result: "delivered" });
+    // what is not there any more is no reason to refuse
+    expect(await ovis.message("And this", { over: "half a thou and more" })).toMatchObject({ result: "delivered" });
+    expect(await ovis.agent()).toMatchObject({ messages: ["Fix it", "And this"] });
+  }, 60_000);
+
+  it("tells what an agent put back into its line as it was stopped, and takes it out for the next message", async () => {
+    await using ovis = await open();
+    await ovis.agent({ holds: true });
+    const words = ["The first one", "The second\none (it's longer)"];
+    for (const text of words) expect(await ovis.message(text)).toMatchObject({ result: "delivered" });
+    const stopped = await ovis.stop();
+    expect(stopped).toMatchObject({ result: "delivered", back: { messages: words, line: "The first one The second one (it's longer)" } });
+    expect(await ovis.message("Another one", { over: stopped.result === "delivered" ? stopped.back!.line : undefined })).toMatchObject({ result: "delivered" });
+    expect((await ovis.agent()).messages).toEqual([...words, "Another one"]);
+    // of this turn it gives back what was said in it
+    expect(await ovis.stop()).toMatchObject({ back: { messages: ["Another one"] } });
+  }, 60_000);
+
+  it("sends a message that ends in the sign for a new line", async () => {
+    await using ovis = await open();
+    expect(await ovis.message("Look into C:\\shop\\")).toMatchObject({ result: "delivered" });
+    expect((await ovis.agent()).messages).toEqual(["Look into C:\\shop\\ "]);
   }, 60_000);
 
   it("never says delivered for a message that was not taken", async () => {

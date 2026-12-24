@@ -1,7 +1,7 @@
 import type { Runs } from "../../protocol/v1.ts";
 import type { Screen } from "../agent.ts";
 import { askProgram, jsonOf, keptList, literal, type ModelChoice } from "../models.ts";
-import { press, question, written } from "./screen.ts";
+import { press, question } from "./screen.ts";
 
 /** Asks what it offers: no message, no session, and neither hooks nor servers of the person's are started. */
 const ASK = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--settings", '{"disableAllHooks":true}'];
@@ -40,7 +40,7 @@ export const models: ModelChoice = {
     const listed = (line.response.response.models as any[]).filter(({ value, resolvedModel }) => value !== "default" && resolvedModel);
     return [...new Map(listed.map(({ resolvedModel: id, supportedEffortLevels }) => [id as string, { ...modelOf(id), efforts: (supportedEffortLevels ?? []) as string[], usual: null }])).values()];
   }))),
-  keeps: true, written,
+  keeps: true,
   change(to) {
     if ("effort" in to) return { words: `/effort ${to.effort}`, done: new RegExp(`⎿ Set effort level to ${to.effort}\\b`) };
     // one with the greater context is another choice, and is called so

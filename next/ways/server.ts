@@ -71,6 +71,9 @@ export class ScriptedPc {
   /** What happens in the terminal when an answer or a message was typed. */
   onAnswer: (question: Question, answer: Answer) => void = (question) => { this.gone(keyOf(question)); };
   onMessage: (pane: string, message: Message) => void = () => {};
+  /** By pane, what stands in the line of its terminal, and what a stop puts there. */
+  readonly lines = new Map<string, string>();
+  puts: string[] = [];
   /** Every change asked of its tabs, and what happens then: the pane it made. */
   readonly layouts: Change[] = [];
   onChange: ((change: Change) => string | null) | null = null;
@@ -315,6 +318,9 @@ export class ScriptedPc {
       if (open) return { request, result: "refused", why: "question" };
       const message = Message.parse(body);
       if (message.conversation && message.conversation !== this.#conversationOf(pane)) return { request, result: "refused", why: "conversation" };
+      const held = this.lines.get(pane);
+      if (held !== undefined && held !== message.over) return { request, result: "refused", why: "draft", draft: held };
+      if (this.lines.delete(pane)) this.typed.push(`${pane} clears ${held}`);
       this.typed.push(`${pane} gets ${[message.text, ...message.files].join(" ")}`);
       this.onMessage(pane, message);
     } else if (what === "model") {
@@ -326,6 +332,8 @@ export class ScriptedPc {
     } else {
       this.typed.push(`${pane} stops`);
       this.change(pane, { status: "idle" });
+      const messages = this.puts.splice(0), line = messages.join(" ");
+      if (line) return this.lines.set(pane, line), { request, result: "delivered", back: { messages, line } };
     }
     return { request, result: "delivered" };
   }

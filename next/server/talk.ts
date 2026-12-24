@@ -10,6 +10,8 @@ import type { Turns } from "./turns.ts";
 
 /** How long an answer may take from its first key to its last, and how long a program may take to draw what a key did. */
 const ANSWER_MS = 10_000, DRAWN_MS = 1_000, TAKEN_MS = 3_000, LOOK_MS = 30;
+/** So long after a stop an agent may take to put into its line what it had not begun on. */
+const BACK_MS = 500;
 /** For an agent whose line for messages cannot be read: how long it gets to take a paste in before Enter. */
 const PASTE_MS = 300;
 /** For so long after a dialog has come up nothing is typed: Claude passes over keys for its first 150 ms or so, lest somebody answers by accident. */
@@ -29,9 +31,17 @@ const STILL_MS = 500;
 
 /** What the line for messages holds, as `Agent.input` tells it; undefined for an agent that cannot tell. */
 const line = ({ agent, screen }: Look): "empty" | "draft" | null | undefined => agent?.input?.(screen);
+/** The words somebody wrote there, wrapped or not; undefined where nobody can tell, or could take them out again. */
+const draftIn = (look: Look): string | undefined => line(look) === "draft" ? look.agent?.written?.(look.screen)?.replace(/\s+/g, " ") : undefined;
 
 /** What it says, wrapped or not: without blanks, the lines of boxes, and what a terminal draws in its own way. */
 const squeezed = (text: string): string => Bun.stripANSI(text).normalize("NFC").replace(/[^\p{L}\p{N}!-~]+/gu, "");
+/** The last ones of `said` that this line is made of. What stands there for a long paste or a picture may be any words. */
+function madeOf(line: string, said: readonly string[]): readonly string[] | null {
+  const like = new RegExp(`^${line.split(/\[(?:pasted?|image)[^\]]*\]/i).map((part) => squeezed(part).replace(/[$()*+.?[\\\]^{|}]/g, "\\$&")).join(".+")}$`);
+  const from = said.findLastIndex((_, at) => like.test(said.slice(at).map(squeezed).join("")));
+  return from < 0 ? null : said.slice(from);
+}
 const head = (words: string): string => squeezed(words).slice(0, 40), tail = (words: string): string => squeezed(words).slice(-40);
 /** How often the screen shows how a message begins, how it ends, and what agents write in place of a long paste or a picture. */
 function shown(screen: string, words: string): number[] {
@@ -53,6 +63,8 @@ const rests = ({ status }: Look["state"]): boolean => status === "idle" || statu
 /** The one that types into the panes: one thing at a time in each, and never without having seen what it types into. */
 export class Talk {
   #stopped = new Map<string, number>();
+  /** By pane, what was sent there in this turn, in order: an agent that is stopped may put some of it back into its line. */
+  #said = new Map<string, readonly string[]>();
 
   /** `writes` is told of each pane that somebody writes into or stops, in the moment they do. An answer is none: with it the agent goes on with the work it has. */
   constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts, private readonly turns: Turns, private readonly writes: (pane: string) => void = () => {}) {}
@@ -109,11 +121,11 @@ export class Talk {
     return last ? { result: "unclear" } : { result: "refused", why: "failed" };
   }
 
-  async #message(pane: string, { conversation, text, files }: Message, access?: AbortSignal): Promise<Result> {
+  async #message(pane: string, { conversation, text, files, over }: Message, access?: AbortSignal): Promise<Result> {
     // each file as its path on a line of its own: that every agent reads
     const said = [text.trimEnd(), ...files].filter(Boolean).join("\n");
-    // "@src/a" last leaves the agent's list of files open, and Enter would take one of those
-    const words = /(?:^|\s)@\S+$/.test(said) ? `${said} ` : said;
+    // "@src/a" last leaves the agent's list of files open, and Enter would take one of those; behind "\" it is a new line
+    const words = /(?:^|\s)@\S+$|\\$/.test(said) ? `${said} ` : said;
     let typed = false;
     try {
       let before = await this.#look(pane);
@@ -124,15 +136,18 @@ export class Talk {
         // reading the records takes long enough for somebody to type something
         before = await this.#look(pane);
       }
+      const draft = before && !before.question ? draftIn(before) : undefined;
+      if (said && over !== undefined && draft !== undefined && squeezed(draft) === squeezed(over)) before = await this.#clear(pane, before!, access);
       if (!before) return { result: "refused", why: "no_agent" };
       if (before.question) return { result: "refused", why: "question" };
       const { state, agent } = before, held = line(before);
-      if (held === "draft") return { result: "refused", why: "draft" };
+      if (held === "draft") return { result: "refused", why: "draft", draft: draftIn(before) };
       if (held === null || !said) return { result: "refused", why: held === null ? "no_input" : "failed" };
 
       access?.throwIfAborted();
       typed = true;
       this.writes(pane);
+      this.#said.set(pane, [...rests(state) ? [] : this.#said.get(pane) ?? [], said]);
       await this.runtime.type(pane, { text: words });
       // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer
       const old = shown(before.screen, words), [held0, began0] = rows(before.screen, words);
@@ -172,6 +187,19 @@ export class Talk {
     }
   }
 
+  /** Takes out of its line what stands there, and gives the look after that. */
+  async #clear(pane: string, before: Look, access?: AbortSignal): Promise<Look | null> {
+    let look: Look | null = before;
+    // more than a terminal shows of it takes another time
+    for (let tries = 0; tries < 3 && look && !look.question && line(look) !== "empty"; tries++) {
+      const rows = look.agent!.written!(look.screen)?.split("\n").length ?? 1;
+      // to an empty line both do nothing, and to a dialog neither
+      for (const key of ["ctrl+u", "ctrl+k"]) for (let at = 0; at < 2 * rows; at++) await this.#press(pane, key, access);
+      ({ look } = await this.#see(pane, (now) => !now || now.question !== null || line(now) === "empty", 2, DRAWN_MS));
+    }
+    return look;
+  }
+
   /** Takes another model or effort, with the program's own words at its own line, and only while it rests. */
   model(pane: string, to: ModelChange, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
     return this.#once(pane, to.request, () => this.#model(pane, to, access), begins);
@@ -206,14 +234,14 @@ export class Talk {
       if (look.question) return { result: "refused", why: "question" };
       if (held === "draft") return { result: "refused", why: "draft" };
       if (!quiet(look)) return { result: "refused", why: "working" };
-      if (held !== "empty" || models.written(look.screen) === null) return { result: "refused", why: "no_input" };
+      if (held !== "empty" || agent?.written?.(look.screen) == null) return { result: "refused", why: "no_input" };
       access?.throwIfAborted();
       typed = true;
       this.writes(pane);
       await this.runtime.type(pane, { text: change.words });
       // Enter only for these words and nothing else in the line of this program, while it still rests
       const still = async (): Promise<boolean> => await this.chats.program(pane) === to.program;
-      const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && quiet(now!) && line(now!) === "draft" && squeeze(models.written(now!.screen)) === squeeze(change.words);
+      const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && quiet(now!) && line(now!) === "draft" && squeeze(agent!.written!(now!.screen)) === squeeze(change.words);
       const { seen, look: pasted } = await this.#see(pane, stands, 1);
       if (!seen || !pasted || !await still() || !stands(await stillAs(await this.#look(pane)))) return { result: "unclear" };
       await this.#press(pane, "enter", access);
@@ -267,6 +295,7 @@ export class Talk {
       // there the same key says no
       if (look.question) return { result: "refused", why: "question" };
       if (!works(look)) return { result: "delivered" };
+      const held = line(look), said = this.#said.get(pane);
       const key = keys(look);
       if (!key) return { result: "refused", why: "failed" };
       access?.throwIfAborted();
@@ -275,7 +304,10 @@ export class Talk {
       this.#stopped.set(pane, Date.now());
       await this.#press(pane, key, access);
       // one that has messages in its own queue goes on with the next at once, and nobody can tell whether it stopped
-      return { result: (await this.#see(pane, (now) => !works(now))).seen ? "delivered" : "unclear" };
+      if (!(await this.#see(pane, (now) => !works(now))).seen) return { result: "unclear" };
+      if (held !== "empty" || !said) return { result: "delivered" };
+      const { look: after } = await this.#see(pane, (now) => now !== null && line(now) === "draft", 2, BACK_MS), put = after ? draftIn(after) : undefined, messages = put && madeOf(put, said);
+      return { result: "delivered", ...messages ? { back: { messages: [...messages], line: put } } : {} };
     } catch {
       return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
     }
@@ -304,8 +336,8 @@ export class Talk {
   }
 
   /** Looks until the pane shows what is wanted, twice in a row, as a program that draws itself anew shows anything for a moment. */
-  async #see(pane: string, wanted: (look: Look | null) => boolean, wantedTimes = 2): Promise<{ seen: boolean; look: Look | null }> {
-    for (let looks = 1, times = 0, end = Date.now() + TAKEN_MS; ; looks++) {
+  async #see(pane: string, wanted: (look: Look | null) => boolean, wantedTimes = 2, ms = TAKEN_MS): Promise<{ seen: boolean; look: Look | null }> {
+    for (let looks = 1, times = 0, end = Date.now() + ms; ; looks++) {
       const look = await this.questions.look(pane);
       times = wanted(look) ? times + 1 : 0;
       if (times === wantedTimes) return { seen: true, look };

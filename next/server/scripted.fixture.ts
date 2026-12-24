@@ -20,6 +20,8 @@ export interface Orders {
   after?: number;
   /** Words somebody typed in the terminal and did not send. */
   draft?: string;
+  /** Holds what it is sent, and gives all of it back into its line when it is stopped. */
+  holds?: boolean;
   /** What it does with the next Enter or paste: nothing at all. */
   deaf?: "enter" | "paste";
   /** Asks about these commands the moment words are pasted, or with `deaf: "enter"` in place of taking them. */
@@ -38,7 +40,7 @@ export const scripted = (socket: string) => async (orders: Orders = {}): Promise
 if (import.meta.main) {
   const told: Told = { typed: "", messages: [], answers: [] };
   let said: string[] = [], moves: string[] | undefined;
-  let asks: string[] = [], interrupt: string[] = [], after = 0, draft = "", deaf: Orders["deaf"], working = false, open = false, openedAt = 0, cursor = 0;
+  let asks: string[] = [], interrupt: string[] = [], held: string[] | null = null, after = 0, draft = "", deaf: Orders["deaf"], working = false, open = false, openedAt = 0, cursor = 0;
 
   const { HERDR_SOCKET_PATH: herdr, HERDR_PANE_ID: pane_id } = process.env;
   let reported: Promise<unknown> = Promise.resolve();
@@ -68,8 +70,11 @@ if (import.meta.main) {
     if (open && Date.now() - openedAt < 150) return;
     if (key === "\r" && deaf === "enter") { deaf = undefined; surprise(); return; }
     if (!open) {
-      if (key === "\r" && draft) { told.messages.push(draft); said.push(`❯ ${draft.replaceAll("\n", "\r\n  ")}`); draft = ""; working = true; report(); }
-      else if (key === "\x1b" && working) { working = false; report(); }
+      if (key === "\r" && draft.endsWith("\\")) draft = `${draft.slice(0, -1)}\n`;
+      else if (key === "\r" && draft) { held?.push(draft.trimEnd()); told.messages.push(draft); said.push(`❯ ${draft.replaceAll("\n", "\r\n  ")}`); draft = ""; working = true; report(); }
+      else if (key === "\x1b" && working) { working = false; draft = held?.splice(0).join("\n") ?? draft; report(); }
+      // the cursor stands at the end: a row, or where that is empty the break before it
+      else if (key === "\x15") draft = draft.endsWith("\n") ? draft.slice(0, -1) : draft.slice(0, draft.lastIndexOf("\n") + 1);
       else if (key >= " " && !key.startsWith("\x1b")) draft += key;
     } else if (key === "\x1b[A") cursor = Math.max(0, cursor - 1);
     else if (key === "\x1b[B") cursor = Math.min(OPTIONS.length - 1, cursor + 1);
@@ -107,6 +112,7 @@ if (import.meta.main) {
       if (orders.moves) moves = orders.moves;
       if (orders.said) { said = orders.said; process.stdout.write("\x1b[3J"); }
       if (orders.draft !== undefined) draft = orders.draft;
+      if (orders.holds) held = [];
       if (orders.deaf) deaf = orders.deaf;
       if (orders.interrupt) interrupt = orders.interrupt;
       if (orders.working !== undefined) { working = orders.working; report(); }

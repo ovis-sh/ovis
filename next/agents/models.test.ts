@@ -4,9 +4,13 @@ import { effortsNow } from "../protocol/models.ts";
 import type { Runs } from "../protocol/v1.ts";
 import { listed, models as agy, runs as agyRuns } from "./agy/models.ts";
 import { models as claude, runs as claudeRuns, runsAfter } from "./claude/models.ts";
+import { written as claudeWritten } from "./claude/screen.ts";
 import { models as codex, runs } from "./codex/models.ts";
-import { models as omo, runs as omoRuns } from "./omo/models.ts";
+import { written as codexWritten } from "./codex/screen.ts";
+import { runs as omoRuns } from "./omo/models.ts";
+import { written as omoWritten } from "./omo/screen.ts";
 import { models as pi, runs as piRuns } from "./pi/models.ts";
+import { written as piWritten } from "./pi/screen.ts";
 
 const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, name)).text();
 const LISTED = [["gpt-6.3-astra", "GPT-6.3-Astra"], ["gpt-6.2-astra", "GPT-6.2-Astra"], ["gpt-5.6-sol", "GPT-5.6-Sol"], ["gpt-5.6-luna", "GPT-5.6-Luna"]]
@@ -60,10 +64,10 @@ it("reads what pi, OmO and Antigravity run under their boxes", async () => {
 });
 
 it("takes no line for its own where a question of OmO's waits for the next words, and leaves out the sign an extension of pi's puts there", async () => {
-  expect(omo.written(await recorded("omo/recordings/5.1.188-pending-56.ansi"))).toBeNull();
-  expect(omo.written(await recorded("omo/recordings/5.1.188-changed.ansi"))).toBe("");
+  expect(omoWritten(await recorded("omo/recordings/5.1.188-pending-56.ansi"))).toBeNull();
+  expect(omoWritten(await recorded("omo/recordings/5.1.188-changed.ansi"))).toBe("");
   const line = Bun.stripANSI(await recorded("pi/recordings/powerline-empty.ansi"));
-  expect([line, line.replace(/^ >/m, " >/model a/b")].map((screen) => pi.written(screen))).toEqual(["", "/model a/b"]);
+  expect([line, line.replace(/^ >/m, " >/model a/b")].map((screen) => piWritten(screen))).toEqual(["", "/model a/b"]);
 });
 
 it("makes one model of Antigravity's rows for each effort, and none of what nothing tells apart", () => {
@@ -107,8 +111,8 @@ it("says yes to Claude's question only about the model that was asked for", asyn
 
 it("knows by its box alone what stands in an agent's line", async () => {
   // its list of commands shows the whole of what is only begun
-  expect(codex.written(await recorded("codex/recordings/0.179.0-input-slash.ansi"))).toBe("/mo");
-  expect(claude.written(await recorded("claude/recordings/2.1.354-input-draft.ansi"))).toBe("leftover 글");
+  expect(codexWritten(await recorded("codex/recordings/0.179.0-input-slash.ansi"))).toBe("/mo");
+  expect(claudeWritten(await recorded("claude/recordings/2.1.354-input-draft.ansi"))).toBe("leftover 글");
 });
 
 it("takes only the program's own line about what was asked for its word", () => {

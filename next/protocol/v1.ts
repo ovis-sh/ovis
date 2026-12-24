@@ -251,9 +251,10 @@ export type Answer = z.infer<typeof Answer>;
 /**
  * POST /v1/panes/:pane/message. `files` are paths on the PC, as an upload answered them. `conversation` is the chat's
  * that the person wrote it to: a message that was kept for hours must not land in another one. null, as of a chat that
- * is the terminal's text, asks for nothing: a new agent has no record before its first message.
+ * is the terminal's text, asks for nothing: a new agent has no record before its first message. `over`: the words that
+ * stand in the line for messages, as a receipt told them. Where they still do, and nothing else, this one takes their place.
  */
-export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()) });
+export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()), over: z.optional(z.string()) });
 export type Message = z.infer<typeof Message>;
 
 /** POST /v1/panes/:pane/files?name=, the file as the body, at most 32 MB: where the PC keeps it, for a message's `files`. */
@@ -270,17 +271,19 @@ export type Seen = z.infer<typeof Seen>;
 
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
- *   delivered  the program took it
+ *   delivered  the program took it. `back`, of a stop: what the agent then put back into its line, unread: `messages` as
+ *              they were sent, each with its files as lines, and the whole `line` as it stands there
  *   gone       the question is not on the screen any more; `now` is the one that is, if any. Nothing was typed
  *   refused    nothing was typed, and why: a question waits; somebody's own words stand in the line for messages; that
  *              line is not on the screen, as another view is open in the terminal; no agent runs there; the pane has gone
- *              on with another conversation; the agent works, and takes a change only at rest
+ *              on with another conversation; the agent works, and takes a change only at rest. `draft` are those words,
+ *              where a message can take their place
  *   unclear    it was typed and nothing shows that it was taken: look at the terminal
  */
 export const Receipt = z.discriminatedUnion("result", [
-  z.object({ request, result: z.literal("delivered") }),
+  z.object({ request, result: z.literal("delivered"), back: z.optional(z.object({ messages: z.array(z.string()), line: z.string() })) }),
   z.object({ request, result: z.literal("gone"), now: z.nullable(Question) }),
-  z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"]) }),
+  z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"]), draft: z.optional(z.string()) }),
   z.object({ request, result: z.literal("unclear") }),
 ]);
 export type Receipt = z.infer<typeof Receipt>;

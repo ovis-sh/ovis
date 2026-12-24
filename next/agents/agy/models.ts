@@ -1,7 +1,6 @@
 import type { Models, Runs } from "../../protocol/v1.ts";
 import type { Screen } from "../agent.ts";
 import { askProgram, keptList, literal, type ModelChoice } from "../models.ts";
-import { written } from "./screen.ts";
 
 const LEVELS = ["none", "minimal", "extra-low", "low", "medium", "high", "xhigh", "max"];
 
@@ -30,7 +29,7 @@ export const models: ModelChoice = {
     // signed out it lists nothing
     return listed(rows).length > 0 ? listed(rows) : null;
   }),
-  keeps: true, late: true, written,
+  keeps: true, late: true,
   // what follows a model's name it would take for a message, so it gets the id. The space closes its list, from which Enter
   // would take an effort of its choice; without one it takes the effort that is the model's own
   change: (to, _, all) => "effort" in to ? { words: `/effort ${to.effort}`, done: new RegExp(`⎿ Effort (?:already )?set to ${to.effort}(?![\\w-])`) }
