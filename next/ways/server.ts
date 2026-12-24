@@ -37,6 +37,8 @@ export class ScriptedPc {
   off = false;
   /** Its Ovis is from before /v1. */
   old = false;
+  /** How often it was asked to be updated from the PC the page came from. */
+  updates = 0;
   /** Hung: nothing is answered or said, and nothing closes either. */
   hung = false;
   /** Loses the next so many: the answer to one that types, after it was carried out, or the word that a pane was looked at. */
@@ -255,6 +257,8 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams, pcs()) ?? new Response(null, { status: 502 });
       // the first one hands out the page too
       if (pcs().get("")!.off) return new Response(null, { status: 502 });
+      const [, updated] = /^\/api\/machines\/([^/]+)\/update$/.exec(pathname) ?? [];
+      if (updated) { const asked = ["x-herdr-machine", "x-herdr-update"].every((name) => request.headers.get(name) === "1"); pcs().get(updated)!.updates += asked ? 1 : 0; return new Response(null, { status: asked ? 202 : 403 }); }
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const file = Bun.file(join(dist, normalize(pathname)));
       if (pathname.startsWith("/next/assets/")) return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
