@@ -60,8 +60,8 @@ import { handleRelayRequest } from "../relay/routes.ts";
 import { handlePushRequest } from "../services/notify/push-requests.ts";
 
 export interface RequestServices {
-  /** the new Ovis (next/), served beside this one; null where this server serves another machine's core */
-  readonly next: Next | null;
+  /** the new Ovis (next/), served beside this one */
+  readonly next: Next;
   readonly runtimeMove: MoveService | null;
   /** the agents a restart of this PC's runtime stopped; null where the server keeps no record of them */
   readonly stoppedSessions: StoppedSessions | null;

@@ -37,6 +37,7 @@ export async function find(ask: (method: string, params: object) => Promise<unkn
   if (text === null) return { total: 0, at: null, behind: (await scroll(0)).behind };
   const wanted = new RegExp(RegExp.escape(text), /\p{Lu}/u.test(text) ? "gu" : "giu");
 
+  const began = await look();
   // once more where the program printed over the place meanwhile
   for (let tries = 3; tries > 0; tries--) {
     const now = await look(), last = now.above + now.rows - 1;
@@ -87,5 +88,8 @@ export async function find(ask: (method: string, params: object) => Promise<unkn
     const shown = ({ row, col }: Cell): Cell => ({ row: row - there.top, col });
     return { total, at: { number: place.number, line: place.line, index: place.index, start: shown(head), end: shown(end) }, behind: there.behind };
   }
+  // nobody asked for the place it stopped at: back to the lines that showed
+  const now = await look(), back = began.behind && began.behind + now.above - began.above;
+  if (now.behind !== back) await scroll(back);
   throw new Error("The program prints over what was found");
 }

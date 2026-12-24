@@ -22,9 +22,9 @@ const ANSWERED = ["content-type", "content-range", "content-disposition", "accep
 /** An answer that is still not there; the browser's own connection would end after 60 seconds without a word. */
 const ANSWER_MS = 55_000;
 
-/** The other PCs as today's list names and orders them. A machine of herdr-core does not answer `/v1` yet. */
+/** The other PCs as today's list names and orders them. */
 const nextPcs = (machines: Pick<MachineManager, "list">): OtherPc[] =>
-  machines.list().filter(({ id, kind }) => id !== LOCAL_MACHINE && kind !== "hc").map((machine) => {
+  machines.list().filter(({ id }) => id !== LOCAL_MACHINE).map((machine) => {
     const { id, name, kind, updating, ovis_update, update_error } = machine;
     return { id, name, server: pcServerId(machine), way: kind, update: updating ? "runs" : ovis_update?.updatable ? update_error ? "failed" : "offered" : undefined };
   });

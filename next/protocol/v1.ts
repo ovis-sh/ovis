@@ -415,7 +415,7 @@ export type Find = z.infer<typeof Find>;
 const cell = z.object({ row: z.number(), col: z.number() });
 export const Found = z.object({
   total: z.number(),
-  /** null where the text is nowhere. `number`: which one it is, from 1, the oldest. `start`, `end`: its first and its last cell, in rows from the first one that shows. */
+  /** null where the text is nowhere. `number`: which one it is, from 1, the oldest. `start`, `end`: where its first and its last letter begin, in rows from the first one that shows. */
   at: z.nullable(z.object({ number: z.number(), line: z.number(), index: z.number(), start: cell, end: cell })),
   /** So many rows are further down. */
   behind: z.number(),

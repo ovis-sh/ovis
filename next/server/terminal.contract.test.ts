@@ -133,6 +133,7 @@ it.skipIf(!herdr.here)("herdr 1 finds a text in all lines of a pane, the newest 
   expect(long.at!.start.row).toBeGreaterThanOrEqual(0);
   expect(long.at!.end.row).toBeLessThan(long.rows);
   expect(await find("harbour two", "up", null, 90).then(() => "found", () => "refused")).toBe("refused");
+  expect((await find("nowhere")).behind).toBe(long.behind);
   // a capital asks for a capital
   expect(await find("Harbour")).toMatchObject({ number: 1, total: 1 });
   // what is nowhere moves nothing

@@ -48,6 +48,8 @@ export interface Runtime {
   readonly kind: Pc["runtime"];
   /** It hands on what a program says of its work in the background. Where it does not, the screen of one at rest tells that. */
   readonly tellsBackground?: true;
+  /** The name of the other machine its programs run on: no folder, no record and no process it names is one of this PC. */
+  readonly elsewhere?: string;
   read(): Promise<Reading>;
   /** null for a pane without an agent. */
   state(pane: string): Promise<State | null>;
