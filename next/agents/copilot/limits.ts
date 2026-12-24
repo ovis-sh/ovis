@@ -40,10 +40,10 @@ export const limits: Limits = {
     const files = ["apps.json", "hosts.json"].map((name) => join(configs(), "github-copilot", name)), known = new Set<string>();
     const kept = (await Promise.all(files.map(async (file) => Object.entries(await readJson(file, Editors) ?? {}).map(([host, signIn]) => ({ file, host, ...signIn }))))).flat().sort((a, b) => Number(!named(a.user)) - Number(!named(b.user)));
     let unnamed = 0;
-    const editors = kept.filter(({ host, oauth_token: key }) => host.startsWith("github.com") && !known.has(key) && known.add(key)).map(({ file, host, user: written, oauth_token: key }): Account => {
-      const user = named(written), nth = user ? 0 : ++unnamed, id = user ? idOf(user) : placeOf("copilot", `github#${nth}`);
+    const editors = kept.filter(({ host, oauth_token: key }) => /^github\.com(?::|$)/.test(host) && !known.has(key) && known.add(key)).map(({ file, host, user: written, oauth_token: key }): Account => {
+      const user = named(written), nth = user ? 0 : ++unnamed, id = user ? idOf(user) : placeOf("copilot", `github#${nth}`), login = user ?? logins.get(key);
       return {
-        ids: [id, ...alsoOf(key)], name: user ?? "GitHub", workspace: user ? null : `${nth}`, ...user ? {} : { here: true, whose: digestOf(key) },
+        ids: [id, ...alsoOf(key)], name: login ?? "GitHub", workspace: login ? null : `${nth}`, ...login ? {} : { here: true }, ...user ? {} : { whose: digestOf(key) },
         async key() {
           const now = (await readJson(file, Editors))?.[host];
           // another one may be of somebody who is hidden: the next look finds out

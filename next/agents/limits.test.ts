@@ -68,7 +68,7 @@ there("GitHub Copilot: who uses it in an editor, and who only has GitHub's progr
   // GitHub's program keeps names that are signed in no more
   await write(".config/github-copilot/apps.json", {});
   expect((await told(copilot, refused)).map((account) => (account as unknown[])[3])).toEqual([null, null]);
-  await write(".config/github-copilot/apps.json", { "github.com:Iv1": { oauth_token: "one" }, "github.com:Iv2": { oauth_token: "two" } });
+  await write(".config/github-copilot/apps.json", { "github.com:Iv1": { oauth_token: "one" }, "github.com:Iv2": { oauth_token: "two" }, "github.com.example.org": { oauth_token: "elsewhere" } });
   await write(".config/github-copilot/hosts.json", { "github.com": { oauth_token: "one" } });
   expect((await copilot.accounts()).slice(0, -2).map(({ ids }) => ids[0])).toEqual([placeOf("copilot", "github#1"), placeOf("copilot", "github#2")]);
   // whose the first one is, GitHub says; from then on it may be hidden by that
@@ -76,6 +76,7 @@ there("GitHub Copilot: who uses it in an editor, and who only has GitHub's progr
   await first!.key();
   expect(await copilot.read(() => Promise.resolve({ ...paid, login: "Alice" }), first!)).toMatchObject({ name: "Alice", ids: ["copilot:alice"] });
   expect((await copilot.accounts()).slice(0, 2).map(({ ids }) => ids.slice(1))).toEqual([["copilot:alice"], []]);
+  expect((await copilot.accounts()).slice(0, 2).map(({ name, workspace, here }) => [name, workspace, here])).toEqual([["Alice", null, undefined], ["GitHub", "2", true]]);
 });
 
 there("Grok: each sign-in, one without a name by its place, and nothing used where it names only the time", async () => {
@@ -167,4 +168,12 @@ there("waits for no program that does not end, also where it does not listen", a
   const began = Date.now();
   expect(await run(["stubborn"], 100)).toBeNull();
   expect(Date.now() - began).toBeLessThan(4_000);
+  // nor for what it started, and tells it no key that is not its own
+  await Bun.write(join(home, ".local/bin/stubborn"), "#!/bin/sh\nsleep 30 &\n");
+  expect(await run(["stubborn"], 100)).toBeNull();
+  expect(Date.now() - began).toBeLessThan(8_000);
+  process.env["SOME_API_KEY"] = "secret";
+  await Bun.write(join(home, ".local/bin/stubborn"), "#!/bin/sh\necho \"$HOME:$SOME_API_KEY\"\n");
+  expect(await run(["stubborn"])).toBe(`${home}:`);
+  delete process.env["SOME_API_KEY"];
 });

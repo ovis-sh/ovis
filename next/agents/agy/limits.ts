@@ -35,6 +35,9 @@ export const limits: Limits = {
     if (await hasOwnKey()) return null;
     check?.();
     const text = await run(since("1.5.22") ? ["agy", "usage", "--json"] : ["agy", "--print", "/usage", "--output-format", "json", "--print-timeout", "20s"], 23_000);
+    // somebody may have turned to a key meanwhile
+    if (await hasOwnKey()) return null;
+    check?.();
     let told: unknown;
     try { told = JSON.parse(text ?? ""); } catch {
       misses += 1;

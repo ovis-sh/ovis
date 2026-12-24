@@ -53,7 +53,7 @@ function ownerOf(one: Found): Pick<Account, "ids" | "name" | "workspace" | "here
   const { metadata } = one.signIn, server = (metadata?.server ?? `${MAKER}/console`).replace(/^https:\/\/console\.opencode\.ai(?=\/|$)/, MAKER), origin = URL.parse(server)?.origin, own = origin === MAKER;
   const who = [metadata?.accountID, metadata?.orgID].filter(Boolean).join("__") || one.row.id, id = own ? who : `${createHash("sha256").update(origin ?? server).digest("hex")}:${who}`;
   const isSure = !!metadata?.accountID && !!metadata.orgID;
-  return { ids: isSure ? [`opencode:${id}`] : [placeOf("opencode", one.place), `opencode:${id}`], name: metadata?.email ?? one.row.label ?? "OpenCode", workspace: own ? metadata?.orgID ?? null : null, ...isSure && own ? {} : { here: true, whose: id } };
+  return { ids: isSure ? [`opencode:${id}`] : [placeOf("opencode", one.place), `opencode:${id}`], name: metadata?.email ?? one.row.label ?? "OpenCode", workspace: own ? metadata?.orgID ?? null : null, ...isSure && own ? {} : { here: true, whose: isSure ? id : [id, one.row.id, metadata?.email].join() } };
 }
 
 export const limits: Limits = {

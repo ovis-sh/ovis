@@ -30,15 +30,24 @@ export function eachKey(found: readonly (readonly [key: string, account: Account
   return [...all.values()];
 }
 
-/** What a program says; null where it is not there, fails or takes too long. People put programs in `~/.local/bin`, which a service may not know. */
+/** What a name in the surroundings has where a secret stands there. */
+const SECRET = /(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS)(?:_|$)/i;
+
+/**
+ * What a program says; null where it is not there, fails or takes too long. People put programs in `~/.local/bin`, which a
+ * service may not know. It is given no key of the surroundings: that may be another maker's.
+ */
 export async function run([program, ...rest]: string[], ms = 5_000): Promise<string | null> {
   const path = Bun.which(program!, { PATH: [process.env["PATH"], join(homedir(), ".local", "bin")].filter(Boolean).join(delimiter) });
   if (!path) return null;
   let end: Timer | undefined;
   try {
-    const child = Bun.spawn([path, ...rest], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms }), said = new Response(child.stdout).text();
-    // one that does not listen is ended all the same, and what it started may hold its output open
-    const late = new Promise<null>((resolve) => { end = setTimeout(() => { child.kill("SIGKILL"); resolve(null); }, ms + 1_000); });
+    const child = Bun.spawn([path, ...rest], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms, detached: process.platform !== "win32", env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !SECRET.test(name))) }), said = new Response(child.stdout).text();
+    // one that does not listen is ended all the same, with what it started: that may hold its output open
+    const late = new Promise<null>((resolve) => { end = setTimeout(() => {
+      try { if (process.platform === "win32") child.kill("SIGKILL"); else process.kill(-child.pid, "SIGKILL"); } catch { /* it has ended by itself */ }
+      resolve(null);
+    }, ms + 1_000); });
     const text = await Promise.race([Promise.all([said, child.exited]).then(([text]) => text), late]);
     return child.exitCode === 0 ? text?.trim() ?? null : null;
   } catch { return null; } finally { clearTimeout(end); }
