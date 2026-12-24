@@ -1,4 +1,5 @@
 import { AGENTS, type PRESSED, type SHOWN } from "../protocol/counted.ts";
+import { VISIT } from "../protocol/first.ts";
 
 type Kind = "chat" | "terminal";
 type Shown = typeof SHOWN[number];
@@ -36,6 +37,8 @@ const arrive = (): void => {
   try {
     came.over ||= sessionStorage.getItem(LAST) === "today";
     sessionStorage.setItem(LAST, "next");
+    // what today's were opened for in this window is over
+    sessionStorage.removeItem(VISIT);
   } catch { /* the browser keeps nothing */ }
 };
 arrive();
