@@ -52,7 +52,7 @@ export function go(href: string, replace = false, byItself = false): void {
   changed();
 }
 
-/** The addresses of the PCs that somebody removes here: whoever looks at one leaves it once the list is told that it is gone. */
+/** The addresses of the PCs that somebody removes here, until the list is told that they are gone: whoever looks at one leaves it then. */
 export const removed = new Set<string>();
 
 /** A link to a screen is a plain `<a href={`${HOME}/…`}>`: it changes the address and not the page. `data-replace` replaces it. */

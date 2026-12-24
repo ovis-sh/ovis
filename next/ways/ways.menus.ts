@@ -639,19 +639,24 @@ export const MENU_WAYS: Ways = {
   } },
 
   "whoever removes the PC they look at goes on to what they looked at before, once it is gone from the list": { ...PC, async walk({ page, pc, open }) {
-    const hatch = row(page, "pc", "/pc/hatch|");
+    const hatch = row(page, "pc", "/pc/hatch|"), went: string[] = [];
     await open("/next/pane/count/terminal");
     await see(hatch);
     await open("/next/pc/hatch/pane/copy/terminal");
+    page.on("framenavigated", (frame) => { went.push(new URL(frame.url()).pathname); });
     await removes(page, hatch);
     await until(() => pc.keeps.length === 1);
     deepEqual(pc.keeps, [["hatch", "DELETE", null]]);
     // which is a moment later, and until then nobody is led anywhere
     await Bun.sleep(300);
-    await stands(page, "/next/pc/hatch/pane/copy/terminal");
+    deepEqual(went, []);
     without(pc, "hatch");
     await gone(hatch);
     await stands(page, "/next/pane/count/terminal");
+    // who opens it later, as from an alert, is told
+    await page.evaluate("document.body.append(Object.assign(document.createElement('a'), { id: 'to', href: '/next/pc/hatch/pane/copy/terminal' })); document.getElementById('to').click()");
+    await see(page.getByText("This terminal is not open any more."));
+    await stands(page, "/next/pc/hatch/pane/copy/terminal");
   } },
 
   "a PC that is hidden on a phone takes the pane behind the list with it": { ...PC, size: { width: 390, height: 800 }, async walk({ page, open }) {
