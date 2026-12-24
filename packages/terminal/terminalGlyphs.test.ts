@@ -270,10 +270,19 @@ describe("followLateFaces", () => {
     expect(arrivals()).toBe(1);
   });
 
-  it("follows no face that loaded, failed, stands outside the stack or covers none of the text", async () => {
+  it("measures again for a face that WebKit calls failed while it loads, as it does with every one that is to swap", async () => {
+    const chunk = face("Ovis Hangul Mono", HANGUL_RANGE, "error");
+    const { late, arrivals, runFrames } = follow([chunk]);
+    late.ask(STACK, "가");
+    chunk.arrive();
+    await settled([chunk]);
+    runFrames();
+    expect(arrivals()).toBe(1);
+  });
+
+  it("follows no face that loaded, stands outside the stack or covers none of the text", async () => {
     const faces = [
       face("Ovis Hangul Mono", HANGUL_RANGE, "loaded"),
-      face("Ovis Hangul Mono", HANGUL_RANGE, "error"),
       face('"JetBrains Mono Web"', "U+0-10ffff"),
       face('"Symbols Nerd Font Mono"', ICON_RANGE),
     ];

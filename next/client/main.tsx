@@ -19,7 +19,7 @@ import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
-import { PaneScreen, useChat, usePaneMenu } from "./screens/pane.tsx";
+import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
 import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
@@ -49,6 +49,7 @@ function match(pattern: string, path: string): Record<string, string> | null {
 const useSheet = later(() => import("./sheet.tsx"));
 /** Comes after the first picture, or with the first thing it has to tell. */
 const useNote = later(() => import("./note.tsx"));
+const useSpoken = later(() => import("./spoken.tsx"));
 
 /**
  * The Enter or Ctrl+D somebody pressed last in a terminal or the line for messages: whoever ends a pane by their own hand
@@ -117,12 +118,13 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><shown.Screen {...given} /></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
   const top = useNote(useSyncExternalStore(news.subscribe, () => news.items().length > 0)), note = top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
+  const spoken = useSpoken();
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
-  return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
+  return <>{spoken && <spoken.Spoken />}<Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} alone={!shown} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list()}</Over>}{note}
-  </div></Beside>;
+  </div></Beside></>;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();
@@ -186,7 +188,7 @@ async function start(): Promise<void> {
     drafts.follow(pcs);
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
-    if (now !== live) { live = now; outbox.wake(); fetchChat(); }
+    if (now !== live) { live = now; outbox.wake(); void first.then(fetchChat); }
     const waiting = inNeed(pcs), own = ownOf(pcs);
     // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
     if (FIRST_HERE && SERVED && own.connection === "signed_out") unlock();
@@ -216,20 +218,23 @@ async function start(): Promise<void> {
 
   const named = new URLSearchParams(location.search).get("ws");
   if (named !== null) void withOld().then(({ follow }) => { follow(all, begun, named); }).catch((error: unknown) => { console.warn(error); });
-  const news = new News(all, outbox);
+  const news = new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); });
   root.render(<StrictMode><Held as="page"><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other
 const opened = match("/pane/:pane", screenAt(location.href).slice(HOME.length));
 if (opened) { fetchChat(); askAhead(opened["pc"]!, opened["pane"]!); }
+/** Opened at a terminal, what draws that has the line to itself, for so long at most: all that nobody waits for comes after it. */
+const first = learned.then(() => match("/pane/:pane/terminal", screenAt(location.href).slice(HOME.length))
+  ? Promise.race([useTerminal.get().then(({ engine }) => engine).catch(() => {}), new Promise((done) => setTimeout(done, 10_000))]) : undefined);
 start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come
-void learned.then(() => setTimeout(() => {
+void first.then(() => setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
   withOld().catch(() => {});
-  for (const part of [useNote, useListMenu, usePaneMenu, useBroken]) part.want();
+  for (const part of [useNote, useListMenu, usePaneMenu, useBroken, useBoxes]) part.want();
 }, navigator.serviceWorker?.controller ? 0 : 3_000));
 // it keeps this page for a time without a connection
-if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(({ active }) => active?.postMessage({ keep: `${HOME}/` })).catch((error: unknown) => { console.warn(error); });
+if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => { await first; active?.postMessage({ keep: `${HOME}/` }); }).catch((error: unknown) => { console.warn(error); });

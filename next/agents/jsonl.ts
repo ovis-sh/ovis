@@ -290,7 +290,7 @@ async function started(file: FileHandle, size: number, tell: (line: Json) => Tol
   return { work, end: end ?? start, size, far };
 }
 
-async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
+export async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
   // whoever reads a pipe waits for somebody who writes
   await using file = await open(record, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   const own = await file.stat();
@@ -414,6 +414,9 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
 }
 
 export type Named = Omit<About, "title" | "at"> & { title?: string | null | undefined };
+
+/** What a program put between tags of its own. */
+export const unescaped = (text: string): string => text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
 
 /** A title in one line, as long as one is read. */
 export const titled = (text: string): string => text.trim().replace(/\s+/g, " ").slice(0, 200);

@@ -318,7 +318,8 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     return page && grid instanceof HTMLElement && page.mount(grid) ? page : null;
   };
   const host = kind === "webgl2" ? backdropHost() : null;
-  let dom: DomRows | null = host ? null : createDomRows(text, edge, currentStyle, () => cachedPalette);
+  const domRows = (): DomRows => createDomRows(text, edge, currentStyle, () => cachedPalette, () => nativeScroller.refit());
+  let dom: DomRows | null = host ? null : domRows();
   // the WebGL2 layer drops this pane to DOM itself when it meets what it cannot draw (a peek over the chat, glyphs
   // that overflow even an empty atlas), after the call that found it returns
   let textLayer: TextLayer = dom ?? createGlRows(text, host!, currentStyle, () => cachedPalette, (reason) => domLayer(reason));
@@ -338,7 +339,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     suspendedToDom = temporary;
     textLayer.dispose();
     text.textContent = "";
-    dom = createDomRows(text, edge, currentStyle, () => cachedPalette);
+    dom = domRows();
     textLayer = dom;
     if (cols > 0) dom.fit({ cols, rows: rowCount, cellW, cellH }, false);
     needsFullPaint = true;

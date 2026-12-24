@@ -43,31 +43,33 @@ export class Pieces {
   /** Those that are whole, by their id: the answer to the last piece may be lost, and it comes again. */
   #whole = new Map<string, Promise<string | null>>();
 
-  constructor(private readonly folder: string) {}
+  constructor(private readonly folder: string) { void this.#clear().catch(() => { /* there is none yet */ }); }
 
   /** Puts a piece where it belongs, unless one before it is missing, and answers how much is there; or once it is all of it, what `keeps` answers, which is asked once. */
   async add(id: string, at: number, size: number, piece: Uint8Array, keeps: (whole: ReadableStream<Uint8Array>) => Promise<string | null>): Promise<number | string | null> {
     if (this.#whole.has(id)) return this.#whole.get(id)!;
-    if (at === 0) await this.#clear();
+    if (at === 0) {
+      await mkdir(this.folder, { recursive: true, mode: 0o700 });
+      await this.#clear();
+    }
     const path = join(this.folder, id), file = await open(path, constants.O_RDWR | constants.O_CREAT, 0o600);
     let there: number;
     try {
       ({ size: there } = await file.stat());
       if (at <= there) {
         // the same bytes, where it came before
-        await file.write(piece, 0, piece.byteLength, at);
+        if ((await file.write(piece, 0, piece.byteLength, at)).bytesWritten < piece.byteLength) throw new Error("There is no room for it");
         there = Math.max(there, at + piece.byteLength);
       }
     } finally { await file.close(); }
     if (there < size) return there;
-    const whole = this.#whole.get(id) ?? keeps(Bun.file(path).stream()).then(async (kept) => { await unlink(path); return kept; });
+    const whole = this.#whole.get(id) ?? keeps(Bun.file(path).stream()).then(async (kept) => { await unlink(path).catch(() => {}); return kept; });
     this.#whole.set(id, whole);
     whole.catch(() => this.#whole.delete(id));
     return whole;
   }
 
   async #clear(): Promise<void> {
-    await mkdir(this.folder, { recursive: true, mode: 0o700 });
     for (const name of await readdir(this.folder)) {
       const path = join(this.folder, name), last = await stat(path).catch(() => null);
       if (last && Date.now() - last.mtimeMs > WAITS_MS) await unlink(path).catch(() => {});

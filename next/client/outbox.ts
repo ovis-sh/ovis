@@ -23,6 +23,8 @@ export interface Sent {
   unsure?: boolean;
   /** How many percent of its files the PC has, while they are on their way. */
   far?: number | undefined;
+  /** Its files are there and its words went after them, maybe from another tab: from then on nobody can take it back. */
+  went?: true;
   why?: Extract<Receipt, { result: "refused" }>["why"];
   /** The words that stood in that line, where a message can take their place. */
   draft?: string | undefined;
@@ -155,11 +157,16 @@ export class Outbox {
   async #handOver(sent: Sent): Promise<void> {
     const { request, what } = sent;
     // another tab may settle or forget it meanwhile
-    const open = (): boolean => this.#items.some((item) => item.request === request && isOpen(item));
+    const now = (): Sent | undefined => this.#items.find((item) => item.request === request && isOpen(item)), open = (): boolean => now() !== undefined;
+    const far = (part: number): void => { if (now()?.went === undefined && open()) this.#change(request, { state: "sending", far: Math.floor(part * 100) }); };
+    const goes = async (): Promise<void> => {
+      if (open()) this.#change(request, { far: undefined, went: true });
+      if (open()) await keep(`sent:${request}`, now(), (kept) => kept !== undefined && isOpen(kept as Sent));
+    };
     while (open()) {
       if (what.kind === "answer" && Date.now() - sent.made > ANSWER_LIVES_MS) return this.#settle(request, { state: "expired" });
       let unsure = navigator.onLine;
-      const receipt = await ask(sent, open, () => { unsure = false; }, (far) => this.#change(request, { state: "sending", far })).catch(() => null);
+      const receipt = await ask(sent, open, () => { unsure = false; }, far, goes).catch(() => null);
       // it was not done now, but an earlier try may have been
       if (receipt?.result === "refused" && receipt.why === "failed" && this.#items.find((item) => item.request === request)?.unsure) return this.#settle(request, { state: "unclear" });
       if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : receipt.result === "delivered" ? { opened: receipt.opened } : {} });
@@ -183,21 +190,17 @@ export class Outbox {
 /** By `address|pane`, the last stop from here, unless its answer was lost. What it put back into the line of the terminal comes into the box, and what goes there after it takes its place. */
 export const stops = new Map<string, string>();
 
-/** Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called when it surely did not arrive, `far` as its files do. */
-async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void, far: (percent: number | undefined) => void): Promise<Receipt | null> {
+/**
+ * Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called
+ * when it surely did not arrive, `far` as its files do, and `goes` before the words follow them.
+ */
+async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void, far: (part: number) => void, goes: () => Promise<void>): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
-  const files = what.kind === "message" ? what.files : [], all = files.reduce((sum, { file }) => sum + file.size, 0) || 1;
-  let before = 0;
-  for (const [i, attached] of files.entries()) {
-    if (attached.path === undefined) {
-      const path = await upload(at, attached, `${request}-${i}`, open, (there) => far(Math.floor((before + there) / all * 100)));
-      if (path === null) { never(); return null; }
-      if (!path) return { request, result: "refused", why: "failed" };
-      attached.path = path;
-      // the words go next, and those cannot be taken back
-      if (i === files.length - 1) far(undefined);
-    }
-    before += attached.file.size;
+  if (what.kind === "message" && what.files.some(({ path }) => path === undefined)) {
+    const done = await uploadTo(at, what.files, request, open, far);
+    if (done === null) { never(); return null; }
+    if (!done) return { request, result: "refused", why: "failed" };
+    await goes();
   }
   // somebody took it back while its files were on their way
   if (!open()) { never(); return null; }
@@ -209,14 +212,29 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
 }
 
 /** So many bytes go at a time: as many as the line carried in two seconds before, so that a slow one loses little with a cut, and a fast one waits seldom. */
-const LEAST = 64 * 1024, MOST = 1024 * 1024, PIECE_MS = 2_000;
+const LEAST = 16 * 1024, MOST = 1024 * 1024, PIECE_MS = 2_000;
 
 /**
- * Sends a file in pieces and answers where the PC keeps it; "" where the PC does not take it, null where it was not
- * reached twice in turn or nobody wants it any more (`wanted`). With the same `id` another try goes on where the last one
- * ended, also one after the page was loaded again. `far` hears how many bytes are there, once some are.
+ * Sends the files that have no path yet, one after another, and says whether the PC has them all: false where it does not
+ * take one, null where it was not reached twice in turn or nobody wants it any more (`wanted`). With the same `id` another
+ * try goes on where the last one ended, also one after the page was loaded again. `far` hears which part of all is there.
  */
-export async function upload(at: string, { name, file }: Pick<Attached, "name" | "file">, id: string, wanted: () => boolean, far: (there: number) => void): Promise<string | null> {
+export async function uploadTo(at: string, files: readonly Attached[], id: string, wanted: () => boolean, far: (part: number) => void): Promise<boolean | null> {
+  const all = files.reduce((sum, { file }) => sum + file.size, 0) || 1;
+  let before = 0;
+  for (const [i, attached] of files.entries()) {
+    if (attached.path === undefined) {
+      const path = await inPieces(at, attached, `${id}-${i}`, wanted, (there) => far((before + there) / all));
+      if (!path) return path === null ? null : false;
+      attached.path = path;
+    }
+    before += attached.file.size;
+  }
+  return true;
+}
+
+/** Where the PC keeps it; "" where it does not take it, null as above. */
+async function inPieces(at: string, { name, file }: Attached, id: string, wanted: () => boolean, far: (there: number) => void): Promise<string | null> {
   let there = 0, size = LEAST, missed = false;
   while (wanted()) {
     const from = Date.now(), piece = file.slice(there, there + size);
@@ -230,10 +248,10 @@ export async function upload(at: string, { name, file }: Pick<Attached, "name" |
     if (answer.status === 404) {
       // an Ovis from before the pieces takes it as a whole
       answer = await post(`${at}/files?name=${encodeURIComponent(name)}`, file, 10 * PATIENCE_MS).catch(() => null);
-      return answer && (answer.ok ? Uploaded.parse(answer.said).path : "");
+      return answer && (Uploaded.safeParse(answer.said).data?.path ?? "");
     }
-    if (!answer.ok) return "";
-    const now = Piece.parse(answer.said);
+    const now = Piece.safeParse(answer.said).data;
+    if (!now) return "";
     far(there = now.there);
     if (now.path !== undefined) return now.path;
     missed = false;
