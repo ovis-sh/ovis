@@ -1,5 +1,5 @@
 import { ChevronLeft, ExternalLink, Folder as FolderIcon, FolderOpen, History } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Start, type Workspace } from "../protocol/v1.ts";
 import { nameOf, read } from "./box/files.ts";
 import { ROW } from "./box/frame.tsx";
@@ -12,7 +12,7 @@ import { isSaid, type PcView } from "./pc.ts";
 import { agentsFace, linkTo, ownOf, paneOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { oldName, recall, remember } from "./remember.ts";
 import { saved, startsWith } from "./settings.ts";
-import { fetch, HOME } from "./way.ts";
+import { fetch, HOME, isOwn } from "./way.ts";
 import { age, language, t } from "./words.ts";
 import { viewed } from "./workspaces.ts";
 
@@ -32,12 +32,12 @@ const FIELD = "h-10 w-full rounded-md border border-line-strong bg-input px-3 te
 
 /** New work: an agent, or a plain terminal, in a workspace of its own in some folder, or in a new tab of the workspace its address names. */
 export function NewWork({ pcs, at, covered }: ScreenProps) {
-  const [address, setAddress] = useState(at["pc"] !== undefined ? `/pc/${encodeURIComponent(at["pc"])}` : at["workspace"] !== undefined ? "" : null);
+  const [address, setAddress] = useState(at["pc"] || at["workspace"] !== undefined ? at["pc"]! : null);
   // nothing starts for a device that may only watch
   const may = ownOf(pcs).watch ? [] : pcs.filter(({ watch }) => !watch), shown = shownOf(may), pc = may.find((one) => one.address === address), workspace = pc && workspacesOf(pc).find(({ id }) => id === at["workspace"]);
   const named = at["workspace"] === undefined || workspace;
   // where nobody chose it is the one this address is of, or else the first one, and stays that one: when it is gone somebody has to choose
-  const there = shown.filter((one) => !isSaid(one)), first = there.find((one) => one.address === "") ?? there[0] ?? shown[0];
+  const there = shown.filter((one) => !isSaid(one)), first = there.find((one) => isOwn(one.address)) ?? there[0] ?? shown[0];
   if (address === null && first) setAddress(first.address);
   // one that is off, or whose Ovis is too old for this, is not offered, but whoever had chosen it keeps what they wrote
   const offered = may.filter((one) => one === pc || (shown.includes(one) && !isSaid(one)));
@@ -53,9 +53,9 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
           <h1 className="min-w-0 truncate font-semibold tracking-tight text-strong">{workspace ? t.newIn(workspace.name) : t.newWork}</h1>
         </div>
       </header>
-      {pc && named ? <Form key={pc.address} pc={pc} workspace={workspace} covered={covered}>{choice}</Form>
+      {/* its folders are known once it has told them */ pc && pc.seen !== null && named ? <Form key={pc.address} pc={pc} workspace={workspace} covered={covered} earlier={at["earlier"] !== undefined}>{choice}</Form>
         : choice && pcs[0]!.seen !== null ? <div className="mx-auto w-full max-w-176 px-safe-4 py-5">{choice}</div>
-        : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? t.goneWorkspace : t.onlyWatches}</p>}
+        : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null || pc?.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? t.goneWorkspace : t.onlyWatches}</p>}
     </main>
   );
 }
@@ -64,7 +64,7 @@ const CHOICE = "flex min-h-9 max-w-full items-center gap-2 rounded-md border bor
 
 const Field = ({ label, children }: { label: string; children: ReactNode }) => <section className="flex min-w-0 flex-col gap-2"><h2 className="text-sm text-dim">{label}</h2>{children}</section>;
 
-function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Workspace | undefined; covered: boolean; children: ReactNode }) {
+function Form({ pc, workspace, covered, earlier, children }: { pc: PcView; workspace: Workspace | undefined; covered: boolean; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
   const known = recent(pc);
   const [folder, pickFolder] = useState(workspace ? workFolder(pc, workspace) : known[0] ?? "~"), [browsing, setBrowsing] = useState(false);
   const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, [picked, pickAgent] = useState(() => recall(AGENT));
@@ -138,7 +138,7 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
             </select>
             <p className="text-sm text-dim">{WORDS.once}</p>
           </Field>}
-          {live && <Talks pc={pc} folder={folder} maybe={maybe} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && allowed })} />}
+          {live && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && allowed })} />}
           {takes && <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={80} placeholder={workspace ? undefined : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); setState({}); }} autoComplete="off" /></Field>}
         </fieldset>
       </div>
@@ -157,7 +157,7 @@ const looked = (pc: PcView, panes: readonly string[]): number => { const seen = 
 const workFolder = (pc: PcView, workspace: Workspace): string => workspace.folder ?? panesOf(pc, workspace).sort((a, b) => looked(pc, [a.id]) - looked(pc, [b.id]))[0]?.folder ?? "";
 
 /** Where today's client keeps the folders of a PC that work was begun in on this device, the last one first. */
-const foldersOf = (pc: PcView): string => `ovis:recent-directories:${oldName(pc.address)}`;
+const foldersOf = (pc: PcView): string => `ovis:recent-directories:${isOwn(pc.address) ? "local" : oldName(pc.address)}`;
 const begunIn = (pc: PcView): string[] => { const kept = saved(foldersOf(pc)); return Array.isArray(kept) ? kept.filter((one) => typeof one === "string") : []; };
 function rememberFolder(pc: PcView, folder: string): void {
   if (/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(folder)) remember(foldersOf(pc), JSON.stringify([folder, ...begunIn(pc).filter((one) => one !== folder)]));
@@ -201,13 +201,15 @@ const resumed = (change: Change): string | null => "start" in change && change.s
 const talksIn = (folder: string): string | null => folder ? `/v1/conversations?${new URLSearchParams({ folder })}` : null;
 
 /** What was talked about in this folder before: a tap goes on with it, or to where it is open. */
-function Talks({ pc, folder, maybe, onPick }: { pc: PcView; folder: string; /** What may have been started already. */ maybe: Change | undefined; onPick: (earlier: Earlier) => void }) {
+function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: string; sought: boolean; /** What may have been started already. */ maybe: Change | undefined; onPick: (earlier: Earlier) => void }) {
   const now = useNow(60_000), [all, setAll] = useState(false);
   // where one is open changes with the panes
   const panes = [...pc.entities.values()].flatMap((one) => one.kind === "pane" ? [`${one.id} ${one.agent?.id}`] : []).join();
-  const found = useAnswer<Conversations>(pc, talksIn(folder), panes)?.conversations ?? [];
-  if (found.length === 0) return null;
-  return <Field label={t.goOnWith}><ul className="flex flex-col">
+  const answer = useAnswer<Conversations>(pc, talksIn(folder), panes), found = answer?.conversations ?? [], list = useRef<HTMLUListElement>(null), some = found.length > 0;
+  // who came for them sees them, below however many agents
+  useEffect(() => { if (sought && some) list.current?.parentElement?.scrollIntoView({ block: "start" }); }, [sought, some]);
+  if (!some) return sought && answer && <Field label={t.goOnWith}><p className="text-sm text-dim">{t.nothingFound}</p></Field>;
+  return <Field label={t.goOnWith}><ul ref={list} className="flex flex-col">
     {(all ? found : found.slice(0, 6)).map((one) => {
       const inside = <><Mark agent={one.agent} tint="text-text" /><span className="min-w-0 flex-1 truncate">{one.title}</span><small className="flex-none text-xs text-dim">{one.pane === null ? age(now - one.at) : t.openNow}</small>{one.pane === null ? <History size={14} className="flex-none text-dim" /> : <ExternalLink size={14} className="flex-none text-dim" />}</>;
       return <li key={keyOf(one)}>{one.pane === null ? <button type="button" className={`${ROW} pl-2 disabled:opacity-50`} disabled={maybe && keyOf(one) === resumed(maybe)} onClick={() => onPick(one)}>{inside}</button> : <a className={`${ROW} pl-2`} href={linkTo(pc, one.pane)} data-replace>{inside}</a>}</li>;

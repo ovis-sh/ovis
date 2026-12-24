@@ -96,6 +96,8 @@ export const Pane = z.object({
   background: z.optional(z.boolean()),
   /** What somebody called it or its tab, else what its agent calls the conversation, else its folder's name. */
   title: z.string(),
+  /** Somebody gave the pane itself its title, which a change `name` to "" takes away again. */
+  named: z.optional(z.literal(true)),
   /** What its agent calls the conversation, where that is not the title. */
   topic: z.optional(z.string()),
   folder: z.string(),
@@ -359,6 +361,10 @@ export type AsideAnswer = z.infer<typeof AsideAnswer>;
 export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) })) });
 export type Commands = z.infer<typeof Commands>;
 
+/** GET /v1/panes/:pane/files?named=: the files below its folder that somebody means by these letters, by their paths from there, the likeliest first. */
+export const NamedFiles = z.object({ files: z.array(z.string()) });
+export type NamedFiles = z.infer<typeof NamedFiles>;
+
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
 export const Detail = z.object({ text: z.string() });
 export type Detail = z.infer<typeof Detail>;
@@ -375,6 +381,7 @@ export type Detail = z.infer<typeof Detail>;
  *              far as the runtime tells: herdr-core knows nothing of one on a machine it has lost, and neither checks
  *              again as it closes, so what happens in that same moment is not seen
  *   name       what a pane is called; "" gives it back the name it had by itself
+ *   place_tab  a tab goes before another one of its workspace; null: behind them all
  *   share      another share for one split of a tab. `path` leads to it: false for `first`, true for `second`
  *   alone      a pane gets all of its tab, or the others are shown again
  */
@@ -396,6 +403,8 @@ export const Change = z.discriminatedUnion("do", [
   z.object({ do: z.literal("close_tab"), tab: id }),
   z.object({ do: z.literal("name"), pane: id, name: z.string().check(z.trim(), z.maxLength(200)) }),
   z.object({ do: z.literal("name_tab"), tab: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
+  z.object({ do: z.literal("name_workspace"), workspace: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
+  z.object({ do: z.literal("place_tab"), tab: id, before: z.nullable(id) }),
   z.object({ do: z.literal("share"), tab: id, path: z.array(z.boolean()), share: z.number().check(z.gt(0), z.lt(1)) }),
   z.object({ do: z.literal("alone"), pane: id, on: z.boolean() }),
 ]);
@@ -566,7 +575,7 @@ export type Load = z.infer<typeof Load>;
 
 const language = z.enum(["en", "ko"]);
 /** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. `workers`: also of an agent whose finish another agent has heard of (`Pane.finish`). `off`: the PCs it wants to hear nothing of, each by its `server` or its name; one that leaves this out hears of the PC alone that it asks. */
-export const AlertWishes = z.object({ questions: z.boolean(), finished: z.enum(["off", "long", "always"]), failed: z.boolean(), workers: z.optional(z.boolean()), off: z.optional(z.array(z.string())) });
+export const AlertWishes = z.object({ questions: z.boolean(), permissions: z.optional(z.boolean()), finished: z.enum(["off", "long", "always"]), failed: z.boolean(), workers: z.optional(z.boolean()), off: z.optional(z.array(z.string())) });
 export type AlertWishes = z.infer<typeof AlertWishes>;
 
 /**

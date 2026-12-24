@@ -75,7 +75,7 @@ function Source({ pcs, source, change }: { pcs: readonly PcView[]; source: strin
       <Menu.Portal>
         <Menu.Positioner align="end" sideOffset={4} className="z-20">
           <Menu.Popup className="max-h-(--available-height) min-w-45 overflow-y-auto overscroll-contain rounded-lg border border-hair-strong bg-raised p-1 shadow-menu outline-none">
-            <Menu.RadioGroup value={source} onValueChange={(address: string) => change({ source: address === "*" ? address : decodeURIComponent(address.slice("/pc/".length)) })}>{all.map(({ address, name, icon: Icon }) =>
+            <Menu.RadioGroup value={source} onValueChange={(address: string) => change({ source: address === "*" ? address : pcs.find((pc) => pc.address === address)?.id ?? "" })}>{all.map(({ address, name, icon: Icon }) =>
               <Menu.RadioItem key={address} value={address} closeOnClick className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm outline-none data-highlighted:bg-hover touch:min-h-11">
                 <Icon size={14} className="flex-none text-dim" /><span className="min-w-0 flex-1 truncate">{name}</span><Menu.RadioItemIndicator><Check size={14} /></Menu.RadioItemIndicator>
               </Menu.RadioItem>)}</Menu.RadioGroup>

@@ -1,5 +1,9 @@
 import { FIRST, SCREENS, TODAY } from "../protocol/first.ts";
+import type { Entity } from "../protocol/v1.ts";
 import { remember } from "./remember.ts";
+
+/** A PC this device reaches by itself. `id` is what today's Ovis keeps of it on this device under; null for the one the page belongs to. `name` is what somebody called it on this device or for their account; empty: as it calls itself. */
+export interface Reached { readonly address: string; readonly id: string | null; readonly name: string; readonly server?: string }
 
 /**
  * The way from this client to its PCs, and the only one: whatever asks a PC for something goes through here. On a page
@@ -19,13 +23,19 @@ export interface Way {
   readonly app?: string;
   /** A PC hands out this page: its worker brings the alerts, and a page that a program there serves is under the same name. */
   readonly served: boolean;
+  /** The PC the page belongs to, by the name today's Ovis adds to what it keeps on this device for that page alone; null where each PC has an origin of its own. */
+  readonly page: string | null;
   /** As the browser's own. The body is read while it still comes: that of `/v1/events` has no end. An answer 503 says that no PC was reached, and that none has heard of it. */
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
   openSocket: (url: string) => WebSocket;
+  /** Every PC this device reaches by itself, the one the page belongs to first: `list` is a new one whenever there is another or one less. Without it there is that one alone, at no address, and names the others. */
+  pcs?: { list: () => readonly Reached[]; follow: (changed: () => void) => void };
   /** Where the browser finds a file of a PC, for a picture, a player or a frame, until `signal`. Without it, at its `url`. */
   address?: (url: string, signal: AbortSignal) => Promise<string>;
-  /** Puts a file among the downloads of this device. Without it a link to its `url` does. */
-  download?: (url: string) => void;
+  /** Puts a file among the downloads of this device and tells what became of it: `again`, where another press hands it on, null where the device shows that itself. Without it a link to its `url` does. */
+  download?: (url: string) => Promise<"saved" | "again" | "too_large" | "update" | "failed" | null>;
+  /** Is told what the PCs show, whenever that is something else: alerts of them that stand on this device may be over. */
+  shows?: (pcs: readonly { readonly address: string; readonly connection: string; readonly entities: ReadonlyMap<string, Entity> }[]) => void;
   /** Shows a file in a tab of its own. */
   openAlone: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
@@ -40,6 +50,7 @@ const stay = FIRST_HERE ? { [TODAY]: "1" } : {};
 const browsers: Way = {
   home: "/next",
   served: true,
+  page: null,
   fetch: (url, init) => globalThis.fetch(url, init),
   openSocket: (url) => new WebSocket(location.origin.replace("http", "ws") + url),
   openAlone: (url) => { window.open(url, "_blank", "noopener"); },
@@ -48,7 +59,7 @@ const browsers: Way = {
 };
 
 const way = app ?? browsers;
-export const { home: HOME, app: APP, served: SERVED, openSocket, address, download, openAlone, today } = way;
+export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
 /** The settings, which only today's Ovis has. Where these screens come first, closing them leads back to the one that is open now. */
 export const settingsAt = (): string => FIRST_HERE ? `/?${new URLSearchParams({ settings: "menu", ...backHere() })}` : today();
 const backHere = () => ({ [TODAY]: screenAt(location.href).slice(HOME.length) || "/" });
@@ -59,10 +70,22 @@ export const leaveFor = (href: string): void => { remember(SCREENS, "today"); lo
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
 /** What is done is counted by how wide the window is (`Told` in next/protocol/v1.ts), and as today's client measures it. */
-export const width = (): "narrow" | "wide" => matchMedia("(max-width: 640px)").matches ? "narrow" : "wide";
+export const NARROW = "(max-width: 640px)";
+export const width = (): "narrow" | "wide" => matchMedia(NARROW).matches ? "narrow" : "wide";
 
 /** The address of the screen that `href` leads to, which begins with HOME; `location.href` has that of the one shown. */
 export function screenAt(href: string): string {
   const { pathname, hash } = new URL(href, location.href);
   return HOME.includes("#") ? pathname + (hash || "#/") : pathname;
 }
+
+/** Where the PC stands that the page belongs to. */
+export const ownAddress = (): string => reached?.list()[0]?.address ?? "";
+/** Whether the PC at `address` is that one: it alone hears what is used here (count.tsx). */
+export const isOwn = (address: string): boolean => address === ownAddress();
+/** Whether this device reaches the PC at `address` by itself. */
+export const isReached = (address: string): boolean => reached?.list().some((pc) => pc.address === address) ?? address === "";
+/** Whether the PC at `address` stands behind one that is not asked for others here: the page of that one shows it, and what is kept of it is not forgotten here. */
+export const isElsewhere = (address: string): boolean => reached?.list().some((pc) => pc.id !== null && address.startsWith(`${pc.address}/`)) ?? false;
+/** The address of the PC that the path of a screen begins with. One that this device reaches by itself may have another behind it. */
+export const pcIn = (path: string): string => /^(?:\/pc\/[^/]+)*/.exec(path)![0];
