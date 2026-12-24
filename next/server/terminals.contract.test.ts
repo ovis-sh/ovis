@@ -146,6 +146,15 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     const again = look(terminals, pane, wish);
     expect(await again.size()).not.toBe("50x20");
     again.leave();
+    // a mouse on its way over one window takes the size from no other. A press does
+    const left = look(terminals, pane, { columns: "80", rows: "20", fit: "always" }), right = look(terminals, pane, { columns: "100", rows: "25", fit: "always" });
+    await until(left.size, (size) => size === "100x25");
+    left.type("\x1b[<35;2;2M");
+    await until(() => left.typed(), Boolean);
+    expect(await right.size()).toBe("100x25");
+    left.type("\x1b[<0;2;2M");
+    await until(right.size, (size) => size === "80x20");
+    for (const one of [left, right]) one.leave();
   }, 30_000);
 
   it("goes on where a lost connection was: types what that sent once, tells how much that is, and shows only what is new", async () => {
@@ -516,6 +525,11 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   await until(phone.size, (size) => Number(size?.split("x")[0]) > 100);
   expect(phone.words.findLast((word) => word.type === "screen")).toMatchObject({ yours: false });
   expect(await wants.size()).toBe("50x20");
+  // who uses it here has it again, and the window once nobody does
+  phone.say({ type: "size", columns: 45, rows: 22, wish: 1 });
+  await until(phone.size, (size) => size === "45x22");
+  phone.say({ type: "alone", wish: 2 });
+  await until(phone.size, (size) => Number(size?.split("x")[0]) > 100);
   // one who takes it away and wants no size gets that of the window, and not what the other made of it
   const taken = look(new Terminals(live.runtime, new Turns()), second, { take: "1" });
   await until(taken.size, (size) => size?.split("x").every((cells) => Number(cells) > 40) ?? false);
