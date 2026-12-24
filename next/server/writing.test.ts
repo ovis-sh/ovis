@@ -74,7 +74,7 @@ it("tells what an agent writes until its record has it, and what it writes then"
 }, 15_000);
 
 it("tells the words of an agent that says them itself, each in the conversation that it is written in", async () => {
-  const codex = agentOf("codex")!, { tells } = codex, hears = new Map<string | null, Parameters<NonNullable<Agent["tells"]>>[1]>();
+  const codex = agentOf("codex")!, before = { ...codex }, hears = new Map<string | null, Parameters<NonNullable<Agent["tells"]>>[1]>();
   try {
     Object.assign(codex, { tells: ((record, hear) => { hears.set(record, hear); return () => hears.delete(record); }) satisfies Agent["tells"] });
     const { now, next } = pc(null, "codex");
@@ -96,7 +96,7 @@ it("tells the words of an agent that says them itself, each in the conversation 
     expect(one.events.at(-1)).toMatchObject({ conversation: "d" });
     now.screen = undefined;
     await until(() => hears.size === 0 && one.words.get(" p") === "");
-  } finally { Object.assign(codex, { tells }); }
+  } finally { Object.assign(codex, before); }
 });
 
 it("does not tell again what the record had before somebody looked", async () => {
