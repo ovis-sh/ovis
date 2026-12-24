@@ -211,8 +211,8 @@ it("keeps the text typed before a Firefox preedit from scrolling the helper text
   expect(textarea.style.top).toBe(3 * 17 + "px");
 });
 
-function appleEditor(platform: string, userAgent: string) {
-  const e = fixture({ platform: { platform, userAgent } });
+function appleEditor(platform: string, userAgent: string, maxTouchPoints = 0) {
+  const e = fixture({ platform: { platform, userAgent, maxTouchPoints } });
   editors.push(e);
   const { textarea } = e.term;
   const edit = (inputType: string, data: string | null, value: string) => {
@@ -305,6 +305,14 @@ for (const held of ["", "한 "]) {
     expect(sent).toEqual([" ", " ", "하", "\r"]);
   });
 }
+
+it("the full stop of two quick spaces is left to an iPad, which calls itself a Mac", () => {
+  for (const [touchPoints, held] of [[0, true], [5, false]] as const) {
+    const { textarea, edit } = appleEditor("MacIntel", "AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15", touchPoints);
+    edit("insertText", " ", " ");
+    expect(dispatch(textarea, "beforeinput", { inputType: "insertReplacementText", data: ". ", isComposing: false }).defaultPrevented).toBe(held);
+  }
+});
 
 it("Safari sends only the corrected dictation hypothesis before pasting", () => {
   const { term, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
