@@ -67,7 +67,8 @@
    "id": "9561.0",
    "type": "note",
    "at": 1798042749113,
-   "text": "Request interrupted by user for tool use"
+   "text": "Request interrupted by user for tool use",
+   "of": "stop"
   },
   {
    "id": "10140.0",
@@ -106,7 +107,8 @@
    "id": "14633.0",
    "type": "note",
    "at": 1798042766670,
-   "text": "from the shell"
+   "text": "from the shell",
+   "of": "output"
   },
   {
    "id": "15281.0",
