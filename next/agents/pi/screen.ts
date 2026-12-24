@@ -38,8 +38,8 @@ function dialogOn(screen: Screen): Dialog | null {
   }
   if (!PICK.test(keys) && !WRITE.test(keys)) return null;
   const answers = parts.pop() ?? [];
-  // the seconds that are left count down at the end of the words
-  const words = parts.map((part) => unwrapped(part, columns - 2).join("\n")).join("\n\n").replace(/\s*\(\d+s\)$/, "");
+  // the seconds that are left count down at the end of the words, but not of a command that is asked about
+  const words = parts.map((part) => unwrapped(part, columns - 2).join("\n")).join("\n\n").replace(/^(?!Permission required: )([^]*?)\s*\(\d+s\)$/, "$1");
   const [text, ...more] = words.split("\n");
   if (!text) return null;
   const about = more.join("\n").trim() || null;
