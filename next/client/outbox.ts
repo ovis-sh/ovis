@@ -194,6 +194,8 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
       if (path === null) { never(); return null; }
       if (!path) return { request, result: "refused", why: "failed" };
       attached.path = path;
+      // the words go next, and those cannot be taken back
+      if (i === files.length - 1) far(undefined);
     }
     before += attached.file.size;
   }
