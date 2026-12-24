@@ -1,6 +1,6 @@
 import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, WrapText } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { copy } from "../chat/code.tsx";
+import { copy } from "../copy.ts";
 import { BoxAddress, Markdown } from "../chat/markdown.tsx";
 import { keep, kept } from "../kept.ts";
 import { type Choice, More } from "../more.tsx";

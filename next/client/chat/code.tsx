@@ -1,5 +1,6 @@
 import { Check, Copy, WrapText } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
+import { copy } from "../copy.ts";
 import { TOOL } from "../parts.tsx";
 import { t } from "../words.ts";
 import { later } from "../later.ts";
@@ -36,17 +37,6 @@ export function CopyButton({ text }: { text: string }) {
   }, [copied]);
   return <button type="button" className={`${TOOL} w-auto min-w-8.5 grid-flow-col gap-1 px-1.5 font-sans`} aria-label={copied ? t.copied : t.copy} title={t.copy} onClick={() => { void copy(text).then(setCopied); }}>
     {copied ? <Check size={13} className="text-done" /> : <Copy size={13} />}<span className="touch:hidden" aria-hidden>{copied ? t.copied : t.copy}</span></button>;
-}
-
-/** The clipboard is there only on a page with HTTPS; elsewhere a hidden field does it. */
-export async function copy(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* the other way */ }
-  const field = Object.assign(document.createElement("textarea"), { value: text, readOnly: true });
-  field.style.cssText = "position:fixed;opacity:0";
-  document.body.append(field);
-  field.focus();
-  field.select();
-  try { return document.execCommand("copy"); } finally { field.remove(); }
 }
 
 const usePicture = later(() => import("./picture.tsx"));
