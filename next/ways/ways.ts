@@ -338,6 +338,9 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await agents.getByRole("button", { name: "Agents" }).tap();
     deepEqual(await names(), ["결제 중복 막기", "내보내기 버튼", "재시도 테스트", "환불 단추 만들기", "--retry 옵션"]);
     equal(await agents.locator("h2 b").count(), 0);
+    // a turn that ended while its command goes on is not finished
+    pc.change("retry", { background: true, since: undefined });
+    await see(agents.getByRole("link", { name: "재시도 테스트" }).getByRole("img", { name: "Background" }));
     pcs.get("mini")!.change("flag", { status: "blocked" });
     await until(async () => (await names())[1] === "--retry 옵션");
     await agents.getByRole("button", { name: "+2 ready" }).tap();
@@ -424,12 +427,16 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   "a file the chat names opens beside it on a PC, and on a phone in its place": { async walk({ page, open }) {
     await open("/next/pane/pay");
     const chat = page.getByRole("log"), named = chat.getByRole("link", { name: "idempotency.ts" });
-    await named.click();
+    await see(named);
+    await show(named);
+    await tap(named);
     await see(page.getByText('import { db } from "./db";'));
     await page.getByRole("link", { name: "Back" }).click();
     await see(named);
     await page.setViewportSize({ width: 1280, height: 800 });
-    await named.click();
+    await see(named);
+    await show(named);
+    await tap(named);
     await see(page.locator("[data-box]").getByText('import { db } from "./db";'));
     await see(named);
   } },
