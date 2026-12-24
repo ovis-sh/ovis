@@ -82,15 +82,17 @@ export function inPieces(text: string): string[] {
   return all;
 }
 const PASTE = new RegExp(`(${"\x1b"}\\[200~)([^]*?)(${"\x1b"}\\[201~)`, "g");
+/** Whether a key may be in it, as Backspace is where a keyboard writes a line anew; a tab and a line's end are text too. */
+const hasKeys = (bytes: Uint8Array): boolean => bytes.some((byte) => byte < 0x20 ? byte !== 0x09 && byte !== 0x0a && byte !== 0x0d : byte === 0x7f);
 /**
  * A longer paste would be thrown away as a whole: each piece is one of its own. A text that is none herdr hands on letter
- * by letter, keeps 1,024 of them for a program that is slow to read, and throws away the rest. So one that may be longer
- * goes as a paste too: herdr leaves the brackets out where the program asked for none. Not one with an escape in it, which
- * may be keys, nor one that begins or ends within a letter, which herdr would throw away as a paste.
+ * by letter, 1,024 at once at most, and throws away the rest where it falls behind. So one that may be longer goes as a
+ * paste too: herdr leaves the brackets out where the program asked for none. Not one with keys in it, which would do
+ * nothing there, nor one that begins or ends within a letter, which herdr would throw away as a paste.
  */
 function pastes(bytes: Uint8Array): Uint8Array {
   if (bytes.length <= 1_024) return bytes;
-  const text = Buffer.from(bytes).toString("latin1"), all = text.includes("\x1b") || !isUtf8(bytes) ? text : `\x1b[200~${text}\x1b[201~`;
+  const text = Buffer.from(bytes).toString("latin1"), all = hasKeys(bytes) || !isUtf8(bytes) ? text : `\x1b[200~${text}\x1b[201~`;
   return Buffer.from(all.replace(PASTE, (_, begin: string, text: string, end: string) => inPieces(text).map((piece) => begin + piece + end).join("")), "latin1");
 }
 

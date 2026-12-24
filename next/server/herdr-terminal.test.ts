@@ -26,7 +26,7 @@ it("types a text as a paste where it is longer than what herdr keeps, unless tha
   };
   const as = (text: Buffer): string => text.toString("latin1"), long = Buffer.from("가".repeat(400));
   expect(await typed(long)).toBe(`\x1b[200~${as(long)}\x1b[201~`);
-  for (const text of [long.subarray(3 * 200), long.subarray(1), long.subarray(0, -1), Buffer.concat([long, Buffer.from("\x1b[A")])]) expect(await typed(text)).toBe(as(text));
+  for (const text of [long.subarray(3 * 200), long.subarray(1), long.subarray(0, -1), Buffer.concat([long, Buffer.from("\x1b[A")]), Buffer.concat([Buffer.from("\x7f".repeat(400)), long])]) expect(await typed(text)).toBe(as(text));
 });
 
 it("is over for who looks where herdr cannot hold it again, so that they come again", async () => {
