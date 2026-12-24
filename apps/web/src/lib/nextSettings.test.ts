@@ -9,7 +9,7 @@ const forget = (): void => { for (const name of [SETTINGS, TERMINAL]) delete req
 
 it("the new screens find each setting they know where these screens write it", async () => {
   const localStorage = memoryStorage(), matchMedia = () => ({ matches: false });
-  const restore = stubGlobals({ localStorage, matchMedia, window: { localStorage, matchMedia }, CSS: { supports: () => true } });
+  const restore = stubGlobals({ localStorage, matchMedia, window: { localStorage, matchMedia, addEventListener() {} }, CSS: { supports: () => true } });
   forget();
   try {
     expect(saveSettings({
