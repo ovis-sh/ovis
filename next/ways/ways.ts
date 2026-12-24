@@ -1,6 +1,6 @@
-import { deepEqual, doesNotMatch, equal, ok } from "node:assert/strict";
+import { deepEqual, doesNotMatch, equal, match, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Entry, Limit, Pane, Pc, Question, Shape, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
+import type { Entry, Limit, Pane, Pc, Question, Shape, Start, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -369,6 +369,8 @@ export const WAYS: Ways = {
     const [words, list] = ["/v1/panes/pay/chat", "/v1/events"].map((path) => asked.indexOf(path)) as [number, number];
     ok(words >= 0 && words < list);
     ok(await page.locator("link[rel=modulepreload][href*='/face-']").count() > 0);
+    // the chat's, and not the terminal's
+    equal(new Set(asked.filter((path) => /\/face-.*\.js$/.test(path))).size, 1);
   } },
 
   "a part that an update took away is said to be missing, and comes with the new page": { async walk({ page, pc, open }) {
@@ -1566,6 +1568,26 @@ export const WAYS: Ways = {
     await see(page.getByText("News 4"));
     pc.say("pay", { type: "text", id: "last", at: Date.now(), text: "The very last" });
     await until(() => inView(page.getByText("The very last")));
+  } },
+
+  "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const code = "// see https://example.com/guide에서\nconst at = 'https://example.com/a?b=1';\nopen(`https://${host}/`);";
+    pc.say("pay", { type: "text", id: "code", at: Date.now(), text: `Open this:\n\n\`\`\`\nhttps://home-server.example.net:17421/next\n\`\`\`\n\n\`\`\`ts\n${code}\n\`\`\`\n\nAnd http://localhost:5173 here:\n\n\`\`\`\n┌ 화면 ┐ http://localhost:5173/ 열기\n\`\`\`` });
+    await open();
+    const plain = page.locator("figure a", { hasText: "home-server" });
+    await see(plain);
+    deepEqual([await plain.getAttribute("href"), await plain.getAttribute("target")], ["https://home-server.example.net:17421/next", "_blank"]);
+    // its look is that of the code around it
+    equal(await plain.evaluate((link) => getComputedStyle(link).color === getComputedStyle(link.parentElement!).color), true);
+    const listing = page.locator("figure", { hasText: "const at" });
+    await until(async () => await listing.locator("a [class^=c-]").count() > 0);
+    deepEqual(await listing.locator("a").evaluateAll((links) => links.map((link) => [link.getAttribute("href"), link.textContent])), [["https://example.com/guide", "https://example.com/guide"], ["https://example.com/a?b=1", "https://example.com/a?b=1"]]);
+    equal(await listing.locator("pre").textContent(), code);
+    // a page of the PC opens in the box beside the chat, and what is drawn keeps its columns
+    const drawn = page.locator("figure", { hasText: "화면" });
+    match((await drawn.locator("a").getAttribute("href"))!, /^\/next\/pane\/pay\//);
+    equal(await drawn.locator(".wide").count(), 4);
   } },
 
   "words are found in the whole conversation, and the chat goes there": { async walk({ page, pc, open }) {
@@ -3021,6 +3043,65 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/new/checkout");
     const talks = page.getByRole("button", { name: /환불 메일 문구/ }), goesOn = async (more: object) => { await talks.tap(); await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4", ...more } })); };
     await goesOn({});
+  } },
+
+  "an agent starts as it was chosen on the PC, on a phone that never saw those settings and on one that has others": { async walk({ page, pc, pcs, open }) {
+    const mini = pcs.get("mini")!, may = page.getByRole("combobox", { name: "Permissions" }), start = page.getByRole("button", { name: "Start", exact: true }), claude = page.getByRole("button", { name: "Claude Code" }), codex = page.getByRole("button", { name: "Codex" }), agy = page.getByRole("button", { name: "Antigravity" });
+    const chosen = (of: ScriptedPc, settings: NonNullable<Pc["settings"]>): void => { of.put({ ...of.entities.get("pc") as Pc, settings }); }, startOf = (change: unknown) => (change as { start?: Start } | undefined)?.start;
+    const starts = async (of: ScriptedPc, start: Start) => { await until(() => startOf(of.layouts.at(-1))?.agent === start.agent); deepEqual(startOf(of.layouts.at(-1)), start); of.layouts.length = 0; };
+    const [first, second, third, ...others] = pc.agents;
+    pc.agents = mini.agents = [first!, { ...second!, permissions: ["readOnly", "fullAccess"] }, { ...third!, permissions: ["on"] }, ...others];
+    chosen(pc, { claudeLaunchMode: "plan", claudeLaunchModel: "haiku", codexLaunchMode: "readOnly" });
+    await open("/next/new");
+    await see(page.getByText("Starts with haiku, as in your settings."));
+    equal(await may.inputValue(), "plan");
+    // what may have begun is not begun once more as the settings said before
+    pc.loseNext = 1;
+    await start.tap();
+    await see(page.getByRole("button", { name: "Start all the same" }));
+    chosen(pc, { claudeLaunchMode: "acceptEdits", claudeLaunchModel: "", codexLaunchMode: "readOnly" });
+    await until(async () => await may.inputValue() === "acceptEdits");
+    pc.layouts.length = 0;
+    await start.tap();
+    await starts(pc, { agent: "claude", permission: "acceptEdits" });
+
+    // what is chosen this once for an agent goes with its conversation, whatever another one starts with
+    await open("/next/new/checkout");
+    await claude.tap();
+    await may.selectOption("Plan");
+    await codex.tap();
+    equal(await may.inputValue(), "readOnly");
+    await page.getByRole("button", { name: /결제 화면의 느린 첫 그림/ }).tap();
+    await starts(pc, { agent: "claude", resume: "c3d9", permission: "plan" });
+
+    // what this phone kept of them, in today's client, may be older or another PC's
+    await page.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ claudeLaunchMode: "bypassPermissions", claudeLaunchModel: "opus", codexLaunchMode: "fullAccess", agentPermissions: { agy: "on" } }))`);
+    chosen(pc, { claudeLaunchMode: "default", claudeLaunchModel: "", agentPermissions: {} });
+    await open("/next/new");
+    for (const [agent, permission] of [[claude, ""], [agy, ""], [codex, "fullAccess"]] as const) {
+      await agent.tap();
+      await see(may);
+      equal(await may.inputValue(), permission);
+    }
+    equal(await page.getByText(/^Starts with/).count(), 0);
+    chosen(pc, { claudeLaunchMode: "default", claudeLaunchModel: "", codexLaunchMode: "readOnly", agentPermissions: { pi: "on" }, agentModels: {} });
+    await until(async () => await may.inputValue() === "readOnly");
+    await claude.tap();
+
+    // on another PC the settings of this one hold, and what nobody chose in them is as that one was told
+    chosen(mini, { claudeLaunchMode: "bypassPermissions", claudeLaunchModel: "opus", claudeLaunchEffort: "high", codexLaunchMode: "fullAccess", codexLaunchModel: "gpt", agentPermissions: { agy: "on" }, agentModels: { agy: { model: "flash", effort: "" } } });
+    await page.getByRole("button", { name: "맥미니" }).tap();
+    await see(may);
+    equal(await may.inputValue(), "");
+    // also what was put back to what the agent does by itself, which stands nowhere
+    await agy.tap();
+    equal(await may.inputValue(), "");
+    equal(await page.getByText(/^Starts with/).count(), 0);
+    await codex.tap();
+    await see(page.getByText("Starts with gpt, as in your settings."));
+    equal(await may.inputValue(), "readOnly");
+    await start.tap();
+    await starts(mini, { agent: "codex", permission: "readOnly", model: "gpt" });
   } },
 
   "new work: a new project gets its folder from a phone, a hidden folder is found, and so is every recent one": { async walk({ page, pc, open }) {

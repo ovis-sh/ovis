@@ -5,7 +5,8 @@ import { Kind, Language } from "../kind.tsx";
 import { SMALL } from "../parts.tsx";
 import { t } from "./words.ts";
 import { later } from "../later.ts";
-import { Drawing, isDrawing } from "./drawing.tsx";
+import { isDrawing } from "./drawing.tsx";
+import { Linked } from "./linked.tsx";
 import { upTo } from "./scroll.ts";
 
 /** The highlighter's word for a language that people name otherwise. */
@@ -80,7 +81,7 @@ function Listing({ code: whole, language, title }: Written) {
         {title ? <><Kind of={title} other={language && !title.toLowerCase().endsWith(language) ? <Language of={language} /> : undefined} /><span className="truncate font-mono text-text">{title}</span></> : language && <Language of={language} />}
         <button type="button" className={`${SMALL} ml-auto aria-pressed:text-accent`} aria-label={t.wrap} title={t.wrap} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={14} /></button><CopyButton text={whole} />
       </figcaption>
-      <pre className={`overflow-x-auto overscroll-x-contain px-3 pt-0.5 pb-3 text-sm/[1.6] ${wrap ? "break-words whitespace-pre-wrap" : ""}`}><code>{tokens ? tokens.map(({ text, type }, i) => type ? <span key={i} className={`c-${type}`}>{text}</span> : text) : <Drawing text={code} />}</code></pre>
+      <pre className={`overflow-x-auto overscroll-x-contain px-3 pt-0.5 pb-3 text-sm/[1.6] ${wrap ? "break-words whitespace-pre-wrap" : ""}`}><code><Linked text={code} {...tokens && { tokens }} /></code></pre>
       {long && <button type="button" className="block min-h-8.5 w-full px-3 text-left text-xs text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : t.allLines(lines.length)}</button>}
     </figure>
   );
