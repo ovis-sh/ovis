@@ -7,7 +7,9 @@ import { later } from "../later.ts";
 import { withoutPart } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { Code } from "./code.tsx";
-import { Drawing, isDrawing } from "./drawing.tsx";
+import { isDrawing } from "./drawing.tsx";
+import { fence } from "./fence.ts";
+import { BoxAddress, Linked } from "./linked.tsx";
 import { t } from "./words.ts";
 import { formulas } from "./formula.ts";
 import { isPath, pathsIn } from "./paths.ts";
@@ -70,18 +72,11 @@ function block(token: Token): ReactNode {
     case "blockquote": return quote(token as Tokens.Blockquote);
     case "list": return list(token as Tokens.List);
     case "table": return table(token as Tokens.Table);
-    case "paragraph": return isDrawing(token.raw) ? <pre className="overflow-x-auto overscroll-x-contain text-sm/normal"><Drawing text={token.raw.trimEnd()} /></pre> : <p>{inline(token.tokens, token["text"])}</p>;
+    case "paragraph": return isDrawing(token.raw) ? <pre className="overflow-x-auto overscroll-x-contain text-sm/normal"><Linked text={token.raw.trimEnd()} /></pre> : <p>{inline(token.tokens, token["text"])}</p>;
     // the words of a list item
     case "text": return inline(token.tokens, token["text"]);
     default: return <p className="whitespace-pre-wrap">{token.raw.trimEnd()}</p>;
   }
-}
-
-/** What stands behind the fence: a language, and the name of a file by itself or as `title="…"`. */
-function fence(said: string): { language: string; title: string | undefined } {
-  const first = /^(?!(?:title|filename)=)\S*/i.exec(said)?.[0] ?? "", rest = said.slice(first.length).trim();
-  const named = /(?:^|\s)(?:title|filename)=(?:"([^"]*)"|'([^']*)'|(\S+))/i.exec(rest), title = named ? named[1] ?? named[2] ?? named[3] : /[={}]/.test(rest) ? undefined : rest;
-  return { language: first.split(/[{,:]/)[0]!.toLowerCase(), title: title?.trim() || undefined };
 }
 
 /** GitHub's boxes: a quote that begins with `[!NOTE]` and the like. */
@@ -181,8 +176,6 @@ function placeOf(href: string): [LucideIcon, string, string?] {
   return [/^https?:\/\/(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org)(?:[/?#]|$)/i.test(href) ? GitBranch : Globe, ""];
 }
 
-/** The address of the box that shows a file or a local page of the PC, as the text names it; null where it has none. `whole`: all of it is the name of a file, also `notes:12`. */
-export const BoxAddress = createContext<(named: string, whole?: boolean) => string | null>(() => null);
 /** Where the browser gets a picture of the PC, as the text names it; null where nobody gives one. */
 export const PictureAddress = createContext<(named: string) => string | null>(() => null);
 /** Whether the PC is there now: what failed is worth another try then. */

@@ -1,10 +1,12 @@
 import { Check, Copy, WrapText } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { copy } from "../copy.ts";
-import { TOOL } from "../parts.tsx";
+import { Kind, Language } from "../kind.tsx";
+import { SMALL } from "../parts.tsx";
 import { t } from "./words.ts";
 import { later } from "../later.ts";
-import { Drawing, isDrawing } from "./drawing.tsx";
+import { isDrawing } from "./drawing.tsx";
+import { Linked } from "./linked.tsx";
 import { upTo } from "./scroll.ts";
 
 /** The highlighter's word for a language that people name otherwise. */
@@ -28,15 +30,15 @@ export async function coloured(code: string, language: string): Promise<Token[] 
   return tokens;
 }
 
-export function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+/** A copy of `text`, by its sign alone. */
+export function CopyButton({ text, look = "" }: { text: string; look?: string }) {
+  const [copied, setCopied] = useState(false), Sign = copied ? Check : Copy;
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 1_500);
     return () => clearTimeout(timer);
   }, [copied]);
-  return <button type="button" className={`${TOOL} w-auto min-w-8.5 grid-flow-col gap-1 px-1.5 font-sans`} aria-label={copied ? t.copied : t.copy} title={t.copy} onClick={() => { void copy(text).then(setCopied); }}>
-    {copied ? <Check size={13} className="text-done" /> : <Copy size={13} />}<span className="touch:hidden" aria-hidden>{copied ? t.copied : t.copy}</span></button>;
+  return <button type="button" className={`${SMALL} ${look}`} aria-label={copied ? t.copied : t.copy} title={t.copy} onClick={() => { void copy(text).then(setCopied); }}><Sign size={14} className={copied ? "text-done" : ""} /></button>;
 }
 
 const usePicture = later(() => import("./picture.tsx"));
@@ -74,11 +76,13 @@ function Listing({ code: whole, language, title }: Written) {
     return () => { here = false; };
   }, [code, language, drawn]);
   return (
-    <figure ref={box} className="overflow-hidden rounded-xl border border-hair-strong bg-code">
-      <figcaption className="flex select-none items-center border-b border-hair bg-code-head py-1 pr-2 pl-3 font-mono text-xs text-dim"><span className="min-w-0 flex-1 truncate">{title ?? language}{title && language && <span className="ml-2 opacity-75">{language}</span>}{lines.length > 5 && <span className="ml-2 opacity-75">· {t.lines(lines.length)}</span>}</span>
-        <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={t.wrap} title={t.wrap} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={13} /></button><CopyButton text={whole} /></figcaption>
-      <pre className={`overflow-x-auto overscroll-x-contain px-4 py-3 text-sm/[1.6] ${wrap ? "break-words whitespace-pre-wrap" : ""}`}><code>{tokens ? tokens.map(({ text, type }, i) => type ? <span key={i} className={`c-${type}`}>{text}</span> : text) : <Drawing text={code} />}</code></pre>
-      {long && <button type="button" className="block min-h-8.5 w-full border-t border-line px-3 text-left font-mono text-xs text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : t.allLines(lines.length)}</button>}
+    <figure ref={box} className="overflow-hidden rounded-lg bg-code forced-colors:border">
+      <figcaption className="flex min-h-8 items-center gap-1.5 pt-1 pr-1 pl-3 text-xs text-dim select-none touch:pt-0">
+        {title ? <><Kind of={title} other={language && !title.toLowerCase().endsWith(language) ? <Language of={language} /> : undefined} /><span className="truncate font-mono text-text">{title}</span></> : language && <Language of={language} />}
+        <button type="button" className={`${SMALL} ml-auto aria-pressed:text-accent`} aria-label={t.wrap} title={t.wrap} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={14} /></button><CopyButton text={whole} />
+      </figcaption>
+      <pre className={`overflow-x-auto overscroll-x-contain px-3 pt-0.5 pb-3 text-sm/[1.6] ${wrap ? "break-words whitespace-pre-wrap" : ""}`}><code><Linked text={code} {...tokens && { tokens }} /></code></pre>
+      {long && <button type="button" className="block min-h-8.5 w-full px-3 text-left text-xs text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : t.allLines(lines.length)}</button>}
     </figure>
   );
 }
