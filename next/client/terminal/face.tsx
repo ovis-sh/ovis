@@ -284,7 +284,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   const upload = async (files: readonly File[], there = to): Promise<void> => {
     if (files.length === 0 || !box) return;
     if (shown.question !== null) return box.note(t.asksSecret);
-    const { fit, large } = fitting(files), same: string[] = [], tell = (trouble = ""): void => { const all = [trouble, large && t.tooLarge(large), same.length > 0 && t.unchanged(same.join(", "))].filter(Boolean); if (all.length > 0) box.note(all.join(" · ")); };
+    const { fit, large } = fitting(files), same: string[] = [], tell = (trouble = ""): void => { const all = [trouble, large && t.tooLarge(large), !trouble && same.length > 0 && t.unchanged(same.join(", "))].filter(Boolean); if (all.length > 0) box.note(all.join(" · ")); };
     if (fit.length === 0) return tell();
     box.note(t.uploading);
     try {

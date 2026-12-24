@@ -71,7 +71,12 @@ export const Leaving = ({ files }: { files: readonly { name: string; file: Blob 
 export const Thumb = ({ file }: { file: Blob }) => <img src={useUrls(useMemo(() => [file], [file]))[0]} alt="" className="-ml-1 size-8 flex-none rounded-sm object-cover" />;
 /** Which photos in the box go as they are, since this browser cannot draw them. */
 export function Unchanged({ files }: { files: readonly File[] }) {
-  const [same, setSame] = useState<readonly File[]>([]), names = files.filter((file) => same.includes(file)).map(({ name }) => name);
-  useEffect(() => { for (const file of files) if (isHeic(file)) void photo(file).then((drawn) => { if (drawn === file) setSame((all) => all.includes(file) ? all : [...all, file]); }); }, [files]);
+  const [names, setNames] = useState<readonly string[]>([]);
+  useEffect(() => {
+    let over = false;
+    setNames([]);
+    for (const file of files) if (isHeic(file)) void photo(file).then((drawn) => { if (drawn === file && !over) setNames((all) => [...all, file.name]); });
+    return () => { over = true; };
+  }, [files]);
   return names.length === 0 ? null : <p className="px-4 pt-2 text-xs text-dim" role="status">{more.unchanged(names.join(", "))}</p>;
 }
