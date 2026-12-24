@@ -27,16 +27,19 @@ export interface Typed {
 /** So long a program gets to answer, and so long its list is kept, or that it gave none. */
 const ASK_MS = 20_000, ASK_CHARS = 8_000_000, KEPT_MS = 10 * 60_000, MISSED_MS = 30_000;
 
+interface How { folder?: string; env?: Readonly<Record<string, string>>; ms?: number; signal?: AbortSignal }
 /**
- * Asks a program of an agent that is started for this alone, in the home folder, and ended with the first line of its
- * output that `read` answers to. null where it did not start, or said nothing of the kind in time.
+ * Runs a program of an agent that is started for this alone, and gives `heard` each line of its output until that answers
+ * true, which ends it. `done`: ended so, or by itself and well. `open`: its input stays open behind `input`.
  */
-export async function askProgram<T>([program, ...rest]: readonly string[], input: string, read: (line: string) => T | undefined | void): Promise<T | null> {
+export async function runProgram([program, ...rest]: readonly string[], input: string, heard: (line: string) => boolean | void, { folder = homedir(), env, ms = ASK_MS, signal, open = false }: How & { open?: boolean } = {}): Promise<"done" | "failed" | "late" | "stopped"> {
   const found = await locate(program!);
-  if (!found) return null;
+  if (signal?.aborted) return "stopped";
+  if (!found) return "failed";
   let child: Bun.Subprocess<"pipe", "pipe", "ignore">;
   // a group of its own, as some start the real program below themselves
-  try { child = Bun.spawn([found.path, ...rest], { cwd: homedir(), env: found.env, stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true, windowsHide: true }); } catch { return null; }
+  try { child = Bun.spawn([found.path, ...rest], { cwd: folder, env: { ...found.env, ...env }, stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true, windowsHide: true }); } catch { return "failed"; }
+  let ended: "late" | "stopped" | null = null;
   const end = (): void => {
     try {
       if (process.platform === "win32") Bun.spawn(["taskkill", "/pid", String(child.pid), "/t", "/f"], { stdout: "ignore", stderr: "ignore", windowsHide: true });
@@ -44,23 +47,33 @@ export async function askProgram<T>([program, ...rest]: readonly string[], input
     } catch { /* it has ended */ }
   };
   const lines = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
-  // one that it started and that left its group may hold the pipe open
-  const over = setTimeout(() => { end(); void lines.cancel().catch(() => {}); }, ASK_MS);
+  // what it had said by then is still heard; one that it started and that left its group may hold the pipe open
+  const stop = (why: "late" | "stopped"): void => { ended ??= why; end(); setTimeout(() => void lines.cancel().catch(() => {}), 500); };
+  const over = setTimeout(() => stop("late"), ms), stopped = (): void => stop("stopped");
+  signal?.addEventListener("abort", stopped);
   try {
     void child.stdin.write(input);
     await child.stdin.flush();
+    if (!open) await child.stdin.end();
     let text = "", length = 0;
-    for (let part; length < ASK_CHARS && !(part = await lines.read()).done;) {
-      length += part.value.length;
+    for (let part; !(part = await lines.read()).done;) {
+      if ((length += part.value.length) > ASK_CHARS) return "failed";
       const whole = (text + part.value).split("\n");
       text = whole.pop()!;
-      for (const line of whole) {
-        const answer = read(line);
-        if (answer !== undefined) return answer as T;
-      }
+      for (const line of whole) if (heard(line)) return ended ?? "done";
     }
-    return null;
-  } catch { return null; } finally { clearTimeout(over); end(); void lines.cancel().catch(() => {}); }
+    // the last line may have no end
+    if (!ended && heard(text)) return "done";
+    const code = await child.exited;
+    return ended ?? (code === 0 ? "done" : "failed");
+  } catch { return ended ?? "failed"; } finally { clearTimeout(over); signal?.removeEventListener("abort", stopped); end(); void lines.cancel().catch(() => {}); }
+}
+
+/** The first line that `read` answers to, of a program that is asked in the home folder, where nothing else is said. null where it did not start, or said nothing of the kind in time. */
+export async function askProgram<T>(argv: readonly string[], input: string, read: (line: string) => T | undefined | void): Promise<T | null> {
+  let answer: T | undefined | void;
+  await runProgram(argv, input, (line) => (answer = read(line)) !== undefined, { open: true });
+  return answer ?? null;
 }
 
 /** For a program that answers in lines of JSON; what `read` fails on is another line. */

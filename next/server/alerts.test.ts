@@ -151,6 +151,30 @@ it("calls for the end of a long turn and for an error, not for what was there be
   expect(phone).toHaveLength(2);
 });
 
+it("leaves the end of handed over work to the agent that gave it, and calls for it after all where that one tells none", async () => {
+  const ovis = await start(pane("working"), pane("working", { id: "left" }), pane("working", { id: "boss" })), phone = await subscribe(ovis, "phone"), every = await subscribe(ovis, "every", { wishes: { questions: true, finished: "long", failed: true, workers: true } });
+  await pass(70);
+  const since = Date.now(), left = { id: "left", since };
+  put(pane("done", { since, finish: "held" }), pane("done", { ...left, finish: "held" }));
+  await pass(65);
+  expect([phone, every.length]).toEqual([[], 2]);
+  // whoever gave it the work has told of the whole: this one is no news any more, whoever gives it work next
+  put(pane("done", { since, finish: "told" }), pane("done", { id: "boss" }));
+  await pass(65);
+  put(pane("done", { since }));
+  await pass(2);
+  expect(phone).toMatchObject([{ pane: "boss" }]);
+  put(pane("done", left));
+  await pass(2);
+  expect(phone.slice(1)).toMatchObject([{ pane: "left" }]);
+  // its own turn was short, and stands for a long one
+  put(pane("working", { id: "boss" }));
+  await pass(5);
+  put(pane("done", { id: "boss", finish: "long" }));
+  await pass(65);
+  expect(phone.slice(2)).toMatchObject([{ pane: "boss" }]);
+});
+
 it("calls once for the end of a turn, also where a little later it is told better when that was, and again for the next one that nobody saw begin", async () => {
   const ovis = await start(pane("working")), phone = await subscribe(ovis, "phone"), always = await subscribe(ovis, "always", { wishes: { questions: true, finished: "always", failed: true } });
   await pass(70);
