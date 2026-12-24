@@ -80,7 +80,7 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
   // its last answer stands, and what it works on now began after it
   const over = resting || ((end?.type === "text" || end?.type === "files") && end.at !== null && pane.since !== undefined && pane.since > end.at);
   // what is written now is no answer yet that somebody copies
-  const own = useMemo(() => rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: over && !writing && view?.from === "record", thinking: settings.thinking, begun }), [entries, sent, view, resting, over, writing, begun, carded]);
+  const own = useMemo(() => rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: over && !writing && view?.from === "record", thinking: settings.thinking, begun, works: !resting && view?.from === "record" }), [entries, sent, view, resting, over, writing, begun, carded]);
   // where somebody went to what they had found: its last turn goes on in what is left out
   const apart = view?.apart, rows = useMemo(() => apart ? [...rowsOf(apart.entries, [], { resting: false, thinking: settings.thinking, begun: apart.before === null }), GAP, ...own] : own, [apart, own]);
   const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, newest = rows.findLast(({ kind }) => kind !== "foot");

@@ -7,14 +7,17 @@ export type Row =
   | { kind: "entry"; id: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean }
   | { kind: "work"; id: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; /** How long the whole turn took, with its last stretch. */ took: number | null }
   | { kind: "foot"; id: string; text: string; at: number | null }
-  | { kind: "sent"; id: string; sent: Sent };
+  | SentRow;
+/** `waits`, at the last of the messages that are on their way, and of those that wait for the agent, which is at something else: how many they are, and since when. */
+type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number } };
 
 /**
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
  * record has them. `resting`: the last turn is over too. `begun`: its beginning is here; without it nothing sums up what the
  * oldest turn said and how long it took. Without `thinking` nothing is told of what the model thought.
+ * `works`: the agent does something; where the last turn is over, that is the first of the messages.
  */
-export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true }: { resting: boolean; thinking: boolean; begun?: boolean }): Row[] {
+export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true, works = false }: { resting: boolean; thinking: boolean; begun?: boolean; works?: boolean }): Row[] {
   const answers = sent.filter(({ what }) => what.kind === "answer").sort((a, b) => askedAt(a) - askedAt(b));
   const rows: Row[] = [];
   let turn: Entry[] = [], since: number | null = null, whole = begun, work: Extract<Row, { kind: "work" }> | undefined;
@@ -39,7 +42,10 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   }
   rows.push(...answers.map(row));
   if (resting) over();
-  return [...rows, ...sent.filter(({ what }) => what.kind === "message").map(row)];
+  const own = sent.filter(({ what }) => what.kind === "message").map(row), count = (all: SentRow[], since: (sent: Sent) => number): void => { const last = all.at(-1); if (last) last.waits = { n: all.length, since: since(all[0]!.sent) }; };
+  count(own.filter(({ sent }) => sent.state === "sending"), ({ made }) => made);
+  if (works) count(own.filter(({ sent }) => sent.state === "delivered" && !sent.opened).slice(resting ? 1 : 0), ({ settled }) => settled!);
+  return [...rows, ...own];
 }
 
 /** Whether an agent had nothing more to do: it answered, was stopped, or failed. What it changed is told after its last words. */
@@ -55,7 +61,7 @@ export const isPersons = (entry: Entry): boolean => entry.type === "user" || (en
 const askedAt = ({ what, made }: Sent): number => what.kind === "answer" ? what.question.asked : made;
 
 type Message = Extract<Sent["what"], { kind: "message" }>;
-const row = (sent: Sent): Row => ({ kind: "sent", id: sent.request, sent });
+const row = (sent: Sent): SentRow => ({ kind: "sent", id: sent.request, sent });
 
 /** Claude's record has a blank after the `!` of a command for the shell. */
 const words = (text: string): string => text.replace(/\s+/g, " ").trim().replace(/^! ?/, "! ");

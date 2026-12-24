@@ -52,6 +52,18 @@ const said = (id: string, text: string, at = 90): Entry => entry(id, at, { type:
 /** Which of them the chat still shows, while the agent works. */
 const left = (items: Sent[], entries: Entry[], more: Partial<ChatView> = {}, now = 101): string[] => shown(items, viewOf(entries, more), false, now).map(({ request }) => request);
 
+it("says at the last of the messages on their way how many they are, and so of those that wait for an agent at work, but for the one that it began with", () => {
+  const all = [sent("1", "Fix it", "one"), sent("2", "And this", "one", { settled: 200 }), sent("3", "/config", "one", { opened: true }), sent("4", "And that", "one", { state: "refused" })];
+  const waits = (how: { resting: boolean; works: boolean }, items = all): object[] => rowsOf([one], items, { thinking: false, ...how }).flatMap((row) => row.kind === "sent" && row.waits ? [{ [row.id]: row.waits }] : []);
+  expect(waits({ resting: false, works: true })).toEqual([{ 2: { n: 2, since: 100 } }]);
+  // its last turn is over
+  expect(waits({ resting: true, works: true })).toEqual([{ 2: { n: 1, since: 200 } }]);
+  expect(waits({ resting: true, works: true }, all.slice(0, 1))).toEqual([]);
+  expect(waits({ resting: true, works: false })).toEqual([]);
+  const going = [sent("5", "One", "one", { state: "sending", made: 300 }), sent("6", "Two", "one", { state: "sending", made: 400 })];
+  expect(waits({ resting: false, works: true }, [...all, ...going])).toEqual([{ 2: { n: 2, since: 100 } }, { 6: { n: 2, since: 300 } }]);
+});
+
 it("keeps a message in sight until the record has it, and never brings one back from before what is here", () => {
   // it works on, and may come to it yet
   expect(left([sent("1", "Fix it", "one")], [one])).toEqual(["1"]);

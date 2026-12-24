@@ -505,6 +505,40 @@ export const WAYS: Ways = {
     await gone(page.getByRole("button", { name: "Stop" }));
   } },
 
+  "a message that went is told to a screen reader alone, and stands as it does once the record has it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", talk({ type: "user", text: "hello" }, { type: "text", text: "Hello to you" }));
+    pc.change("pay", { status: "idle" });
+    await open();
+    await see(page.getByText("Hello to you"));
+    await write(page, "Fix it");
+    await said(page, "Sent");
+    const words = page.getByText("Fix it"), before = await rest(words);
+    await Bun.sleep(1_000);
+    equal(await page.locator(".mine").getByRole("status").textContent(), "");
+    pc.say("pay", { type: "user", id: "fix", at: Date.now(), text: "Fix it", files: [] });
+    await gone(page.locator(".mine"));
+    equal(await rest(words), before);
+  } },
+
+  "a message says when it takes long, and the last of those that wait for the agent how many they are": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    await open();
+    const row = page.locator(".mine"), tells = (...all: string[]): Promise<void> => until(async () => JSON.stringify(await row.getByRole("status").allTextContents()) === JSON.stringify(all));
+    pc.delayMs = 3_000;
+    await write(page, "Fix it");
+    await tells("");
+    await write(page, "And this");
+    await tells("", "Sending 2 messages…");
+    pc.delayMs = 0;
+    await tells("", "2 messages wait their turn");
+    pc.say("pay", { type: "user", id: "fix", at: Date.now(), text: "Fix it", files: [] });
+    await tells("Waits its turn");
+    pc.say("pay", { type: "user", id: "this", at: Date.now(), text: "And this", files: [] });
+    await gone(row);
+  } },
+
   "a message refused for words in the terminal's line shows them, and takes their place once somebody says so": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.lines.set("pay", "half a thou");
@@ -589,7 +623,7 @@ export const WAYS: Ways = {
     await open();
     for (let n = 1; n <= 5; n++) { await write(page, `Word ${n}`); await until(() => steps === 24 * n); }
     await write(page, "Not yet");
-    const waits = page.getByText("Delivered");
+    const waits = page.locator(".mine");
     const alone = async (): Promise<void> => { await see(page.locator(".mine", { hasText: "Not yet" })); await until(async () => await waits.count() === 1); };
     await alone();
     await page.reload();
@@ -2962,7 +2996,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await send("count the bolts", []);
     await see(page.getByRole("log").getByText("count the bolts"));
     equal(await asks.count(), 0);
-    await see(page.getByRole("log").getByText("Delivered"));
+    await said(page, "Sent");
     // answered and emptied at once, that goes with the conversation it began
     pc.another("count", talk({ type: "user", text: "count the bolts" }, { type: "text", text: "There are 40." }));
     await see(page.getByText("There are 40."));
@@ -4401,6 +4435,9 @@ const option = (page: Page, nth: number): Locator => card(page).locator(".option
 export const box = (page: Page): Locator => page.locator(".composer textarea");
 export const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });
 export const gone = (what: Locator): Promise<void> => what.first().waitFor({ state: "hidden" });
+
+/** Until a screen reader is told this. */
+const said = (page: Page, words: string): Promise<void> => page.locator("[aria-live=polite]").getByText(words, { exact: true }).first().waitFor({ state: "attached" });
 
 /** Until the device has kept the page itself, and what it shows. */
 async function written(page: Page): Promise<void> {
