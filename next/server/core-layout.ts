@@ -93,6 +93,12 @@ export function withPanes(kept: Shape | null | undefined, panes: readonly string
   return row([...known ? [{ shape: known, weight: panes.length - left.size }] : [], ...[...left].map((pane) => ({ shape: { pane }, weight: 1 }))])!;
 }
 
+/** `shape` with two of its panes in each other's place. */
+export function swapped(shape: Shape, one: string, other: string): Shape {
+  if ("pane" in shape) return { pane: shape.pane === one ? other : shape.pane === other ? one : shape.pane };
+  return { ...shape, first: swapped(shape.first, one, other), second: swapped(shape.second, one, other) };
+}
+
 /** `shape` with `made` right of or under `pane`, half each. */
 export function splitAt(shape: Shape, pane: string, made: string, split: "right" | "down"): Shape {
   if ("pane" in shape) return shape.pane === pane ? { split, share: 0.5, first: shape, second: { pane: made } } : shape;

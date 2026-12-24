@@ -1,5 +1,6 @@
-import { deepEqual, equal, ok } from "node:assert/strict";
+import { deepEqual, equal, match, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
+import type { Pane, Workspace } from "../protocol/v1.ts";
 import { gone, see, tap, until, type Ways } from "./ways.ts";
 import { fingers, middle } from "./ways.terminal.ts";
 
@@ -193,7 +194,7 @@ export const MENU_WAYS: Ways = {
     await come(page);
     await page.locator("section.terminal .pane-canvas").first().click();
     const agent = row(page, "agent", "|export");
-    deepEqual(await menuOf(page, agent), ["New tab with agent…", "Rename tab", "Close tab"]);
+    deepEqual(await menuOf(page, agent), ["Move to workspace…", "New tab with agent…", "Rename tab", "Close tab"]);
     await entry(page, "Rename tab").click();
     const name = page.getByRole("dialog").getByRole("textbox", { name: "Tab name" });
     equal(await name.inputValue(), "내보내기 버튼");
@@ -246,11 +247,60 @@ export const MENU_WAYS: Ways = {
     equal(page.context().pages().length, 1);
   } },
 
+  "a tab goes to another workspace, with who looks at it and what they wrote, and a pane comes in beside another one": { ...PC, async walk({ page, pc, first, open }) {
+    pc.gone("question:q1");
+    pc.onChange = (change) => {
+      if (change.do !== "to_workspace") return null;
+      pc.put({ kind: "tab", id: "stock-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "log" } }, alone: null },
+        { ...pc.entities.get("workspace:stock") as Workspace, panes: ["count", "pay", "log"], tabs: ["count-tab", "stock-tab"] }, { ...pc.entities.get("workspace:checkout") as Workspace, panes: ["export", "retry"], tabs: ["export-tab", "retry-tab"] });
+      pc.gone("tab:pay-tab");
+      pc.put({ ...pc.entities.get("pane:pay") as Pane, own: "w4:p1" });
+      return null;
+    };
+    await open("/next/pane/pay/chat");
+    const box = page.locator(".composer textarea");
+    await box.fill("then the refund mail");
+    await menuOf(page, row(page, "tab", "pay-tab"));
+    // by the keys too: the others come in its place, and the first of them is the one Enter takes
+    await page.keyboard.press("ArrowDown");
+    await until(() => entry(page, "Move tab right").evaluate((first) => first === document.activeElement));
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await see(menu(page).getByText("Move 결제 중복 막기 to"));
+    deepEqual(await menu(page).getByRole("menuitem").allInnerTexts(), ["brave-valley", "환불 화면"]);
+    await until(() => entry(page, "brave-valley").evaluate((first) => first === document.activeElement));
+    await page.keyboard.press("Enter");
+    await see(row(page, "tab", "count-tab"));
+    equal(new URL(page.url()).pathname, "/next/pane/pay/chat");
+    equal(await box.inputValue(), "then the refund mail");
+    // today's Ovis and its alerts have herdr's own id for it
+    await open("/next/pane/w4:p1/chat");
+    await until(async () => await box.inputValue() === "then the refund mail");
+    equal(new URL(page.url()).pathname, "/next/pane/pay/chat");
+    if (!first) {
+      await page.getByRole("button", { name: "More", exact: true }).first().click();
+      match((await entry(page, "Open in the old Ovis").getAttribute("href"))!, /pane=w4%3Ap1/);
+      await page.keyboard.press("Escape");
+      await gone(menu(page));
+    }
+    // each says where it is, those of the same workspace first
+    await menuOf(page, page.getByRole("log").first().or(page.locator(".scroller").first()));
+    await entry(page, "Bring pane here…").click();
+    await see(menu(page).getByText("Bring a pane right of 결제 중복 막기"));
+    deepEqual((await menu(page).getByRole("menuitem").allInnerTexts()).map((text) => text.replace(/\s*\n\s*/, ": ")), ["재고 세기: 재고 세기", "내보내기 버튼: checkout-api · 내보내기 버튼", "재시도 테스트: checkout-api · 재시도 테스트", "환불 단추 만들기: 환불 화면"]);
+    // a press that comes at once is taken for the second one of a double press, and chooses nothing
+    await until(async () => { await entry(page, "내보내기 버튼").click({ timeout: 1_000 }).catch(() => {}); return pc.layouts.length === 2; });
+    await menuOf(page, row(page, "pane", "log"));
+    await entry(page, "Swap with focused pane").click();
+    await until(() => pc.layouts.length === 3);
+    deepEqual(pc.layouts, [{ do: "to_workspace", pane: "pay", workspace: "stock" }, { do: "bring", pane: "export", beside: "pay" }, { do: "swap", pane: "pay", with: "log" }]);
+  } },
+
   "closing the other tabs asks, leaves nobody at one that is gone, and stops where one is not closed": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.onChange = (change) => { if (change.do === "close_tab") pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["export", "retry"], tabs: ["export-tab", "retry-tab"] }); pc.loseNext = pc.layouts.length === 2 ? 1 : 0; return null; };
     await open("/next/pane/pay");
-    deepEqual(await menuOf(page, row(page, "tab", "retry-tab")), ["Move tab left", "New tab with agent…", "Rename tab", "Close tab", "Close other tabs"]);
+    deepEqual(await menuOf(page, row(page, "tab", "retry-tab")), ["Move tab left", "Move to workspace…", "New tab with agent…", "Rename tab", "Close tab", "Close other tabs"]);
     await page.keyboard.press("Escape");
     ok((await menuOf(page, row(page, "tab", "pay-tab"))).includes("Close tabs to the right"));
     await page.keyboard.press("Escape");
@@ -275,7 +325,7 @@ export const MENU_WAYS: Ways = {
     // the button is let go of as well, before what is typed from here on counts
     await until(() => /<16;\d+;\d+m/.test(terminal.typed));
     terminal.typed = "";
-    deepEqual(await menuOf(page, canvas), ["Find in terminal", "Rename pane", "Split right", "Split down", "Close pane"]);
+    deepEqual(await menuOf(page, canvas), ["Find in terminal", "Rename pane", "Split right", "Split down", "Bring pane here…", "Close pane"]);
     await page.keyboard.type("x");
     await page.keyboard.press("Escape");
     await gone(menu(page));
