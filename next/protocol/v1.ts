@@ -67,6 +67,8 @@ export const Pane = z.object({
   failed: z.optional(z.boolean()),
   /** The next message the program proposes by itself. */
   suggestion: z.optional(z.string()),
+  /** The person wants no alerts of it, on any device. */
+  quiet: z.optional(z.boolean()),
 });
 export type Pane = z.infer<typeof Pane>;
 
@@ -280,6 +282,42 @@ export const Changes = z.object({
   cut: z.boolean(),
 });
 export type Changes = z.infer<typeof Changes>;
+
+// ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
+
+const language = z.enum(["en", "ko"]);
+/** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. */
+export const AlertWishes = z.object({ questions: z.boolean(), finished: z.enum(["off", "long", "always"]), failed: z.boolean() });
+export type AlertWishes = z.infer<typeof AlertWishes>;
+
+/**
+ * POST /v1/here, without a body: somebody uses Ovis on this device now. Said again every 30 seconds while that is so, as
+ * alerts wait meanwhile.
+ *
+ * GET /v1/alerts: the key to subscribe with (`applicationServerKey`).
+ */
+export const AlertKey = z.object({ key: z.string() });
+export type AlertKey = z.infer<typeof AlertKey>;
+
+/**
+ * PUT /v1/alerts, what the browser's PushSubscription has, and again whenever something of it changes. 410: its push
+ * service has given this address up, subscribe anew. DELETE /v1/alerts?endpoint= ends it. `over`: the device takes an alert back
+ * when it is told that it is over; one that must show whatever it is sent leaves this out.
+ */
+export const AlertDevice = z.object({ endpoint: z.string(), keys: z.object({ p256dh: z.string(), auth: z.string() }), language, wishes: AlertWishes, over: z.optional(z.boolean()) });
+export type AlertDevice = z.infer<typeof AlertDevice>;
+
+/**
+ * What a push carries, readable for the device alone. `call` replaces the one with the same `tag`. Its `buttons` answer
+ * the `question` with one option each, as by POST /v1/panes/:pane/answer; there are some only where the text says all that
+ * it is about. `over` takes back the call with this `tag` and `mark`, as it was answered elsewhere. `language` is for the
+ * device's own words.
+ */
+export const Alert = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("call"), language, tag: z.string(), mark: z.string(), pane: id, title: z.string(), text: z.string(), question: z.optional(id), buttons: z.optional(z.array(z.object({ option: id, label: z.string() }))) }),
+  z.object({ kind: z.literal("over"), language, tag: z.string(), mark: z.string() }),
+]);
+export type Alert = z.infer<typeof Alert>;
 
 /** Every refusal of a request, with an HTTP status that fits. `message` is for a person, in English. */
 export const Failure = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
