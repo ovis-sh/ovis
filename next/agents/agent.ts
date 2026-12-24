@@ -93,6 +93,18 @@ export interface Records {
   detail(record: string, entry: string): Promise<string | null>;
   /** Another one whenever the record has changed: cheap enough to ask of every candidate, every second. */
   mark(record: string): Promise<string>;
+  /** What a person knows the conversation by who wants to go on with it; null for one nobody said anything in, or a helper's. */
+  about(record: string): Promise<About | null>;
+}
+
+export interface About {
+  /** What `start` goes on with it by. */
+  resume: string;
+  /** The folder it was in. */
+  folder: string;
+  title: string;
+  /** When something was last said in it. */
+  at: number;
 }
 
 /** What the runtime knows of the program in a pane. */

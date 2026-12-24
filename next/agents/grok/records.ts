@@ -60,6 +60,10 @@ const textOf = (blocks: readonly Json[]): string => blocks.map((block) => block[
 
 export const records = jsonlRecords({
   of, tell,
+  async about(record) {
+    const { info, generated_title: title } = JSON.parse(await readFile(join(dirname(record), "summary.json"), "utf8")) as Json;
+    return { resume: info.id, folder: info.cwd, title };
+  },
   place: ({ params }) => {
     const { update } = params;
     if (update.sessionUpdate === "rewind_marker") return { without: String(update.target_prompt_index) };

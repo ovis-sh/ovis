@@ -248,8 +248,13 @@ export type Detail = z.infer<typeof Detail>;
  *   share      another share for one split of a tab. `path` leads to it: false for `first`, true for `second`
  *   alone      a pane gets all of its tab, or the others are shown again
  */
+/** An agent to start in the new terminal, or to go on with an earlier conversation: `resume` of one of `Conversations`. */
+export const Start = z.object({ agent: id, resume: z.optional(z.string().check(z.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/))) });
+export type Start = z.infer<typeof Start>;
 export const Change = z.discriminatedUnion("do", [
-  z.object({ do: z.literal("new_tab"), workspace: id, folder: z.optional(z.string()) }),
+  z.object({ do: z.literal("new_workspace"), folder: z.string().check(z.minLength(1)), start: z.optional(Start) }),
+  z.object({ do: z.literal("close_workspace"), workspace: id }),
+  z.object({ do: z.literal("new_tab"), workspace: id, folder: z.optional(z.string()), start: z.optional(Start) }),
   z.object({ do: z.literal("split"), pane: id, to: z.enum(["right", "down"]) }),
   z.object({ do: z.literal("close"), pane: id }),
   z.object({ do: z.literal("close_tab"), tab: id }),
@@ -262,6 +267,16 @@ export type Change = z.infer<typeof Change>;
 /** What it answers: the pane it made. When it was not done, a `Failure` says why. */
 export const Changed = z.object({ pane: z.nullable(id) });
 export type Changed = z.infer<typeof Changed>;
+
+/** `GET /v1/agents`: the agents a shell on this PC finds. */
+export const Agents = z.object({ agents: z.array(z.object({ id, name: z.string() })) });
+export type Agents = z.infer<typeof Agents>;
+
+/** `GET /v1/conversations?folder=`: the earlier conversations of a folder, the newest first. `pane`: where it is open now. */
+export const Conversations = z.object({
+  conversations: z.array(z.object({ agent: z.object({ id, name: z.string() }), resume: z.string(), title: z.string(), at: z.number(), pane: z.nullable(id) })),
+});
+export type Conversations = z.infer<typeof Conversations>;
 
 /**
  * What opens the WebSocket /v1/panes/:pane/terminal, in its address. Binary frames on it are the terminal's own bytes:

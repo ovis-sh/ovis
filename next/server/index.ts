@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, Change, type Changed, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { type Agents, Answer, Change, type Changed, type Chat, type Commands, type Conversations, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
 import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
 import { List } from "./list.ts";
@@ -12,6 +12,7 @@ import { Talk } from "./talk.ts";
 import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 import { keep } from "./upload.ts";
+import { change as changed, conversations, installed } from "./work.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
 export type Until = (end: () => void) => () => void;
@@ -70,9 +71,15 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
       if (pathname === "/v1/layout") {
         const change = Change.safeParse(await request.json().catch(() => null));
         if (request.method !== "POST" || !change.success) return use("POST") ?? failure(400, "invalid", "This is no change of a layout");
-        try { return Response.json({ pane: await runtime.change(change.data) } satisfies Changed); } catch (error) {
+        const access = new AbortController(), done = until?.(() => access.abort());
+        try { return Response.json({ pane: await changed(runtime, change.data, access.signal) } satisfies Changed); } catch (error) {
           return failure(409, "not_done", error instanceof Error ? error.message : String(error));
-        } finally { void list.refresh(); }
+        } finally { done?.(); void list.refresh(); }
+      }
+      if (pathname === "/v1/agents") return use("GET") ?? Response.json(await installed() satisfies Agents);
+      if (pathname === "/v1/conversations") {
+        const of = searchParams.get("folder");
+        return use("GET") ?? (of ? Response.json(await conversations(runtime, chats, of) satisfies Conversations) : failure(400, "invalid", "Say of which folder"));
       }
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);

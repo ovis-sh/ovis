@@ -20,8 +20,8 @@ export interface State {
   since: number | null;
 }
 
-/** What is typed: text as one paste, or one key by its name (`enter`, `down`, `esc`, `s`). */
-export type Input = { text: string } | { key: string };
+/** What is typed: text as one paste, or one key by its name (`enter`, `down`, `esc`, `s`), or a command for a shell, with Enter. */
+export type Input = { text: string } | { key: string } | { command: string };
 
 /** What a runtime knows of the program in front of a pane. */
 export interface Running {

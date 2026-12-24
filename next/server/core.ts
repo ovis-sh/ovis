@@ -167,7 +167,7 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
       return text.trimEnd().split("\n").slice(-lines).join("\n");
     },
     async type(pane, input) {
-      await attach(socket, await single(pane), (keys) => "text" in input ? pasted(input.text) : keys(input.key));
+      await attach(socket, await single(pane), (keys) => "text" in input ? pasted(input.text) : "command" in input ? `${input.command}\r` : keys(input.key));
     },
     async running(pane) {
       const { cwd, foreground } = await single(pane);

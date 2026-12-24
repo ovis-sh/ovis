@@ -1,24 +1,36 @@
 import { Database } from "bun:sqlite";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import type { Running } from "../agent.ts";
-import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
+import { basename, join } from "node:path";
+import type { Records, Running } from "../agent.ts";
+import { type Json, jsonlRecords, titled, type Told } from "../jsonl.ts";
 
 const HOME = process.env["CODEX_HOME"] ?? join(homedir(), ".codex");
+
+/** Codex's own list of its conversations; null where there is none yet. */
+function threads(): Database | null {
+  const list = (existsSync(HOME) ? readdirSync(HOME) : []).filter((name) => /^state_\d+\.sqlite$/.test(name)).sort().at(-1);
+  return list ? new Database(join(HOME, list), { readonly: true }) : null;
+}
 
 /** The conversation herdr or its command names, then this folder's and all others by Codex's own list: one goes on in any folder. */
 function newest({ folder, processes, session }: Running): string[] {
   const words = processes.flatMap(({ argv }) => argv);
   const named = [session ?? "", words[words.indexOf("resume") + 1] ?? ""].map((name) => /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/.exec(name)?.[0] ?? "");
-  const list = (existsSync(HOME) ? readdirSync(HOME) : []).filter((name) => /^state_\d+\.sqlite$/.test(name)).sort().at(-1);
+  using list = threads();
   if (!list) return [];
-  using threads = new Database(join(HOME, list), { readonly: true });
   // the rest is what programs and Codex's own helpers said to it
-  return threads.query<{ path: string }, string[]>(`SELECT rollout_path AS path FROM threads
+  return list.query<{ path: string }, string[]>(`SELECT rollout_path AS path FROM threads
     WHERE id IN (?1, ?2) OR (source IN ('cli', 'vscode') AND archived = 0)
     ORDER BY id = ?1 DESC, id = ?2 DESC, cwd = ?3 DESC, updated_at DESC LIMIT 40`).all(...named as [string, string], folder).map(({ path }) => path).filter((path) => existsSync(path));
 }
+
+const about: Records["about"] = (record) => {
+  using list = threads();
+  // a file is named after when it began and its conversation. An older Codex has no names
+  const row = list?.query<Json, [string]>("SELECT * FROM threads WHERE id = ?").get(basename(record, ".jsonl").slice(-36)), title: string | undefined = row?.["name"] || row?.["title"];
+  return Promise.resolve(row && title ? { resume: row["id"], folder: row["cwd"], title: titled(title), at: row["updated_at"] * 1000 } : null);
+};
 
 /** What Codex tells the model in the person's place. */
 const CONTEXT = /^\s*(?:# AGENTS\.md instructions[^]*<\/INSTRUCTIONS>\s*$|<(?:environment_context|permissions instructions|turn_aborted|subagent_notification|skill|image|\/image|user_instructions)\b)/;
@@ -81,4 +93,4 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 /** Codex keeps no sign of a failure but the words its runner puts first. */
 const failed = (answer: string): boolean => /^(?:Script failed\b|(?:Process exited with code|Exit code:) [1-9]|apply_patch verification failed)/m.test(answer.slice(0, 2000)) && !/^Script completed\b/m.test(answer.slice(0, 2000));
 
-export const records = jsonlRecords({ of: (running) => Promise.resolve(newest(running)), tell });
+export const records: Records = { ...jsonlRecords({ of: (running) => Promise.resolve(newest(running)), tell }), about };

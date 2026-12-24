@@ -1,10 +1,12 @@
+import { Database } from "bun:sqlite";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Records } from "../agent.ts";
-import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, type Named, type Told } from "../jsonl.ts";
 
-const BRAIN = join(homedir(), ".gemini", "antigravity-cli", "brain");
+const HOME = join(homedir(), ".gemini", "antigravity-cli"), BRAIN = join(HOME, "brain");
 
 /** The one herdr names, then the newest of all: Antigravity does not say in which folder a conversation was. */
 const of: Records["of"] = async ({ session }) => {
@@ -14,6 +16,15 @@ const of: Records["of"] = async ({ session }) => {
   }));
   return found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 40).map(({ path }) => path);
 };
+
+/** Its folder is only in Antigravity's own list, which it writes later than the conversation. */
+function about(record: string): Named | null {
+  const resume = basename(join(record, "../../.."));
+  using list = new Database(join(HOME, "conversation_summaries.db"), { readonly: true });
+  const row = list.query<{ title: string | null; uris: string | null }, [string]>("SELECT title, workspace_uris AS uris FROM conversation_summaries WHERE conversation_id = ?").get(resume);
+  const [uri] = JSON.parse(row?.uris || "[]") as string[];
+  return uri?.startsWith("file:") ? { resume, folder: fileURLToPath(uri), title: row!.title } : null;
+}
 
 /** Each line is a step. The answers to a step's calls are the steps right after it, in the order of the calls. */
 function tell(line: Json): Told[] {
@@ -44,7 +55,7 @@ const inputOf = ({ CommandLine, Path, toolSummary, ...rest }: Json): Json => ({
 });
 
 export const records = jsonlRecords({
-  of, tell,
+  of, tell, about,
   // going back to an earlier message counts on from its step
   place: (line) => ({ id: String(line["step_index"]), parent: line["step_index"] > 0 ? String(line["step_index"] - 1) : null, prompt: line["type"] === "USER_INPUT" }),
 });

@@ -84,6 +84,12 @@ const printed = (text: string): string | null =>
 
 export const records = jsonlRecords({
   of, tell,
+  about(record, lines) {
+    const resume = basename(record, ".jsonl"), folder = lines.find((line) => typeof line["cwd"] === "string")?.["cwd"] as string | undefined;
+    // a conversation that goes on from another begins with that one's lines, its title too
+    const named = (key: string) => lines.findLast((line) => line[key] && line["sessionId"] === resume)?.[key] as string | undefined;
+    return folder ? { resume, folder, title: named("customTitle") ?? named("aiTitle") } : null;
+  },
   place: (line) => typeof line["uuid"] !== "string" || line["isSidechain"] ? null
     : { id: line["uuid"], parent: line["parentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined },
 });

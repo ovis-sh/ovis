@@ -2,6 +2,7 @@ import { panesIn, shareAt } from "../protocol/shape.ts";
 import type { Change, Pane, Tab, Workspace } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
 import { isOwn, type Kept, OTHER, ownDocument, splitAt, withPanes } from "./core-layout.ts";
+import { folderName } from "./runtime.ts";
 
 /** herdr-core as it was read last, with what a change of its tabs has to know. */
 export interface Seen {
@@ -74,12 +75,20 @@ export async function changeCore(
     }
   };
 
+  const spaceOf = (id: string): Workspace => {
+    const workspace = seen.workspaces.find((one) => one.id === id);
+    if (!workspace) throw new Error(`There is no workspace ${id}`);
+    return workspace;
+  };
+
   switch (change.do) {
+    case "new_workspace":
+      mayChange(seen);
+      return await run(change.folder, { "ovis.workspace": folderName(change.folder), "herdr.space": `ovis-${crypto.randomUUID()}`, "herdr.tab": `ovis-${crypto.randomUUID()}` });
+    case "close_workspace": await end(spaceOf(change.workspace).panes); break;
     case "new_tab": {
       mayChange(seen);
-      const workspace = seen.workspaces.find(({ id }) => id === change.workspace);
-      if (!workspace) throw new Error(`There is no workspace ${change.workspace}`);
-      const [beside] = workspace.panes, folder = change.folder ?? seen.panes.find(({ id }) => id === beside)!.folder;
+      const workspace = spaceOf(change.workspace), [beside] = workspace.panes, folder = change.folder ?? seen.panes.find(({ id }) => id === beside)!.folder;
       return await run(folder, workspace.id === OTHER ? {} : {
         ...labelsOf(seen, workspace.panes, SHARED), "ovis.workspace": workspace.name, "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}`,
       });

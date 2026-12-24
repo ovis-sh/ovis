@@ -84,7 +84,15 @@ const place = (line: Json) => typeof line["id"] !== "string" || line["type"] ===
 };
 
 export const piRecords = (home: string, own: (line: Json) => Told[] = tell, sessions = join(homedir(), home, "agent", "sessions")): Records =>
-  jsonlRecords({ of: of(sessions), tell: own, place });
+  jsonlRecords({
+    of: of(sessions), tell: own, place,
+    about(_, lines) {
+      const first = lines.find((line) => line["type"] === "session");
+      // omp writes the title over the file's first line, pi each name on a line of its own
+      const title = lines.findLast((line) => line["type"] === "session_info")?.["name"] ?? lines.find((line) => line["type"] === "title")?.["title"];
+      return first ? { resume: first["id"], folder: first["cwd"], title } : null;
+    },
+  });
 
 const { PI_CODING_AGENT_SESSION_DIR: store, PI_CODING_AGENT_DIR: home } = process.env;
 export const records = piRecords(".pi", tell, store || (home ? join(home, "sessions") : undefined));

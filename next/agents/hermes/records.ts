@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { closed, givenOf, type Json, type Line, PAGE, stretch, type Told } from "../jsonl.ts";
+import { closed, givenOf, type Json, type Line, PAGE, stretch, titled, type Told } from "../jsonl.ts";
 
 /** Hermes keeps all conversations in one database, a row for each message. A record is named `<database>#<conversation>`. */
 const STORE = join(process.env["HERMES_HOME"] || (process.platform === "win32" ? join(process.env["LOCALAPPDATA"] ?? homedir(), "hermes") : join(homedir(), ".hermes")), "state.db");
@@ -102,5 +102,14 @@ export const records: Records = {
     const cut = record.lastIndexOf("#");
     using store = new Database(record.slice(0, cut), { readonly: true });
     return Promise.resolve(store.query(`SELECT count(*), max(id) ${SAID}`).values(record.slice(cut + 1)).join());
+  },
+  about(record) {
+    const cut = record.lastIndexOf("#"), resume = record.slice(cut + 1);
+    using store = new Database(record.slice(0, cut), { readonly: true });
+    const row = store.query<{ cwd: string | null; title: string | null; at: number }, [string]>(
+      "SELECT cwd, title, max(started_at, coalesce(last_activity_at, 0)) AS at FROM sessions WHERE id = ? AND source IN ('cli', 'tui')",
+    ).get(resume);
+    const title = row?.title || conversation(record, (rows) => rows(0, END, -1).flatMap(({ value }) => tell(value)).find((item) => item.type === "user"))?.text;
+    return Promise.resolve(row?.cwd && title ? { resume, folder: row.cwd, title: titled(title), at: row.at * 1000 } : null);
   },
 };

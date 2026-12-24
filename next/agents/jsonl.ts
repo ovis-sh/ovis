@@ -1,7 +1,7 @@
 /** Records an agent keeps as a file of JSON values, one per line, only ever added to: the entries, read from its end. */
 import { type FileHandle, open, stat } from "node:fs/promises";
 import type { Entry } from "../protocol/v1.ts";
-import type { Records, Stretch } from "./agent.ts";
+import type { About, Records, Stretch } from "./agent.ts";
 
 export type Json = Record<string, any>;
 type Without<Kind, Key extends string> = Kind extends unknown ? Omit<Kind, Key> : never;
@@ -126,8 +126,10 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
   return { entries, shown: shown.filter(Boolean), before, after: String(waiting) };
 }
 
-export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
+/** `about`: what the first and the last lines of a file say of it. Without a title it is called by the first words of the person's. */
+export function jsonlRecords({ of, tell: told, place: placed = () => null, about = () => null }: {
   of: Records["of"]; tell: (line: Json) => Told[]; place?: (line: Json) => Place | null;
+  about?: (record: string, lines: readonly Json[]) => Promise<Named | null> | Named | null;
 }): Records {
   /** A line of a shape that is not known tells nothing, and keeps nobody from reading the others. */
   const tell = (line: Json): Told[] => { try { return told(line); } catch { return []; } };
@@ -182,5 +184,16 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
     }),
     // it only grows
     mark: async (record) => String((await stat(record)).size),
+    about: (record) => reading(record, async (file, size) => {
+      const head = await linesIn(file, 0, Math.min(size, WINDOW)), tail = size > WINDOW ? await linesIn(file, Math.max(WINDOW, size - WINDOW), size) : [];
+      const lines = [...head, ...tail].map(({ value }) => value), known = await about(record, lines);
+      const title = known && (known.title || lines.flatMap(tell).flatMap((item) => item.type === "user" ? item.text : [])[0]);
+      return title ? { ...known, title: titled(title), at: (await file.stat()).mtimeMs } : null;
+    }),
   };
 }
+
+export type Named = Omit<About, "title" | "at"> & { title?: string | null | undefined };
+
+/** A title in one line, as long as one is read. */
+export const titled = (text: string): string => text.trim().replace(/\s+/g, " ").slice(0, 200);

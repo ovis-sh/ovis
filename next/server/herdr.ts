@@ -126,7 +126,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     history: async (pane, lines) => Bun.stripANSI(await text(pane, { source: "recent_unwrapped", format: "ansi", strip_ansi: false, lines })),
     async type(pane_id, input) {
       if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] });
-      else await ask("pane.send_text", { pane_id, text: pasted(input.text) });
+      else await ask("pane.send_text", { pane_id, text: "command" in input ? `${input.command}\r` : pasted(input.text) });
     },
     async running(pane) {
       const [{ foreground_cwd, cwd, agent_session }, { running }] = await Promise.all([info(pane), processes(pane)]);
@@ -142,6 +142,8 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     async change(change) {
       switch (change.do) {
+        case "new_workspace": return z.object({ root_pane: Made }).parse(await ask("workspace.create", { cwd: change.folder })).root_pane.pane_id;
+        case "close_workspace": await ask("workspace.close", { workspace_id: change.workspace }); break;
         case "new_tab": return z.object({ root_pane: Made }).parse(await ask("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null })).root_pane.pane_id;
         case "split": return z.object({ pane: Made }).parse(await ask("pane.split", { target_pane_id: change.pane, direction: change.to })).pane.pane_id;
         case "close": await ask("pane.close", { pane_id: change.pane }); break;
