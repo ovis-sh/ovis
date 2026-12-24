@@ -26,8 +26,8 @@ const DONE = 1000, AGAIN = 1012;
 /** How often it is seen whether somebody opened a window of herdr since. */
 const WATCH_MS = 2_000;
 
-/** A terminal that is open here, and who looks at it. The last of `sizing` sizes it. */
-interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; sizing: Place[] }
+/** A terminal that is open here, and who looks at it. The last of `sizing` sizes it, and `typist` typed last. */
+interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; sizing: Place[]; typist?: Place }
 
 /** Where a viewer is. `sizes`: it wants to size it; `alone`: runs while that is only as long as nobody else looks. */
 interface Place { room: Room; grid: Grid; sizes: boolean; alone?: ReturnType<typeof setInterval>; showing: Showing; looks?: Looks }
@@ -173,7 +173,8 @@ export class Terminals {
       // not typed and not counted, so it is sent again. After a part that may be typed or not, nothing goes on
       if (!terminal || this.#viewers.get(viewer.key) !== viewer) return;
       if (room.sizing.includes(place) && room.sizing.at(-1) !== place) this.#size(place, true);
-      if (place.looks) terminal.looks?.(place.looks);
+      room.typist = place;
+      paint(room, terminal);
       try { await terminal.type(own); } catch {
         this.#viewers.delete(viewer.key);
         const { wire } = viewer;
@@ -200,7 +201,7 @@ export class Terminals {
     if (word?.type === "own") this.#size(place, false);
     if (word?.type === "looks") {
       place.looks = word;
-      void place.room.terminal.then((terminal) => { if (place.room.sizing.at(-1) === place) terminal.looks?.(word); }, () => {});
+      void place.room.terminal.then((terminal) => paint(place.room, terminal), () => {});
     }
   }
 
@@ -220,9 +221,8 @@ export class Terminals {
     if (!sizes) stopWatching(place);
     room.sizing = [...room.sizing.filter((other) => other !== place), ...sizes ? [place] : []];
     if ((sizes || sized) && room.places.size) void room.terminal.then((terminal) => {
-      const { grid = null, looks } = room.sizing.at(-1) ?? {};
-      if (looks) terminal.looks?.(looks);
-      terminal.size(grid);
+      paint(room, terminal);
+      terminal.size(room.sizing.at(-1)?.grid ?? null);
     }, () => {});
   }
 
@@ -246,6 +246,7 @@ export class Terminals {
     void viewer.last.then(() => {
       const { room } = place;
       room.places.delete(place);
+      if (room.typist === place) delete room.typist;
       this.#size(place, false);
       if (room.places.size) return;
       if (this.#rooms.get(room.pane) === room) this.#rooms.delete(room.pane);
@@ -253,6 +254,12 @@ export class Terminals {
       this.#leaving.set(room.pane, gone);
     });
   }
+}
+
+/** A program that asks is told the looks of who typed last, and before anybody did, of who sizes it. */
+function paint({ typist, sizing }: Room, terminal: Terminal): void {
+  const { looks } = typist ?? sizing.at(-1) ?? {};
+  if (looks) terminal.looks?.(looks);
 }
 
 /** The size it has now is wanted whoever looks, or not any more. */
