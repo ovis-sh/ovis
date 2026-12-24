@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Workspace } from "../protocol/v1.ts";
@@ -30,7 +30,19 @@ it("knows a repository's worktrees, their branches as they change, and what is i
   git("retry", "checkout", "-q", "-b", "fix/other");
   git("shop", "checkout", "-q", "--detach");
   // a shell that went into a worktree is still a shell of the main checkout's workspace
-  expect(told(await repos.place([workspace("main", join(root, "retry")), all[1]!]))).toEqual([["main", { id, linked: false }, undefined], ["retry", { id, linked: true }, "fix/other"]]);
+  expect(told(await repos.place([workspace("main", join(root, "retry")), all[1]!, all[2]!]))).toEqual([["main", { id, linked: false }, undefined], ["retry", { id, linked: true }, "fix/other"], ["plain", undefined, undefined]]);
+  // a folder may become a repository later
+  git("plain", "init", "-q", "-b", "main");
+  expect(told(await repos.place([all[2]!]))).toEqual([["plain", { id: join(root, "plain/.git"), linked: false }, "main"]]);
+});
+
+it("follows a link to the repository its folder is in", async () => {
+  using here = made();
+  const { root, git } = here;
+  mkdirSync(join(root, "shop/src"), { recursive: true });
+  git("shop", "init", "-q", "-b", "main");
+  symlinkSync(join(root, "shop/src"), join(root, "link"), "junction");
+  expect(told(await new Repos().place([workspace("link", join(root, "link"))]))).toEqual([["link", { id: join(root, "shop/.git"), linked: false }, "main"]]);
 });
 
 it("takes the runtime's word where git's files say nothing", async () => {

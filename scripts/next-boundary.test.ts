@@ -6,7 +6,9 @@ import { fail, files, read, stripComments } from "./source-scan.ts";
 /**
  * The new Ovis (next/) takes nothing from the code it replaces, so that code can go in one piece. It imports its own
  * folders, each only what stands here, and packages the root package.json names. The old code may import next/.
+ * One thing both clients use: the browser terminal, through the one file that says what the new one needs of it.
  */
+const TERMINAL = "packages/terminal/index.ts";
 const MAY_IMPORT: Record<string, readonly string[]> = { protocol: [], agents: ["protocol"], server: ["protocol", "agents"], client: ["protocol"], ways: ["protocol"] };
 
 const { dependencies, devDependencies } = JSON.parse(read("package.json")) as Record<"dependencies" | "devDependencies", Record<string, string>>;
@@ -15,7 +17,8 @@ const PACKAGES = Object.keys({ ...dependencies, ...devDependencies });
 function allowed(file: string, specifier: string): boolean {
   if (!specifier.startsWith(".")) return /^(?:node|bun):/.test(specifier) || PACKAGES.some((name) => specifier === name || specifier.startsWith(`${name}/`));
   const own = file.split("/")[1]!;
-  const [root, folder] = posix.normalize(posix.join(posix.dirname(file), specifier)).split("/");
+  const path = posix.normalize(posix.join(posix.dirname(file), specifier)), [root, folder] = path.split("/");
+  if (own === "client" && path === TERMINAL) return true;
   return root === "next" && (folder === own || MAY_IMPORT[own]?.includes(folder!) === true);
 }
 
@@ -30,4 +33,6 @@ it("tells an import that stays from one that reaches over", () => {
   expect(["./ask.ts", "../protocol/v1.ts", "../agents/index.ts", "node:net", "zod/mini"].map(from)).toEqual([true, true, true, true, true]);
   expect(["../../packages/protocol/protocol.ts", "../../apps/host/index.ts", "../client/main.tsx", "@ovis/protocol", "zodiac"].map(from)).toEqual([false, false, false, false, false]);
   expect(allowed("next/protocol/v1.ts", "../server/list.ts")).toBe(false);
+  expect(["next/client/terminal/box.tsx", "next/server/list.ts"].map((file) => allowed(file, posix.relative(posix.dirname(file), TERMINAL)))).toEqual([true, false]);
+  expect(allowed("next/client/terminal/box.tsx", "../../../packages/terminal/touchFling.ts")).toBe(false);
 });

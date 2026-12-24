@@ -227,12 +227,19 @@ export const TerminalWord = z.discriminatedUnion("type", [
 export type TerminalWord = z.infer<typeof TerminalWord>;
 
 /**
- * GET /v1/files?path=: a folder's entries as this, a file as its bytes with its `ETag`. PUT writes a file only with the
- * `If-Match` it was opened with; 412 says that it changed since, and with what `ETag`.
+ * GET /v1/files?path=&pane=: a folder's entries as this in JSON, a file as its bytes with its `ETag`, no file as JSON; a
+ * path that begins nowhere is from the folder of the pane. `Allow` names PUT where the file may be edited from this pane.
+ * `Range` asks for a part, as it must of a text too long to show (413), and `&download` for a file to keep.
+ *
+ * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
+ * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written.
  */
 export const Folder = z.object({
+  /** Where it really is. */
   path: z.string(),
+  /** Folders first, each by name; `cut`: there are more. */
   entries: z.array(z.object({ name: z.string(), folder: z.boolean(), size: z.number(), changed: time })),
+  cut: z.boolean(),
 });
 export type Folder = z.infer<typeof Folder>;
 

@@ -1,0 +1,70 @@
+import { Check, Copy, WrapText } from "lucide-react";
+import { memo, useEffect, useState } from "react";
+import { TOOL } from "../parts.tsx";
+import { t } from "../words.ts";
+import { Drawing, isDrawing } from "./drawing.tsx";
+
+/** The highlighter's word for a language that people name otherwise. */
+const NAMES: Record<string, string> = {
+  javascript: "js", jsx: "js", mjs: "js", cjs: "js", typescript: "ts", tsx: "ts", mts: "ts", python: "py", rust: "rs", golang: "go", sh: "bash", shell: "bash", zsh: "bash",
+  console: "bash", yml: "yaml", patch: "diff", cpp: "c", "c++": "c", h: "c", cs: "java", kotlin: "java", kt: "java", swift: "rs", scss: "css", svg: "xml", vue: "html", svelte: "html",
+  jsonc: "json", json5: "json", dockerfile: "docker", makefile: "make", markdown: "md", perl: "pl",
+};
+/** Longer code stays plain: colours are not worth a phone standing still. */
+const MOST = 60_000;
+
+interface Token { text: string; type: string | undefined }
+
+async function coloured(code: string, language: string): Promise<Token[]> {
+  // comes with the first code on the screen, after the page itself
+  const { tokenize } = await import("@speed-highlight/core");
+  const tokens: Token[] = [];
+  await tokenize(code, NAMES[language] ?? language, (text, type) => { tokens.push({ text, type }); });
+  return tokens;
+}
+
+export function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1_500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return <button type="button" className={`${TOOL} w-auto min-w-8.5 grid-flow-col gap-1 px-1.5 font-sans`} aria-label={copied ? t.copied : t.copy} title={t.copy} onClick={() => { void copy(text).then(setCopied); }}>
+    {copied ? <Check size={13} className="text-done" /> : <Copy size={13} />}<span className="touch:hidden" aria-hidden>{copied ? t.copied : t.copy}</span></button>;
+}
+
+/** The clipboard is there only on a page with HTTPS; elsewhere a hidden field does it. */
+export async function copy(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* the other way */ }
+  const field = Object.assign(document.createElement("textarea"), { value: text, readOnly: true });
+  field.style.cssText = "position:fixed;opacity:0";
+  document.body.append(field);
+  field.focus();
+  field.select();
+  try { return document.execCommand("copy"); } finally { field.remove(); }
+}
+
+export const Code = memo(function Code({ code, language }: { code: string; language: string }) {
+  const [done, setDone] = useState<{ code: string; tokens: Token[] } | null>(null);
+  const tokens = done?.code === code ? done.tokens : null;
+  const drawn = isDrawing(code);
+  const [wrap, setWrap] = useState(false);
+  useEffect(() => {
+    if (!language || drawn || code.length > MOST) return;
+    let here = true;
+    // a language it does not know stays plain
+    coloured(code, language).then((tokens) => { if (here) setDone({ code, tokens }); }, () => {});
+    return () => { here = false; };
+  }, [code, language, drawn]);
+  // a picture somebody drew as SVG is shown as one; an image runs none of its scripts
+  if (code.length <= MOST && /^(?:svg|xml|html)?$/.test(language) && /^\s*<svg[\s>][\s\S]*<\/svg>\s*$/.test(code))
+    return <img alt={/<title>([^<]+)/.exec(code)?.[1] ?? "SVG"} src={`data:image/svg+xml,${encodeURIComponent((/<svg[^>]*\sxmlns=/.test(code) ? code : code.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"')).replace(/\p{Surrogate}/gu, "\ufffd"))}`} />;
+  return (
+    <figure className="overflow-hidden rounded-xl border border-hair-strong bg-code">
+      <figcaption className="flex items-center border-b border-hair bg-code-head py-1 pr-2 pl-3 font-mono text-xs text-dim"><span className="flex-1">{language}</span>
+        <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={t.wrap} title={t.wrap} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={13} /></button><CopyButton text={code} /></figcaption>
+      <pre className={`overflow-x-auto overscroll-x-contain px-4 py-3 text-sm/[1.6] ${wrap ? "break-words whitespace-pre-wrap" : ""}`}><code>{tokens ? tokens.map(({ text, type }, i) => type ? <span key={i} className={`c-${type}`}>{text}</span> : text) : <Drawing text={code} />}</code></pre>
+    </figure>
+  );
+});
