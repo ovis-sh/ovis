@@ -661,9 +661,10 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByText("Line 199."));
     const line = page.getByText("Line 170.");
     await show(line);
-    await Bun.sleep(300);
     const top = async (): Promise<number> => Math.round((await line.boundingBox())!.y);
-    const before = await top();
+    // the rows around it are drawn as they come into view, which may take a slow machine a while
+    let before = NaN;
+    await until(async () => { const was = before; before = await top(); await Bun.sleep(300); return was === before && before === await top(); });
     for (let i = 0; i < 5; i++) { pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}\n\nand more\n\nand more` }); await Bun.sleep(60); }
     await see(page.getByRole("button", { name: "New below" }));
     // looked at between two frames it may stand elsewhere for a moment, which nobody sees
