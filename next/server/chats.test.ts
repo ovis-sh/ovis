@@ -37,6 +37,21 @@ it("knows a conversation that nobody has begun, also under what is left of anoth
   } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
+it("says that messages wait in the agent's queue, and not that some did further up", async () => {
+  let terminal = "";
+  const none = (): never => { throw new Error("Only looks"); };
+  const chats = new Chats({
+    kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
+    state: async () => ({ agent: "pi", status: "idle", background: false, mark: "1", since: 1 }),
+    history: async () => terminal,
+    running: async () => ({ folder: "/nowhere", processes: [], session: null }),
+  });
+  const waiting = "\n Follow-up: And this\n ↳ Alt+Up to edit all queued messages\n", line = "──────────\n\n──────────\n/nowhere\n";
+  const found: unknown[] = [];
+  for (terminal of [line, waiting + line, waiting + "a line\n".repeat(60) + line]) found.push((await chats.read("p")).waits);
+  expect(found).toEqual([undefined, true, undefined]);
+});
+
 it("keeps the conversation of an agent at work whose screen shows nothing of it only where the agent is known to stay in it, and its turn is not over", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), claude = agentOf("claude")!, stays = claude.staysAtWork;
   let agent: Bun.Subprocess | undefined;

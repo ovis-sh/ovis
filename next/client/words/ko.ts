@@ -31,7 +31,7 @@ export const words: Words = {
   seconds: (n) => `${n}초`, needsYou: "응답 필요", wrap: "줄 바꿈",
   copy: "복사", copied: "복사함",
   attach: "파일 붙이기", send: "보내기",
-  messageWaits: "연결이 없어요. 연결되면 바로 보내요.", messageUnsure: "PC의 답이 없어요. 이미 도착했을 수도 있어요. 다시 물어보는 중이에요.", messageUnclear: "입력했지만 받아들여졌는지 알 수 없어요. 터미널을 보세요.",
+  messageWaits: "연결이 없어요. 연결되면 바로 보내요.", messageUnsure: "PC의 답이 없어요. 이미 도착했을 수도 있어요. 다시 물어보는 중이에요.", messageUnclear: "입력했지만 받아들여졌는지 알 수 없어요. 터미널을 보세요.", messageMissing: "대화에 기록되지 않았어요. 에이전트가 오류를 보였다면 터미널에 있어요.",
   showMore: "더 보기",
   edit: "고치기", cancel: "취소",
   alerts: "이 기기의 알림", alertsNow: (on) => on ? "켜짐" : "꺼짐", alertsOn: "알림을 켰어요.", alertsOff: "알림을 껐어요.", alertsBlocked: "이 브라우저가 Ovis의 알림을 막고 있어요.", alertsFailed: "알림을 켜지 못했어요.",

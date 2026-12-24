@@ -16,6 +16,8 @@ export interface From { conversation?: string | undefined; before?: string | und
 
 /** So many lines of a terminal a record is looked for in, and are the chat where there is none. */
 const LINES = 300;
+/** So many of them surely hold the line for messages, and what waits over it. */
+const END = 40;
 /** For so many panes, those whose chat was read last, the list tells when it has something new. */
 const WATCHED = 8;
 /** So long somebody may want to see how something ended. */
@@ -75,13 +77,14 @@ export class Chats {
 
   async read(pane: string, { conversation, before, after }: From = {}): Promise<Chat> {
     this.#watched = [pane, ...this.#watched.filter((other) => other !== pane)].slice(0, WATCHED);
-    const { terminal, agent, unsaid, chat, ...found } = await this.find(pane), program = agent?.models && found.program && { program: found.program };
-    if (unsaid) return { from: "record", conversation: null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...program };
-    if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...program };
+    const { terminal, agent, unsaid, chat, ...found } = await this.find(pane);
+    const beside = { ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(terminal.trimEnd().split("\n").slice(-END).join("\n")) && { waits: true as const } };
+    if (unsaid) return { from: "record", conversation: null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...beside };
+    if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...beside };
     const from = chat.conversation !== conversation ? null : after !== undefined ? { after } : before !== undefined ? { before } : null;
     const more = from && await chat.records.read(chat.record, { ...from, files: true });
     const { entries, runs, ...ends } = more ?? (await chat.records.read(chat.record, { files: true }))!;
-    return { from: "record", conversation: chat.conversation, fresh: !more, entries, before: ends.before, after: more && from && "before" in from ? null : ends.after, ...before === undefined || !more ? ran(agent, terminal, runs, !more) : {}, ...program };
+    return { from: "record", conversation: chat.conversation, fresh: !more, entries, before: ends.before, after: more && from && "before" in from ? null : ends.after, ...before === undefined || !more ? ran(agent, terminal, runs, !more) : {}, ...beside };
   }
 
   /** Names the program that runs in the pane now, where that can be told. */

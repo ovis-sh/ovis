@@ -19,6 +19,8 @@ export interface ChatView {
   runs?: Runs | undefined;
   /** Names the program whose model can be changed. */
   program?: string | undefined;
+  /** Messages wait in the agent's own queue. */
+  waits?: true | undefined;
   /** What the agent writes now, as the entry it will be; `unsure`: its PC does not know it any more, and this is the last it told. */
   writing?: Extract<Entry, { type: "text" }> | undefined;
   unsure?: boolean | undefined;
@@ -125,7 +127,7 @@ export class ChatReader {
       // what stood apart may have been left meanwhile
       const here = this.#view;
       this.#show(chat.fresh || !here ? this.#anew(chat)
-        : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program });
+        : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program, waits: chat.waits });
       await this.#keep();
     });
   }
@@ -177,10 +179,10 @@ export class ChatReader {
   /** Where the picture `n` of an entry is. */
   readonly picture = (entry: string, n: number): string => `${this.at}/${encodeURIComponent(entry)}/${n}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`;
 
-  #anew({ from, conversation, entries, before, after, runs, program }: Chat): ChatView {
+  #anew({ from, conversation, entries, before, after, runs, program, waits }: Chat): ChatView {
     // a terminal does not always show what the program runs
     const same = program && this.#view?.program === program && this.#view.conversation === conversation ? this.#view.runs : undefined;
-    return { from, conversation, entries, before, after, runs: { ...same, ...runs }, program };
+    return { from, conversation, entries, before, after, runs: { ...same, ...runs }, program, waits };
   }
 
   get #key(): string { return `chat:${this.address}|${this.pane}`; }
