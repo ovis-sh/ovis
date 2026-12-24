@@ -1,4 +1,4 @@
-import { ArrowDown, Maximize2, Minimize2, MoveHorizontal, Search, WrapText } from "lucide-react";
+import { ArrowDown, Maximize2, Minimize2, MoveHorizontal, Quote, Search, WrapText } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { addressIn } from "../address.ts";
@@ -22,6 +22,7 @@ import { FindBar } from "./find.tsx";
 import { keyboardIsUp, toggleKeyboard, useKeyboardHeld } from "./keyboard.ts";
 import { HiddenLine, InputLine, type Line as TypedLine } from "./lines.tsx";
 import { Marks, PlainText } from "./marks.tsx";
+import { quoted } from "./quote.ts";
 import { colorsNow, keepLine, terminalSettings as settings } from "./settings.ts";
 import "./terminal.css";
 
@@ -76,17 +77,24 @@ export function TerminalFace({ pc, pane, drafts, front, offer }: FaceProps) {
       setBox(null);
     };
   }, [address, id, keeps, round]);
+  const quote = pane.agent && types ? (text: string): void => {
+    const to = `${address}|${id}`, words = quoted(pane.title, text);
+    box!.unmark();
+    if (!words) return;
+    drafts.add(to, { text: `${drafts.of(to).text ? "\n" : ""}${words}`, files: [] }, (all) => !looksLikeKey(all));
+    box!.note(t.isQuoted);
+  } : null;
   return (
     <section className="terminal relative flex min-h-0 flex-1 flex-col px-safe-0" style={{ background: colorsNow().background }}>
       <div ref={room} data-finding={(finding > 0 && !keys) || undefined} className="pane-canvas group/canvas relative min-h-0 flex-1 overflow-hidden"><div className="pane-frame h-full"><div ref={host} className="pane-terminal h-full" /></div>
-        {box && <Over box={box} again={() => anew(round + 1)} />}{!keys && bar}{box && offer && <Offers box={box} offer={offer} finds={finds} />}</div>
-      <div className={`relative flex-none ${keys && bar ? "min-h-13" : ""}`}><Under box={box} at={`${address}/v1/panes/${encodeURIComponent(id)}`} pc={machine} drafts={drafts} draftKey={draftKey} room={room} keys={keys} front={front} finding={finding > 0} />{keys && bar}</div>
+        {box && <Over box={box} quote={quote} again={() => anew(round + 1)} />}{!keys && bar}{box && offer && <Offers box={box} offer={offer} finds={finds} />}</div>
+      <div className={`relative flex-none ${keys && bar ? "min-h-13" : ""}`}><Under box={box} at={`${address}/v1/panes/${encodeURIComponent(id)}`} pc={machine} drafts={drafts} draftKey={draftKey} room={room} keys={keys} front={front} finding={finding > 0} quote={quote} />{keys && bar}</div>
     </section>
   );
 }
 
 /** Before there is a terminal: its fonts are on their way. */
-const NOTHING: Shown = { ready: false, grid: null, foreign: false, asked: false, wraps: false, question: null, above: false, marks: null, latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
+const NOTHING: Shown = { ready: false, grid: null, foreign: false, asked: false, wraps: false, question: null, above: false, marks: null, marked: "", latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
 const NO_LINE: Line = { state: "opening", since: 0, held: null, unsure: null, types: true, caught: false };
 const never = () => () => {};
 const useBox = (box: TerminalBox | null): [Shown, Line] => [useSyncExternalStore(box?.subscribe ?? never, box?.shown ?? (() => NOTHING)), useSyncExternalStore(box?.line.subscribe ?? never, box?.line.line ?? (() => NO_LINE))];
@@ -109,12 +117,13 @@ const SMALL = "min-h-8 flex-none rounded-md px-2.5 text-sm font-medium touch:min
 const ROUND = "absolute right-2 bottom-2 grid size-8.5 place-items-center rounded-full border border-hair-strong bg-raised text-strong shadow-card touch:size-11";
 
 /** What lies over the screen: what is wrong, and the way back to the newest line. */
-function Over({ box, again }: { box: TerminalBox; again: () => void }) {
+function Over({ box, quote, again }: { box: TerminalBox; quote: ((text: string) => void) | null; again: () => void }) {
   const [shown, line] = useBox(box);
-  const { above, foreign, asked, copy, note } = shown;
+  const { above, foreign, asked, copy, note, marked } = shown;
   return <>
     <Notices box={box} line={line} shown={shown} again={again}>{copy !== null && <Said><span className="min-w-0 flex-1 truncate">{t.wantsCopy}</span><button type="button" className={`${SMALL} bg-hover`} onClick={() => void box.copy(copy)}>{t.copy}</button><button type="button" className={`${SMALL} text-dim`} onClick={() => box.uncopied()}>{t.dismiss}</button></Said>}</Notices>
     {note !== null && <p className="pointer-events-none absolute inset-x-0 bottom-3 z-10 mx-auto w-max max-w-[90%] truncate rounded-full border border-hair-strong bg-raised px-3 py-1.5 text-sm shadow-card" role="status">{note}</p>}
+    {marked && quote && <button type="button" className="absolute bottom-2 left-2 z-10 flex min-h-8.5 items-center gap-2 rounded-lg border border-hair-strong bg-raised px-3 text-sm font-medium text-strong shadow-card" onMouseDown={(event) => event.preventDefault()} onClick={() => quote(marked)}><Quote size={16} />{t.quote}</button>}
     {above && <button type="button" className={ROUND} aria-label={t.toEnd} title={t.toEnd} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
       // a glide that a finger stops takes the click with it in Chromium. One from a keyboard has none of the pointer's
       onPointerUp={() => box.toEnd()} onClick={({ detail }) => { if (detail === 0) box.toEnd(); }}><ArrowDown size={18} /></button>}
@@ -163,7 +172,7 @@ function said({ box, line: { state, since, held, unsure }, shown: { ready, broke
 const CONTROL = /\p{Cc}/u;
 
 /** What stands under the screen: a line of its own to type in, and the keys. They take their room before there is a terminal, or it would change its size at once, for everybody. */
-function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { box: TerminalBox | null; at: string; pc: string; drafts: FaceProps["drafts"]; draftKey: string; room: { current: HTMLDivElement | null }; keys: boolean; front: boolean; finding: boolean }) {
+function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quote }: { quote: ((text: string) => void) | null; box: TerminalBox | null; at: string; pc: string; drafts: FaceProps["drafts"]; draftKey: string; room: { current: HTMLDivElement | null }; keys: boolean; front: boolean; finding: boolean }) {
   const [shown, { state, types, caught }] = useBox(box);
   const held = useKeyboardHeld();
   useLayoutEffect(() => { if (box) box.view.field.inputMode = held ? "none" : ""; }, [box, held]);
@@ -288,7 +297,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
   }, []);
 
   return <>
-    {box && shown.marks?.at && createPortal(<Marks box={box} marks={shown.marks} room={room} into={types ? { answer: t.password, line: t.inputLine, screen: t.terminal }[where] : null} paste={() => void paste()} read={() => setPlain(box.view.plain())} />, room.current!)}
+    {box && shown.marks?.at && createPortal(<Marks box={box} marks={shown.marks} room={room} into={types ? { answer: t.password, line: t.inputLine, screen: t.terminal }[where] : null} paste={() => void paste()} quote={quote} read={() => setPlain(box.view.plain())} />, room.current!)}
     {box && plain !== null && createPortal(<PlainText text={plain} box={box} close={() => setPlain(null)} />, room.current!.parentElement!)}
     {!types && <p className="border-t border-hair bg-panel px-safe-3 pt-2 pb-[max(.5rem,env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
     {types && hidden !== null && <div className="relative"><HiddenLine field={answer} question={hidden} send={over || state !== "live" || !caught ? null : (text) => { if (!box.view.asks()) return; box.view.send(text); count("terminal_password_field"); }} /></div>}
