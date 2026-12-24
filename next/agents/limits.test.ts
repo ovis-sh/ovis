@@ -3,14 +3,14 @@ import { afterAll, afterEach, beforeEach, expect, it } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
-import type { Ask, Limits } from "./agent.ts";
+import type { Account, Ask, Limits } from "./agent.ts";
 import { limits as agy } from "./agy/limits.ts";
 import { limits as claude } from "./claude/limits.ts";
 import { limits as codex } from "./codex/limits.ts";
 import { limits as copilot } from "./copilot/limits.ts";
 import { limits as cursor } from "./cursor/limits.ts";
 import { limits as grok } from "./grok/limits.ts";
-import { placeOf } from "./homes.ts";
+import { eachKey, placeOf } from "./homes.ts";
 import { limits as opencode } from "./opencode/limits.ts";
 
 const kept = { ...process.env };
@@ -142,4 +142,14 @@ it("Codex: how often its limit may be started anew, also where it does not say u
   expect(await codex.read(ask(() => ({ credits: [{ status: "available", expires_at: "2027-02-01T00:00:00Z" }, { status: "used", expires_at: "2026-01-01T00:00:00Z" }, { status: "available", expires_at: "2027-01-01T00:00:00Z" }] })), account))
     .toMatchObject({ spare: { count: 2, ends: RESETS }, extra: { unlimited: true } });
   expect(await codex.read(ask(() => { throw refused; }), account)).toMatchObject({ spare: { count: 2, ends: null } });
+  expect(await codex.read(ask(() => ({ credits: null })), account)).toMatchObject({ spare: { count: 2, ends: null } });
+  const none = { plan_type: "pro", rate_limit_reset_credits: { available_count: 0 } };
+  expect(await codex.read(async () => await Promise.resolve(none), account)).toMatchObject({ spare: { count: 0, ends: null } });
+});
+
+it("reads a key from the next place that has it where the first is locked", async () => {
+  const at = (id: string, key: Awaited<ReturnType<Account["key"]>>): Account => ({ ids: [id], name: "me", workspace: null, key: async () => await Promise.resolve(key) });
+  const all = eachKey([["same", at("one", { none: "locked" })], ["same", at("two", { key: "two" })], ["same", at("three", { key: "three" })]]);
+  expect(all.map(({ ids }) => ids)).toEqual([["one", "two", "three"]]);
+  expect(await all[0]!.key()).toEqual({ key: "two" });
 });
