@@ -170,14 +170,26 @@ it("follows an agent at work into the conversation it began, and into none that 
 it("tells the end of a pane's record and what goes on after it, both anew once it has more", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), file = join(home, "projects/-shop/a.jsonl");
   try {
-    const line = (type: string, content: unknown, more: object = {}): string => `${JSON.stringify({ type, uuid: crypto.randomUUID(), message: { content }, ...more })}\n`;
+    const line = (type: string, content: unknown, more: object = {}): string => `${JSON.stringify({ type, uuid: crypto.randomUUID(), timestamp: new Date(Date.now() - 5_000).toISOString(), message: { content }, ...more })}\n`;
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
     writeFileSync(file, line("user", "Run the tests", { permissionMode: "default" }) + line("assistant", [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "bun test" } }])
       + line("user", [{ type: "tool_result", tool_use_id: "t1", content: "" }], { toolUseResult: { backgroundTaskId: "b1" } }) + line("assistant", [{ type: "text", text: "The tests are running now." }]));
-    let terminal = "Run the tests\nThe tests are running now.";
-    const chats = new Chats({ kind: "herdr", state: async () => ({ agent: "claude", status: "idle", mark: "1", since: 1 }), history: async () => terminal, running: async () => ({ folder: "/shop", processes: [], session: null }) } as unknown as Runtime);
+    let terminal = "Run the tests\nThe tests are running now.", processes: { pid: number; argv: string[] }[] = [];
+    const chats = new Chats({ kind: "herdr", state: async () => ({ agent: "claude", status: "idle", mark: "1", since: 1 }), history: async () => terminal, running: async () => ({ folder: "/shop", processes, session: null }) } as unknown as Runtime);
     const told = async (): Promise<unknown[]> => { const { entries, background } = await chats.last("p", true), last = entries.at(-1); return [last && "text" in last && last.text, background]; };
     expect([await told(), await told()]).toEqual([["The tests are running now.", true], ["The tests are running now.", true]]);
+    const tasks = async (): Promise<unknown[]> => (await chats.work("p")).tasks.map(({ title, state }) => `${title} ${state}`);
+    expect(await tasks()).toEqual(["bun test runs"]);
+    // a program that began before it may have started it, and one that began later has not
+    processes = [{ pid: 1, argv: [] }];
+    expect([await told(), await tasks()]).toEqual([["The tests are running now.", true], ["bun test runs"]]);
+    if (process.platform !== "win32") {
+      const later = Bun.spawn(["sleep", "60"]);
+      processes = [{ pid: later.pid, argv: [] }];
+      expect([await told(), await tasks()]).toEqual([["The tests are running now.", undefined], ["bun test lost"]]);
+      later.kill();
+    }
+    processes = [];
     appendFileSync(file, `${JSON.stringify({ type: "queue-operation", content: "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Done</summary>\n</task-notification>" })}\n` + line("assistant", [{ type: "text", text: "They all passed." }]));
     expect(await told()).toEqual(["They all passed.", undefined]);
     // nothing agrees with it

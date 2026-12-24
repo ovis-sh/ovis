@@ -271,9 +271,11 @@ export type Answer = z.infer<typeof Answer>;
 /**
  * POST /v1/panes/:pane/message. `files` are paths on the PC, as an upload answered them. `conversation` is the chat's
  * that the person wrote it to: a message that was kept for hours must not land in another one. null, as of a chat that
- * is the terminal's text, asks for nothing: a new agent has no record before its first message.
+ * is the terminal's text, asks for nothing: a new agent has no record before its first message. `over`: the words that
+ * stand in the line for messages, as a receipt told them. Where they still do, and nothing else, this one takes their place.
+ * `stop`: the same for what that stop put back there, which whoever asked for it has.
  */
-export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()) });
+export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()), over: z.optional(z.string()), stop: z.optional(request) });
 export type Message = z.infer<typeof Message>;
 
 /** POST /v1/panes/:pane/files?name=, the file as the body, at most 32 MB: where the PC keeps it, for a message's `files`. */
@@ -297,17 +299,19 @@ export type PinChange = z.infer<typeof PinChange>;
 
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
- *   delivered  the program took it
+ *   delivered  the program took it. `back`, of a stop: the messages that the agent then put back into its line, unread, each
+ *              with its files as lines
  *   gone       the question is not on the screen any more; `now` is the one that is, if any. Nothing was typed
- *   refused    nothing was typed, and why: a question waits; somebody's own words stand in the line for messages; that
+ *   refused    nothing of it was typed, and why: a question waits; somebody's own words stand in the line for messages; that
  *              line is not on the screen, as another view is open in the terminal; no agent runs there; the pane has gone
- *              on with another conversation; the agent works, and takes a change only at rest
+ *              on with another conversation; the agent works, and takes a change only at rest. `draft` are those words,
+ *              where a message can take their place
  *   unclear    it was typed and nothing shows that it was taken: look at the terminal
  */
 export const Receipt = z.discriminatedUnion("result", [
-  z.object({ request, result: z.literal("delivered") }),
+  z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))) }),
   z.object({ request, result: z.literal("gone"), now: z.nullable(Question) }),
-  z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"]) }),
+  z.object({ request, result: z.literal("refused"), why: z.enum(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"]), draft: z.optional(z.string()) }),
   z.object({ request, result: z.literal("unclear") }),
 ]);
 export type Receipt = z.infer<typeof Receipt>;
@@ -382,10 +386,11 @@ export type Models = z.infer<typeof Models>;
 
 /**
  * POST /v1/panes/:pane/model: one of the two, by the id it was listed with, in the `program` the chat named. `delivered`:
- * the program said on its screen that it did it.
+ * the program said on its screen that it did it. `stop` as with a message.
  */
 const Name = z.string().check(z.regex(/^[\w.:/@[\]+-]{1,200}$/));
-export const ModelChange = z.union([z.object({ request, program: z.string(), model: Name }), z.object({ request, program: z.string(), effort: Name })]);
+const change = { request, program: z.string(), stop: z.optional(request) };
+export const ModelChange = z.union([z.object({ ...change, model: Name }), z.object({ ...change, effort: Name })]);
 export type ModelChange = z.infer<typeof ModelChange>;
 
 /**
@@ -420,6 +425,16 @@ export type Finds = z.infer<typeof Finds>;
  */
 export const NamedFiles = z.object({ files: z.array(z.string()) });
 export type NamedFiles = z.infer<typeof NamedFiles>;
+
+/** Something an agent started that goes on beside its answer: a command, a helper. `lost`: its program is another one by now, and took it along. */
+export const Task = z.object({ id, title: z.string(), state: z.enum(["runs", "done", "failed", "cancelled", "lost"]), began: z.nullable(time), ended: z.nullable(time) });
+export type Task = z.infer<typeof Task>;
+/** A step of the plan an agent keeps: still open, what it does now, or done. */
+export const Step = z.object({ title: z.string(), state: z.enum(["open", "now", "done"]), began: z.nullable(time), ended: z.nullable(time) });
+export type Step = z.infer<typeof Step>;
+/** GET /v1/panes/:pane/work, what the pane's agent has beside its answer, as its own record tells it: what runs, then what ended last, and its plan. Both empty where nothing says so. */
+export const Work = z.object({ tasks: z.array(Task), plan: z.array(Step) });
+export type Work = z.infer<typeof Work>;
 
 /** GET /v1/panes/:pane/chat/:entry/:n?conversation= is the picture `n` of an entry that has `pictures`: a PNG, a JPEG, a GIF or a WebP. */
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
@@ -621,7 +636,7 @@ export type ViewerWord = z.infer<typeof ViewerWord>;
  * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
  * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written. With `If-None-Match: *` it
  * makes an empty file, or with `&folder` a folder, and those on the way to it (201), or says that the name is taken (409).
- * `Allow` names PUT for a folder in which this may be done.
+ * `Allow` names PUT for a folder in which this may be done. A folder for new work is made without a pane, and `Allow` of one read without a pane says whether it may.
  */
 export const Folder = z.object({
   /** Where it really is. */
@@ -666,6 +681,22 @@ export const Load = z.object({
 });
 export type Load = z.infer<typeof Load>;
 
+/**
+ * GET /v1/notices?age=…: what whoever uses this PC ought to know, for the device that asks. `age`: for how many
+ * milliseconds its page has been open. One that the PC knows as no device, only by its token or a login, hears of those let in since.
+ *
+ *   open      whoever reaches this address of it on its network can type into every pane: no device is paired and no token set
+ *   devices   those that were let in and nobody has looked at yet. Somebody did, for every device, once their id went to today's
+ *             POST /api/devices/joins/seen. `by`: the device it was allowed on
+ *   version   a newer Ovis can be put on it, by who may type here. Whatever puts it on is asked for elsewhere
+ */
+export const Notices = z.object({
+  open: z.optional(z.string()),
+  devices: z.array(z.object({ id, name: z.string(), at: time, by: z.optional(z.string()) })),
+  version: z.optional(z.object({ id, name: z.nullable(z.string()) })),
+});
+export type Notices = z.infer<typeof Notices>;
+
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
 /** What a device speaks, as `en`. One that is newer than its PC may speak what that has no words for: it hears English then. */
@@ -678,9 +709,10 @@ export type AlertWishes = z.infer<typeof AlertWishes>;
  * POST /v1/here, without a body: somebody uses Ovis on this device now. Said again every 30 seconds while that is so, as
  * alerts wait meanwhile.
  *
- * GET /v1/alerts: the key to subscribe with (`applicationServerKey`).
+ * GET /v1/alerts: the key to subscribe with (`applicationServerKey`). With `?endpoint=` of a device, `refused` tells that its
+ * push service did not take the last alert to it, and would not take it later.
  */
-export const AlertKey = z.object({ key: z.string() });
+export const AlertKey = z.object({ key: z.string(), refused: z.optional(z.literal(true)) });
 export type AlertKey = z.infer<typeof AlertKey>;
 
 /**
