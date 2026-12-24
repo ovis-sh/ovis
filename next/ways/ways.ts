@@ -481,6 +481,62 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await pill.count(), 0);
   } },
 
+  "what is selected in a reply is quoted, or commented on for the next message": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", talk({ type: "user", text: "왜 두 번?" }, { type: "text", text: "원인은 재시도였습니다.\n\n한 번 더 보냅니다." }, { type: "text", text: "고쳤습니다." }));
+    // left waiting by the old client
+    await page.addInitScript(`localStorage.seeded ??= localStorage["ovis:reply-comments:pay"] = JSON.stringify([{ id: "a", quote: "an old one", comment: "still there" }])`);
+    await open();
+    const chip = page.getByRole("button", { name: /comments? / }), select = (from: string, to = from): Promise<void> => page.evaluate(`{
+      const [from, to] = ${JSON.stringify([from, to])}.map((text) => { const all = document.createTreeWalker(document.querySelector(".scroller"), NodeFilter.SHOW_TEXT); while (all.nextNode()) if (all.currentNode.data.includes(text)) return all.currentNode; });
+      getSelection().setBaseAndExtent(from, 0, to, to.length);
+    }`);
+    await see(chip.filter({ hasText: "1 comment on the reply" }));
+    const comment = page.getByRole("button", { name: "Comment", exact: true });
+    await see(page.getByText("고쳤습니다."));
+    // the words of two replies have no one place to be quoted from, and a person's own are none
+    for (const [from, to] of [["한 번 더 보냅니다.", "고쳤습니다."], ["왜 두 번?"]] as const) { await select(from, to); await Bun.sleep(100); equal(await comment.count(), 0); }
+    await select("원인은", "한 번 더");
+    await comment.tap();
+    await page.getByRole("textbox", { name: "Comment" }).fill("왜 재시도?");
+    // what is not saved yet outlives the page
+    await page.reload();
+    await see(page.getByText("고쳤습니다."));
+    await select("원인은", "한 번 더");
+    await comment.tap();
+    equal(await page.getByRole("textbox", { name: "Comment" }).inputValue(), "왜 재시도?");
+    await page.getByRole("button", { name: "Save", exact: true }).tap();
+    await see(chip.filter({ hasText: "2 comments on the reply" }));
+    // a command goes without them
+    await write(page, "/clear");
+    await until(() => pc.typed.length === 1);
+    await see(chip.filter({ hasText: "2 comments on the reply" }));
+    await chip.first().tap();
+    await page.getByRole("button", { name: /^Remove comment: / }).first().tap();
+    await see(chip.filter({ hasText: "1 comment on the reply" }));
+    await page.keyboard.press("Escape");
+    // what an agent wrote is not put behind a command, which would run it
+    await box(page).fill("!ls");
+    await select("고쳤습니다.");
+    equal(await page.getByRole("button", { name: "Quote", exact: true }).getAttribute("aria-disabled"), "true");
+    await box(page).fill("하나 더");
+    // the old client is sending it: it goes out once
+    const sending = "localStorage['ovis:composer-sending:ovis:composer-draft:pay']";
+    await page.evaluate(`${sending} = JSON.stringify({ sent: "", at: Date.now() })`);
+    await box(page).fill("하나");
+    await see(page.getByText("1 comment waiting"));
+    await page.evaluate(`delete ${sending}`);
+    await box(page).fill("하나 더");
+    await select("고쳤습니다.");
+    await page.getByRole("button", { name: "Quote", exact: true }).tap();
+    equal(await box(page).inputValue(), "하나 더\n\n> 고쳤습니다.\n\n");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 2);
+    // WebKit leaves no empty line between two paragraphs
+    deepEqual(pc.typed.map((typed) => typed.replace("\n>\n", "\n")), ["pay gets /clear", "pay gets > 원인은 재시도였습니다.\n> 한 번 더 보냅니다.\n왜 재시도?\n\n하나 더\n\n> 고쳤습니다.\n\n"]);
+    equal(await chip.count(), 0);
+  } },
+
   "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
     pc.details.set("e1", "the whole file");
     await open();
@@ -795,6 +851,57 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.getByRole("link", { name: "README.md" }).tap();
     await page.getByRole("link", { name: "처음 답" }).tap();
     await see(page.getByText("const KEEP_MS"));
+  } },
+
+  "in an app that reaches the PC its own way, all that is asked of a PC and every screen goes that way": { async walk({ page, pc, pcs, open }) {
+    const past: string[] = [], asked: string[] = [];
+    page.on("request", (request) => {
+      const { pathname, search } = new URL(request.url());
+      asked.push(pathname);
+      if (/\/(?:v1|api)\/|sw\.js/.test(pathname) && !search.includes("handed")) past.push(pathname);
+    });
+    await page.addInitScript(`{
+      const handed = (url, init) => fetch(url + (url.includes("?") ? "&" : "?") + "handed", init), told = globalThis.told = [];
+      globalThis.ovisWay = {
+        home: "/next/app/#", served: false, fetch: handed, openSocket: () => { throw new Error("none here"); },
+        address: async (url, over) => { if (told.push("address " + url) === 1) throw new Error("no way just now"); const made = URL.createObjectURL(await (await handed(url)).blob()); over.addEventListener("abort", () => URL.revokeObjectURL(made)); return made; },
+        openAlone: (url) => { told.push("alone " + url); }, download: (url) => { told.push("download " + url); }, today: (pc = "", pane = "") => "/today" + pc + "/" + pane,
+      };
+    }`);
+    pc.files.set("/home/me/shop/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>');
+    await open("/next/app/");
+    await page.getByRole("link", { name: /landing/ }).tap();
+    await page.getByRole("link", { name: /^Back/ }).tap();
+    // the list the app began with is the one that leads back, and no second one
+    await until(() => page.evaluate<boolean>("history.state === null"));
+    await page.getByRole("link", { name: /landing/ }).tap();
+    await write(page, "이어서 해줘");
+    // that folder is on another PC
+    await until(() => [...pcs.values()].some((other) => other !== pc && other.typed.length === 1));
+    await open("/next/app/#/pane/pay");
+    await page.reload();
+    await tap(option(page, 1));
+    await gone(card(page));
+    equal(pc.typed.length, 1);
+    const links = await page.evaluate<string[]>(`[...document.querySelectorAll("a[href^='/']")].map((link) => link.getAttribute("href"))`);
+    deepEqual(links.filter((link) => !/^\/(?:next\/app\/#|today)\//.test(link)), []);
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByText("Files", { exact: true }).tap();
+    await page.getByRole("link", { name: "logo.svg" }).tap();
+    // a picture there was no way to comes with the connection
+    await see(page.locator("main").getByText("No connection"));
+    pc.cut();
+    await until(() => page.evaluate<boolean>(`document.querySelector("img[alt='logo.svg']")?.naturalWidth === 40`));
+    for (const name of ["Open in a tab of its own", "Download"]) {
+      await page.getByRole("button", { name: "More" }).tap();
+      await page.getByText(name, { exact: true }).tap();
+    }
+    await until(() => page.evaluate<boolean>("told.length === 4"));
+    // the way back leads out of the file and not past it
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByRole("link", { name: "README.md" }));
+    // what panes and files are called stays behind the hash
+    deepEqual([past, asked.filter((path) => /pane|\.svg/.test(path) && !path.includes("/v1/"))], [[], []]);
   } },
 
   "a file the chat names opens beside it on a PC, and on a phone in its place": { async walk({ page, open }) {

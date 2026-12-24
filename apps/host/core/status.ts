@@ -69,11 +69,10 @@ import { SessionPlans } from "../panes/session-plan.ts";
 import { readStatuslineContext } from "../agents/claude/statusline.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import type { Telemetry } from "../services/telemetry.ts";
-import type { VisitPane } from "../services/telemetry-records.ts";
+import type { TelemetryVisit, VisitPane } from "../services/telemetry-records.ts";
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
 import type { UsageService } from "../services/usage/usage.ts";
 import { broadcastMessage, type Client } from "./connections.ts";
-import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import { readRawSnapshot, type RawSnapshotHub } from "./status-raw-snapshot.ts";
 import { statusCollectorArgs } from "./status-collector.ts";
 import { plain } from "../agents/claude/claude-subagent-files.ts";
@@ -526,7 +525,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     display: raw => stopped ? raw : views.display(raw),
   });
   let visitReadAt = -Infinity;
-  function countVisit(snapshot?: ReturnType<typeof clientSnapshot>, visit: { surface?: TelemetrySurface | undefined; ingress?: TelemetryIngress | undefined } = {}): void {
+  function countVisit(snapshot?: ReturnType<typeof clientSnapshot>, visit: TelemetryVisit = {}): void {
     const telemetry = options.telemetry;
     if (!telemetry?.counting()) return;
     let agents: Promise<VisitPane[]> | VisitPane[] = [];

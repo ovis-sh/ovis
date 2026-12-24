@@ -11,6 +11,7 @@ import { Mark, TOOL, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { linkTo, paneOf, panesOf, pcOf, workspacesOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
+import { fetch, HOME } from "./way.ts";
 import { age, t } from "./words.ts";
 import { viewed } from "./workspaces.ts";
 
@@ -37,7 +38,7 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
     <main className="flex h-full min-w-0 flex-col bg-panel">
       <header className="flex-none border-b border-hair bg-chrome pt-safe">
         <div className="flex h-12.75 items-center gap-1 px-safe-3 wide:h-10.25">
-          <a className={TOOL} href={cameFrom() ?? "/next/"} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>
+          <a className={TOOL} href={cameFrom() ?? `${HOME}/`} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>
           <h1 className="min-w-0 truncate font-semibold tracking-tight text-strong">{workspace ? t.newIn(workspace.name) : t.newWork}</h1>
         </div>
       </header>

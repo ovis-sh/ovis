@@ -8,6 +8,7 @@ import { SignIn } from "./signin.tsx";
 import { Mark } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { pcOf } from "./pcs.ts";
+import { fetch } from "./way.ts";
 import { amount, clock, percent, since, t, until } from "./words.ts";
 
 /** What a finger presses is larger than what it sees. */

@@ -20,6 +20,7 @@ import { linkTo, linkToNew, paneOf, panesOf, pcOf, waitingAfter, workspacesOf } 
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { settings } from "../settings.ts";
+import { HOME, screenAt, today } from "../way.ts";
 import { t } from "../words.ts";
 
 const useBoxes = later(() => import("../box/boxes.tsx"));
@@ -37,8 +38,6 @@ const FACES: readonly { face: string; icon: LucideIcon; label: string; Face: Com
   { face: "", icon: MessageCircle, label: t.chat, Face: Chat },
   { face: "terminal", icon: SquareTerminal, label: t.terminal, Face: OldTerminal },
 ];
-
-const oldOvis = (pc: string | undefined, pane: string, view: string): string => `/?${new URLSearchParams({ machine: pc ?? "local", pane, view })}`;
 
 /** One pane, as the face its address names. */
 export function PaneScreen(props: ScreenProps) {
@@ -66,7 +65,7 @@ export function PaneScreen(props: ScreenProps) {
   const open = pc?.watch ? kept.filter(({ id, at }) => !/^(?:file\/|changes$)/.test(at) || busy.current.has(id)) : kept;
   /** On a PC a link to a box of this workspace opens it beside, and the address stays. */
   function openBeside(event: MouseEvent): void {
-    const link = (event.target as Element).closest<HTMLAnchorElement>("a[href^='/next/']"), place = link && placeOf(link.pathname);
+    const link = (event.target as Element).closest<HTMLAnchorElement>(`a[href^='${HOME}/']`), place = link && placeOf(screenAt(link.href));
     if (narrow || !place || place.pc !== pc?.address || !workspace?.panes.includes(place.pane) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const { at } = place, of = paneOf(pc, place.pane);
@@ -82,12 +81,12 @@ export function PaneScreen(props: ScreenProps) {
   /** Ends all that runs in the workspace. Nobody stays at a pane that is gone. */
   async function close(id: string): Promise<void> {
     if (closing?.sent) return;
-    const from = location.pathname;
+    const from = location.href;
     setClosing({ home, sent: true });
     const outcome = await ask(address, { do: "close_workspace", workspace: id }), failed = "failed" in outcome ? outcome.failed : "unsure" in outcome ? t.maybeClosed : null;
     // whoever did not wait for it is elsewhere, or asked about another one since
     setClosing((now) => now?.sent && now.home === home ? failed === null ? null : { home, failed } : now);
-    if (failed === null && location.pathname === from) go("/next/", true);
+    if (failed === null && location.href === from) go(`${HOME}/`, true);
   }
 
   const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
@@ -111,14 +110,14 @@ export function PaneScreen(props: ScreenProps) {
       { icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, `web/${NO_PAGE}`) },
       ...workspace && !pc.watch ? [{ icon: Plus, label: t.newHere, href: linkToNew(pc, workspace.id) }] : [],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
-      { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
+      { icon: ExternalLink, label: t.openInOld, href: today(address, pane.id, shown || "chat") },
       ...workspace && !workspace.loose && !pc.watch ? [{ icon: X, label: t.closeWorkspace, act: () => setClosing({ home }) }] : [],
     ]} />;
   return (
     <main className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
       <header className="flex-none border-b border-hair bg-chrome pt-safe">
         <div className="flex h-12.75 items-center gap-2 px-safe-3 wide:h-10.25">
-          {narrow && !covered && <a className={`back ${TOOL}`} href="/next/" aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
+          {narrow && !covered && <a className={`back ${TOOL}`} href={`${HOME}/`} aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
           {narrow && covered && <><span className="grid size-11 flex-none place-items-center"><img className="rounded-sm" width={22} height={22} src={icon} alt="Ovis" /></span>{pc && <span className="min-w-0 flex-1 truncate font-semibold tracking-tight text-strong">{pcOf(pc)?.name}{workspace && <small className="ml-2 text-xs font-normal text-dim">{workspace.name}</small>}</span>}</>}
           {narrow && !covered && pane && <Mark agent={pane.agent} />}
           <h1 className={narrow && !covered ? "min-w-0 flex-1 truncate font-semibold tracking-tight text-strong" : "sr-only"}>{pane?.title ?? "Ovis"}{narrow && workspace && <small className="ml-2 text-xs font-normal text-dim max-[600px]:hidden" aria-hidden>{workspace.name}</small>}</h1>
@@ -176,6 +175,6 @@ function Strip({ pc, workspace, pane, face, read }: { pc: PcView; workspace: Wor
   );
 }
 
-function OldTerminal({ at }: FaceProps) {
-  return <p className="m-auto p-8 text-center text-dim">{t.oldOvis}<br /><a className="text-accent" href={oldOvis(at["pc"], at["pane"]!, "terminal")}>{t.openTerminal}</a></p>;
+function OldTerminal({ pc, pane }: FaceProps) {
+  return <p className="m-auto p-8 text-center text-dim">{t.oldOvis}<br /><a className="text-accent" href={today(pc.address, pane.id, "terminal")}>{t.openTerminal}</a></p>;
 }

@@ -15,6 +15,7 @@ import { isRead } from "../read.ts";
 import { remember } from "../remember.ts";
 import { saved } from "../settings.ts";
 import { Usage } from "../usage.tsx";
+import { HOME, today } from "../way.ts";
 import { age, clock, t } from "../words.ts";
 import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
 
@@ -46,7 +47,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   const many = pcs.length > 1;
   const field = useRef<HTMLInputElement>(null);
   // a phone's list has to come first
-  useKey("search", () => { if (narrow) go("/next/"); setWanted(wanted ?? ""); field.current?.select(); });
+  useKey("search", () => { if (narrow) go(`${HOME}/`); setWanted(wanted ?? ""); field.current?.select(); });
   const searching = wanted !== null, away = narrow && !covered;
   useEffect(() => { if (searching && !away) field.current?.focus(); }, [searching, away]);
 
@@ -112,7 +113,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   };
   const trees = pcs.map((pc) => ({ pc, branches: branchesOf(pc).flatMap((branch) => shownOf(pc, branch)) }));
 
-  if (pcs[0]!.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href="/">{t.openOvis}</a></section>;
+  if (pcs[0]!.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></section>;
   return (
     <section className="list flex h-full min-h-0 flex-col border-hair bg-chrome max-wide:border-r" aria-label={t.workspaces}>
       <div className={`min-h-0 flex-1 px-safe-3 py-2 ${SCROLLS}`} style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
@@ -149,8 +150,8 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
       </section>}
       <footer className="flex-none px-safe-3 pb-safe">
         <div className="relative flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
-          <a className={`${TOOL} text-dim`} href="/" aria-label={t.settings} title={t.settings}><Settings size={18} /></a>
-          {pcs.some(({ watch }) => !watch) && <a className={`${TOOL} text-dim`} href="/next/new" aria-label={t.newWork} title={t.newWork}><Plus size={18} /></a>}
+          <a className={`${TOOL} text-dim`} href={today()} aria-label={t.settings} title={t.settings}><Settings size={18} /></a>
+          {pcs.some(({ watch }) => !watch) && <a className={`${TOOL} text-dim`} href={`${HOME}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={18} /></a>}
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
           <AlertSwitch />
           {wanted !== null ? <input ref={field} autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={(event) => setWanted(event.target.value)}

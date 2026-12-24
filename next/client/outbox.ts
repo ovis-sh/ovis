@@ -1,5 +1,6 @@
 import { Failure, Receipt, type Question, Uploaded } from "../protocol/v1.ts";
 import { keep, keptUnder, onKept } from "./kept.ts";
+import { fetch } from "./way.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
 export interface Attached { name: string; file: File; path?: string }
@@ -58,13 +59,14 @@ export class Outbox {
     return () => { this.#changed.delete(changed); };
   };
 
-  send(address: string, pane: string, what: Sent["what"]): void {
+  /** It is over once the message is written down, or cannot be. */
+  send(address: string, pane: string, what: Sent["what"]): Promise<void> {
     const sent: Sent = { request: uuid(), address, pane, made: Date.now(), what, state: "sending" };
     this.#items = [...this.#items, sent];
     this.#tell();
     // on its way only once it is written down, or a page that dies now would forget it
     this.#writing.add(sent.request);
-    void keep(`sent:${sent.request}`, sent).then(() => { this.#writing.delete(sent.request); this.#work(); });
+    return keep(`sent:${sent.request}`, sent).then(() => { this.#writing.delete(sent.request); this.#work(); });
   }
 
   forget(request: string): void {

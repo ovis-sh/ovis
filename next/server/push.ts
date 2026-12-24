@@ -77,21 +77,23 @@ export class Push {
     this.#put(this.#all().filter((device) => device.gone || device.endpoint !== endpoint || (owner !== null && device.owner !== owner)));
   }
 
-  /** Sends `alert`, again and again while the push service is busy and it is `still` true. */
-  async send(endpoint: string, alert: Alert, { lasting, still = () => true }: { lasting: boolean; still?: () => boolean }): Promise<void> {
+  /** Sends `alert`, again and again while the push service is busy and it is `still` true; whether that took it. */
+  async send(endpoint: string, alert: Alert, { lasting, still = () => true }: { lasting: boolean; still?: () => boolean }): Promise<boolean> {
     for (const wait of [0, ...AGAIN_MS]) {
       if (wait > 0) await Bun.sleep(wait);
       const device = this.devices().find((one) => one.endpoint === endpoint);
-      if (!device || !still()) return;
+      if (!device || !still()) return false;
       const status = await this.#post(device, alert, lasting ? LASTING_S : PASSING_S).catch(() => null);
       if (status === 404 || status === 410) {
         // subscribed anew meanwhile: that one is not gone
         if (this.#all().find((one) => one.endpoint === endpoint)?.keys.auth !== device.keys.auth) continue;
         const others = this.#all().filter((one) => one.endpoint !== endpoint), gone = others.filter((one) => one.gone);
-        return this.#put([...others.filter((one) => !one.gone), ...gone.slice(1 - MOST_GONE), { ...device, gone: true }]);
+        this.#put([...others.filter((one) => !one.gone), ...gone.slice(1 - MOST_GONE), { ...device, gone: true }]);
+        return false;
       }
-      if (status !== null && status !== 429 && status < 500) return;
+      if (status !== null && status !== 429 && status < 500) return status < 300;
     }
+    return false;
   }
 
   async #post(device: Device, alert: Alert, ttl: number): Promise<number> {

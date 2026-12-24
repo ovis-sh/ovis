@@ -1,6 +1,7 @@
 import type { Changes, Failure, Folder, Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 import { linkTo } from "../pcs.ts";
+import { fetch } from "../way.ts";
 import { isLocalPage } from "./pages.ts";
 
 /** Git's letter for what happened to a file, where it is more than a change, and its colour. */

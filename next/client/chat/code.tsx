@@ -64,7 +64,7 @@ export const Code = memo(function Code({ code, language }: { code: string; langu
     return <img alt={/<title>([^<]+)/.exec(code)?.[1] ?? "SVG"} src={`data:image/svg+xml,${encodeURIComponent((/<svg[^>]*\sxmlns=/.test(code) ? code : code.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"')).replace(/\p{Surrogate}/gu, "\ufffd"))}`} />;
   return (
     <figure className="overflow-hidden rounded-xl border border-hair-strong bg-code">
-      <figcaption className="flex items-center border-b border-hair bg-code-head py-1 pr-2 pl-3 font-mono text-xs text-dim"><span className="flex-1">{language}</span>
+      <figcaption className="flex select-none items-center border-b border-hair bg-code-head py-1 pr-2 pl-3 font-mono text-xs text-dim"><span className="flex-1">{language}</span>
         <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={t.wrap} title={t.wrap} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={13} /></button><CopyButton text={code} /></figcaption>
       <pre className={`overflow-x-auto overscroll-x-contain px-4 py-3 text-sm/[1.6] ${wrap ? "break-words whitespace-pre-wrap" : ""}`}><code>{tokens ? tokens.map(({ text, type }, i) => type ? <span key={i} className={`c-${type}`}>{text}</span> : text) : <Drawing text={code} />}</code></pre>
     </figure>

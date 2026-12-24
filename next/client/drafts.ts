@@ -48,9 +48,10 @@ export class Drafts {
   /** Puts words into the box from elsewhere, after what stands there. */
   add(pane: string, { text, files }: Draft): void {
     const now = this.of(pane);
-    this.#given += 1;
-    this.write(pane, { text: [now.text, text].filter(Boolean).join("\n"), files: [...now.files, ...files] });
+    this.put(pane, { text: [now.text, text].filter(Boolean).join("\n"), files: [...now.files, ...files] });
   }
+  /** Puts `draft` into the box from elsewhere, in place of what stands there. */
+  put(pane: string, draft: Draft): void { this.#given += 1; this.write(pane, draft); }
 
   #next(pane: string): number {
     const turn = (this.#turn.get(pane) ?? 0) + 1;
