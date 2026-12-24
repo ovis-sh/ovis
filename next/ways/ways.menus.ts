@@ -443,6 +443,8 @@ export const MENU_WAYS: Ways = {
     ok(await tab("retry").getByRole("link").evaluate((link) => link === document.activeElement));
     await page.keyboard.press("ArrowLeft");
     ok(await tab("pay").getByRole("link").evaluate((link) => link === document.activeElement));
+    // it stands there before its PC has heard of it
+    await until(() => pc.layouts.length >= 6);
     deepEqual((pc.layouts as Extract<Change, { do: "place_tab" }>[]).map(({ tab, before }) => `${tab} ${before}`), ["export-tab pay-tab", "export-tab null", "pay-tab null", "pay-tab retry-tab", "export-tab retry-tab", "export-tab pay-tab"]);
     // where somebody else gives a tab its place it is not drawn, and a device that may only watch draws none
     pc.put({ kind: "tab", id: "retry-tab", name: null, shape: { pane: "retry" }, alone: null, fixed: true });
