@@ -28,7 +28,7 @@ function newest({ folder, processes, session }: Running): string[] {
 const about: Records["about"] = (record) => {
   using list = threads();
   // a file is named after when it began and its conversation. An older Codex has no names
-  const row = list?.query<Json, [string]>("SELECT * FROM threads WHERE id = ?").get(basename(record, ".jsonl").slice(-36)), title: string | undefined = row?.["name"] || row?.["title"];
+  const row = list?.query<Json, [string]>("SELECT * FROM threads WHERE id = ?").get(basename(record, ".jsonl").slice(-36)), title: string | undefined = row?.["name"] || row?.["title"] || row?.["first_user_message"];
   return Promise.resolve(row && title ? { resume: row["id"], folder: row["cwd"], title: titled(title), at: row["updated_at"] * 1000 } : null);
 };
 

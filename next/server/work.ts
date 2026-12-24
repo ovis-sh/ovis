@@ -91,7 +91,9 @@ export async function conversations(runtime: Runtime, chats: Chats, folder: stri
     }));
   })()] : []))).flat(2).sort((a, b) => b.at - a.at).slice(0, MOST);
   const { panes } = await runtime.read(), open = new Map<string, string>();
-  await Promise.all(panes.filter((pane) => pane.agent && join(pane.folder, sep).startsWith(join(here, sep))).map(async ({ id }) => {
+  await Promise.all(panes.filter(({ agent }) => agent).map(async ({ id, folder }) => {
+    // a shell names a folder by the link it came through
+    if (!join(await real(folder), sep).startsWith(join(here, sep))) return;
     const { chat } = await chats.find(id).catch(() => ({ chat: null }));
     if (chat) open.set(chat.record, id);
   }));
