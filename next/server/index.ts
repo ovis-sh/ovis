@@ -184,14 +184,16 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   /** What a page tells of itself, and whether somebody has to be told first what is counted. */
-  async function count(request: Request): Promise<Response> {
+  async function count(request: Request, drives: boolean): Promise<Response> {
     const told = Told.safeParse(await request.json().catch(() => null));
     if (!told.success) return failure(400, "invalid", "This is nothing to count");
-    const { used, shown, notice } = told.data;
-    if (notice === "seen") counts?.told(); else if (notice === "off") counts?.off();
-    if (used?.length || shown?.length) counts?.used(request, used ?? [], shown);
-    if (told.data.opened) counts?.opened(request);
-    return Response.json({ untold: counts?.untold() ?? false } satisfies Counting);
+    const { used, shown, seen, off, opened } = told.data;
+    if (drives) {
+      if (off) counts?.off(); else if (seen !== undefined) counts?.told(seen);
+      if (used?.length || shown?.length) counts?.used(request, used ?? [], shown);
+    }
+    if (opened !== undefined) counts?.opened(request, opened);
+    return Response.json({ untold: drives && (counts?.untold() ?? false) } satisfies Counting);
   }
 
   return {
@@ -211,7 +213,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
-      if (pathname === "/v1/counts") return use("POST") ?? count(request);
+      if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
       if (pathname === "/v1/alerts/opened") {
         const refused = use("POST");
         if (!refused) counts?.alert("opened");

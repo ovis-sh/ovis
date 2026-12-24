@@ -3,17 +3,17 @@ import type { Result } from "./receipts.ts";
 
 /** Who counts how Ovis is used, as far as the person at this PC was told of it and lets it. It never fails, and holds nothing up. */
 export interface Counts {
-  /** Somebody has Ovis open on the screen `request` comes from. */
-  opened(request: Request): void;
-  /** What was done or shown on that screen. Names nobody counts are passed over. */
+  /** Somebody has Ovis open on such a screen. */
+  opened(request: Request, screen: string): void;
+  /** What was done or shown on the screen that `request` comes from. Names nobody counts are passed over. */
   used(request: Request, names: readonly string[], shown?: readonly string[]): void;
   /** An answer from Ovis begins in a pane; what it gives back is told whether it arrived. */
   answering(pane: string): (arrived: boolean) => void;
   alert(what: "delivered" | "opened"): void;
   /** The person was not told yet what is counted: nothing is until then. */
   untold(): boolean;
-  /** They were now, or they want none of it. */
-  told(): void;
+  /** They were now, by the notice of this number, or they want none of it. */
+  told(notice: number): void;
   off(): void;
 }
 

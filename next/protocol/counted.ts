@@ -4,6 +4,9 @@
  * `view_chat_…` or `view_terminal_…`, by the agent that runs there and by how it was asked for.
  */
 
+/** The number of the words the notice of the counts has now: whoever saw older ones is asked again. */
+export const NOTICE = 7;
+
 /** What the server counts itself, once it has done it. */
 export const DONE = [
   "chat_send", "close_pane_by_button", "composer_attach", "composer_slash", "composer_stop", "file_save", "model_change", "new_tab_by_button", "split_by_button",
