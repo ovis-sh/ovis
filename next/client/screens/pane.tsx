@@ -1,4 +1,4 @@
-import { CircleHelp, Columns2, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, X } from "lucide-react";
+import { CircleHelp, Columns2, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, Undo2, X } from "lucide-react";
 import { type ComponentType, type MouseEvent, useEffect, useRef, useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Pane } from "../../protocol/v1.ts";
@@ -6,11 +6,11 @@ import { fixed, linkToFile } from "../box/files.ts";
 import { NO_PAGE } from "../box/pages.ts";
 import { change, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
-import { copy } from "../chat/code.tsx";
-import { Chat } from "../chat/face.tsx";
+import { Awaited } from "../awaited.tsx";
+import { copy } from "../copy.ts";
 import { go } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
-import { later } from "../later.ts";
+import { type Later, later } from "../later.ts";
 import { change as ask } from "../layout.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
@@ -21,7 +21,7 @@ import { faceOf, isAway, linkTo, linkToNew, paneOf, tabsOf, waitingAfter, whyNon
 import { pullChoices, PullMark } from "../pull.tsx";
 import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
-import { HOME, isOwn, screenAt, today } from "../way.ts";
+import { FIRST_HERE, HOME, isOwn, leaveFor, screenAt, today } from "../way.ts";
 import { t } from "../words.ts";
 import { Panes } from "./split.tsx";
 import { Ask, Strip, useLayout } from "./tabs.tsx";
@@ -34,15 +34,18 @@ export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane; front: 
 
 /** The engine that draws a terminal is as large as all the rest: it comes with the first terminal somebody opens. */
 const useTerminal = later(() => import("../terminal/face.tsx"));
-function Terminal(given: FaceProps) {
-  const terminal = useTerminal();
-  return terminal && <terminal.TerminalFace {...given} />;
-}
+/** What reads and draws a conversation. The list alone does without it; main.tsx fetches it at once where the page opens at a chat, and else after the list. */
+export const useChat = later(() => import("../chat/face.tsx"));
+/** A face that comes later. What stands there until then is where the chat says that it is read. */
+const arriving = <T,>(part: Later<T>, faceIn: (part: T) => ComponentType<FaceProps>, says: string) => function Arriving(given: FaceProps) {
+  const here = part(), Face = here && faceIn(here);
+  return Face ? <Face {...given} /> : <div className="min-h-0 flex-1 px-safe-4 pt-4"><Awaited part={part} says={says} /></div>;
+};
 
 /** The faces of one pane, one tap apart, and what each adds to the pane's address. One that `stays` is as it was left when it is opened again. Files and web pages are boxes of their own, and hang on a pane the same way. */
 const FACES: readonly { face: string; icon: LucideIcon; label: string; Face: ComponentType<FaceProps>; stays?: true }[] = [
-  { face: "", icon: MessageCircle, label: t.chat, Face: Chat, stays: true },
-  { face: "terminal", icon: SquareTerminal, label: t.terminal, Face: Terminal },
+  { face: "", icon: MessageCircle, label: t.chat, Face: arriving(useChat, ({ Chat }) => Chat, t.loading), stays: true },
+  { face: "terminal", icon: SquareTerminal, label: t.terminal, Face: arriving(useTerminal, ({ TerminalFace }) => TerminalFace, t.opening) },
 ];
 /** What an address ends with names a face, and any other word the first. */
 const named = (word = "") => FACES.find(({ face }) => face === word) ?? FACES[0]!;
@@ -122,7 +125,7 @@ export function PaneScreen(props: ScreenProps) {
       { icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, `web/${NO_PAGE}`) },
       ...workspace && !pc.watch ? [{ icon: Plus, label: t.newHere, href: linkToNew(pc, workspace.id) }] : [],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
-      { icon: ExternalLink, label: t.openInOld, href: today(address, pane.id, shown || "chat") },
+      FIRST_HERE ? { icon: Undo2, label: t.toEarlier, act: () => leaveFor(today(address, pane.id, shown || "chat")) } : { icon: ExternalLink, label: t.openInOld, href: today(address, pane.id, shown || "chat") },
       ...narrow && pulls ? pullChoices(pulls) : [],
       ...workspace && !workspace.loose && !pc.watch ? [{ icon: X, label: t.closeWorkspace, act: () => setClosing({ home }) }] : [],
     ]} />;
@@ -153,7 +156,7 @@ export function PaneScreen(props: ScreenProps) {
         <div className="flex min-w-0 flex-1 flex-col"><Panes key={address} pc={pc} tab={workspace && tabsOf(pc, workspace).find(({ shape }) => panesIn(shape).includes(pane.id))} shown={pane} layout={layout}
           face={(one) => <Faces {...props} pc={pc} pane={one} shown={one === pane ? shown : named(faceOf(pc, one.id)).face} beside={one === pane && !!boxed && faced} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} face={faced && <other.Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} front={false} offer={offer} />} />}
-      </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}</p>}
+      </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}</p>}
       {!narrow && pc && <footer {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pc.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
         {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span></span>}
