@@ -197,7 +197,7 @@ export class BrowserPanels {
   /** A pane of this PC as its roster shows it now: another one may get its id later, but not its terminal. */
   private agentIn(paneId: string): { terminal: string; agent: string | undefined } | undefined {
     const pane = this.options.machines().find(({ id }) => id === LOCAL_MACHINE)?.snapshot?.panes.find(({ pane_id }) => pane_id === paneId);
-    return pane && { terminal: pane.terminal_id || paneId, agent: pane.agent };
+    return pane && { terminal: pane.terminal_id || paneId, agent: pane.agent ?? undefined };
   }
 
   private held(id: string): KeptPanel {

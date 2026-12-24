@@ -33,7 +33,7 @@ export function browserRequests(ask: Ask, base: string = BROWSER_PANELS_PATH) {
     },
     /** `forPane`: the pane of the agent that asks. */
     async open(request: OpenBrowserPanelRequest, signal?: AbortSignal, forPane?: string): Promise<BrowserPanel> {
-      const init = { method: "POST", headers: { ...FROM_APP, "content-type": "application/json", ...(/^[!-~]+$/.test(forPane ?? "") && { [FOR_PANE_HEADER]: forPane }) }, body: JSON.stringify(request), ...(signal && { signal }) };
+      const init = { method: "POST", headers: { ...FROM_APP, "content-type": "application/json", ...(forPane !== undefined && /^[!-~]+$/.test(forPane) && { [FOR_PANE_HEADER]: forPane }) }, body: JSON.stringify(request), ...(signal && { signal }) };
       return (await ask<BrowserPanelOpened>(base, init, "browser.open")).panel;
     },
     async get(id: string, signal?: AbortSignal): Promise<BrowserPanel> {
