@@ -30,7 +30,7 @@ const has = { fetch: async () => new Response("", { headers: { "content-type": "
 beforeEach(() => {
   const storage = (): object => { const kept = new Map<string, string>(); return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); }, removeItem: (key: string) => { kept.delete(key); } }; };
   stand("window", Object.assign(new EventTarget(), { history: { state: null, replaceState: () => {} } }));
-  stand("document", { querySelector: () => ({}) });
+  stand("document", { querySelector: () => ({}), documentElement: { dataset: {} } });
   stand("localStorage", storage());
   stand("sessionStorage", storage());
 });
@@ -81,9 +81,9 @@ it("opens today's page once after a start at which the new one showed nothing", 
   const went = todays();
   (await load()).openNext();
   localStorage.setItem("ovis:next-opened", String(Date.now() - 60_000));
-  const page = await load();
-  page.openNext();
-  await page.goOnToNext(PC, has, "");
+  (await load()).openNext();
+  // the app, which has a copy of its own
+  await (await load()).goOnToNext(PC, has, "");
   expect(went.length).toBe(1);
   (await load()).openNext();
   nextShows();
