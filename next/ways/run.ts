@@ -11,13 +11,16 @@ import { TYPING_WAYS } from "./ways.typing.ts";
 
 /**
  * `bun next/ways/run.ts [word…]`: every way of ways.ts whose name has the words, on Chromium and WebKit at the size of a
- * phone, against the built client (`bun run build`) and scripted PCs. OVIS_WAYS_BROWSER names one of the two.
+ * phone, against the built client (`bun run build`) and scripted PCs, once with these screens beside today's and once
+ * with a PC that opens them first (next/protocol/first.ts). OVIS_WAYS_BROWSER names one of the two browsers.
  */
 export interface Way {
   page: Page;
   /** The PC the page comes from; `pcs` has the others. */
   pc: ScriptedPc;
   pcs: Map<string, ScriptedPc>;
+  /** The PC opens these screens first. */
+  first: boolean;
   open: (path?: string) => Promise<void>;
 }
 
@@ -38,11 +41,12 @@ async function firstLoad(): Promise<number> {
   return [new TextEncoder().encode(page), ...await Promise.all(files)].reduce((sum, bytes) => sum + gzipSync(bytes).length, 0);
 }
 const words = process.argv.slice(2);
-const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...RECORDED_WAYS }).filter(([name]) => words.every((word) => name.includes(word)));
+const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...RECORDED_WAYS }).flatMap(([name, way]) => [{ name, way, first: false }, { name: `${name}, these screens first`, way, first: true }])
+  .filter(({ name }) => words.every((word) => name.includes(word)));
 const browsers = [["chromium", chromium], ["webkit", webkit]] as const;
 
-async function walk(browser: Browser, way: Ways[string]): Promise<void> {
-  const pcs = shop(), server = serve(() => pcs, DIST);
+async function walk(browser: Browser, way: Ways[string], first: boolean): Promise<void> {
+  const pcs = shop(), server = serve(() => pcs, DIST, 0, first);
   const { device } = way, touch = device?.touch !== 0;
   const context = await browser.newContext({ viewport: way.size ?? { width: 390, height: 844 }, hasTouch: touch, isMobile: touch, locale: "en-US", ...device?.userAgent ? { userAgent: device.userAgent } : {} });
   if (device) await context.addInitScript(({ platform, touch }) => {
@@ -55,7 +59,7 @@ async function walk(browser: Browser, way: Ways[string]): Promise<void> {
     // a CI runner opens a dozen pages at once, and then a tap alone can take five seconds
     page.setDefaultTimeout(10_000);
     page.on("pageerror", (error) => { if (!NOISE.test(error.message)) faults.push(String(error)); });
-    const walked = way.walk({ page, pc: pcs.get("")!, pcs, open: async (path = "/next/pane/pay") => { await page.goto(server.url.origin + path); } });
+    const walked = way.walk({ page, first, pc: pcs.get("")!, pcs, open: async (path = "/next/pane/pay") => { await page.goto(server.url.origin + path); } });
     await Promise.race([walked, Bun.sleep(LIMIT_MS).then(() => { throw new Error(`Took more than ${LIMIT_MS / 1000} s`); })]);
     if (faults.length > 0) throw new Error(faults.join("\n"));
   } finally {
@@ -69,11 +73,11 @@ let failed = 0, walked = 0;
 const began = performance.now();
 await Promise.all(browsers.filter(([name]) => (process.env["OVIS_WAYS_BROWSER"] ?? name) === name).map(async ([engine, type]) => {
   const browser = await type.launch(engine === "chromium" && process.env["CHROME_PATH"] ? { executablePath: process.env["CHROME_PATH"] } : {});
-  const queue = ways.filter(([, { on }]) => (on ?? engine) === engine);
+  const queue = ways.filter(({ way: { on } }) => (on ?? engine) === engine);
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
-      const [name, way] = next, start = performance.now();
-      const fault = await walk(browser, way).then(() => null, (error: unknown) => error instanceof Error ? error : new Error(JSON.stringify(error)));
+      const { name, way, first } = next, start = performance.now();
+      const fault = await walk(browser, way, first).then(() => null, (error: unknown) => error instanceof Error ? error : new Error(JSON.stringify(error)));
       walked += 1;
       if (fault) failed += 1;
       console.log(`${fault ? "FAIL" : "ok  "} ${engine.padEnd(8)} ${name} (${((performance.now() - start) / 1000).toFixed(1)} s)${fault ? `\n${fault.stack}` : ""}`);

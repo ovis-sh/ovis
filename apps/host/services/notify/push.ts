@@ -583,7 +583,7 @@ export function createPushService(options: PushServiceOptions): PushService {
   /**
    * Tells what stays so whatever comes next (a terminal's end, a paired device): at once or when the last window is left, and
    * again to a device whose push service did not take it. Whoever used a window for as long as an alert is held has seen it
-   * there. Resolves once each push was tried, or is held.
+   * there, where that window tells of it (`endsShown`). Resolves once each push was tried, or is held.
    */
   async function announce({ message, urgency, to, wanted, inUse, key }: {
     message: PushPayload;
@@ -606,7 +606,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       send: async (group, { overtime }) => {
         // not within the timer's own call, as for a pane's alert: a test clock that jumps would end the request with it
         await Promise.resolve();
-        if (overtime && inUse()) return [];
+        if (overtime && inUse() && options.endsShown?.() !== false) return [];
         return broadcast(message, urgency, oncePerPhone(stillRegistered(group).filter(wanted)));
       },
       over: () => { if (key !== undefined && ends.get(key) === end) ends.delete(key); },

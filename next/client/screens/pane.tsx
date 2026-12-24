@@ -1,4 +1,4 @@
-import { CircleHelp, Columns2, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, X } from "lucide-react";
+import { CircleHelp, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, Undo2, X } from "lucide-react";
 import { type ComponentType, type MouseEvent, useEffect, useRef, useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Pane } from "../../protocol/v1.ts";
@@ -21,7 +21,7 @@ import { faceOf, isAway, linkTo, linkToNew, paneOf, tabsOf, waitingAfter, whyNon
 import { pullChoices, PullMark } from "../pull.tsx";
 import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
-import { HOME, screenAt, today } from "../way.ts";
+import { FIRST_HERE, HOME, leaveFor, screenAt, today } from "../way.ts";
 import { t } from "../words.ts";
 import { Panes } from "./split.tsx";
 import { Ask, Strip, useLayout } from "./tabs.tsx";
@@ -30,7 +30,7 @@ const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
 
 /** What a face of a pane is given. `front`: it is the one shown of the pane the address names, and so what somebody types into. `behind`: the other face covers it. `offer` puts what else can be done with it into the pane's menu. */
-export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane; front: boolean; behind?: boolean; offer: ((choices: readonly Choice[]) => void) | undefined }
+export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane; front: boolean; behind: boolean; offer: ((choices: readonly Choice[]) => void) | undefined }
 
 /** The engine that draws a terminal is as large as all the rest: it comes with the first terminal somebody opens. */
 const useTerminal = later(() => import("../terminal/face.tsx"));
@@ -57,7 +57,7 @@ export function PaneScreen(props: ScreenProps) {
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown } = named(at["face"]);
   const narrow = useNarrow(), load = useLoad();
-  const [offered, offer] = useState<readonly Choice[]>([]), [besides, offerBeside] = useState<readonly Choice[]>([]);
+  const [offered, offer] = useState<readonly Choice[]>([]);
 
   const done = pane?.status === "done";
   useEffect(() => {
@@ -102,7 +102,7 @@ export function PaneScreen(props: ScreenProps) {
   }
 
   const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
-  const other = FACES.find(({ face }) => face !== shown)!, faced = open.some(({ at }) => at === "face");
+  const other = FACES.find(({ face }) => face !== shown)!;
   const boxed = !narrow && open.length > 0 && loaded;
   const layout = useLayout(pc, workspace, pane);
   const strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} />;
@@ -115,7 +115,7 @@ export function PaneScreen(props: ScreenProps) {
   const more = pc && pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
-      ...offered, ...besides,
+      ...offered,
       ...narrow ? boxes : [],
       // on a phone both have their buttons in sight, and no keys
       ...narrow ? [] : [
@@ -125,7 +125,7 @@ export function PaneScreen(props: ScreenProps) {
       { icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, `web/${NO_PAGE}`) },
       ...workspace && !pc.watch ? [{ icon: Plus, label: t.newHere, href: linkToNew(pc, workspace.id) }] : [],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
-      { icon: ExternalLink, label: t.openInOld, href: today(address, pane.id, shown || "chat") },
+      FIRST_HERE ? { icon: Undo2, label: t.toEarlier, act: () => leaveFor(today(address, pane.id, shown || "chat")) } : { icon: ExternalLink, label: t.openInOld, href: today(address, pane.id, shown || "chat") },
       ...narrow && pulls ? pullChoices(pulls) : [],
       ...workspace && !workspace.loose && !pc.watch ? [{ icon: X, label: t.closeWorkspace, act: () => setClosing({ home }) }] : [],
     ]} />;
@@ -141,8 +141,7 @@ export function PaneScreen(props: ScreenProps) {
           {pc && pane && (narrow
             ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
             : <nav {...shows("view_switch_header")} className="flex flex-none gap-0.5 rounded-md bg-key p-0.5 shadow-[inset_0_0_0_1px_var(--hair)]">{FACES.map(({ face, icon: Icon, label }) =>
-              <a key={face} href={linkTo(pc, pane.id, face)} data-replace {...face !== shown && views(face)} aria-current={face === shown ? "page" : undefined} className="flex h-6 items-center gap-1.5 rounded-sm px-3 text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong"><Icon size={14} />{label}</a>)}
-              <button type="button" aria-pressed={faced} aria-label={t.sideBySide} title={t.sideBySide} onClick={() => change(home, (all) => faced ? all.filter(({ at }) => at !== "face") : withOpen(all, { pane: "", at: "face" }))} className="grid h-6 w-8 place-items-center rounded-sm text-dim aria-pressed:bg-tab aria-pressed:text-strong"><Columns2 size={14} /></button></nav>)}
+              <a key={face} href={linkTo(pc, pane.id, face)} data-replace {...face !== shown && views(face)} aria-current={face === shown ? "page" : undefined} className="flex h-6 items-center gap-1.5 rounded-sm px-3 text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong"><Icon size={14} />{label}</a>)}</nav>)}
           {!narrow && boxes.map(({ icon: Icon, label, href, uses }, i) => i === 0 && changed > 0
             ? <a key={label} data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href}><Icon size={14} />{t.changedFiles(changed)}</a>
             : <a key={label} data-toggle={i === 0 || undefined} {...uses} className={TOOL} href={href} aria-label={label} title={label}><Icon size={16} /></a>)}
@@ -154,9 +153,9 @@ export function PaneScreen(props: ScreenProps) {
       {layout.said}
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col"><Panes key={address} pc={pc} tab={workspace && tabsOf(pc, workspace).find(({ shape }) => panesIn(shape).includes(pane.id))} shown={pane} layout={layout}
-          face={(one) => <Faces {...props} pc={pc} pane={one} shown={one === pane ? shown : named(faceOf(pc, one.id)).face} beside={one === pane && !!boxed && faced} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
-        {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} face={faced && <other.Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} front={false} offer={offerBeside} />} />}
-      </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}</p>}
+          face={(one) => <Faces {...props} pc={pc} pane={one} shown={one === pane ? shown : named(faceOf(pc, one.id)).face} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
+        {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} />}
+      </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}</p>}
       {!narrow && pc && <footer {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pc.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
         {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span></span>}
@@ -170,11 +169,11 @@ export function PaneScreen(props: ScreenProps) {
   );
 }
 
-/** The face shown of a pane, and behind it those that stay, unless the other stands `beside` it. */
-function Faces({ shown, beside, front, offer, ...given }: FaceProps & { shown: string; beside: boolean }) {
+/** The face shown of a pane, and behind it those that stay. */
+function Faces({ shown, front, offer, ...given }: Omit<FaceProps, "behind"> & { shown: string }) {
   const [opened, setOpened] = useState<readonly string[]>([shown]);
   if (!opened.includes(shown)) setOpened([...opened, shown]);
-  return <div className="relative min-h-0 flex-1">{FACES.map(({ face, Face, stays }) => (face === shown || stays && !beside && opened.includes(face)) && (
+  return <div className="relative min-h-0 flex-1">{FACES.map(({ face, Face, stays }) => (face === shown || stays && opened.includes(face)) && (
     <div key={face} className={`absolute inset-0 flex flex-col ${face === shown ? "" : "invisible"}`}><Face {...given} front={front && face === shown} behind={face !== shown} offer={face === shown ? offer : undefined} /></div>
   ))}</div>;
 }

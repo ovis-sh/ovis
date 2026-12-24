@@ -55,6 +55,13 @@ export interface Agent {
    * put together. null where the screen shows none, or it is not certain that these are the agent's words.
    */
   writes?(): (screen: Screen) => Written | null;
+  /**
+   * The same from the program itself, where a server of its own tells it to whoever listens: calls `hear` with what it
+   * writes in the conversation of `record`, null for nothing, until the function it gives back is called. No screen is
+   * read for it, and the text is Markdown as the agent writes it, whose end may have signs that are not closed yet.
+   * Without a `record` it is not known yet which one it will be: for a server that does not repeat what was before.
+   */
+  tells?(record: string | null, hear: (written: Written | null) => void): () => void;
   /** The next message it proposes by itself. */
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */

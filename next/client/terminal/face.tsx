@@ -5,7 +5,7 @@ import { looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../
 import { Uploaded } from "../../protocol/v1.ts";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
-import { useKey, written } from "../keys.ts";
+import { press, useKey, written } from "../keys.ts";
 import { pcOf } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
@@ -32,7 +32,7 @@ keepSent();
 
 /** The face of a pane that is its terminal. */
 export function TerminalFace({ pc, pane, at, drafts, front, offer }: FaceProps) {
-  const section = useRef<HTMLElement>(null), room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null);
+  const room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null);
   // the old client keeps what was sent by the PC's id
   const { address } = pc, { id } = pane, keeps = pcOf(pc)?.runtime === "herdr-core", machine = at["pc"] ?? "local", draftKey = `${address}|${id}|line`;
   const agent = useRef(pane.agent?.id ?? null), whole = useRef(pane.whole ?? false), watch = useRef(pc.watch);
@@ -42,8 +42,7 @@ export function TerminalFace({ pc, pane, at, drafts, front, offer }: FaceProps) 
   const [box, setBox] = useState<TerminalBox | null>(null), [finding, find] = useState(0), [round, anew] = useState(0);
   // herdr 1 finds it for all who look, and does nothing for who may only look
   const [, { types }] = useBox(box), finds = keeps || types;
-  // beside a chat the key finds in the one that is typed into, and the menu in either
-  useKey("find", box && offer && finds ? () => find((asked) => asked + 1) : undefined, section);
+  useKey("find", box && offer && finds ? () => find((asked) => asked + 1) : undefined);
   const keys = useSyncExternalStore(onKeysShown, () => keysShown.matches), bar = box && finding > 0 && <FindBar box={box} over={keys} asked={finding} close={() => find(0)} />;
   useEffect(() => {
     let open: TerminalBox | null = null, left = false;
@@ -74,9 +73,9 @@ export function TerminalFace({ pc, pane, at, drafts, front, offer }: FaceProps) 
     };
   }, [address, id, keeps, round]);
   return (
-    <section ref={section} className="terminal relative flex min-h-0 flex-1 flex-col px-safe-0" style={{ background: colorsNow().background }}>
+    <section className="terminal relative flex min-h-0 flex-1 flex-col px-safe-0" style={{ background: colorsNow().background }}>
       <div ref={room} data-finding={(finding > 0 && !keys) || undefined} className="pane-canvas group/canvas relative min-h-0 flex-1 overflow-hidden"><div className="pane-frame h-full"><div ref={host} className="pane-terminal h-full" /></div>
-        {box && <Over box={box} again={() => anew(round + 1)} />}{!keys && bar}{box && offer && <Offers box={box} offer={offer} find={finds ? find : undefined} front={front} />}</div>
+        {box && <Over box={box} again={() => anew(round + 1)} />}{!keys && bar}{box && offer && <Offers box={box} offer={offer} finds={finds} />}</div>
       <div className={`relative flex-none ${keys && bar ? "min-h-13" : ""}`}><Under box={box} at={`${address}/v1/panes/${encodeURIComponent(id)}`} pc={machine} drafts={drafts} draftKey={draftKey} room={room} keys={keys} front={front} finding={finding > 0} />{keys && bar}</div>
     </section>
   );
@@ -89,16 +88,16 @@ const never = () => () => {};
 const useBox = (box: TerminalBox | null): [Shown, Line] => [useSyncExternalStore(box?.subscribe ?? never, box?.shown ?? (() => NOTHING)), useSyncExternalStore(box?.line.subscribe ?? never, box?.line.line ?? (() => NO_LINE))];
 
 /** What the pane's menu has for its terminal: on a phone the size and the wrapping too, as there is no room over the screen for a button of each. */
-function Offers({ box, offer, find, front }: { box: TerminalBox; offer: NonNullable<FaceProps["offer"]>; find: ((next: (asked: number) => number) => void) | undefined; front: boolean }) {
+function Offers({ box, offer, finds }: { box: TerminalBox; offer: NonNullable<FaceProps["offer"]>; finds: boolean }) {
   const [{ foreign, asked, wraps }, { types }] = useBox(box);
   useEffect(() => {
     offer([
-      ...find ? [{ icon: Search, label: t.findInTerminal, keys: front ? written("find") : undefined, act: () => find((asked) => asked + 1) }] : [],
+      ...finds ? [{ icon: Search, label: t.findInTerminal, keys: written("find"), act: () => press("find") }] : [],
       ...touch && types && (foreign || asked) ? [asked ? { icon: Minimize2, label: t.ownSize, act: () => box.ownSize() } : { icon: Maximize2, label: t.fitHere, hint: t.forAll, act: () => box.fitHere() }] : [],
       ...touch && foreign ? [{ icon: wraps ? MoveHorizontal : WrapText, label: wraps ? t.ownWidth : t.wraps, act: () => box.wrap(!wraps) }] : [],
     ]);
     return () => offer([]);
-  }, [box, offer, find, front, foreign, asked, wraps, types]);
+  }, [box, offer, finds, foreign, asked, wraps, types]);
   return null;
 }
 

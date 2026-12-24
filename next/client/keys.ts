@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect } from "react";
+import { useLayoutEffect } from "react";
 import { settings } from "./settings.ts";
 import { used } from "./used.ts";
 
@@ -31,16 +31,10 @@ const pressed = (event: KeyboardEvent): string =>
 /** The key ends a syllable or picks a Chinese character. Safari says so only by the number. */
 export const composes = ({ isComposing, keyCode }: KeyboardEvent): boolean => isComposing || keyCode === 229;
 
-interface Act { act: () => void; room: RefObject<HTMLElement | null> | undefined }
-const acts = new Map<Key, readonly Act[]>();
-/** Of several the one that is typed into, else the one that is for the whole screen. */
-const actOf = (key: Key): (() => void) | undefined => {
-  const all = acts.get(key) ?? [];
-  return (all.find(({ room }) => room?.current?.contains(document.activeElement)) ?? all.findLast(({ room }) => !room) ?? all.at(-1))?.act;
-};
+const acts = new Map<Key, () => void>();
 // before the terminal and the message box: what is a key here is none there
 window.addEventListener("keydown", (event) => {
-  const key = composes(event) ? undefined : chords.get(pressed(event)), act = key && actOf(key);
+  const key = composes(event) ? undefined : chords.get(pressed(event)), act = key && acts.get(key);
   if (!act) return;
   event.preventDefault();
   event.stopPropagation();
@@ -50,17 +44,16 @@ window.addEventListener("keydown", (event) => {
   if (isOwn(key)) used("own_shortcut");
 }, true);
 
-/** What `key` does while this is on the page, from the moment it is drawn; without `act` it is nobody's, and goes where one types. With a `room` it does so for what is typed there, and elsewhere if nobody else wants it. */
-export function useKey(key: Key, act: (() => void) | undefined, room?: RefObject<HTMLElement | null>): void {
+/** What `key` does while this is on the page, from the moment it is drawn; without `act` it is nobody's, and goes where one types. */
+export function useKey(key: Key, act: (() => void) | undefined): void {
   useLayoutEffect(() => {
     if (!act) return;
-    const mine = { act, room };
-    acts.set(key, [...acts.get(key) ?? [], mine]);
-    return () => { acts.set(key, acts.get(key)!.filter((one) => one !== mine)); };
+    acts.set(key, act);
+    return () => { if (acts.get(key) === act) acts.delete(key); };
   });
 }
 /** Does what the key does. */
-export const press = (key: Key): void => actOf(key)?.();
+export const press = (key: Key): void => acts.get(key)?.();
 
 /** The key as it is written on a keyboard: `Ctrl+Shift+K`, or `⇧⌘K` on a Mac. None is, where somebody chose it for another one. */
 export function written(key: Key): string | undefined {

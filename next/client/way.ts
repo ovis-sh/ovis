@@ -1,3 +1,6 @@
+import { FIRST, SCREENS, TODAY } from "../protocol/first.ts";
+import { remember } from "./remember.ts";
+
 /**
  * The way from this client to its PCs, and the only one: whatever asks a PC for something goes through here. On a page
  * that a PC has served it is the browser's own. The phone apps and app.ovis.sh carry this client themselves and reach a
@@ -29,6 +32,11 @@ export interface Way {
   today: (pc?: string, pane?: string, view?: string) => string;
 }
 
+const app = (globalThis as { readonly ovisWay?: Way }).ovisWay;
+/** The PC that has served this page opens these screens before today's. Today's are then somebody's choice, or opened for a moment for what only those have, and an address of them has to say so. */
+export const FIRST_HERE = app === undefined && typeof document !== "undefined" && document.querySelector(`meta[name="${FIRST}"]`) !== null;
+const stay = FIRST_HERE ? { [TODAY]: "1" } : {};
+
 const browsers: Way = {
   home: "/next",
   served: true,
@@ -36,15 +44,23 @@ const browsers: Way = {
   openSocket: (url) => new WebSocket(location.origin.replace("http", "ws") + url),
   openAlone: (url) => { window.open(url, "_blank", "noopener"); },
   // with the workspace of the pane, today's Ovis has somewhere to go if the pane is closed; without it, it shows nothing
-  today: (pc = "", pane, view = "") => pc === "" && pane === undefined ? "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", ...pane === undefined ? { sidebar: "shown" } : { ws: pane.split(":")[0]!, pane, view } })}`,
+  today: (pc = "", pane, view = "") => pc === "" && pane === undefined ? FIRST_HERE ? `/?${TODAY}=1` : "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", ...pane === undefined ? { sidebar: "shown" } : { ws: pane.split(":")[0]!, pane, view }, ...stay })}`,
 };
 
-const way = (globalThis as { readonly ovisWay?: Way }).ovisWay ?? browsers;
+const way = app ?? browsers;
 export const { home: HOME, app: APP, served: SERVED, openSocket, address, download, openAlone, today } = way;
+/** The settings, which only today's Ovis has. Where these screens come first, closing them leads back to the one that is open now. */
+export const settingsAt = (): string => FIRST_HERE ? `/?${new URLSearchParams({ settings: "menu", ...backHere() })}` : today();
+const backHere = () => ({ [TODAY]: screenAt(location.href).slice(HOME.length) || "/" });
+/** Where today's Ovis lets this device in, and then leads back. */
+export const unlock = (): void => location.replace(`/?${new URLSearchParams(backHere())}`);
+/** Somebody wants today's screens on this device from now on, and this one of them first. */
+export const leaveFor = (href: string): void => { remember(SCREENS, "today"); location.assign(href); };
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
 /** What is done is counted by how wide the window is (`Told` in next/protocol/v1.ts), and as today's client measures it. */
-export const width = (): "narrow" | "wide" => matchMedia("(max-width: 640px)").matches ? "narrow" : "wide";
+export const NARROW = matchMedia("(max-width: 640px)");
+export const width = (): "narrow" | "wide" => NARROW.matches ? "narrow" : "wide";
 
 /** The address of the screen that `href` leads to, which begins with HOME; `location.href` has that of the one shown. */
 export function screenAt(href: string): string {
