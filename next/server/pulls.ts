@@ -1,5 +1,6 @@
 import * as z from "zod/mini";
-import type { Workspace } from "../protocol/v1.ts";
+import type { Stretch } from "../agents/agent.ts";
+import type { Entry, Workspace } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 
 type Pull = NonNullable<Workspace["pulls"]>[number];
@@ -10,11 +11,15 @@ const WITHOUT_MS = 10 * 60_000;
 /** So many branches in one question, which GitHub answers in time. */
 const MOST = 50;
 /** So many that were spoken of in a workspace, looked for in so many pages of a chat. */
-const SPOKEN = 8, PAGES = 5;
+const SPOKEN = 8, PAGES = 10;
 const ORDER: readonly Pull["state"][] = ["failing", "changes", "pending", "open", "draft", "merged", "closed"];
 const ADDRESS = /https:\/\/github\.com\/([A-Za-z0-9][\w.-]{0,99})\/([A-Za-z0-9][\w.-]{0,99})\/pull\/([1-9]\d{0,8})(?![\w-])/g;
 
-const FIELDS = "number url title state isDraft isCrossRepository reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}";
+/** What opens a pull request prints its address, which often stands nowhere else. All that a tool did is read only where its line tells of one. */
+const OPENS = /\bgh pr create\b/, TELLS = /\bgh pr\b|\bPRs?\b|pull request/i;
+
+// a check that was cancelled fails the state only where the checks are asked for too
+const FIELDS = "number url title state isDraft isCrossRepository reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:1){totalCount}}}}}";
 const Asked = z.object({
   number: z.number(), url: z.string(), title: z.string(), state: z.string(), isDraft: z.boolean(), isCrossRepository: z.boolean(), reviewDecision: z.nullish(z.string()),
   commits: z.object({ nodes: z.array(z.object({ commit: z.object({ statusCheckRollup: z.nullish(z.object({ state: z.string() })) }) })) }),
@@ -33,8 +38,8 @@ export class Pulls {
   #repos = new Map<string, { branches: readonly string[]; pulls: Map<string, Pull[]>; next: number }>();
   /** By workspace, those that were spoken of there. */
   #spoken = { next: 0, of: new Map<string, Pull[]>() };
-  /** By pane, the addresses that were found in its chat, newest first, and how its terminal stood then. */
-  #found = new Map<string, { mark: string | undefined; addresses: readonly string[] }>();
+  /** By pane, the addresses that were found in its chat, newest first, how its terminal stood then, and how far its record was read. */
+  #found = new Map<string, { mark: string; record: string | undefined; after: string | null; addresses: readonly string[] }>();
 
   constructor(private readonly chats: Pick<Chats, "find">, private readonly gh: readonly string[] = ["gh"]) {}
 
@@ -98,21 +103,32 @@ export class Pulls {
     return new Map([...spoken].map(([id, addresses]) => [id, addresses.flatMap(known)]));
   }
 
-  /** What the pane's agent and its person wrote last is looked through. */
+  /** What the pane's agent and its person wrote last is looked through, and what the commands printed that opened one. */
   async #addressesIn(pane: string, mark: string | undefined): Promise<readonly string[]> {
     if (mark === undefined) return [];
     const before = this.#found.get(pane);
     if (before?.mark === mark) return before.addresses;
     const { chat } = await this.chats.find(pane), found = new Set<string>();
-    let at: string | null = null;
-    for (let page = 0; chat && page < PAGES && found.size < SPOKEN; page++) {
-      const stretch = await chat.records.read(chat.record, at === null ? {} : { before: at });
-      for (const entry of stretch?.entries.toReversed() ?? []) if (entry.type === "text" || entry.type === "user") for (const [address] of [...entry.text.matchAll(ADDRESS)].reverse()) found.add(address);
+    const look = async (entries: readonly Entry[]): Promise<void> => {
+      for (const entry of entries.toReversed()) {
+        const ran = entry.type === "tool" && entry.detail && TELLS.test(entry.summary) ? await chat!.records.detail(chat!.record, entry.id) ?? "" : "";
+        const text = entry.type === "text" || entry.type === "user" ? entry.text : OPENS.test(ran) ? ran : "";
+        for (const [address] of [...text.matchAll(ADDRESS)].reverse()) found.add(address);
+      }
+    };
+    const since = chat && before?.record === chat.record && before.after !== null ? await chat.records.read(chat.record, { after: before.after }) : null;
+    let after = since?.after ?? null;
+    if (since) await look(since.entries);
+    else for (let page = 0, at: string | null = null; chat && page < PAGES && found.size < SPOKEN && (page === 0 || at !== null); page++) {
+      const stretch: Stretch | null = await chat.records.read(chat.record, at === null ? {} : { before: at });
+      if (page === 0) after = stretch?.after ?? null;
+      await look(stretch?.entries ?? []);
       at = stretch?.before ?? null;
-      if (at === null) break;
+      // whoever waits for something else goes first
+      await Bun.sleep(5);
     }
-    const addresses = [...found].slice(0, SPOKEN);
-    this.#found.set(pane, { mark, addresses });
+    const addresses = [...new Set([...found, ...since ? before!.addresses : []])].slice(0, SPOKEN);
+    this.#found.set(pane, { mark, record: chat?.record, after, addresses });
     return addresses;
   }
 

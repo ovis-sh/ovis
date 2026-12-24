@@ -41,17 +41,29 @@ it.skipIf(process.platform === "win32")("asks once for all branches of a reposit
   expect(asked()).toHaveLength(2);
 });
 
-it.skipIf(process.platform === "win32")("tells those that were spoken of in a workspace, and reads a chat again only when its terminal has changed", async () => {
-  const { gh, asked } = scripted("spoken", {}, { r0: { p7: pull(7, {}, "PENDING"), p8: null }, r1: null });
-  const says = (id: string, text: string): Entry => ({ type: "text", id, at: null, text });
-  let reads = 0;
-  const records = { read: async (_: string, { before }: { before?: string } = {}) => { reads++; return before === "p1" ? { entries: [says("1", "https://github.com/a/b/pull/7/files, https://github.com/a/b/pull/9x")], before: null } : { entries: [says("2", "https://github.com/no/where/pull/1 (https://github.com/a/b/pull/8)")], before: "p1" }; } } as unknown as Records;
-  const pulls = new Pulls({ find: async () => ({ terminal: "", chat: { conversation: "c", records, record: "r", sure: true } }) }, [gh]), all = [{ ...workspace("a", "r"), panes: ["p"] }], marks = new Map([["p", "1"]]);
-  await until(() => told(pulls, all, marks)[0] !== undefined);
-  expect(told(pulls, all, marks)).toEqual(["7 pending"]);
+it.skipIf(process.platform === "win32")("tells those that were spoken of in a workspace or opened there by a command, and reads of a chat only what is new", async () => {
+  const { gh, asked } = scripted("spoken", {}, { r0: { p7: pull(7, {}, "PENDING"), p8: null }, r1: null, r2: { p5: pull(5) } });
+  const says = (id: string, text: string): Entry => ({ type: "text", id, at: null, text }), runs = (id: string): Entry => ({ type: "tool", id, at: null, name: "Bash", summary: "Open the pull request", ok: true, detail: true });
+  const pages: Record<string, { entries: Entry[]; before: string | null; after: string | null }> = {
+    newest: { entries: [says("2", "https://github.com/no/where/pull/1 (https://github.com/a/b/pull/8)")], before: "p1", after: "a1" },
+    p1: { entries: [says("1", "https://github.com/a/b/pull/7/files, https://github.com/a/b/pull/9x"), runs("cat")], before: null, after: null },
+    a1: { entries: [runs("gh")], before: null, after: "a2" },
+  }, reads: string[] = [], printed: Record<string, string> = { gh: "gh pr create\nhttps://github.com/c/d/pull/5", cat: "gh pr list\nhttps://github.com/c/d/pull/4" };
+  const records = {
+    read: async (_: string, { before, after }: { before?: string; after?: string }) => { reads.push(before ?? after ?? "newest"); return pages[reads.at(-1)!]; },
+    detail: async (_: string, id: string) => printed[id],
+  } as unknown as Records;
+  const pulls = new Pulls({ find: async () => ({ terminal: "", chat: { conversation: "c", records, record: "r", sure: true } }) }, [gh]), all = [{ ...workspace("a", "r"), panes: ["p"] }];
+  await until(() => told(pulls, all, new Map([["p", "1"]]))[0] !== undefined);
+  expect(told(pulls, all)).toEqual(["7 pending"]);
   expect(asked()[0]).toContain('r0:repository(owner:"a",name:"b"){p8:pullRequest(number:8)');
-  now.mockImplementation(() => real() + 122_000);
-  told(pulls, all, marks);
+  expect(asked()[0]).not.toContain("pullRequest(number:4)");
+  now.mockImplementation(() => real() + 61_000);
+  told(pulls, all, new Map([["p", "2"]]));
   await until(() => asked().length > 1);
-  expect(reads).toBe(2);
+  expect(asked()[1]).toContain('r0:repository(owner:"c",name:"d"){p5:pullRequest(number:5)');
+  now.mockImplementation(() => real() + 122_000);
+  told(pulls, all, new Map([["p", "2"]]));
+  await until(() => asked().length > 2);
+  expect(reads).toEqual(["newest", "p1", "a1"]);
 });
