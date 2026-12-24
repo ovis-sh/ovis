@@ -1,4 +1,4 @@
-import { deepEqual, equal, ok } from "node:assert/strict";
+import { deepEqual, doesNotMatch, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Entry, Limit, Pane, Pc, Question, Shape, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
@@ -1914,6 +1914,69 @@ export const WAYS: Ways = {
     pc.files.set("/home/me/shop/wide.md", "once more");
     pc.change("pay", { status: "working" });
     await until(async () => await box.getByRole("textbox", { name: "wide.md" }).inputValue() === "once more");
+  } },
+
+  "a README with HTML in it reads as a page and not as tags, nothing of it runs or is loaded, and no tag takes the words after it": { async walk({ page, pc, open }) {
+    const box = page.locator("article"), away: string[] = [], file = (text: string): unknown => pc.files.set("/home/me/shop/README.md", text);
+    page.on("request", (request) => { if (request.url().includes(".example")) away.push(request.url()); });
+    pc.files.set("/home/me/shop/docs/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="60"/>');
+    file(`<h1 align="center">
+  <img src="docs/logo.svg" width="120" alt="Logo"><br>checkout-api
+</h1>
+
+<!-- nobody reads this -->
+<div align="center">
+
+**Takes** the money.
+
+<a href="https://badges.example/ci"><img src="https://badges.example/ci.svg" alt="CI passes"></a>
+</div>
+
+<details>
+<summary>How it <em>works</em></summary>
+
+- One answer for each key
+
+</details>
+
+<table><tr><th>Kept for</th><td align="right" colspan="2">24&nbsp;h</td></tr></table>
+
+Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
+
+<script>document.title = "ran";</script><style>article { display: none }</style>
+<img src="https://away.example/a.png" alt="far" onerror="document.title = 'ran'"><iframe src="https://away.example/"></iframe>
+<p id="root" class="fixed" style="position: fixed" onclick="document.title = 'ran'"><a href="javascript:document.title='ran'">Sign in</a></p>
+`);
+    await open("/next/pane/pay/file/README.md");
+    const align = (what: Locator): Promise<string> => what.evaluate((element) => getComputedStyle(element).textAlign), logo = box.getByRole("button", { name: "Logo" });
+    await see(logo.locator("img"));
+    equal((await logo.boundingBox())!.width, 120);
+    deepEqual([await align(box.getByRole("heading", { name: "checkout-api" })), await align(box.getByText("Takes", { exact: true })), await align(box.getByRole("cell", { name: "24" }))], ["center", "center", "right"]);
+    deepEqual([await box.getByRole("cell", { name: "24" }).getAttribute("colspan"), await box.locator("kbd").allInnerTexts(), await box.locator("a a").count()], ["2", ["Ctrl", "C"], 0]);
+    equal(await box.getByRole("link", { name: "CI passes" }).getAttribute("href"), "https://badges.example/ci");
+    const folded = box.getByText("One answer for each key");
+    equal(await folded.isVisible(), false);
+    await box.getByText("How it works").tap();
+    await see(folded);
+    await box.getByText("Sign in").tap();
+    doesNotMatch(await box.innerText(), /[<>]|nobody|ran/);
+    deepEqual([await box.locator("script, style, iframe, #root, .fixed, [onclick], [href^=javascript]").count(), away], [0, []]);
+    doesNotMatch(await page.title(), /ran/);
+
+    // a tag that would take what follows it for its own, or all of the page
+    file("A page has a <title> of its own.\n\n<b>Bold</b> it is.\n");
+    await open("/next/pane/pay/file/README.md");
+    await see(box.getByText("A page has a <title> of its own."));
+    await see(box.locator("b", { hasText: "Bold" }));
+    file('<div title="open>\n\nThe end of it.\n');
+    await open("/next/pane/pay/file/README.md");
+    await see(box.getByText("The end of it."));
+    await see(box.getByText('<div title="open>'));
+    // in a chat they are what the words are about
+    pc.chats.set("pay", talk({ type: "text", text: "Put <b>it</b> in\n\n<details>\n\nthere" }));
+    await open("/next/pane/pay");
+    await see(page.getByText("Put <b>it</b> in"));
+    await see(page.getByText("<details>"));
   } },
 
   "an edit stays with its file: the pane goes to another folder, and a second box on it saves first": { async walk({ page, pc, open }) {
