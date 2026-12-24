@@ -6,7 +6,7 @@ Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ match
 const { familiesOf, inOrder } = await import("./agent-order.ts");
 
 const starters: Record<string, string> = { b: "a", c: "b", d: "gone", x: "y", y: "x", z: "x" };
-const families = (all: string): string[] => familiesOf([...all], (one) => [...all].find((other) => other === starters[one])).map((family) => family.join(""));
+const families = (names: string): string[] => { const all = names.split(""); return familiesOf(all, (one) => all.find((other) => other === starters[one])).map((family) => family.join("")); };
 
 test("helpers stand under who started them, whoever is left stands alone, and nobody is lost", () => {
   expect(families("abc")).toEqual(["abc"]);
