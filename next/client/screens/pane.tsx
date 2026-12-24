@@ -141,7 +141,7 @@ export function PaneScreen(props: ScreenProps) {
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col"><Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} face={faced && <other.Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} />} />}
-      </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}</p>}
+      </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}</p>}
       {!narrow && pc && <footer {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pc.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
         {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span></span>}

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppLink } from "./deepLink.ts";
 import { keyboardTypingField } from "../../../../packages/terminal/keyboard.ts";
 import { takeMoveProgress } from "./moveProgressRequest.ts";
-import { endVisit } from "./newScreens.ts";
+import { endVisit, stayHere, visiting } from "./newScreens.ts";
 import { requestSettingsPage } from "./paletteSettings.ts";
-import { onSettingsHistory, onSettingsStepOver, recordSettings, settingsEntry, settingsStepPending } from "./settingsHistory.ts";
+import { loadedOnSettingsEntry, onSettingsHistory, onSettingsStepOver, recordSettings, settingsEntry, settingsStepPending } from "./settingsHistory.ts";
 
 type TextField = HTMLInputElement | HTMLTextAreaElement;
 
@@ -20,6 +20,7 @@ export function useSettingsDialog(initialLink: AppLink | null) {
   const [settingsSection, setSettingsSection] = useState<"updates" | null>(null);
   const visits = useRef(initialLink?.settings != null);
   const closeSettings = useCallback(() => {
+    if (visits.current) stayHere();
     visits.current = false;
     requestSettingsPage(null);
     // asked for with this Settings, whose page may not have been loaded yet
@@ -31,8 +32,9 @@ export function useSettingsDialog(initialLink: AppLink | null) {
     setSettingsPage(null);
   }, []);
   // whoever came from the new screens for Settings goes back there as they close it, and not where it opens a pane
-  const [left, setLeft] = useState(false);
-  const leaveSettings = useCallback(() => { if (visits.current) setLeft(true); closeSettings(); }, [closeSettings]);
+  // so does a reload in it, which closes it
+  const [left, setLeft] = useState(() => visiting() && loadedOnSettingsEntry());
+  const leaveSettings = useCallback(() => { if (visits.current) { visits.current = false; setLeft(true); } closeSettings(); }, [closeSettings]);
   const settingsLinkPageRef = useRef(settingsLinkPage); settingsLinkPageRef.current = settingsLinkPage;
   const onSettingsPage = useCallback((page: string | null) => {
     setSettingsPage(page);

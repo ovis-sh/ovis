@@ -27,7 +27,7 @@ const client = await bothClients();
 
 /** `knows`: this phone has seen today's screens before. */
 const phone = (session: LiveBrowserSession, knows: boolean, walk: (page: Page) => Promise<void>): Promise<void> =>
-  session.openPage({ url: undefined, phone: true, timeoutMs: 15_000, checkErrors: true, ...knows ? { settings: {}, language: "en" } : {} }, ({ page }) => walk(page));
+  session.openPage({ url: undefined, phone: true, timeoutMs: 15_000, checkErrors: true, language: "en", ...knows ? { settings: {}, storage: { "ovis:last-viewed-pane": "[]" } } : {} }, ({ page }) => walk(page));
 const at = (page: Page, path: string): Promise<void> => page.waitForURL((url) => url.pathname + url.search === path);
 /** Today's app is there, and at this pane. */
 async function today(page: Page, pane: string): Promise<void> {
@@ -80,6 +80,16 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
       await at(page, "/next/");
       await page.getByRole("link", { name: "Settings" }).waitFor();
     }
+    // a reload in them closes them, and the setup guide is opened from them in today's
+    await page.getByRole("link", { name: "Settings" }).tap();
+    await page.getByRole("tab", { name: "Appearance" }).waitFor();
+    await page.reload();
+    await at(page, "/next/");
+    await page.getByRole("link", { name: "Settings" }).tap();
+    await page.getByRole("tab", { name: "Agents" }).tap();
+    await page.getByRole("button", { name: "Setup guide" }).tap();
+    await page.getByRole("button", { name: "Close setup" }).tap();
+    assert.equal(new URL(page.url()).pathname, "/", "the guide stands in today's screens");
     assert.equal(await page.evaluate(() => localStorage.getItem("ovis:screens")), null, "the settings are no choice of today's screens");
 
     // today's by choice, from then on, and the new ones again
@@ -95,6 +105,18 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await page.getByRole("button", { name: "Open the new screens" }).tap();
     await page.waitForURL((url) => url.pathname.startsWith(`/next/pane/${name}`));
     await page.goto(`${origin}/`);
+    await at(page, "/next/");
+  });
+  // in a browser that keeps nothing, today's screens stay for the page that asked for them and lead back
+  await session.openPage({ url: undefined, phone: true, timeoutMs: 15_000, checkErrors: false }, async ({ page }) => {
+    await page.addInitScript(() => { for (const name of ["localStorage", "sessionStorage"]) Object.defineProperty(window, name, { get() { throw new DOMException("denied", "SecurityError"); } }); });
+    await page.goto(`${origin}/next/pane/${name}/terminal`);
+    await page.getByRole("button", { name: "More", exact: true }).tap();
+    await page.getByRole("button", { name: "Back to the earlier screens" }).or(page.getByRole("menuitem", { name: "Back to the earlier screens" })).tap();
+    await today(page, pane);
+    await page.goto(`${origin}/next/`);
+    await page.getByRole("link", { name: "Settings" }).tap();
+    await page.getByRole("button", { name: "Close settings" }).tap();
     await at(page, "/next/");
   });
   // whoever never saw the earlier screens hears nothing of them
@@ -118,6 +140,16 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-token-", ensureClient: () 
     await page.getByLabel("Access token").fill("new-screens-token");
     await page.getByLabel("Access token").press("Enter");
     await at(page, `/next/pane/${name}`);
+  });
+  // what only today's screens have is there once it is let in
+  await phone(session, false, async (page) => {
+    await page.goto(`${origin}/?settings=alerts`);
+    await page.getByTestId("token-gate").waitFor();
+    await page.getByText("Have an access token instead?").tap();
+    await page.getByLabel("Access token").fill("new-screens-token");
+    await page.getByLabel("Access token").press("Enter");
+    await page.locator(".settings-dialog").waitFor();
+    assert.equal(new URL(page.url()).pathname, "/");
   });
   await phone(session, false, async (page) => {
     await page.goto(`${origin}/#auth=new-screens-token`);
