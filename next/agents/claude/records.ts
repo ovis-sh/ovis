@@ -8,7 +8,7 @@ import { endedOf, type Json, jsonlRecords, type NoteKind, type Told } from "../j
 const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
 
 /** The conversation Claude says this process is in, then the one herdr or its command names, then the newest of its folder. */
-const of: Records["of"] = async ({ folder, processes, session }) => {
+const of: Records["of"] = async ({ folder, processes, session, past }) => {
   const names: string[] = [];
   for (const { pid, argv } of processes) {
     const own = await readFile(join(home(), "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null);
@@ -23,12 +23,17 @@ const of: Records["of"] = async ({ folder, processes, session }) => {
     return await stat(path).then(({ mtimeMs }) => ({ path, mtimeMs, named: ids.includes(name.slice(0, -6)) }), () => null);
   }));
   const there = found.flatMap((file) => file ?? []);
-  const newest = there.filter(({ named }) => !named).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, 20);
+  const newest = there.filter(({ named }) => !named).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, past ? 100 : 20);
   return [...new Set([...there.filter(({ named }) => named), ...newest].map(({ path }) => path))];
 };
 
 async function inFolder(folder: string): Promise<{ project: string; name: string }[]> {
-  const project = folder.replace(/[^A-Za-z0-9]/g, "-");
+  let project = folder.replace(/[^A-Za-z0-9]/g, "-"), hash = 0;
+  // Claude cuts a long name, and tells it apart by a sum of the whole path
+  if (project.length > 200) {
+    for (let i = 0; i < folder.length; i++) hash = (hash * 31 + folder.charCodeAt(i)) | 0;
+    project = `${project.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
+  }
   const names = await readdir(join(home(), "projects", project)).catch(() => []);
   return names.filter((name) => name.endsWith(".jsonl")).map((name) => ({ project, name }));
 }
@@ -144,6 +149,12 @@ const printed = (text: string): string | null =>
 
 export const records = jsonlRecords({
   of, tell,
+  about(record, lines) {
+    const resume = basename(record, ".jsonl"), folder = lines.find((line) => typeof line["cwd"] === "string")?.["cwd"] as string | undefined;
+    // a conversation that goes on from another begins with that one's lines, its title too
+    const named = (key: string) => lines.findLast((line) => line[key] && line["sessionId"] === resume)?.[key] as string | undefined;
+    return folder ? { resume, folder, title: named("customTitle") ?? named("aiTitle") } : null;
+  },
   place: (line) => typeof line["uuid"] !== "string" || line["isSidechain"] ? null
     : { id: line["uuid"], parent: line["parentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined },
 });

@@ -6,7 +6,7 @@ import { cameFrom, go } from "../go.ts";
 import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { TOOL, useNarrow } from "../parts.tsx";
-import { linkTo, paneOf, workspacesOf } from "../pcs.ts";
+import { linkTo, paneOf, whyNone, workspacesOf } from "../pcs.ts";
 import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
 
@@ -26,7 +26,7 @@ export function BoxScreen({ pcs, at }: ScreenProps) {
     go(linkTo(pc, place.pane), true);
   }, [beside]);
   useEffect(() => { if (narrow && pc && place && whole && whole !== place.at) go(linkTo(pc, place.pane, whole), true); }, [narrow, whole]);
-  if (!place || !pc || !pane || !boxes || beside) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{!place || (pcs[0]!.seen !== null && !(pc && pane)) ? t.gone : t.opening}</main>;
+  if (!place || !pc || !pane || !boxes || beside) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{!place ? t.gone : pc && pane ? t.opening : whyNone(pcs, pc)}</main>;
   // back to what was there before: the chat, or the folder it was opened from
   return <main className="h-full min-w-0"><boxes.Box pc={pc} pane={pane} at={whole ?? place.at} ends={{
     before: <a className={`back ${TOOL}`} href={cameFrom() ?? linkTo(pc, pane.id)} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>, show: (at) => go(linkTo(pc, pane.id, at), true),

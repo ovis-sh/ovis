@@ -24,7 +24,7 @@ import { ACTIVE_LATE_DAYS, countBucket, COUNTS_LATE_DAYS, emptyUsage, harnessOf,
 import { COUNTS_ON, NOTICE_VERSION, SETTINGS_LIST } from "../../../packages/protocol/telemetry-notice.ts";
 import type { TelemetrySettingsReading } from "../../../packages/protocol/telemetry-settings.ts";
 import { closeSettingsDay, emptyLedger, readSettings, settingsMessage } from "./telemetry-settings.ts";
-import { HostUse } from "./telemetry-host-use.ts";
+import { HostUse, Uses } from "./telemetry-host-use.ts";
 import { badRequest, isJsonObject, jsonResponse } from "../platform/http.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { heldStateFolderPath, type StateFolderHold } from "../platform/state-folder.ts";
@@ -59,16 +59,22 @@ export class Telemetry {
   /** false when the state file could not be written: then nothing is sent (it could not be remembered) */
   private writable = true;
   /** what agents, scripts and the server itself did, on its way into today's counts */
-  readonly host = new HostUse({
-    generation: () => this.countsOn() && this.countingUsage() ? pageGeneration(this.saved.forgotten, offMark(this.offFile)) : null,
-    now: () => this.now(),
-    tell: (batch) => { this.tallyCounts({ width: "host", ...batch }); },
-    arm: (fn, ms) => this.arm(fn, ms),
-  });
+  readonly host = new HostUse(this.into("host"));
+  /** what is used in the new client (next/), by the width of its window, on its way there too */
+  readonly next = { narrow: new Uses(this.into("next_narrow")), wide: new Uses(this.into("next_wide")) };
   /** each pane whose agent waits for its user (`paneStatus`), in memory only */
   private readonly waits = new Map<string, PaneWait>();
   /** each pane's answers from Ovis under way (`answering`) */
   private readonly inFlight = new Map<string, number>();
+
+  private into(width: TelemetryCountSide): ConstructorParameters<typeof Uses>[0] {
+    return {
+      generation: () => this.countsOn() && this.countingUsage() ? pageGeneration(this.saved.forgotten, offMark(this.offFile)) : null,
+      now: () => this.now(),
+      tell: (batch) => { this.tallyCounts({ width, ...batch }); },
+      arm: (fn, ms) => this.arm(fn, ms),
+    };
+  }
 
   constructor(private readonly options: {
     stateDir: string;
@@ -364,7 +370,7 @@ export class Telemetry {
     if (clean.notice_seen || clean.enabled !== undefined) {
       this.quality?.refresh();
       // what waits from before the notice or the off goes nowhere, and what comes now does not wait among it
-      this.host.flush();
+      this.flushUses();
     }
     if (clean.alert_opened) {
       if (this.tally("alerts_opened") === false) throw new FileBusyError(CHANGE_BUSY);
@@ -419,8 +425,10 @@ export class Telemetry {
    * Counts one prompt answer, alert delivered or alert tapped in today's usage; never while usage
    * is not counted. It sends nothing by itself: the day's next visit (or a later day's) carries it.
    */
-  tally(kind: TelemetryUsageCount): boolean | undefined {
+  tally(kind: TelemetryUsageCount, since?: number): boolean | undefined {
     return this.countToday(`the ${kind} count`, (entry) => {
+      // it began under another generation than that of now, `counts_generation` as a page hears it
+      if (since !== undefined && since !== pageGeneration(this.saved.forgotten, offMark(this.offFile))) return false;
       if (entry.usage[kind] >= TELEMETRY_COUNT_MAX) return false;
       entry.usage = { ...entry.usage, [kind]: entry.usage[kind] + 1 };
       return true;
@@ -787,8 +795,9 @@ export class Telemetry {
       });
     }
   }
+  private flushUses(): void { for (const uses of [this.host, this.next.narrow, this.next.wide]) uses.flush(); }
   stop(): void {
-    this.host.flush();
+    this.flushUses();
     const quality = this.quality;
     this.quality = undefined;
     quality?.stop();

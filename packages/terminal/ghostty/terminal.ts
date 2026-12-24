@@ -460,8 +460,8 @@ export class GhosttyTerminal {
       rows: () => this.rows,
       cell: () => this.dims?.cell ?? { width: 0, height: 0 },
       screenRows: () => this.buffer.active,
-      // a native scroll comes to rest wherever the finger left it: a tap opens the link drawn under it
-      rowOffset: () => this.nativeScrollOn ? this.subRow : 0,
+      // a scroll comes to rest wherever the finger left it: a tap opens the link drawn under it
+      rowOffset: () => this.subRow,
     });
     this.linkifier = linkifier;
     for (const early of this.earlyLinks) early.registered = linkifier.registerLinkProvider(early.provider);
@@ -731,7 +731,8 @@ export class GhosttyTerminal {
 
   oscStringState(): OscStringState { return this.stream.oscStringState(); }
 
-  reset(): void {
+  /** `keepsTyping`: it goes on showing the same pane, and a word that is being composed for it stays */
+  reset(keepsTyping = false): void {
     this.historyRevision++;
     this.resets++;
     this.escPending = false;
@@ -740,7 +741,7 @@ export class GhosttyTerminal {
     this.mayHavePartialUtf8 = false;
     this.pictures.reset();
     this.selection?.clearSelection();
-    this.inputLayer?.reset();
+    if (!keepsTyping) this.inputLayer?.reset();
     this.fromBottom = 0;
     this.glide.stop();
     this.subRow = 0;
@@ -966,13 +967,17 @@ export class GhosttyTerminal {
     this.moveView(Math.max(0, Math.min(max, this.fromBottom - amount)));
   }
 
-  /** Scrolls the history by pixels, toward the bottom when positive: the rows move with it between whole rows (glide.ts). */
-  scrollPixels(pixels: number): void {
+  /**
+   * Scrolls the history by pixels, toward the bottom when positive: the rows move with it between whole rows (glide.ts).
+   * `atOnce`: under a finger, after which nothing glides. It may rest between two rows, as where the browser scrolls.
+   */
+  scrollPixels(pixels: number, atOnce = false): void {
     if (!this.vt || this.vt.alternate() || !(pixels !== 0) || !Number.isFinite(pixels)) return;
     const cellH = this.dims?.cell.height ?? 0;
     if (!(cellH > 0)) return;
     this.redraw.end();
-    this.glide.scroll(pixels, cellH);
+    if (atOnce) this.glide.stop();
+    this.glide.scroll(pixels, cellH, atOnce);
   }
 
   /**
