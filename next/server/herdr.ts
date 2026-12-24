@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import * as z from "zod/mini";
 import { AGENTS, agentNamed } from "../agents/index.ts";
 import { type Shape, Status } from "../protocol/v1.ts";
@@ -70,6 +72,16 @@ function shapeOf({ panes, splits }: Layouts[number]): Shape {
 const Listed = z.object({ path: z.string(), branch: text, is_detached: z.boolean(), is_prunable: z.boolean(), open_workspace_id: text });
 /** A checkout of a large repository takes its time. */
 const GIT_MS = 55_000;
+
+/** A folder that is free, beside the one that git says is taken, and called as the branch is. */
+function freeBeside(refused: string, branch: string): string | null {
+  const taken = /'((?:[A-Za-z]:)?[\\/][^'\n]+)'/.exec(refused)?.[1], name = branch.replaceAll("/", "-");
+  if (!taken || !existsSync(taken)) return null;
+  for (let n = 1; ; n++) {
+    const folder = join(dirname(taken), n === 1 ? name : `${name}-${n}`);
+    if (!existsSync(folder)) return folder;
+  }
+}
 
 /** What somebody called a tab: herdr calls one without a name by its place. */
 function nameOf(tabs: z.infer<typeof Snapshot>["snapshot"]["tabs"], { tab_id, workspace_id, label }: (typeof tabs)[number]): string | null {
@@ -242,7 +254,11 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         case "new_workspace": return made(z.object({ root_pane: Made }).parse(await act("workspace.create", { cwd: change.folder, label: change.name })).root_pane);
         case "close_workspace": await keepsWorktrees(({ workspace_id }) => workspace_id === change.workspace); await act("workspace.close", { workspace_id: change.workspace }); break;
         case "new_tab": return made(z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null, label: change.name })).root_pane);
-        case "new_worktree": return made(z.object({ root_pane: Made }).parse(await byGit("worktree.create", { branch: change.branch, base: change.base, label: change.name, focus: false })).root_pane);
+        case "new_worktree": {
+          const create = (path?: string): Promise<unknown> => byGit("worktree.create", { branch: change.branch, base: change.base, label: change.name, focus: false, ...path && { path } });
+          // herdr calls the folder by the plain letters and digits of the branch: 로그인 and 결제 both go to `worktree`
+          return made(z.object({ root_pane: Made }).parse(await create().catch((error: Error) => { const path = freeBeside(error.message, change.branch); if (!path) throw error; return create(path); })).root_pane);
+        }
         case "open_worktree": return made(z.object({ root_pane: Made }).parse(await byGit("worktree.open", { path: change.path, focus: false })).root_pane);
         case "delete_worktree": {
           const { workspaces } = Snapshot.parse(await act("session.snapshot", {})).snapshot, shown = workspaces.find(({ workspace_id }) => workspace_id === change.workspace);
