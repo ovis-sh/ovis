@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { ClipboardList } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Runs } from "../protocol/v1.ts";
+import { handy, useBack } from "./back.ts";
 import { language } from "./words.ts";
 
 const WORDS = {
@@ -30,6 +31,7 @@ function Ring({ used, window }: { used: number; window: number }) {
     document.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }, { signal, capture: true });
     return () => heard.abort();
   }, [open]);
+  useBack(() => setOpen(false), open && handy());
   return <Popover.Root open={open} onOpenChange={setOpen}>
     <Popover.Trigger className={`relative flex-none rounded-full after:absolute after:-inset-2 touch:after:-inset-x-2.5 touch:after:-inset-y-3.75 ${left <= 20 ? "text-blocked" : left <= 35 ? "text-notice" : "text-dim hover:text-strong"}`} aria-label={says} title={says}
       // the keyboard of the box stays where it is
