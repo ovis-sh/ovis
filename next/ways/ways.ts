@@ -721,12 +721,16 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
       const handed = (url, init) => fetch(url + (url.includes("?") ? "&" : "?") + "handed", init), told = globalThis.told = [];
       globalThis.ovisWay = {
         home: "/next/app/#", served: false, fetch: handed, openSocket: () => { throw new Error("none here"); },
-        address: async (url, over) => { const made = URL.createObjectURL(await (await handed(url)).blob()); over.addEventListener("abort", () => URL.revokeObjectURL(made)); return made; },
+        address: async (url, over) => { if (told.push("address " + url) === 1) throw new Error("no way just now"); const made = URL.createObjectURL(await (await handed(url)).blob()); over.addEventListener("abort", () => URL.revokeObjectURL(made)); return made; },
         openAlone: (url) => { told.push("alone " + url); }, download: (url) => { told.push("download " + url); }, today: (pc = "", pane = "") => "/today" + pc + "/" + pane,
       };
     }`);
     pc.files.set("/home/me/shop/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>');
     await open("/next/app/");
+    await page.getByRole("link", { name: /landing/ }).tap();
+    await page.getByRole("link", { name: /^Back/ }).tap();
+    // the list the app began with is the one that leads back, and no second one
+    await until(() => page.evaluate<boolean>("history.state === null"));
     await page.getByRole("link", { name: /landing/ }).tap();
     await write(page, "이어서 해줘");
     // that folder is on another PC
@@ -741,12 +745,15 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.getByRole("button", { name: "More" }).tap();
     await page.getByText("Files", { exact: true }).tap();
     await page.getByRole("link", { name: "logo.svg" }).tap();
+    // a picture there was no way to comes with the connection
+    await see(page.locator("main").getByText("No connection"));
+    pc.cut();
     await until(() => page.evaluate<boolean>(`document.querySelector("img[alt='logo.svg']")?.naturalWidth === 40`));
     for (const name of ["Open in a tab of its own", "Download"]) {
       await page.getByRole("button", { name: "More" }).tap();
       await page.getByText(name, { exact: true }).tap();
     }
-    await until(() => page.evaluate<boolean>("told.length === 2"));
+    await until(() => page.evaluate<boolean>("told.length === 4"));
     // the way back leads out of the file and not past it
     await page.getByRole("link", { name: "Back" }).tap();
     await see(page.getByRole("link", { name: "README.md" }));

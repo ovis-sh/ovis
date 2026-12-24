@@ -18,21 +18,22 @@ const MOST_READ = 300_000;
 /** What somebody wrote over the text with `tag` and has not saved. It is kept on the device until they save it or drop it. */
 interface Edit { tag: string; text: string }
 
-/** Where the browser finds the file at `url` by itself: undefined until that is known, null where there is no way to it. */
-function useAddress(url: string): string | null | undefined {
-  const [made, setMade] = useState<string | null>();
+/** Where the browser finds the file at `url` by itself: undefined until that is known, null where there is no way to it, until it was `read` again. */
+function useAddress(url: string, read: Opened): string | null | undefined {
+  const [made, setMade] = useState<string | null>(), [tries, setTries] = useState(0);
+  useEffect(() => { if (made === null) setTries(tries + 1); }, [read]);
   useEffect(() => {
     if (!address) return;
     const over = new AbortController(), show = (found: string | null): void => { if (!over.signal.aborted) setMade(found); };
     address(url, over.signal).then(show, () => show(null));
     return () => { over.abort(); setMade(undefined); };
-  }, [url]);
+  }, [url, tries]);
   return address ? made : url;
 }
 
 /** A file that the browser shows by itself. */
-function Media({ kind, url, name }: { kind: "image" | "video" | "audio" | "pdf"; url: string; name: string }) {
-  const src = useAddress(url);
+function Media({ opened, kind, url, name }: { opened: Opened; kind: "image" | "video" | "audio" | "pdf"; url: string; name: string }) {
+  const src = useAddress(url, opened);
   return !src ? <Note>{src === null ? t.noFile.connection : t.opening}</Note>
     : kind === "image" ? <div className="grid min-h-0 flex-1 place-items-center overflow-auto p-4"><img className="max-h-full max-w-full object-contain" src={src} alt={name} /></div>
     : kind === "video" ? <video className="min-h-0 w-full flex-1" src={src} controls playsInline />
@@ -64,12 +65,12 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
   const name = nameOf(path), shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
-  const whole = url({ download: "" }), fetched = <a className="text-accent" href={whole} download onClick={(event) => { if (!download) return; event.preventDefault(); download(whole); }}>{t.download}</a>;
+  const whole = url({ download: "" }), fetched = download ? <button type="button" className="text-accent" onClick={() => download?.(whole)}>{t.download}</button> : <a className="text-accent" href={whole} download>{t.download}</a>;
   return <Frame icon={FileText} name={name} place={placeIn(pane, path)} {...ends} tools={shown !== null && <Tools {...given} choices={opened?.kind === "other" ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone(shown) }]} />}>
     {!opened || opened.kind === "text" ? <Note>{t.opening}</Note>
       : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}{opened.why === "too_large" && <><br />{fetched}</>}</Note>
       : opened.kind === "other" ? <Note>{t.notShown}<br />{fetched}</Note>
-      : <Media kind={opened.kind} url={shown!} name={name} />}
+      : <Media opened={opened} kind={opened.kind} url={shown!} name={name} />}
   </Frame>;
 }
 

@@ -9,7 +9,7 @@ export interface Way {
   /**
    * What the address of every screen of this client begins with, without the slash after it. With a `#` in it the screens
    * stand behind that, which a browser sends to nobody: where somebody else hands out the page, what a PC's panes and
-   * files are called is not theirs to read.
+   * files are called is not theirs to read. What is kept on the device is kept by the address of its PC, and not by this.
    */
   readonly home: string;
   /** A PC hands out this page: its worker brings the alerts, and a page that a program there serves is under the same name. */
@@ -49,5 +49,5 @@ export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init);
 /** The address of the screen that `href` leads to, which begins with HOME; `location.href` has that of the one shown. */
 export function screenAt(href: string): string {
   const { pathname, hash } = new URL(href, location.href);
-  return HOME.includes("#") ? pathname + hash : pathname;
+  return HOME.includes("#") ? pathname + (hash || "#/") : pathname;
 }
