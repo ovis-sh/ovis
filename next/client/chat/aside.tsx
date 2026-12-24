@@ -5,6 +5,7 @@ import type { Drafts } from "../drafts.ts";
 import { More } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
 import { t } from "../words.ts";
+import { fetch } from "../way.ts";
 import { copy } from "./code.tsx";
 import { behind, isCommand, MOST, quoted } from "./comments.ts";
 import { Markdown } from "./markdown.tsx";
