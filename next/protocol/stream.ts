@@ -48,15 +48,19 @@ export class Stream {
   }
 
   async #run(): Promise<void> {
+    /** When it was last begun again without a wait. */
+    let at = 0;
     while (!this.#closed) {
       // also a wake that ends the stream spares the wait after it
       const woken = new Promise<void>((resolve) => { this.#goOn = resolve; });
-      let live = 0;
-      const answer = await this.#read(() => { live ||= Date.now(); });
+      let live = false;
+      const answer = await this.#read(() => { live = true; });
       if (this.#closed) return;
       this.reader.end(answer);
-      // one that was cut is mostly there again at once
-      const retry = setTimeout(this.#goOn, live && Date.now() - live > this.retryMs ? 0 : this.retryMs);
+      // one that was cut is mostly there again at once. A second one soon after waits, or a PC that ends each would be asked without a pause
+      const now = Date.now(), atOnce = live && now - at > this.retryMs;
+      if (atOnce) at = now;
+      const retry = setTimeout(this.#goOn, atOnce ? 0 : this.retryMs);
       await woken;
       clearTimeout(retry);
     }

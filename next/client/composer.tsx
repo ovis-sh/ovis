@@ -14,7 +14,7 @@ import { act, isTrouble, PASTED, type Sent, stops, uuid } from "./outbox.ts";
 import { shortOf, TOOL } from "./parts.tsx";
 import { isTaken, oldPane, recall, unsentIn } from "./remember.ts";
 import { fitting, isHeic, numberedPictures } from "./photo.ts";
-import { chatSettings as settings } from "./chat/settings.ts";
+import { chatSettings as settings, useOffers } from "./chat/settings.ts";
 import { shows, use, used } from "./used.ts";
 import { fetch, isOwn, today } from "./way.ts";
 import { t } from "./chat/words.ts";
@@ -68,7 +68,8 @@ function numbered({ options, many }: Question, text: string): string[] | null {
 
 /** On a phone the end of the chat runs on under the box, `--over` deep, which lets it through like frosted glass; not with anything between them. */
 const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transparent,var(--panel)_2rem)]";
-const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 contrast-more:bg-raised contrast-more:backdrop-filter-none";
+/** The hint gets a layer of its own: over such glass Safari draws it anew only where the words stood that were sent. */
+const GLASS = "max-wide:[&_textarea::placeholder]:transform-[translateZ(0)] max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 max-wide:contrast-more:bg-raised max-wide:contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
 export function Composer({ address, pane, front, seen, live, unsaid, drafts, draftKey, model, asked, conversation, send, returned }: { address: string; pane: Pane; front: boolean; /** Its chat is on the screen. */ seen: boolean; /** Its PC is there. */ live: boolean; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void>; /** Takes what a stop gave back. */ returned: (messages: Back) => void }) {
@@ -319,8 +320,9 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     attach(event.dataTransfer.files);
   };
 
-  const numbers = numberedPictures(draft.files.map(({ name }) => name)), replies = unsaid ? [] : settings.quickReplies ?? t.quickReplies, left = MOST - withComments(carried, draft.text).length;
-  const offers = empty && !asked && (suggestion || replies.length > 0);
+  useOffers();
+  const numbers = numberedPictures(draft.files.map(({ name }) => name)), replies = unsaid || !settings.showsReplies ? [] : settings.quickReplies ?? t.quickReplies, left = MOST - withComments(carried, draft.text).length;
+  const suggested = settings.suggests && suggestion, offers = empty && !asked && (suggested || replies.length > 0);
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
   const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
   return (
@@ -335,7 +337,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
       {/* it is there before its words are, or nobody hears them */}
       <p className={unknown ? "absolute inset-x-3 bottom-full z-10 mb-1 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-xs text-dim shadow-menu" : "sr-only"} role="status">{unknown && t.noCommand}</p>
       {offers && <div className="flex gap-2 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
-        {suggestion && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => put(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
+        {suggested && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => put(suggested)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggested}</span></button>}
         {replies.map((text, i) => <button key={i} type="button" {...use("composer_quick_reply")} className={chips} onClick={() => chip(text)}>{text}</button>)}
       </div>}
       {many > 0 && old && <old.Left many={many} href={today(address, pane.id, "chat")} />}
