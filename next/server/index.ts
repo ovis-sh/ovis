@@ -1,6 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, type Load, Message, ModelChange, type Models, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, type Load, Message, ModelChange, type Models, type NamedFiles, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts } from "./alerts.ts";
@@ -9,6 +9,7 @@ import { Chats } from "./chats.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
+import { Named } from "./named.ts";
 import { load } from "./load.ts";
 import { type Access, Push } from "./push.ts";
 import { Questions } from "./questions.ts";
@@ -77,7 +78,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  */
 export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined, host ? () => host.others() : undefined)): Next {
   const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
-  const asides = new Asides(chats);
+  const asides = new Asides(chats), named = new Named();
   const turns = new Turns(), terminals = new Terminals(runtime, turns);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
   /** What types: each checks its body, and answers with a receipt. */
@@ -214,6 +215,10 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
+      if (what === "files" && request.method === "GET") {
+        const files = await runtime.running(pane).then(({ folder }) => isAbsolute(folder) ? named.find(folder, searchParams.get("named") ?? "") : []).catch(() => null);
+        return files ? Response.json({ files } satisfies NamedFiles) : failure(404, "not_found", `Nobody knows the files of ${pane}`);
+      }
       const refused = use("POST");
       if (refused) return refused;
       if (what === "files") {

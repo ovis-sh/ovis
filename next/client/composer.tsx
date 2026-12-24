@@ -1,6 +1,7 @@
 import { ArrowUp, ChevronsRight, File as FileIcon, Plus, Square, X } from "lucide-react";
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Commands, type Pane, type Question } from "../protocol/v1.ts";
+import { Commands, NamedFiles, type Pane, type Question } from "../protocol/v1.ts";
+import { nameOf } from "./box/files.ts";
 import { askedIn, FRESH_MS } from "./card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import type { Drafts } from "./drafts.ts";
@@ -24,11 +25,13 @@ const typing = matchMedia("(pointer: fine) and (min-width: 769px)");
 type Command = Commands["commands"][number];
 
 const written = ({ name, sign }: Command): string => (sign ?? "/") + name;
-/** The word the caret stands in, as far as it is typed, with where it begins and ends, if it may be a command: no price is, and no path one goes back into. */
+/** The word the caret stands in, as far as it is typed, with where it begins and ends, if it may be a command or, behind `@`, a file: no price is, no path one goes back into and no address of a mail. */
 function begun(text: string, caret: number): { typed: string; from: number; to: number } | null {
-  const typed = /(?:^|\s)([/$](?!\d)\S*)$/.exec(text.slice(0, caret))?.[1], rest = /^\S*/.exec(text.slice(caret))![0];
-  return typed === undefined || rest.includes("/") ? null : { typed, from: caret - typed.length, to: caret + rest.length };
+  const typed = /(?:^|\s)([/$](?!\d)\S*)$|(?:^|[^\w.%+-])(@[^\s@]+)$/.exec(text.slice(0, caret))?.slice(1).find(Boolean), rest = /^\S*/.exec(text.slice(caret))![0];
+  return typed === undefined || (typed[0] !== "@" && rest.includes("/")) ? null : { typed, from: caret - typed.length, to: caret + rest.length };
 }
+/** One row of the menu, and the words it puts into the box. */
+interface Offer { words: string; name: string; about: string }
 /** The commands that begin with that word, and after them, where it begins the message, those that only contain it. */
 function matching(commands: readonly Command[], { typed, from }: { typed: string; from: number }): Command[] {
   const [sign, name] = [typed[0], typed.slice(1).toLowerCase()], at = (command: Command): number => (command.sign ?? "/") === sign ? command.name.toLowerCase().indexOf(name) : -1;
@@ -74,7 +77,17 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
     fetch(`${at}/commands`, { signal: over.signal }).then(async (answer) => { if (answer.ok) setCommands(Commands.parse(await answer.json()).commands); }).catch(() => {});
     return () => { over.abort(); setCommands([]); };
   }, [at, signs, pane.agent?.id, pane.folder]);
-  const word = signs && closed !== draft.text ? begun(draft.text, caret) : null, menu = word ? matching(commands, word) : [];
+  const word = !asked && closed !== draft.text ? begun(draft.text, caret) : null, meant = word?.typed[0] === "@" ? word.typed.slice(1) : null;
+  const [files, setFiles] = useState<readonly string[]>([]);
+  useEffect(() => {
+    if (meant === null) return setFiles([]);
+    const over = new AbortController(), wait = setTimeout(() => {
+      fetch(`${at}/files?${new URLSearchParams({ named: meant })}`, { signal: over.signal }).then(async (answer) => { setFiles(answer.ok ? NamedFiles.parse(await answer.json()).files : []); }).catch(() => {});
+    }, 80);
+    return () => { clearTimeout(wait); over.abort(); };
+  }, [at, meant]);
+  const menu: readonly Offer[] = !word ? [] : meant !== null ? files.map((path) => ({ words: `@${path}`, name: nameOf(path), about: path.slice(0, -nameOf(path).length) }))
+    : matching(commands, word).map((command) => ({ words: written(command), name: written(command), about: command.about }));
   const chosen = Math.min(marked, menu.length - 1);
   // a path is no command, and `/btw` is Ovis's own
   const unknown = word?.from === 0 && menu.length === 0 && commands.length > 0 && /^\/[\p{L}\p{N}_:-]+$/u.test(word.typed) && !"/btw".startsWith(word.typed);
@@ -96,8 +109,8 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
   // a question takes no files, and they must not go out with the message after it
   const attach = (files: Iterable<File>): void => asked ? setRefused(t.why.question) : write(box.current!.value, [...drafts.of(draftKey).files, ...files]);
   const put = (text: string, caret = text.length): void => { box.current!.value = text; write(text); box.current!.focus(); box.current!.setSelectionRange(caret, caret); setCaret(caret); };
-  const choose = (command: Command): void => {
-    const text = box.current!.value, { from, to } = word!, before = text.slice(0, from) + written(command), rest = text.slice(to);
+  const choose = ({ words }: Offer): void => {
+    const text = box.current!.value, { from, to } = word!, before = text.slice(0, from) + words, rest = text.slice(to);
     put(`${before}${rest.startsWith(" ") ? "" : " "}${rest}`, before.length + 1);
   };
 
@@ -190,7 +203,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
     // Enter that ends a syllable or picks a Chinese character. Safari says so only by the number
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (menu.length > 0) {
-      const pick = event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && written(menu[chosen]!) !== draft.text.slice(word!.from, word!.to));
+      const pick = event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && menu[chosen]!.words !== draft.text.slice(word!.from, word!.to));
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
       if (step) setMarked((chosen + step + menu.length) % menu.length);
       else if (pick) choose(menu[chosen]!);
@@ -242,10 +255,10 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
   const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
   return (
     <div className={`composer relative mx-auto w-full max-w-211 flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrop}>
-      {menu.length > 0 && <ul className="absolute inset-x-3 bottom-full z-10 mb-1 max-h-[40vh] overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-pop p-1 shadow-menu" role="listbox" id="commands">{menu.map((command, i) => (
-        <li key={written(command)} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
+      {menu.length > 0 && <ul className="absolute inset-x-3 bottom-full z-10 mb-1 max-h-[40vh] overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-pop p-1 shadow-menu" role="listbox" id="commands">{menu.map((offer, i) => (
+        <li key={offer.words} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
           className="flex min-h-8.5 cursor-pointer items-center gap-3 rounded-lg px-3 aria-selected:bg-hover touch:min-h-11"
-          onMouseDown={(event) => event.preventDefault()} onClick={() => choose(command)}><b className="flex-none font-mono text-sm font-medium text-strong">{written(command)}</b><span className="truncate text-xs text-dim">{command.about}</span></li>
+          onMouseDown={(event) => event.preventDefault()} onClick={() => choose(offer)}><b className="max-w-full flex-none truncate font-mono text-sm font-medium text-strong">{offer.name}</b><span className="truncate text-xs text-dim">{offer.about}</span></li>
       ))}</ul>}
       {unknown && <p className="absolute inset-x-3 bottom-full z-10 mb-1 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-xs text-dim shadow-menu" role="status">{t.noCommand}</p>}
       {offers && <div className="flex gap-2 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">

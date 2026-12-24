@@ -313,6 +313,10 @@ export type AsideAnswer = z.infer<typeof AsideAnswer>;
 export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) })) });
 export type Commands = z.infer<typeof Commands>;
 
+/** GET /v1/panes/:pane/files?named=: the files below its folder that somebody means by these letters, by their paths from there, the likeliest first. */
+export const NamedFiles = z.object({ files: z.array(z.string()) });
+export type NamedFiles = z.infer<typeof NamedFiles>;
+
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
 export const Detail = z.object({ text: z.string() });
 export type Detail = z.infer<typeof Detail>;

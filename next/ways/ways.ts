@@ -395,6 +395,25 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await gone(page.getByRole("button", { name: "Stop" }));
   } },
 
+  "a file is found behind @ by a few letters, anywhere in a message": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const rows = page.getByRole("option");
+    await box(page).fill("이 파일@idem");
+    await see(rows.filter({ hasText: "idempotency.ts" }));
+    await rows.filter({ hasText: "idempotency.ts" }).tap();
+    equal(await box(page).inputValue(), "이 파일@src/lib/idempotency.ts ");
+    equal(await rows.count(), 0);
+    await box(page).fill("mail me@idem");
+    await Bun.sleep(300);
+    equal(await rows.count(), 0);
+    await box(page).fill("see @pay");
+    await see(rows.filter({ hasText: "payments.ts" }));
+    await box(page).press("Enter");
+    equal(await box(page).inputValue(), "see @src/routes/payments.ts ");
+    deepEqual(pc.typed, []);
+  } },
+
   "a long paste comes as a file, Escape stops, and Tab takes the suggestion": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle", suggestion: "run the load test" });

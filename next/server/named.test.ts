@@ -1,0 +1,26 @@
+import { afterAll, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { Named } from "./named.ts";
+
+// not under /tmp: it is a memory disk on the PCs where this runs
+const home = mkdtempSync(join(homedir(), ".next-named-"));
+afterAll(() => rmSync(home, { recursive: true }));
+const write = (...names: string[]): void => { for (const name of names) { mkdirSync(dirname(join(home, name)), { recursive: true }); writeFileSync(join(home, name), ""); } };
+
+it("finds the files somebody means, in a repository without what it ignores, and in any other folder too", async () => {
+  write("shop/src/orders.ts", "shop/src/orders.test.ts", "shop/docs/how to order.md", "shop/node_modules/orders/index.js", "shop/.gitignore", "shop/사과.txt".normalize("NFD"));
+  writeFileSync(join(home, "shop/.gitignore"), "node_modules\n");
+  const folder = join(home, "shop"), plain = new Named();
+  // a plain folder leaves out what nobody wrote by hand
+  expect(await plain.find(folder, "orders")).toEqual(["src/orders.ts", "src/orders.test.ts"]);
+  expect(Bun.spawnSync(["git", "-C", folder, "init", "-q"]).exitCode).toBe(0);
+  const named = new Named();
+  expect(await named.find(folder, "ORDERS.ts")).toEqual(["src/orders.ts", "src/orders.test.ts"]);
+  expect(await named.find(folder, "srcord")).toEqual(["src/orders.ts", "src/orders.test.ts"]);
+  expect((await named.find(folder, "사과")).map((name) => name.normalize("NFC"))).toEqual(["사과.txt"]);
+  expect(await named.find(folder, "")).toEqual([]);
+  expect(await named.find(folder, "nothing like it")).toEqual([]);
+  expect(await named.find(join(home, "gone"), "a")).toEqual([]);
+});
