@@ -32,6 +32,10 @@ export type OtherPc = z.infer<typeof OtherPc>;
 export const Stopped = z.object({ restart: id, panes: z.array(z.object({ pane: id, agent: z.object({ id, name: z.string() }), at: time })) });
 export type Stopped = z.infer<typeof Stopped>;
 
+/** What stands first in the list: a workspace, or the agent of a pane, of the PC `pc` where it is not the one that tells it. `id` is the one today's Ovis has for it. */
+export const Pin = z.object({ pc: z.optional(id), kind: z.enum(["workspace", "pane"]), id, /** Told of an agent that today's Ovis lets nobody close: with the pin it would lose that too. */ locked: z.optional(z.boolean()) });
+export type Pin = z.infer<typeof Pin>;
+
 export const Pc = z.object({
   kind: z.literal("pc"),
   name: z.string(),
@@ -49,6 +53,8 @@ export const Pc = z.object({
   /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
   usage: z.optional(z.nullable(z.boolean())),
   stopped: z.optional(Stopped),
+  /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
+  pins: z.optional(z.array(Pin)),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -285,6 +291,9 @@ export type Seen = z.infer<typeof Seen>;
 /** POST /v1/mute, of a PC this device reaches by itself, which calls for its own panes and for those of the PCs behind it: whether nobody wants to hear of `pane`, by the id today's Ovis has for it, of the PC `pc` where it is not its own. The pane is `quiet` then. */
 export const Mute = z.object({ pane: id, pc: z.optional(id), on: z.boolean() });
 export type Mute = z.infer<typeof Mute>;
+/** POST /v1/pin, of the PC whose `Pc.pins` that is: pins it behind the others, or no more. */
+export const PinChange = z.object({ pin: Pin, on: z.boolean() });
+export type PinChange = z.infer<typeof PinChange>;
 
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
@@ -540,7 +549,8 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
  *           screen, and bytes are counted from 0. `types`: whether this device may type and size it, or only look
  *   typed   so many are typed by now
  *   screen  here begins a whole new screen of this size: the terminal was opened, or its size has changed. `yours`: it has
- *           it because this viewer wants it, and not because another one does or it had it before
+ *           it because this viewer wants it, and not because another one does or it had it before. `theirs`: another
+ *           program on the PC holds it and gives it its size, which nobody here can change meanwhile
  *   shown   and here it is whole. A viewer shows it in one step, and nothing flickers
  *   end     the program is over; or the pane is not there; or somebody else has the terminal now. A connection that closes
  *           without this was lost, and the viewer comes back
@@ -548,7 +558,7 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
 export const TerminalWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("here"), mark: z.string(), typed: z.nullable(z.number()), goes_on: z.boolean(), types: z.boolean() }),
   z.object({ type: z.literal("typed"), bytes: z.number() }),
-  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean() }),
+  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean(), theirs: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("shown") }),
   z.object({ type: z.literal("end"), why: z.enum(["exited", "gone", "taken"]) }),
 ]);
