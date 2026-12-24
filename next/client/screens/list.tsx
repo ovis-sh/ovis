@@ -8,6 +8,7 @@ import { useKey } from "../keys.ts";
 import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { isTrouble, type Sent } from "../outbox.ts";
+import { joins } from "../moves.ts";
 import { Mark, SettingsLink, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { canBegin, isAway, isOn, linkTo, ownOf, panesOf as panesNow, pcOf, shownOf, tabOf, workspacesOf } from "../pcs.ts";
@@ -89,7 +90,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
   const hold = (): void => { clearTimeout(letting.current); setHeld({ busy: busy.map(keyOf), ready: ready.map(keyOf) }); };
   /** A finger often comes back at once, so its rows wait a moment longer. */
   const letGo = (ms: number): void => { clearTimeout(letting.current); letting.current = setTimeout(() => setHeld(null), ms); };
-  const agent = (place: Place) => <li key={keyOf(place)}><a href={linkTo(place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${OPENS} pl-2`}>
+  const agent = (place: Place) => <li key={keyOf(place)} ref={joins}><a href={linkTo(place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${OPENS} pl-2`}>
     <Mark agent={place.pane.agent} tint="text-text" />{/* where the name leaves too little room for what stands behind it, that falls below the line, unseen */}
     <span className="flex h-5 min-w-0 flex-1 flex-wrap items-baseline gap-x-2 overflow-hidden"><span className="title max-w-full truncate leading-5">{place.pane.title}</span><small className="min-w-[4.5em] flex-[1_1_4.5em] truncate text-xs font-normal text-dim touch:sr-only">{[place.pane.topic, nameOf(place.workspace), place.pc.id !== null && place.pc.name].filter((name) => name && name !== place.pane.title).join(" · ")}</small></span>
     {place.pane.since !== undefined && statusOf(place) !== "unknown" && <small className="flex-none text-xs font-normal tabular-nums">{age(now - place.pane.since)}</small>}<State place={place} status={statusOf(place)} sent={sent} />
@@ -145,13 +146,13 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
               const key = `${pc.address}|${workspace.id}`, open = word !== "" || isOpen(key);
               // the one that is open beside the list stays in sight
               const shown = under.filter((other) => open || other.panes.some((pane) => chosen === `${pc.address}|${pane}`));
-              return <li key={workspace.id} className="workspace">
+              return <li key={workspace.id} ref={joins} className="workspace">
                 <div className="relative">
                   {row(pc, workspace, under.filter((other) => !shown.includes(other)), under.length > 0 ? "head" : "top")}
                   {/* as wide as a finger needs, over the edge of the list, with the folder where the other rows have theirs */}
                   {under.length > 0 && <button type="button" className="absolute inset-y-0 left-0 grid w-8.5 place-items-center rounded-md text-dim hover:bg-hover peer-aria-[current]:text-strong touch:-left-2.5 touch:text-text touch:w-11 touch:pl-2.5" aria-label={t.worktreesOf(nameOf(workspace))} aria-expanded={open} onClick={() => fold(key)}>{open ? <FolderOpen size={18} /> : <Folder size={18} />}</button>}
                 </div>
-                {shown.length > 0 && <ul>{shown.map((other) => <li key={other.id} className={TREE}>{row(pc, other, [], "under")}</li>)}</ul>}
+                {shown.length > 0 && <ul>{shown.map((other) => <li key={other.id} ref={joins} className={TREE}>{row(pc, other, [], "under")}</li>)}</ul>}
               </li>;
             })}</ul>}
           </section>;
