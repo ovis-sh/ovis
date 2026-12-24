@@ -62,7 +62,9 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
     look(reader: Reader, history): Look {
       let left = false, painting = false, tail = "", behind = 0;
       /** What it has not read, and how much of that came over an attachment that is no more. */
-      let unread = 0, old = 0, attached: Promise<Channel>;
+      let unread = 0, old = 0;
+      /** What it reads, until `next` begins to show the screen: that is refused where the program is over, and then the rest is still read here. */
+      let attached: Promise<Channel>, next: Promise<Channel> | undefined;
       const end = (why?: "exited"): void => { if (!left) { left = true; reader.end(why); } };
       const took: Took = (kind, payload) => {
         if (kind === CLOSE) return end(EXITED.test(payload.toString()) ? "exited" : undefined);
@@ -80,22 +82,25 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
           painting = !PAINTED.test(seen);
           tail = seen.slice(-8);
           if (!painting) reader.shown();
-        } else if (old || unread < BEHIND) behind = 0;
+        } else if (next || old || unread < BEHIND) behind = 0;
         else if (Date.now() - (behind ||= Date.now()) > BEHIND_MS) {
-          leave();
-          old = unread;
           behind = 0;
-          attach(Math.min(history, FEWER_LINES));
+          next = attach(Math.min(history, FEWER_LINES));
         }
       };
-      const attach = (lines: number): void => {
-        const mine = attached = frames.attach({ terminal, cols: now.columns, rows: now.rows, observe: true, resize_notifications: true, history: lines }, (...frame) => {
-          if (!left && attached === mine) took(...frame);
+      const attach = (lines: number): Promise<Channel> => {
+        const mine: Promise<Channel> = frames.attach({ terminal, cols: now.columns, rows: now.rows, observe: true, resize_notifications: true, history: lines }, (...frame) => {
+          if (mine === next && frame[0] === RESIZE) {
+            leave(attached);
+            [attached, next, old] = [mine, undefined, unread];
+          }
+          if (!left && mine === attached) took(...frame);
         });
-        mine.catch(() => { if (attached === mine) end(); });
+        mine.catch(() => { if (mine === attached) end(); else if (mine === next) next = undefined; });
+        return mine;
       };
-      const leave = (): void => void attached.then((channel) => channel.send(CLOSE), () => {});
-      attach(history);
+      const leave = (one: Promise<Channel> | undefined): void => void one?.then((channel) => channel.send(CLOSE), () => {});
+      attached = attach(history);
       const lost = (): void => end();
       readers.add(lost);
       return {
@@ -108,7 +113,7 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
         leave() {
           left = true;
           readers.delete(lost);
-          leave();
+          for (const one of [attached, next]) leave(one);
         },
       };
     },

@@ -160,12 +160,12 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
   it("shows one who is far behind the screen as it is, and not all that came before", async () => {
     const pane = await shell();
     await using _ = { [Symbol.asyncDispose]: async () => one.leave() };
-    const one = look(terminals, pane, { fit: "always", history: "5000" }, true, 100);
+    const one = look(terminals, pane, { fit: "always", history: "5000" }, true, 300);
     await one.size();
-    // 7 MB, and at most 256 KiB of it in each 100 ms. herdr draws only the cells that change: no digit is in its last word
-    one.type("seq 1 1000000; echo e''nd\r");
+    // 3 MB, and at most 256 KiB of it in each 300 ms. herdr draws only the cells that change: no digit is in its last word
+    one.type("seq 1 450000; echo e''nd\r");
     await one.shows("end");
-    expect(one.bytes).toBeLessThan(5_000_000);
+    expect(one.bytes).toBeLessThan(2_000_000);
   }, 20_000);
 
   it("lets one who may only look do nothing else, and tells them that it is there", async () => {
@@ -242,18 +242,33 @@ it.skipIf(!LIVE_ON_WINDOWS.here)("herdr as on Windows: opens a pane that has all
   one.leave();
 }, 30_000);
 
+it.skipIf(!core.here)("herdr-core: shows one who is far behind the end of a program that is over by then", async () => {
+  await using live = await core.start();
+  const one = look(new Terminals(live.runtime, new Turns()), await live.open(live.root, ["sh"]), { fit: "always" }, true, 300);
+  await one.size();
+  one.type("exec sh -c 'seq 1 450000; echo end'\r");
+  await until(() => one.closed, (code) => code === 1000);
+  expect(one.words.at(-1)).toEqual({ type: "end", why: "exited" });
+  expect(one.text.trimEnd()).toEndWith("end");
+}, 30_000);
+
 it.skipIf(!core.here)("herdr-core: tells a program that asks the colours and the size of a cell of who typed last", async () => {
   await using live = await core.start();
   const terminals = new Terminals(live.runtime, new Turns()), pane = await live.open(live.root, ["sh"]);
   const one = look(terminals, pane, { fit: "always" }), two = look(terminals, pane);
   one.say({ type: "looks", text: "#eeeeee", back: "#102030", cursor: "#ffffff", cell: [9, 21] });
   two.say({ type: "looks", text: "#111111", back: "#fafbfc", cursor: "#000000", cell: [17, 38] });
-  // asks at once, and shows the 34 bytes of the answer; and again after the next key
-  const ask = "printf '\\033]11;?\\033\\\\\\033[16t'";
-  one.type(`stty raw -echo; ${ask}; dd bs=1 count=34 2>/dev/null | cat -v; dd bs=1 count=1 2>/dev/null; ${ask}; exec cat -v\r`);
+  // asks at once, and shows the bytes of the answer; again after the next key, and a second later
+  const ask = (bytes: number): string => `printf '\\033]11;?\\033\\\\\\033[16t'; dd bs=1 count=${bytes} 2>/dev/null | cat -v`;
+  one.type(`stty raw -echo; ${ask(34)}; dd bs=1 count=1 2>/dev/null; ${ask(35)}; sleep 1; ${ask(35)}\r`);
   await two.shows("^[]11;rgb:1010/2020/3030^[\\^[[6;21;9t");
   two.type("!");
   await two.shows("^[]11;rgb:fafa/fbfb/fcfc^[\\^[[6;38;17t");
+  // who has the size does not take that back by a change of its own
+  one.say({ type: "size", columns: 80, rows: 24 });
+  one.say({ type: "looks", text: "#eeeeee", back: "#000000", cursor: "#ffffff", cell: [9, 21] });
+  two.say({ type: "looks", text: "#111111", back: "#a0b0c0", cursor: "#000000", cell: [17, 38] });
+  await two.shows("^[]11;rgb:a0a0/b0b0/c0c0^[\\^[[6;38;17t");
   one.leave();
   two.leave();
 }, 30_000);

@@ -22,15 +22,20 @@ const replies = all["quickReplies"];
 // a key of its own: `true` in the record was the old default, and only `false` was somebody's choice
 const enter = saved("ovis:enter-sends");
 
+const own = all["shortcutOverrides"];
+
 const touch = matchMedia("(pointer: coarse)").matches;
 
 export const settings = {
   // the oldest records name a palette and no theme: Ovis was dark then
   theme: oneOf("theme", ["dark", "light"]) ?? ("palette" in all && !("theme" in all || "darkTheme" in all || "lightTheme" in all) ? "dark" : null),
   language: oneOf("language", ["en", "ko", "ja", "zh"]),
+  pcLoad: saved("ovis:pc-load") !== false,
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
   /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
   quickReplies: Array.isArray(replies) ? replies.filter((text): text is string => typeof text === "string" && text.trim() !== "") : null,
+  /** The keys somebody chose for themselves, by the old client's names; null where they want none. */
+  keys: Object.fromEntries(Object.entries(typeof own === "object" && own !== null ? own : {}).filter((key): key is [string, string | null] => key[1] === null || typeof key[1] === "string")) as Readonly<Record<string, string | null | undefined>>,
   chatFontSize: typeof size === "number" && size >= 9 && size <= 40 ? size : null,
 };
 
