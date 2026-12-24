@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ClipboardPaste, CornerDownLeft, Delete, Eraser, History, Keyboard, KeyboardOff, Lock, Move, Paperclip, TextCursorInput, TextQuote, Trash2 } from "lucide-react";
 import { type MouseEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { clearSentHistory, createKeyRepeat, isRepeatableKeyBarItem, type KeyBarItem, keyBarItemId, keyBarItemLabel, sentHistory, subscribeSentHistory } from "../../../packages/terminal/index.ts";
+import { clearSentHistory, createKeyRepeat, isRepeatableKeyBarItem, type KeyBarItem, keyBarItemId, keyBarItemLabel, sentHistory, type StickyModifiers, subscribeSentHistory } from "../../../packages/terminal/index.ts";
 import { settings } from "../settings.ts";
 import { t } from "../words.ts";
 import type { Shown, TerminalBox } from "./box.ts";
@@ -16,6 +16,8 @@ const ICONS: Readonly<Record<string, ReactNode>> = {
   ArrowUp: <ChevronUp size={18} />, ArrowDown: <ChevronDown size={18} />, ArrowLeft: <ChevronLeft size={18} />, ArrowRight: <ChevronRight size={18} />,
 };
 const CTRL = { ctrl: true, alt: false, shift: false };
+/** Keys with a name that type a letter all the same. */
+const LETTERS: ReadonlySet<string> = new Set(["pipe", "tilde", "slash"]);
 
 /** A key leaves the focus, and with it the keyboard, where they are. */
 const stay = (event: MouseEvent | PointerEvent): void => event.preventDefault();
@@ -119,6 +121,11 @@ export function KeyBar({ box, shown, pc, does }: { box: TerminalBox; shown: Show
   const enter = (): void => does.answer ? does.answer() : box.press("Enter");
   /** No text is an answer to a question for a password. */
   const say = (act: () => void) => (): void => does.answer ? box.note(t.asksSecret) : act();
+  /** Nor is a letter, which belongs into the field with the rest of it. */
+  const press = (...steps: readonly { key: string; modifiers?: StickyModifiers | undefined }[]): void => {
+    if (does.answer && steps.some(({ key, modifiers: { ctrl, alt } = box.shown().latch.held }) => (key.length === 1 || LETTERS.has(key)) && !ctrl && !alt)) return box.note(t.asksSecret);
+    for (const { key, modifiers } of steps) box.press(key, modifiers);
+  };
   /** Held down, a key has with each step what was held for it. */
   const again = (item: Extract<KeyBarItem, { type: "key" }>): Partial<Parameters<typeof Key>[0]> =>
     isRepeatableKeyBarItem(item) ? { again: () => box.press(item.key, item.modifiers ?? box.shown().latch.held), ended: () => { if (!item.modifiers) box.pressed(); } } : {};
@@ -127,12 +134,12 @@ export function KeyBar({ box, shown, pc, does }: { box: TerminalBox; shown: Show
     const cap = named ? <span className="max-w-36 truncate px-1">{item.label}</span> : null;
     switch (item.type) {
       case "key": return <Key key={id} name={id} label={named || t.keys[item.key] ? t.pressKey(item.modifiers ? keyBarItemLabel({ type: "key", key: item.key, modifiers: item.modifiers }) : t.keys[item.key] ?? item.key) : undefined}
-        act={() => { if (item.key === "Enter" && !item.modifiers) enter(); else box.press(item.key, item.modifiers); }} {...again(item)}>{cap ?? (item.modifiers ? null : ICONS[item.key]) ?? keyBarItemLabel(item)}</Key>;
+        act={() => { if (item.key === "Enter" && !item.modifiers) enter(); else press(item); }} {...again(item)}>{cap ?? (item.modifiers ? null : ICONS[item.key]) ?? keyBarItemLabel(item)}</Key>;
       case "modifier": {
         const { modifier } = item, held = shown.latch.held[modifier], locked = shown.latch.locked[modifier], name = { ctrl: "Ctrl", alt: "Alt", shift: "Shift" }[modifier];
         return <Key key={id} name={id} label={locked ? t.keyLocked(name) : name} pressed={held} act={() => box.hold(modifier)}>{name}{locked && <Lock size={8} className="absolute bottom-0.5 text-accent" />}</Key>;
       }
-      case "steps": return <Key key={id} name={id} label={t.pressKey(keyBarItemLabel({ type: "steps", steps: item.steps }))} act={() => { for (const step of item.steps) box.press(step.key, step.modifiers); }}>{cap ?? keyBarItemLabel(item)}</Key>;
+      case "steps": return <Key key={id} name={id} label={t.pressKey(keyBarItemLabel({ type: "steps", steps: item.steps }))} act={() => press(...item.steps)}>{cap ?? keyBarItemLabel(item)}</Key>;
       case "text": return <Key key={id} name={id} label={item.enter ? t.sendText(item.text) : t.typeText(item.text)} act={say(() => { if (item.enter) box.view.send(item.text); else if (does.line) does.toWrite(item.text); else box.view.type(item.text); })}>{cap ?? <span className="max-w-36 truncate px-1">{keyBarItemLabel(item)}</span>}</Key>;
       case "panel": {
         const [icon, label] = { arrows: [<Move size={18} />, t.arrowPad] as const, replies: [<TextQuote size={18} />, t.replies] as const, history: [<History size={18} />, t.sentBefore] as const }[item.panel];
