@@ -28,22 +28,30 @@ export function look(address: string, pane: string, hear: (words: Words) => void
 /** Tells the PCs which chats somebody sees, once more whenever the page is hidden or seen again. */
 export function say(): void { for (const one of open) one.say(); }
 
+/** A stream that is open or asked for. `told` is what its PC heard last of the chats on the screen, `texts` what it has told of each, which it goes on from. */
+interface Told { name: string; open: boolean; told: string; said: Promise<unknown>; hears: Map<string, (words: Words) => void>; texts: Map<string, string> }
+
 /** What the agents of the PC at an address write, and those of the PCs behind it, as its stream of events tells it. */
 export class Writings {
-  /** The stream that is open or asked for. `told` is what its PC heard last of the chats on the screen, `texts` what it has told of each, which it goes on from. */
-  #stream: { name: string; open: boolean; told: string; said: Promise<unknown>; hears: Map<string, (words: Words) => void>; texts: Map<string, string> } | null = null;
+  #stream: Told | null = null;
   /** The name of the last one that was open. */
   #before = "";
+  /** The one that was asked for beside the one that is read. */
+  #beside: Told | null = null;
   #due = false;
 
   constructor(private readonly at: string) {}
 
   /** Another stream is asked for with what this answers: nothing that was said to the last one counts for it. */
-  begins(): string {
-    const name = Math.random().toString(36).slice(2);
-    this.#stream = { name, open: false, told: body(name, []), said: Promise.resolve(), hears: new Map(), texts: new Map() };
-    return `reader=${name}&before=${this.#before}`;
+  begins(beside: boolean): string {
+    const name = Math.random().toString(36).slice(2), stream: Told = { name, open: false, told: body(name, []), said: Promise.resolve(), hears: new Map(), texts: new Map() };
+    if (beside) this.#beside = stream;
+    else this.#stream = stream;
+    // the PC forgets that one
+    return `reader=${name}${beside ? "" : `&before=${this.#before}`}`;
   }
+  /** The one beside it is read from now on. */
+  turned(): void { this.#stream = this.#beside; }
   /** It has spoken, so its PC knows the name. */
   opened(): void {
     if (!this.#stream || this.#stream.open) return;

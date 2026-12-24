@@ -1,5 +1,10 @@
 /** A PC says something on GET /v1/events every 3 seconds; one this quiet is gone, though nobody was told. */
 const SILENT_MS = 8_000;
+/**
+ * One this quiet is asked once more, beside the stream there is: what it says may only wait behind a large file that comes
+ * over the same connection. Whichever speaks first is read on.
+ */
+const QUIET_MS = 5_000;
 /** How much longer a bad network may take until the first word. */
 const REACH_MS = 12_000;
 /** So long an event may be: whoever sends more without an end is no PC. */
@@ -9,32 +14,34 @@ interface Reader {
   /** It said something, if only that it is still there. */
   word?(): void;
   event(said: unknown): void;
+  /** What follows comes from the one that was asked for last, `beside` the one before, which is over. */
+  turned?(): void;
   /** It ended, with the answer that was given in its place or without one, and is soon begun again. */
   end(answer: Response | null): void;
 }
 
 /** GET /v1/events of a PC, read from its beginning and begun again whenever it ends or falls silent, until it is closed. */
 export class Stream {
-  #open: AbortController | undefined;
+  #cut = (): void => {};
   /** When it last said something; 0 between two. */
   #heard = 0;
   #closed = false;
   #goOn = (): void => {};
 
-  constructor(private readonly ask: (signal: AbortSignal) => Promise<Response>, private readonly reader: Reader, private readonly retryMs = 2_000) { void this.#run(); }
+  constructor(private readonly ask: (signal: AbortSignal, beside: boolean) => Promise<Response>, private readonly reader: Reader, private readonly retryMs = 2_000) { void this.#run(); }
 
   /** Begins it again at once, unless it spoke just now. */
   wake(): void {
     if (Date.now() - this.#heard < SILENT_MS / 2) return;
     this.#goOn();
-    this.#open?.abort();
+    this.#cut();
   }
 
   /** Nothing is told any more. */
   close(): void {
     this.#closed = true;
     this.#goOn();
-    this.#open?.abort();
+    this.#cut();
   }
 
   async #run(): Promise<void> {
@@ -42,7 +49,7 @@ export class Stream {
       // also a wake that ends the stream spares the wait after it
       const woken = new Promise<void>((resolve) => { this.#goOn = resolve; });
       let live = 0;
-      const answer = await this.#read(() => { live ||= Date.now(); }).catch((error: unknown) => { if (!this.#closed) console.warn(error); return null; });
+      const answer = await this.#read(() => { live ||= Date.now(); });
       if (this.#closed) return;
       this.reader.end(answer);
       // one that was cut is mostly there again at once
@@ -52,31 +59,59 @@ export class Stream {
     }
   }
 
-  async #read(live: () => void): Promise<Response | null> {
-    const open = this.#open = new AbortController();
-    const silence = setInterval(() => { if (Date.now() - this.#heard > SILENT_MS) open.abort(); }, 1_000);
-    this.#heard = Date.now() + REACH_MS;
-    try {
-      const answer = await this.ask(open.signal);
+  #read(live: () => void): Promise<Response | null> {
+    const lines = new Set<AbortController>();
+    let over!: (answer: Response | null) => void;
+    const ended = new Promise<Response | null>((resolve) => { over = resolve; });
+    /** The one that is read. */
+    let first: AbortController | undefined;
+    const keep = (line?: AbortController): void => { for (const other of lines) if (other !== line) { lines.delete(other); other.abort(); } };
+    const end = (answer: Response | null): void => {
+      clearInterval(silence);
+      keep();
+      this.#heard = 0;
+      over(answer);
+    };
+    const listen = async (line: AbortController): Promise<Response | null> => {
+      const answer = await this.ask(line.signal, line !== first);
       if (!answer.ok || !answer.body) return answer;
       const reader = answer.body.getReader(), decoder = new TextDecoder();
       for (let text = ""; ;) {
         const { done, value } = await reader.read();
-        if (done || this.#closed) return null;
+        if (done || !lines.has(line)) return null;
         this.#heard = Date.now();
+        if (line === first) keep(line);
         this.reader.word?.();
         const parts = (text + decoder.decode(value, { stream: true })).split("\n\n");
         text = parts.pop()!;
         if (text.length > MOST) return null;
         for (const part of parts) if (part.startsWith("data: ")) {
+          if (line !== first) {
+            keep(first = line);
+            this.reader.turned?.();
+          }
           live();
           this.reader.event(JSON.parse(part.slice("data: ".length)));
         }
       }
-    } finally {
-      clearInterval(silence);
-      open.abort();
-      this.#heard = 0;
-    }
+    };
+    const begin = async (): Promise<void> => {
+      const line = new AbortController();
+      lines.add(line);
+      first ??= line;
+      const answer = await listen(line).catch((error: unknown) => { if (lines.has(line)) console.warn(error); return null; });
+      line.abort();
+      // another one may still speak
+      if (lines.delete(line) && !lines.size) end(answer);
+    };
+    const silence = setInterval(() => {
+      const quiet = Date.now() - this.#heard;
+      if (quiet > SILENT_MS) end(null);
+      else if (quiet > QUIET_MS && lines.size === 1) void begin();
+    }, 1_000);
+    this.#heard = Date.now() + REACH_MS;
+    this.#cut = () => { if (lines.size) end(null); };
+    void begin();
+    return ended;
   }
 }

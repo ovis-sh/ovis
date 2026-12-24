@@ -84,6 +84,33 @@ it("connects at once when the page is looked at again, after a failure and after
   expect(asked).toBe(3);
 });
 
+it("asks a PC that is quiet once more beside its stream, and reads on whichever speaks first", async () => {
+  const lines: { say: (text: string) => void; reader: string | null; before: string | null; cut: boolean }[] = [];
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: ({ url, signal }) => new Response(new ReadableStream({ start(controller) {
+    const asked = new URL(url).searchParams, line = { say: (text: string) => controller.enqueue(new TextEncoder().encode(text)), reader: asked.get("reader"), before: asked.get("before"), cut: false };
+    lines.push(line);
+    signal.addEventListener("abort", () => { line.cut = true; });
+    // the head of an answer comes with its first part
+    line.say(lines.length === 1 ? data({ type: "all", entities: [pc, pane] }) : " ");
+  } })) });
+  const until = opened(server.url.origin, 3_600_000), shown: string[] = [], data = line, quiet = async (count: number) => { setSystemTime(Date.now() + 5_500); while (lines.length < count) await Bun.sleep(1); };
+  await until((view) => view.connection === "live");
+  connection!.subscribe(() => { shown.push(connection!.views()[0]!.connection); });
+  await quiet(2);
+  // the PC is to know the first one still
+  expect(lines.map(({ before }) => before)).toEqual(["", null]);
+  lines[0]!.say(":\n\n");
+  while (!lines[1]!.cut) await Bun.sleep(1);
+  lines[0]!.say(data({ type: "change", put: [{ ...pane, status: "blocked" }], gone: [] }));
+  await until(({ entities }) => (entities.get("pane:p") as Pane).status === "blocked");
+  await quiet(3);
+  lines[2]!.say(`\n\n${data({ type: "all", entities: [pc] })}`);
+  await until(({ entities }) => entities.size === 1);
+  while (!lines[0]!.cut) await Bun.sleep(1);
+  expect(new Set(shown)).toEqual(new Set(["live"]));
+  expect(lines).toHaveLength(3);
+});
+
 it("shows each PC behind the first as that one tells of it, and only a longer loss", async () => {
   let say!: (event: Event) => void;
   server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: ({ url }) => {
