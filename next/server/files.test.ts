@@ -100,6 +100,15 @@ it("makes a file or a folder below the pane's folder, with those on the way to i
   expect(await Promise.all(["src", "..", ".git"].map(async (path) => (await files.read(path, shop)).headers.get("allow")))).toEqual(["GET, PUT", "GET", "GET"]);
 });
 
+it("makes a folder for new work without a pane, also in one's own folder, and nothing among keys or in Git's", async () => {
+  await files.make(join(home, "new/app"), null, "folder");
+  await files.make("~/.hidden", null, "folder");
+  expect([statSync(join(home, "new/app")).isDirectory(), existsSync(join(home, ".hidden"))]).toEqual([true, true]);
+  for (const [path, what, code] of [[join(home, "new"), "folder", "exists"], [join(home, "a.md"), "file", "outside"], ["app", "folder", "invalid"], [join(home, ".ssh/more"), "folder", "secret"], [join(shop, ".git/more"), "folder", "outside"]] as const) {
+    expect([path, await why(files.make(path, null, what))]).toEqual([path, code]);
+  }
+});
+
 it("answers over /v1 with the tag to save with, refuses a stale one with the new tag, and other pages altogether", async () => {
   const none = (): never => { throw new Error("Only files"); };
   const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, change: none, open: none, watched: none, seen: none, running: async () => ({ folder: shop, processes: [], session: null }) };

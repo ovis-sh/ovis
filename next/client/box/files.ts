@@ -90,7 +90,7 @@ export async function save(pc: string, pane: string, path: string, text: string,
 }
 
 /** Makes an empty file, or a folder, and those on the way to it, where nothing of this name is; answers why not. */
-export async function make(pc: string, pane: string, path: string, folder: boolean): Promise<string | null> {
+export async function make(pc: string, pane: string | null, path: string, folder: boolean): Promise<string | null> {
   const answer = await fetch(urlOf(pc, pane, path, folder ? { folder: "" } : {}), { method: "PUT", headers: { "if-none-match": "*" } });
   return answer.ok ? null : await whyOf(answer);
 }

@@ -155,7 +155,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         throw revoked();
       }
       if (request.headers.get("if-none-match") === "*") {
-        const etag = await files.make(path, folder, asked.has("folder") ? "folder" : "file", access.signal);
+        const etag = await files.make(path, pane === null ? null : folder, asked.has("folder") ? "folder" : "file", access.signal);
         named.forget();
         return new Response(null, { status: 201, headers: etag ? { etag } : {} });
       }

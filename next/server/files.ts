@@ -111,17 +111,17 @@ export class Files {
     return await saved;
   }
 
-  /** Makes an empty file, or a folder, where nothing stands yet, with the folders on the way to it, and answers the tag of a file. Only below the pane's folder, as for an edit. */
-  async make(path: string, folder: string, what: "file" | "folder", access?: AbortSignal): Promise<string | null> {
-    const named = placeOf(path, folder), missing = [basename(named)];
-    if (WINDOWS) await onThisPc(named, folder);
+  /** Makes an empty file, or a folder, where nothing stands yet, with the folders on the way to it, and answers the tag of a file. Only below the pane's folder, as for an edit. Without a pane, `folder` null, a folder for new work may be made anywhere but in Git's own. */
+  async make(path: string, folder: string | null, what: "file" | "folder", access?: AbortSignal): Promise<string | null> {
+    const named = placeOf(path, folder ?? ""), missing = [basename(named)];
+    if (WINDOWS) await onThisPc(named, folder ?? "");
     let above = dirname(named);
     for (; dirname(above) !== above && !await lstat(above).catch(() => null); above = dirname(above)) missing.unshift(basename(above));
-    const real = join(await this.reach(above, folder), ...missing), parent = dirname(real);
+    const real = join(await this.reach(above, folder ?? ""), ...missing), parent = dirname(real);
     if (isSecret(named) || (await namesOf(real)).some(isSecret)) throw secret();
     // Windows writes some names as others, and some of them are devices
     if (WINDOWS && missing.some((name) => /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name))) throw new Refused(400, "invalid", "Windows has no such name");
-    if (!await this.#editable(real, folder)) throw new Refused(403, "outside", "Only below the pane's folder something can be made");
+    if (folder === null ? what === "file" || await isGits(real) : !await this.#editable(real, folder)) throw new Refused(403, "outside", "Only below the pane's folder something can be made");
     if (access?.aborted) throw revoked();
     try {
       if (missing.length > 1) await mkdir(parent, { recursive: true });
@@ -167,7 +167,7 @@ export class Files {
     // an agent's folder may be gone while its terminal is still there
     if (own === null) return false;
     const above = await Promise.all(homes().map(async (home) => inside(own, await realpath(home).catch(() => home))));
-    return own !== real && inside(own, real) && !above.includes(true) && !(await namesOf(real)).some((name) => parts(name).includes(".git"));
+    return own !== real && inside(own, real) && !above.includes(true) && !await isGits(real);
   }
 
   /** Opens the file that stands at `real`: one with a second name may be a secret by that, and a pipe or a device is none. */
@@ -185,6 +185,9 @@ export class Files {
     }
   }
 }
+
+/** In Git's own folder. */
+const isGits = async (path: string): Promise<boolean> => (await namesOf(path)).some((name) => parts(name).includes(".git"));
 
 /** What a person wrote as a path, from its root. */
 function placeOf(path: string, folder: string): string {
