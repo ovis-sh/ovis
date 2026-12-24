@@ -33,8 +33,8 @@ export async function changeCore(
       throw new Error("The terminals it started would close with it. Close those first");
     }
   };
-  const end = async (panes: readonly string[]): Promise<void> => {
-    mayEnd(panes);
+  const end = async (panes: readonly string[]): Promise<void> => { mayEnd(panes); await kill(panes); };
+  const kill = async (panes: readonly string[]): Promise<void> => {
     await each(panes, async (terminal) => {
       // one that was started to leave nothing behind (`--rm`) is gone by the time herdr-core would answer
       const left = await ask("terminal.kill", { terminal }).catch((error: unknown) => { if (error instanceof Refusal && error.kind === "not_found") return null; throw error; });
@@ -123,9 +123,9 @@ export async function changeCore(
       const workspace = spaceOf(change.workspace);
       mayEnd(workspace.panes);
       // Windows moves no folder that a terminal is in
-      await remove(workspace, change, seen, process.platform === "win32" ? () => end(workspace.panes) : async () => {});
+      await remove(workspace, change, look, process.platform === "win32" ? () => kill(workspace.panes) : async () => {});
       // with what was opened there meanwhile
-      await end((await look()).workspaces.find(({ id }) => id === workspace.id)?.panes ?? []);
+      await kill((await look()).workspaces.find(({ id }) => id === workspace.id)?.panes ?? []);
       break;
     }
     case "split": {

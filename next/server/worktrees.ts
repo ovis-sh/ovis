@@ -91,25 +91,33 @@ export async function open(workspace: Workspace, path: string, workspaces: reado
 
 /**
  * Deletes the checkout of a workspace, but for `force` none with changes that are saved nowhere else. It is moved aside in
- * one step and is deleted there, as by today's Ovis: git would stop halfway where a program still writes into it. `close`
- * comes before that.
+ * one step and is deleted there, as by today's Ovis: git would stop halfway where a program still writes into it. `look`
+ * tells what is open just before that, and `close` comes then.
  */
-export async function remove(workspace: Workspace, { folder, force }: Extract<Change, { do: "delete_worktree" }>, { workspaces, panes }: Pick<Reading, "workspaces" | "panes">, close: () => Promise<void>): Promise<void> {
-  const { root, all } = await repositoryOf(folderOf(workspace)), at = all.findIndex(({ path }) => path === folder);
-  if (at < 1 || !isIn(folder, await real(folderOf(workspace)))) throw new Error(`${workspace.name} is not on a worktree at ${folder} any more`);
+export async function remove(workspace: Workspace, { folder, force }: Extract<Change, { do: "delete_worktree" }>, look: () => Promise<Pick<Reading, "workspaces" | "panes">>, close: () => Promise<void>): Promise<void> {
+  const { id, all } = await repositoryOf(folderOf(workspace)), at = all.findIndex(({ path }) => path === folder), own = await checkoutOf(folder);
+  if (at < 1 || !own || !isIn(folder, await real(folderOf(workspace)))) throw new Error(`${workspace.name} is not on a worktree at ${folder} any more`);
+  const within = all.find(({ path, gone }) => path !== folder && !gone && isIn(folder, path));
+  if (within) throw new Error(`Another worktree is inside it, at ${within.path}. Delete that first`);
+  const there = (name: string): Promise<boolean> => stat(join(own.git, name)).then(() => true, () => false);
+  if (await there("locked") || dirname(own.git) !== join(id, "worktrees")) throw new Error(`Git keeps the worktree at ${folder} locked`);
+  if (!force) {
+    if (await git(folder, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"])) throw new Refusal(`'${folder}' contains modified or untracked files`);
+    // what was committed in a submodule may be kept only there
+    if (await there("modules") || /^160000 /m.test(await git(folder, ["ls-files", "--stage"]))) throw new Error(`There are Git submodules in ${folder}, and what was committed in them may be nowhere else`);
+  }
+  const { workspaces, panes } = await look();
   const inside = new Set((await Promise.all(panes.map(async (pane) => isIn(folder, await real(pane.folder)) ? [pane.id] : []))).flat());
   const others = await Promise.all(workspaces.filter(({ id }) => id !== workspace.id).map(async (one) => one.panes.some((pane) => inside.has(pane)) || (one.folder && isIn(folder, await real(one.folder))) ? [one.name] : []));
   // they would be left in a folder that is gone
   if (others.flat().length > 0) throw new Error(`${folder} is also open in ${others.flat().join(", ")}. Close that first`);
-  const within = all.find(({ path, gone }) => path !== folder && !gone && isIn(folder, path));
-  if (within) throw new Error(`Another worktree is inside it, at ${within.path}. Delete that first`);
-  if (!force && await git(folder, ["status", "--porcelain", "--ignore-submodules=none"])) throw new Refusal(`'${folder}' contains modified or untracked files`);
-  // what a submodule has committed is kept only there: git refuses that itself
-  if (!force && await stat(join((await checkoutOf(folder))!.git, "modules")).catch(() => null)) return void await git(root, ["worktree", "remove", "--", folder]);
   await close();
   const aside = join(dirname(folder), `.ovis-trash-${process.pid}-${crypto.randomUUID()}`);
   await rename(folder, aside);
-  // git forgets one whose folder is gone, but none that somebody locked
-  try { await git(root, ["worktree", "remove", "--", folder]); } catch (error) { await rename(aside, folder); throw error; }
+  // what git knows of it. Git itself would refuse where a program has made the folder again by now
+  try { await rm(own.git, { recursive: true }); } catch (error) {
+    await rename(aside, folder).catch(() => { throw new Error(`Git still lists the worktree. Its files are at ${aside}`, { cause: error }); });
+    throw error;
+  }
   void rm(aside, { recursive: true, force: true }).catch(() => {});
 }

@@ -56,7 +56,7 @@ export async function checkoutOf(folder: string): Promise<Checkout | null> {
     for (const git of [join(top, ".git"), await named(top)]) {
       if (!git || await firstLine(join(git, "HEAD")) === null) continue;
       const common = await firstLine(join(git, "commondir")), own = common === null ? git : resolve(git, common);
-      return { top, git, repo: { id: await realpath(own).catch(() => own), linked: common !== null } };
+      return { top, git: await realpath(git).catch(() => git), repo: { id: await realpath(own).catch(() => own), linked: common !== null } };
     }
     if (top === dirname(top)) return null;
   }
