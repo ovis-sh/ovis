@@ -5,7 +5,7 @@ import { ask as askOne } from "./ask.ts";
 import { find } from "./herdr-find.ts";
 import { attaching, controlling, sizeOf } from "./herdr-holds.ts";
 import { herdrTerminal } from "./herdr-terminal.ts";
-import { pasted, type Runtime } from "./runtime.ts";
+import { Homes, pasted, type Runtime } from "./runtime.ts";
 import type { Grid } from "./terminal.ts";
 
 const text = z.nullish(z.string());
@@ -100,6 +100,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       throw new Error("The workspaces of its worktrees would close with it. Close those first");
     }
   };
+  const places = new Homes();
   const layout = async (pane_id: string) => Layout.parse(await ask("pane.layout", { pane_id })).layout;
   return {
     kind: "herdr",
@@ -115,7 +116,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
             tabs: tabs.filter((tab) => tab.workspace_id === id).map((tab) => tab.tab_id),
             front: layouts.find(({ tab_id }) => tab_id === active_tab_id)?.focused_pane_id ?? undefined,
             // herdr knows the checkouts it opened as such. Of the others the shell's folder counts: a program may have gone into another one
-            folder: worktree?.checkout_path ?? (own[0]?.cwd || undefined),
+            folder: worktree?.checkout_path ?? (places.of(id, own.map(({ cwd }) => cwd || "")) || undefined),
             repo: worktree ? { id: worktree.repo_key, linked: worktree.is_linked_worktree } : undefined,
           };
         }),
@@ -129,7 +130,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           const folder = pane.foreground_cwd || pane.cwd || "", runs = agents.find(({ pane_id }) => pane_id === pane.pane_id);
           return {
             kind: "pane", id: pane.pane_id, agent, status: pane.agent_status, folder,
-            given: pane.label || null, titled: pane.title || pane.terminal_title || null, terminal: `${runs?.terminal_id}.${runs?.agent_session?.value}`,
+            given: pane.label || null, ...pane.label ? { named: true as const } : {}, titled: pane.title || pane.terminal_title || null, terminal: `${runs?.terminal_id}.${runs?.agent_session?.value}`,
             ...agent && pane.scroll?.max_offset_from_bottom === 0 ? { whole: true } : {},
           };
         })),

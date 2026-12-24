@@ -1,5 +1,6 @@
 import { expect, it } from "bun:test";
 import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentOf } from "../agents/index.ts";
 import { panesIn } from "../protocol/shape.ts";
@@ -63,10 +64,16 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs,
   expect(await change({ do: "place_tab", tab: tabs[1]!, before: tabs[0]! })).toBe("Logsd (a|60(b/30c))");
   expect(await change({ do: "place_tab", tab: tabs[1]!, before: null })).toBe("(a|60(b/30c)) Logsd");
   expect(await runtime.change({ do: "place_tab", tab: tabs[1]!, before: "gone" }).then(() => null, (error: Error) => error.message)).not.toBeNull();
+  // the workspace works where it did, whichever tab is its first now
+  const elsewhere = await runtime.change({ do: "new_tab", workspace, folder: tmpdir() }), folder = async () => (await runtime.read()).workspaces[0]!.folder, before = await folder();
+  const own = (await runtime.read()).tabs.find(({ shape }) => panesIn(shape).includes(elsewhere!))!.id;
+  await runtime.change({ do: "place_tab", tab: own, before: tabs[0]! });
+  expect([(await runtime.read()).workspaces[0]!.tabs[0], await folder()]).toEqual([own, before]);
+  await runtime.change({ do: "close_tab", tab: own });
   await change({ do: "name_workspace", workspace, name: "Till" });
   expect((await runtime.read()).workspaces[0]!.name).toBe("Till");
 
-  const given = async () => (await runtime.read()).panes.find(({ id }) => id === first)!.given;
+  const given = async () => { const pane = (await runtime.read()).panes.find(({ id }) => id === first)!; expect(pane.named === true).toBe(pane.given === "Main"); return pane.given; };
   await change({ do: "name", pane: first, name: "Main" });
   expect(await given()).toBe("Main");
   await change({ do: "name", pane: first, name: "" });

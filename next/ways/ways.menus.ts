@@ -125,16 +125,25 @@ export const MENU_WAYS: Ways = {
     await entry(page, "Move tab right").click();
     await menuOf(page, row(page, "tab", "retry-tab"));
     await entry(page, "Move tab left").click();
+    // a tab that stands beside the one that started it has no place of its own
+    pc.put({ kind: "tab", id: "export-tab", name: null, shape: { pane: "export" }, alone: null, fixed: true });
+    await until(async () => { const said = await menuOf(page, row(page, "tab", "export-tab")); await page.keyboard.press("Escape"); return !said.includes("Move tab left"); });
+    await menuOf(page, row(page, "tab", "pay-tab"));
+    await entry(page, "Move tab right").click();
     ok(!(await menuOf(page, row(page, "pane", "pay"))).includes("Clear pane name"));
     await page.keyboard.press("Escape");
     await row(page, "tab", "retry-tab").click();
     await menuOf(page, row(page, "pane", "retry"));
     await entry(page, "Clear pane name").click();
-    await until(() => pc.layouts.length === 4);
-    await row(page, "tab", "retry-tab").click({ button: "middle" });
     await until(() => pc.layouts.length === 5);
+    // in the field of its name that button pastes
+    await row(page, "tab", "retry-tab").getByRole("link").dblclick();
+    await row(page, "tab", "retry-tab").getByRole("textbox").click({ button: "middle" });
+    await page.keyboard.press("Escape");
+    await row(page, "tab", "retry-tab").getByRole("link").click({ button: "middle", clickCount: 2 });
+    await until(() => pc.layouts.length === 6);
     deepEqual(pc.layouts, [
-      { do: "name_workspace", workspace: "checkout", name: "till" }, { do: "place_tab", tab: "pay-tab", before: "retry-tab" }, { do: "place_tab", tab: "retry-tab", before: "export-tab" },
+      { do: "name_workspace", workspace: "checkout", name: "till" }, { do: "place_tab", tab: "pay-tab", before: "retry-tab" }, { do: "place_tab", tab: "retry-tab", before: "export-tab" }, { do: "place_tab", tab: "pay-tab", before: null },
       { do: "name", pane: "retry", name: "" }, { do: "close_tab", tab: "retry-tab" },
     ]);
     equal(page.context().pages().length, 1);

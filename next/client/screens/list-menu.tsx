@@ -4,7 +4,7 @@ import { panesIn } from "../../protocol/shape.ts";
 import type { Tab, Workspace } from "../../protocol/v1.ts";
 import { AskedMenu, type Subject, useAsked } from "../asked.tsx";
 import type { PcView } from "../pc.ts";
-import { linkToNew, paneOf, tabOf, workspacesOf } from "../pcs.ts";
+import { linkToNew, paneOf, tabOf, tabsOf, workspacesOf } from "../pcs.ts";
 import { Rename } from "../rename.tsx";
 import { HOME } from "../way.ts";
 import { t } from "../words.ts";
@@ -29,7 +29,8 @@ export function ListMenu({ pcs, chosen, isOpen, fold }: { pcs: readonly PcView[]
     const begin = { icon: Bot, label: words.newAgentTab, href: linkToNew(pc, workspace.id) };
     if (kind === "workspace") return { title: nameOf(workspace), place: <span className="font-mono">{[workspace.branch, workspace.folder].filter(Boolean).join(" · ")}</span>, choices: [
       begin,
-      ...workspace.loose ? [] : [{ icon: Pencil, label: words.renameWorkspace, act: () => rename(workspace) }],
+      // nor is it named here where somebody else says which tab a terminal is in
+      ...workspace.loose || tabsOf(pc, workspace).every(({ fixed }) => fixed) ? [] : [{ icon: Pencil, label: words.renameWorkspace, act: () => rename(workspace) }],
       { icon: History, label: words.earlier, href: `${linkToNew(pc, workspace.id)}/earlier` },
       ...workspace.loose ? [] : [{ icon: X, label: under.length > 0 ? words.closeGroup : t.closeWorkspace, ends: true as const, act: () => setCloses(key) }],
       ...under.length > 0 && isOpen ? [{ icon: isOpen(key) ? ChevronDown : ChevronRight, label: isOpen(key) ? words.fold : words.unfold, act: () => fold(key) }] : [],
