@@ -9,12 +9,18 @@ const MODES = new RegExp(`${"\x1b"}\\[(?:\\?(\\d+)[hl]|([<>])[\\d;]*([um])|\\d* 
 const CUT = new RegExp(`${"\x1b"}(?:\\[[<=>?]?[\\d;]*[$ ]?)?$`);
 /** How long a whole screen is waited for before it is asked for again, and herdr's window needs to give its panes their sizes. */
 const AGAIN_MS = 300, LAID_OUT_MS = 250;
-/** How long the first screen is waited for with what is typed. None comes while a program stops in the middle of an update. */
+/** How long a hold's first screen is waited for with what is typed. */
 const READY_MS = 2_000;
 /** How often it is seen whether herdr's window has given the pane another place. */
 const LOOK_MS = 2_000;
 
-/** One of herdr's own commands that hold a terminal open. All it prints it gives on, a character for each byte. */
+/**
+ * What a command prints is given on so, a character for each byte. `whole`: that is an update, and paints a whole screen
+ * of that size, or no whole one (null). Left out where the command does not say.
+ */
+export type Took = (part: string, whole?: Grid | null) => void;
+
+/** One of herdr's own commands that hold a terminal open. */
 export interface Hold {
   /** Settles once it is over, by itself or let go of, and all it had to say has been given on. */
   over: Promise<unknown>;
@@ -30,20 +36,23 @@ export interface Hold {
 
 /** What is asked of herdr about the pane. */
 export interface Asked {
-  hold(grid: Grid, take: boolean, took: (part: string) => void): Hold;
+  hold(grid: Grid, take: boolean, took: Took): Hold;
   /** The size it has now. */
   size(): Promise<Grid>;
   /** Changes when herdr's window gives the pane another place. */
   place(): Promise<string>;
 }
 
-/** Whether an update paints every cell of the screen: each row from its first one on, and as many as there are. A letter that is not ASCII may have two. */
-const isWhole = (update: string, { columns, rows }: Grid): boolean =>
-  !update.includes(`\x1b[${rows + 1};1H`) && Array.from({ length: rows }, (_, row) => `\x1b[${row + 1};1H`).every((start) => update.includes(start))
-  && Bun.stripANSI(Buffer.from(update, "latin1").toString()).replace(/[^ -~]/gu, "  ").length >= columns * rows;
+const ROW = new RegExp(`${"\x1b"}\\[(\\d+);1H`);
+/** Whether an update paints every cell of a screen of this size: herdr writes each row from its first one on. A letter that is not ASCII may have two. */
+function isWhole(update: string, { columns, rows }: Grid): boolean {
+  const cells = new Map<number, string>(), parts = Buffer.from(update, "latin1").toString().split(ROW);
+  for (let at = 1; at < parts.length; at += 2) cells.set(Number(parts[at]), (cells.get(Number(parts[at])) ?? "") + Bun.stripANSI(parts[at + 1]!));
+  return cells.size === rows && Array.from({ length: rows }, (_, row) => cells.get(row + 1) ?? "").every((row) => /^[ -~]*$/.test(row) ? row.length === columns : row.replace(/[^ -~]/gu, "  ").length >= columns);
+}
 
-/** herdr throws a paste away that is longer than 1 MiB, so it goes in several. */
-const PASTE = new RegExp(`(${"\x1b"}\\[200~)([^]*?)(${"\x1b"}\\[201~)`, "g"), PIECES = /[^]{1,1000000}(?![\x80-\xbf])/g;
+/** herdr throws a paste away that is longer than 1 MiB, so it goes in several, none of which ends in the middle of a letter or of a line's end. */
+const PASTE = new RegExp(`(${"\x1b"}\\[200~)([^]*?)(${"\x1b"}\\[201~)`, "g"), PIECES = /[^]{1,1000000}(?![\x80-\xbf]|(?<=\r)\n)/g;
 function pieces(bytes: Uint8Array): Uint8Array {
   if (bytes.length < 1_000_000) return bytes;
   return Buffer.from(Buffer.from(bytes).toString("latin1").replace(PASTE, (_, begin: string, text: string, end: string) => text.replace(PIECES, (piece) => begin + piece + end)), "latin1");
@@ -58,7 +67,8 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   /** `waits`: for a whole screen. `ahead`: what it was sent and has not read. */
   const readers = new Map<Reader, { waits: boolean; ahead: number }>();
   const modes = new Map<string, string>();
-  let [own, place] = await Promise.all([asked.size(), asked.place()]);
+  // in this order: a window that changes meanwhile is found to have done so
+  let place = await asked.place(), own = await asked.size();
   let grid = wanted ?? own, rest = "", words = "", over = false, again: ReturnType<typeof setTimeout> | undefined;
 
   const give = (reader: Reader, state: { ahead: number }, text: string): void => {
@@ -76,10 +86,10 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       if (stack !== "<") modes.set(name, mode);
     }
   };
-  const show = (update: string): void => {
+  const show = (update: string, says?: Grid | null): void => {
     ready.resolve();
     keep(update);
-    const waiting = [...readers.values()].some(({ waits }) => waits), whole = waiting && isWhole(update, grid);
+    const waiting = [...readers.values()].some(({ waits }) => waits), whole = waiting && (says === undefined ? isWhole(update, grid) : same(says, grid));
     for (const [reader, state] of readers) {
       if (state.waits && whole && state.ahead <= AHEAD / 2) {
         state.waits = false;
@@ -92,7 +102,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       }
     }
   };
-  const took = (part: string): void => {
+  const took: Took = (part, whole) => {
     for (rest += part; rest;) {
       const begin = rest.indexOf(BEGIN);
       if (begin === 0) {
@@ -100,7 +110,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
         if (done < 0) return;
         const update = rest.slice(0, done + DONE.length);
         rest = rest.slice(update.length);
-        show(update);
+        show(update, whole);
         continue;
       }
       const between = begin < 0 ? rest.replace(CUT, "") : rest.slice(0, begin);
@@ -113,12 +123,13 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     }
   };
 
-  /** Settles when it reads what is typed: at its start it would throw it away. */
+  /** Settles when it reads what is typed: at its start it would throw it away. No screen comes while a program stops in the middle of an update. */
   let ready = Promise.withResolvers<void>();
   const start = (takes: boolean): Hold => {
     // who waits for the one before looks again
     ready.resolve();
-    ready = Promise.withResolvers();
+    const { promise, resolve } = ready = Promise.withResolvers();
+    void Promise.race([promise, Bun.sleep(READY_MS)]).then(resolve);
     rest = words = "";
     modes.clear();
     gone = false;
@@ -182,7 +193,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   const type = async (bytes: Uint8Array): Promise<void> => {
     do {
       await moving;
-      await Promise.race([ready.promise, Bun.sleep(READY_MS)]);
+      await ready.promise;
     } while (moving);
     if (over) throw new Error("herdr's terminal is over");
     await hold.type(pieces(bytes));

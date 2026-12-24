@@ -32,7 +32,7 @@ const Snapshot = z.object({
 
 const Info = z.object({
   pane: z.object({
-    terminal_id: z.string(), foreground_cwd: text, cwd: text, agent_session: z.nullish(z.object({ value: z.string() })),
+    pane_id: z.string(), terminal_id: z.string(), foreground_cwd: text, cwd: text, agent_session: z.nullish(z.object({ value: z.string() })),
     scroll: z.nullish(z.object({ offset_from_bottom: z.number(), viewport_rows: z.number() })),
   }),
 });
@@ -150,22 +150,23 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     async open(pane_id, wanted, take) {
       const [{ terminal_id: terminal }, shell] = await Promise.all([info(pane_id), windows ? null : processes(pane_id).then(({ shell }) => shell)]);
-      const rect = async () => {
-        const { zoomed, focused_pane_id, area, panes } = await layout(pane_id);
-        return { zoomed, panes: panes.length, ...zoomed && focused_pane_id === pane_id ? area : panes.find((pane) => pane.pane_id === pane_id)!.rect };
+      const stands = async () => {
+        // it has another name in another workspace, and answers to the first one still
+        const { pane_id: own, scroll } = await info(pane_id), { zoomed, focused_pane_id, area, panes } = await layout(own);
+        return { scroll, rect: { zoomed, panes: panes.length, ...zoomed && focused_pane_id === own ? area : panes.find((pane) => pane.pane_id === own)!.rect } };
       };
       /**
        * herdr tells the rows, and the place it has for the pane, which a scrollbar and maybe borders take from. Other rows
        * than that place has are what somebody left who looked while herdr had no window: the place is the size to go by.
        */
       const size = async (): Promise<Grid> => {
-        const [{ scroll }, { width, height }] = await Promise.all([info(pane_id), rect()]);
+        const { scroll, rect: { width, height } } = await stands();
         const framed = scroll?.viewport_rows === height - 2;
         return { columns: Math.max(1, width - (framed ? 3 : 1)), rows: framed ? height - 2 : height };
       };
       return await herdrTerminal({
         hold: (windows ? controlling : attaching)(command, socket, terminal), size: () => windows ? size() : sizeOf(shell),
-        place: async () => JSON.stringify(await rect()),
+        place: async () => JSON.stringify((await stands()).rect),
       }, wanted, take);
     },
     async change(change, access) {

@@ -1,8 +1,8 @@
-import { type Hold, LEFT } from "./herdr-terminal.ts";
+import { type Hold, LEFT, type Took } from "./herdr-terminal.ts";
 import type { Grid } from "./terminal.ts";
 
 /** Holds one terminal of herdr open: `take` is for one that somebody else holds. */
-type Holds = (grid: Grid, take: boolean, took: (part: string) => void) => Hold;
+type Holds = (grid: Grid, take: boolean, took: Took) => Hold;
 
 /** Not the pane this server may have been started from, nor its secrets. */
 const environment = (socket: string): Record<string, string | undefined> =>
@@ -131,8 +131,8 @@ export function controlling(command: readonly string[], socket: string, terminal
         const lines = (rest + decoder.decode(part, { stream: true })).split("\n");
         rest = lines.pop()!;
         for (const line of lines) {
-          const { type, bytes, reason } = JSON.parse(line) as { type: string; bytes?: string; reason?: string };
-          if (type === "terminal.frame") took(Buffer.from(bytes!, "base64").toString("latin1"));
+          const { type, bytes, reason, full, width, height } = JSON.parse(line) as { type: string; bytes?: string; reason?: string; full?: boolean; width?: number; height?: number };
+          if (type === "terminal.frame") took(Buffer.from(bytes!, "base64").toString("latin1"), full ? { columns: width!, rows: height! } : null);
           if (type === "terminal.closed") took(LEFT + (reason ?? ""));
         }
       }
