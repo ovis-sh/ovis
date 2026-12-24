@@ -25,7 +25,7 @@ it("takes an earlier part of the conversation that somebody scrolled to for noth
 });
 
 it("takes a mark for the agent's only by its colour", () => {
-  const look = recorded("tools")[1]!, grey = look.replace(/\x1b\[38;2;255;255;255m●/g, "\x1b[38;2;168;168;168m●");
+  const look = recorded("tools")[1]!, grey = look.replaceAll("\x1b[38;2;255;255;255m●", "\x1b[38;2;168;168;168m●");
   expect(grey).not.toBe(look);
   expect(writes()(grey)).toBeNull();
 });
