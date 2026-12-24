@@ -335,7 +335,7 @@ export class ScriptedPc {
     const open = [...this.entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane) ?? null;
     if (what === "answer") {
       const answer = Answer.parse(body);
-      if (open?.id !== answer.question) return { request, result: "gone", now: open };
+      if (open?.id !== answer.question || open.screen?.id !== answer.screen) return { request, result: "gone", now: open };
       this.typed.push(`${pane} answers ${open.id}: ${[...answer.options, ...answer.text ? [answer.text] : []].join(" ")}`);
       this.onAnswer(open, answer);
     } else if (what === "message") {

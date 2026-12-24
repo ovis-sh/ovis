@@ -216,7 +216,7 @@ function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   const bad = isTrouble(sent), Sign = bad ? X : Check;
   return (
     <div className="answered px-1 text-sm text-dim">
-      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{answerOf(sent.what)} · {about?.trim().split("\n").at(-1) || text}</span></p>
+      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{[answerOf(sent.what), about?.trim().split("\n").at(-1) || text].filter(Boolean).join(" · ")}</span></p>
       {sent.state !== "delivered" && <p className={bad ? "text-blocked" : ""} role="status">{saidOf(sent)}{bad && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}</p>}
     </div>
   );
