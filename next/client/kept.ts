@@ -38,20 +38,20 @@ export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
   return new Map(found);
 }
 
-/** Keeps `value`, or forgets the key where there is none, and tells the other tabs. What cannot be kept holds nothing up. `over`: only where it holds for what is there now. */
-export async function keep(key: string, value: unknown, over?: (now: unknown) => boolean): Promise<void> {
-  if (!await store) return;
-  const put = (all: IDBObjectStore): Pick<IDBRequest<unknown>, "result"> => value === undefined ? all.delete(key) : all.put(value, key);
+/** Keeps `value`, or forgets the key where there is none, and tells the other tabs. What cannot be kept holds nothing up, and gives false. `over`: only where it holds for what is there now. */
+export async function keep(key: string, value: unknown, over?: (now: unknown) => boolean): Promise<boolean> {
+  if (!await store) return false;
+  const put = (all: IDBObjectStore): void => { if (value === undefined) all.delete(key); else all.put(value, key); };
   // Safari closes a database under a page that slept, and then refuses at once
   try {
-    await run<unknown>("readwrite", (all) => {
-      if (!over) return put(all);
-      const now: IDBRequest<unknown> = all.get(key);
-      now.onsuccess = () => { if (over(now.result)) put(all); };
-      return now;
+    const done = await run<true>("readwrite", (all) => {
+      if (over) { const now: IDBRequest<unknown> = all.get(key); now.onsuccess = () => { if (over(now.result)) put(all); }; } else put(all);
+      return { result: true };
     });
-  } catch (error) { return console.warn(error); }
+    if (!done) return false;
+  } catch (error) { console.warn(error); return false; }
   tabs?.postMessage(key);
+  return true;
 }
 
 /** Calls `changed` with the key when another tab kept something, where this one can read it, until what it gives back is called. */

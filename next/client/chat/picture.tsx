@@ -71,10 +71,11 @@ export function Viewer({ src, name, at, close }: { src: string; name: string; at
   }, []);
   // a phone's own back closes it, as if it were a screen
   useEffect(() => {
-    history.pushState(history.state, "");
-    const back = (): void => close(null);
+    const mine = crypto.getRandomValues(new Uint32Array(1))[0]!, back = (): void => close(null);
+    history.pushState({ ...history.state as object | null, picture: mine }, "");
     addEventListener("popstate", back);
-    return () => removeEventListener("popstate", back);
+    // taken away with what it hung on, it leaves no step back that does nothing
+    return () => { removeEventListener("popstate", back); if ((history.state as { picture?: number } | null)?.picture === mine) history.back(); };
   }, [close]);
   /** One whose words could not be read as it fits opens at its own size, where it was pressed. */
   const begin = (): void => {

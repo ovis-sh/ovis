@@ -30,7 +30,7 @@ const written = ({ name, sign }: Command): string => (sign ?? "/") + name;
 /** The word the caret stands in, as far as it is typed, with where it begins and ends, if it may be a command or, behind `@`, a file: no price is, no path one goes back into and no address of a mail. */
 function begun(text: string, caret: number): { typed: string; from: number; to: number } | null {
   const typed = /(?:^|\s)([/$](?!\d)\S*)$|(?:^|[^\w.%+-])(@[^\s@]+)$/.exec(text.slice(0, caret))?.slice(1).find(Boolean), rest = /^\S*/.exec(text.slice(caret))![0];
-  return typed === undefined || (typed[0] !== "@" && rest.includes("/")) ? null : { typed, from: caret - typed.length, to: caret + rest.length };
+  return typed === undefined || (typed[0] !== "@" && rest.includes("/")) || (typed === "$" && /^\d/.test(rest)) ? null : { typed, from: caret - typed.length, to: caret + rest.length };
 }
 /** One row of the menu, and the words it puts into the box. */
 interface Offer { words: string; name: string; about: string }
