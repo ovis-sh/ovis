@@ -22,6 +22,7 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
     send(message) {
       const word = typeof message === "string" ? JSON.parse(message) as TerminalWord : null;
       if (word) words.push(word);
+      if (word?.type === "here" && !word.goes_on) seen.frames = 0;
       if (word?.type === "screen") seen.text = "";
       if (typeof message !== "string") {
         seen.text += decoder.decode(message, { stream: true });
@@ -119,7 +120,7 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     // a word on the size that was lost with its connection is told with the next one's address, and heard once
     pc.lose();
     const other = look(terminals, pane, { columns: "60", rows: "20" });
-    pc = look(terminals, pane, { ...own, wish: "1" });
+    pc = look(terminals, pane, { viewer: own.viewer, columns: own.columns, rows: own.rows, wish: "1" });
     await until(pc.size, (size) => size !== "120x40");
     other.say({ type: "size", columns: 60, rows: 20, wish: 1 });
     expect(await until(pc.size, (size) => size === "60x20")).toBe("60x20");
@@ -179,7 +180,11 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     const four = look(terminals, pane, { viewer, seen: "1", mark: one.mark });
     expect(await four.size()).toBe("90x30");
     expect(four.words[0]).toMatchObject({ typed: 41, goes_on: false });
-    four.leave();
+    four.lose();
+    const five = look(terminals, pane, { viewer, seen: String(four.frames), mark: four.mark });
+    await until(() => five.words.length, Boolean);
+    expect(five.words[0]).toMatchObject({ goes_on: true });
+    five.leave();
   }, 30_000);
 
   it("does not know what a viewer had typed before it began, also when the viewer misses the first time it is told", async () => {
@@ -194,7 +199,16 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     const two = look(anew, pane, known);
     await two.size();
     for (const { words } of [missed, two]) expect(words[0]).toMatchObject({ typed: null, goes_on: false });
-    two.leave();
+    // nor what it typed since, once a connection from before has come late
+    two.type("true\r");
+    await until(() => two.typed(), (bytes) => bytes === 5);
+    const late = look(anew, pane, known);
+    await late.size();
+    late.lose();
+    const three = look(anew, pane, { viewer, seen: String(two.frames), mark: two.mark });
+    await three.size();
+    expect(three.words[0]).toMatchObject({ typed: null });
+    three.leave();
   }, 30_000);
 
   it("shows one who is far behind the screen as it is, and not all that came before", async () => {
@@ -361,6 +375,24 @@ it.skipIf(!core.here)("herdr-core: gives the size to nobody whose screen loses t
   await until(() => one.size(), (size) => size === alone);
   expect(await one.size()).toBe(alone);
   one.leave();
+}, 30_000);
+
+it.skipIf(!core.here)("herdr-core: leaves the size to whoever has it on the PC, where a phone wants it only as long as nobody does", async () => {
+  await using live = await core.start();
+  const pane = await live.open(live.root, ["sh"]), phone = look(new Terminals(live.runtime, new Turns()), pane, { columns: "50", rows: "20", fit: "alone" });
+  expect(await phone.size()).toBe("50x20");
+  phone.say({ type: "size", columns: 45, rows: 22 });
+  expect(await until(phone.size, (size) => size === "45x22")).toBe("45x22");
+  // herdr-core knows no difference between that and a program of its own
+  const pc = look(new Terminals(live.runtime, new Turns()), pane, { columns: "120", rows: "40", fit: "always" });
+  await until(phone.size, (size) => size === "120x40");
+  expect(phone.words.findLast((word) => word.type === "screen")).toMatchObject({ yours: false });
+  phone.say({ type: "size", columns: 50, rows: 20 });
+  phone.type("stty size\r");
+  await pc.shows("40 120");
+  expect(await pc.size()).toBe("120x40");
+  phone.leave();
+  pc.leave();
 }, 30_000);
 
 it.skipIf(!core.here)("herdr-core: tells a program that asks the colours and the size of a cell of who typed last", async () => {
