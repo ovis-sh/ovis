@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import type { Status } from "../protocol/v1.ts";
 import { writePrivate } from "./private.ts";
 
-/** An agent as herdr tells of it: `change` counts on with each change of its status. */
-interface Told { pane: string; terminal: string; change: number; status: Status }
-interface Known { terminal: string; change: number; busy: boolean; ended: boolean }
+/** An agent as herdr tells of it: `change` counts on with each change of its status, and `completed` says that its rest ended work, which one after a moment as `unknown` did not. */
+interface Told { pane: string; terminal: string; change: number; status: Status; completed: boolean }
+/** `worked`: it was at work, and nothing has said yet that this is over. `done`: herdr said so. `end`: the change that was its finish, until somebody looked at it at herdr's window. */
+interface Known { terminal: string; change: number; worked: boolean; done: boolean; end: number | null }
 
 /** Between two readings further apart than this, what an agent did is not known. */
 const NEAR_MS = 10_000;
@@ -21,24 +22,35 @@ export class Ends {
   #written = "";
 
   constructor(private readonly file: string | null) {
-    if (file) try { this.#known = new Map((JSON.parse(readFileSync(file, "utf8")) as [string, Known][]).map(([pane, { terminal, change }]) => [pane, { terminal, change, busy: false, ended: true }])); } catch { /* none yet */ }
+    if (file) try { this.#known = new Map(JSON.parse(readFileSync(file, "utf8")) as [string, Known][]); } catch { /* none yet */ }
   }
 
-  /** Those of all agents that have finished, by their panes. `front`: the pane herdr has in front. */
-  of(agents: readonly Told[], front: string | null | undefined): ReadonlySet<string> {
+  /** Of all `agents` those that have finished, by their panes, each with the change that was its finish. `front`: the pane herdr has in front. */
+  of(agents: readonly Told[], front: string | null | undefined): ReadonlyMap<string, number> {
     const before = this.#known, now = Date.now(), near = now - this.#at < NEAR_MS;
     this.#at = now;
-    this.#known = new Map(agents.map(({ pane, terminal, change, status }) => {
-      const last = before.get(pane), was = last?.terminal === terminal ? last : undefined, busy = status === "working" || status === "blocked";
-      // of one that changed while nobody read, and is not in front, herdr knows: it said `done` until somebody was at its window
-      const ended = was !== undefined && !busy && status !== "done" && (was.change === change ? was.ended : near ? was.busy || was.ended : pane === front);
-      return [pane, { terminal, change, busy, ended }];
+    this.#known = new Map(agents.map(({ pane, terminal, change, status, completed }) => {
+      const last = before.get(pane), was = last?.terminal === terminal ? last : undefined;
+      const endOf = (): number | null => {
+        if (status === "working" || status === "blocked") return null;
+        if (status === "done") return change;
+        // from herdr's own `done` it goes only by a look at its window
+        if (was?.change === change) return was.done ? null : was.end;
+        // of one that ended while nobody read, and is not in front, herdr knew: it said `done` until that look
+        if (completed) return near || pane === front ? change : null;
+        if (!near || !was) return null;
+        // herdr says for a moment of one at rest that it does not know what that does
+        return status === "idle" && was.worked ? change : was.end;
+      };
+      const worked = status === "working" || (near && was?.worked === true && (status === "blocked" || status === "unknown"));
+      return [pane, { terminal, change, worked, done: status === "done", end: endOf() }];
     }));
-    const ended = [...this.#known].filter(([, known]) => known.ended), text = JSON.stringify(ended.map(([pane, { terminal, change }]) => [pane, { terminal, change }]));
+    const text = JSON.stringify([...this.#known]);
     if (this.file && text !== this.#written) try {
-      writePrivate(this.file, text);
+      // one that cannot be written is tried again only with the next change
       this.#written = text;
+      writePrivate(this.file, text);
     } catch (error) { console.warn(error); }
-    return new Set(ended.map(([pane]) => pane));
+    return new Map([...this.#known].flatMap(([pane, { end }]) => end === null ? [] : [[pane, end]]));
   }
 }

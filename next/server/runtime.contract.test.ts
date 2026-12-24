@@ -20,7 +20,7 @@ const expected = (root: string, status: string) => [
 ];
 
 /** Shows two made-up workspaces, `Shop` with an agent that waits, and answers what makes it go on working, and then end. */
-async function furnish(live: Live): Promise<(state: "working" | "idle") => Promise<unknown>> {
+async function furnish(live: Live): Promise<(state: "working" | "idle" | "unknown") => Promise<unknown>> {
   const { root, socket, runtime } = live;
   for (const folder of ["shop", "api"]) mkdirSync(join(root, folder));
   if (runtime.kind === "herdr") {
@@ -136,6 +136,13 @@ describe("the list of a real runtime", () => {
     expect((await live.runtime.state(id))?.status).toBe("idle");
     const { since = null } = await until(shop, ({ status }) => status === "done");
     await list.seen(id, since);
+    expect((await shop()).status).toBe("idle");
+    // it does not finish once more by what herdr says of it at rest
+    await goOn("unknown");
+    await until(async () => (await live.runtime.state(id))?.status, (status) => status === "unknown");
+    expect((await shop()).status).toBe("idle");
+    await goOn("idle");
+    await until(async () => (await live.runtime.state(id))?.status, (status) => status === "idle");
     expect((await shop()).status).toBe("idle");
   }, 60_000);
 
