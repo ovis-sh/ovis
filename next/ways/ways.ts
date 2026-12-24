@@ -6,7 +6,10 @@ import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
 
 /** The ways people use the client. Each stands for a promise somebody relies on; the faults they once met are in the names. */
-export const WAYS: Record<string, { size?: { width: number; height: number }; walk(way: Way): Promise<void> }> = {
+/** `device`: what the page takes itself to be on, over a phone; `on`: the one browser that has it. */
+export type Ways = Record<string, { size?: { width: number; height: number }; on?: "chromium" | "webkit"; device?: Device; walk(way: Way): Promise<void> }>;
+export interface Device { userAgent?: string; platform: string; touch: number }
+export const WAYS: Ways = {
   "from an alert to an answer": { async walk({ page, pc, open }) {
     await open();
     await tap(option(page, 1));
@@ -1619,7 +1622,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.getByRole("button", { name: "Hide workspace list" }).click();
     await until(async () => await page.locator(".list").count() === 0);
     await page.reload();
-    await page.getByRole("link", { name: /^내보내기 버튼/ }).click();
+    await page.getByRole("navigation", { name: "Workspaces" }).getByRole("link", { name: /^내보내기 버튼/ }).click();
     await see(page.getByRole("heading", { name: "내보내기 버튼" }));
     // who waits elsewhere is said once, at the foot
     await see(page.locator("footer").getByRole("link", { name: /1/ }));
@@ -1904,9 +1907,9 @@ function asks(pc: ScriptedPc, pane: string, more: Partial<Question> = {}): void 
 }
 const card = (page: Page): Locator => page.getByRole("region", { name: "Question" });
 const option = (page: Page, nth: number): Locator => card(page).locator(".option").nth(nth - 1);
-const box = (page: Page): Locator => page.locator(".composer textarea");
-const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });
-const gone = (what: Locator): Promise<void> => what.first().waitFor({ state: "hidden" });
+export const box = (page: Page): Locator => page.locator(".composer textarea");
+export const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });
+export const gone = (what: Locator): Promise<void> => what.first().waitFor({ state: "hidden" });
 
 /** Until the device has kept the page itself, and what it shows. */
 async function written(page: Page): Promise<void> {
@@ -1915,7 +1918,7 @@ async function written(page: Page): Promise<void> {
 }
 
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
-const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
+export const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
 
 /** A card takes no press until it has been there long enough to be read, which a slow machine counts from later on. */
 async function ready(what: Locator): Promise<void> {
@@ -1924,7 +1927,7 @@ async function ready(what: Locator): Promise<void> {
 }
 
 /** Taps once the card has been there long enough to be read. */
-async function tap(what: Locator): Promise<void> {
+export async function tap(what: Locator): Promise<void> {
   await see(what);
   await Bun.sleep(700);
   await ready(what);
@@ -1936,7 +1939,7 @@ async function write(page: Page, text: string): Promise<void> {
   await page.getByRole("button", { name: "Send", exact: true }).tap();
 }
 
-async function until(done: () => boolean | Promise<boolean>): Promise<void> {
+export async function until(done: () => boolean | Promise<boolean>): Promise<void> {
   for (let i = 0; i < 100; i++) { if (await done()) return; await Bun.sleep(50); }
   throw new Error(`Never came true: ${done.toString()}`);
 }
