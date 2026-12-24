@@ -54,28 +54,29 @@ posix("looks for what an agent keeps in the folder that its process was given, a
 
 it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("goes by what started an agent that hides its folder, by its own note, and then by all that are known", async () => {
   // as nobody may read this program, nobody may look into it either
-  const hides = join(root, "hides"), beside = join(root, ".hider-work"), noted = join(root, ".hider-noted"), own = { at: join(root, ".hider"), given: undefined };
-  copyFileSync(Bun.which("sleep")!, hides);
+  const hides = join(root, "hides"), beside = join(root, ".hider-work"), noted = join(root, ".hider-noted"), own = { at: join(root, ".hider"), given: undefined }, waits = "sleep 30; true";
+  // a shell runs under any name, and `sleep` may be one of many programs in one file, which goes by its name
+  copyFileSync(Bun.which("sh")!, hides);
   chmodSync(hides, 0o111);
   for (const folder of [beside, noted]) mkdirSync(folder);
   const under = async (argv: string[], env: Record<string, string>): Promise<[Process, Process]> => {
     const one = await program(env, argv);
     let child = 0;
     while (!(child = Number(readFileSync(`/proc/${one.pid}/task/${one.pid}/children`, "utf8").trim())) || readFileSync(`/proc/${child}/cmdline`, "utf8").split("\0")[0] !== hides) await Bun.sleep(5);
-    return [one, { pid: child, argv: [hides, "30"] }];
+    return [one, { pid: child, argv: [hides, "-c", waits] }];
   };
   const of = (processes: Process[], trace?: string) => homesFor({ processes }, ".hider", "HIDER_HOME", trace ? async (home) => home === trace : undefined), rest = [own, at(noted), at(beside)];
   // the `codex` of npm gives its own to it, whatever that is; what another one gives on nobody knows
   for (const [env, home] of [[{ HIDER_HOME: work }, at(work)], [{}, own]] as const) {
-    const [{ pid }, child] = await under(["timeout", "30", hides, "30"], env as Record<string, string>);
+    const [{ pid }, child] = await under(["timeout", "30", hides, "-c", waits], env as Record<string, string>);
     expect(await of([{ pid, argv: ["node", "/usr/bin/hides"] }, child])).toEqual([home]);
     expect(await of([{ pid, argv: ["python3", "/usr/bin/other"] }, child])).toEqual([...home === own ? [] : [home], ...rest]);
   }
   // the shell in the pane was given one, and a server that the agent started was given none
-  const [, alone] = await under(["sh", "-c", `${hides} 30; true`], { HIDER_HOME: work }), none = await program({});
+  const [, alone] = await under(["sh", "-c", `${hides} -c '${waits}'; true`], { HIDER_HOME: work }), none = await program({});
   expect(await of([alone, none])).toEqual([at(work), ...rest]);
   // of a script nobody knows what it gives on
-  const [script, given] = await under(["sh", "-c", `${hides} 30; true`], {});
+  const [script, given] = await under(["sh", "-c", `${hides} -c '${waits}'; true`], {});
   expect(await of([script, given], noted)).toEqual([at(noted), own, at(beside)]);
 });
 

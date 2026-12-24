@@ -2,12 +2,12 @@ import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Pin, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
-import { oldPane, recall, remember } from "./remember.ts";
+import { oldName, oldPane, recall, remember } from "./remember.ts";
 import { fits, runOf } from "./run.ts";
-import { onHidden, settings, touch } from "./settings.ts";
+import { onHidden, saved, settings, touch } from "./settings.ts";
 import { HOME, isElsewhere, isReached, type Reached, reached } from "./way.ts";
 import { t } from "./words.ts";
-import { lastOf } from "./workspaces.ts";
+import { lastOf, viewed } from "./workspaces.ts";
 
 const KEEP_EVERY_MS = 1_000;
 
@@ -138,6 +138,21 @@ export function besideOf(was: PcView, now: PcView, pane: string): string | undef
   const at = Math.max(0, tabs.findIndex((panes) => panes.includes(pane))), newer = workspacesOf(now).find(({ id }) => id === workspace?.id)?.panes ?? [];
   const left = [...tabs.slice(at), ...tabs.slice(0, at).reverse(), newer].map((panes) => panes.filter((id) => paneOf(now, id)));
   return lastOf(now.address, left.find((panes) => panes.length > 0) ?? []);
+}
+/** Where a window goes that was not told where: to the pane that was looked at last on this device, of those there are; where these screens are new to it, to the one today's showed last; else to the first agent of its own PC, or its first terminal. */
+export function lastLooked(pcs: readonly PcView[]): string | undefined {
+  // the page's own PC comes back first, and says a moment later how the others do
+  const page = ownOf(pcs), shown = shownOf(pcs), on = shown.filter((pc) => !isAway(pcs, pc) || (pc.connection === "lost" && page.connection === "live"));
+  // on app.ovis.sh somebody chose this PC: a pane of another one is not to stand in its place
+  const all = (reached ? [page] : on.length > 0 ? on : shown).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), own = all.filter(({ pc }) => pc === page);
+  const seen = viewed().map((key) => all.find(({ pc, pane }) => key === `${pc.address}|${pane.id}`)).find(Boolean);
+  if (seen) return linkTo(seen.pc, seen.pane.id);
+  // with a `page` it was kept on app.ovis.sh, where each page calls another PC its own
+  const kept = (saved("ovis:selection") ?? {}) as { machine_id?: string; pane_id?: string; page?: string }, there = kept.page === undefined && kept.pane_id ? pcs.find(({ address }) => oldName(address) === (kept.machine_id ?? "local")) : undefined;
+  // that PC says what it has a moment after this one
+  if (there?.connection === "connecting") return undefined;
+  const found = all.find(({ pc, pane }) => pc === there && [pane.id, pane.own].includes(kept.pane_id)) ?? own.find(({ pane }) => pane.agent) ?? own[0];
+  return found && linkTo(found.pc, found.pane.id);
 }
 /** What a restart ended there, and this device may start again: a terminal that is gone, or in which an agent runs again, offers none. */
 export const stoppedIn = (pc: PcView): Stopped["panes"] => pc.watch || !isOn(pc) ? [] : (pcOf(pc)?.stopped?.panes ?? []).filter(({ pane }) => paneOf(pc, pane)?.agent === null);

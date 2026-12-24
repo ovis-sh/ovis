@@ -1,4 +1,4 @@
-import { endedOf, type Json, type Told } from "../jsonl.ts";
+import { endedOf, type Json, type Told, unescaped } from "../jsonl.ts";
 import { ended, note, piRecords, tell, textOf, timeOf, user } from "../pi/records.ts";
 
 /** OmO wakes itself with lines it hides, as they are written for the model. What they tell of its tasks and its goal is told. */
@@ -6,7 +6,7 @@ function own(line: Json): Told[] {
   if (line["type"] === "custom_message") switch (line["customType"]) {
     case "goal-continuation": {
       const goal = /<untrusted_objective>([^]*?)<\/untrusted_objective>/.exec(textOf(line["content"]))?.[1] ?? "";
-      return note(line, `Goal continues: ${goal.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&").trim()}`);
+      return note(line, `Goal continues: ${unescaped(goal).trim()}`);
     }
     case "omo-senpi:wake": {
       const { details } = line, groups: Json[] = Array.isArray(details) ? details : details?.producerDetails ?? [];

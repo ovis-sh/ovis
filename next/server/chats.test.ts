@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
+import { createNext } from "./index.ts";
 import type { Runtime } from "./runtime.ts";
 
 /** A program that was given this folder, once it stands there. */
@@ -188,7 +189,7 @@ it("tells the end of a pane's record and what goes on after it, both anew once i
     writeFileSync(file, line("user", "Run the tests", { permissionMode: "default" }) + line("assistant", [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "bun test" } }])
       + line("user", [{ type: "tool_result", tool_use_id: "t1", content: "" }], { toolUseResult: { backgroundTaskId: "b1" } }) + line("assistant", [{ type: "text", text: "The tests are running now." }]));
     let terminal = "Run the tests\nThe tests are running now.", processes: { pid: number; argv: string[] }[] = [];
-    const chats = new Chats({ kind: "herdr", state: async () => ({ agent: "claude", status: "idle", mark: "1", since: 1 }), history: async () => terminal, running: async () => ({ folder: "/shop", processes, session: null }) } as unknown as Runtime);
+    const runtime = { kind: "herdr", state: async () => ({ agent: "claude", status: "idle", mark: "1", since: 1 }), history: async () => terminal, running: async () => ({ folder: "/shop", processes, session: null }) } as unknown as Runtime, chats = new Chats(runtime);
     const told = async (): Promise<unknown[]> => { const { entries, background } = await chats.last("p", true), last = entries.at(-1); return [last && "text" in last && last.text, background]; };
     expect([await told(), await told()]).toEqual([["The tests are running now.", true], ["The tests are running now.", true]]);
     const tasks = async (): Promise<unknown[]> => (await chats.work("p")).tasks.map(({ title, state }) => `${title} ${state}`);
@@ -208,8 +209,30 @@ it("tells the end of a pane's record and what goes on after it, both anew once i
     // the pages it put on the web are looked for only for who wants them
     appendFileSync(file, line("assistant", [{ type: "tool_use", id: "t9", name: "Artifact", input: { file_path: "/shop/plan.html" } }]) + line("user", [{ type: "tool_result", tool_use_id: "t9", content: "" }], { toolUseResult: { url: "https://claude.ai/artifact/a1" } }));
     expect([(await chats.work("p")).pages, (await chats.work("p", { pages: true })).pages?.map(({ title }) => title)]).toEqual([undefined, ["plan.html"]]);
+    // a helper has a record of its own
+    appendFileSync(file, line("assistant", [{ type: "tool_use", id: "t2", name: "Agent", input: { description: "Read the till" } }]) + line("user", [{ type: "tool_result", tool_use_id: "t2", content: "" }], { toolUseResult: { status: "async_launched", agentId: "a1" } }));
+    expect((await chats.work("p", { steps: true })).tasks[0]).toEqual({ id: "a1", title: "Read the till", state: "runs", began: expect.any(Number), ended: null });
+    expect(await chats.helper("p", "a1", {})).toBeNull();
+    const its = join(home, "projects/-shop/a/subagents/agent-a1.jsonl"), reads = (id: string, path: string): string => line("assistant", [{ type: "tool_use", id, name: "Read", input: { file_path: path } }], { isSidechain: true });
+    mkdirSync(join(its, ".."), { recursive: true });
+    writeFileSync(its, line("user", "How does the till round?", { isSidechain: true }) + reads("r1", "/shop/till.ts"));
+    const step = async (steps: boolean): Promise<unknown> => { const { talks, step } = (await chats.work("p", { steps })).tasks[0]!; return [talks, step]; };
+    expect([await step(false), await step(true)]).toEqual([[true, undefined], [true, "/shop/till.ts"]]);
+    const { conversation, after, entries, task } = (await chats.helper("p", "a1", {}))!;
+    expect([entries.map(({ type }) => type), task?.title, task?.state]).toEqual([["user", "tool"], "Read the till", "runs"]);
+    appendFileSync(its, reads("r2", "/shop/tax.ts"));
+    expect(await step(true)).toEqual([true, "/shop/tax.ts"]);
+    const more = (await chats.helper("p", "a1", { conversation: conversation!, after: after! }))!, tool = more.entries.at(-1)!;
+    expect([more.fresh, tool]).toEqual([false, expect.objectContaining({ type: "tool", summary: "/shop/tax.ts" })]);
+    // it is no entry of the pane's own conversation, and no way to another file
+    expect([(await chats.detail("p", conversation!, tool.id, "a1"))?.given, await chats.detail("p", conversation!, tool.id), await chats.helper("p", "x/../../../a", {}), await chats.helper("p", "b1", {})]).toEqual([{ file_path: "/shop/tax.ts" }, null, null, null]);
+    const next = createNext(runtime, null, null, chats), ask = async (path: string): Promise<unknown> => { const answer = (await next.fetch(new Request(`http://pc/v1/panes/p/chat${path}`)))!; return answer.ok ? await answer.json() : answer.status; };
+    expect(await ask("?helper=a1")).toMatchObject({ conversation, helper: "a1", task: { id: "a1" } });
+    expect(await ask(`/${tool.id}?helper=a1&conversation=${conversation}`)).toMatchObject({ given: { file_path: "/shop/tax.ts" } });
+    expect([await ask("?helper=b1"), await ask(`/${tool.id}?conversation=${conversation}`)]).toEqual([404, 404]);
     // nothing agrees with it
     terminal = "Another program";
     expect(await told()).toEqual([undefined, "unknown"]);
+    expect(await chats.helper("p", "a1", {})).toBeNull();
   } finally { rmSync(home, { recursive: true }); }
 });

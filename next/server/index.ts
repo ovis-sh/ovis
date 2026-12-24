@@ -140,19 +140,23 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const answered = (pane: string): Begins => () => { const ends = counts?.answering(pane); return ({ result }) => ends?.(result === "delivered"); };
 
   /** A picture out of a record, which stays what it is: the browser asks for it once. */
-  async function picture(request: Request, pane: string, entry: string, n: number, conversation: string): Promise<Response> {
+  async function picture(request: Request, pane: string, entry: string, n: number, asked: URLSearchParams): Promise<Response> {
     if (isForeign(request)) return failure(403, "cross_site", "Only Ovis itself reads pictures here");
-    const found = await chats.picture(pane, conversation, entry, n).catch(() => null);
+    const found = await chats.picture(pane, asked.get("conversation") ?? "", entry, n, asked.get("helper") ?? undefined).catch(() => null);
     return !found ? failure(404, "not_found", "This entry has no such picture") : new Response(Buffer.from(found.data, "base64"), {
       headers: { "content-type": found.type, "cache-control": "private, max-age=86400, immutable", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin", "content-security-policy": "sandbox; default-src 'none'" },
     });
   }
 
+  /** What is said in a pane, or by a helper of its agent. */
   async function chat(pane: string, entry: string | undefined, asked: URLSearchParams): Promise<Response> {
-    const [conversation, before, after] = ["conversation", "before", "after"].map((name) => asked.get(name) ?? undefined);
+    const [conversation, before, after, helper] = ["conversation", "before", "after", "helper"].map((name) => asked.get(name) ?? undefined);
     try {
-      if (!entry) return Response.json(await chats.read(pane, { conversation, before, after, once: asked.has("once") }) satisfies Chat);
-      const detail = await chats.detail(pane, conversation ?? "", entry);
+      if (!entry) {
+        const from = { conversation, before, after, once: asked.has("once") }, read = helper === undefined ? await chats.read(pane, from) : await chats.helper(pane, helper, from);
+        return read ? Response.json(read satisfies Chat) : failure(404, "not_found", `The agent of ${pane} has no such helper, or is in another conversation`);
+      }
+      const detail = await chats.detail(pane, conversation ?? "", entry, helper);
       if (detail) return Response.json(detail satisfies Detail);
     } catch { /* no such pane, or a place that is none */ }
     return failure(404, "not_found", entry ? "This entry is not in the pane's conversation" : `There is no chat of ${pane}`);
@@ -437,11 +441,11 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (what === "terminal") return failure(426, "upgrade_required", "This is a WebSocket, whose address says who looks and with what room");
       const pane = decodeURIComponent(id!);
       if (what === "changes") return use("GET") ?? changed(pane, searchParams);
-      if (n !== undefined) return use("GET") ?? picture(request, pane, entry!, Number(n), searchParams.get("conversation") ?? "");
+      if (n !== undefined) return use("GET") ?? picture(request, pane, entry!, Number(n), searchParams);
       if (entry === "search") return use("GET") ?? search(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
-      if (what === "work") return use("GET") ?? chats.work(pane, { pages: searchParams.has("pages") }).then((work) => Response.json(work satisfies Work), () => failure(500, "failed", `What the agent of ${pane} works on cannot be read now`));
+      if (what === "work") return use("GET") ?? chats.work(pane, { pages: searchParams.has("pages"), steps: searchParams.has("steps") }).then((work) => Response.json(work satisfies Work), () => failure(500, "failed", `What the agent of ${pane} works on cannot be read now`));
       if (what === "writing") return use("GET") ?? streamed(until, ({ tell, atEnd }) => atEnd(follow(writing, pane, undefined, tell)));
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
       if (what === "files" && request.method === "GET") {
