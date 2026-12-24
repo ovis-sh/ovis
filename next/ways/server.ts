@@ -35,6 +35,8 @@ export class ScriptedPc {
   /** By their path, how often it sent a file or a folder, and how often it said of one that it is the same. */
   readonly sent = new Map<string, number>();
   same = 0;
+  /** Whether a question for a file gets no answer. */
+  unanswered: ((asked: URLSearchParams) => boolean) | null = null;
   /** By entry and number, `e1/0`, a PNG in base64. */
   readonly pictures = new Map<string, string>();
   /** A save is answered only after this. */
@@ -338,6 +340,7 @@ export class ScriptedPc {
   }
 
   async #file(request: Request, query: URLSearchParams): Promise<Response> {
+    if (this.unanswered?.(query)) return Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 503 });
     const folder = (this.entities.get(`pane:${query.get("pane")}`) as Pane | undefined)?.folder ?? "/", path = resolve(folder, query.get("path")!), text = this.files.get(path);
     const none = (status: number, code: string): Response => Response.json({ error: { code, message: code } }, { status });
     // as a PC: no browser keeps it, and what was packed on its way has a weak tag
