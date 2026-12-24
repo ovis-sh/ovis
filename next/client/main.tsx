@@ -121,20 +121,22 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
-    {narrow && (ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list()}</Over>}{note}
+    {narrow && (ready || !here) && <Over open={!here} alone={!shown} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list()}</Over>}{note}
   </div></Beside>;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();
 
 /** The list of a phone, over the pane: a drawer, or before that has come only a box, which stays one until it is closed. */
-function Over({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
-  const come = useSheet(), [sheet, setSheet] = useState(come);
+function Over({ open, alone, onClose, children }: { open: boolean; /** Nothing is open below it: it takes all the width. */ alone: boolean; onClose: () => void; children: ReactNode }) {
+  const come = useSheet(), [sheet, setSheet] = useState(come), [whole, setWhole] = useState(alone), width = whole ? "w-full" : "w-75 max-w-[85vw]";
+  // on its way out it stays as wide as it was
+  if (open && whole !== alone) setWhole(alone);
   // never while somebody looks at the list: what is under the finger would be made anew
   if (!open && sheet !== come) setSheet(come);
-  if (sheet) return <sheet.Side label={t.workspaces} open={open} onClose={onClose}>{children}</sheet.Side>;
+  if (sheet) return <sheet.Side label={t.workspaces} {...{ open, onClose, width }}>{children}</sheet.Side>;
   return open && <div role="dialog" aria-modal aria-label={t.workspaces} tabIndex={-1} ref={focus} className={`fixed inset-0 bg-scrim outline-none ${UNDER}`} onKeyDown={({ key }) => { if (key === "Escape") onClose(); }}
-    onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose(); }}><div className="h-full w-75 max-w-[85vw]">{children}</div></div>;
+    onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose(); }}><div className={`h-full ${width}`}>{children}</div></div>;
 }
 
 /**
