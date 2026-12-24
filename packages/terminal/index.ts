@@ -56,6 +56,8 @@ export interface TerminalOptions extends Look, TypingOptions {
   wheelSpeed: number;
   /** the agent in the pane: some draw one line as several rows, and some read the wheel by the row */
   agent: () => string | null;
+  /** nothing is above what the program shows, where the runtime keeps the old lines: a turn of the wheel goes to the program */
+  whole: () => boolean;
   /** whether the program marks text under the mouse by itself (OpenCode, within the panel a drag begins in) */
   marksItself: () => boolean;
   link: (target: Link) => void;
@@ -339,7 +341,10 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   term.onRender(() => { drawPlaces(); options.drawn(); });
   term.onResize(follow);
 
-  const oneRow = (): boolean => oneRowWheel(options.agent(), term.options.scrollback > 0, term.isAlternate, term.mouseTrackingMode);
+  const oneRow = (): boolean => {
+    const agent = options.agent();
+    return oneRowWheel(agent, term.options.scrollback > 0 || (options.whole() && WHEEL_ROW[agent ?? ""] !== undefined), term.isAlternate, term.mouseTrackingMode);
+  };
   const swipes = (): "browser" | "wheel" | "here" | "nothing" =>
     term.nativeScrollActive ? "browser" : term.modes.mouseTrackingMode !== "none" ? "wheel" : text.baseY > 0 ? "here" : "nothing";
 
@@ -393,6 +398,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     press: typing.press,
     /** Pastes, in brackets where the program asked for them. */
     paste: typing.paste,
+    /** Whether the program takes a paste for one, and does not run each line of it. */
+    get brackets(): boolean { return term.modes.bracketedPasteMode; },
     /** Whether what stands on the screen now asks for a password. */
     asks: (): boolean => isSecret(),
     /** Types a whole line and ends it with Enter, for an agent a moment later: `sent` settles then, also after `dispose`. */
@@ -408,7 +415,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     /** who moves the old lines under a finger: the browser itself, `wheel`, `scroll` (`here`), or nobody */
     get swipes() { return swipes(); },
     /** What a swipe goes to: another one once another program has the terminal, or another part of one. */
-    get swipesIn() { return [swipes(), options.agent(), term.isAlternate, term.modes.mouseTrackingMode].join(" "); },
+    get swipesIn() { return [swipes(), options.agent(), term.isAlternate, term.modes.mouseTrackingMode, oneRow()].join(" "); },
     /** Turns the wheel by one step at a place on the page, up when `step` is -1. It is for the program: `pan` moves what does not fit. */
     wheel: (step: -1 | 1, { clientX, clientY }: { clientX: number; clientY: number }): void => {
       const rowOf = oneRow() && WHEEL_ROW[options.agent() ?? ""];
