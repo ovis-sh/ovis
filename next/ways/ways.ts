@@ -4082,6 +4082,22 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await top(), before);
   } },
 
+  "the line at the bottom and the sign of a PC say nothing of a cut while it is short": { size: { width: 1280, height: 800 }, async walk({ page, pcs, open }) {
+    await open("/next/pane/refund");
+    const line = page.locator("main footer"), sign = (said: string) => page.getByRole("region", { name: "맥미니" }).getByRole("img", { name: said });
+    await see(line.getByText("Connected"));
+    await see(line.getByText("CPU 12%"));
+    await see(sign("Connected"));
+    // what comes and goes in between counts, too
+    await line.evaluate((line) => { new MutationObserver(() => { line.setAttribute("data-moved", ""); }).observe(line, { subtree: true, childList: true, characterData: true }); });
+    for (const pc of pcs.values()) { pc.off = true; pc.cut(); }
+    await Bun.sleep(1_500);
+    equal(await line.getAttribute("data-moved"), null);
+    equal(await sign("Connected").count(), 1);
+    await see(line.getByText("No connection"));
+    await see(sign("No connection"));
+  } },
+
   "a wide window has the list beside the chat": { size: { width: 1280, height: 420 }, async walk({ page, open }) {
     await open("/next/");
     await page.locator(".agents").getByRole("link", { name: /재시도 테스트/ }).click();

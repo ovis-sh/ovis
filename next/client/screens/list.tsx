@@ -153,10 +153,10 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
                 <span className={SIGN}><Monitor size={14} className="text-dim" /></span><span className="min-w-0 truncate">{pc.name}</span>
                 {way && <small className="flex-none text-[1em] text-faint">{way}</small>}
                 {pc.connection === "connecting" && isOn(own) && <small className="min-w-0 truncate text-[1em]">{t.connection.connecting}</small>}
-                <span className="ml-auto flex flex-none items-center gap-2 pl-7 text-dim touch:pl-11"><i role="img" aria-label={t.connection[pc.connection]} className={`size-1.75 rounded-full ${isOn(pc) ? "bg-done" : pc.connection === "connecting" ? "bg-notice" : "bg-line-strong"}`} /><Arrow size={14} className="-mx-px" /></span></button>
+                <span className="ml-auto flex flex-none items-center gap-2 pl-7 text-dim touch:pl-11"><i role="img" aria-label={t.connection[isOn(pc) ? "live" : pc.connection]} className={`size-1.75 rounded-full ${isOn(pc) ? "bg-done" : pc.connection === "connecting" ? "bg-notice" : "bg-line-strong"}`} /><Arrow size={14} className="-mx-px" /></span></button>
                 {isOn(pc) && canBegin(all, pc) && <a className={`${BUTTON} absolute inset-y-0 right-8.5 my-auto text-dim opacity-0 group-focus-within/pc:opacity-100 group-hover/pc:opacity-100 touch:opacity-100`} href={`${HOME}${pc.address}/new`} aria-label={`${t.newWork} · ${pc.name}`} title={t.newWork}><Plus size={14} /></a>}</h3>}
               {pc.id !== null && <Whereabouts pc={pc} away={isAway(all, pc)} watch={own.watch} />}
-              {!shut && branches.length === 0 && pc.connection === "live" && <p className={`pb-1 pl-8 text-faint ${SMALL}`}>{t.nothingOpen}</p>}
+              {!shut && branches.length === 0 && isOn(pc) && <p className={`pb-1 pl-8 text-faint ${SMALL}`}>{t.nothingOpen}</p>}
               {!shut && <ul className={isOn(pc) ? "" : "opacity-60"}>{branches.map(({ workspace, under }) => {
                 const key = `${pc.address}|${workspace.id}`, open = word !== "" || isUnfolded(pc, workspace), Arrow = open ? ChevronDown : ChevronRight;
                 // the one that is open beside the list stays in sight
