@@ -725,6 +725,32 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, []);
   } },
 
+  "pictures somebody sent, a tool answered with or a reply names are shown, and a press makes them large": { async walk({ page, pc, open }) {
+    const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    pc.files.set("/home/me/shop/shots/new.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"/>');
+    const said = talk({ type: "user", text: "what is on this?", pictures: 2 }, { type: "tool", name: "Read", summary: "shots/old.png", pictures: 1 }, { type: "text", text: "Now it is ![the new page](shots/new.svg) and not ![gone](shots/gone.png) nor ![elsewhere](https://pictures.invalid/a.png)" });
+    for (const at of ["0/0", "0/1", "1/0"]) pc.pictures.set(said[Number(at[0])]!.id + at.slice(1), dot);
+    const asked: string[] = [];
+    page.on("request", (request) => { if (request.url().includes("pictures.invalid")) asked.push(request.url()); });
+    await open("/next/pane/count");
+    pc.another("count", said);
+    const chat = page.getByRole("log"), wide = (image: Locator): Promise<number> => image.evaluate((one) => (one as unknown as { naturalWidth: number }).naturalWidth);
+    for (const n of [1, 2]) await until(async () => await wide(chat.getByRole("button", { name: `Picture ${n} of 2` }).locator("img")) === 1);
+    await until(async () => await wide(chat.getByRole("button", { name: "the new page" }).locator("img")) === 80);
+    // one that is not there, and one that would tell another server who reads, are links
+    await see(chat.getByRole("link", { name: "gone" }));
+    equal(await chat.getByRole("link", { name: "elsewhere" }).getAttribute("href"), "https://pictures.invalid/a.png");
+    await chat.getByRole("button", { name: /Worked/ }).tap();
+    await chat.getByRole("button", { name: /old\.png/ }).tap();
+    await until(async () => await wide(chat.getByRole("button", { name: "Picture", exact: true }).locator("img")) === 1);
+    await chat.getByRole("button", { name: "Picture 2 of 2" }).tap();
+    const large = page.getByRole("dialog", { name: "Picture 2 of 2" });
+    await see(large);
+    await page.goBack();
+    await large.waitFor({ state: "hidden" });
+    deepEqual(asked, []);
+  } },
+
   "a diagram, a formula and a drawing are drawn, and nothing in them reaches the page or another server": { async walk({ page, pc, open }) {
     const away: string[] = [], evil = "<img src='https://away.example/a.png' onerror='document.title=1'>";
     page.on("request", (request) => { if (request.url().includes("away.example")) away.push(request.url()); });
@@ -1666,6 +1692,51 @@ export const WAYS: Ways = {
     await Bun.sleep(300);
     await see(page.getByRole("button", { name: "Start", exact: true }));
     equal(new URL(page.url()).pathname, "/next/new");
+  } },
+
+  "what a restart stopped is offered again: all of it, one by one, or in its own terminal": { async walk({ page, pc, pcs, open }) {
+    const stop = (where: ScriptedPc, ...names: string[]): void => {
+      const panes = names.map((pane) => ({ pane, agent: (where.entities.get(`pane:${pane}`) as Pane).agent!, at: Date.now() - 60_000 }));
+      for (const { pane } of panes) { where.gone(`question:q1`); where.change(pane, { agent: null, status: "unknown" }); }
+      where.put({ ...where.entities.get("pc") as Pc, stopped: { restart: "r1", panes } });
+    };
+    stop(pc, "pay", "count");
+    await open("/next/");
+    await see(page.getByText("2 agent sessions were stopped by the restart."));
+    pc.busy.add("count");
+    await page.getByRole("button", { name: "Restore all" }).tap();
+    // what could not be started says why, and stays offered
+    await see(page.getByText("Not restored: 1. Something runs in the pane now: nothing was started."));
+    await see(page.getByText("1 agent session was stopped by the restart."));
+    await page.getByRole("button", { name: "Choose…" }).tap();
+    pc.busy.clear();
+    await page.getByRole("button", { name: "Restore", exact: true }).tap();
+    await gone(page.getByText(/stopped by the restart/));
+    deepEqual(pc.typed, ["start pay", "start count", "start count"]);
+
+    // of another PC too, and nothing comes back that somebody let be
+    const mini = pcs.get("mini")!, other = [...mini.entities.values()].find((one): one is Pane => one.kind === "pane" && one.agent !== null)!;
+    stop(mini, other.id);
+    await see(page.getByText("1 agent session was stopped by the restart."));
+    await page.getByRole("button", { name: "Not now" }).tap();
+    await gone(page.getByText(/stopped by the restart/));
+    deepEqual(mini.typed, [`leave ${other.id}`]);
+
+    stop(pc, "pay");
+    await open("/next/pane/pay");
+    await see(page.getByText(/^Claude Code ran here until the restart/));
+    equal(await page.getByRole("link", { name: "Earlier sessions…" }).last().getAttribute("href"), "/next/new/checkout");
+    // it is of this terminal alone
+    await page.locator("main a[href='/next/pane/export']").first().tap();
+    await see(page.getByRole("heading", { name: "내보내기 버튼" }));
+    await gone(page.getByText(/ran here until the restart/));
+    await page.locator("main a[href='/next/pane/pay']").first().tap();
+    // and stays in sight while it starts
+    pc.delayMs = 1_500;
+    await page.getByRole("button", { name: "Restore", exact: true }).tap();
+    await see(page.getByRole("button", { name: "Restoring…" }));
+    await gone(page.getByText(/ran here until the restart/));
+    equal(pc.typed.at(-1), "start pay");
   } },
 
   "new work says where it starts, also when only one PC of several can be reached": { async walk({ page, pcs, open }) {

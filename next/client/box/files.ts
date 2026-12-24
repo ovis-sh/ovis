@@ -19,6 +19,10 @@ export const linkToFile = (pc: PcView, pane: string, path: string): string => li
 export const addressOf = (pc: PcView, pane: string, named: string, folder = ""): string =>
   isLocalPage(named) ? linkTo(pc, pane, `web/${encodeURIComponent(named)}`) : linkToNamed(pc, pane, folder && !WHOLE.test(named) ? `${folder.replace(/[\\/]$/, "")}/${named}` : named);
 
+/** Where the picture is that a text of the pane shows, from `folder`; null where its name is none of a picture. */
+export const pictureOf = (pc: string, pane: string, named: string, folder = ""): string | null =>
+  /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(named) ? urlOf(pc, pane, folder && !WHOLE.test(named) ? `${folder.replace(/[\\/]$/, "")}/${named}` : named) : null;
+
 /** `a.ts:12`, `a.ts:12:5` and `a.ts#L12` are a file and the line in it. */
 export function placed(at: string): { path: string; line: number | null } {
   const [, path, colon, hash] = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(at) ?? [];

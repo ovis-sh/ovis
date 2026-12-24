@@ -89,7 +89,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
               return <div key={`${conversation}|${row.id}`} data-part={part} data-over={over === part || undefined} className={`row ${i === 0 || row.kind === "foot" ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && first && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{pane.agent.name}</p>}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
-                  : <RowView row={row} live={i === liveAt ? live : null} detail={reader.detail} act={act} />}
+                  : <RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} />}
               </div>;
             })}
             {live?.status === "working" && rows.length > 0 && rows.at(-1)!.kind !== "work" && <p className="mt-3 flex min-h-8.5 items-center gap-2 px-1 text-sm text-dim touch:min-h-11"><Working since={live.since} /></p>}
