@@ -1,4 +1,4 @@
-import { type AnimationEvent, type ReactNode, useSyncExternalStore } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 import { Check, Settings, SquareTerminal, TriangleAlert } from "lucide-react";
 import type { Status } from "../protocol/v1.ts";
 import logoDark from "./logo-dark.png";
@@ -50,15 +50,30 @@ const hueOf = (name: string): number => Array.from(name).reduce((hash, char) => 
 export function StatusSign({ status, failed = false, background = false }: { status: Status; failed?: boolean | undefined; background?: boolean | undefined }): ReactNode {
   if (failed) return <TriangleAlert size={14} className="flex-none text-blocked" role="img" aria-label={t.stopped} />;
   switch (status) {
-    case "working": return background ? <i className="mx-px block size-2 flex-none rounded-full border-2 border-working" role="img" aria-label={t.background} /> : <i className="mx-px block size-2 flex-none animate-breathe rounded-full bg-working" onAnimationStart={inStep} role="img" aria-label={t.working} />;
+    case "working": return background ? <i className="mx-px block size-2 flex-none rounded-full border-2 border-working" role="img" aria-label={t.background} /> : <i className="mx-px block size-2 flex-none breathes rounded-full" ref={breathe} role="img" aria-label={t.working} />;
     case "blocked": return <i className="w-2.5 flex-none text-center text-sm/none font-semibold text-blocked not-italic" role="img" aria-label={t.question}>?</i>;
     case "done": return <Check size={12} strokeWidth={2.5} className="flex-none text-done" role="img" aria-label={t.done} />;
     case "idle": case "unknown": return null;
   }
 }
 
-/** All that works breathes as one, whenever it was shown or moved: each of its animations counts from the beginning of the page. */
-const inStep = ({ currentTarget }: AnimationEvent): void => { for (const breath of currentTarget.getAnimations()) breath.startTime = 0; };
+/**
+ * All that works breathes as one: bright for a second, and dim for the next. An endless animation would give each of them
+ * a layer of its own, and with forty of them each frame of a chat that is scrolled took the browser four times as long to put together.
+ */
+const breathing = new Set<HTMLElement>();
+const isOut = (): boolean => performance.now() % 2000 >= 1000;
+let turning: ReturnType<typeof setTimeout> | undefined;
+const turn = (): void => {
+  for (const sign of breathing) sign.toggleAttribute("data-out", isOut());
+  turning = breathing.size > 0 ? setTimeout(turn, 1000 - performance.now() % 1000) : undefined;
+};
+const breathe = (sign: HTMLElement): (() => void) => {
+  breathing.add(sign);
+  sign.toggleAttribute("data-out", isOut());
+  turning ??= setTimeout(turn, 1000 - performance.now() % 1000);
+  return () => { breathing.delete(sign); };
+};
 
 const matching = (query: string): (() => boolean) => {
   const media = matchMedia(query), listen = (changed: () => void): (() => void) => { media.addEventListener("change", changed); return () => media.removeEventListener("change", changed); };

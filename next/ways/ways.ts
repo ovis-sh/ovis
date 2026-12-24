@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Entry, Limit, Pane, Pc, Question, Shape, Workspace } from "../protocol/v1.ts";
+import type { Entry, Limit, Pane, Pc, Question, Shape, Tab, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -1547,13 +1547,40 @@ export const WAYS: Ways = {
     equal(await row("brave-valley").count(), 0);
     const working = row("checkout-api").getByRole("img", { name: "Working" });
     await see(working);
-    const moves = (): Promise<string[]> => working.evaluate((sign) => sign.getAnimations().map(({ playState, startTime }) => `${playState} ${String(startTime)}`));
-    // all of them in one breath
-    await until(async () => (await moves()).join() === "running 0");
+    // bright and dim, and all of them in one breath
+    const shades = (): Promise<string[]> => page.getByRole("img", { name: "Working" }).evaluateAll((signs) => [...new Set(signs.map((sign) => sign.hasAttribute("data-out") ? "dim" : "bright"))]);
+    for (const shade of ["dim", "bright", "dim"]) await until(async () => (await shades()).join() === shade);
+    const colour = (): Promise<string> => working.evaluate((sign) => getComputedStyle(sign).backgroundColor);
+    const bright = await colour();
+    await until(async () => await colour() !== bright);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await until(async () => !(await moves()).join().includes("running"));
+    await until(async () => (await shades()).join() === "bright");
+    const still = await colour();
+    await until(async () => (await shades()).join() === "dim");
+    equal(await colour(), still);
     pc.change("count", { status: "blocked" });
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
+  } },
+
+  "however many agents work, the browser has no more layers to put together for each frame": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    await open("/next/pane/pay");
+    const cdp = await page.context().newCDPSession(page), working = page.getByRole("img", { name: "Working" });
+    let layers = 0;
+    cdp.on("LayerTree.layerTreeDidChange", ({ layers: now }) => { layers = now?.filter(({ drawsContent }) => drawsContent).length ?? layers; });
+    await cdp.send("LayerTree.enable");
+    const ids = Array.from({ length: 12 }, (_, i) => `w${i}`), all = (status: Pane["status"]): void => { for (const id of ids) pc.change(id, { status }); };
+    pc.put({ ...pc.entities.get("pc") as Pc, workspaces: [...(pc.entities.get("pc") as Pc).workspaces, "many"] }, { kind: "workspace", id: "many", name: "many", panes: ids, tabs: ids },
+      ...ids.map((id): Pane => ({ kind: "pane", id, agent: { id: "claude", name: "Claude Code" }, status: "done", title: id, folder: "/home/me/shop" })), ...ids.map((id): Tab => ({ kind: "tab", id, name: null, shape: { pane: id }, alone: null })));
+    await see(page.getByText("w11").first());
+    const before = await working.count();
+    await until(async () => { const had = layers; await Bun.sleep(500); return had > 0 && layers === had; });
+    const quiet = layers;
+    all("working");
+    await until(async () => await working.count() >= before + ids.length);
+    // over one whole breath
+    let most = 0;
+    for (let i = 0; i < 10; i += 1) { await Bun.sleep(200); most = Math.max(most, layers); }
+    ok(most <= quiet + 2, `${most} layers, and ${quiet} while they rested`);
   } },
 
   "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pc, pcs, open }) {
