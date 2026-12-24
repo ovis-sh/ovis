@@ -42,28 +42,33 @@ const ownNode = (shape: Shape): Node => "pane" in shape ? { leaf: shape.pane } :
 
 /** The app says some widths and heights in pixels and not of how many. The old Ovis takes them of so many too. */
 const WINDOW = { right: 1_000, down: 1_000 };
-/** A tab of the app's: a terminal, or a column or a row of nodes with a weight or a size each. What it stacks or hides stands beside the rest here, in reach. */
-function appShape(node: Node, size = WINDOW): Shape | null {
-  const pane = textOf((node["content"] as Node | undefined)?.["terminal"]);
-  if (pane) return { pane };
+const terminalOf = (node: Node): string | null => textOf((node["content"] as Node | undefined)?.["terminal"]);
+/**
+ * A tab of the app's: a terminal, or a column or a row of nodes with a weight or a size each. What it stacks or hides
+ * stands beside the rest here, in reach. What is not `here` has no part in the shares.
+ */
+function appShape(node: Node, here: (terminal: string) => boolean, size = WINDOW): Shape | null {
+  const pane = terminalOf(node);
+  if (pane) return here(pane) ? { pane } : null;
   const split = node["type"] === "column" ? "down" : "right";
+  const shows = (child: Node): boolean => { const terminal = terminalOf(child); return terminal ? here(terminal) : listOf(child["children"]).some(shows); };
   // what says nothing sensible of its size is as large as the others
-  const children = listOf(node["children"]).map((child) => {
+  const children = listOf(node["children"]).filter(shows).map((child) => {
     const { px, weight } = (child["size"] ?? {}) as Node;
     return { child, px: Number(px) > 0 ? Number(px) : 0, weight: Number(weight) > 0 ? Number(weight) : 1 };
   });
   // those with a size take it, and the others share out what it leaves
   const left = children.reduce((rest, { px }) => rest - px, size[split]), weights = children.reduce((sum, { px, weight }) => px ? sum : sum + weight, 0);
   return row(children.flatMap(({ child, px, weight }) => {
-    const length = px || Math.max(left, size[split] / 10) * weight / (weights || 1), shape = appShape(child, { ...size, [split]: length });
+    const length = px || Math.max(left, size[split] / 10) * weight / (weights || 1), shape = appShape(child, here, { ...size, [split]: length });
     return shape ? [{ shape, weight: length }] : [];
   }), split);
 }
 
-/** null where no Herdr app arranges this core. */
-export const appLayout = (document: unknown): Kept[] | null => document === null || document === undefined ? null : listOf((document as Node)["spaces"]).map((space) => ({
+/** null where no Herdr app arranges this core. `here`: whether that terminal is there to be shown. */
+export const appLayout = (document: unknown, here: (terminal: string) => boolean): Kept[] | null => document === null || document === undefined ? null : listOf((document as Node)["spaces"]).map((space) => ({
   id: String(space["id"]), name: textOf(space["name"]), folder: textOf(space["folder"]),
-  tabs: listOf(space["tabs"]).map((tab) => ({ id: String(tab["id"]), name: textOf(tab["name"]), shape: appShape((tab["root"] ?? {}) as Node), alone: null })),
+  tabs: listOf(space["tabs"]).map((tab) => ({ id: String(tab["id"]), name: textOf(tab["name"]), shape: appShape((tab["root"] ?? {}) as Node, here), alone: null })),
 }));
 
 /** Whether that document is one to read and to write, not a newer Ovis's. */
