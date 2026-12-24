@@ -11,7 +11,10 @@ export function saved(key: string): unknown {
 const record = saved("ovis:settings");
 const all = typeof record === "object" && record !== null ? record as Record<string, unknown> : {};
 const oneOf = <T extends string>(name: string, words: readonly T[]): T | null => words.find((word) => word === all[name]) ?? null;
-const size = all["chatFontSize"];
+const sized = (name: string, least: number, most: number): number | null => typeof all[name] === "number" && all[name] >= least ? Math.min(most, all[name]) : null;
+/** What the sizes somebody chose are measured against: the old client's body text, which was smaller where it was "compact". */
+const small = all["density"] === "compact", body = small ? 13 : 14, ui = sized("uiFontSize", 9, 20) ?? body;
+const font = (name: unknown): string | null => typeof name === "string" && name !== "" ? name : null;
 const replies = all["quickReplies"];
 // a key of its own: `true` in the record was the old default, and only `false` was somebody's choice
 const enter = saved("ovis:enter-sends");
@@ -45,7 +48,12 @@ export const settings = {
   },
   /** The keys somebody chose for themselves, by the old client's names; null where they want none. */
   keys: Object.fromEntries(Object.entries(typeof own === "object" && own !== null ? own : {}).filter((key): key is [string, string | null] => key[1] === null || typeof key[1] === "string")) as Readonly<Record<string, string | null | undefined>>,
-  chatFontSize: typeof size === "number" && size >= 9 && size <= 40 ? size : null,
+  /** How much larger than usual the words of the app are, and those of a chat, which follow them where nothing was chosen. */
+  uiScale: ui / 14,
+  chatScale: (sized("chatFontSize", 9, 40) ?? ui) / body * (small && !touch ? 14 / 15 : 1),
+  uiFont: font(saved("ovis:ui-font")),
+  chatFont: font(all["chatFontFamily"]),
+  chatWidth: oneOf("chatWidth", ["narrow", "wide", "full"]),
 };
 
 /** The themes that are only dark or only light. Somebody can choose one for the other as well, and then has it as it is. */
@@ -61,7 +69,7 @@ function chosen(mode: "dark" | "light"): string {
   return typeof name === "string" ? name : "codex";
 }
 
-/** Light or dark, as chosen or as the device is, and the colours chosen for it. */
+/** Light or dark, as chosen or as the device is, and the colours, sizes and fonts chosen. */
 export function followTheme(): void {
   const dark = matchMedia("(prefers-color-scheme: dark)");
   const paint = (): void => {
@@ -71,5 +79,12 @@ export function followTheme(): void {
   };
   dark.addEventListener?.("change", paint);
   paint();
-  if (settings.chatFontSize) document.documentElement.style.setProperty("--chat-size", `${settings.chatFontSize}px`);
+  const { style, dataset } = document.documentElement, { uiFont, chatFont } = settings;
+  // ours draw the letters that a chosen font has not
+  const withOurs = (font: string): string => `${font}, ${getComputedStyle(document.body).fontFamily}`;
+  if (settings.uiScale !== 1) style.setProperty("--ui", String(settings.uiScale));
+  if (settings.chatScale !== 1) style.setProperty("--chat", String(settings.chatScale));
+  if (settings.chatWidth) dataset["chat"] = settings.chatWidth;
+  if (uiFont) style.setProperty("--font-ui", uiFont === "system-ui" ? "system-ui, sans-serif" : withOurs(uiFont));
+  if (chatFont) style.setProperty("--font-chat", withOurs(chatFont));
 }

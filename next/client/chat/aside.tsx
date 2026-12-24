@@ -128,14 +128,14 @@ function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts
       {exchanges.slice(0, -1).map(({ question, said }, i) => (
         <div key={i} className="grid gap-1 border-l border-line-strong pl-2 text-dim">
           <Asked>{question}</Asked>
-          {said && ("answer" in said ? <div className="says [--chat-size:.8125rem]"><Markdown text={said.answer} /></div> : <p className="text-xs">{more.asideFailed[said.failed]}</p>)}
+          {said && ("answer" in said ? <div className="says [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={said.answer} /></div> : <p className="text-xs">{more.asideFailed[said.failed]}</p>)}
         </div>
       ))}
       <Asked>{now.question}</Asked>
       {!now.said && <p className="flex items-center gap-1.5 text-xs text-dim" role="status"><LoaderCircle size={12} className="flex-none animate-spin motion-reduce:animate-none" />{more.asking}</p>}
       {now.said && "failed" in now.said && <p className="text-xs text-dim" role="alert">{more.asideFailed[now.said.failed]}</p>}
       {text !== null && <>
-        <div ref={answer} className={`says flex-none [--chat-size:.875rem] ${whole === n ? "" : "max-h-22 overflow-hidden"}`}><Markdown text={text} /></div>
+        <div ref={answer} className={`says flex-none [--chat-size:calc(.875rem*var(--chat))] ${whole === n ? "" : "max-h-22 overflow-hidden"}`}><Markdown text={text} /></div>
         {long && whole !== n && <button type="button" className="self-start rounded-sm pr-2 text-xs text-dim hover:bg-hover hover:text-text touch:min-h-11" onClick={() => setWhole(n)}>{t.showMore}</button>}
       </>}
       {refused && <p className="text-xs text-notice" role="alert">{refused}</p>}

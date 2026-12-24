@@ -1612,6 +1612,27 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(search(page));
   } },
 
+  "the sizes, the font and the width somebody chose for their chats hold here too": { async walk({ page, open }) {
+    const measure = async (): Promise<{ said: number; app: number; font: string; wide: string }> => {
+      await page.locator(".says").first().waitFor();
+      return page.evaluate(`(() => {
+        const of = (what) => getComputedStyle(document.querySelector(what)), box = of(".composer");
+        return { said: parseFloat(of(".says").fontSize), app: parseFloat(of("body").fontSize), font: box.fontFamily, wide: box.maxWidth };
+      })()`);
+    };
+    await open("/next/pane/pay");
+    const usual = await measure();
+    equal(usual.app, 14);
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize: 21, chatFontSize: 28, chatWidth: "wide", chatFontFamily: "Georgia" }))`);
+    await page.reload();
+    const chosen = await measure();
+    // larger than the largest there is
+    equal(chosen.app, 20);
+    equal(chosen.said, usual.said * 2);
+    ok(chosen.font.startsWith("Georgia, "), chosen.font);
+    ok(chosen.wide !== usual.wide, chosen.wide);
+  } },
+
   "a PC that falls silent is told of though nothing closed": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("landing"));
