@@ -26,7 +26,8 @@ export function Ask(asked: ComponentProps<NonNullable<ReturnType<typeof useSure>
 export interface Layout {
   /** A device that may only watch changes nothing. */
   may: boolean;
-  change(what: Change): Promise<boolean>;
+  /** Whether it was done. null: nobody can say. */
+  change(what: Change): Promise<boolean | null>;
   /** Closes a tab, or one pane of it. Asked first where an agent ends with it, or the workspace. */
   close(tab: Tab, pane?: string): void;
   /** The tab or the pane whose name is written now, by its key. */
@@ -49,13 +50,13 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   });
   useEffect(() => () => setAsked(null), [shown?.id]);
 
-  const change = async (what: Change): Promise<boolean> => {
+  const change = async (what: Change): Promise<boolean | null> => {
     setFailed(null);
     const from = screenAt(location.href), outcome = await ask(pc!.address, what);
     if ("unsure" in outcome) setFailed(t.maybeDone);
     else if ("failed" in outcome) setFailed(`${t.notDone} ${outcome.failed}`);
     else if (outcome.pane !== null) setMade({ pane: outcome.pane, from });
-    return "pane" in outcome;
+    return "unsure" in outcome ? null : "pane" in outcome;
   };
   /** What closing it does as things are now. null: there is no such tab any more. `text`: what is to be asked first. */
   const closing = (id: string, pane?: string) => {
@@ -77,7 +78,9 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
     if (here && to) go(to, true);
     const done = await change(what), stays = screenAt(location.href) === (to ? screenAt(to) : back);
     if (!done) setGoing((all) => all.filter((one) => !gone.includes(one)));
-    if (here && stays && done !== Boolean(to)) go(done ? `${HOME}/` : back, true);
+    if (here && stays && done && !to) go(`${HOME}/`, true);
+    // where nobody can say, the neighbour stays: going back could lead to what is gone
+    if (here && stays && done === false && to) go(back, true);
   };
   const close = (tab: Tab, pane?: string): void => {
     // what is shown of a PC that is away may be long gone, and an agent run where a shell was

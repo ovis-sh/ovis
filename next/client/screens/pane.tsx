@@ -44,13 +44,15 @@ const FACES: readonly { face: string; icon: LucideIcon; label: string; Face: Com
   { face: "", icon: MessageCircle, label: t.chat, Face: Chat, stays: true },
   { face: "terminal", icon: SquareTerminal, label: t.terminal, Face: Terminal },
 ];
+/** What an address ends with names a face, and any other word the first. */
+const named = (word = "") => FACES.find(({ face }) => face === word) ?? FACES[0]!;
 
 /** One pane, as the face its address names. */
 export function PaneScreen(props: ScreenProps) {
   const { pcs, read, at, covered } = props;
   const address = at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
-  const { face: shown } = FACES.find(({ face }) => face === (at["face"] ?? "")) ?? FACES[0]!;
+  const { face: shown } = named(at["face"]);
   const narrow = useNarrow(), load = useLoad();
   const [offered, offer] = useState<readonly Choice[]>([]);
 
@@ -149,7 +151,7 @@ export function PaneScreen(props: ScreenProps) {
       {layout.said}
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col"><Panes key={address} pc={pc} tab={workspace && tabsOf(pc, workspace).find(({ shape }) => panesIn(shape).includes(pane.id))} shown={pane} layout={layout}
-          face={(one) => <Faces {...props} pc={pc} pane={one} shown={one === pane ? shown : faceOf(pc, one.id)} beside={one === pane && !!boxed && faced} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
+          face={(one) => <Faces {...props} pc={pc} pane={one} shown={one === pane ? shown : named(faceOf(pc, one.id)).face} beside={one === pane && !!boxed && faced} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} face={faced && <other.Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} front={false} offer={offer} />} />}
       </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}</p>}
       {!narrow && pc && <footer {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">

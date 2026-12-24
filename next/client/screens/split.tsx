@@ -1,5 +1,5 @@
 import { Ellipsis, Maximize2, Minimize2, Pencil, X } from "lucide-react";
-import { type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { fair, panesIn, shareAt } from "../../protocol/shape.ts";
 import type { Pane, Shape, Tab } from "../../protocol/v1.ts";
 import { go } from "../go.ts";
@@ -13,7 +13,11 @@ import { type Layout, Naming, SMALL, splits } from "./tabs.tsx";
 /** A part of a tab, each number a share of the whole. */
 interface Area { left: number; top: number; width: number; height: number }
 /** The line between the two halves of a split, and the split it belongs to. */
-interface Divider { path: boolean[]; across: boolean; share: number; area: Area }
+interface Divider {
+  path: boolean[]; across: boolean; share: number; area: Area;
+  /** The panes on both sides: with others there it is another line. */
+  between: string;
+}
 
 /** An arrow key is let go of by then. */
 const RESTS_MS = 250;
@@ -25,7 +29,7 @@ export function place(shape: Shape, area = WHOLE, path: boolean[] = []): { panes
   const across = shape.split === "right", { left, top, width, height } = area, { share } = shape;
   const first = place(shape.first, across ? { ...area, width: width * share } : { ...area, height: height * share }, [...path, false]);
   const second = place(shape.second, across ? { ...area, left: left + width * share, width: width * (1 - share) } : { ...area, top: top + height * share, height: height * (1 - share) }, [...path, true]);
-  return { panes: [...first.panes, ...second.panes], dividers: [{ path, across, share, area }, ...first.dividers, ...second.dividers] };
+  return { panes: [...first.panes, ...second.panes], dividers: [{ path, across, share, area, between: [shape.first, shape.second].map((half) => panesIn(half).join()).join("|") }, ...first.dividers, ...second.dividers] };
 }
 
 const css = ({ left, top, width, height }: Area) => ({ left: `${left * 100}%`, top: `${top * 100}%`, width: `${width * 100}%`, height: `${height * 100}%` });
@@ -44,8 +48,9 @@ export function Panes({ pc, tab, shown, layout, face }: { pc: PcView; tab: Tab |
   // in one order whatever the shape: an element that is moved loses the place of what scrolls in it
   panes.sort((a, b) => a.id < b.id ? -1 : 1);
   const share = async (path: boolean[], share: number): Promise<void> => {
-    setDrawn({ of: tab!.shape, path, share });
-    if (!await layout.change({ do: "share", tab: tab!.id, path, share })) setDrawn(null);
+    const mine = { of: tab!.shape, path, share };
+    setDrawn(mine);
+    if (!await layout.change({ do: "share", tab: tab!.id, path, share })) setDrawn((now) => now === mine ? null : now);
   };
   return (
     <div ref={canvas} className="relative min-h-0 flex-1 overflow-hidden">
@@ -53,7 +58,7 @@ export function Panes({ pc, tab, shown, layout, face }: { pc: PcView; tab: Tab |
         const pane = paneOf(pc, id);
         return pane ? [<Frame key={id} pc={pc} pane={pane} on={pane === shown} area={area} head={several && <Head pc={pc} tab={tab} pane={pane} on={pane === shown} layout={layout} />}>{face(pane)}</Frame>] : [];
       })}
-      {layout.may && !tab?.fixed && dividers.map((divider) => <Handle key={divider.path.map(Number).join("")} {...divider} canvas={canvas} onDraw={(to) => setDrawn(to === null ? null : { of: tab!.shape, path: divider.path, share: to })} onDone={(to) => void share(divider.path, to)} />)}
+      {layout.may && !tab?.fixed && dividers.map((divider) => <Handle key={`${divider.path.map(Number).join("")} ${divider.between}`} {...divider} canvas={canvas} onDraw={(to) => setDrawn(to === null ? null : { of: tab!.shape, path: divider.path, share: to })} onDone={(to) => void share(divider.path, to)} />)}
     </div>
   );
 }
@@ -90,6 +95,7 @@ function Head({ pc, tab, pane, on, layout }: { pc: PcView; tab: Tab; pane: Pane;
 /** What is taken to draw the line of a split aside, by a pointer or with the arrow keys. */
 function Handle({ across, share, area, canvas, onDraw, onDone }: Divider & { canvas: { current: HTMLDivElement | null }; onDraw: (share: number | null) => void; onDone: (share: number) => void }) {
   const to = useRef<number | null>(null), rests = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(rests.current), []);
   const move = (event: PointerEvent): void => {
     if (to.current === null) return;
     const box = canvas.current!.getBoundingClientRect();
@@ -111,7 +117,7 @@ function Handle({ across, share, area, canvas, onDraw, onDone }: Divider & { can
     <div role="separator" tabIndex={0} aria-label={t.resizeSplit} aria-orientation={across ? "vertical" : "horizontal"} aria-valuenow={Math.round(share * 100)} aria-valuemin={10} aria-valuemax={90}
       style={across ? { left: at.left, top: at.top, height: at.height } : { left: at.left, top: at.top, width: at.width }}
       className={`group absolute z-10 grid touch-none place-items-center outline-none ${across ? "w-2 -translate-x-1/2 cursor-col-resize touch:w-5" : "h-2 -translate-y-1/2 cursor-row-resize touch:h-5"}`}
-      onPointerDown={(event) => { if (event.button === 0) { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); to.current = share; } }}
+      onPointerDown={(event) => { if (event.button === 0) { event.preventDefault(); clearTimeout(rests.current); event.currentTarget.setPointerCapture(event.pointerId); to.current = share; } }}
       onPointerMove={move} onPointerCancel={() => { to.current = null; onDraw(null); }} onKeyDown={step}
       onPointerUp={() => { const share = to.current; to.current = null; if (share !== null) onDone(share); }}>
       <i className={`rounded-full bg-accent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 group-active:opacity-100 ${across ? "h-9 w-1" : "h-1 w-9"}`} />
