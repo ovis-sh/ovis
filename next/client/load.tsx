@@ -25,7 +25,9 @@ function useLoad(pc: PcView): Load | null {
       if (document.hidden) return;
       stop.abort();
       stop = new AbortController();
-      fetch(`${pc.address}/v1/load`, { signal: stop.signal }).then(async (answer) => { if (answer.ok) setKnown({ address: pc.address, load: await answer.json() as Load }); }).catch(() => { /* the next one tells it */ });
+      const { signal } = stop;
+      // numbers that are not true any more are worse than none
+      fetch(`${pc.address}/v1/load`, { signal }).then(async (answer) => setKnown(answer.ok ? { address: pc.address, load: await answer.json() as Load } : null)).catch(() => { if (!signal.aborted) setKnown(null); });
     };
     ask();
     const timer = setInterval(ask, EVERY_MS);

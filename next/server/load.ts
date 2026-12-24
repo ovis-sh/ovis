@@ -21,10 +21,12 @@ let last: { at: number; load: Promise<Load> } | undefined, before: Clocks | unde
 /** The disks that were asked and have not answered: each holds a thread of this process, so none is asked twice. */
 const silent = new Set<string>();
 
-/** What this PC has to do now. Who asks again within a moment gets the same answer. */
+/** What this PC has to do now. Who asks before it is known, or within a moment after, gets the same answer. */
 export function load(): Promise<Load> {
-  if (!last || Date.now() - last.at > FRESH_MS) last = { at: Date.now(), load: read() };
-  return last.load;
+  if (last && Date.now() - last.at <= FRESH_MS) return last.load;
+  const now = last = { at: Infinity, load: read() }, known = (): void => { now.at = Date.now(); };
+  now.load.then(known, known);
+  return now.load;
 }
 
 async function read(): Promise<Load> {
