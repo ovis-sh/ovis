@@ -723,6 +723,32 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, []);
   } },
 
+  "pictures somebody sent, a tool answered with or a reply names are shown, and a press makes them large": { async walk({ page, pc, open }) {
+    const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    pc.files.set("/home/me/shop/shots/new.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"/>');
+    const said = talk({ type: "user", text: "what is on this?", pictures: 2 }, { type: "tool", name: "Read", summary: "shots/old.png", pictures: 1 }, { type: "text", text: "Now it is ![the new page](shots/new.svg) and not ![gone](shots/gone.png) nor ![elsewhere](https://pictures.invalid/a.png)" });
+    for (const at of ["0/0", "0/1", "1/0"]) pc.pictures.set(said[Number(at[0])]!.id + at.slice(1), dot);
+    const asked: string[] = [];
+    page.on("request", (request) => { if (request.url().includes("pictures.invalid")) asked.push(request.url()); });
+    await open("/next/pane/count");
+    pc.another("count", said);
+    const chat = page.getByRole("log"), wide = (image: Locator): Promise<number> => image.evaluate((one) => (one as unknown as { naturalWidth: number }).naturalWidth);
+    for (const n of [1, 2]) await until(async () => await wide(chat.getByRole("button", { name: `Picture ${n} of 2` }).locator("img")) === 1);
+    await until(async () => await wide(chat.getByRole("button", { name: "the new page" }).locator("img")) === 80);
+    // one that is not there, and one that would tell another server who reads, are links
+    await see(chat.getByRole("link", { name: "gone" }));
+    equal(await chat.getByRole("link", { name: "elsewhere" }).getAttribute("href"), "https://pictures.invalid/a.png");
+    await chat.getByRole("button", { name: /Worked/ }).tap();
+    await chat.getByRole("button", { name: /old\.png/ }).tap();
+    await until(async () => await wide(chat.getByRole("button", { name: "Picture", exact: true }).locator("img")) === 1);
+    await chat.getByRole("button", { name: "Picture 2 of 2" }).tap();
+    const large = page.getByRole("dialog", { name: "Picture 2 of 2" });
+    await see(large);
+    await page.goBack();
+    await large.waitFor({ state: "hidden" });
+    deepEqual(asked, []);
+  } },
+
   "a diagram, a formula and a drawing are drawn, and nothing in them reaches the page or another server": { async walk({ page, pc, open }) {
     const away: string[] = [], evil = "<img src='https://away.example/a.png' onerror='document.title=1'>";
     page.on("request", (request) => { if (request.url().includes("away.example")) away.push(request.url()); });
