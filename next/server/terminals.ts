@@ -465,7 +465,7 @@ export class Terminals {
         delete room.typist;
         void room.terminal.then((terminal) => paint(room, terminal), () => {});
       }
-      const next = room.sizing.at(-1) === place && room.sizing.every((other) => other === place || other.behind) ? this.#next(room) : undefined;
+      const next = place.alone && room.sizing.at(-1) === place && room.sizing.every((other) => other === place || other.behind) ? this.#next(room) : undefined;
       if (next) room.sizing.splice(-1, 0, next);
       this.#size(place, false);
       if (room.places.size) return;
