@@ -1,6 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Finds, type Found, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Finds, type Found, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
@@ -67,6 +67,8 @@ export interface Host {
   finish(pane: string): Pane["finish"];
   /** The pane whose agent had this one opened for a task, which the runtime does not know. */
   starter?(pane: string): string | undefined;
+  /** The page that the pane's agent opened last, while it is open. */
+  page?(pane: string): Pane["page"];
   typed(pane: string): void;
   seen(pane: string): void;
   /** What tells one run of the runtime from the next, where it is known now. */
@@ -76,6 +78,8 @@ export interface Host {
   others(): OtherPc[];
   /** Asks one of them for `path` of its /v1. `waits`: somebody waits for it, so one that is off is tried again now. */
   ask(pc: string, path: string, signal: AbortSignal, waits: boolean): Promise<Response>;
+  /** Says of each that is reached again that it is. */
+  onBack?(listener: (pc: string) => void): void;
   counts?: Counts;
   /** Whether this agent, which does everything without asking by itself, is to ask. Where nobody says so it is. */
   asks?(agent: string): boolean;
@@ -111,13 +115,13 @@ const isForeign = (request: Request): boolean => !["same-origin", "none", null].
 const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:worktrees|files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing|work)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), pins: host.pins?.all() }) : undefined)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), page: host.page?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), pins: host.pins?.all() }) : undefined)): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const writing = new Writing(runtime, chats, list);
   const asides = new Asides(chats), named = new Named(files.closed);
@@ -156,7 +160,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     if (isForeign(request)) return failure(403, "cross_site", "Only Ovis itself reads files here");
     const path = asked.get("path") ?? "", pane = asked.get("pane"), access = new AbortController(), done = until?.(() => access.abort());
     try {
-      const folder = pane === null ? "" : (await runtime.running(pane)).folder;
+      const folder = pane === null ? null : (await runtime.running(pane)).folder;
       if (request.method === "GET") {
         const answer = await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
         if (!access.signal.aborted) return answer;
@@ -177,7 +181,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
         parts.push(part);
       }
-      const etag = await files.write(path, folder, tag, Buffer.concat(parts), access.signal);
+      const etag = await files.write(path, folder ?? "", tag, Buffer.concat(parts), access.signal);
       counts?.used(request, ["file_save"]);
       return new Response(null, { status: 204, headers: { etag } });
     } catch (error) { return refusal(error); } finally { done?.(); }
@@ -256,7 +260,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   async function commands(pane: string): Promise<Response> {
-    const known = await Promise.all([runtime.state(pane), runtime.running(pane)]).then(([state, { folder }]) => state && agentOf(state.agent)?.commands?.(isAbsolute(folder) ? folder : homedir())).catch(() => null);
+    const known = await chats.find(pane).then(({ agent, folder, processes, chat }) => agent?.commands?.(isAbsolute(folder) ? folder : homedir(), processes, chat?.record)).catch(() => null);
     return known ? Response.json({ commands: known } satisfies Commands) : failure(404, "not_found", `Nobody knows the commands of ${pane}`);
   }
 
@@ -275,6 +279,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     lists.set(id + usage, known);
     return known;
   };
+  host?.onBack?.((pc) => { for (const usage of ["", "?usage"]) lists.get(pc + usage)?.wake(); });
 
   /** Whether somebody wants to hear of a pane, which everybody is told at once. */
   async function mute(request: Request): Promise<Response> {
@@ -330,7 +335,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
     if (!push || !alerts) return failure(404, "not_found", "This PC sends no alerts");
-    if (request.method === "GET") return Response.json({ key: push.key() } satisfies AlertKey);
+    if (request.method === "GET") return Response.json({ key: push.key(), ...endpoint && push.refused(endpoint, owner) ? { refused: true } : {} } satisfies AlertKey);
     if (request.method === "DELETE") { if (push.unsubscribe(endpoint ?? "", owner)) host!.alerts?.unsubscribed(endpoint!); }
     else if (request.method === "PUT") {
       const given = AlertDevice.safeParse(await request.json().catch(() => null));
@@ -424,6 +429,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (entry === "search") return use("GET") ?? search(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
+      if (what === "work") return use("GET") ?? chats.work(pane).then((work) => Response.json(work satisfies Work), () => failure(500, "failed", `What the agent of ${pane} works on cannot be read now`));
       if (what === "writing") return use("GET") ?? streamed(until, ({ tell, atEnd }) => atEnd(follow(writing, pane, undefined, tell)));
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
       if (what === "files" && request.method === "GET") {

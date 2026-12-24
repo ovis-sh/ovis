@@ -17,14 +17,15 @@ export type Row =
 export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true }: { resting: boolean; thinking: boolean; begun?: boolean }): Row[] {
   const answers = sent.filter(({ what }) => what.kind === "answer").sort((a, b) => askedAt(a) - askedAt(b));
   const rows: Row[] = [];
-  // what came since somebody last said something, and whether that, and the beginning of the turn it belongs to, is here
-  let part: Entry[] = [], whole = begun, since: number | null = null, timed = begun, work: Extract<Row, { kind: "work" }> | undefined;
+  // what came since somebody last said something, whether that, and the beginning of the turn it belongs to, is here, and whether it was said while the agent worked
+  let part: Entry[] = [], whole = begun, since: number | null = null, timed = begun, goes = false, work: Extract<Row, { kind: "work" }> | undefined;
   const told = (): void => {
     const said = part.flatMap((entry) => entry.type === "text" && !entry.update ? [entry] : []), last = said.at(-1);
-    if (whole && last) rows.push({ kind: "foot", id: `foot:${part[0]!.id}`, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
+    // what its program noted since stands below that
+    if (whole && last) rows.splice(rows.findLastIndex((row) => row.kind !== "entry" || !isAside(row.entry)) + 1, 0, { kind: "foot", id: `foot:${part[0]!.id}`, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
   };
   const over = (): void => {
-    const end = part.at(-1)?.at, start = since ?? part[0]?.at;
+    const end = (part.findLast(isDone) ?? part.at(-1))?.at, start = since ?? part[0]?.at;
     if (timed && work && start && end && end > start) work.took = end - start;
     told();
     timed = true;
@@ -32,9 +33,10 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   };
   for (const entry of entries) {
     while (answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at) rows.push(row(answers.shift()!));
-    const own = isPersons(entry), rested = isOver(part), begins = entry.type === "note" && (entry.of === "session" || entry.of === "task") && rested, during = own && !rested && !isCut(part.at(-1)!, entry);
+    const own = isPersons(entry), did = part.findLast(isDone), rested: boolean = did ? isOver(did) : !goes;
+    const begins = entry.type === "note" && (entry.of === "session" || entry.of === "task") && rested, during: boolean = own && !rested && !(did && isCut(did, entry));
     if (during) told(); else if (own || begins) { over(); since = entry.at; }
-    if (own || begins) { part = []; whole = true; } else part.push(entry);
+    if (own || begins) { part = []; whole = true; goes = during; } else part.push(entry);
     const last = rows.at(-1);
     if (entry.type !== "tool" && entry.type !== "thinking") rows.push({ kind: "entry", id: entry.id, entry, begins, during });
     else if (entry.type === "thinking" && !thinking) continue;
@@ -46,11 +48,12 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   return [...rows, ...sent.filter(({ what }) => what.kind === "message").map(row)];
 }
 
-/** Whether an agent had nothing more to do: it answered, was stopped, or failed. What it changed is told after its last words. */
-function isOver(part: readonly Entry[]): boolean {
-  const last = part.findLast(({ type }) => type !== "files");
-  return !last || (last.type === "text" && !last.update) || (last.type === "note" && (last.of === "stop" || last.failed === true));
-}
+/** What its program notes beside a turn, as what was done while nobody looked. */
+export const isAside = (entry: Entry): boolean => entry.type === "note" && !entry.failed && (entry.of === undefined || entry.of === "summary");
+/** Whether the agent did or said it, or was kept from it. */
+const isDone = (entry: Entry): boolean => entry.type === "tool" || entry.type === "thinking" || entry.type === "text" || (entry.type === "note" && (entry.of === "stop" || entry.failed === true));
+/** Whether an agent whose last deed this is had nothing more to do: it answered, was stopped, or failed. */
+const isOver = (last: Entry): boolean => (last.type === "text" && !last.update) || last.type === "note";
 
 /** After so long without a word the agent was not at it any more: its program was closed, and somebody took the conversation up again. */
 const SILENT_MS = 30 * 60_000;

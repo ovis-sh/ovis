@@ -77,6 +77,18 @@ it("says of a PC at once that it is away and why, and that it is back, while the
   expect(told.slice(4)).toEqual([{ type: "away", pc: "b", why: "off" }, { type: "all", pc: "b", entities: [desk] }]);
 });
 
+it("asks a PC that was away again as soon as this one says that it is back", async () => {
+  const there = far(), hear: ((pc: string) => void)[] = [];
+  let on = false;
+  const next = createNext(runtime, null, { ...quiet, others: () => [{ id: "b", name: "far" }], onBack: (listener) => { hear.push(listener); }, ask: async (_, path, signal) => on ? there.answer(path, signal) : new Response(null, { status: 503 }) });
+  const told = await reads(next);
+  await until(() => told.some(({ type }) => type === "away"));
+  on = true;
+  for (const listener of hear) listener("b");
+  await Bun.sleep(0);
+  expect(there.asked).toEqual(["/v1/events"]);
+});
+
 it("tells whether a pane there is muted here, as soon as it is, and not whether it is there", async () => {
   const there = far(), muted = new Set<string>(), pane: Pane = { kind: "pane", id: "p", agent: null, status: "idle", title: "", folder: "/" };
   const next = createNext(runtime, null, { ...quiet, muted: (pane, pc) => muted.has(`${pc} ${pane}`), mute: (pane, on, pc) => { if (on) muted.add(`${pc} ${pane}`); else muted.delete(`${pc} ${pane}`); }, others: () => [{ id: "b", name: "far" }], ask: async (_, path, signal) => there.answer(path, signal) }), told = await reads(next);

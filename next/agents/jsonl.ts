@@ -2,8 +2,9 @@
 import { constants } from "node:fs";
 import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import type { Entry, Runs } from "../protocol/v1.ts";
+import type { Entry, Runs, Step, Task } from "../protocol/v1.ts";
 import type { About, Picture, Records, Stretch } from "./agent.ts";
+import { shownOf, summaryOf } from "./summary.ts";
 import { beginsTurn, begunIn, Work } from "./work.ts";
 
 export type Json = Record<string, any>;
@@ -18,19 +19,26 @@ export type Told =
   /**
    * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
    * is told. Only whole paths among them count, as nobody knows the folder of the others. `apart`: nobody
-   * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so.
+   * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so. `hands`: what the person
+   * gets to read if it goes well.
    */
-  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined }
+  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined; hands?: string | undefined }
   /**
    * `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of
    * what was asked for; or only that this was a file that was not there before.
    */
-  | { type: "answer"; call: string; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; edits?: unknown[] | "added" | undefined }
+  | { type: "answer"; call: string; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined }
+  /** It started these too. */
+  | { type: "began"; at: number | null; tasks: { id: string; title: string }[] }
   | { type: "edited"; edits: unknown[] }
   /** The turn ends here. One that does not say so ends with the next message. */
   | { type: "over" }
-  /** That, or all of it. */
-  | { type: "ended"; background: string | null }
+  /** That, or all of it, and how, where not well. */
+  | { type: "ended"; background: string | null; at?: number | null; how?: Exclude<Task["state"], "runs"> | undefined; /** Only a timer that rang: one that comes back goes on. */ rang?: true }
+  /** All of its plan. */
+  | { type: "plan"; at: number | null; steps: Pick<Step, "title" | "state">[] }
+  /** What is new of one step; `state` null takes it out. */
+  | { type: "step"; at: number | null; step: string; title?: string | undefined; state?: Step["state"] | null | undefined }
   /** It goes on by itself at this time. */
   | { type: "wakes"; at: number }
   /** What it runs from here on. */
@@ -58,9 +66,22 @@ export function picturesOf(content: unknown): { pictures?: Picture[] } {
   return pictures.length > 0 ? { pictures } : {};
 }
 
+/** A picture that is told without its kind, by how its bytes begin; none where that is no picture a browser draws. */
+const BEGINS = { iVBORw0KGgo: "image/png", "/9j/": "image/jpeg", R0lGOD: "image/gif", UklGR: "image/webp" };
+export const pictureOf = (data: unknown): { pictures?: Picture[] } => { const [, type] = typeof data === "string" ? Object.entries(BEGINS).find(([head]) => data.startsWith(head)) ?? [] : []; return type ? { pictures: [{ type, data: data as string }] } : {}; };
+
 /** How a task in the background ended, where that was not well. */
 export const endedOf = (status: unknown): Pick<NoteKind, "ended"> =>
   status === "completed" ? {} : { ended: status === "failed" || status === "error" ? "failed" : "cancelled" };
+
+const STEP: Readonly<Record<string, Step["state"] | null>> = { pending: "open", blocked: "open", in_progress: "now", completed: "done", done: "done", deleted: null, dropped: null, abandoned: null, cancelled: null, skipped: null, failed: null };
+/** How a step stands, by the programs' own words: null where it is out of the plan. */
+export const stepIs = (status: unknown): Step["state"] | null | undefined => STEP[String(status)];
+/** All of a plan, as each program names the title of a step. */
+export const planOf = (at: number | null, steps: unknown, title: string): Told[] => Array.isArray(steps) ? [{ type: "plan", at, steps: (steps as Json[]).flatMap((step) => {
+  const state = stepIs(step?.["status"]) === undefined ? "open" : stepIs(step["status"]), words = step?.[title];
+  return state && typeof words === "string" && words.trim() ? [{ title: words.trim(), state }] : [];
+}) }] : [];
 
 export interface Line { at: number; end: number; value: Json }
 
@@ -132,15 +153,6 @@ export function closed(lines: readonly Line[], tell: (line: Json) => Told[]): nu
   }
 }
 
-/** What a person reads of a call: what the agent says it is for, else the command, the file or the words it is about. */
-const summaryOf = ({ name, input }: { name: string; input: Json }): string =>
-  firstLine(input["command"] === undefined && input["prompt"] === undefined ? null : input["description"]) ?? shownOf(input) ?? firstLine(input["description"]) ?? name;
-
-/** What the agent's screen shows of a call. */
-const shownOf = (input: Json): string | null =>
-  [input["command"], input["file_path"], input["notebook_path"], input["target_file"], input["path"], input["pattern"], input["query"], input["url"], input["target_directory"], input["questions"]?.[0]?.question ?? input["questions"]?.[0]?.title].map(firstLine).find(Boolean) ?? null;
-const firstLine = (value: unknown): string | null => typeof value === "string" && value.trim() ? value.trim().split("\n")[0]! : null;
-
 /** A file of a patch, as `edits` has it. One that moved is gone from where it was. */
 export const patched = (what: unknown, path: unknown, moved?: unknown): unknown[] =>
   /^(?:add|added|create)$/.test(String(what)) ? [{ added: path }] : /^deleted?$/.test(String(what)) ? [{ deleted: path }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [path];
@@ -195,7 +207,7 @@ export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[],
  */
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] | null): Stretch {
   const entries: Entry[] = [], shown: string[] = [], opened: NonNullable<Stretch["opened"]> = [];
-  const open = new Map<string, { entry: Tool; line: number; opens: boolean }>();
+  const open = new Map<string, { entry: Tool; line: number; opens: boolean; hands: string | undefined }>();
   let ran: { at: number } | null = null, runs: Runs | undefined;
   const edits = new Edits();
   for (const item of earlier ?? []) edits.take(item);
@@ -203,20 +215,21 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
     for (const [index, item] of tell(line.value).entries()) {
       const id = `${line.at}.${index}`, changed = edits.take(item);
       if (earlier && changed) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, ...changed });
-      if (item.type === "over" || item.type === "edited" || item.type === "ended" || item.type === "wakes") continue;
+      if (item.type === "over" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
       // its place is there before its words are
-      if (item.type === "text" && !item.text.trim()) continue;
+      if (item.type === "text" && !item.text.trim() && !item.pictures) continue;
       if (item.type === "answer") {
         const asked = open.get(item.call);
         if (asked) Object.assign(asked.entry, { ok: item.ok }, item.pictures && { pictures: item.pictures.length });
         if (asked?.opens) opened.push({ at: asked.entry.at, text: item.text });
+        if (asked?.hands && item.ok) entries.push({ type: "text", id: `${id}h`, at: asked.entry.at, text: asked.hands, update: true });
         open.delete(item.call);
       } else if (item.type === "runs") {
         runs = { ...runs, ...item.runs };
       } else if (item.type === "call") {
         const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };
         entries.push(entry);
-        open.set(item.call, { entry, line: line.at, opens: opens(item.input) });
+        open.set(item.call, { entry, line: line.at, opens: opens(item.input), hands: item.hands });
         shown.push(shownOf(item.input) ?? "");
       } else {
         const { during: _during, call: _call, same, pictures, ...said } = item, entry = { ...said, ...pictures && { pictures: pictures.length } }, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
@@ -235,12 +248,13 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
   return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...runs && { runs }, ...opened.length > 0 && { opened } };
 }
 
-/** How far a record was followed, how large it was then, and what it told. */
-interface Followed { work: Work; end: number; size: number }
+/** How far a record was followed, how large it was then, and what it told: `far` where all of it was read, or as much of its end as somebody looks through. */
+interface Followed { work: Work; end: number; size: number; far: boolean }
 /** So many are followed at most: one that is dropped is read anew from where its last turn began. */
 const FOLLOWED = 200;
-/** What a record tells from where its last turn began, if that is not too far back. */
-async function started(file: FileHandle, size: number, tell: (line: Json) => Told[], steers: boolean): Promise<Followed> {
+/** What a record tells from where its last turn began, if that is not too far back. `far`: whoever follows it reads all of it, a piece at a time. */
+async function started(file: FileHandle, size: number, tell: (line: Json) => Told[], steers: boolean, far: boolean): Promise<Followed> {
+  if (far) { const end = Math.max(0, size - LONG); return { work: new Work(end === 0, steers), end, size, far }; }
   let told: Told[] = [], end: number | undefined, start = size;
   for (let window = WINDOW, to = size; start > Math.max(0, size - LONG) && !begunIn(told, steers); window = Math.min(window * 4, WIDE)) {
     start = Math.max(0, start - window);
@@ -252,7 +266,7 @@ async function started(file: FileHandle, size: number, tell: (line: Json) => Tol
   }
   const work = new Work(start === 0, steers);
   for (const item of told) work.take(item);
-  return { work, end: end ?? start, size };
+  return { work, end: end ?? start, size, far };
 }
 
 async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
@@ -308,10 +322,10 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
   });
   /** By record, how far it was followed: whoever asks meanwhile waits, as the lines come once and in their order. */
   const followed = new Map<string, Promise<Followed>>();
-  const follow = async (file: FileHandle, size: number, last: Followed | undefined): Promise<Followed> => {
+  const follow = async (file: FileHandle, size: number, last: Followed | undefined, far: boolean): Promise<Followed> => {
     // nothing new, though its end may be no whole line yet
-    if (last?.size === size) return last;
-    const now = last && last.end <= size && size - last.end <= LONG ? last : await started(file, size, tell, steers);
+    if (last?.size === size && (last.far || !far)) return last;
+    const now = last && (last.far || !far) && last.end <= size && size - last.end <= LONG ? last : await started(file, size, tell, steers, far || last?.far === true);
     now.size = size;
     for (let window = WINDOW; now.end < size;) {
       const lines = await linesIn(file, now.end, Math.min(size, now.end + window));
@@ -323,13 +337,13 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
   };
   return {
     of,
-    async work(record) {
-      const last = followed.get(record), now = (async () => { const before = await last?.catch(() => undefined); return await reading(record, (file, size) => follow(file, size, before)); })();
+    async work(record, far = false) {
+      const last = followed.get(record), now = (async () => { const before = await last?.catch(() => undefined); return await reading(record, (file, size) => follow(file, size, before, far)); })();
       // the one asked for last stands last
       followed.delete(record);
       followed.set(record, now);
       if (followed.size > FOLLOWED) followed.delete(followed.keys().next().value!);
-      return (await now).work.goesOn;
+      return (await now).work;
     },
     read: (record, from = {}) => reading(record, async (file, size) => {
       if ("after" in from) {

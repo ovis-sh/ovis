@@ -8,7 +8,7 @@ const entry = (id: string, at: number, more: object): Entry => ({ id, at, files:
 
 it("counts a turn that another session began from there, and not one that a task spoke into", () => {
   const rows = rowsOf([
-    entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool" }), entry("task", 5_000, { type: "note", of: "task" }), entry("t2", 9_000, { type: "tool" }), entry("done", 11_000, { type: "text" }), entry("changed", 11_000, { type: "files" }),
+    entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool" }), entry("handed over", 4_000, { type: "text", update: true }), entry("task", 5_000, { type: "note", of: "task" }), entry("t2", 9_000, { type: "tool" }), entry("done", 11_000, { type: "text" }), entry("changed", 11_000, { type: "files" }),
     entry("session", 3_600_000, { type: "note", of: "session" }), entry("t3", 3_601_000, { type: "tool" }), entry("read", 3_605_000, { type: "text" }),
   ], [], { resting: true, thinking: false });
   expect(rows.flatMap((row) => row.kind === "work" ? [row.took] : [])).toEqual([null, 10_999, 5_000]);
@@ -20,7 +20,7 @@ it("counts a turn from its beginning, also over what somebody said while the age
     entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool" }), entry("also", 60_000, { type: "user" }), entry("t2", 61_000, { type: "tool" }), entry("half", 70_000, { type: "text", update: true }), entry("and", 71_000, { type: "user" }), entry("t3", 90_000, { type: "tool" }), entry("done", 100_000, { type: "text" }),
     entry("next", 200_000, { type: "user" }), entry("t4", 201_000, { type: "tool" }), entry("first", 202_000, { type: "text" }), entry("last", 210_000, { type: "text" }), entry("changed", 211_000, { type: "files" }),
   ], [], { resting: true, thinking: false });
-  expect(rows.flatMap((row) => row.kind === "work" ? [row.took] : [])).toEqual([null, null, 99_999, 11_000]);
+  expect(rows.flatMap((row) => row.kind === "work" ? [row.took] : [])).toEqual([null, null, 99_999, 10_000]);
   expect(rows.flatMap((row) => row.kind === "foot" ? [[row.text, row.at]] : [])).toEqual([["done", 100_000], ["first\n\nlast", 210_000]]);
   expect(rows.flatMap((row) => row.kind === "entry" && row.during ? [row.id] : [])).toEqual(["also", "and"]);
   // closed in the middle of its work, and taken up on the next day
@@ -29,6 +29,22 @@ it("counts a turn from its beginning, also over what somebody said while the age
   // with its beginning further up nobody says how long it took
   const later = rowsOf([entry("t1", 1_000, { type: "tool" }), entry("also", 60_000, { type: "user" }), entry("t2", 61_000, { type: "tool" }), entry("done", 100_000, { type: "text" })], [], { resting: true, thinking: false, begun: false });
   expect(later.flatMap((row): unknown[] => row.kind === "work" ? [row.took] : row.kind === "foot" ? [row.text] : [])).toEqual([null, null, "done"]);
+});
+
+it("ends a turn with the last thing the agent did, and takes what was said to it before it did anything for one turn", () => {
+  const turns = (...entries: Entry[]) => {
+    const rows = rowsOf(entries, [], { resting: true, thinking: false });
+    return { took: rows.flatMap((row) => row.kind === "work" ? [row.took] : []), during: rows.flatMap((row) => row.kind === "entry" && row.during ? [row.id] : []), ids: rows.map(({ id }) => id) };
+  };
+  const go = entry("go", 1, { type: "user" }), work = (id: string, at: number, more: object = {}): Entry => entry(id, at, { type: "tool", ...more }), done = (id: string, at: number): Entry => entry(id, at, { type: "text" });
+  // Claude Code sums up what was done while nobody looked, minutes after the answer. Others shorten a conversation at rest
+  for (const of of [undefined, "summary"]) expect(turns(go, work("t1", 1_000), done("read", 300_001), entry("recap", 600_000, { type: "note", of }), entry("next", 720_000, { type: "user" }), work("t2", 730_000), done("mended", 900_000)))
+    .toEqual({ took: [300_000, 180_000], during: [], ids: ["go", "t1", "read", "foot:t1", "recap", "next", "t2", "mended", "foot:t2"] });
+  // two that waited came to it together, and with a command of the person's own what that printed
+  expect(turns(go, work("t1", 1_000), entry("also", 240_000, { type: "user" }), entry("and", 240_001, { type: "user" }), entry("! ls", 240_002, { type: "user" }), entry("a b", 240_003, { type: "note", of: "output" }), entry("report", 240_004, { type: "note", of: "task" }), work("t2", 250_000), done("done", 600_001)))
+    .toMatchObject({ took: [null, 600_000], during: ["also", "and", "! ls", "a b"] });
+  // its program was closed in the middle of a step, after it had changed a file
+  expect(turns(go, work("t1", 1_000), entry("changed", 1_000, { type: "files" }), work("t2", 20_001, { ok: null }), entry("on", 320_000, { type: "user" }), work("t3", 321_000), done("done", 380_000))).toMatchObject({ took: [20_000, 60_000], during: [] });
 });
 
 it("does not sum up a turn whose beginning is not here", () => {
