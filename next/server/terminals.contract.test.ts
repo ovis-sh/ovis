@@ -86,7 +86,8 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
 
   it("keeps the size of who is there when somebody else looks or types, and gives it back when who wanted another leaves", async () => {
     const pane = await shell();
-    const pc = look(terminals, pane, { columns: "120", rows: "40", fit: "alone" });
+    const own = { viewer: "pc", columns: "120", rows: "40", fit: "alone" } as const, before = look(terminals, pane, own);
+    let pc = before;
     expect(await pc.size()).toBe("120x40");
     const phone = look(terminals, pane, { columns: "50", rows: "20", fit: "alone" });
     expect(await phone.size()).toBe("120x40");
@@ -99,6 +100,12 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     await until(pc.size, (size) => size === "50x20");
     phone.type("clear; stty size\r");
     await pc.shows("20 50");
+    // who comes back to a whole new screen has the turn it had
+    before.lose();
+    pc = look(terminals, pane, own);
+    expect(await pc.size()).toBe("50x20");
+    phone.type("clear; stty size\r");
+    await pc.shows("20 50");
     phone.leave();
     await until(pc.size, (size) => size === "120x40");
     pc.leave();
@@ -107,10 +114,14 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     expect(await back.size()).toBe("70x25");
     back.leave();
     // no more than who thinks better of it before it is open
-    const hasty = look(terminals, pane, { columns: "50", rows: "20", fit: "always" });
+    const wish = { viewer: "hasty", columns: "50", rows: "20", fit: "always" } as const, hasty = look(terminals, pane, wish);
     hasty.say({ type: "own" });
     expect(await hasty.size()).not.toBe("50x20");
-    hasty.leave();
+    // and with the same address it comes back to that
+    hasty.lose();
+    const again = look(terminals, pane, wish);
+    expect(await again.size()).not.toBe("50x20");
+    again.leave();
   }, 30_000);
 
   it("goes on where a lost connection was: types what that sent once, tells how much that is, and shows only what is new", async () => {
@@ -224,8 +235,12 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   await using live = await start();
   const terminals = new Terminals(live.runtime, new Turns()), query = { columns: "50", rows: "20", fit: "alone" } as const;
   const [first, second] = [await live.open(live.root, ["sh"]), await live.open(live.root, ["sh"])];
-  const [phone, wants] = [look(terminals, first, query), look(terminals, second, query)];
-  expect(await Promise.all([phone.size(), wants.size()])).toEqual(["50x20", "50x20"]);
+  const [before, wants] = [look(terminals, first, { ...query, viewer: "phone" }), look(terminals, second, query)];
+  expect(await Promise.all([before.size(), wants.size()])).toEqual(["50x20", "50x20"]);
+  // also after it came back to a whole new screen
+  before.lose();
+  const phone = look(terminals, first, { ...query, viewer: "phone" });
+  expect(await phone.size()).toBe("50x20");
   wants.say({ type: "size", columns: 50, rows: 20 });
   const window = Bun.spawn([HERDR!, "--session", "next"], { env: live.env, terminal: { cols: 160, rows: 50 } });
   await until(phone.size, (size) => Number(size?.split("x")[0]) > 100);

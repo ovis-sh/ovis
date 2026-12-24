@@ -29,8 +29,11 @@ const WATCH_MS = 2_000;
 /** A terminal that is open here, and who looks at it. The last of `sizing` sizes it. */
 interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; sizing: Place[] }
 
-/** Where a viewer is. `sizes`: it wants to size it; `alone`: runs while that is only as long as nobody else looks; `told`: what its screen is made of and it has not said to have seen; `seen`: how much came before that. */
-interface Place { room: Room; grid: Grid; sizes: boolean; alone?: ReturnType<typeof setInterval>; told: (string | Uint8Array)[]; seen: number; look?: Look; looks?: Looks }
+/** Where a viewer is. `sizes`: it wants to size it; `alone`: runs while that is only as long as nobody else looks. */
+interface Place { room: Room; grid: Grid; sizes: boolean; alone?: ReturnType<typeof setInterval>; showing: Showing; looks?: Looks }
+
+/** What its screen is made of. `told`: what it has not said to have seen; `seen`: how much came before that. */
+interface Showing { told: (string | Uint8Array)[]; seen: number; look?: Look }
 
 /** Somebody who looks at one terminal, over all the connections it needs for that. With other rights it is somebody else. */
 interface Viewer {
@@ -81,22 +84,22 @@ export class Terminals {
     before?.close(DONE);
 
     const grid = { columns: query.columns, rows: query.rows }, { place } = viewer;
-    const goesOn = place !== null && query.seen !== undefined && this.#saw(place, query.seen);
-    if (goesOn) {
+    const goesOn = place !== null && query.seen !== undefined && this.#saw(place.showing, query.seen);
+    // what it wants of the size stays as it is, also where a whole new screen begins
+    if (place && (goesOn || this.#rooms.get(pane) === place.room)) {
       place.grid = grid;
       if (place.room.sizing.at(-1) === place) this.#size(place, true);
     } else {
       viewer.place = this.#place(pane, grid, query, types);
-      if (place?.room === viewer.place.room && place.room.sizing.includes(place)) this.#size(viewer.place, true);
       this.#giveUp(viewer, place);
-      void this.#look(viewer, viewer.place, query.history);
     }
+    if (!goesOn) void this.#look(viewer, viewer.place!, query.history);
     // what it sent before is typed first, and counts
     void viewer.last.then(() => {
       if (viewer.wire !== wire) return;
       viewer.greeted = true;
       say(viewer, { type: "here", typed: known ? viewer.typed : null, goes_on: goesOn });
-      for (const frame of viewer.place?.told ?? []) wire.send(frame);
+      for (const frame of viewer.place?.showing.told ?? []) wire.send(frame);
     });
     return viewer;
   }
@@ -109,22 +112,24 @@ export class Terminals {
       if (free && place.sizes && !room.sizing.includes(place)) room.sizing.unshift(place);
       return this.runtime.open(pane, room.sizing.at(-1)?.grid ?? null, types && take !== undefined);
     }) };
-    const place: Place = { room, grid, sizes: types && fit !== undefined, told: [], seen: 0 }, first = !room.places.size;
+    const place: Place = { room, grid, sizes: types && fit !== undefined, showing: { told: [], seen: 0 } }, first = !room.places.size;
     this.#rooms.set(pane, room);
     room.places.add(place);
     if (there) this.#size(place, place.sizes && (fit === "always" || first));
     // herdr-core gives the size to whoever types. A window of herdr 1 would show the pane as small as it is here
     if (place.sizes && fit === "alone" && this.runtime.kind === "herdr") place.alone = setInterval(() => {
-      if (room.sizing.at(-1) === place) void this.runtime.watched(pane).then((watched) => { if (watched && place.alone) { stopWatching(place); this.#size(place, false); } }, () => {});
+      if (room.sizing.at(-1) === place) void this.runtime.watched(pane).then((watched) => { if (watched && place.alone) this.#size(place, false); }, () => {});
     }, WATCH_MS);
     return place;
   }
 
   async #look(viewer: Viewer, place: Place, history: number): Promise<void> {
-    const { room } = place;
+    const { room } = place, showing: Showing = { told: [], seen: 0 }, isHere = (): boolean => viewer.place === place && place.showing === showing;
+    place.showing.look?.leave();
+    place.showing = showing;
     const tell = (frame: string | Uint8Array): void => {
-      place.told.push(frame);
-      if (viewer.place === place && viewer.greeted) viewer.wire?.send(frame);
+      showing.told.push(frame);
+      if (isHere() && viewer.greeted) viewer.wire?.send(frame);
     };
     /** Many small parts come at once, and go out as one. */
     let parts: Uint8Array[] = [];
@@ -141,8 +146,8 @@ export class Terminals {
       const there = await this.runtime.read().then(({ panes }) => panes.some(({ id }) => id === room.pane), () => true);
       // one that has just come back is greeted first
       await viewer.last;
-      if (viewer.place !== place) return;
-      const end = why ?? (there ? undefined : place.look ? "exited" : "gone");
+      if (!isHere()) return;
+      const end = why ?? (there ? undefined : showing.look ? "exited" : "gone");
       if (end) say(viewer, { type: "end", why: end });
       const { wire } = viewer;
       this.#leave(viewer, false);
@@ -150,8 +155,8 @@ export class Terminals {
     };
     try {
       const terminal = await room.terminal;
-      if (viewer.place !== place) return;
-      place.look = terminal.look({
+      if (!isHere()) return;
+      showing.look = terminal.look({
         screen: ({ columns, rows }) => tellWord({ type: "screen", columns, rows, yours: room.sizing.at(-1) === place }),
         print: (bytes) => { if (parts.push(bytes) === 1) queueMicrotask(flush); },
         shown: () => tellWord({ type: "shown" }),
@@ -184,7 +189,7 @@ export class Terminals {
     let said: unknown;
     try { said = JSON.parse(message); } catch { return; }
     const word = ViewerWord.safeParse(said).data;
-    if (word?.type === "seen") this.#saw(place, word.frames);
+    if (word?.type === "seen") this.#saw(place.showing, word.frames);
     if (word?.type === "there") say(viewer, { type: "typed", bytes: viewer.typed });
     if (!types) return;
     if (word?.type === "size") {
@@ -200,11 +205,11 @@ export class Terminals {
   }
 
   /** Whether that can be: it was told so many, and has not said to have seen more. */
-  #saw(place: Place, frames: number): boolean {
-    if (frames < place.seen || frames > place.seen + place.told.length) return false;
-    const seen = place.told.splice(0, frames - place.seen);
-    place.seen = frames;
-    place.look?.read(seen.reduce((sum, frame) => sum + (typeof frame === "string" ? 0 : frame.length), 0));
+  #saw(showing: Showing, frames: number): boolean {
+    if (frames < showing.seen || frames > showing.seen + showing.told.length) return false;
+    const seen = showing.told.splice(0, frames - showing.seen);
+    showing.seen = frames;
+    showing.look?.read(seen.reduce((sum, frame) => sum + (typeof frame === "string" ? 0 : frame.length), 0));
     return true;
   }
 
@@ -212,6 +217,7 @@ export class Terminals {
   #size(place: Place, sizes: boolean): void {
     const { room } = place, sized = room.sizing.at(-1) === place;
     place.sizes = sizes;
+    if (!sizes) stopWatching(place);
     room.sizing = [...room.sizing.filter((other) => other !== place), ...sizes ? [place] : []];
     if ((sizes || sized) && room.places.size) void room.terminal.then((terminal) => {
       const { grid = null, looks } = room.sizing.at(-1) ?? {};
@@ -236,8 +242,7 @@ export class Terminals {
   /** Its place goes, once all that it sent is typed. */
   #giveUp(viewer: Viewer, place: Place | null): void {
     if (!place) return;
-    stopWatching(place);
-    place.look?.leave();
+    place.showing.look?.leave();
     void viewer.last.then(() => {
       const { room } = place;
       room.places.delete(place);

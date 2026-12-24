@@ -31,7 +31,8 @@ async function walk(browser: Browser, way: (typeof WAYS)[string]): Promise<void>
   const faults: string[] = [];
   try {
     const page = await context.newPage();
-    page.setDefaultTimeout(5_000);
+    // a CI runner opens a dozen pages at once, and then a tap alone can take five seconds
+    page.setDefaultTimeout(10_000);
     page.on("pageerror", (error) => { if (!NOISE.test(error.message)) faults.push(String(error)); });
     const walked = way.walk({ page, pc: pcs.get("")!, pcs, open: async (path = "/next/pane/pay") => { await page.goto(server.url.origin + path); } });
     await Promise.race([walked, Bun.sleep(LIMIT_MS).then(() => { throw new Error(`Took more than ${LIMIT_MS / 1000} s`); })]);
