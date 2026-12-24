@@ -12,7 +12,7 @@ export interface GoesOn {
 export class Work {
   /** By its name, the turn that started it, and whether it has ended. */
   readonly #tasks = new Map<string, { turn: number; over: boolean } & Pick<Call, "apart" | "until">>();
-  readonly #calls = new Map<string, Pick<Call, "to" | "apart" | "until">>();
+  readonly #calls = new Map<string, Pick<Call, "apart" | "until">>();
   #turn = 0;
   #wakes = 0;
   /** The turn is over, and the next message begins one. */
@@ -23,14 +23,14 @@ export class Work {
 
   take(item: Told): void {
     if (item.type === "call") {
-      const { to, apart, until } = item;
+      const { apart, until } = item;
       this.#over = false;
-      if (to || apart || until) this.#calls.set(item.call, { to, apart, until });
+      if (apart || until) this.#calls.set(item.call, { apart, until });
     } else if (item.type === "over") this.#over = true;
     else if (item.type === "answer") {
-      const { to, apart, until } = this.#calls.get(item.call) ?? {}, task = item.background ?? (item.ok && to && this.#tasks.has(to) ? to : undefined);
+      const { apart, until } = this.#calls.get(item.call) ?? {};
       this.#calls.delete(item.call);
-      if (task) this.#tasks.set(task, { turn: this.#turn, over: false, apart, until });
+      if (item.background) this.#tasks.set(item.background, { turn: this.#turn, over: false, apart, until });
     } else if (item.type === "ended") for (const [name, task] of this.#tasks) { if (item.background === null || item.background === name) task.over = true; }
     else if (item.type === "wakes") this.#wakes = item.at;
     else if (beginsTurn(item) && (!this.steers || this.#over)) {

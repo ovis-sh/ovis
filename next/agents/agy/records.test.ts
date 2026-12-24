@@ -36,7 +36,10 @@ it("knows a command that goes on after its turn until its end, however that is t
 });
 
 it("knows a helper that goes on, also again by a message", async () => {
-  expect(await after(invokes, told(3, "system", `Subagent ${HELPER} has gone idle. This was the subagent's most recent response:\nRead.`), calls(4, "send_message", { Recipient: HELPER, Message: "And now?" }), answers(5, `${TIMES}Message sent to ${HELPER}.`), told(6, "system", `Subagent ${HELPER} failed: no more tokens`))).toEqual([true, false, false, true, false]);
+  expect(await after(invokes, told(3, "system", `Subagent ${HELPER} has gone idle. This was the subagent's most recent response:\nRead.`), calls(4, "send_message", { Recipient: HELPER, Message: "And now?" }), answers(5, `${TIMES}Message sent to "${HELPER}".`), told(6, "system", `Subagent ${HELPER} failed: no more tokens`))).toEqual([true, false, false, true, false]);
+  expect(await after(invokes, told(3, HELPER, "Read."), calls(4, "send_message", { Recipient: HELPER, Message: "And now?" }), answers(5, `${TIMES}Cannot send to a killed subagent`))).toEqual([true, false, false, false]);
+  // one of an earlier turn, which is not read any more
+  expect(await after([calls(1, "send_message", { Recipient: HELPER, Message: "And now?" }), answers(2, `${TIMES}Message sent to "${HELPER}".`)], told(3, HELPER, "Read."))).toEqual([true, false]);
   // what most of them end with, and what ends the others
   expect(await after(invokes, told(3, HELPER, "I read it all."))).toEqual([true, false]);
   expect(await after(invokes, told(3, "system", `Subagent "${HELPER}" has been explicitly canceled by the user.`))).toEqual([true, false]);

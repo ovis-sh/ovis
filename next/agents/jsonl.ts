@@ -17,10 +17,10 @@ export type Told =
   | Without<Exclude<Entry, Tool | { type: "files" }>, "id" | "pictures"> & { during?: true; call?: string; same?: string; pictures?: Picture[] }
   /**
    * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
-   * is told. Only whole paths among them count, as nobody knows the folder of the others. `to`: what goes on again in the
-   * background by it, if it goes well. `apart`: nobody waits for what it starts, as a server. `until`: that is over by then, also where nothing says so.
+   * is told. Only whole paths among them count, as nobody knows the folder of the others. `apart`: nobody
+   * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so.
    */
-  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; to?: string | undefined; apart?: boolean | undefined; until?: number | undefined }
+  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined }
   /**
    * `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of
    * what was asked for; or only that this was a file that was not there before.

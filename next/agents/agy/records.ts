@@ -91,14 +91,14 @@ const over = (background: string | null | undefined): Told[] => background === u
  * What a call says of what it starts. Nobody waits for a daemon, as a server is one and whatever comes back every few
  * minutes. A timer that waits for something else too is over without a word once that has come.
  */
-const startsBy = (name: string, { Recipient, IsDaemon, CronExpression, DurationSeconds }: Json, at: number | null): Pick<Extract<Told, { type: "call" }>, "to" | "apart" | "until"> => ({
-  ...name === "send_message" && { to: Recipient }, ...(IsDaemon === true || CronExpression) && { apart: true }, ...name === "schedule" && at !== null && DurationSeconds > 0 && { until: at + (Number(DurationSeconds) + 10) * 1_000 },
+const startsBy = (name: string, { IsDaemon, CronExpression, DurationSeconds }: Json, at: number | null): Pick<Extract<Told, { type: "call" }>, "apart" | "until"> => ({
+  ...(IsDaemon === true || CronExpression) && { apart: true }, ...name === "schedule" && at !== null && DurationSeconds > 0 && { until: at + (Number(DurationSeconds) + 10) * 1_000 },
 });
 /** The word of the others in its swarm, which it stops for: not a task of its own, but no end of its work either. */
 const SWARM = "swarm";
-/** A command or a timer, or a helper: only its first words say so, a file it read may hold the same. */
+/** A command or a timer, or a helper, also one that goes on by a message: only its first words say so, a file it read may hold the same. */
 const startedBy = (status: string, words: string): string | undefined => /^Waiting for a message that calls on you\b/.test(timeless(words)) ? SWARM
-  : (status === "RUNNING" ? /^Tool is running as a background task with task id: (\S+\/task-\d+)/ : /^Created the following subagent:\s*\{[^]*?"conversationId"\s*:\s*"([\da-f-]{36})"/).exec(timeless(words))?.[1];
+  : (status === "RUNNING" ? /^Tool is running as a background task with task id: (\S+\/task-\d+)/ : /^(?:Created the following subagent:\s*\{[^]*?"conversationId"\s*:\s*|Message sent to )"([\da-f-]{36})"/).exec(timeless(words))?.[1];
 /** What it stopped itself, or asked after and found ended. */
 const stoppedBy = (words: string): string | undefined => { const [, one, other] = /^(?:Task "(\S+\/task-\d+)" cancell?ed|Task: (\S+\/task-\d+)\s+Status: (?!RUNNING))/.exec(timeless(words)) ?? []; return one ?? other; };
 const timeless = (words: string): string => words.replace(/^(?:(?:Created|Completed) At:.*\n)+/, "");
