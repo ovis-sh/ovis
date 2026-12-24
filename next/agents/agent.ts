@@ -51,11 +51,6 @@ export interface Agent {
    */
   input?(screen: Screen): "empty" | "draft" | null;
   /**
-   * Whether a page of its own that a person opened, as its settings or its earlier conversations, has the place of that
-   * line, by the key it names to close it. The agent asks nothing there, and herdr calls it at rest.
-   */
-  opened?(screen: Screen): boolean;
-  /**
    * All that stands in that line, without the sign before it; null where it is not on the screen, or takes an answer.
    * Ctrl+U takes out what stands before its cursor and Ctrl+K what stands behind it, a row for one or two of either.
    */

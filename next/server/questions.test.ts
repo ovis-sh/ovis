@@ -155,32 +155,6 @@ it("shows the screen of a dialog that it cannot read, and types only the key or 
   expect(typed).toEqual([{ key: "down" }, { text: "a big one" }, { key: "enter" }]);
 });
 
-it("gives the keys of a page that a person opened, though herdr calls its agent at rest, and none while the agent works", async () => {
-  const recorded = (name: string): string => readFileSync(join(import.meta.dir, `../agents/${name}.ansi`), "utf8"), none = (): never => { throw new Error("Only looks and types"); };
-  for (const [agent, page, line] of [["claude", "claude/recordings/2.1.354-resume", "claude/recordings/2.1.357-light-tip"], ["codex", "codex/recordings/0.179.0-resume", "codex/recordings/0.179.0-input-idle"]] as const) {
-    let screen = recorded(page), status: State["status"] = "idle", changes = 1;
-    const typed: Input[] = [], runtime: Runtime = {
-      kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, history: none, running: none,
-      state: async () => ({ agent, status, mark: `a.${changes}`, since: null }), screen: async () => screen,
-      type: async (_, input) => { typed.push(input); screen = recorded(line); },
-    };
-    const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns());
-    const now = async () => (await questions.look("a"))!.question, first = (await now())!;
-    expect(first).toMatchObject({ text: "", options: [], write: false, screen: { text: expect.stringMatching(/\besc (?:to )?(?:close|exit)/) } });
-    [status, changes] = ["unknown", 2];
-    expect(await now()).toEqual(first);
-    // it may be drawing a dialog that can be read
-    [status, changes] = ["working", 3];
-    expect(await now()).toBeNull();
-    [status, changes] = ["idle", 4];
-    const { id, screen: shown } = (await now())!;
-    expect(await talk.message("a", { request: "1", conversation: null, text: "Go on", files: [] })).toEqual({ request: "1", result: "refused", why: "question" });
-    expect(typed).toEqual([]);
-    expect((await talk.answer("a", { request: "2", question: id, options: ["esc"], text: null, screen: shown!.id })).result).toBe("delivered");
-    expect([typed, await now()]).toEqual([[{ key: "esc" }], null]);
-  }
-});
-
 it("takes a screen for another one whenever something changed in it, though that is a number or only a colour, and once a key went in", async () => {
   const none = (): never => { throw new Error("Only looks"); };
   let screen = "", mark = "1";
