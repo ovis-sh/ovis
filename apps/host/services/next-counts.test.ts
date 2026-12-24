@@ -57,8 +57,10 @@ test("a page tells its own presses, and none from before the counts were turned 
   const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none };
   const next = createNext(runtime, null, { usage: () => false, hidden: () => new Set(), order: () => [], kept: [], access: () => "all", muted: () => false, counts });
   const tell = async (body: object, drives = true): Promise<unknown> => (await next.fetch(new Request("http://pc/v1/counts", { method: "POST", headers: { "x-ovis-screen": "narrow" }, body: JSON.stringify(body) }), undefined, null, drives))!.json();
-  const { since } = await tell({ opened: "mobile-pwa" }) as { since: number };
-  expect(await tell({ since, used: ["usage_open", "usage_open", "usage_open", "to_next"], seen: NOTICE_VERSION })).toEqual({ untold: false, since });
+  expect(await tell({ opened: "mobile-pwa" })).toEqual({ untold: true, since: null });
+  expect(visits).toEqual([]);
+  const { since } = await tell({ opened: "mobile-pwa", used: ["usage_open", "usage_open", "usage_open", "to_next"], seen: NOTICE_VERSION }) as { since: number };
+  expect(visits).toHaveLength(1);
   // the server knows itself what was sent and what agents did
   await tell({ since, used: ["usage_open", "view_chat_claude", "chat_send", "sdk_call"] });
   await tell({ since: since + 1, used: ["to_next"] });
@@ -67,7 +69,7 @@ test("a page tells its own presses, and none from before the counts were turned 
   visits.length = 0;
   expect(await tell({ since, opened: "browser", used: ["to_next"], off: true }, false)).toEqual({ untold: false, since });
   expect([visits.length, today().narrow?.counts]).toEqual([1, { usage_open: 1, view_chat_claude: 1 }]);
-  expect(await tell({ off: true })).not.toEqual({ untold: false, since });
+  expect(await tell({ off: true })).toEqual({ untold: false, since: null });
 });
 
 test("nothing is kept once it is off, and nobody is asked where the environment forbids it", () => {
@@ -82,7 +84,7 @@ test("nothing is kept once it is off, and nobody is asked where the environment 
     counts.told(NOTICE_VERSION);
     counts.used(phone, ["chat_send"]);
     counts.opened(phone, "mobile-pwa");
-    expect([counts.now().untold, today().narrow]).toEqual([false, null]);
+    expect([counts.now(), today().narrow]).toEqual([{ untold: false, since: null }, null]);
   }
 });
 

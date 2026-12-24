@@ -195,7 +195,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (off) counts?.off(); else if (seen !== undefined) counts?.told(seen); else if (since !== undefined && !stale) counts?.used(request, used.filter(isPressed), shown);
     }
     if (opened !== undefined && !stale) counts?.opened(request, opened);
-    const { untold, since: now } = counts?.now() ?? { untold: false, since: 0 };
+    const { untold, since: now } = counts?.now() ?? { untold: false, since: null };
     return Response.json({ untold: untold && drives, since: now } satisfies Counting);
   }
 

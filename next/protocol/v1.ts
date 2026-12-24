@@ -484,14 +484,14 @@ export type Alert = z.infer<typeof Alert>;
  * notice of the counts was `seen` on it, by the number of its words; or that somebody turned them `off`. A device that may
  * only watch tells only the second. Every request that is counted says with `x-ovis-screen` from how wide a window it
  * comes, `narrow` (640 pixels at most) or `wide`; without it nothing of it is. `untold`: nothing is counted yet, as nobody
- * was shown the notice. `since` is another one after somebody turned the counts off: what was used and shown goes with the one
- * it was gathered under, and what a page has from before is not taken.
+ * was shown the notice. `since` is null while nothing is counted, and another one after somebody turned the counts off:
+ * what was used and shown goes with the one it was gathered under, and what a page has from before is not taken.
  *
  * POST /v1/alerts/opened, without a body: somebody tapped an alert.
  */
 export const Told = z.object({ opened: z.optional(z.string()), used: z.optional(z.array(z.string()).check(z.maxLength(100))), shown: z.optional(z.array(z.string()).check(z.maxLength(100))), since: z.optional(z.number()), seen: z.optional(z.number()), off: z.optional(z.literal(true)) });
 export type Told = z.infer<typeof Told>;
-export const Counting = z.object({ untold: z.boolean(), since: z.number() });
+export const Counting = z.object({ untold: z.boolean(), since: z.nullable(z.number()) });
 export type Counting = z.infer<typeof Counting>;
 
 /** Every refusal of a request, with an HTTP status that fits. `message` is for a person, in English. */

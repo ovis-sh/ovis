@@ -1,3 +1,4 @@
+import type { Counting } from "../../../next/protocol/v1.ts";
 import type { Counts } from "../../../next/server/counts.ts";
 import { DONE, NOTICE, PRESSED, SHOWN } from "../../../next/protocol/counted.ts";
 import { TELEMETRY_COUNTERS, type TelemetryCounter, type TelemetryIngress, type TelemetryShown, telemetrySurface } from "../../../packages/protocol/telemetry.ts";
@@ -27,8 +28,14 @@ const among = <T extends string>(names: readonly T[], given: readonly string[]):
 export function nextCounts(telemetry: Telemetry, visit: (visit: TelemetryVisit) => void): Counts {
   /** Counting stops nothing: what cannot be counted is only said. */
   const safely = <T>(act: () => T, otherwise: T): T => { try { return act(); } catch (error) { console.error("telemetry: the new client was not counted", error); return otherwise; } };
+  const now = (): Counting => {
+    const { enabled, blocked_by_env, notice_seen, counts_generation = null } = telemetry.status();
+    return { untold: enabled && !blocked_by_env && !notice_seen, since: enabled && !blocked_by_env && notice_seen ? counts_generation : null };
+  };
   return {
     opened: (request, screen) => safely(() => {
+      // one that is not counted would use up the look at the agents that the next one needs
+      if (now().since === null) return;
       const surface = telemetrySurface(screen), side = sideOf(telemetry, request);
       if (!surface || !side) return;
       side.open();
@@ -46,10 +53,7 @@ export function nextCounts(telemetry: Telemetry, visit: (visit: TelemetryVisit) 
       return (arrived: boolean) => safely(() => ends(arrived ? "screen" : null), undefined);
     }, () => {}),
     alert: (what) => safely(() => { telemetry.tally(`alerts_${what}`); }, undefined),
-    now: () => safely(() => {
-      const { enabled, blocked_by_env, notice_seen, counts_generation = 0 } = telemetry.status();
-      return { untold: enabled && !blocked_by_env && !notice_seen, since: counts_generation };
-    }, { untold: false, since: 0 }),
+    now: () => safely(now, { untold: false, since: null }),
     told: (notice) => safely(() => { if (notice === NOTICE_VERSION) telemetry.change({ notice_seen: true, notice_version: notice }); }, undefined),
     // the one thing that must not fail in silence: who turns the counts off has to hear when they are not
     off: () => { telemetry.change({ enabled: false }); },

@@ -103,7 +103,7 @@ export class ScriptedPc {
     if (path === "/v1/counts") {
       const told = Told.parse(await request.json());
       this.told.push({ ...told, width: request.headers.get("x-ovis-screen") });
-      if (told.seen !== undefined || told.off) this.counting = { ...this.counting, untold: false };
+      if (told.seen !== undefined || told.off) this.counting = { untold: false, since: told.off ? null : 1 };
       return Response.json(this.counting);
     }
     // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go

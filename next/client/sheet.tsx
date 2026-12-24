@@ -7,15 +7,15 @@ import { t } from "./words.ts";
 const EASE = "duration-300 ease-[cubic-bezier(.32,.72,0,1)] data-swiping:duration-0";
 
 /** A panel that comes in over the page from below. It goes with a swipe, a tap beside it, Escape. */
-function Sheet({ label, trigger, tapped, children }: { tapped: boolean; label: string; trigger: ReactElement; children: ReactNode }) {
+export function Sheet({ label, trigger, tapped, open, onClose, focus, children }: { label: string; children: ReactNode } & ({ trigger: ReactElement; tapped: boolean; open?: never; onClose?: never; focus?: never } | { trigger?: never; tapped?: never; open: true; onClose: () => void; focus: () => HTMLElement | null })) {
   return (
-    <Drawer.Root swipeDirection="down" defaultOpen={tapped}>
-      <Drawer.Trigger render={trigger} />
+    <Drawer.Root swipeDirection="down" {...open ? { open, onOpenChange: (now: boolean) => { if (!now) onClose(); } } : { defaultOpen: tapped }}>
+      {trigger && <Drawer.Trigger render={trigger} />}
       <Drawer.Portal>
         <Drawer.Backdrop className={`fixed inset-0 bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${EASE}`} />
         <Drawer.Viewport className="fixed inset-0 flex items-end">
-          <Drawer.Popup className={`w-full rounded-t-xl border-t border-line bg-panel pb-safe shadow-drawer outline-none transition-transform [transform:translateY(var(--drawer-swipe-movement-y))] data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] ${EASE}`}>
-            <i className="mx-auto mt-2 mb-1 block h-1 w-9 rounded-full bg-line-strong" />
+          <Drawer.Popup {...focus && { initialFocus: () => focus() ?? true }} className={`flex max-h-[calc(100%-1.5rem)] w-full flex-col rounded-t-xl border-t border-line bg-panel pb-safe shadow-drawer outline-none transition-transform [transform:translateY(var(--drawer-swipe-movement-y))] data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] ${EASE}`}>
+            <i className="mx-auto mt-2 mb-1 block h-1 w-9 flex-none rounded-full bg-line-strong" />
             <Drawer.Title className="sr-only">{label}</Drawer.Title>
             {children}
           </Drawer.Popup>

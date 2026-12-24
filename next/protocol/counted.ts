@@ -17,4 +17,4 @@ export const PRESSED = [
   "sidebar_filter", "status_bar_waiting", "to_next", "usage_open",
 ] as const;
 /** What does not always stand there, so that nobody using it can be told from nobody having seen it. */
-export const SHOWN = ["composer", "composer_quick_reply", "composer_stop", "composer_suggestion", "in_app_alert", "pr_badge", "status_bar", "view_switch_header"] as const;
+export const SHOWN = ["composer", "composer_quick_reply", "composer_stop", "composer_suggestion", "in_app_alert", "model_picker", "pr_badge", "status_bar", "view_switch_header"] as const;

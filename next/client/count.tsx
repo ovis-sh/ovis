@@ -40,8 +40,12 @@ function cameFromToday(): boolean {
   } catch { return false; }
 }
 
-/** The counting that what is gathered here belongs to; null until the PC has said it. */
+/** The counting that what is gathered here belongs to; null while nothing is counted, or until the PC has said whether it is. */
 let since: number | null = null;
+/** Somebody came from today's client. The PC is told once it has said that it counts. */
+let changedOver = cameFromToday();
+/** The PC has answered once. Until then it is asked again. */
+let heard = false;
 /** The PC takes nothing from this device, or has nobody who counts. */
 let over = false;
 /** What the PC knows to have been shown today, on this width. */
@@ -61,22 +65,25 @@ async function tell(more: Pick<Told, "seen" | "off"> = {}): Promise<boolean> {
   look();
   const day = `${new Date().toISOString().slice(0, 10)} ${width()}`;
   if (day !== knownFor) { known = new Set(); knownFor = day; }
+  // nothing from before the notice, or from while the counts are off, is ever told
+  if (since === null) { uses.length = 0; shown.clear(); }
   const now = [...shown].filter((name) => !known.has(name));
-  const body: Told = { opened: SCREEN, ...since === null ? {} : { since, used: uses.splice(0, 100), shown: now }, ...more };
+  const body: Told = { opened: SCREEN, ...since !== null && { since, used: uses.splice(0, 100), shown: now }, ...more };
   shown.clear();
   const answer = await fetch("/v1/counts", { method: "POST", body: JSON.stringify(body), keepalive: true, signal: within(20_000) }).catch(() => null);
   // a device that may do nothing here, or a PC from before this
   if (answer?.status === 403 || answer?.status === 404) over = true;
-  const counting = answer?.ok ? await answer.json().catch(() => null) as Counting | null : null, first = since === null, stale = !first && counting !== null && counting.since !== since && more.off === undefined;
+  const counting = answer?.ok ? await answer.json().catch(() => null) as Counting | null : null;
   if (!counting) return false;
-  // what is here from before the notice, or from before somebody turned the counts off, is told to nobody
-  if (since !== counting.since || more.seen !== undefined) { uses.length = 0; known = new Set(); } else for (const name of now) known.add(name);
+  const before = since;
   since = counting.since;
-  if (first && cameFromToday() && !counting.untold) used("to_next");
+  heard = true;
+  if (before === since) { for (const name of now) known.add(name); } else { uses.length = 0; known.clear(); }
+  if (changedOver && since !== null && more.seen === undefined) used("to_next");
+  changedOver = false;
   if (counting.untold) show();
-  // it took nothing by the old one
-  if (stale) return tell(more);
-  return true;
+  // it took nothing that came with the old one
+  return before !== null && since !== null && before !== since ? tell() : true;
 }
 
 let box: HTMLElement | null = null;
@@ -124,6 +131,6 @@ function Notice() {
 document.addEventListener("visibilitychange", () => void tell());
 setInterval(() => {
   look();
-  if (!document.hidden && (since === null || uses.length > 0 || [...shown].some((name) => !known.has(name)) || !knownFor.startsWith(new Date().toISOString().slice(0, 10)))) void tell();
+  if (!document.hidden && (!heard || uses.length > 0 || [...shown].some((name) => !known.has(name)) || !knownFor.startsWith(new Date().toISOString().slice(0, 10)))) void tell();
 }, TELL_MS);
 void tell();
