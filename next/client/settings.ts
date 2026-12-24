@@ -132,7 +132,12 @@ function noto(): string {
 /** The terminal's colours of a theme somebody brought along, once the page is drawn in it (own-theme.ts). */
 export const brought: { terminal?: Readonly<Record<string, string>> } = {};
 
-/** Both halves of a pair have one name in palettes.css. */
+/** Colours that come later are a text, and no style sheet: for one that is still on its way Safari draws nothing of the page. */
+export const addColors = (css: string): void => { document.head.append(Object.assign(document.createElement("style"), { textContent: css })); };
+let added: Promise<void> | undefined;
+/** The themes beside Codex. */
+const palettes = (): Promise<void> => added ??= import("./palettes.css?inline").then(({ default: css }) => addColors(css), (error: unknown) => { added = undefined; throw error; });
+/** Both halves of a pair have one name there. */
 const paletteOf = (theme: string): string => theme.replace(/-(?:latte|day)$/, "");
 
 /** Light or dark, as chosen or as the device is, and the colours, sizes and fonts chosen. Over once the page has its colours. */
@@ -148,7 +153,7 @@ export function followTheme(): Promise<void> {
     const plain = (): void => { Object.assign(dataset, { theme, palette: "codex" }); bars(); };
     if (first) plain();
     try {
-      if (palette !== "codex") await import("./palettes.css");
+      if (palette !== "codex") await palettes();
       // a theme file somebody brought along
       const brings = typeof own === "string" ? await import("./own-theme.ts") : null;
       if (shown !== mode) return;
@@ -163,7 +168,7 @@ export function followTheme(): Promise<void> {
     }
   };
   // the colours of the other side are here before the device turns to it
-  if (!settings.theme && (["dark", "light"] as const).some((mode) => paletteOf(chosen(mode)) !== "codex")) import("./palettes.css").catch(() => {});
+  if (!settings.theme && (["dark", "light"] as const).some((mode) => paletteOf(chosen(mode)) !== "codex")) palettes().catch(() => {});
   dark.addEventListener?.("change", () => void paint());
   const drawn = paint();
   const { uiFont, chatFont } = settings;

@@ -13,7 +13,7 @@ const KEPT = `{
   const side = old || all.theme === "dark" || (all.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
   const own = kept("custom-themes")[side], row = kept("custom-theme-rows")[side], name = kept("themes")[side + "Theme"] || all[side + "Theme"] || all.palette;
   if ((own && row && row.id === "custom:" + own ? row.mode : ${JSON.stringify(ONE_SIDED)}[name] || side) === "light") document.documentElement.dataset.theme = "light";
-  if (name ? name !== "codex" : Object.keys(all).length) document.querySelector("link[rel=palettes]").rel = "preload";
+  if (name ? name !== "codex" : Object.keys(all).length) document.querySelector("link[rel=palettes]").rel = "modulepreload";
   const words = [...document.querySelectorAll("link[rel=words]")], language = (/^(?:en|ko|ja|zh)$/.test(all.language) ? all.language : navigator.language).slice(0, 2);
   (words.find((link) => link.hreflang === language) || words.find((link) => link.hreflang === "en")).rel = "modulepreload";
 }\n`;
@@ -30,11 +30,11 @@ const chatEarly: Plugin = {
   configResolved(config) { base = config.base; },
   buildStart() { this.emitFile({ type: "asset", name: "early.js", source: KEPT + EARLY }); },
   transformIndexHtml: { order: "post", handler(html, { bundle }) {
-    const files = Object.values(bundle!), parts = files.filter((file) => file.type === "chunk"), nameOf = (name: string) => files.find((file) => file.type === "asset" && file.names.includes(name))?.fileName;
-    const chat = parts.find(({ facadeModuleId }) => facadeModuleId?.endsWith("/next/client/chat/face.tsx")), early = nameOf("early.js"), palettes = nameOf("palettes.css");
-    if (!chat || !early || !palettes) throw new Error("next/client/chat/face.tsx or next/client/palettes.css is no part of its own any more");
+    const files = Object.values(bundle!), parts = files.filter((file) => file.type === "chunk"), partOf = (path: string) => parts.find(({ facadeModuleId }) => facadeModuleId?.endsWith(`/next/client/${path}`));
+    const chat = partOf("chat/face.tsx"), palettes = partOf("palettes.css?inline"), early = files.find((file) => file.type === "asset" && file.names.includes("early.js"))!.fileName;
+    if (!chat || !palettes) throw new Error("next/client/chat/face.tsx or next/client/palettes.css is no part of its own any more");
     const languages = parts.flatMap(({ fileName, facadeModuleId }) => { const language = /\/next\/client\/words\/(\w+)\.ts$/.exec(facadeModuleId ?? "")?.[1]; return language ? [[fileName, { rel: "words", hreflang: language }] as const] : []; });
-    const links = [[palettes, { rel: "palettes", as: "style", crossorigin: true }] as const, ...languages, ...[chat.fileName, ...chat.imports].filter((file) => !html.includes(file)).map((file) => [file, { rel: "chat" }] as const)];
+    const links = [[palettes.fileName, { rel: "palettes" }] as const, ...languages, ...[chat.fileName, ...chat.imports].filter((file) => !html.includes(file)).map((file) => [file, { rel: "chat" }] as const)];
     return [...links.map(([file, attrs]) => ({ tag: "link", attrs: { ...attrs, href: `${base}${file}` } })), { tag: "script", attrs: { src: `${base}${early}` } }].map((tag) => ({ ...tag, injectTo: "head-prepend" as const }));
   } },
 };
