@@ -5,11 +5,11 @@ import { fixed, linkToFile } from "../box/files.ts";
 import { NO_PAGE } from "../box/pages.ts";
 import { change, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
-import { copy } from "../chat/code.tsx";
-import { Chat } from "../chat/face.tsx";
+import { Awaited } from "../awaited.tsx";
+import { copy } from "../copy.ts";
 import { go } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
-import { later } from "../later.ts";
+import { type Later, later } from "../later.ts";
 import { change as ask } from "../layout.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
@@ -33,15 +33,18 @@ export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane; front: 
 
 /** The engine that draws a terminal is as large as all the rest: it comes with the first terminal somebody opens. */
 const useTerminal = later(() => import("../terminal/face.tsx"));
-function Terminal(given: FaceProps) {
-  const terminal = useTerminal();
-  return terminal && <terminal.TerminalFace {...given} />;
-}
+/** What reads and draws a conversation. The list alone does without it; main.tsx fetches it at once where the page opens at a chat, and else after the list. */
+export const useChat = later(() => import("../chat/face.tsx"));
+/** A face that comes later. What stands there until then is where the chat says that it is read. */
+const arriving = <T,>(part: Later<T>, faceIn: (part: T) => ComponentType<FaceProps>, says: string) => function Arriving(given: FaceProps) {
+  const here = part(), Face = here && faceIn(here);
+  return Face ? <Face {...given} /> : <div className="min-h-0 flex-1 px-safe-4 pt-4"><Awaited part={part} says={says} /></div>;
+};
 
 /** The faces of one pane, one tap apart, and what each adds to the pane's address. One that `stays` is as it was left when it is opened again. Files and web pages are boxes of their own, and hang on a pane the same way. */
 const FACES: readonly { face: string; icon: LucideIcon; label: string; Face: ComponentType<FaceProps>; stays?: true }[] = [
-  { face: "", icon: MessageCircle, label: t.chat, Face: Chat, stays: true },
-  { face: "terminal", icon: SquareTerminal, label: t.terminal, Face: Terminal },
+  { face: "", icon: MessageCircle, label: t.chat, Face: arriving(useChat, ({ Chat }) => Chat, t.loading), stays: true },
+  { face: "terminal", icon: SquareTerminal, label: t.terminal, Face: arriving(useTerminal, ({ TerminalFace }) => TerminalFace, t.opening) },
 ];
 
 /** One pane, as the face its address names. */

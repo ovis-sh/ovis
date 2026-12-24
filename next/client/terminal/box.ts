@@ -1,5 +1,5 @@
 import { type Handles, HERDR_MOUSE_SCROLL_LINES, type Link, type ModifierLatch, NO_MODIFIER_LATCH, openTerminal, releaseLatched, type StickyModifiers, stepModifier, type TerminalView } from "../../../packages/terminal/index.ts";
-import { copy } from "../chat/code.tsx";
+import { copy } from "../copy.ts";
 import { touch } from "../settings.ts";
 import { t } from "../words.ts";
 import { type Grid, TerminalConnection } from "./connection.ts";
