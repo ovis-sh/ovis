@@ -106,6 +106,11 @@ export function shop(): Map<string, ScriptedPc> {
   desk.earlier.set("/home/me/shop", [
     { agent: claude, resume: "7f1c", title: "결제 중복 막기", at: now - MINUTE, pane: "pay" }, { agent: codex, resume: "a2b4", title: "환불 메일 문구", at: now - 26 * 60 * MINUTE, pane: null }, { agent: claude, resume: "c3d9", title: "결제 화면의 느린 첫 그림", at: now - 90 * 60 * MINUTE, pane: null },
   ]);
+  desk.runs.set("pay", { model: { id: "claude-opus-5-6", name: "Opus 5.6" }, effort: "high" });
+  desk.models.set("pay", { keeps: true, models: [
+    ...[["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-6", "Opus 5.6"], ["claude-sonnet-5-6", "Sonnet 5.6"]].map(([id, name]) => ({ id: id!, name: name!, efforts: ["low", "medium", "high", "xhigh", "max"], usual: "high" })),
+    { id: "claude-haiku-5-5", name: "Haiku 5.5", efforts: [], usual: null },
+  ] });
   desk.commands = [{ name: "clear", about: "대화를 비우고 새로 시작" }, { name: "compact", about: "대화를 줄여 이어 가기" }, { name: "model", about: "모델 고르기" }, { name: "resume", about: "지난 대화 이어 가기" }];
   for (const [path, text] of Object.entries(FILES)) desk.files.set(`/home/me/shop/${path}`, text);
   desk.changes = { root: "/home/me/shop", branch: "feat/idempotency", main: null, from: "4a1c9e0", cut: false, files: [

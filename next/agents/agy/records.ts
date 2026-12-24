@@ -8,24 +8,26 @@ import { type Json, jsonlRecords, type Named, type Told } from "../jsonl.ts";
 
 const HOME = join(homedir(), ".gemini", "antigravity-cli"), BRAIN = join(HOME, "brain");
 
-/** The one herdr names, then this folder's by Antigravity's own list, then the newest of all: the list has a conversation only later. */
-const of: Records["of"] = async ({ session, folder }) => {
-  const here = inFolder(folder);
-  const found = await Promise.all((await readdir(BRAIN).catch(() => [])).map(async (name) => {
+/** The one herdr names, then the newest of all: in Antigravity's own list, which knows the folders, one stands only later. */
+const of: Records["of"] = async ({ session, folder, past }) => {
+  const here = past && inFolder(folder);
+  const found = await Promise.all((await readdir(BRAIN).catch(() => [])).filter((name) => !here || here.has(name)).map(async (name) => {
     const path = join(BRAIN, name, ".system_generated", "logs", "transcript_full.jsonl");
-    return await stat(path).then(({ mtimeMs }) => ({ path, at: name === session ? Infinity : here.has(name) ? 1e15 + mtimeMs : mtimeMs }), () => null);
+    return await stat(path).then(({ mtimeMs }) => ({ path, at: name === session ? Infinity : mtimeMs }), () => null);
   }));
   return found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 40).map(({ path }) => path);
 };
 
-/** `file:` and the folder, in the list's words. */
-const folderIn = (uris: string | null): string | null => { const [uri] = JSON.parse(uris || "[]") as string[]; return uri?.startsWith("file:") ? fileURLToPath(uri) : null; };
+/** `file:` and each folder it works in, in the list's words. */
+function foldersIn(uris: string | null): string[] {
+  try { return (JSON.parse(uris || "[]") as string[]).flatMap((uri) => uri.startsWith("file:") ? [fileURLToPath(uri)] : []); } catch { return []; }
+}
 
 function inFolder(folder: string): Set<string> {
   try {
     using list = new Database(join(HOME, "conversation_summaries.db"), { readonly: true });
     const rows = list.query<{ id: string; uris: string | null }, []>("SELECT conversation_id AS id, workspace_uris AS uris FROM conversation_summaries").all();
-    return new Set(rows.filter(({ uris }) => folderIn(uris) === folder).map(({ id }) => id));
+    return new Set(rows.filter(({ uris }) => foldersIn(uris).includes(folder)).map(({ id }) => id));
   } catch { return new Set(); /* no such list yet */ }
 }
 
@@ -33,9 +35,9 @@ function inFolder(folder: string): Set<string> {
 function about(record: string): Named | null {
   const resume = basename(join(record, "../../.."));
   using list = new Database(join(HOME, "conversation_summaries.db"), { readonly: true });
-  const row = list.query<{ title: string | null; uris: string | null }, [string]>("SELECT title, workspace_uris AS uris FROM conversation_summaries WHERE conversation_id = ?").get(resume);
-  const folder = folderIn(row?.uris ?? null);
-  return folder === null ? null : { resume, folder, title: row!.title };
+  const row = list.query<Json, [string]>("SELECT * FROM conversation_summaries WHERE conversation_id = ?").get(resume), [folder, ...others] = foldersIn(row?.["workspace_uris"] ?? null);
+  // a helper's has a parent
+  return folder === undefined || row!["parent_conversation_id"] || row!["nesting_depth"] ? null : { resume, folder, others, title: row!["title"] };
 }
 
 /** Each line is a step. The answers to a step's calls are the steps right after it, in the order of the calls. */
@@ -68,8 +70,8 @@ const inputOf = ({ CommandLine, Path, toolSummary, ...rest }: Json): Json => ({
   ...CommandLine === undefined ? {} : { command: CommandLine }, ...Path === undefined ? {} : { path: Path }, ...toolSummary === undefined ? {} : { description: toolSummary }, ...rest,
 });
 
-export const records = jsonlRecords({
+export const records: Records = { ...jsonlRecords({
   of, tell, about,
   // going back to an earlier message counts on from its step
   place: (line) => ({ id: String(line["step_index"]), parent: line["step_index"] > 0 ? String(line["step_index"] - 1) : null, prompt: line["type"] === "USER_INPUT" }),
-});
+}), anywhere: true };

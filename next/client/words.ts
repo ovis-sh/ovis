@@ -55,7 +55,15 @@ const en = {
   delivered: "Delivered", messageWaits: "No connection. Goes out as soon as there is one.", messageUnsure: "No answer from the PC. It may have arrived already. Asking again.", messageUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.",
   why: {
     question: "Not sent: a question waits for an answer.", draft: "Not sent: somebody's words stand in the terminal's input line.", no_input: "Not sent: the terminal shows another view.",
-    no_agent: "Not sent: no agent runs here.", conversation: "Not sent: the terminal went on to another conversation.", failed: "Not sent.",
+    no_agent: "Not sent: no agent runs here.", conversation: "Not sent: the terminal went on to another conversation.", working: "Not done: the agent works. Try again when it rests.", failed: "Not sent.",
+  },
+  modelAndEffort: "Model and reasoning", changeModel: "Change the model", chooseModel: "Select model", effort: (level: string) => `Reasoning effort: ${level}`, changing: { model: "Changing the model…", effort: "Changing the reasoning level…" },
+  model: "Model", reasoning: "Reasoning", searchModels: "Search models", clearSearch: "Clear model search", allModels: "All models", favorites: "Favorites", filterModels: "Filter models", noFavorites: "Star a model to find it here.", star: (name: string) => `Add ${name} to favorites`, unstar: (name: string) => `Remove ${name} from favorites`,
+  showMore: "Show more", usual: "Default", keepsModel: (agent: string) => `${agent} may also keep what you pick as its default for new sessions.`, readingModels: "Reading the models…", modelsUnread: "Could not read the agent's models.",
+  changeUnclear: "The agent has not confirmed the change. Check its terminal.",
+  notChanged: {
+    question: "Not changed: a question waits for an answer.", draft: "Not changed: somebody's words stand in the terminal's input line.", no_input: "Not changed: the terminal shows another view.",
+    no_agent: "Not changed: no agent runs here.", conversation: "Not changed: the terminal went on to another conversation.", working: "Not changed: the agent works. Try again when it rests.", failed: "Not changed.",
   },
   edit: "Edit", cancel: "Cancel", oldOvis: "This box is still being built.", openTerminal: "Open the terminal in the old Ovis",
   alerts: "Alerts on this device", alertsOn: "Alerts are on.", alertsOff: "Alerts are off.", alertsBlocked: "This browser does not allow alerts from Ovis.", alertsFailed: "The alerts could not be turned on.",
@@ -130,7 +138,15 @@ const ko: Words = {
   delivered: "전달됨", messageWaits: "연결이 없어요. 연결되면 바로 보내요.", messageUnsure: "PC의 답이 없어요. 이미 도착했을 수도 있어요. 다시 물어보는 중이에요.", messageUnclear: "입력했지만 받아들여졌는지 알 수 없어요. 터미널을 보세요.",
   why: {
     question: "못 보냈어요. 답을 기다리는 질문이 있어요.", draft: "못 보냈어요. 터미널 입력 줄에 누가 쓰던 글이 있어요.", no_input: "못 보냈어요. 터미널에 다른 화면이 떠 있어요.",
-    no_agent: "못 보냈어요. 여기에 에이전트가 없어요.", conversation: "못 보냈어요. 터미널이 다른 대화로 넘어갔어요.", failed: "못 보냈어요.",
+    no_agent: "못 보냈어요. 여기에 에이전트가 없어요.", conversation: "못 보냈어요. 터미널이 다른 대화로 넘어갔어요.", working: "못 바꿨어요. 에이전트가 일하는 중이에요. 쉴 때 다시 하세요.", failed: "못 보냈어요.",
+  },
+  modelAndEffort: "모델과 추론", changeModel: "모델 바꾸기", chooseModel: "모델 고르기", effort: (level) => `추론 강도: ${level}`, changing: { model: "모델 바꾸는 중…", effort: "추론 강도 바꾸는 중…" },
+  model: "모델", reasoning: "추론 강도", searchModels: "모델 검색", clearSearch: "모델 검색어 지우기", allModels: "모든 모델", favorites: "즐겨찾기", filterModels: "모델 필터", noFavorites: "모델 옆의 별표를 누르면 여기에 나와요.", star: (name) => `${name} 즐겨찾기에 추가`, unstar: (name) => `${name} 즐겨찾기에서 빼기`,
+  showMore: "더 보기", usual: "기본", keepsModel: (agent) => `${agent}는 고른 값을 새 세션의 기본값으로도 저장할 수 있어요.`, readingModels: "모델 목록을 읽는 중…", modelsUnread: "에이전트의 모델 목록을 읽지 못했어요.",
+  changeUnclear: "바뀌었는지 확인하지 못했어요. 터미널을 확인하세요.",
+  notChanged: {
+    question: "못 바꿨어요. 답을 기다리는 질문이 있어요.", draft: "못 바꿨어요. 터미널 입력 줄에 누가 쓰던 글이 있어요.", no_input: "못 바꿨어요. 터미널에 다른 화면이 떠 있어요.",
+    no_agent: "못 바꿨어요. 여기에 에이전트가 없어요.", conversation: "못 바꿨어요. 터미널이 다른 대화로 넘어갔어요.", working: "못 바꿨어요. 에이전트가 일하는 중이에요. 쉴 때 다시 하세요.", failed: "못 바꿨어요.",
   },
   edit: "고치기", cancel: "취소", oldOvis: "이 상자는 아직 만드는 중이에요.", openTerminal: "이전 Ovis에서 터미널 열기",
   alerts: "이 기기의 알림", alertsOn: "알림을 켰어요.", alertsOff: "알림을 껐어요.", alertsBlocked: "이 브라우저가 Ovis의 알림을 막고 있어요.", alertsFailed: "알림을 켜지 못했어요.",

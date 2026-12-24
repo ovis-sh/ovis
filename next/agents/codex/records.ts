@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records, Running } from "../agent.ts";
+import { modelOf } from "./models.ts";
 import { type Json, jsonlRecords, patched, titled, type Told } from "../jsonl.ts";
 
 const HOME = process.env["CODEX_HOME"] ?? join(homedir(), ".codex");
@@ -13,8 +14,8 @@ function threads(): Database | null {
   return list ? new Database(join(HOME, list), { readonly: true }) : null;
 }
 
-/** The conversation herdr or its command names, then this folder's and all others by Codex's own list: one goes on in any folder. */
-function newest({ folder, processes, session }: Running): string[] {
+/** The conversation herdr or its command names, then this folder's and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
+function newest({ folder, processes, session, past }: Running): string[] {
   const words = processes.flatMap(({ argv }) => argv);
   const named = [session ?? "", words[words.indexOf("resume") + 1] ?? ""].map((name) => /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/.exec(name)?.[0] ?? "");
   using list = threads();
@@ -22,14 +23,15 @@ function newest({ folder, processes, session }: Running): string[] {
   // the rest is what programs and Codex's own helpers said to it
   return list.query<{ path: string }, string[]>(`SELECT rollout_path AS path FROM threads
     WHERE id IN (?1, ?2) OR (source IN ('cli', 'vscode') AND archived = 0)
-    ORDER BY id = ?1 DESC, id = ?2 DESC, cwd = ?3 DESC, updated_at DESC LIMIT 40`).all(...named as [string, string], folder).map(({ path }) => path).filter((path) => existsSync(path));
+    ORDER BY id = ?1 DESC, id = ?2 DESC, cwd IN (?3, '\\\\?\\' || ?3) DESC, updated_at DESC LIMIT 40`).all(...named as [string, string], folder).map(({ path }) => path).filter((path) => existsSync(path) || (past && existsSync(`${path}.zst`)));
 }
 
 const about: Records["about"] = (record) => {
   using list = threads();
-  // a file is named after when it began and its conversation. An older Codex has no names
-  const row = list?.query<Json, [string]>("SELECT * FROM threads WHERE id = ?").get(basename(record, ".jsonl").slice(-36)), title: string | undefined = row?.["name"] || row?.["title"] || row?.["first_user_message"];
-  return Promise.resolve(row && title ? { resume: row["id"], folder: row["cwd"], title: titled(title), at: row["updated_at"] * 1000 } : null);
+  // most files end with their conversation's id, which the list finds at once. An older Codex has no names
+  const at = (where: string, ...values: string[]): Json | null | undefined => list?.query<Json, string[]>(`SELECT * FROM threads WHERE ${where}rollout_path = ?`).get(...values, record);
+  const row = at("id = ? AND ", basename(record, ".jsonl").slice(-36)) ?? at(""), title: string | undefined = row?.["name"] || row?.["title"] || row?.["first_user_message"];
+  return Promise.resolve(row && title ? { resume: row["id"], folder: row["cwd"].replace(/^\\\\\?\\(?=[a-z]:\\)/i, ""), title: titled(title), at: row["updated_at"] * 1000 } : null);
 };
 
 /** What Codex tells the model in the person's place. */
@@ -45,6 +47,7 @@ function tell(line: Json): Told[] {
   if (line["type"] === "compacted") return [{ type: "note", at, text: "", of: "summary" }];
   // going back to an earlier message goes on in a new file, which begins there
   if (line["type"] === "session_meta") return payload["history_base"] ? note("Conversation reverted to this point") : [];
+  if (line["type"] === "turn_context") return [{ type: "runs", runs: { model: modelOf(payload["model"]), effort: payload["effort"] ?? null } }];
   switch (payload["type"]) {
     case "turn_aborted": return [...note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null).map((told) => ({ ...told, of: "stop" as const })), { type: "over" }];
     case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }];

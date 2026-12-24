@@ -1,4 +1,5 @@
-import type { Answer, Commands, Entry, Limit, Question } from "../protocol/v1.ts";
+import type { Answer, Commands, Entry, Limit, Question, Runs } from "../protocol/v1.ts";
+import type { ModelChoice } from "./models.ts";
 
 /**
  * All that is known about one agent program lives in its folder here, and nowhere else. The rest of next/ asks through
@@ -60,6 +61,10 @@ export interface Agent {
    * key that stops one agent quits another that has just come to rest.
    */
   stop?(screen: Screen): string | null;
+
+  /** The model and the effort it runs, by what its terminal shows and what its record said last; null where the record says nothing new. */
+  runs?(screen: Screen, recorded: Runs | null): Runs;
+  models?: ModelChoice;
 
   /** What it does for a message that starts with `/` and one of these names, in `folder`. */
   commands?(folder: string): Promise<Command[]>;
@@ -140,15 +145,16 @@ export interface Records {
   mark(record: string): Promise<string>;
   /** What a person knows the conversation by who wants to go on with it; null for one nobody said anything in, or a helper's. */
   about(record: string): Promise<About | null>;
-  /** A conversation goes on in any folder, and not only in the one it was begun in. */
+  /** A conversation may be open in another folder than the one it is looked for in. */
   anywhere?: true;
 }
 
 export interface About {
   /** What `start` goes on with it by. */
   resume: string;
-  /** The folder it was in. */
+  /** The folder it was in, and the others it worked in too. */
   folder: string;
+  others?: string[];
   title: string;
   /** When something was last said in it. */
   at: number;
@@ -161,6 +167,8 @@ export interface Running {
   processes: readonly { pid: number; argv: readonly string[] }[];
   /** The conversation herdr reports for it: an id, or a file. */
   session: string | null;
+  /** No program: somebody looks for the earlier conversations of the folder, of which there may be many. */
+  past?: true;
 }
 
 export interface Stretch {
@@ -176,4 +184,6 @@ export interface Stretch {
   background?: true | "unknown";
   /** When it goes on by itself, as its last turn set. */
   wakes?: number;
+  /** The model and the effort as these lines say them last. */
+  runs?: Runs;
 }

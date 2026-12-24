@@ -2,12 +2,13 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
+import { modelOf, runsAfter } from "./models.ts";
 import { endedOf, type Json, jsonlRecords, type NoteKind, type Told } from "../jsonl.ts";
 
 const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
 
 /** The conversation Claude says this process is in, then the one herdr or its command names, then the newest of its folder. */
-const of: Records["of"] = async ({ folder, processes, session }) => {
+const of: Records["of"] = async ({ folder, processes, session, past }) => {
   const names: string[] = [];
   for (const { pid, argv } of processes) {
     const own = await readFile(join(home(), "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null);
@@ -22,12 +23,17 @@ const of: Records["of"] = async ({ folder, processes, session }) => {
     return await stat(path).then(({ mtimeMs }) => ({ path, mtimeMs, named: ids.includes(name.slice(0, -6)) }), () => null);
   }));
   const there = found.flatMap((file) => file ?? []);
-  const newest = there.filter(({ named }) => !named).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, 20);
+  const newest = there.filter(({ named }) => !named).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, past ? 100 : 20);
   return [...new Set([...there.filter(({ named }) => named), ...newest].map(({ path }) => path))];
 };
 
 async function inFolder(folder: string): Promise<{ project: string; name: string }[]> {
-  const project = folder.replace(/[^A-Za-z0-9]/g, "-");
+  let project = folder.replace(/[^A-Za-z0-9]/g, "-"), hash = 0;
+  // Claude cuts a long name, and tells it apart by a sum of the whole path
+  if (project.length > 200) {
+    for (let i = 0; i < folder.length; i++) hash = (hash * 31 + folder.charCodeAt(i)) | 0;
+    project = `${project.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
+  }
   const names = await readdir(join(home(), "projects", project)).catch(() => []);
   return names.filter((name) => name.endsWith(".jsonl")).map((name) => ({ project, name }));
 }
@@ -46,6 +52,12 @@ function hand(name: string, now: NoteKind & { text?: string }): NoteKind & { tex
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null;
   const note = (text: unknown, kind: NoteKind & { same?: string } = {}): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: Bun.stripANSI(text).trim(), ...kind }] : [];
+  /** What a command of the person's own answered. */
+  const answered = (text: string): Told[] => {
+    // somebody may have pasted such a line into a message
+    const words = printed(text), runs = words && typeof line["permissionMode"] !== "string" && /^\s*<local-command-stdout>[^]*<\/local-command-stdout>\s*$/.test(text) ? runsAfter(Bun.stripANSI(words)) : null;
+    return [...note(words, { of: "output" }), ...runs ? [{ type: "runs" as const, runs }] : []];
+  };
   /** The report of a subagent. Up to three lines tell it: one waits, one is read, and a hand-back comes on its own. */
   const reported = (name: string, text: string, outcome: NoteKind, run = ""): Told[] => [{ type: "note", at, of: "task", ...outcome, text, same: `task.${name}.${Bun.hash(run + text).toString(36)}` }];
   /** Words in the person's place: theirs, or what Claude Code writes there for itself. */
@@ -79,7 +91,7 @@ function tell(line: Json): Told[] {
     const user = (words: string): Told[] => words.trim() ? [{ type: "user", at, text: words.trim(), files: [], ...during && { during } }] : [];
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
-    if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return note(printed(text), { of: "output" });
+    if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return answered(text);
     if (!origin && blocks.length === 1 && /^\[Request interrupted by user[^\]]*\]$/.test(text)) return [...note(text.slice(1, -1), { of: "stop" }), { type: "over" }];
     // a long paste stands in tags for the model, and without them on the screen
     return user(text.replace(/<pasted_content id="([^"]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="\1">/g, "$2"));
@@ -101,7 +113,7 @@ function tell(line: Json): Told[] {
     case "attachment": return line["attachment"]?.type === "queued_command" ? said(textOf(line["attachment"].prompt), line["attachment"].origin) : [];
     // a notice that waits: it comes once more where Claude reads it, if it does
     case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined) : [];
-    case "assistant": return blocks.flatMap((block): Told[] => {
+    case "assistant": return [...blocks.flatMap((block): Told[] => {
       if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {} }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
       if (!text.trim()) return [];
@@ -109,12 +121,15 @@ function tell(line: Json): Told[] {
       if (line["isApiErrorMessage"]) return note(text).map((told) => ({ ...told, failed: true }));
       const isLast = block["type"] === "text" && /^(?:end_turn|stop_sequence)$/.test(line["message"].stop_reason);
       return [{ type: block["type"] === "text" || line["thinkingDisplay"] === "updates" ? "text" : "thinking", at, text }, ...isLast ? [{ type: "over" as const }] : []];
-    });
+    }), ...ranOn(line)];
     // where a conversation is shortened its summary follows
-    case "system": return line["subtype"] === "local_command" ? note(printed(line["content"]), { of: "output" }) : line["subtype"] === "compact_boundary" ? [] : note(line["content"]);
+    case "system": return line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [] : note(line["content"]);
     default: return [];
   }
 }
+
+/** What an answer ran at. Claude Code signs what it says itself as `<synthetic>`. */
+const ranOn = (line: Json): Told[] => /^<|^$/.test(line["message"]["model"] ?? "") ? [] : [{ type: "runs", runs: { model: modelOf(line["message"]["model"]), ..."effort" in line && { effort: line["effort"] ?? null } } }];
 
 /** What a tool started that goes on: a command, a watch, a subagent or a workflow. */
 const startedBy = (result: Json | undefined): string | undefined =>

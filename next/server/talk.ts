@@ -1,5 +1,6 @@
 import type { Press } from "../agents/agent.ts";
-import type { Answer, Message, Receipt, Stop } from "../protocol/v1.ts";
+import { effortsNow } from "../protocol/models.ts";
+import type { Answer, Message, ModelChange, Receipt, Stop } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import { alike, type Look, type Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
@@ -16,6 +17,8 @@ const FRESH_MS = 400;
 const LOOKS = 12;
 /** What stops an agent is not pressed again sooner: Hermes quits at a second Ctrl+C within 2 s. */
 const AGAIN_MS = 2_000;
+/** How long a change of the model may take, through whatever the program asks for it, and how often its terminal is read for the word that it did it. */
+const CHANGE_MS = 10_000, TOLD_MS = 150, TOLD_LINES = 200;
 /** So many looks in a row the line must be empty before that alone says a command was taken: "/clear" leaves nothing else to see. */
 const STAYS_EMPTY = 10;
 
@@ -153,6 +156,75 @@ export class Talk {
         return command && (left === null ? status !== "blocked" : empty >= STAYS_EMPTY);
       });
       return seen ? { result: "delivered" } : { result: "unclear" };
+    } catch {
+      return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
+    }
+  }
+
+  /** Takes another model or effort, with the program's own words at its own line, and only while it rests. */
+  model(pane: string, to: ModelChange, access?: AbortSignal): Promise<Receipt> {
+    return this.#once(pane, to.request, () => this.#model(pane, to, access));
+  }
+  async #model(pane: string, to: ModelChange, access?: AbortSignal): Promise<Result> {
+    let typed = false;
+    try {
+      const ready = (now: Look | null): boolean => !now || now.question !== null || (rests(now.state) && line(now) !== null);
+      const agent = (await this.#look(pane))?.agent, models = agent?.models, listed = await models?.list();
+      if (!models) return { result: "refused", why: "no_agent" };
+      const runs = listed && await this.chats.runs(pane);
+      // only what it lists itself
+      if (!runs || !("model" in to ? listed.some(({ id }) => id === to.model) : effortsNow(listed, runs).includes(to.effort))) return { result: "refused", why: "failed" };
+      const change = models.change(to, runs, listed), squeeze = (text: string | null): string => text?.replace(/\s+/g, "") ?? "";
+      const told = async (): Promise<number> => (await this.runtime.history(pane, TOLD_LINES)).replace(/\s+/g, " ").split(change.done).length;
+      await this.#see(pane, ready, 1);
+      const before = await told();
+      // another program may have come in its place since somebody picked this
+      if (await this.chats.program(pane) !== to.program) return { result: "refused", why: "conversation" };
+      // the last look before it types
+      const look = await this.#look(pane), held = look && line(look);
+      if (look?.agent !== agent) return { result: "refused", why: "no_agent" };
+      if (look.question) return { result: "refused", why: "question" };
+      if (held === "draft") return { result: "refused", why: "draft" };
+      if (!rests(look.state)) return { result: "refused", why: "working" };
+      if (held !== "empty") return { result: "refused", why: "no_input" };
+      access?.throwIfAborted();
+      typed = true;
+      await this.runtime.type(pane, { text: change.words });
+      // Enter only for these words and nothing else in the line of this program, while it still rests
+      const still = async (): Promise<boolean> => await this.chats.program(pane) === to.program;
+      const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && rests(now!.state) && line(now!) === "draft" && squeeze(models.written(now!.screen)) === squeeze(change.words);
+      if (!(await this.#see(pane, stands, 1)).seen || !await still() || !stands(await this.#look(pane))) return { result: "unclear" };
+      await this.#press(pane, "enter", access);
+
+      let last: { press: Press; at: number } | undefined, lost = 0;
+      for (let end = Date.now() + CHANGE_MS, read = 0; Date.now() < end; await Bun.sleep(LOOK_MS)) {
+        if (Date.now() - read >= TOLD_MS) {
+          if (await told() > before) return { result: await still() ? "delivered" : "unclear" };
+          read = Date.now();
+        }
+        const now = await this.questions.look(pane), press = now && change.press?.(now.screen);
+        // another program, or something else that waits for a person
+        if (now?.agent !== agent) return { result: "unclear" };
+        if (!now?.question || press) lost = 0; else if (Date.now() - (lost ||= Date.now()) >= DRAWN_MS) break;
+        // what is wanted is not there: it goes back out below
+        if (press?.at === "none") break;
+        if (!press || !("key" in press) || (last && JSON.stringify(last.press) === JSON.stringify(press) && Date.now() - last.at < DRAWN_MS)) continue;
+        if (now.question && this.questions.shownFor(now.question.id) < FRESH_MS) continue;
+        if (!await still()) return { result: "unclear" };
+        // the menu may have moved meanwhile
+        const again = await this.questions.look(pane);
+        if (JSON.stringify(again && change.press?.(again.screen)) !== JSON.stringify(press)) continue;
+        last = { press, at: Date.now() };
+        await this.#press(pane, press.key, access);
+      }
+      // what it opened and cannot go on in is closed again
+      for (let tries = 0; tries < 3; tries++) {
+        const now = await this.questions.look(pane);
+        if (now?.agent !== agent || !change.press?.(now!.screen) || !await still()) break;
+        await this.#press(pane, "esc", access);
+        await Bun.sleep(DRAWN_MS / 2);
+      }
+      return { result: "unclear" };
     } catch {
       return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
     }

@@ -30,19 +30,42 @@ export function eachKey(found: readonly (readonly [key: string, account: Account
   return [...all.values()];
 }
 
+/** What the person's own shell calls PATH, whose files a service never read: there nvm and the like put programs. */
+let shellPath: Promise<string> | undefined;
+/** One that did not say it is asked again after so long. */
+const RETRY_MS = 10 * 60_000;
+const ofShell = (): Promise<string> => shellPath ??= askShell().then((path) => { if (!path) setTimeout(() => { shellPath = undefined; }, RETRY_MS).unref(); return path; });
+async function askShell(): Promise<string> {
+  let shell = process.env["SHELL"];
+  try { shell ||= os.userInfo().shell ?? undefined; } catch { /* a user without an entry */ }
+  if (!shell || process.platform === "win32") return "";
+  try {
+    // a group of its own: an interactive shell would else take the terminal this may run in
+    const child = Bun.spawn([shell, "-ilc", "printf '\\n%s' ovis-path=; printenv PATH; printf '%s\\n' ovis-end"], { cwd: homedir(), stdin: "ignore", stdout: "pipe", stderr: "ignore", detached: true });
+    const said = new Response(child.stdout).text(), late = Bun.sleep(5_000).then(() => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* it has ended */ } return ""; });
+    return /\novis-path=(.*)\novis-end\n/.exec(await Promise.race([said, late]))?.[1] ?? "";
+  } catch { return ""; }
+}
+
+/** Where a program of the person's is, and the surroundings that let it find what it needs itself; null where it is not on this PC. */
+export async function locate(program: string, ms = 5_000): Promise<{ path: string; env: Record<string, string | undefined> } | null> {
+  // also where it is found without: a script needs its `node`
+  const PATH = [process.env["PATH"], join(homedir(), ".local", "bin"), await Promise.race([ofShell(), Bun.sleep(ms).then(() => "")])].filter(Boolean).join(delimiter), path = Bun.which(program, { PATH });
+  return path ? { path, env: { ...process.env, PATH } } : null;
+}
+
 /** What a name in the surroundings has where a secret stands there. */
 const SECRET = /(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS)(?:_|$)/i;
 
 /**
- * What a program says; null where it is not there, fails or takes too long. People put programs in `~/.local/bin`, which a
- * service may not know. It is given no key of the surroundings: that may be another maker's.
+ * What a program says; null where it is not there, fails or takes too long. It is given no key of the surroundings: that may be another maker's.
  */
 export async function run([program, ...rest]: string[], ms = 5_000): Promise<string | null> {
-  const path = Bun.which(program!, { PATH: [process.env["PATH"], join(homedir(), ".local", "bin")].filter(Boolean).join(delimiter) });
-  if (!path) return null;
+  const found = await locate(program!, ms);
+  if (!found) return null;
   let end: Timer | undefined;
   try {
-    const child = Bun.spawn([path, ...rest], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms, detached: process.platform !== "win32", env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !SECRET.test(name))) }), said = new Response(child.stdout).text();
+    const child = Bun.spawn([found.path, ...rest], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms, detached: process.platform !== "win32", env: Object.fromEntries(Object.entries(found.env).filter(([name]) => !SECRET.test(name))) }), said = new Response(child.stdout).text();
     // one that does not listen is ended all the same, with what it started: that may hold its output open
     const late = new Promise<null>((resolve) => { end = setTimeout(() => {
       try { if (process.platform === "win32") child.kill("SIGKILL"); else process.kill(-child.pid, "SIGKILL"); } catch { /* it has ended by itself */ }

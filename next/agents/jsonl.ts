@@ -1,7 +1,8 @@
 /** Records an agent keeps as a file of JSON values, one per line, only ever added to: the entries, read from its end. */
+import { constants } from "node:fs";
 import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import type { Entry } from "../protocol/v1.ts";
+import type { Entry, Runs } from "../protocol/v1.ts";
 import type { About, Records, Stretch } from "./agent.ts";
 
 export type Json = Record<string, any>;
@@ -28,7 +29,9 @@ export type Told =
   | { type: "over" }
   | { type: "ended"; background: string }
   /** It goes on by itself at this time. */
-  | { type: "wakes"; at: number };
+  | { type: "wakes"; at: number }
+  /** What it runs from here on. */
+  | { type: "runs"; runs: Runs };
 
 /**
  * Where a line stands in its conversation, for programs that go back to an earlier message and on from there in the same
@@ -175,7 +178,7 @@ export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[],
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] | null): Stretch {
   const entries: Entry[] = [], shown: string[] = [];
   const open = new Map<string, { entry: Tool; line: number }>(), background = new Set<string>();
-  let begins = before === null, wakes = 0;
+  let begins = before === null, wakes = 0, runs: Runs | undefined;
   const edits = new Edits();
   for (const item of earlier ?? []) edits.take(item);
   for (const line of lines) {
@@ -190,6 +193,8 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         if (item.background) background.add(item.background);
       } else if (item.type === "ended") {
         background.delete(item.background);
+      } else if (item.type === "runs") {
+        runs = { ...runs, ...item.runs };
       } else if (item.type === "wakes") {
         wakes = item.at;
       } else if (item.type === "call") {
@@ -213,8 +218,18 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
     }
   }
   const waiting = Math.min(end, ...[...open.values()].map(({ line }) => line));
-  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes } };
+  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes }, ...runs && { runs } };
 }
+
+async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
+  // whoever reads a pipe waits for somebody who writes
+  await using file = await open(record, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  const own = await file.stat();
+  if (!own.isFile()) throw new Error("This is no ordinary file");
+  return await read(file, own.size);
+}
+/** All of a small file beside a record. */
+export const beside = (path: string): Promise<string> => reading(path, async (file, size) => { if (size > 1_000_000) throw new Error("This is too large"); return await file.readFile("utf8"); });
 
 /** `about`: what the first and the last lines of a file say of it. Without a title it is called by the first words of the person's. */
 export function jsonlRecords({ of, tell: told, place: placed = () => null, about = () => null }: {
@@ -238,10 +253,6 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       to = more[0]?.at ?? to;
     }
     return told;
-  };
-  const reading = async <Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> => {
-    await using file = await open(record);
-    return await read(file, (await file.stat()).size);
   };
   return {
     of,
