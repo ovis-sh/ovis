@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-/** The hook says null until the part is here; `get` fetches it too, and fails where it does not come; `useFailed` says that it did not come when it was last asked for. */
-export interface Later<T> { (wanted?: boolean): T | null; get: () => Promise<T>; useFailed: () => boolean }
+/** The hook says null until the part is here; `get` fetches it too, and fails where it does not come; `want` fetches it until it does; `useFailed` says that it did not come when it was last asked for. */
+export interface Later<T> { (wanted?: boolean): T | null; get: () => Promise<T>; want: () => void; useFailed: () => boolean }
 
 /**
  * A part of the client that comes after the first picture: nobody waits for a question because of a menu. The hook it
@@ -16,9 +16,7 @@ export function later<T>(load: () => Promise<T>): Later<T> {
   const get = (): Promise<T> => { if (failed) { failed = false; tell(); } return bring(); };
   const again = (): void => { bring().catch(() => { setTimeout(again, 10_000); }); };
   const read = (changed: () => void): (() => void) => { readers.add(changed); return () => readers.delete(changed); };
-  const want = (changed: () => void): (() => void) => {
-    if (!asked) { asked = true; get().catch(() => { setTimeout(again, 10_000); }); }
-    return read(changed);
-  };
-  return Object.assign((wanted = true) => useSyncExternalStore(wanted ? want : read, () => part), { get, useFailed: () => useSyncExternalStore(read, () => failed) });
+  const want = (): void => { if (!asked) { asked = true; get().catch(() => { setTimeout(again, 10_000); }); } };
+  const wanting = (changed: () => void): (() => void) => { want(); return read(changed); };
+  return Object.assign((wanted = true) => useSyncExternalStore(wanted ? wanting : read, () => part), { get, want, useFailed: () => useSyncExternalStore(read, () => failed) });
 }

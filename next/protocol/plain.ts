@@ -18,3 +18,20 @@ export function plain({ about, options, many, write }: Question): { yes: string;
   const [yes, ...others] = said.filter(({ words }) => YES.test(words)), [no, ...more] = said.filter(({ words }) => NO.test(words));
   return yes && no && others.length + more.length === 0 ? { yes: yes.id, no: no.id } : null;
 }
+
+/** What a yes or a no to an agent grants: this once, every time from now on, or nothing. Read off its own words and never guessed: any others have none. */
+export type Grant = "once" | "always" | "deny";
+export function grants(labels: readonly string[]): (Grant | null)[] {
+  const said = labels.map((label): Grant | "yes" | null => {
+    const words = label.replace(/\s*[([][^)\]]*[)\]]\s*$/u, "").trim().toLowerCase();
+    if (/^(?:(?:no|deny|reject|block)\b|always (?:deny|reject|block)\b)/u.test(words)) return "deny";
+    if (!/^(?:yes|allow|approve|always)\b/u.test(words)) return null;
+    if (/\balways\b|\b(?:don'?t|do not|never) ask(?: me)? again\b|\ballow all\b|\b(?:for|during) (?:the rest of )?this (?:session|project)\b|\bfrom now on\b/u.test(words)) return "always";
+    if (/\bonce\b|\bone time\b|\bthis time\b|\bjust this\b/u.test(words)) return "once";
+    return /^(?:yes|allow|approve)(?:,? (?:proceed|allow|approve|run (?:it|command)))?$/u.test(words) ? "yes" : null;
+  });
+  // a bare yes means this once where another one keeps allowing, and says nothing by itself
+  return said.map((grant) => grant !== "yes" ? grant : said.includes("always") ? "once" : null);
+}
+/** Not only what to do: whether it may. */
+export const asksToAllow = ({ options }: Question): boolean => grants(options.map(({ label }) => label)).includes("deny");

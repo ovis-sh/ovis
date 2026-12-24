@@ -41,7 +41,7 @@ const shows = (page: Page, text: string): Promise<void> => until(async () => (aw
 
 type At = [x: number, y: number];
 /** Fingers, by their numbers: where each is at each step, until it is lifted. WebKit lets no script make a touch, so it gets an event that has all of one that is read. */
-const fingers = (page: Page, steps: readonly Record<number, At>[], ms = 16): Promise<void> => page.locator("body").evaluate(async (body, { steps, ms }) => {
+export const fingers = (page: Page, steps: readonly Record<number, At>[], ms = 16): Promise<void> => page.locator("body").evaluate(async (body, { steps, ms }) => {
   const down = new Map<string, { identifier: number; target: Element; clientX: number; clientY: number; pageX: number; pageY: number }>();
   for (const step of [...steps, {}] as Record<string, [number, number]>[]) {
     for (const id of new Set([...down.keys(), ...Object.keys(step)])) {
@@ -55,7 +55,7 @@ const fingers = (page: Page, steps: readonly Record<number, At>[], ms = 16): Pro
     await new Promise((done) => setTimeout(done, ms));
   }
 }, { steps, ms });
-const middle = async (part: Locator): Promise<At> => { const { x, y, width, height } = (await part.boundingBox())!; return [x + width / 2, y + height / 2]; };
+export const middle = async (part: Locator): Promise<At> => { const { x, y, width, height } = (await part.boundingBox())!; return [x + width / 2, y + height / 2]; };
 /** With 50 ms from one place to the next it stands before it is lifted, and nothing glides on. */
 const swipe = async (page: Page, by: number, ms?: number): Promise<void> => {
   const [x, y] = await middle(canvas(page));
@@ -865,6 +865,42 @@ export const TERMINAL_WAYS: Ways = {
     pc.cut();
     for (const name of ["New tab", "Close tab", "Close pane", "Resize split"]) await gone(page.getByLabel(name, { exact: true }));
     await see(right);
+  } },
+
+  "each pane of a tab goes between chat and terminal in its own head, and one alone has no head": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    for (const pane of ["pay", "export"]) pc.terminal(pane).print(`$ ${pane}`);
+    await open("/next/pane/pay/chat");
+    const left = page.getByRole("region", { name: "결제 중복 막기", exact: true }), right = page.getByRole("region", { name: "내보내기 버튼", exact: true });
+    const switches = page.getByRole("link", { name: "Terminal", exact: true });
+    await see(left.getByRole("combobox"));
+    equal(await switches.count(), 2);
+    await right.getByRole("link", { name: "Terminal", exact: true }).click();
+    await see(right.locator("section.terminal"));
+    ok(page.url().endsWith("/pane/export/terminal"), page.url());
+    await see(left.getByRole("combobox"));
+    // the buttons ask the PC for the pane they stand over
+    await left.getByRole("button", { name: "Split down" }).click();
+    await until(() => pc.layouts.length > 0);
+    deepEqual(pc.layouts.map((change) => "pane" in change && [change.do, change.pane]), [["split", "pay"]]);
+    // by the keyboard too the one that gets the whole tab is the one that is shown
+    await right.getByRole("button", { name: "Zoom pane" }).press("Enter");
+    await until(() => page.url().includes("/pane/export"));
+    await page.getByRole("link", { name: "재시도 테스트" }).first().click();
+    await until(() => page.url().includes("/pane/retry"));
+    await see(switches);
+    equal(await switches.count(), 1);
+    equal(await page.getByRole("region").getByRole("button", { name: "Close pane" }).count(), 0);
+    // an agent's pane is closed: one is at the pane beside it, and can type there
+    pc.onChange = ({ do: what }) => { if (what === "close") { pc.put({ kind: "tab", id: "pay-tab", name: "Both", shape: { pane: "pay" }, alone: null }); pc.gone("pane:export"); } return null; };
+    await open("/next/pane/export/terminal");
+    await right.getByRole("button", { name: "Close pane" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
+    await gone(right);
+    ok(page.url().includes("/pane/pay"), page.url());
+    await until(() => left.evaluate((pane) => pane.contains(document.activeElement) && document.activeElement!.matches("textarea, input, [contenteditable]")));
   } },
 
   "a chat stays in sight beside the pane one goes to, a drag is the last word on a split, and a close nobody can vouch for leads to nothing gone": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
