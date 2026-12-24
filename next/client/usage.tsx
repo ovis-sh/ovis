@@ -46,7 +46,7 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
     className="usage flex h-7.5 min-w-0 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-row-hover aria-expanded:bg-hover touch:h-11">
     {services.length === 0 ? <span className="truncate px-1 text-xs text-dim">{t.usage}</span> : <span ref={strip} className="flex h-5.5 min-w-0 flex-wrap justify-end gap-1 overflow-hidden pt-0.5">{services.map(([agent, [first, ...more]]) => {
       const window = glanceOf(first!, glance), over = !window || isOver(window, now), part = over ? 0 : percentOf(window.used, chosen.count), tone = over ? "ok" : toneOf(window.used), old = first!.problem !== null || first!.off;
-      return <span key={agent} className={`relative flex h-5 flex-none items-center px-0.75 pb-0.5 ${more.length > 0 ? "gap-1" : "gap-0.75"} ${old ? "opacity-55" : ""}`}>
+      return <span key={agent} className={`relative flex h-5 flex-none items-center px-0.75 pb-0.5 ${more.length > 0 ? "gap-1.5" : "gap-0.75"} ${old ? "opacity-55" : ""}`}>
         <span className="relative"><Mark agent={{ id: agent, name: serviceOf(agent) }} size={14} />
           {more.length > 0 && <small className="absolute -top-1 -right-1.25 grid h-3.25 min-w-3.25 place-items-center rounded-full border border-line-strong bg-panel px-0.5 font-mono text-2xs/none font-semibold text-strong tabular-nums">{more.length + 1}</small>}</span>
         <span className={`font-mono text-2xs/none tabular-nums ${over || old ? "text-dim" : TEXT[tone]}`}>{over ? "—" : percent(part)}</span>
