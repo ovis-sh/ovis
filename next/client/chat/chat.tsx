@@ -10,7 +10,7 @@ import { later } from "../later.ts";
 import type { PcView } from "../pc.ts";
 import { isOn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
-import { settings } from "../settings.ts";
+import { chatSettings as settings } from "./settings.ts";
 import { t } from "./words.ts";
 import { Unfinished } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";

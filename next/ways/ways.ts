@@ -3334,11 +3334,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // what this phone kept holds until the PC answers, whatever that said the last time; then its word does
     const keeps = (theme: string) => page.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings")), theme: "${theme}" }))`);
     pc.off = true;
-    await page.getByText("연결 안 됨").first().waitFor({ state: "attached" });
-    await keeps("dark");
-    await page.reload();
-    await page.getByText("연결 안 됨").first().waitFor({ state: "attached" });
-    await looks("ko", "dark", "tokyo-night");
+    for (const does of [() => keeps("dark"), () => looks("ko", "dark", "tokyo-night")]) {
+      await page.reload();
+      await page.getByText("연결 안 됨").first().waitFor({ state: "attached" });
+      await does();
+    }
     pc.off = false;
     await looks("ko", "light", "catppuccin");
     // another window of this phone may have kept it before this one hears of it
