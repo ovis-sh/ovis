@@ -14,7 +14,7 @@ import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { besideOf, canBegin, inNeed, lastLooked, linkTo, ownOf, paneOf, Pcs, seenWith, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
+import { besideOf, canBegin, inNeed, isAway, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
@@ -79,9 +79,13 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const pane = shown?.Screen === PaneScreen ? shown.at["pane"]! : undefined, key = pane === undefined ? "" : `${shown!.at["pc"]}|${pane}`, pc = views.find(({ address }) => address === shown?.at["pc"]);
   const gone = stood.current?.key === key && pc?.connection === "live" && !paneOf(pc, pane!) ? stood.current : undefined, pcs = gone && here ? gone.views : views;
   // where nothing stands beside the list of a wide window, what was looked at last does, or before that, if it has ended meanwhile. Its keyboard is for who types nowhere else
-  const opened = useRef<string>(undefined), none = !shown || (opened.current === HOME + path && !gone && pc?.connection === "live" && pane !== undefined && !paneOf(pc, pane)), last = none && !narrow ? lastLooked(views) : undefined;
+  const opened = useRef<{ href: string; at: number }>(undefined), came = opened.current?.href === HOME + path ? opened.current : undefined;
+  const none = !shown || (came && !gone && pane !== undefined && (!pc || (pc.connection === "live" && !paneOf(pc, pane)))), last = none && !narrow ? lastLooked(views) : undefined;
   useLayoutEffect(() => {
-    if (last !== undefined) go(opened.current = last, true, cameAlone() || document.activeElement !== document.body); else if (HOME + path !== opened.current) opened.current = undefined;
+    if (last === undefined) { if (!came) opened.current = undefined; return; }
+    opened.current = { href: last, at: performance.now() };
+    // what somebody began to type there is not to go on here
+    go(last, true, cameAlone() || document.activeElement !== document.body || (came !== undefined && pressed > came.at));
   });
   useLayoutEffect(() => {
     if (!gone) {
@@ -133,9 +137,11 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
 
 /** What a wide window says beside its list while there is nothing to show there. */
 function Nothing({ pcs }: { pcs: readonly PcView[] }) {
-  const own = ownOf(pcs);
-  if (pcs.some((pc) => workspacesOf(pc).length > 0)) return t.pick;
-  return own.connection === "live" && canBegin(pcs, own) ? <a className="text-accent" href={`${HOME}${own.address}/new`}>{t.newWork}</a> : t.connection[own.connection];
+  const own = ownOf(pcs), silent = pcOf(own);
+  if (pcs.some((pc) => !isAway(pcs, pc) && workspacesOf(pc).length > 0)) return t.pick;
+  if (own.connection !== "live") return t.connection[own.connection];
+  if (silent?.problem) return t.runtimeSilent(silent.runtime);
+  return canBegin(pcs, own) ? <a className="text-accent" href={`${HOME}${own.address}/new`}>{t.newWork}</a> : t.noneOpen;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();

@@ -13,7 +13,7 @@ import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, paneOf, tabsOf } from "../pcs.ts";
 import { isRead } from "../read.ts";
-import { HOME, screenAt } from "../way.ts";
+import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
 import { lastOf, viewed } from "../workspaces.ts";
 
@@ -79,7 +79,6 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
     if (here && to) go(to, true);
     const done = await change(what), stays = screenAt(location.href) === (to ? screenAt(to) : back);
     if (!done) setGoing((all) => all.filter((one) => !gone.includes(one)));
-    if (here && stays && done && !to) go(`${HOME}/`, true);
     // where nobody can say, the neighbour stays: going back could lead to what is gone
     if (here && stays && done === false && to) go(back, true);
   };

@@ -2079,6 +2079,49 @@ export const WAYS: Ways = {
     await stands("/next/pane/pay/terminal");
   } },
 
+  "what was begun in a pane that is not there any more does not go on in the one that is opened instead": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path), mini = pcs.get("mini")!;
+    pc.gone("question:q1");
+    for (const [one, id] of [[pc, "log"], [pc, "count"], [mini, "flag"]] as const) one.terminal(id).print(`$ ${id}`);
+    await open("/next/pc/mini/pane/flag/terminal");
+    await see(page.getByRole("heading", { name: "--retry 옵션" }));
+    await page.getByRole("link", { name: /brave-valley/ }).first().click();
+    await stands("/next/pane/count/terminal");
+    await written(page);
+    await page.goto("about:blank");
+    // it is drawn as it was kept, and the PC says a moment later that it has ended
+    pc.ends("count");
+    pc.off = true;
+    await open("/next/");
+    await stands("/next/pane/count/terminal");
+    await until(() => page.evaluate(() => document.activeElement?.matches(".terminal textarea") === true));
+    await page.keyboard.type("make cl");
+    pc.off = false;
+    await stands("/next/pc/mini/pane/flag/terminal");
+    await see(page.getByRole("heading", { name: "--retry 옵션" }));
+    await Bun.sleep(500);
+    await page.keyboard.type("ean");
+    await Bun.sleep(300);
+    equal(mini.terminal("flag").typed, "");
+  } },
+
+  "today's last pane on another PC is waited for, and a PC that is off is passed over": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path), mini = pcs.get("mini")!;
+    await page.addInitScript(`if (location.protocol !== "about:") localStorage.setItem("ovis:selection", '{"machine_id":"mini","pane_id":"flag"}')`);
+    mini.delayMs = 1_000;
+    await open("/next/");
+    await stands("/next/pc/mini/pane/flag/terminal");
+    await see(page.getByRole("heading", { name: "--retry 옵션" }));
+    // it goes off, and somebody closes what they look at on their own
+    await page.getByRole("link", { name: /brave-valley/ }).first().click();
+    await stands("/next/pane/count/terminal");
+    mini.off = true;
+    mini.cut();
+    await Bun.sleep(5_000);
+    for (const id of ["count", "log"]) pc.ends(id);
+    await until(() => /^\/next\/pane\//.test(new URL(page.url()).pathname) && !page.url().includes("/count/") && !page.url().includes("/log/"));
+  } },
+
   "a PC with nothing open says how to begin": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
     for (const [one, panes] of [[pc, ["pay", "export", "retry", "count", "log", "refund"]], [pcs.get("mini")!, ["flag"]], [pcs.get("hatch")!, ["copy"]]] as const) for (const pane of panes) one.ends(pane);
     await open("/next/");
@@ -2121,16 +2164,22 @@ export const WAYS: Ways = {
     await page.keyboard.type("exit");
     // whoever holds the key until they see it, or presses it once more, does not end the next one with it
     await page.keyboard.down("Enter");
+    const led = page.evaluate<number>(`new Promise((tell) => { let led; const looks = setInterval(() => {
+      if (location.pathname.endsWith("/pay/terminal")) led ??= performance.now();
+      if (led && document.activeElement?.matches(".terminal textarea")) { clearInterval(looks); tell(led); }
+    }, 5); })`);
     pc.ends("export");
-    await at("pay");
-    await types();
+    const since = await led;
     await page.keyboard.down("Enter");
     await page.keyboard.up("Enter");
     await page.keyboard.press("Control+D");
+    const soon = await page.evaluate<number>("performance.now()") - since < 450;
     await Bun.sleep(600);
-    equal(pay!.typed, "");
+    // a busy box may press it later than anybody does who has not seen it yet
+    equal(pay!.typed.replace(soon ? "" : "\x04", ""), "");
+    const before = pay!.typed;
     await page.keyboard.type("on");
-    await until(() => pay!.typed === "on");
+    await until(() => pay!.typed === `${before}on`);
     // and the ones beside it have gone on as they were
     deepEqual([pay!.opened, retry!.opened], [1, 1]);
     // in the middle of a line that somebody else ends: the rest of it goes nowhere

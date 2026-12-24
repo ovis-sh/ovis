@@ -129,11 +129,16 @@ export function besideOf(was: PcView, now: PcView, pane: string): string | undef
 }
 /** Where a window goes that was not told where: to the pane that was looked at last on this device, of those there are; where these screens are new to it, to the one today's showed last; else to the first agent of its own PC, or its first terminal. */
 export function lastLooked(pcs: readonly PcView[]): string | undefined {
-  const all = shownOf(pcs).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), own = all.filter(({ pc }) => pc === ownOf(pcs));
+  const page = ownOf(pcs), shown = shownOf(pcs), on = shown.filter((pc) => !isAway(pcs, pc));
+  // on app.ovis.sh somebody chose this PC: a pane of another one is not to stand in its place
+  const all = (reached ? [page] : on.length > 0 ? on : shown).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), own = all.filter(({ pc }) => pc === page);
   const seen = viewed().map((key) => all.find(({ pc, pane }) => key === `${pc.address}|${pane.id}`)).find(Boolean);
-  // `page`: kept on app.ovis.sh, where each page calls another PC its own
-  const { machine_id: machine, pane_id: chosen, page } = (saved("ovis:selection") ?? {}) as { machine_id?: string; pane_id?: string; page?: string };
-  const found = seen ?? all.find(({ pc, pane }) => page === undefined && chosen !== undefined && [pane.id, pane.own].includes(chosen) && oldName(pc.address) === (machine ?? "local")) ?? own.find(({ pane }) => pane.agent) ?? own[0];
+  if (seen) return linkTo(seen.pc, seen.pane.id);
+  // with a `page` it was kept on app.ovis.sh, where each page calls another PC its own
+  const kept = (saved("ovis:selection") ?? {}) as { machine_id?: string; pane_id?: string; page?: string }, there = kept.page === undefined && kept.pane_id ? pcs.find(({ address }) => oldName(address) === (kept.machine_id ?? "local")) : undefined;
+  // that PC says what it has a moment after this one
+  if (there?.connection === "connecting") return undefined;
+  const found = all.find(({ pc, pane }) => pc === there && [pane.id, pane.own].includes(kept.pane_id)) ?? own.find(({ pane }) => pane.agent) ?? own[0];
   return found && linkTo(found.pc, found.pane.id);
 }
 /** What a restart ended there, and this device may start again: a terminal that is gone, or in which an agent runs again, offers none. */

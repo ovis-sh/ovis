@@ -44,10 +44,11 @@ stillReady(page);
 // an alert was tapped: the worker, and in the Android app the app itself, tells the page that is open
 notificationTargets(navigator.serviceWorker, window)(({ machine_id, pane_id, view }) => { show(nextPane(page, machine_id, pane_id, view)); });
 // and Back in the Android app: a screen that nothing here led to, as after a start from an alert, leads to the list and not out.
+// Beside the list of a wide window it leads out.
 // What lies over it has a step of its own in the history, which Back takes (next/client/terminal/back.ts, chat/picture.tsx)
 window.addEventListener(APP_BACK_EVENT, (event) => {
   const { from, over, picture } = history.state as { from?: string; over?: number; picture?: number } | null ?? {};
-  if (location.hash.length <= "#/".length || from !== undefined || over || picture !== undefined) return;
+  if (location.hash.length <= "#/".length || !matchMedia("(max-width: 768px)").matches || from !== undefined || over || picture !== undefined) return;
   event.preventDefault();
   show("/", true);
 });

@@ -71,7 +71,7 @@ export class ScriptedPc {
   hung = false;
   /** Loses the next so many: the answer to one that types or opens something, after it was carried out, or the word that a pane was looked at. */
   loseNext = 0;
-  /** Before every answer. */
+  /** Before every answer, and before another PC says what it has. */
   delayMs = 0;
   /** What the next answer or message comes to instead of being taken. */
   next: ((request: string) => Receipt) | null = null;
@@ -367,7 +367,7 @@ export class ScriptedPc {
 
   /** What it tells, and what each PC `behind` it does. */
   #events(behind: ReadonlyMap<string, ScriptedPc>, page: string): Response {
-    const encoder = new TextEncoder(), ends: (() => void)[] = [];
+    const encoder = new TextEncoder(), ends: (() => void)[] = [], since = performance.now();
     let end = (): void => {};
     return new Response(new ReadableStream<Uint8Array>({
       start: (stream) => {
@@ -386,7 +386,7 @@ export class ScriptedPc {
           let away: "" | "on" | "off" | "update" = "", leave = (): void => {};
           const look = (): void => {
             const now = pc.old ? "update" as const : pc.off || pc.hung ? "off" as const : "on" as const;
-            if (now === away) return;
+            if (now === away || performance.now() - since < pc.delayMs) return;
             away = now;
             leave();
             if (now === "on") leave = pc.#listen({ tell: (event) => tell({ ...event, pc: id, ...event.type === "all" && this.watch && { watch: true } } as Event), end: () => { leave(); tell({ type: "away", pc: id, why: away = "off" }); } });
