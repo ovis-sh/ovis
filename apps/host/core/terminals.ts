@@ -45,7 +45,7 @@ export function validGeometry(cols: unknown, rows: unknown): { cols: number; row
 export function createTerminalRegistry({ options, clients, stopped, terminalAttach, nativeControl, holdFor, heldRetry, retryFor, relookupFor, holdPending, holdPendingPane, attached, transcriptChanged, inputReady, end }: {
   nativeControl?: ((socket: string) => Promise<string | null>) | undefined;
   options: { codexHome?: string; opencodeDb?: string; hermesHome?: string; grokHome?: string;
-    herdrFailure?: HerdrFailureView };
+    herdrFailure?: HerdrFailureView; giveWay?: (paneId: string) => Promise<boolean> };
   clients: Set<Client>;
   stopped: () => boolean;
   terminalAttach: () => Promise<boolean>;
@@ -299,7 +299,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     broadcastMessage(attachment.clients, message);
   }
 
-  const { spawnAttachment } = createSpawnAttachment({ herdrFailure: options.herdrFailure, attachments, retiringAttachments, terminalAttach, nativeControl, isStopped: stopped, closeAttachment, broadcast, sendOutput, reconcileOutput, holdPendingPane, inputReady, holdFor, heldRetry, retryFor, relookupFor });
+  const { spawnAttachment } = createSpawnAttachment({ herdrFailure: options.herdrFailure, giveWay: options.giveWay, attachments, retiringAttachments, terminalAttach, nativeControl, isStopped: stopped, closeAttachment, broadcast, sendOutput, reconcileOutput, holdPendingPane, inputReady, holdFor, heldRetry, retryFor, relookupFor });
 
   function fitInputUnavailable(client: Client, pane: string): void {
     send(client, { type: "error", code: "input_not_ready", pane_id: pane,
