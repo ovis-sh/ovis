@@ -278,10 +278,10 @@ it("Safari consumes the late Backspace for an already applied deletion from a Ha
 
 const SAFARI = "AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15";
 /** Of a second space soon after the first macOS makes a full stop: Safari tells of it as a change of the last character. */
-function madeOf(textarea: HTMLTextAreaElement, value: string, data = ". ") {
+function madeOf(textarea: HTMLTextAreaElement, value: string, data = ". ", inputType = "insertReplacementText") {
   textarea.value = value;
   [textarea.selectionStart, textarea.selectionEnd] = [value.length - 1, value.length];
-  return dispatch(textarea, "beforeinput", { inputType: "insertReplacementText", data, isComposing: false });
+  return dispatch(textarea, "beforeinput", { inputType, data, isComposing: false });
 }
 
 for (const before of ["", "한"]) {
@@ -310,15 +310,16 @@ for (const before of ["", "한"]) {
   });
 }
 
-for (const [where, platform, touchPoints, value, data] of [
+for (const [what, platform, touchPoints, value, data, inputType] of [
   ["a word dictated in the place of a space", "MacIntel", 0, "a ", "the"],
   ["a full stop in the place of a letter", "MacIntel", 0, "ab", ". "],
+  ["a full stop and a space that somebody put there", "MacIntel", 0, "a ", ". ", "insertText"],
   ["the full stop an iPad makes, which calls itself a Mac", "MacIntel", 5, "a ", ". "],
-  ["the full stop an iPhone makes", "iPhone", 5, "a ", ". "],
+  ["the full stop an iPhone makes", "iPhone", 0, "a ", ". "],
 ] as const) {
-  it(`Safari puts in ${where}`, () => {
+  it(`Safari puts in ${what}`, () => {
     const { textarea } = appleEditor(platform, SAFARI, touchPoints);
-    expect(madeOf(textarea, value, data).defaultPrevented).toBe(false);
+    expect(madeOf(textarea, value, data, inputType).defaultPrevented).toBe(false);
   });
 }
 
