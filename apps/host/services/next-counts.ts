@@ -21,7 +21,7 @@ function sideOf(telemetry: Telemetry, request: Request) {
   return width === "narrow" || width === "wide" ? telemetry.next[width] : null;
 }
 
-const among = <T extends string>(names: readonly T[], given: readonly string[]): T[] => names.filter((name) => given.includes(name));
+const among = <T extends string>(names: readonly T[], given: readonly string[]): T[] => given.flatMap((name) => names.find((other) => other === name) ?? []);
 
 /** Counts the new client (next/) among the anonymous counts, on sides of its own. `visit` is how a visit of today's is counted. */
 export function nextCounts(telemetry: Telemetry, visit: (visit: TelemetryVisit) => void): Counts {
@@ -46,7 +46,10 @@ export function nextCounts(telemetry: Telemetry, visit: (visit: TelemetryVisit) 
       return (arrived: boolean) => safely(() => ends(arrived ? "screen" : null), undefined);
     }, () => {}),
     alert: (what) => safely(() => { telemetry.tally(`alerts_${what}`); }, undefined),
-    untold: () => safely(() => { const { enabled, blocked_by_env, notice_seen } = telemetry.status(); return enabled && !blocked_by_env && !notice_seen; }, false),
+    now: () => safely(() => {
+      const { enabled, blocked_by_env, notice_seen, counts_generation = 0 } = telemetry.status();
+      return { untold: enabled && !blocked_by_env && !notice_seen, since: counts_generation };
+    }, { untold: false, since: 0 }),
     told: (notice) => safely(() => { if (notice === NOTICE_VERSION) telemetry.change({ notice_seen: true, notice_version: notice }); }, undefined),
     // the one thing that must not fail in silence: who turns the counts off has to hear when they are not
     off: () => { telemetry.change({ enabled: false }); },

@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { tempFolders } from "../../../packages/protocol/fs-test-helpers.ts";
 import { TELEMETRY_COUNTERS } from "../../../packages/protocol/telemetry.ts";
 import { NOTICE_VERSION } from "../../../packages/protocol/telemetry-notice.ts";
+import { createNext } from "../../../next/server/index.ts";
+import type { Runtime } from "../../../next/server/runtime.ts";
 import { cameBy, NEXT_COUNTED, nextCounts } from "./next-counts.ts";
 import { Telemetry } from "./telemetry.ts";
 import type { TelemetryVisit } from "./telemetry-records.ts";
@@ -23,20 +25,20 @@ function server(env: Record<string, string> = {}) {
 test("the new client's uses are counted by the width of the screen that says so, once its notice was seen", () => {
   const { counts, today, visits } = server(), phone = from("narrow");
   counts.used(phone, ["chat_send"]);
-  expect([counts.untold(), today()]).toMatchObject([true, { narrow: null, wide: null }]);
+  expect([counts.now().untold, today()]).toMatchObject([true, { narrow: null, wide: null }]);
   // a page kept from an older Ovis showed older words
   counts.told(NOTICE_VERSION - 1);
-  expect(counts.untold()).toBe(true);
+  expect(counts.now().untold).toBe(true);
   counts.told(NOTICE_VERSION);
-  expect(counts.untold()).toBe(false);
+  expect(counts.now().untold).toBe(false);
   counts.opened(phone, "somebody's own phone");
   cameBy(phone, "relay");
   counts.opened(phone, "mobile-pwa");
   expect(today()).toMatchObject({ narrow: { counts: {}, shown: [] }, wide: null });
-  counts.used(phone, ["chat_send", "composer_attach", "secret words"], ["composer", "more secrets"]);
+  counts.used(phone, ["chat_send", "composer_attach", "chat_send", "chat_send", "secret words"], ["composer", "more secrets"]);
   counts.used(from("wide"), ["view_terminal_claude"]);
   for (const screen of [undefined, "400"]) counts.used(from(screen), ["chat_send"]);
-  expect(today()).toMatchObject({ narrow: { counts: { chat_send: 1, composer_attach: 1 }, shown: ["composer"] }, wide: { counts: { view_terminal_claude: 1 }, shown: [] }, old: null });
+  expect(today()).toMatchObject({ narrow: { counts: { chat_send: 2, composer_attach: 1 }, shown: ["composer"] }, wide: { counts: { view_terminal_claude: 1 }, shown: [] }, old: null });
   expect(visits).toEqual([{ surface: "mobile-pwa", ingress: "relay", next: true }]);
 });
 
@@ -50,19 +52,37 @@ test("an answer from its card is one of Ovis, and an alert it sent or that was t
   expect(today().usage).toMatchObject({ prompt_answers: 1, answers: { screen: 1 }, alerts_delivered: 1, alerts_opened: 1 });
 });
 
+test("a page tells its own presses, and none from before the counts were turned off; a device that may only watch, that it opened Ovis", async () => {
+  const { counts, today, visits } = server(), none = (): never => { throw new Error("only the counts"); };
+  const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none };
+  const next = createNext(runtime, null, { usage: () => false, hidden: () => new Set(), order: () => [], kept: [], access: () => "all", muted: () => false, counts });
+  const tell = async (body: object, drives = true): Promise<unknown> => (await next.fetch(new Request("http://pc/v1/counts", { method: "POST", headers: { "x-ovis-screen": "narrow" }, body: JSON.stringify(body) }), undefined, null, drives))!.json();
+  const { since } = await tell({ opened: "mobile-pwa" }) as { since: number };
+  expect(await tell({ since, used: ["usage_open", "usage_open", "usage_open", "to_next"], seen: NOTICE_VERSION })).toEqual({ untold: false, since });
+  // the server knows itself what was sent and what agents did
+  await tell({ since, used: ["usage_open", "view_chat_claude", "chat_send", "sdk_call"] });
+  await tell({ since: since + 1, used: ["to_next"] });
+  await tell({ used: ["to_next"] });
+  expect(today().narrow?.counts).toEqual({ usage_open: 1, view_chat_claude: 1 });
+  visits.length = 0;
+  expect(await tell({ since, opened: "browser", used: ["to_next"], off: true }, false)).toEqual({ untold: false, since });
+  expect([visits.length, today().narrow?.counts]).toEqual([1, { usage_open: 1, view_chat_claude: 1 }]);
+  expect(await tell({ off: true })).not.toEqual({ untold: false, since });
+});
+
 test("nothing is kept once it is off, and nobody is asked where the environment forbids it", () => {
   const { counts, today } = server(), phone = from("narrow");
   counts.told(NOTICE_VERSION);
   counts.used(phone, ["chat_send"]);
   counts.off();
   counts.used(phone, ["chat_send"]);
-  expect([counts.untold(), today().narrow]).toEqual([false, null]);
+  expect([counts.now().untold, today().narrow]).toEqual([false, null]);
   for (const env of [{ OVIS_TELEMETRY: "0" }, { DO_NOT_TRACK: "1" }] as Record<string, string>[]) {
     const { counts, today } = server(env);
     counts.told(NOTICE_VERSION);
     counts.used(phone, ["chat_send"]);
     counts.opened(phone, "mobile-pwa");
-    expect([counts.untold(), today().narrow]).toEqual([false, null]);
+    expect([counts.now().untold, today().narrow]).toEqual([false, null]);
   }
 });
 
