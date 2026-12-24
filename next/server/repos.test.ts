@@ -30,6 +30,10 @@ it("knows a repository's worktrees, their branches as they change, and what is i
   // herdr deletes only a checkout that it opened itself, and says so
   const can = async (worktrees?: Workspace["worktrees"]) => (await repos.place(all.map((one) => ({ ...one, ...worktrees && { worktrees } })))).map(({ worktrees }) => worktrees);
   expect([await can("deletes"), await can("starts"), await can()]).toEqual([["starts", "deletes", undefined], ["starts", undefined, undefined], [undefined, undefined, undefined]]);
+  // which works further down in it, and has all of it deleted
+  mkdirSync(join(root, "retry/src"));
+  expect(await repos.place([workspace("below", join(root, "retry/src"), { worktrees: "deletes" })])).toMatchObject([{ folder: join(root, "retry/src"), checkout: join(root, "retry") }]);
+  await repos.place(all);
 
   git("retry", "checkout", "-q", "-b", "fix/other");
   git("shop", "checkout", "-q", "--detach");

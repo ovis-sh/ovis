@@ -61,6 +61,8 @@ export const Workspace = z.object({
   repo: z.optional(z.object({ id, linked: z.boolean() })),
   /** What can be done here with the worktrees of that repository: from its main checkout others are made and opened (`starts`), and one that is a worktree itself can be deleted (`deletes`). */
   worktrees: z.optional(z.enum(["starts", "deletes"])),
+  /** The folder that is deleted then: the workspace may work further down in it. */
+  checkout: z.optional(z.string()),
   /** The branch checked out there; none is told while no branch is. */
   branch: z.optional(z.string()),
   /** Its branch's pull requests and those its agents spoke of last, the one that most needs somebody first. Of an open one the state tells what it waits for: `failing` checks, `changes` that were asked for, `pending` checks, or nothing. */

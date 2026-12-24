@@ -182,7 +182,7 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: makes a wor
     await act({ do: "close_workspace", workspace: ids[0]! });
     expect(existsSync(folder)).toBe(true);
     const again = (await act({ do: "open_worktree", workspace, path: folder }))!, opened = (await of(again))!;
-    expect(opened).toMatchObject({ folder, worktrees: "deletes" });
+    expect(opened).toMatchObject({ folder, worktrees: "deletes", checkout: folder });
     expect(await said({ do: "open_worktree", workspace, path: root })).not.toBe("done");
 
     const remove = { do: "delete_worktree", workspace: opened.id, folder } as const;
@@ -194,6 +194,13 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: makes a wor
       const beside = (await act({ do: "new_workspace", folder, name: "Beside" }))!;
       expect(await said({ ...remove, force: true })).toMatch(/also open in Beside/);
       await act({ do: "close_workspace", workspace: (await of(beside))!.id });
+      git("worktree", "add", "-q", join(folder, "inner"));
+      expect(await said({ ...remove, force: true })).toMatch(/Another worktree is inside it/);
+      git("worktree", "remove", join(folder, "inner"));
+      // git refuses only after it was moved aside
+      git("worktree", "lock", folder);
+      expect(await said({ ...remove, force: true })).toMatch(/locked/);
+      git("worktree", "unlock", folder);
     }
     expect([existsSync(join(folder, "notes.md")), (await of(again))?.id]).toEqual([true, opened.id]);
     expect(await said({ ...remove, force: true })).toBe("done");

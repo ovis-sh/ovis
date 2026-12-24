@@ -1,4 +1,4 @@
-import { mkdir, realpath, stat } from "node:fs/promises";
+import { mkdir, realpath, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Change, Workspace, Worktree } from "../protocol/v1.ts";
@@ -31,14 +31,15 @@ async function repositoryOf(folder: string): Promise<Repository> {
     if (!/unknown switch/.test(String(error))) throw error;
     return [await list(), "\n"] as const;
   });
-  const all = text.split(end + end).flatMap((block): Checkout[] => {
+  const all = (await Promise.all(text.split(end + end).map(async (block): Promise<Checkout[]> => {
     const lines = block.split(end), of = (name: string): string | undefined => lines.find((line) => line === name || line.startsWith(`${name} `))?.slice(name.length + 1), path = of("worktree");
-    return path ? [{ path, branch: of("branch")?.replace(/^refs\/heads\//, "") ?? null, ...of("detached") !== undefined && { detached: true as const }, ...of("prunable") !== undefined && { gone: true as const } }] : [];
-  });
+    // where a folder was moved and a link left in its place, git still tells the old one
+    return path ? [{ path: await real(path), branch: of("branch")?.replace(/^refs\/heads\//, "") ?? null, ...of("detached") !== undefined && { detached: true as const }, ...of("prunable") !== undefined && { gone: true as const } }] : [];
+  }))).flat();
   return { id: own.repo.id, root: all[0]!.path, all };
 }
 
-const real = (path: string): Promise<string> => realpath(path).catch(() => path);
+const real = async (path: string): Promise<string> => realpath(path).catch(() => path);
 const isIn = (folder: string, path: string): boolean => { const below = relative(folder, path); return below !== ".." && !below.startsWith(`..${sep}`) && !isAbsolute(below); };
 
 /** By the path of a checkout, the workspace that is in it, the first of several. A repository of its own that lies inside is none of it. */
@@ -88,13 +89,27 @@ export async function open(workspace: Workspace, path: string, workspaces: reado
   return (await shownIn(repository, workspaces)).get(path) ?? await opens(repository, path, found.branch === null ? folderName(path) : calledAfter(found.branch));
 }
 
-/** Deletes the checkout of a workspace. Git refuses one with changes that are saved nowhere else, but for `force`. */
-export async function remove(workspace: Workspace, { folder, force }: Extract<Change, { do: "delete_worktree" }>, { workspaces, panes }: Pick<Reading, "workspaces" | "panes">): Promise<void> {
-  const repository = await repositoryOf(folderOf(workspace)), at = repository.all.findIndex(({ path }) => path === folder);
+/**
+ * Deletes the checkout of a workspace, but for `force` none with changes that are saved nowhere else. It is moved aside in
+ * one step and is deleted there, as by today's Ovis: git would stop halfway where a program still writes into it. `close`
+ * comes before that.
+ */
+export async function remove(workspace: Workspace, { folder, force }: Extract<Change, { do: "delete_worktree" }>, { workspaces, panes }: Pick<Reading, "workspaces" | "panes">, close: () => Promise<void>): Promise<void> {
+  const { root, all } = await repositoryOf(folderOf(workspace)), at = all.findIndex(({ path }) => path === folder);
   if (at < 1 || !isIn(folder, await real(folderOf(workspace)))) throw new Error(`${workspace.name} is not on a worktree at ${folder} any more`);
   const inside = new Set((await Promise.all(panes.map(async (pane) => isIn(folder, await real(pane.folder)) ? [pane.id] : []))).flat());
   const others = await Promise.all(workspaces.filter(({ id }) => id !== workspace.id).map(async (one) => one.panes.some((pane) => inside.has(pane)) || (one.folder && isIn(folder, await real(one.folder))) ? [one.name] : []));
   // they would be left in a folder that is gone
   if (others.flat().length > 0) throw new Error(`${folder} is also open in ${others.flat().join(", ")}. Close that first`);
-  await git(repository.root, ["worktree", "remove", ...force ? ["--force"] : [], "--", folder]);
+  const within = all.find(({ path, gone }) => path !== folder && !gone && isIn(folder, path));
+  if (within) throw new Error(`Another worktree is inside it, at ${within.path}. Delete that first`);
+  if (!force && await git(folder, ["status", "--porcelain", "--ignore-submodules=none"])) throw new Refusal(`'${folder}' contains modified or untracked files`);
+  // what a submodule has committed is kept only there: git refuses that itself
+  if (!force && await stat(join((await checkoutOf(folder))!.git, "modules")).catch(() => null)) return void await git(root, ["worktree", "remove", "--", folder]);
+  await close();
+  const aside = join(dirname(folder), `.ovis-trash-${process.pid}-${crypto.randomUUID()}`);
+  await rename(folder, aside);
+  // git forgets one whose folder is gone, but none that somebody locked
+  try { await git(root, ["worktree", "remove", "--", folder]); } catch (error) { await rename(aside, folder); throw error; }
+  void rm(aside, { recursive: true, force: true }).catch(() => {});
 }

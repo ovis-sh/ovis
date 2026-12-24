@@ -122,7 +122,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
             folder: worktree?.checkout_path ?? (own[0]?.cwd || undefined),
             repo: worktree ? { id: worktree.repo_key, linked: worktree.is_linked_worktree } : undefined,
             // it deletes no checkout but one that it opened itself
-            worktrees: worktree?.is_linked_worktree ? "deletes" : "starts",
+            ...worktree?.is_linked_worktree ? { worktrees: "deletes", checkout: worktree.checkout_path } : { worktrees: "starts" },
           };
         }),
         tabs: tabs.flatMap(({ tab_id: id, workspace_id, label }) => {
