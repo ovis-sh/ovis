@@ -21,10 +21,11 @@ export interface Agent {
   signIn?: readonly string[];
 
   /**
-   * The dialog that waits on the screen, whole and for certain; null where there is none, or none that can be read. Whether
-   * it is still the one that was read before, `sameQuestion` tells.
+   * The dialog that waits on the screen, whole and for certain; null where there is none, or none that can be read, and
+   * false where nothing waits though the runtime may say so. Whether it is still the one that was read before,
+   * `sameQuestion` tells.
    */
-  question?(screen: Screen): Asked | null;
+  question?(screen: Screen): Asked | null | false;
   /**
    * The next key on the way to `answer`, by what the screen shows now: one at a time, and a look after each. The same
    * press again means that the last one has not arrived yet. null where this dialog does not take that answer.
