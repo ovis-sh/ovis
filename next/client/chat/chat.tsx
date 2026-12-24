@@ -1,22 +1,30 @@
-import { ArrowDown } from "lucide-react";
-import { type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ArrowDown, TextSearch } from "lucide-react";
+import { type ClipboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import { nameOf as lastOf } from "../box/files.ts";
 import type { Drafts } from "../drafts.ts";
 import type { Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
+import { useKey, written } from "../keys.ts";
+import { later } from "../later.ts";
+import type { FaceProps } from "../screens/pane.tsx";
 import { settings } from "../settings.ts";
 import { t } from "./words.ts";
 import { Unfinished } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
+import type { Revealed } from "./search.tsx";
 import { isPersons, type Row, rowsOf, shown } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 
+const useSearch = later(() => import("./search.tsx"));
+
 /** So near its beginning, the chat reads on by itself. */
 const EARLY = 400;
+/** So far back it looks for the beginning of a turn by itself. */
+const MANY = 400;
 const NONE: readonly Entry[] = [];
 /** Whether a person said it, or ran it. */
 const isMine = (row: Row | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "entry" && isPersons(row.entry);
@@ -25,48 +33,80 @@ const isOutside = (row: Row | undefined): boolean => row?.kind === "entry" && ro
 /** By chat, the newest that was seen of it: what came while somebody was elsewhere is new too. */
 const seen = new Map<string, string>();
 const touch = matchMedia("(pointer: coarse)");
+/** For the moment in which the browser takes it, a copy shows the whole of what is shortened. */
+const copying = ({ currentTarget }: ClipboardEvent): void => { currentTarget.classList.add("copying"); setTimeout(() => currentTarget.classList.remove("copying")); };
 /** What has a press of its own. */
 const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]";
 
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
-export function ChatBox({ reader, pane, where, connected, known, sent, carded, act, drafts, draftKey }: { reader: ChatReader; pane: Pane; /** The name of its PC. */ where: string; connected: boolean; /** What the PC said of the pane still holds. */ known: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
+export function ChatBox({ reader, pane, where, connected, known, sent, carded, act, drafts, draftKey, front, offer }: Pick<FaceProps, "front" | "offer"> & { reader: ChatReader; pane: Pane; /** The name of its PC. */ where: string; connected: boolean; /** What the PC said of the pane still holds. */ known: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   const failed = useSyncExternalStore(reader.subscribe, reader.failed);
   const [older, setOlder] = useState(false);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
   // what the browser did to the place is only to be told from a finger before other rows come in
   const settled = useRef((): unknown => null), subscribe = useCallback((changed: () => void) => reader.subscribe(() => { settled.current(); changed(); }), [reader]);
   const view = useSyncExternalStore(subscribe, reader.view);
-  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle } = useReading(scroller, content, key), passage = usePassage();
+  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow } = useReading(scroller, content, key), passage = usePassage();
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
 
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
   useLayoutEffect(() => { if (resting) reader.rest(); }, [reader, resting, view?.unsure, view?.writing]);
   const writing = view?.writing, record = view?.entries ?? NONE, entries = useMemo(() => writing ? [...record, writing] : record, [record, writing]);
+  // cut short on the device, it does not tell what came before
+  const begun = view?.before === null && view.after !== null, end = entries.at(-1);
+  // its last answer stands, and what it works on now began after it
+  const over = resting || ((end?.type === "text" || end?.type === "files") && end.at !== null && pane.since !== undefined && pane.since > end.at);
   // what is written now is no answer yet that somebody copies
-  const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: resting && !writing && view?.from === "record", thinking: settings.thinking }), [entries, sent, resting, writing, carded, view?.from]);
+  const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting, conversation).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: over && !writing && view?.from === "record", thinking: settings.thinking, begun }), [entries, sent, resting, conversation, over, writing, begun, carded, view?.from]);
   const nameOf = ({ id }: Row): string => reader.names.get(id) ?? id, newest = rows.findLast(({ kind }) => kind !== "foot");
   if (key !== null && newest && (atEnd || !seen.has(key))) seen.set(key, newest.id);
 
   const readOlder = useCallback((): void => { setOlder(true); void reader.older().finally(() => setOlder(false)); }, [reader]);
   // told by the browser: to measure it at each scroll moves what is read in WebKit
-  const before = view?.before, more = useRef<HTMLButtonElement>(null);
+  const before = view?.before, unbegun = entries.length > 0 && entries.length < MANY && !rows.some((row) => row.kind === "entry" && (isPersons(row.entry) || row.begins)), more = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (before == null || !connected || failed) return;
-    const near = new IntersectionObserver((seen) => { if (seen.some(({ isIntersecting }) => isIntersecting)) readOlder(); }, { root: scroller.current, rootMargin: `${EARLY}px 0px 0px` });
-    near.observe(more.current!);
-    return () => near.disconnect();
-  }, [before, connected, failed, readOlder]);
+    // what the newest turn said is copied whole, and its time counts from its beginning
+    if (unbegun) return readOlder();
+    const watch = new IntersectionObserver((seen) => { if (seen.some(({ isIntersecting }) => isIntersecting)) readOlder(); }, { root: scroller.current, rootMargin: `${EARLY}px 0px 0px` });
+    watch.observe(more.current!);
+    return () => watch.disconnect();
+  }, [before, connected, failed, unbegun, readOlder]);
+  /** What somebody found in it: older ones are read until it is here. */
+  const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching);
+  useKey("find", offer && front ? () => setSearching(true) : undefined);
+  useEffect(() => {
+    if (!offer || !pane.agent) return;
+    offer([{ icon: TextSearch, label: t.findInChat, keys: front ? written("find") : undefined, act: () => setSearching(true) }]);
+    return () => offer([]);
+  }, [offer, front, pane.agent]);
+  const reveal = async (entry: string, over: AbortSignal): Promise<Revealed> => {
+    // found a second time, it is lit again
+    setMarked(null);
+    for (let at; !reader.view()?.entries.some(({ id }) => id === entry);) {
+      const now = reader.view();
+      if (now?.before == null || now.conversation !== conversation) return "missing";
+      if (now.before === at) return "failed";
+      at = now.before;
+      await reader.older();
+      if (over.aborted) return "missing";
+    }
+    await new Promise(requestAnimationFrame);
+    if (over.aborted || reader.view()?.conversation !== conversation || !toRow(entry)) return "missing";
+    setMarked(`${conversation}|${entry}`);
+    return "shown";
+  };
   /** The part of the chat whose time and copies are in sight: the one under the mouse, or the one that was tapped. */
-  const [over, setOver] = useState<string | null>(null), selecting = useRef(false);
+  const [near, setNear] = useState<string | null>(null), selecting = useRef(false);
   const partAt = ({ target, currentTarget }: MouseEvent): string | null => target instanceof Element && currentTarget.contains(target) ? target.closest<HTMLElement>(".row")?.dataset["part"] ?? null : null;
   // where they take room, as with a finger, none comes for a mouse: it would move what is under it
-  const point = (event: PointerEvent): void => { if (!touch.matches) setOver(partAt(event)); };
+  const point = (event: PointerEvent): void => { if (!touch.matches) setNear(partAt(event)); };
   const tap = (event: MouseEvent): void => {
     const part = partAt(event), pressed = (event.target as Element).closest(PRESSED);
     // a tap that puts a selection away is no more than that
     if (!touch.matches || !part || selecting.current || getSelection()?.isCollapsed === false || (pressed && event.currentTarget.contains(pressed))) return;
-    setOver(part === over ? null : part);
+    setNear(part === near ? null : part);
   };
   let part = "";
   const live: Live = known && status ? { status, since: pane.since } : null;
@@ -85,12 +125,12 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
           {empty && !begins && <p className={note}>{t.empty}</p>}
           {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{where} · {pane.folder}</p></div>}
-          <div ref={content} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setOver(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
+          <div ref={content} onCopy={copying} onClickCapture={({ target }) => onPress(target as Element)} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setNear(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
             {rows.map((row, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
-              if (mine || first || (isOutside(rows[i - 1]) && !isOutside(row))) part = nameOf(row);
-              return <div key={`${conversation}|${nameOf(row)}`} data-id={row.id} data-part={part} data-over={over === part || undefined} aria-busy={row.id === writing?.id || undefined} className={`row ${i === 0 || row.kind === "foot" ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+              if (mine || first || i === 0 || (isOutside(rows[i - 1]) && !isOutside(row))) part = nameOf(row);
+              return <div key={`${conversation}|${nameOf(row)}`} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`row ${row.kind === "foot" ? "ends" : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <Unfinished.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} /></Unfinished.Provider>}
@@ -101,6 +141,7 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
         </div>
       </div>
       {!atEnd && <button type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={toEnd}>{news && t.newBelow}<ArrowDown size={18} /></button>}
+      {searching && search && <search.Search at={reader.at} conversation={conversation} agent={pane.agent} reveal={reveal} onClose={() => { setSearching(false); scroller.current?.focus({ preventScroll: true }); }} />}
       {passage && drafts && <passage.Passage chat={draftKey} scroller={scroller} drafts={drafts} />}
     </div>
   );

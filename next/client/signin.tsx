@@ -143,7 +143,7 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
           <button type="button" className={TOOL} aria-label={copied === step.user_code ? t.copied : t.copyCode} title={t.copyCode} onClick={() => { const text = step.user_code!; void copy(text).then((done) => setCopied(done ? text : null)); }}>{copied === step.user_code ? <Check size={16} className="text-done" /> : <Copy size={16} />}</button></p>
         <p className="text-dim">{t.waitsForPage}</p></>}
       {step.wants_code && !sent && <form className="flex flex-col gap-2.5" onSubmit={(event) => { event.preventDefault(); if (!sending) void send(event.currentTarget.elements.namedItem("code") as HTMLInputElement); }}>
-        <label className="flex flex-col gap-1.5">{t.pasteCode}<input name="code" required readOnly={sending} maxLength={2048} autoComplete="off" spellCheck={false} className="h-8.5 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-lg" /></label>
+        <label className="flex flex-col gap-1.5">{t.pasteCode}<input name="code" required readOnly={sending} maxLength={2048} autoComplete="off" spellCheck={false} className="h-8.5 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-field" /></label>
         {wrong && <p className="text-blocked">{wrong}</p>}
         <button className={main} disabled={sending}>{sending ? t.sending : t.sendCode}</button></form>}
       {(sent || step.user_code === null && !step.wants_code) && <p className="text-dim">{t.signInEnds}</p>}
