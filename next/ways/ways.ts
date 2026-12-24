@@ -1619,11 +1619,11 @@ export const WAYS: Ways = {
     }`);
     pc.files.set("/home/me/shop/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>');
     await open("/next/app/");
-    await page.getByRole("link", { name: /landing/ }).tap();
+    await page.getByRole("link", { name: /^landing/ }).tap();
     await page.getByRole("link", { name: /^Back/ }).tap();
     // the list the app began with is the one that leads back, and no second one
     await until(() => page.evaluate<boolean>("history.state === null"));
-    await page.getByRole("link", { name: /landing/ }).tap();
+    await page.getByRole("link", { name: /^landing/ }).tap();
     await write(page, "이어서 해줘");
     // that folder is on another PC
     await until(() => [...pcs.values()].some((other) => other !== pc && other.typed.length === 1));
@@ -1673,13 +1673,13 @@ export const WAYS: Ways = {
     }`);
     await open("/next/app/");
     const names = (): Promise<string[]> => page.evaluate<string[]>(`["Desk", "Kitchen", "Attic", "맥미니", "호스트해치", "쓰래드리퍼"].filter((name) => [...document.querySelectorAll("button, h2, h3, span")].some((at) => at.childElementCount === 0 && at.textContent.trim() === name))`);
-    await see(page.getByRole("link", { name: /cli-tools/ }));
-    await see(page.getByRole("link", { name: /landing/ }));
+    await see(page.getByRole("link", { name: /^cli-tools/ }));
+    await see(page.getByRole("link", { name: /^landing/ }));
     await until(async () => (await names()).join() === "Desk,Kitchen,호스트해치");
-    equal(await page.getByRole("link", { name: /cli-tools/ }).count(), 1);
+    equal(await page.getByRole("link", { name: /^cli-tools/ }).count(), 1);
     await page.evaluate("rename('Attic')");
     await see(page.getByText("Attic", { exact: true }));
-    await page.getByRole("link", { name: /cli-tools/ }).tap();
+    await page.getByRole("link", { name: /^cli-tools/ }).tap();
     await write(page, "이어서 해줘");
     await until(() => mini.typed.length === 1);
     equal(pc.typed.length, 0);
@@ -1698,7 +1698,7 @@ export const WAYS: Ways = {
     pcs.get("mini")!.cut();
     await open("/next/app/");
     await see(page.getByText("Kitchen", { exact: true }));
-    await see(page.getByRole("link", { name: /landing/ }));
+    await see(page.getByRole("link", { name: /^landing/ }));
     await until(async () => (await names()).join() === "Desk,Kitchen,호스트해치");
     await open("/next/app/#/pc/own/pc/mini/pane/flag");
     await write(page, "다른 길로");
