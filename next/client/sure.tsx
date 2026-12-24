@@ -6,7 +6,7 @@ import { t } from "./words.ts";
 export function Sure({ title, text, yes, busy = false, act, onClose }: { title: string; text: string; yes: string; busy?: boolean; act: () => void; onClose: () => void }) {
   const button = "min-h-9 rounded-md px-4 text-sm font-medium disabled:opacity-50 touch:min-h-11", sure = useRef(false);
   return (
-    <AlertDialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+    <AlertDialog.Root open onOpenChange={(open) => { if (!open && !busy) { sure.current = false; onClose(); } }}>
       <AlertDialog.Portal>
         <AlertDialog.Backdrop className="fixed inset-0 bg-scrim" />
         {/* what had the focus before may end with it: then that is for whatever is shown next */}
