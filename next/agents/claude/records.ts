@@ -33,6 +33,8 @@ async function inFolder(folder: string): Promise<{ project: string; name: string
   return names.filter((name) => name.endsWith(".jsonl")).map((name) => ({ project, name }));
 }
 
+/** A report without what frames it; its first line may be set in, as code is. */
+const bare = (report: string | undefined): string | undefined => report?.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
 /** By subagent, the report it handed back last, and what its notice said of it: they stand on lines of their own, in either order. */
 const handed = new Map<string, NoteKind & { text?: string }>();
 function hand(name: string, now: NoteKind & { text?: string }): NoteKind & { text?: string } {
@@ -61,7 +63,7 @@ function tell(line: Json): Told[] {
       // a watch also tells what it sees, without a status, and goes on
       if (!status || (status === "completed" && /^Agent "[^]*" is waiting on its own background work$/.test(summary))) return [];
       // that a command has ended Claude tells itself, where it matters
-      const [, title, why = ""] = /^Agent "([^]*)" [^":]*$/.exec(summary) ?? /^Agent "([^]*?)" [^":]*: ([^]*)$/.exec(summary) ?? [], name = tagged("task-id", head), result = at < 0 ? "" : tagged("result", text.slice(at))?.trim() ?? "";
+      const [, title, why = ""] = /^Agent "([^]*)" [^":]*$/.exec(summary) ?? /^Agent "([^]*?)" [^":]*: ([^]*)$/.exec(summary) ?? [], name = tagged("task-id", head), result = at < 0 ? "" : bare(tagged("result", text.slice(at))) ?? "";
       if (!title || !name) return over(name);
       const outcome = { title, ...endedOf(status) };
       if (!result.startsWith("This agent's report was delivered to you as a message")) return [...reported(name, result || why.trim(), outcome, tagged("tool-use-id", head)), ...over(name)];
@@ -71,7 +73,7 @@ function tell(line: Json): Told[] {
     }
     if (origin?.["kind"] === "peer") {
       const body = String(origin["body"] ?? text), title = String(origin["name"] ?? "");
-      const report = /^\[Subagent hand-back\][^\n]*\n([^]*)$/.exec(body)?.[1]?.replace(/^ {2}/gm, "").trim(), name = String(origin["senderTaskId"] ?? origin["from"]);
+      const report = bare(/^\[Subagent hand-back\][^\n]*\n([^]*)$/.exec(body)?.[1]?.replace(/^ {2}/gm, "")), name = String(origin["senderTaskId"] ?? origin["from"]);
       if (report === undefined) return note(body, { of: "session", ...title && { title }, ...origin["msg_id"] && { same: `message.${origin["msg_id"]}` } });
       // what its notice said before belongs to this report, unless it had one
       const before = handed.get(name);
