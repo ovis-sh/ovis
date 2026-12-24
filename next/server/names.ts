@@ -8,7 +8,7 @@ import { type Found, folderName, isShells } from "./runtime.ts";
  * them, and what either Ovis put into its folder `.ovis`. A path in a message with `@` may hold blanks.
  */
 const PATH = String.raw`(?:[\\/]|~[\\/]|[A-Za-z]:[\\/])`, SENT = String.raw`[\\/]\.ovis[\\/]\S+`;
-const ATTACHED = new RegExp(String.raw`(?<=^|\s)(?:@${PATH}(?:(?!\s@?${PATH}).)*?${SENT}|@?${PATH}\S*${SENT}|@${PATH}\S*)(?:\s+|$)`, "g");
+const ATTACHED = new RegExp(String.raw`(?<=^|\s)(?:@${PATH}(?:(?!\s@?${PATH}).)*?${SENT}|@?(?:${PATH}\S*)?${SENT}|@${PATH}\S*)(?:\s+|$)`, "g");
 
 /**
  * What panes are called: what a person called one, or the tab of an agent, before what the agent calls its conversation,
@@ -38,7 +38,8 @@ export class Names {
     // many set a sign before it for how they stand ("✳ Fix the login")
     const bare = titled.replace(/^[\p{S}\p{Po}]\s+/u, "").trim(), known = agentOf(agent.id), said = known?.topic ? known.topic(bare) : bare, before = this.#topics.get(id);
     if (said === undefined) return before?.agent === agent.id && before.terminal === terminal ? before.topic : null;
-    const topic = said?.replace(ATTACHED, "").trim();
+    // the pane's folder may hold blanks
+    const topic = said?.replace(new RegExp(String.raw`${RegExp.escape(folder)}(?=[\\/]\.ovis[\\/])`, "g"), "").replace(ATTACHED, "").trim();
     if (!topic || [folder, folderName(folder), agent.name].includes(topic)) return null;
     // some shells call the terminal by the command they run: `cd /shop && codex resume 1`. What the agent itself has written is in its own form
     const [program = ""] = titled.split("&&").at(-1)!.trim().split(/\s+/);
