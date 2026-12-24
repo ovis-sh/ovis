@@ -92,7 +92,7 @@ export class ScriptedPc {
   off = false;
   /** The files of its page that it has no more, as after an update. */
   lacks: RegExp | null = null;
-  /** Those that were asked for, and those that come late: `hold` says until when. */
+  /** Those that were asked for, and those that come late, as also what changes the layout can: `hold` says until when. */
   readonly parts: string[] = [];
   readonly #late: [file: RegExp, until: Promise<void>][] = [];
   hold(file: RegExp): () => void {
@@ -287,6 +287,7 @@ export class ScriptedPc {
     }
     if (path === "/v1/layout") {
       if (this.delayMs) await Bun.sleep(this.delayMs);
+      await this.part(path);
       const change = Change.parse(await request.json());
       this.layouts.push(change);
       const made = this.onChange ? Response.json({ pane: await this.onChange(change) } satisfies Changed) : this.#layout(change);

@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { useEffect, useState } from "react";
 import type { Load } from "../protocol/v1.ts";
 import type { PcView } from "./pc.ts";
+import { isOn } from "./pcs.ts";
 import { fetch } from "./way.ts";
 import { age, language } from "./words.ts";
 
@@ -25,21 +26,22 @@ function useLoad(pc: PcView): Load | null {
   const [known, setKnown] = useState<{ address: string; load: Load } | null>(null), live = pc.connection === "live";
   useEffect(() => {
     if (!live) return;
-    let stop = new AbortController();
+    let stop = new AbortController(), missed = false;
     const ask = (): void => {
       if (document.hidden) return;
       stop.abort();
       stop = new AbortController();
       const { signal } = stop;
-      // numbers that are not true any more are worse than none
-      fetch(`${pc.address}/v1/load`, { signal }).then(async (answer) => setKnown(answer.ok ? { address: pc.address, load: await answer.json() as Load } : null)).catch(() => { if (!signal.aborted) setKnown(null); });
+      // numbers that are not true any more are worse than none, but one question may be lost with a short cut
+      fetch(`${pc.address}/v1/load`, { signal }).then(async (answer) => { setKnown(answer.ok ? { address: pc.address, load: await answer.json() as Load } : null); missed = false; })
+        .catch(() => { if (signal.aborted) return; if (missed) setKnown(null); missed = true; });
     };
     ask();
     const timer = setInterval(ask, EVERY_MS);
     document.addEventListener("visibilitychange", ask);
     return () => { clearInterval(timer); stop.abort(); document.removeEventListener("visibilitychange", ask); };
   }, [pc.address, live]);
-  return live && known?.address === pc.address ? known.load : null;
+  return isOn(pc) && known?.address === pc.address ? known.load : null;
 }
 
 /** The load of the PC in the status line, and all there is to say of it at a press. */

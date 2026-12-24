@@ -2464,6 +2464,16 @@ export const WAYS: Ways = {
     }
   } },
 
+  "whoever asks for more contrast writes on plain ground, not on frosted glass": { async walk({ page, open }) {
+    await open("/next/pane/export");
+    const box = page.locator("form", { has: page.getByRole("combobox") });
+    await box.waitFor();
+    const isGlass = (): Promise<boolean> => box.evaluate((form) => getComputedStyle(form).backdropFilter.startsWith("blur"));
+    equal(await isGlass(), true);
+    await page.emulateMedia({ contrast: "more" });
+    equal(await isGlass(), false);
+  } },
+
   "a theme that somebody brought to the old client is here as well, also in the terminal": { async walk({ page, pc, open }) {
     const names = "bg bg-panel bg-elevated bg-hover bg-input border border-strong text text-dim text-strong accent accent-tint primary primary-text notice scrim shadow-card shadow-drawer status-working status-working-tint status-blocked status-blocked-tint status-done status-done-tint syntax-function syntax-keyword syntax-string syntax-number syntax-type syntax-variable syntax-meta".split(" ");
     const vars = { ...Object.fromEntries(names.map((name) => [name, "#aabbcc"])), bg: "#102030", "bg-panel": "#203040", "shadow-card": "0 0 0 1px var(--border)" }, terminal = { background: "#112233", foreground: "#ddeeff", cursor: "#ddeeff", selectionBackground: "#33445580" };
@@ -4670,6 +4680,25 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const pc of pcs.values()) { pc.off = true; pc.cut(); }
     await see(page.locator(".connection").getByText(/No answer/));
     equal(await top(), before);
+  } },
+
+  "the line at the bottom and the row of a PC stay as they are while a cut is short": { size: { width: 1280, height: 800 }, async walk({ page, pcs, open }) {
+    await open("/next/pane/refund");
+    const line = page.locator("main footer"), row = page.getByRole("region", { name: "맥미니" }), sign = (said: string) => row.getByRole("img", { name: said }), begins = row.getByRole("link", { name: /· 맥미니$/ });
+    await see(line.getByText("Connected"));
+    await see(line.getByText("CPU 12%"));
+    await see(sign("Connected"));
+    equal(await begins.count(), 1);
+    // what comes and goes in between counts, too
+    await line.evaluate((line) => { new MutationObserver(() => { line.setAttribute("data-moved", ""); }).observe(line, { subtree: true, childList: true, characterData: true }); });
+    // first the one behind the PC of the page, then all
+    for (const some of [[pcs.get("mini")!], pcs.values()]) {
+      for (const pc of some) { pc.off = true; pc.cut(); }
+      await Bun.sleep(700);
+      deepEqual([await line.getAttribute("data-moved"), await sign("Connected").count(), await begins.count()], [null, 1, 1]);
+    }
+    await see(line.getByText("No connection"));
+    await see(sign("No connection"));
   } },
 
   "a wide window has the list beside the chat": { size: { width: 1280, height: 420 }, async walk({ page, open }) {

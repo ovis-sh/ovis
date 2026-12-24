@@ -12,7 +12,7 @@ import type { ScreenProps } from "./main.tsx";
 import { within } from "./outbox.ts";
 import { Mark, TOOL, useNow } from "./parts.tsx";
 import { isSaid, type PcView } from "./pc.ts";
-import { agentsFace, linkTo, linkToNew, ownOf, paneOf, pcOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
+import { agentsFace, isOn, linkTo, linkToNew, ownOf, paneOf, pcOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { oldName, recall, remember } from "./remember.ts";
 import { saved } from "./settings.ts";
 import { startsWith } from "./starts.ts";
@@ -92,7 +92,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, chil
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
   const [state, setState] = useState<{ sending?: true; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>({});
-  const { pane: made = null, failed } = state, starting = state.sending || (made !== null && pc.connection === "live"), stands = made !== null && paneOf(pc, made) !== undefined;
+  const { pane: made = null, failed } = state, starting = state.sending || (made !== null && isOn(pc)), stands = made !== null && paneOf(pc, made) !== undefined;
   const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, (one: string) => { pickFolder(one); setPressed(false); setMeant(null); }), setPicked = choose(agent, (agent: string | null) => { pickAgent(agent); plan({ ...planned, agent: agent ?? undefined }); });
   /** What an agent is started with: as in the settings, but for what was chosen here, and only what this PC knows of it. */
   const kept = startsWith(agent ?? "", pcOf(own)?.settings, pcOf(pc)?.settings), one = agents?.find(({ id }) => id === agent);
@@ -182,13 +182,13 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, chil
             </select>
             <p className="text-sm text-dim">{WORDS.once}</p>
           </Field>}</>}
-          {live && !tree && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && permits(agent.id, may.permission) })} />}
+          {isOn(pc) && !tree && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && permits(agent.id, may.permission) })} />}
           {takes && !tree && <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={80} placeholder={workspace ? undefined : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); setState({}); }} autoComplete="off" /></Field>}
         </fieldset>
       </div>
       <footer className="flex-none border-t border-hair bg-chrome pb-safe">
         <div className="mx-auto flex max-w-176 items-center gap-3 px-safe-4 py-2.5">
-          <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : WORDS.starting : failed ? <span className="text-blocked">{failed}</span> : !live ? t.connection[pc.connection] : unmade ? WORDS.nameFirst : tree && !from && treeWords.notNow}</p>
+          <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : WORDS.starting : failed ? <span className="text-blocked">{failed}</span> : !isOn(pc) ? t.connection[pc.connection] : unmade ? WORDS.nameFirst : tree && !from && treeWords.notNow}</p>
           {tree !== "open" && <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || /* its settings are not known yet */ own.connection === "connecting" || unmade || (!folder && asks) || agent === null || (tree === "make" && !(from && planned.branch.trim()))}>{maybe ? WORDS.startAnyway : tree ? treeWords.create : WORDS.start}</button>}
         </div>
       </footer>
@@ -256,7 +256,7 @@ function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: stri
   return <Field label={WORDS.goOnWith}><ul ref={list} className="flex flex-col">
     {(all ? found : found.slice(0, 6)).map((one) => {
       const inside = <><Mark agent={one.agent} tint="text-text" /><span className="min-w-0 flex-1 truncate">{one.title}</span><small className="flex-none text-xs text-dim">{one.pane === null ? age(now - one.at) : WORDS.openNow}</small>{one.pane === null ? <History size={14} className="flex-none text-dim" /> : <ExternalLink size={14} className="flex-none text-dim" />}</>;
-      return <li key={keyOf(one)}>{one.pane === null ? <button type="button" className={`${ROW} pl-2 disabled:opacity-50`} disabled={maybe && keyOf(one) === resumed(maybe)} onClick={() => onPick(one)}>{inside}</button> : <a className={`${ROW} pl-2`} href={linkTo(pc, one.pane)} data-replace>{inside}</a>}</li>;
+      return <li key={keyOf(one)}>{one.pane === null ? <button type="button" className={`${ROW} pl-2 disabled:opacity-50`} disabled={pc.connection !== "live" || (maybe && keyOf(one) === resumed(maybe))} onClick={() => onPick(one)}>{inside}</button> : <a className={`${ROW} pl-2`} href={linkTo(pc, one.pane)} data-replace>{inside}</a>}</li>;
     })}
     {!all && found.length > 6 && <li><button type="button" className={`${ROW} pl-2 text-dim`} onClick={() => setAll(true)}>{t.showMore} +{found.length - 6}</button></li>}
   </ul></Field>;
@@ -271,6 +271,8 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
   const [hidden, setHidden] = useState(false), [may, setMay] = useState(false);
   useEffect(() => () => unname((naming) => naming && { name: naming.name }), [pc.address, at]);
   useEffect(() => {
+    // what is seen stays while a cut is short
+    if (pc.brief && folder) return;
     const stop = new AbortController(), timer = setTimeout(() => {
       read(pc.address, null, at || "~", { signal: within(PATIENCE_MS, stop.signal) }).then((opened) => {
         setWhy(opened.kind === "folder" ? null : opened.kind === "none" ? opened.why : "failed");
@@ -279,7 +281,7 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
       }, () => { if (!stop.signal.aborted) setWhy("connection"); });
     }, folder ? 200 : 0);
     return () => { clearTimeout(timer); stop.abort(); };
-  }, [pc.address, at, live]);
+  }, [pc.address, at, live, pc.brief]);
   // a name on Linux may hold a `\`
   const windows = folder !== null && /^(?:[a-z]:|\\\\)/i.test(folder.path), slash = windows ? "\\" : "/";
   const into = (name: string): string => `${folder!.path.replace(windows ? /[\\/]$/ : /\/$/, "")}${slash}${name}`;
