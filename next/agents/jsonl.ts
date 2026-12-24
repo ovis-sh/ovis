@@ -9,8 +9,8 @@ type Tool = Extract<Entry, { type: "tool" }>;
 
 /** What one line of a record tells: an entry, a call of a tool, or the answer to an earlier call. */
 export type Told =
-  // `during`: it begins no turn, as one got it on its way or nothing is done for it
-  | Without<Exclude<Entry, Tool>, "id"> & { during?: true }
+  // `during`: it begins no turn, as one got it on its way or nothing is done for it. `call`: a call that is told as its words
+  | Without<Exclude<Entry, Tool>, "id"> & { during?: true; call?: string }
   | { type: "call"; call: string; at: number | null; name: string; input: Json }
   /** `background`: it started this, which goes on until it is told as `ended`. */
   | { type: "answer"; call: string; ok: boolean | null; text: string; background?: string | undefined }
@@ -85,7 +85,7 @@ export function closed(lines: readonly Line[], tell: (line: Json) => Told[]): nu
   const told = lines.map(({ value }) => tell(value));
   let start = 0;
   for (;;) {
-    const calls = new Set(told.slice(start).flat().flatMap((item) => item.type === "call" ? [item.call] : []));
+    const calls = new Set(told.slice(start).flat().flatMap((item) => item.type !== "answer" && "call" in item ? [item.call] : []));
     const loose = told.findLastIndex((items, at) => at >= start && items.some((item) => item.type === "answer" && !calls.has(item.call)));
     if (loose < 0) return start;
     start = loose + 1;
@@ -128,7 +128,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         open.set(item.call, { entry, line: line.at });
         shown.push(shownOf(item.input) ?? "");
       } else {
-        const { during, ...entry } = item;
+        const { during, call: _call, ...entry } = item;
         entries.push({ id, ...entry });
         if (entry.type === "user" || entry.type === "text") shown.push(...entry.text.split("\n"));
         if (entry.type !== "user") continue;
