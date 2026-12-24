@@ -189,7 +189,7 @@ const SIGN = /^❯\s?(?:\[⧉ [^\]]+\])?/;
 export const written = (screen: Screen): string | null => box(screen)?.map(({ char }) => char).join("").replace(SIGN, "").trim() ?? null;
 
 /** Its tip for a new conversation, and how to get at the messages that wait. */
-const HINT = /^(?:Try "[^"]*"|Press up to edit queued messages)$/;
+const HINT = /^(?:Try "[^"]*"$|Press\s+up\s+to\s+edit\b)/;
 /** Claude's own words in the empty box, null when somebody typed there; undefined where that cannot be told. */
 function greyIn(screen: Screen): string | null | undefined {
   const found = box(screen);

@@ -82,8 +82,11 @@ it("tells Claude's own words from typed ones by their colour and by the cursor",
   const boxOf = (name: string) => (line: string): string => readFileSync(new URL(`${name}.ansi`, FOLDER), "utf8").replace(/^❯.*$/m, `❯ ${line}`);
   const light = boxOf("2.1.357-light-tip"), plain = boxOf("2.1.357-no-color");
   for (const line of [on("r") + grey("un the tests"), grey("run the tests")]) expect([line, input(light(line)), suggestion(light(line))]).toEqual([line, "empty", "run the tests"]);
-  // with the cursor at the beginning of what somebody typed, or none on the screen
-  for (const line of [`${on("r")}un the tests`, `${on("T")}ry "bun test" first`, on("/") + grey("clear"), grey("/clear")]) expect([line, input(light(line))]).toEqual([line, "draft"]);
+  // how to get at the messages that wait is no message
+  const waits = on("P") + grey("ress up to edit queued messages, Enter to send them now");
+  expect([input(light(waits)), suggestion(light(waits))]).toEqual(["empty", null]);
+  // with the cursor at the beginning of what somebody typed, behind it, or none on the screen
+  for (const line of [`${on("r")}un the tests`, `${on("T")}ry "bun test"`, 'Try "bun test"', on("/") + grey("clear"), grey("/clear"), grey("run the tests") + on(" ")]) expect([line, input(light(line))]).toEqual([line, "draft"]);
   for (const line of [`${on("T")}ry "bun test"`, 'Try "bun test"']) expect([line, input(plain(line))]).toEqual([line, "empty"]);
   for (const line of [`${on("T")}ry "bun test" first`, `Try "bun test"${on(" ")}`]) expect([line, input(plain(line))]).toEqual([line, "draft"]);
 });
