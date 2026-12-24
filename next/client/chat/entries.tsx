@@ -49,7 +49,7 @@ function RowIn({ row, live = null, reader, act }: RowProps) {
         <div className={`${BUBBLE} m-0 min-w-0`}><Said text={entry.text} /><Files names={entry.files} /></div><Foot text={entry.text} at={entry.at} own />
       </div>}
     </>;
-    case "text": return <div className="says"><Markdown text={entry.text} /></div>;
+    case "text": return <>{entry.text !== "" && <div className="says"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
     case "note": return <NoteRow note={entry} />;
     case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
   }
@@ -59,8 +59,8 @@ type Reader = Pick<ChatReader, "detail" | "picture">;
 
 const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx")), useStep = later(() => import("./step.tsx"));
 const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly { name: string; file: Blob }[] = [];
-/** The pictures in what somebody said or a tool answered. Their room is there before them. */
-function Pictures({ of: { id, pictures = 0 }, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" }>; reader: Reader; look?: string }) {
+/** The pictures in what somebody said or a tool answered, and those that the agent drew. Their room is there before them. */
+function Pictures({ of: { id, pictures = 0 }, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" | "text" }>; reader: Reader; look?: string }) {
   const part = useShots(pictures > 0);
   return pictures > 0 && <div className={`${SHOTS} ${look}`}>{part && <part.Shots urls={Array.from({ length: pictures }, (_, n) => reader.picture(id, n))} />}</div>;
 }
@@ -208,7 +208,7 @@ function ToolRow({ tool, working, reader }: { tool: Tool; working: boolean; read
 
 /** What can be done with something sent from here. */
 /** `again`: null where this device may only watch. */
-export interface Acts { forget(sent: Sent): void; /** The record has it, as this entry. */ recorded(sent: Sent, entry: string): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void }
+export interface Acts { forget(sent: Sent): void; /** The record has it, as this entry. */ recorded(sent: Sent, entry: string): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void; /** The way there. */ terminal: ReactNode }
 
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;
@@ -227,8 +227,9 @@ const DO = "min-h-8.5 px-2 font-medium text-accent touch:min-h-11";
 /** Whether it went, and what can still be done with it. */
 function Went({ sent, act }: { sent: Sent; act: Acts }) {
   const said = sent.state === "refused" ? t.why[sent.why ?? "failed"] : saidOf(sent) ?? t.delivered;
-  return <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}
-    {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{t.tryAgain}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
+  return <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}{sent.draft?.trim() && <q className="block max-h-24 overflow-y-auto break-words text-text">{sent.draft}</q>}
+    {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{sent.draft === undefined ? t.tryAgain : t.clearAndSend}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
+    {sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input") && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
     {sent.state === "waiting" && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
     {(sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
   </p>;

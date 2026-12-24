@@ -45,7 +45,7 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
 /** Whether an agent had nothing more to do: it answered, was stopped, or failed. What it changed is told after its last words. */
 function isOver(turn: readonly Entry[]): boolean {
   const last = turn.findLast(({ type }) => type !== "files");
-  return !last || last.type === "text" || (last.type === "note" && (last.of === "stop" || last.failed === true));
+  return !last || (last.type === "text" && !last.update) || (last.type === "note" && (last.of === "stop" || last.failed === true));
 }
 
 /** Whether a person said it, or ran it. */

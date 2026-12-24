@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import * as z from "zod/mini";
 import type { Runs } from "../../protocol/v1.ts";
 import type { Records } from "../agent.ts";
@@ -133,13 +133,15 @@ function tell(line: Json): Told[] {
       });
     // a message that was sent while Claude worked
     case "attachment": {
-      const { type, prompt, origin }: Json = line["attachment"] ?? {};
+      const { type, prompt, origin, wakeup }: Json = line["attachment"] ?? {};
+      // what still waits for its time, told anew where somebody has stopped some of it, and at `/clear` and `/compact`, which take it along
+      if (type === "session_cron_carry") return [{ type: "wakes", at: typeof wakeup?.scheduledFor === "number" ? wakeup.scheduledFor : 0 }];
       return type === "queued_command" ? said(textOf(Array.isArray(prompt) ? prompt.filter(isText) : prompt), origin, picturesOf(prompt)) : [];
     }
     // a notice that waits: it comes once more where Claude reads it, if it does
     case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined) : [];
     case "assistant": return [...blocks.flatMap((block): Told[] => {
-      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {} }];
+      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
       if (!text.trim()) return [];
       // what the API refused, and what Claude Code says in the model's place
@@ -151,6 +153,15 @@ function tell(line: Json): Told[] {
     case "system": return line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"]);
     default: return [];
   }
+}
+
+/** Files that Claude hands to the person, as its words with a link to each, or with the picture itself. */
+function handedOver({ files, caption }: Json, folder: string): string {
+  const links = (Array.isArray(files) ? files : []).filter((file) => typeof file === "string").map((file) => {
+    const path = isAbsolute(file) || file.startsWith("~") ? file : join(folder, file);
+    return `${/\.(?:png|jpe?g|gif|webp|svg)$/i.test(path) ? "!" : ""}[${basename(path).replace(/[\\[\]*_`~<&]/g, "\\$&")}](<${path.replace(/[%<>#\\\n]/g, encodeURIComponent)}>)`;
+  });
+  return [...typeof caption === "string" && caption.trim() ? [caption.trim()] : [], ...links].join("\n\n");
 }
 
 /** What an answer ran at, and how much it had to read; another model counts that anew. Claude Code signs what it says itself as `<synthetic>`. `read` below knows the window. */

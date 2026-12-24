@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 
 const read = (file: string): Promise<string> => Bun.file(new URL(file, import.meta.url)).text(), HEX = "#[0-9a-f]{6}(?:[0-9a-f]{2})?";
-const [css, styles, brought, kinds] = await Promise.all(["./themes.css", "./style.css", "./own-theme.css", "./kinds.ts"].map(read)) as [string, string, string, string], blocks = [...css.matchAll(/^(:root|\[data-theme.*\]) \{([^}]*--code:[^}]*)\}/gm)];
+const [codex, others, styles, brought, kinds] = await Promise.all(["./themes.css", "./palettes.css", "./style.css", "./own-theme.css", "./kinds.ts"].map(read)) as [string, string, string, string, string], blocks = [...(codex + others).matchAll(/^(:root|\[data-theme.*\]) \{([^}]*--code:[^}]*)\}/gm)];
 const themes = blocks.map(([, of, names]) => ({ of: of!, isLight: of!.includes("light"), colours: new Map([...names!.matchAll(new RegExp(`--([\\w-]+): (${HEX});`, "g"))].map(([, name, colour]) => [name!, colour!])) }));
 
 type Colour = readonly number[];
