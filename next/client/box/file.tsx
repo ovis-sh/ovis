@@ -73,7 +73,7 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
   const name = nameOf(path), shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
   const fetched = "act" in whole ? <button type="button" className="text-accent" onClick={whole.act}>{t.download}</button> : <a className="text-accent" href={whole.href} download>{t.download}</a>;
-  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} said={said} {...ends} tools={shown !== null && <Tools pane={pane} path={path} whole={whole} choices={opened?.kind === "other" ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone(shown) }]} />}>
+  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} said={said} {...ends} tools={shown !== null && <Tools pane={pane} path={path} whole={whole} choices={opened?.kind === "other" || !openAlone ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone?.(shown) }]} />}>
     {!opened || opened.kind === "text" ? <Note>{t.opening}</Note>
       : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}{opened.why === "too_large" && <><br />{fetched}</>}</Note>
       : opened.kind === "other" ? <Note>{t.notShown}<br />{fetched}</Note>

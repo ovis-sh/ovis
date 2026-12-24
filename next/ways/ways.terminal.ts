@@ -964,9 +964,12 @@ export const TERMINAL_WAYS: Ways = {
     await see(box);
     // an arrow key is told once it rests, which a drag comes before
     const handle = page.getByRole("separator", { name: "Resize split" });
-    await handle.press("ArrowRight");
     const { x, y, width } = (await handle.boundingBox())!;
     await page.mouse.move(x + width / 2, y + 300);
+    await handle.focus();
+    // there and back: the pointer waits where the line is then, and nothing is to be measured in the quarter of a second it has
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
     await page.mouse.down();
     await page.mouse.move(x - 100, y + 300, { steps: 3 });
     // which goes on though somebody else opens a pane on one side of it
@@ -980,7 +983,7 @@ export const TERMINAL_WAYS: Ways = {
     equal(pc.layouts.length, 1);
     /** Where the PC was last told that the line is, of a hundred. */
     const told = (): number => { const last = pc.layouts.at(-1)!; return last.do === "share" ? Math.round(last.share * 100) : NaN; };
-    ok(told() < 40, `${told()}`);
+    ok(told() < 33, `${told()}`);
     // who goes to another tab before the key has come to rest finds the line where the PC has it
     const strip = page.getByRole("navigation", { name: "checkout-api" }).getByRole("link");
     await handle.press("ArrowRight");
