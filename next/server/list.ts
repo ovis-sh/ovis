@@ -61,7 +61,7 @@ export class List {
     return this.#entities.get(`pane:${id}`)?.entity as Pane | undefined;
   }
 
-  all(): Event {
+  all(): Event & { type: "all" } {
     // what the host says does not wait for the runtime to be read
     return { type: "all", entities: [...this.#entities.values()].map(({ entity }) => entity.kind === "pc" ? { ...entity, ...this.told() } : entity) };
   }
