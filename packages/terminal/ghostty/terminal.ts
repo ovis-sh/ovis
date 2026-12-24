@@ -395,13 +395,7 @@ export class GhosttyTerminal {
       selection.onSelectionChange(() => this.onSelectionChangeEmitter.fire()),
       selection.onRedraw(() => this.schedule()),
       // Linux's primary selection: the selected text is put in the textarea, focused and selected, as xterm does
-      selection.onLinuxMouseSelection((text) => {
-        const textarea = this.textarea;
-        if (!textarea) return;
-        textarea.value = text;
-        textarea.focus();
-        textarea.select();
-      }),
+      selection.onLinuxMouseSelection((text) => this.inputLayer?.stage(text)),
     );
     const input = new TerminalInput({
       element, screen,
