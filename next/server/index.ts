@@ -1,6 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, type NamedFiles, type OtherPc, type Pane, type Pc, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
@@ -44,6 +44,8 @@ export interface Next {
 export interface Host {
   /** Whether the accounts' allowance is to be read and shown; null while nobody said so for all devices: each says it for itself then. */
   usage(): boolean | null;
+  /** What somebody chose for all their devices of what the new screens know. */
+  settings?(): Pc["settings"];
   /** The ids of accounts whose allowance is not to be read, null for all. */
   hidden(): ReadonlySet<string> | null;
   /** The same ids in the order somebody put them in. */
@@ -108,7 +110,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane) }) : undefined, host ? () => ({ server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers() }) : undefined)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane) }) : undefined, host ? () => ({ server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.() }) : undefined)): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const writing = new Writing(runtime, chats, list);
   const asides = new Asides(chats), named = new Named();

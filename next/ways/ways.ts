@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Limit, Pane, Pc, Question, Shape, Workspace } from "../protocol/v1.ts";
+import type { Limit, Pane, Pc, Question, Shape, Start, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -1891,6 +1891,35 @@ export const WAYS: Ways = {
     await open("/next/new/checkout");
     const talks = page.getByRole("button", { name: /환불 메일 문구/ }), goesOn = async (more: object) => { await talks.tap(); await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4", ...more } })); };
     await goesOn({});
+  } },
+
+  "an agent starts as it was chosen on its PC, on a phone that never saw those settings and on one that has others": { async walk({ page, pc, pcs, open }) {
+    const mini = pcs.get("mini")!, may = page.getByRole("combobox", { name: "Permissions" }), start = page.getByRole("button", { name: "Start", exact: true });
+    const chosen = (of: ScriptedPc, settings: NonNullable<Pc["settings"]>): void => { of.put({ ...of.entities.get("pc") as Pc, settings }); }, starts = async (of: ScriptedPc, start: Start) => { await until(() => (of.layouts.at(-1) as { start?: Start } | undefined)?.start?.agent === start.agent); deepEqual((of.layouts.at(-1) as { start?: Start }).start, start); };
+    mini.agents = [...pc.agents];
+    chosen(pc, { claudeLaunchMode: "plan", claudeLaunchModel: "haiku", agentPermissions: {} });
+    await open("/next/new");
+    await see(page.getByText("Starts with haiku, as in your settings."));
+    equal(await may.inputValue(), "plan");
+    // somebody chooses otherwise there while the form is open here
+    chosen(pc, { claudeLaunchMode: "acceptEdits" });
+    await until(async () => await may.inputValue() === "acceptEdits");
+    await start.tap();
+    await starts(pc, { agent: "claude", permission: "acceptEdits" });
+
+    // what this phone still has from before gives way, but for what nobody chose on a PC
+    await page.addInitScript(`localStorage.setItem("ovis:settings", '{"claudeLaunchMode":"bypassPermissions","claudeLaunchEffort":"high"}')`);
+    await open("/next/new");
+    await see(page.getByText("Starts with high, as in your settings."));
+    equal(await may.inputValue(), "acceptEdits");
+
+    // another PC has a word of its own, and where it has none that of the page's PC holds there too
+    await page.getByRole("button", { name: "맥미니" }).tap();
+    equal(await may.inputValue(), "acceptEdits");
+    chosen(mini, { claudeLaunchMode: "default" });
+    await until(async () => await may.inputValue() === "");
+    await start.tap();
+    await starts(mini, { agent: "claude", effort: "high" });
   } },
 
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {

@@ -84,6 +84,7 @@ import { openAccountMove } from "./account/account-move-open.ts";
 import { openPcAccountSocket } from "./account/recovery-server.ts";
 import { JoinNotices } from "./services/access/join-notices.ts";
 import { nextCounts } from "./services/next-counts.ts";
+import { nextSettings } from "./services/next-settings.ts";
 import { nextStopped } from "./services/next-stopped.ts";
 import { Telemetry } from "./services/telemetry.ts";
 import { UsageService } from "./services/usage/usage.ts";
@@ -709,6 +710,7 @@ export function createServer(
         const { showUsage } = preferences.get().settings;
         return typeof showUsage === "boolean" ? showUsage : null;
       },
+      settings: () => nextSettings(preferences.get().settings),
       hidden() {
         const skipped = skippedAccounts();
         return removedReadable ? skipped : null;

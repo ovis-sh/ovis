@@ -1,3 +1,4 @@
+import type { Pc } from "../protocol/v1.ts";
 import { recall, remember } from "./remember.ts";
 import { PAGE } from "./way.ts";
 
@@ -70,12 +71,17 @@ export const settings = {
   chatWidth: oneOf("chatWidth", ["narrow", "wide", "full"]),
 };
 
-/** How somebody has an agent started: what it may do without asking, its model, and how hard it thinks; "" where they chose nothing. As it is now: they may have changed it beside this page. */
-export function startsWith(agent: string): Record<"permission" | "model" | "effort", string> {
-  const all = fields(saved("ovis:settings")), text = (value: unknown): string => typeof value === "string" ? value : "";
+/**
+ * How somebody has an agent started: what it may do without asking, its model, and how hard it thinks; "" where they chose
+ * nothing. The word of the first PC of `told` that has one holds on every device. What none of them says is as this device
+ * has it now: somebody may have changed it beside this page.
+ */
+export function startsWith(agent: string, told: readonly Pc["settings"][]): Record<"permission" | "model" | "effort", string> {
+  const all = [...told, fields(saved("ovis:settings"))], text = (value: unknown): string => typeof value === "string" ? value : "";
+  const chosen = (key: string): unknown => all.find((one) => one && Object.hasOwn(one, key))?.[key];
   // the two that today's client knew first have keys of their own
-  if (agent === "claude" || agent === "codex") return { permission: text(all[`${agent}LaunchMode`]), model: text(all[`${agent}LaunchModel`]), effort: text(all[`${agent}LaunchEffort`]) };
-  const of = (key: string): unknown => { const kept = all[key]; return typeof kept === "object" && kept !== null && Object.hasOwn(kept, agent) ? (kept as Record<string, unknown>)[agent] : undefined; };
+  if (agent === "claude" || agent === "codex") return { permission: text(chosen(`${agent}LaunchMode`)), model: text(chosen(`${agent}LaunchModel`)), effort: text(chosen(`${agent}LaunchEffort`)) };
+  const of = (key: string): unknown => { const kept = chosen(key); return typeof kept === "object" && kept !== null && Object.hasOwn(kept, agent) ? (kept as Record<string, unknown>)[agent] : undefined; };
   const own = of("agentModels") as Record<string, unknown> | null | undefined;
   return { permission: text(of("agentPermissions")), model: text(own?.["model"]), effort: text(own?.["effort"]) };
 }
