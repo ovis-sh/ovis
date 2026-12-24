@@ -190,7 +190,11 @@ export class PhonePc {
     const transport = await this.#up(signal);
     if (transport instanceof Response) throw new CarrierDownError();
     const address = await transport.resourceUrl(target, signal);
-    if (address.startsWith("blob:")) signal.addEventListener("abort", () => { revokeResourceUrl(address); }, { once: true });
+    if (address.startsWith("blob:")) {
+      if (signal.aborted) revokeResourceUrl(address);
+      else signal.addEventListener("abort", () => { revokeResourceUrl(address); }, { once: true });
+    }
+    signal.throwIfAborted();
     return address;
   }
 }
@@ -208,6 +212,9 @@ export class PhonePcs {
   /** Who is signed in: null for nobody, undefined until it was read. */
   #signIn: string | null | undefined;
   #read = -Infinity;
+  /** Of two looks at this device's records the older one may be read last, and says nothing any more then. */
+  #looks = 0;
+  #looked = 0;
   #again: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly shown: Shown, private readonly told: (serverId: string) => void, private readonly from: { devices: Pick<typeof indexedDeviceStore, "list">; accounts: Pick<typeof indexedAccountStore, "get">; account: () => Pick<ReturnType<typeof signedInAccount>, "list"> } = RECORDS) {
@@ -245,7 +252,8 @@ export class PhonePcs {
     this.#read = Date.now();
     try {
       const listing = await this.#account.list("directory", "remote");
-      remember(LISTED, listing);
+      // there is none for a sign-in that is over: another one may have its own by now
+      if (listing || this.#signIn === null) remember(LISTED, listing);
       // just after a sign-in the account does not know this device yet: it is asked again as soon as somebody looks
       if (listing && !listing.browserSignInId) this.#read = -Infinity;
     } catch (error) {
@@ -263,7 +271,9 @@ export class PhonePcs {
     }
   };
   async #compare(): Promise<void> {
-    const [devices, session] = await Promise.all([this.from.devices.list(), this.from.accounts.get("session")]);
+    const look = ++this.#looks, [devices, session] = await Promise.all([this.from.devices.list(), this.from.accounts.get("session")]);
+    if (look < this.#looked) return;
+    this.#looked = look;
     const before = this.#signIn;
     this.#signIn = session?.sign_in_id ?? null;
     stillReady(this.shown.page, session?.sign_in_id ?? "");
@@ -274,7 +284,8 @@ export class PhonePcs {
     const were = [...this.#pcs.keys()];
     for (const [id, pc] of this.#pcs) if (!candidates.some((now) => now.server_id === id && pc.isStill(now))) { this.#pcs.delete(id); pc.close(); }
     for (const candidate of candidates) if (!this.#pcs.has(candidate.server_id)) this.#pcs.set(candidate.server_id, new PhonePc(candidate, () => { this.told(candidate.server_id); }));
-    this.shown.set(candidates.map(({ server_id, name }) => ({ server_id, name })));
+    // by the name it was paired under, which the PC itself sent, and not by that of the account (lib/pcNames.ts)
+    this.shown.set(candidates.map(({ server_id, name, saved }) => ({ server_id, name: saved ? devices.find((device) => device.server_id === server_id)?.name ?? null : name })));
     for (const id of were) if (!this.#pcs.has(id)) this.told(id);
     if (before !== undefined && before !== this.#signIn) void this.#seek();
   }
