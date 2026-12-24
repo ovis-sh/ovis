@@ -1,7 +1,10 @@
 import { expect, it } from "bun:test";
 import type { Limit } from "../protocol/v1.ts";
-import { accountsOf, foldable, sourcesOf } from "./allowance.ts";
 import type { PcView } from "./pc.ts";
+
+// it belongs to a browser: what it reads of one while it loads
+Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
+const { accountsOf, foldable, sourcesOf } = await import("./allowance.ts");
 
 const NOW = 1_800_000_000_000;
 const limit = (account: string, used: number, more: Partial<Limit> = {}): Limit =>
