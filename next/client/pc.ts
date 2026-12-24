@@ -1,6 +1,7 @@
 import { Entity, Event, keyOf, known, type OtherPc, type Pc } from "../protocol/v1.ts";
 import { Stream } from "../protocol/stream.ts";
-import { fetch, type Reached } from "./way.ts";
+import { overSocket } from "./over-socket.ts";
+import { fetch, openSocket, type Reached } from "./way.ts";
 import { Writings } from "./writing.ts";
 
 /** What the client knows of a PC, and what the list of the PC the page came from says of it. A lost connection leaves `entities` as they were, and `seen` says of when they are. */
@@ -58,8 +59,14 @@ export class PcConnection {
     this.#writings = new Writings(of.address);
     // of the PCs this device reaches by itself only the first is asked for others: the same ones may stand behind each
     const asked = `${of.id === null ? "others&" : ""}${usage ? "usage&" : ""}`;
-    // without `no-store` Firefox lets one that asks for the same wait until the first has ended, which this never does
-    this.#stream = new Stream((signal) => fetch(`${of.address}/v1/events?${asked}${this.#writings.begins()}`, { signal, cache: "no-store" }), {
+    this.#stream = new Stream(async (signal, beside) => {
+      const url = `${of.address}/v1/events?${asked}${this.#writings.begins(beside)}`;
+      // a WebSocket has a connection of its own, where nothing else is in the way
+      return beside && await overSocket(() => openSocket(url), async () => {}, signal)
+        // without `no-store` Firefox lets one that asks for the same wait until the first has ended, which this never does
+        || fetch(url, { signal, cache: "no-store" });
+    }, {
+      turned: () => this.#writings.turned(),
       word: () => { for (const view of this.#known.values()) if (view.connection === "live") view.seen = Date.now(); },
       event: (said) => { this.#writings.opened(); this.#hear(said); },
       end: (answer) => {

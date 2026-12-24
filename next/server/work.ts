@@ -200,7 +200,8 @@ export async function conversations(runtime: Runtime, chats: Chats, folder: stri
     // a shell names a folder by the link it came through
     if (!agent || (!agentOf(agent.id)?.records?.anywhere && !join(await real(folder), sep).startsWith(join(here, sep)))) return;
     const { chat } = await chats.find(id).catch(() => ({ chat: null }));
-    if (chat) open.set(chat.record, id);
+    if (chat) open.set(await real(chat.record), id);
   }));
-  return { conversations: found.map(({ record, ...conversation }) => ({ ...conversation, pane: open.get(record) ?? null })) };
+  // two homes may share their conversations by a link
+  return { conversations: await Promise.all(found.map(async ({ record, ...conversation }) => ({ ...conversation, pane: open.get(await real(record)) ?? null }))) };
 }

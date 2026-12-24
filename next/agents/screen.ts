@@ -1,8 +1,14 @@
 /** What the agents' folders share for reading a screen. */
-import type { Screen } from "./agent.ts";
+import type { Agent, Screen } from "./agent.ts";
 
 /** The screen's lines without colours and without the spaces at their ends. */
 export const linesOf = (screen: Screen): string[] => Bun.stripANSI(screen).split(/\r?\n/).map((line) => line.trimEnd());
+
+/** `Agent.turn` of one that says in a line like `works` that it works, with `(1m 5s · …)` at its end, and in one like `stopped` that it was stopped. */
+export const turnOn = (works: RegExp, stopped: RegExp): NonNullable<Agent["turn"]> => (screen) => {
+  const lines = linesOf(screen), [, hours = 0, minutes = 0, seconds] = /.*\([^()]*?(?:(\d+)h )?(?:(\d+)m )?(\d+)s\b[^()]*\)(?!…)/.exec(lines.findLast((line) => works.test(line)) ?? "") ?? [];
+  return { seconds: seconds === undefined ? null : (Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds), stops: lines.filter((line) => stopped.test(line)).length };
+};
 
 /**
  * What stands under the last `head` a program has put up, where nobody has said anything there; null where somebody has.
