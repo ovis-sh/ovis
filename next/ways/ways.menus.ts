@@ -8,6 +8,8 @@ const menu = (page: Page): Locator => page.getByRole("menu");
 const entry = (page: Page, name: string): Locator => menu(page).getByRole("menuitem").filter({ has: page.getByText(name, { exact: true }) });
 const row = (page: Page, kind: string, id: string): Locator => page.locator(`[data-menu="${kind}:${id}"]`).first();
 const asks = (page: Page): Locator => page.getByRole("alertdialog");
+/** What is pressed goes there. */
+const has = async (on: Locator): Promise<void> => { await see(on); await until(() => on.evaluate((on) => on.contains(document.activeElement))); };
 
 /** The menus come after the first picture. */
 const come = async (page: Page): Promise<void> => {
@@ -179,7 +181,7 @@ export const MENU_WAYS: Ways = {
     await stays();
     ok(!(await menuOf(page, row(page, "pane", "retry"))).includes("Find in terminal"));
     await entry(page, "Close pane").click();
-    await see(asks(page));
+    await has(asks(page));
     await page.keyboard.press("Escape");
     await gone(asks(page));
     await stays();
@@ -187,7 +189,7 @@ export const MENU_WAYS: Ways = {
     await until(() => entry(page, "Find in terminal").evaluate((first) => first === document.activeElement));
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
-    await see(page.getByRole("dialog"));
+    await has(page.getByRole("dialog"));
     await page.keyboard.press("Escape");
     await gone(page.getByRole("dialog"));
     await stays();
