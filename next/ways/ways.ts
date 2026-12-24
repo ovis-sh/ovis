@@ -2486,6 +2486,28 @@ export const WAYS: Ways = {
     deepEqual(await heard(), [660, 880]);
   } },
 
+  "the alerts of the device are turned on in the bar of a pane, and in its menu on a phone": { async walk({ page, open }) {
+    await page.addInitScript(() => {
+      class Notification { static permission = "default"; static requestPermission = async (): Promise<string> => "denied"; }
+      Object.assign(globalThis, { Notification, PushManager: class {} });
+    });
+    const said = page.locator(".pane header").getByText("This browser does not allow alerts from Ovis.");
+    await open();
+    await page.getByRole("button", { name: "More", exact: true }).tap();
+    await tap(page.getByRole("button", { name: "Alerts on this device Off" }));
+    await see(said);
+    // on an iPad held upright it would leave the tabs no room
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await page.getByRole("button", { name: "More", exact: true }).tap();
+    await see(page.getByRole("menuitem", { name: "Alerts on this device Off" }));
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await gone(said);
+    await page.locator(".pane header").getByRole("button", { name: "Alerts on this device" }).click();
+    await see(said);
+    equal(await page.locator(".list").getByRole("button", { name: "Alerts" }).count(), 0);
+  } },
+
   "what somebody turned off is not told": { async walk({ page, pc, open }) {
     await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ alertInput: false, alertDone: "off" }))`);
     await elsewhere(page, open);
