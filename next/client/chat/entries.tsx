@@ -3,6 +3,7 @@ import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, 
 import type { Detail, Entry } from "../../protocol/v1.ts";
 import { nameOf, SIGNS } from "../box/files.ts";
 import { answerOf, saidOf } from "../card.tsx";
+import { Held } from "../held.tsx";
 import { later } from "../later.ts";
 import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { useNow } from "../parts.tsx";
@@ -24,7 +25,15 @@ const BUBBLE = "me ml-auto w-fit max-w-[92%] rounded-xl rounded-br-sm border bor
 const LINE = "flex min-h-8.5 w-full items-center gap-2 rounded-md px-1 text-left text-sm text-dim touch:min-h-11";
 
 /** One row of the chat. It is drawn again only when something in it changed, however long the chat is. */
-export const RowView = memo(function RowView({ row, live = null, reader, act }: { row: Row; live?: Live; reader: Reader; act: Acts }) {
+export const RowView = memo((given: RowProps) => <Held of={given.row} instead={(again) => <RowBroke row={given.row} again={again} />}><RowIn {...given} /></Held>, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && same(a.row, b.row));
+
+interface RowProps { row: Row; live?: Live; reader: Reader; act: Acts }
+/** One that cannot be drawn takes no other with it, and its words are there as they were written. */
+function RowBroke({ row, again }: { row: Row; again: () => void }) {
+  const text = row.kind === "entry" && "text" in row.entry ? row.entry.text : row.kind === "sent" && row.sent.what.kind === "message" ? row.sent.what.text : "";
+  return <div role="alert"><p className="text-sm text-dim">{t.broken} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={again}>{t.tryAgain}</button></p>{text && <p className="text-chat break-words whitespace-pre-wrap">{text}</p>}</div>;
+}
+function RowIn({ row, live = null, reader, act }: RowProps) {
   if (row.kind === "work") return <WorkRow work={row} live={live} reader={reader} />;
   if (row.kind === "foot") return <Foot text={row.text} at={row.at} />;
   if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} act={act} />;
@@ -40,7 +49,7 @@ export const RowView = memo(function RowView({ row, live = null, reader, act }: 
     case "note": return <NoteRow note={entry} />;
     case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
   }
-}, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && same(a.row, b.row));
+}
 
 type Reader = Pick<ChatReader, "detail" | "picture">;
 

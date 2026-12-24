@@ -1,4 +1,5 @@
 import "./old.ts";
+import { Menu } from "lucide-react";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { stayOn, tellHere } from "./alerts.ts";
@@ -6,13 +7,14 @@ import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
 import { go, onNavigate } from "./go.ts";
+import { Broken, Held, pageBroke } from "./held.tsx";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
 import { later } from "./later.ts";
 import { News } from "./news.ts";
 import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
-import { Logo, UNDER, useNarrow } from "./parts.tsx";
+import { Logo, TOOL, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
 import { inNeed, ownOf, Pcs, seenWith, waitingAfter } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
@@ -69,10 +71,12 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   // before the list is drawn, whose link to this pane leads to the face one sees
   if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
-  const list = <List {...given} chosen={chosen} />;
-  const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
+  const list = <Held><List {...given} chosen={chosen} /></Held>;
+  // on a phone the way back went with it
+  const screenBroke = (again: () => void, error: unknown): ReactNode => <main className="pane flex h-full flex-col bg-panel pt-safe">{narrow && <a className={`back ${TOOL} mx-safe-3`} href={`${HOME}/`} aria-label={t.back}><Menu size={18} /></a>}<Broken again={again} error={error} /></main>;
+  const screen = shown ? <Held of={shown.path} instead={screenBroke}><shown.Screen {...given} /></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
-  const note = (here || !narrow) && <Note pcs={pcs} news={news} outbox={outbox} />;
+  const note = (here || !narrow) && <Held of={pcs} instead={() => null}><Note pcs={pcs} news={news} outbox={outbox} /></Held>;
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
   return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
@@ -169,7 +173,7 @@ async function start(): Promise<void> {
   void stayOn().catch((error: unknown) => { console.warn(error); });
 
   const news = new News(all, outbox);
-  createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
+  createRoot(document.getElementById("root")!).render(<StrictMode><Held instead={pageBroke}><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other
 const opened = match("/pane/:pane", screenAt(location.href).slice(HOME.length));

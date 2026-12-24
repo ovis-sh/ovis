@@ -9,6 +9,7 @@ import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
 import { copy } from "../copy.ts";
 import { go } from "../go.ts";
+import { Held } from "../held.tsx";
 import { press, useKey, written } from "../keys.ts";
 import { type Later, later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
@@ -184,6 +185,6 @@ function Faces({ shown, front, offer, ...given }: Omit<FaceProps, "behind"> & { 
   const [opened, setOpened] = useState<readonly string[]>([shown]);
   if (!opened.includes(shown)) setOpened([...opened, shown]);
   return <div className="relative min-h-0 flex-1">{FACES.map(({ face, Face, stays }) => (face === shown || stays && opened.includes(face)) && (
-    <div key={face} className={`absolute inset-0 flex flex-col ${face === shown ? "" : "invisible"}`}><Face {...given} front={front && face === shown} behind={face !== shown} offer={face === shown ? offer : undefined} /></div>
+    <div key={face} className={`absolute inset-0 flex flex-col ${face === shown ? "" : "invisible"}`}><Held><Face {...given} front={front && face === shown} behind={face !== shown} offer={face === shown ? offer : undefined} /></Held></div>
   ))}</div>;
 }

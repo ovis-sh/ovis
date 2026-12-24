@@ -2,7 +2,9 @@ import { ChevronLeft, Pin, X } from "lucide-react";
 import { type RefObject, useCallback } from "react";
 import type { Pane } from "../../protocol/v1.ts";
 import { Edge, useSize } from "../edge.tsx";
+import { Broken, Held } from "../held.tsx";
 import { stands } from "../moves.ts";
+import { CARD } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { paneOf } from "../pcs.ts";
 import { t } from "../words.ts";
@@ -37,14 +39,15 @@ export function Boxes({ pc, pane: beside, workspace, boxes, busy }: { pc: PcView
 function OneBox({ pc, pane, workspace, box: { id, at, pinned, was }, busy }: { pc: PcView; pane: Pane; workspace: string; box: Open; busy: RefObject<Set<number>> }) {
   const editing = useCallback((on: boolean): void => { if (on) busy.current.add(id); else busy.current.delete(id); }, [id]);
   const pin = pinned ? t.unpin : t.pin;
+  const after = <>
+    <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={pin} title={pin} aria-pressed={!!pinned} onClick={() => change(workspace, (all) => all.map((box) => box.id === id ? { ...box, pinned: !pinned } : box))}><Pin size={16} className={pinned ? "fill-current" : ""} /></button>
+    <button type="button" className={TOOL} aria-label={t.close} title={t.close} onClick={() => change(workspace, (all) => all.filter((box) => box.id !== id))}><X size={18} /></button>
+  </>;
   return <div ref={stands} data-box={id} className="flex min-h-48 flex-1 basis-0 flex-col rounded-md p-0.75">
-    <Box pc={pc} pane={pane} at={at} ends={{
+    <Held of={at} instead={(again, error) => <section className={`box h-full ${CARD}`}><div className="flex justify-end p-0.75">{after}</div><Broken again={again} error={error} /></section>}><Box pc={pc} pane={pane} at={at} ends={{
       editing, show: (at) => change(workspace, (all) => all.map((box) => box.id === id ? { ...box, at } : box)),
       before: was.length > 0 && <button type="button" className={`${TOOL} -ml-1.5`} aria-label={t.back} title={t.back} onClick={() => change(workspace, (all) => withBack(all, id))}><ChevronLeft size={18} /></button>,
-      after: <>
-        <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={pin} title={pin} aria-pressed={!!pinned} onClick={() => change(workspace, (all) => all.map((box) => box.id === id ? { ...box, pinned: !pinned } : box))}><Pin size={16} className={pinned ? "fill-current" : ""} /></button>
-        <button type="button" className={TOOL} aria-label={t.close} title={t.close} onClick={() => change(workspace, (all) => all.filter((box) => box.id !== id))}><X size={18} /></button>
-      </>,
-    }} />
+      after,
+    }} /></Held>
   </div>;
 }

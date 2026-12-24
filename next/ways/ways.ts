@@ -1059,6 +1059,53 @@ export const WAYS: Ways = {
     equal(await page.locator(".says img, .says a").count(), 0);
   } },
 
+  "a part of a chat that cannot be drawn takes no other with it, and its words can be read": { async walk({ page, pc, open }) {
+    // no calendar has that day
+    pc.say("pay", { type: "user", id: "bad", at: 9e15, text: "Words of **that** day", files: [] }, { type: "text", id: "good", at: Date.now(), text: "And what came after" });
+    await open();
+    await see(page.getByText("Words of **that** day", { exact: true }));
+    await see(page.getByText("This part could not be shown."));
+    await see(page.getByText("And what came after"));
+    // it is drawn anew once it is another one
+    pc.say("pay", { type: "user", id: "bad", at: Date.now(), text: "Words of **today**", files: [] });
+    await see(page.locator(".me strong", { hasText: "today" }));
+    await gone(page.getByText("This part could not be shown."));
+  } },
+
+  "a chat or a box that breaks leaves all else to work with, and a press draws it anew": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.page = 3;
+    // the older messages and a long file ask for one
+    pc.files.set("/home/me/shop/long.txt", "line\n".repeat(30_000));
+    await page.addInitScript("globalThis.Watch = globalThis.IntersectionObserver; globalThis.IntersectionObserver = class { constructor() { throw new Error('no watch'); } }");
+    await open("/next/pane/pay/file/long.txt");
+    const broken = page.getByRole("alert").filter({ hasText: "no watch" });
+    await see(page.locator("[data-box]").getByRole("alert"));
+    await until(async () => await broken.count() === 2);
+    await box(page).fill("Go on");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await until(() => pc.typed.includes("pay gets Go on"));
+    await page.getByRole("link", { name: "Terminal", exact: true }).click();
+    await see(page.locator(".pane-terminal"));
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
+    await page.evaluate("globalThis.IntersectionObserver = globalThis.Watch");
+    await broken.first().getByRole("button", { name: "Try again" }).click();
+    await see(page.getByRole("log", { name: "Chat" }));
+    await page.locator("[data-box]").getByRole("button", { name: "Close" }).click();
+    await gone(page.locator("[data-box]"));
+  } },
+
+  "a page that breaks as a whole says so, and is loaded anew": { async walk({ page, pc, open }) {
+    await open();
+    await see(box(page).or(card(page)));
+    await page.evaluate("globalThis.URL = class { constructor() { throw new Error('no address'); } }");
+    pc.change("pay", { status: "working" });
+    await see(page.getByText("Ovis stopped on a mistake of its own."));
+    await see(page.getByRole("link", { name: "Open in the old Ovis" }));
+    await page.getByRole("button", { name: "Load again" }).tap();
+    await see(page.getByRole("log", { name: "Chat" }));
+  } },
+
   "the list: the folders of every PC, found by what is in them": { async walk({ page, open }) {
     await open("/next/");
     await see(page.getByRole("link", { name: /landing/ }));

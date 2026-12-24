@@ -3,6 +3,7 @@ import { addressOf, linkToFile, pictureOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { Card } from "../card.tsx";
 import { Composer } from "../composer.tsx";
+import { Held } from "../held.tsx";
 import { useModel } from "../model.tsx";
 import { answerTo } from "../news.ts";
 import type { Sent } from "../outbox.ts";
@@ -37,7 +38,8 @@ export function Chat({ pc, pane, outbox, drafts, front, behind }: FaceProps) {
   const answer = (options: string[], text: string | null): void => { if (question) void send({ kind: "answer", question, options, text }); };
   return (
     <BoxAddress.Provider value={box}><PictureAddress.Provider value={picture}>
-      <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} />
+      {/* one can still answer and write */}
+      <Held><ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} /></Held>
       {question && <Card key={question.id} question={question} behind={behind} sent={answered} answer={answer} watch={pc.watch} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace {...use(...viewed("terminal", "pane", pane.agent))}>{t.seeTerminal}</a>} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
