@@ -10,10 +10,12 @@ export interface PcView {
   entities: ReadonlyMap<string, Entity>;
   /** When it last said something; null for a PC never seen. */
   seen: number | null;
+  /** This device may only look: the PC takes no answer and no message from it. */
+  watch: boolean;
 }
 
 /** What is kept of a PC between two visits. */
-export interface PcKept { entities: readonly unknown[]; seen: number }
+export interface PcKept { entities: readonly unknown[]; seen: number; watch?: boolean }
 
 /** The PC says something every 3 seconds; one this quiet is gone, though the browser may not have noticed. */
 const SILENT_MS = 8_000;
@@ -37,7 +39,7 @@ export class PcConnection {
   #goOn = (): void => {};
 
   constructor(private readonly address = "", private readonly retryMs = 2_000, before?: PcKept, /** The accounts are shown on this device. */ private readonly usage = false) {
-    this.#view = { address, connection: "connecting", brief: false, entities: byKey(before?.entities ?? []), seen: before?.seen ?? null };
+    this.#view = { address, connection: "connecting", brief: false, entities: byKey(before?.entities ?? []), seen: before?.seen ?? null, watch: before?.watch ?? false };
     void this.#run();
   }
 
@@ -117,7 +119,7 @@ export class PcConnection {
     if (this.#view.connection !== "live") this.#live = Date.now();
     clearTimeout(this.#tell);
     this.#tell = undefined;
-    this.#show({ connection: "live", brief: false, entities });
+    this.#show({ connection: "live", brief: false, entities, ...data.type === "all" && { watch: data.watch ?? false } });
   }
 }
 

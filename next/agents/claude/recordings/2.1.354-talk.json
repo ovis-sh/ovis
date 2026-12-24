@@ -162,5 +162,12 @@
   "Understood: the right turn"
  ],
  "before": null,
- "after": "23098"
+ "after": "23098",
+ "runs": {
+  "model": {
+   "id": "claude-opus-5-6",
+   "name": "Opus 5.6"
+  },
+  "effort": "medium"
+ }
 }

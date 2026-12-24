@@ -44,7 +44,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
   const from = useRef(0), swiped = useRef(false);
 
   if (form === null) return null;
-  const answers = question && whole && sent?.state !== "gone" ? plain(question) : null;
+  const answers = question && whole && !pc?.watch && sent?.state !== "gone" ? plain(question) : null;
   const out = sent && !trouble && sent.what.kind === "answer" ? sent.what.options[0] : undefined;
   const give = (id: string): void => { if (question && out === undefined) outbox.send(address, pane.id, { kind: "answer", question, options: [id], text: null }); };
   const href = `/next${address}/pane/${encodeURIComponent(pane.id)}`;
@@ -72,7 +72,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
       </header>
       {question && form === "all" && <>
         <div className={`mt-1 max-h-44 overflow-hidden ${whole ? "" : "[mask-image:linear-gradient(#000_70%,transparent)]"}`}><div ref={words} className="flex flex-col gap-2 px-1 pb-1">
-          <p className="text-sm whitespace-pre-wrap">{question.text || t.answerInTerminal}</p>
+          <p className="text-sm whitespace-pre-wrap">{question.text || (pc?.watch ? t.unreadable : t.answerInTerminal)}</p>
           {question.about && <pre className="rounded-md bg-raised px-2.5 py-2 text-xs/normal break-words whitespace-pre-wrap text-strong"><Drawing text={question.about} /></pre>}
         </div></div>
         <div className="mt-2 flex gap-2">

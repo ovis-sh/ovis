@@ -1,5 +1,6 @@
 import { type Entity, type Event, keyOf, type Pane, type Pc, type Question } from "../protocol/v1.ts";
 import { Chats } from "./chats.ts";
+import { Names } from "./names.ts";
 import type { Limits } from "./limits.ts";
 import { Pulls } from "./pulls.ts";
 import { Questions } from "./questions.ts";
@@ -29,6 +30,7 @@ export class List {
   #working = new Set<string>();
   #repos = new Repos();
   #pulls = new Pulls();
+  #names = new Names();
   /** By pane, until when it is looked at because something was typed into it. */
   #expected = new Map<string, number>();
 
@@ -92,7 +94,7 @@ export class List {
 
   async #read(): Promise<void> {
     try {
-      const { version, workspaces, tabs, panes, marks } = await this.runtime.read();
+      const { version, workspaces, tabs, panes: found, marks } = await this.runtime.read(), panes = this.#names.of(found, tabs);
       const [placed, rested, chats] = await Promise.all([this.#repos.place(workspaces), this.rests.of(panes, marks), this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]);
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id) };
       this.#take([this.#pc, ...this.#pulls.place(placed), ...tabs, ...rested.map((pane) => ({ ...pane, ...this.#working.has(pane.id) ? { status: "working" as const } : {}, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...this.quiet(pane.id) ? { quiet: true } : {} })), ...this.#asking.values(), ...this.limits?.now() ?? []]);

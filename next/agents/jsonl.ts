@@ -1,7 +1,7 @@
 /** Records an agent keeps as a file of JSON values, one per line, only ever added to: the entries, read from its end. */
 import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import type { Entry } from "../protocol/v1.ts";
+import type { Entry, Runs } from "../protocol/v1.ts";
 import type { Records, Stretch } from "./agent.ts";
 
 export type Json = Record<string, any>;
@@ -13,16 +13,24 @@ export type Told =
   // `during`: it begins no turn, as one got it on its way or nothing is done for it. `call`: a call that is told as its words
   // `same`: the id of a note that several lines tell, each time the whole of it as known by then: it is one entry
   | Without<Exclude<Entry, Tool | { type: "files" }>, "id"> & { during?: true; call?: string; same?: string }
-  /** `edits`: the files it changes if it goes well; only whole paths among them count, as nobody knows the folder of the others. */
+  /**
+   * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
+   * is told. Only whole paths among them count, as nobody knows the folder of the others.
+   */
   | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined }
-  /** `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of what was asked for. */
-  | { type: "answer"; call: string; ok: boolean | null; text: string; background?: string | undefined; edits?: unknown[] | undefined }
+  /**
+   * `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of
+   * what was asked for; or only that this was a file that was not there before.
+   */
+  | { type: "answer"; call: string; ok: boolean | null; text: string; background?: string | undefined; edits?: unknown[] | "added" | undefined }
   | { type: "edited"; edits: unknown[] }
   /** The turn ends here. One that does not say so ends with the next message. */
   | { type: "over" }
   | { type: "ended"; background: string }
   /** It goes on by itself at this time. */
-  | { type: "wakes"; at: number };
+  | { type: "wakes"; at: number }
+  /** What it runs from here on. */
+  | { type: "runs"; runs: Runs };
 
 /**
  * Where a line stands in its conversation, for programs that go back to an earlier message and on from there in the same
@@ -120,23 +128,32 @@ const firstLine = (value: unknown): string | null => typeof value === "string" &
 export const givenOf = (input: Json): string => Object.entries(input).map(([key, value]) =>
   typeof value !== "string" ? `${key}: ${JSON.stringify(value, null, 1)}` : value.includes("\n") ? `${key}:\n${value}` : `${key}: ${value}`).join("\n");
 
+/** A file of a patch, as `edits` has it. One that moved is gone from where it was. */
+export const patched = (what: unknown, path: unknown, moved?: unknown): unknown[] =>
+  /^(?:add|added|create)$/.test(String(what)) ? [{ added: path }] : /^deleted?$/.test(String(what)) ? [{ deleted: path }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [path];
+
 /** The files a turn changes, taken together over what its lines tell one after the other. */
 class Edits {
-  #files = new Set<string>();
+  /** By path, whether there was such a file before the turn, and whether there is one now. */
+  #files = new Map<string, { was: boolean; is: boolean }>();
   #calls = new Map<string, unknown[]>();
 
-  /** Where a turn ends, what it changed. */
-  take(item: Told): string[] {
+  /** Where a turn ends, what it changed; null before that, and where it changed nothing. */
+  take(item: Told): Pick<Extract<Entry, { type: "files" }>, "changed" | "added" | "deleted"> | null {
     if (item.type === "call" && item.edits) this.#calls.set(item.call, item.edits);
-    const edits = item.type === "edited" ? item.edits : item.type === "answer" && item.ok !== false ? item.edits ?? this.#calls.get(item.call) ?? [] : [];
+    const asked = item.type === "answer" && this.#calls.get(item.call) || [];
+    const edits = item.type === "edited" ? item.edits : item.type !== "answer" || item.ok === false ? [] : item.edits === "added" ? asked.map((added) => ({ added })) : item.edits ?? asked;
     // a program may give the same id to a later call
     if (item.type === "answer") this.#calls.delete(item.call);
-    for (const path of edits) if (typeof path === "string" && isAbsolute(path)) this.#files.add(path);
-    if (!isEnd(item)) return [];
-    const files = [...this.#files];
+    for (const edit of edits as (Json | string | undefined)[]) {
+      const { added, deleted }: Json = Object(edit), path: unknown = added ?? deleted ?? edit;
+      if (typeof path === "string" && isAbsolute(path)) this.#files.set(path, { was: this.#files.get(path)?.was ?? !added, is: !deleted });
+    }
+    if (!isEnd(item)) return null;
+    const files = [...this.#files].filter(([, { was, is }]) => was || is), added = files.filter(([, { was }]) => !was).map(([path]) => path), deleted = files.filter(([, { is }]) => !is).map(([path]) => path);
     this.#files.clear();
     this.#calls.clear();
-    return files;
+    return files.length > 0 ? { changed: files.map(([path]) => path), ...added.length > 0 && { added }, ...deleted.length > 0 && { deleted } } : null;
   }
 }
 const isEnd = (item: Told): boolean => item.type === "over" || (item.type === "user" && !item.during);
@@ -160,13 +177,13 @@ export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[],
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] | null): Stretch {
   const entries: Entry[] = [], shown: string[] = [];
   const open = new Map<string, { entry: Tool; line: number }>(), background = new Set<string>();
-  let begins = before === null, wakes = 0;
+  let begins = before === null, wakes = 0, runs: Runs | undefined;
   const edits = new Edits();
   for (const item of earlier ?? []) edits.take(item);
   for (const line of lines) {
     for (const [index, item] of tell(line.value).entries()) {
       const id = `${line.at}.${index}`, changed = edits.take(item);
-      if (earlier && changed.length > 0) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, changed });
+      if (earlier && changed) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, ...changed });
       if (item.type === "over" || item.type === "edited") continue;
       if (item.type === "answer") {
         const asked = open.get(item.call);
@@ -175,6 +192,8 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         if (item.background) background.add(item.background);
       } else if (item.type === "ended") {
         background.delete(item.background);
+      } else if (item.type === "runs") {
+        runs = { ...runs, ...item.runs };
       } else if (item.type === "wakes") {
         wakes = item.at;
       } else if (item.type === "call") {
@@ -198,7 +217,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
     }
   }
   const waiting = Math.min(end, ...[...open.values()].map(({ line }) => line));
-  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes } };
+  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes }, ...runs && { runs } };
 }
 
 export function jsonlRecords({ of, tell: told, place: placed = () => null }: {

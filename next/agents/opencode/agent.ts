@@ -7,4 +7,5 @@ export const opencode: Agent = {
   id: "opencode", name: "OpenCode",
   start: ({ model, resume }) => ["opencode", ...model ? ["--model", model] : [], ...resume ? ["--session", resume] : []],
   question, press, input, queueKey: "ctrl+x enter", queued, stop: () => "esc esc", records, limits,
+  topic: (title) => title.replace(/^OC \| /, ""),
 };
