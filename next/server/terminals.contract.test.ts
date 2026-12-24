@@ -14,7 +14,8 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
   let waits = false;
   const words: TerminalWord[] = [], decoder = new TextDecoder();
   const seen = { words, text: "", bytes: 0, frames: Number(query.seen ?? 0), closed: undefined as number | undefined };
-  const wired = terminals.connect(pane, new URLSearchParams({ viewer: crypto.randomUUID(), columns: "90", rows: "30", ...query }), types)!;
+  let refuse = (): void => {};
+  const wired = terminals.connect(pane, new URLSearchParams({ viewer: crypto.randomUUID(), columns: "90", rows: "30", ...query }), types, (end) => { refuse = end; return () => {}; })!;
   const say = (word: ViewerWord): void => wired.message(JSON.stringify(word));
   wired.bind({
     send(message) {
@@ -44,7 +45,7 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
     type: (text: string) => wired.message(new TextEncoder().encode(text)),
     /** herdr goes over blank cells instead of printing them. */
     shows: (text: string) => until(() => Bun.stripANSI(seen.text).replace(/\s/g, ""), (shown) => shown.includes(text.replace(/\s/g, ""))),
-    leave: () => wired.close(1000), lose: () => wired.close(), refuse: () => wired.close(1008),
+    leave: () => wired.close(1000), lose: () => wired.close(), refuse: () => refuse(),
   };
 }
 

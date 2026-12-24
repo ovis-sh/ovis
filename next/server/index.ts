@@ -26,7 +26,7 @@ export interface Next {
   /** Answers a request that was already let in, or null when its path is none of these. `owner`: who asks, as the host knows them; null for the person at this PC. */
   fetch(request: Request, until?: Until, owner?: string | null): Promise<Response | null>;
   /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. `types`: it may type, not only look. */
-  socket(url: URL, types: boolean): Wired | null;
+  socket(url: URL, types: boolean, until?: Until): Wired | null;
 }
 
 /** What the host knows that next/ does not. Without it no allowance is read and nobody is alerted. */
@@ -168,9 +168,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   return {
-    socket({ pathname, searchParams }, types) {
+    socket({ pathname, searchParams }, types, until) {
       const [, pane, what] = PANE.exec(pathname) ?? [];
-      return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types) : null;
+      return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types, until) : null;
     },
     async fetch(request, until, owner = null) {
       const { pathname, searchParams } = new URL(request.url);

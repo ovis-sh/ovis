@@ -22,7 +22,7 @@ export function nextRoutes({ request, url, pathname, ctx, permissions }: RouteRe
   setRequestRoute("/v1");
   if (next === null) return jsonResponse({ error: { code: "not_found", message: "This server shows another machine's terminals" } }, 404);
   // only `upgrade` knows whether it can be one: what comes through the relay has no header that says so
-  const relay = next.socket(url, !permissions.readOnly);
+  const relay = next.socket(url, !permissions.readOnly, permissions.streamLifetime(devices));
   if (relay) {
     if (!sameOrigin(request)) return jsonResponse({ error: { code: "invalid_origin", message: "Another page asks for this" } }, 403);
     if (ctx.upgrade(request, { data: connectionData({ relay, ...permissions.terminalGrant() }) })) return undefined;
