@@ -1,5 +1,6 @@
 import { deepEqual, equal, notEqual, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
+import { panesIn } from "../protocol/shape.ts";
 import type { Shape } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
 import type { ScriptedTerminal } from "./terminal.ts";
@@ -906,13 +907,17 @@ export const TERMINAL_WAYS: Ways = {
   } },
 
   "a pane that comes or goes moves the others, tells each terminal one size, and holds up nobody who types": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
-    const tab = (first: Shape) => ({ kind: "tab" as const, id: "pay-tab", name: "All", shape: { split: "right" as const, share: 0.5, first, second: { pane: "export" } }, alone: null });
-    const three = (): void => pc.put(tab({ split: "down", share: 0.5, first: { pane: "pay" }, second: { pane: "retry" } })), two = (): void => pc.put(tab({ pane: "pay" }));
-    const panes = (...panes: string[]): void => pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes, tabs: ["pay-tab"] });
-    pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
-    panes("pay", "export", "retry");
-    two();
-    pc.onChange = ({ do: what }) => { if (what === "split") { three(); return "retry"; } if (what === "close") { two(); panes("pay", "export"); pc.gone("pane:retry"); } return null; };
+    const retry = pc.entities.get("pane:retry")!;
+    /** The panes on the left, one under another. A PC tells of a new pane and its tab at once. */
+    const show = (first: Shape): void => pc.put(retry, { kind: "workspace", id: "checkout", name: "checkout-api", panes: [...panesIn(first), "export"], tabs: ["pay-tab"] },
+      { kind: "tab", id: "pay-tab", name: "All", shape: { split: "right", share: 0.5, first, second: { pane: "export" } }, alone: null });
+    show({ pane: "pay" });
+    pc.gone("question:q1", "tab:export-tab", "tab:retry-tab", "pane:retry");
+    pc.onChange = ({ do: what }) => {
+      if (what === "split") { show({ split: "down", share: 0.5, first: { pane: "pay" }, second: { pane: "retry" } }); return "retry"; }
+      if (what === "close") { show({ pane: "pay" }); pc.gone("pane:retry"); }
+      return null;
+    };
     const [pay, side, below] = ["pay", "export", "retry"].map((pane) => { const terminal = pc.terminal(pane); terminal.print(`$ ${pane}`); return terminal; }) as [ScriptedTerminal, ScriptedTerminal, ScriptedTerminal];
     const card = (name: string) => page.getByRole("region", { name, exact: true }).locator("> div"), left = card("결제 중복 막기"), added = card("재시도 테스트");
     const moves = (): Promise<number> => left.evaluate((card) => card.getAnimations().length);
