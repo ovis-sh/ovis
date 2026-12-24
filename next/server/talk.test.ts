@@ -179,7 +179,7 @@ it.skipIf(process.platform === "win32")("calls a change of the model done only b
 }, 20_000);
 
 it("knows a message again that the agent draws without its signs, or shows the first line of while it waits", async () => {
-  const [claude, pi] = await Promise.all(["claude/recordings/2.1.354-input-draft.ansi", "pi/recordings/1.4.0-draft.ansi"].map(recorded));
+  const [claude, pi, codex] = await Promise.all(["claude/recordings/2.1.354-input-draft.ansi", "pi/recordings/1.4.0-draft.ansi", "codex/recordings/0.179.0-input-idle.ansi"].map(recorded));
   const sends = async (agent: string, line: (words: string) => string, text: string, drawn: string): Promise<string> => {
     const { message } = pane(agent, (after) => after === 1 ? line(text) : (after > 1 ? drawn : "") + line(""), () => ({ status: "working" }));
     return await message(text);
@@ -189,6 +189,10 @@ it("knows a message again that the agent draws without its signs, or shows the f
   expect(await sends("claude", inClaude, "Use `add` and **not** `sum`", "❯ Use add and not sum\n")).toBe("delivered");
   expect(await sends("claude", inClaude, "# Then\n- [this](https://example.com)\n```ts\nadd(1)\n```", "❯ Then\n  • this (https://example.com)\n  add(1)\n")).toBe("delivered");
   expect(await sends("pi", inPi, "Look here\nand there", " Follow-up: Look here\n ↳ Alt+Up to edit all queued messages\n")).toBe("delivered");
+  // Pi's line shows its last rows only, and Codex the first three of what waits, as they were typed
+  const list = `Fix these files:\n${["a", "b", "c", "d"].map((name) => `- src/server/${name}.ts`).join("\n")}`, code = `왜 안 돼?\n\`\`\`js\n${"  use((x) => {\n".repeat(6)}\`\`\``;
+  expect(await sends("pi", (words) => inPi(words.split("\n").slice(-7).join("\n")), code, ` Follow-up: 왜 안 돼?\n`)).toBe("delivered");
+  expect(await sends("codex", (words) => words ? codex!.replace("Ask Codex to do anything", `\x1b[0m${words}`) : codex!, list, `  ↳ ${list.split("\n").slice(0, 3).join("\n    ")}\n    …\n`)).toBe("delivered");
   // what is gone from the line and nowhere else is not known to be taken
   expect(await sends("claude", inClaude, "Use `add`", "")).toBe("unclear");
 }, 20_000);
