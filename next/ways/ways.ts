@@ -1521,6 +1521,8 @@ export const WAYS: Ways = {
 
   "a folder has its worktrees under it and no agents, and speaks for those that are folded away": { async walk({ page, pc, open }) {
     await open("/next/");
+    // with nothing open below it the list of a phone takes all the width
+    await until(async () => (await page.locator(".list").boundingBox())?.width === 390);
     const row = (name: string): Locator => page.locator(".workspace a", { hasText: name });
     await see(row("brave-valley"));
     equal(await page.locator(".workspace").getByText(/재고 세기|로그|환불 단추/).count(), 0);
@@ -3187,6 +3189,33 @@ export const WAYS: Ways = {
     while (await line.count() > 0) { await line.getByRole("button", { name: /^Turn/ }).tap({ timeout: 1_000 }).catch(() => {}); await Bun.sleep(200); }
     deepEqual(told.slice(1), ["DELETE https://push.example/1", "PUT https://push.example/2"]);
     equal(await page.getByRole("button", { name: "Turn alerts on again" }).count(), 0);
+  } },
+
+  "a press on a button counts though its menu comes in the middle of it": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
+    let bring = (): void => {};
+    const asked = new Promise<void>((done) => { bring = done; });
+    await page.context().route(({ pathname }) => /\/assets\/menu-(?!words)/.test(pathname), async (route) => { await asked; await route.continue(); });
+    // the page is not all there before its menu is
+    const opened = open("/next/pane/export");
+    const pcs = page.getByRole("button", { name: "PCs: 쓰래드리퍼" });
+    // one that ended elsewhere just before counts for nothing
+    await pcs.hover();
+    await page.mouse.down();
+    await page.mouse.move(700, 300);
+    await page.mouse.up();
+    await pcs.hover();
+    await page.mouse.down();
+    bring();
+    await opened;
+    await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd }) => /\\/assets\\/menu-(?!words)/.test(name) && responseEnd > 0)`));
+    await Bun.sleep(600);
+    await page.mouse.up();
+    await see(page.getByRole("menuitem", { name: "맥미니" }));
+    // and one that comes later opens and closes it as ever
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("menuitem", { name: "맥미니" }));
+    await pcs.click();
+    await see(page.getByRole("menuitem", { name: "맥미니" }));
   } },
 
   "what somebody turned off is not told": { async walk({ page, pc, open }) {
