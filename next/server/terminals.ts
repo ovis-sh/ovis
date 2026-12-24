@@ -319,8 +319,9 @@ export class Terminals {
         delete room.typist;
         void room.terminal.then((terminal) => paint(room, terminal), () => {});
       }
-      // the last who sized it was perhaps this very page, before it was loaded again
-      const next = room.sizing.length === 1 && room.sizing[0] === place ? [...room.places].findLast(({ waits }) => waits) : undefined;
+      // who had it only as long as nobody else did was perhaps this very page, before it was loaded again
+      const next = place.alone && room.sizing.length === 1 && room.sizing[0] === place
+        ? [...this.#viewers.values()].findLast(({ wire, place }) => wire && place?.room === room && place.waits)?.place : undefined;
       if (next) {
         next.sizes = true;
         room.sizing.unshift(next);
