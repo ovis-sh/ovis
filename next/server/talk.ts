@@ -71,11 +71,11 @@ function shown(screen: string, words: string, taken = false): number[] {
   return [head(words), tail(words), /\[(?:paste|image)/i].map((part) => all.split(part).length)
     .concat(letters === null ? [] : [mine.slice(0, 40), mine.slice(-40)].map((part) => letters.split(part).length));
 }
-/** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. Behind "!" the agent runs them as a command. */
+/** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. Behind a "!" that is not of `words` the agent runs them as a command. */
 function rows(screen: string, words: string): [hold: number, begin: number] {
-  const first = squeezed(words.split("\n").find(squeezed) ?? "").slice(0, 10);
+  const first = squeezed(words.split("\n").find(squeezed) ?? "").slice(0, 10), folded = /^\s*!|!\[/.test(words) ? /!?\[(?:paste|image)/i : /\[(?:paste|image)/i;
   const before = Bun.stripANSI(screen).split("\n").map(squeezed).flatMap((row) => {
-    const at = [row.indexOf(first), row.search(/\[(?:paste|image)/i)].filter((found) => found >= 0);
+    const at = [row.indexOf(first), row.search(folded)].filter((found) => found >= 0);
     return at.length ? [row.slice(0, Math.min(...at))] : [];
   });
   return [before.length, before.filter((row) => !/[\p{L}\p{N}!]/u.test(row)).length];
@@ -256,7 +256,12 @@ export class Talk {
     const rows = look.agent!.written!(look.screen)!.split("\n").length;
     // to an empty line both do nothing, and to a dialog neither
     for (const key of ["ctrl+u", "ctrl+k"]) for (let at = 0; at < 2 * rows; at++) await this.#press(pane, key, access);
-    return (await this.#see(pane, (now) => !now || now.question !== null || line(now) === "empty", 2, DRAWN_MS)).look;
+    const settled = async (): Promise<Look | null> => (await this.#see(pane, (now) => !now || now.question !== null || line(now) === "empty" || draftIn(now) === "!", 2, DRAWN_MS)).look;
+    const left = await settled();
+    if (!left || draftIn(left) !== "!") return left;
+    // the sign of Codex' shell, which only this takes out
+    await this.#press(pane, "backspace", access);
+    return settled();
   }
 
   /** Takes another model or effort, with the program's own words at its own line, and only while it rests. */
