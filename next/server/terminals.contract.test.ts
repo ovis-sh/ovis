@@ -521,6 +521,32 @@ it.skipIf(!core.here)("herdr-core: tells a program that asks the colours and the
   two.leave();
 }, 30_000);
 
+for (const [at, { name, here, start }] of [LIVE[0], LIVE_ON_WINDOWS].entries()) it.skipIf(!here)(`${name}: shows what is in reverse in the colours of who looks, also where a window of herdr told its own, and a program's colours as they are`, async () => {
+  await using live = await start();
+  const pane = await live.open(live.root, ["sh"]), one = look(new Terminals(live.runtime, new Turns()), pane, { fit: "always" });
+  await one.size();
+  const own = "38;2;1;2;3;48;2;4;5;6m", blank = "38;2;3;2;1;48;2;6;5;4m";
+  const draws = async (letter: string): Promise<void> => {
+    one.type(`clear; printf '\\033[7m${letter}\\033[0;1m\\033[7m${letter}\\033[0;${own}${letter}\\033[${blank}   \\033[0m\\n'\r`);
+    await until(() => one.text.includes(`\x1b[0;7m${letter}`) && one.text.includes(`\x1b[0;1;7m${letter}`));
+    // by now it is known what the others are
+    await Bun.sleep(300);
+    expect(one.text).toContain(`${own}${letter}`);
+    expect(one.text).toContain(blank);
+  };
+  await draws("a");
+  const told = [`1e1e/1e1e/2e2${at}`, `cdcd/d6d6/f4f${at}`];
+  const window = Bun.spawn([HERDR!, "--session", "next"], { env: live.env, terminal: { cols: 90, rows: 30, data(terminal, data) {
+    for (const [i, color] of [told[1], told[0]].entries()) if (Buffer.from(data).includes(`\x1b]1${i};?`)) terminal.write(`\x1b]1${i};rgb:${color}\x1b\\`);
+  } } });
+  await until(() => live.runtime.watched(pane));
+  await draws("b");
+  window.kill();
+  await window.exited;
+  await draws("c");
+  one.leave();
+}, 60_000);
+
 for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: gives a pane back its size when a window of herdr is opened, unless the size is wanted whoever looks`, async () => {
   await using live = await start();
   const terminals = new Terminals(live.runtime, new Turns()), query = { columns: "50", rows: "20", fit: "alone" } as const;

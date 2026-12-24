@@ -14,7 +14,7 @@ it("cuts a long paste in no letter and at no line's end in two", () => {
 it("types a text as a paste where it is longer than what herdr keeps, unless that would lose it", async () => {
   const got: string[] = [];
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 80, rows: 24 }), place: async () => "", arrow: async () => {},
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "", screen: async () => "", arrow: async () => {},
     hold: (_, __, took) => {
       queueMicrotask(() => took("\x1b[?2026h\x1b[?2026l"));
       return { over: new Promise(() => {}), type(bytes) { got.push(Buffer.from(bytes).toString("latin1")); }, size() {}, paint() {}, leave() {}, kill() {} };
@@ -33,7 +33,7 @@ it("presses an arrow by its name once what was typed before it is through, and l
   const got: string[] = [];
   let typed = 0, soonest = Infinity;
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 80, rows: 24 }), place: async () => "",
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "", screen: async () => "",
     arrow: async (name) => { soonest = Math.min(soonest, Date.now() - typed); await Bun.sleep(5); got.push(name); },
     hold: (_, __, took) => {
       queueMicrotask(() => took("\x1b[?2026h\x1b[?2026l"));
@@ -68,7 +68,7 @@ it("is over for who looks where herdr cannot hold it again, so that they come ag
   let holds = 0;
   const over = Promise.withResolvers<void>(), ended = Promise.withResolvers<string | undefined>();
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 80, rows: 24 }), place: async () => "another", arrow: async () => {},
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "another", screen: async () => "", arrow: async () => {},
     hold: () => {
       if (holds++) throw new Error("no such program");
       return { over: over.promise, type() {}, size() {}, paint() {}, leave: over.resolve, kill() {} };
@@ -84,7 +84,7 @@ it("does not take a change of some cells for the whole screen", async () => {
   const told: string[] = [];
   let print!: (screen: string) => void;
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 4, rows: 2 }), place: async () => "", arrow: async () => {},
+    size: async () => ({ columns: 4, rows: 2 }), place: async () => "", screen: async () => "", arrow: async () => {},
     hold: (_, __, took) => {
       print = (screen) => took(Buffer.from(`\x1b[?2026h${screen}\x1b[?2026l`).toString("latin1"));
       return { over: new Promise(() => {}), type() {}, size() {}, paint() {}, leave() {}, kill() {} };
@@ -102,7 +102,7 @@ it("does not say that herdr has what was typed where herdr then lets nobody in",
   const over = Promise.withResolvers<void>();
   let got = 0, pressed = 0;
   const terminal = await herdrTerminal({
-    size: async () => ({ columns: 80, rows: 24 }), place: async () => "", arrow: async () => { pressed++; },
+    size: async () => ({ columns: 80, rows: 24 }), place: async () => "", screen: async () => "", arrow: async () => { pressed++; },
     // a program that is slow to answer reads its input all the same
     hold: () => ({ over: over.promise, type() { got++; setTimeout(over.resolve, 100); }, size() {}, paint() {}, leave() {}, kill() {} }),
   }, null, false);

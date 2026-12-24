@@ -52,6 +52,8 @@ export interface Asked {
   size(): Promise<Grid>;
   /** Changes when herdr's window gives the pane another place. */
   place(): Promise<string>;
+  /** What stands in it now, with its styles. */
+  screen(): Promise<string>;
   /** Presses an arrow, and shows the end of the pane as anything typed does. */
   arrow(name: string): Promise<unknown>;
 }
@@ -61,6 +63,26 @@ const ARROWS: ReadonlyMap<string, string> = new Map([["\x1b[A", "up"], ["\x1b[B"
 const PASTES = "\x1b[200~", PASTED = "\x1b[201~";
 /** What is typed is cut at these. */
 const MARKS = new RegExp(`(${"\x1b"}\\[(?:20[01]~|[A-D]))`);
+
+/**
+ * herdr writes a cell in reverse with its colours put in, and has none for those of the terminal itself but what its last
+ * window told it, or black on white: on a page with other ones the cursor Claude Code draws cannot be seen. Such pairs go
+ * back to plain reverse. Which they are is seen where one stands on a screen that says itself what is in reverse.
+ */
+const REVERSED = new Set(["0;0;0|255;255;255"]);
+/** So long before and after it is read a screen has to stand still, to be the one an update left. */
+const STILL_MS = 40;
+const PAIR = new RegExp(`(${"\x1b"}\\[0(?:;[1-9](?::\\d)?)*);38;2;(\\d+;\\d+;\\d+);48;2;(\\d+;\\d+;\\d+)m`, "g"), STYLES = new RegExp(`(?:${"\x1b"}\\[[\\d;:]*m)+`, "g");
+/** Of the pairs that were just drawn on `screen`, those of a program's own, and the one that stands for plain reverse. */
+export function pairsOn(screen: string, pairs: readonly string[]): { own: string[]; reversed: string | undefined } {
+  const styles = [...new Set(screen.match(STYLES))].map((all) => all.slice(all.lastIndexOf("\x1b[0m") + 1)), isReverse = (style: string): boolean => style.includes("[7m");
+  const own = pairs.filter((pair) => {
+    const [ink, ground] = pair.split("|");
+    return styles.some((style) => isReverse(style) ? style.includes(`38;2;${ground}m`) || style.includes(`48;2;${ink}m`) : style.includes(`38;2;${ink}m`) && style.includes(`48;2;${ground}m`));
+  });
+  const others = pairs.filter((pair) => !own.includes(pair));
+  return { own, reversed: others.length === 1 && styles.some((style) => isReverse(style) && !/\[(?:[34]|9|10)\d/.test(style)) ? others[0] : undefined };
+}
 
 /** herdr makes no terminal smaller. */
 const least = ({ columns, rows }: Grid): Grid => ({ columns: Math.max(4, columns), rows: Math.max(2, rows) });
@@ -141,7 +163,34 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       if (stack !== "<") modes.set(name, mode);
     }
   };
-  const show = (update: string, says?: Grid & { whole: boolean }): void => {
+  /** The pairs of colours in the last update that may be such, and those that were a program's own. */
+  let unknown: ReadonlySet<string> = new Set(), still: ReturnType<typeof setTimeout> | undefined;
+  const owned = new Set<string>();
+  const plain = (update: string): string => {
+    clearTimeout(still);
+    const pairs = unknown = new Set<string>();
+    const all = update.replace(PAIR, (style, before: string, ink: string, ground: string) => {
+      const pair = `${ink}|${ground}`;
+      if (REVERSED.has(pair)) return `${before};7m`;
+      if (!owned.has(pair)) pairs.add(pair);
+      return style;
+    });
+    if (pairs.size > 0) still = setTimeout(() => void learn(pairs), STILL_MS);
+    return all;
+  };
+  const learn = async (pairs: ReadonlySet<string>): Promise<void> => {
+    const screen = await asked.screen().catch(() => "");
+    await Bun.sleep(STILL_MS);
+    if (over || pairs !== unknown) return;
+    const { own, reversed } = pairsOn(screen, [...pairs]);
+    for (const pair of own) owned.add(pair);
+    if (!reversed) return;
+    REVERSED.add(reversed);
+    for (const state of readers.values()) state.waits = true;
+    paint();
+  };
+  const show = (painted: string, says?: Grid & { whole: boolean }): void => {
+    const update = plain(painted);
     ready.resolve();
     letIn.resolve(true);
     keep(update);
@@ -304,6 +353,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   const looking = setInterval(() => void seePlace(), LOOK_MS);
   const stop = (): void => {
     clearInterval(looking);
+    clearTimeout(still);
     clearTimeout(again);
   };
 
