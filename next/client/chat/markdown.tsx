@@ -1,7 +1,8 @@
 import { CircleDot, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Info, Lightbulb, type LucideIcon, MessageSquareWarning, OctagonAlert, TriangleAlert } from "lucide-react";
-import { Marked, type Token, type Tokens } from "marked";
+import { Marked, type Token, Tokenizer, type Tokens } from "marked";
 import cjkFriendly from "marked-cjk-friendly";
 import { createContext, Fragment, memo, type ReactNode, useContext } from "react";
+import { addressIn } from "../../../packages/terminal/webAddress.ts";
 import { later } from "../later.ts";
 import { withoutPart } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
@@ -11,7 +12,10 @@ import { t } from "./words.ts";
 import { formulas } from "./formula.ts";
 
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
-const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas });
+const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas, tokenizer: { url(rest) {
+  const written = /^(?:https?:\/\/|www\.)[^\s<]+/i.exec(rest)?.[0];
+  return written ? Tokenizer.prototype.url.call(this, addressIn(written)) : false;
+} } });
 
 // what draws comes with the first thing to draw, and until then its text stands there
 const useShots = later(() => import("./shots.tsx"));
@@ -133,8 +137,8 @@ function Image({ href, label, children }: { href: string; label: string; childre
 }
 
 /** `written`: its words, where they are nothing but words. */
-function Link({ href, written, children }: { href: string; written?: string | undefined; children: ReactNode }) {
-  const address = useContext(BoxAddress);
+function Link({ href: named, written, children }: { href: string; written?: string | undefined; children: ReactNode }) {
+  const address = useContext(BoxAddress), page = `http://${named}`, href = isLocalPage(page) ? page : named;
   if (useContext(Within)) return children;
   if (!/^(?:https?:|mailto:)/i.test(href)) return <OfThePc path={href}>{children}</OfThePc>;
   const box = isLocalPage(href) ? address(href) : null;

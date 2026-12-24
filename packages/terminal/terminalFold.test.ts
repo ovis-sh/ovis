@@ -89,6 +89,7 @@ describe("the folded view of a mirrored grid", () => {
     expect(webLinkAt(text, text.length - 1)?.url).toBe("http://x.y");
     const wiki = "(see https://en.wikipedia.org/wiki/Function_(mathematics)).";
     expect(webLinkAt(wiki, 10)?.url).toBe("https://en.wikipedia.org/wiki/Function_(mathematics)");
+    expect(webLinkAt("https://example.com/pull/7907에서 봅니다", 10)?.url).toBe("https://example.com/pull/7907");
   });
 
   test("a folded row's character is found in its grid column, past wide glyphs and the cells they cover", () => {

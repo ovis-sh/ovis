@@ -990,6 +990,18 @@ export const WAYS: Ways = {
     await see(page.getByText("5 <br> 6"));
   } },
 
+  "an address in a reply ends before the Korean or Japanese right behind it, and one of this PC opens without its http": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const its = (address: string): string => `/next/pane/pay/web/${encodeURIComponent(address)}`, github = "https://github.com/ovis-sh/ovis/pull/7907", wiki = "https://ko.wikipedia.org/wiki/한글";
+    pc.another("pay", talk({ type: "text", text: `${github}에서 봅니다.\n\nhttp://localhost:3000/에서 봅니다.\n\nhttps://example.com/guide。次に\n\n${wiki}\n\n[페이지](localhost:17994)` }));
+    await open();
+    const link = (name: string | RegExp): Locator => page.locator("a.web", { hasText: name });
+    await see(link("페이지"));
+    for (const [name, to] of [["ovis-sh/ovis#7907", github], ["localhost:3000", its("http://localhost:3000/")], ["guide", "https://example.com/guide"], ["wikipedia", wiki], ["페이지", its("http://localhost:17994")]] as const)
+      equal(await link(name).getAttribute("href"), to);
+    await see(page.getByText("ovis-sh/ovis#7907에서 봅니다."));
+  } },
+
   "a tap on a message shows its time, and a second hides it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
