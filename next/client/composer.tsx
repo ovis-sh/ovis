@@ -152,7 +152,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   }, [content]);
   const range = asked && (asked.question.options.length > 1 ? `1–${asked.question.options.length}` : "1");
   const hint = !asked ? t.messageTo(pane.agent ? shortOf(pane.agent) : t.terminal) : asked.question.options.length === 0 ? t.typeAnswer
-    : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
+    : !asked.question.prose ? asked.question.write ? t.typeAnswer : t.answerAbove : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
 
   /** When something was sent: a double tap does so once, also where another chip or the way to stop has come under the finger. */
   const tapped = useRef(0);
@@ -161,6 +161,8 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     if ((answered && !isTrouble(answered)) || !field.value.trim()) return;
     // begun before the question came, or put here to be mended: it is a message, and no answer to it
     if (drafts.of(draftKey).to !== question.id) return setRefused(t.why.question);
+    // a stray number lets an agent do nothing: only what somebody presses on the card does
+    if (!question.prose && (picked || !question.write)) return setRefused(t.allowsNothing);
     if (!picked && !question.write) return setRefused(t.chooseFirst(range!));
     tapped.current = Date.now();
     answer(picked ?? [], picked ? null : field.value.trim());

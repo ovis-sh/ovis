@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, unsaidUnder, upTo } from "../screen.ts";
+import { asProse, type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, unsaidUnder, upTo } from "../screen.ts";
 
 /**
  * Claude Code draws all its dialogs alike since 2.1.340, and this reads that one form: a rule across the pane, what it is
@@ -124,7 +124,7 @@ function asked(on: Omit<Dialog, "asked">, head: readonly string[][], onSubmit: b
   return {
     ...on, cursor: onSubmit ? rows.length : on.cursor, write: rows.length - 1, submit: many ? rows.length : null,
     asked: {
-      text: head.map((part) => joined(part)).join("\n\n"), about: null, many, write: true,
+      text: head.map((part) => asProse(part)).join("\n\n"), about: null, many, write: true, prose: true,
       options: rows.slice(0, -1).map(({ label, more }, at) => ({ id: String(at + 1), label: label.replace(/ +✔$/, ""), detail: joined(more) || null })),
     },
   };

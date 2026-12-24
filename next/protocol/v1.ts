@@ -168,6 +168,8 @@ export const Question = z.object({
   many: z.boolean(),
   /** An answer in one's own words is possible. */
   write: z.boolean(),
+  /** The agent asks it in words of its own, as Markdown, and no answer allows it anything. */
+  prose: z.optional(z.literal(true)),
   /** What the terminal shows of a dialog that cannot be read. `id` is another one whenever that is, but for a time that runs on: the question stays the same one while somebody moves in it. */
   screen: z.optional(z.object({ id, text: z.string() })),
 });

@@ -3,7 +3,8 @@ import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, 
 import type { Detail, Entry } from "../../protocol/v1.ts";
 import { nameOf, SIGNS } from "../box/files.ts";
 import { broken } from "../broken-words.ts";
-import { answerOf, saidOf } from "../card.tsx";
+import { saidOf } from "../card.tsx";
+import { copyTold } from "../copy.ts";
 import { Held } from "../held.tsx";
 import { later } from "../later.ts";
 import { isOpen, isTrouble, type Sent } from "../outbox.ts";
@@ -11,6 +12,7 @@ import { useNow } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { spent } from "../words.ts";
 import { t } from "./words.ts";
+import { answerOf } from "./card.tsx";
 import { BoxAddress } from "./linked.tsx";
 import { Markdown } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
@@ -214,12 +216,13 @@ export interface Acts { forget(sent: Sent): void; /** The record has it, as this
 
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;
-  const { about, text } = sent.what.question;
-  const bad = isTrouble(sent), Sign = bad ? X : Check;
+  const { about, text, prose, screen } = sent.what.question;
+  // a yes to something that is over allows nothing any more, and must not be taken for one to something else
+  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), late = bad && !screen && (prose || sent.what.text);
   return (
     <div className="answered px-1 text-sm text-dim">
-      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{[answerOf(sent.what), about?.trim().split("\n").at(-1) || text].filter(Boolean).join(" · ")}</span></p>
-      {sent.state !== "delivered" && <p className={bad ? "text-blocked" : ""} role="status">{saidOf(sent)}{bad && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}</p>}
+      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{[answer, about?.trim().split("\n").at(-1) || text].filter(Boolean).join(" · ")}</span></p>
+      {sent.state !== "delivered" && <p className={bad ? "text-blocked" : ""} role="status">{saidOf(sent)}{late && act.again && <button type="button" className={DO} onClick={() => act.again!(sent)}>{t.asMessage}</button>}{late && <button type="button" className={DO} onClick={() => void copyTold(answer, "text")}>{t.copy}</button>}{bad && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}</p>}
     </div>
   );
 }

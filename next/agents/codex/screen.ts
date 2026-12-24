@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { cells, joined, linesOf, numbered, paragraphs, parted, type Row, showsText, unsaidUnder } from "../screen.ts";
+import { asProse, cells, joined, linesOf, numbered, paragraphs, parted, type Row, showsText, unsaidUnder } from "../screen.ts";
 
 /**
  * Codex puts a dialog in the place of its input line: a title out of a few, what it is about, numbered answers with `›`
@@ -51,13 +51,13 @@ function dialogOn(screen: Screen): Dialog | null {
   const told = about.map((part) => part.filter((line) => !CUT.test(line)).map((line) => line.slice(2)).join("\n")).filter(Boolean).join("\n\n") || null;
 
   if (/^ {2}Question/.test(title[0]!)) {
-    const words = [...title.slice(1), ...about.flat()], options = columns(rows, pane);
+    const words = [title.slice(1), ...about].filter((part) => part.length > 0), options = columns(rows, pane);
     const open = /^tab or esc/i.test(keys);
     if (!options || words.length === 0 || options.at(-1)!.label !== "None of the above" || (typed.length > 0) !== open || (open && !/^ {2}› /.test(typed[0]!))) return null;
     const count = /^ {2}(Question \d+\/(?!1\b)\d+)/.exec(title[0]!)?.[1];
     return {
       ...on, write: rows.length - 1, note: open ? [typed[0]!.slice(4), ...typed.slice(1)] : null,
-      asked: { text: joined(words), about: count ?? null, many: false, write: true, options: options.slice(0, -1) },
+      asked: { text: words.map((part) => asProse(part)).join("\n\n"), about: count ?? null, many: false, write: true, prose: true, options: options.slice(0, -1) },
     };
   }
   if (typed.length > 0) return null;

@@ -58,6 +58,13 @@ export function joined(lines: readonly string[], columns = Infinity): string {
   return text;
 }
 
+/** The same for words an agent wrote as Markdown: each point of a list, which nobody wraps a line at, begins one. */
+export function asProse(lines: readonly string[], columns?: number): string {
+  const said = lines.filter((line) => line.trim()), edge = Math.min(...said.map((line) => line.search(/\S/))), parts: string[][] = [];
+  for (const line of said) if (parts.length === 0 || /^\s*(?:[-*+•]|\d{1,3}[.)])\s+\S/.test(line)) parts.push([line]); else parts.at(-1)!.push(line);
+  return parts.map((part) => " ".repeat(part[0]!.search(/\S/) - edge) + joined(part, columns)).join("\n");
+}
+
 /** Lines a terminal wrapped at `columns`, as they were before: a line goes on where the next one's first word had no room. */
 export function unwrapped(lines: readonly string[], columns: number): string[] {
   const whole: string[] = [];

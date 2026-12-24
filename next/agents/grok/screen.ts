@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { type Cell, cells, joined, linesOf, showsText, unsaidUnder } from "../screen.ts";
+import { asProse, type Cell, cells, joined, linesOf, showsText, unsaidUnder } from "../screen.ts";
 
 /** The last line of the screen names the keys, and by that who has them: the line to write on, or a card over it. */
 const footOf = (lines: readonly string[]): string => (lines.findLast(Boolean) ?? "").trim();
@@ -99,7 +99,7 @@ function form({ rows, texts, columns, foot }: Card): Dialog | null {
   if (options.length === 0 || (writing ? many || !own[0]!.startsWith("❯") : own.some((line, at) => line !== (at === 0 ? "Type your answer here" : "")))) return null;
   const cut = options.some(({ label, detail }) => label.endsWith("…") || detail?.endsWith("…"));
   return {
-    asked: { text: joined(texts.slice(0, from), columns), about: null, ...cut ? { cut } : {}, many, write: !many, options },
+    asked: { text: asProse(texts.slice(0, from), columns), about: null, ...cut ? { cut } : {}, many, write: !many, prose: true, options },
     keys: options.map((_, at) => KEYS[at]!), marked, own: writing ? own.map((line) => line.replace(/^❯/, "").trim()).filter(Boolean) : null, parked, page,
   };
 }

@@ -1,6 +1,6 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
 import * as pi from "../pi/screen.ts";
-import { joined, linesOf } from "../screen.ts";
+import { asProse, joined, linesOf } from "../screen.ts";
 
 /** OmO is pi with a form of its own for what it asks: a page for each question, and one to hand all answers in. */
 interface Form { asked: Asked; ticks: boolean[]; cursor: number; own: string | null; page: string; columns: number }
@@ -46,7 +46,7 @@ function formOn(screen: Screen): Form | null {
   if (many && left) return null;
   return {
     asked: {
-      text: joined(body.slice(0, first), columns), about: null, many, write: !many,
+      text: asProse(body.slice(0, first), columns), about: null, many, write: !many, prose: true,
       options: rows.map(({ detail }, at) => ({ id: String(at + 1), label: labels[at]!.replace(/ ✓$/, ""), detail: joined(detail, columns) || null })),
     },
     ticks: labels.map((label) => label.endsWith(" ✓")), cursor: body[last]!.startsWith(" →") ? rows.length : rows.findIndex(({ pointer }) => pointer),

@@ -20,9 +20,8 @@ export const words = {
   needYou: (n: number) => n === 1 ? "1 needs you" : `${n} need you`,
   // the note on top
   news: "News from other panes", yes: "Yes", no: "No", view: "View", others: (n: number) => `${n} more`,
-  // the question card
-  recommended: "Recommended", grants: { once: "This time only", always: "Keep allowing", deny: "Deny" }, orOwnWords: "Or type your own answer",
-  wholeQuestion: "Whole question", answerInTerminal: "Ovis cannot read this dialog. Answer it in the terminal.", unreadable: "Ovis cannot read this dialog.", ownWords: "Say it in your own words", submit: "Send answer",
+  // a question
+  answerInTerminal: "Ovis cannot read this dialog. Answer it in the terminal.", unreadable: "Ovis cannot read this dialog.",
   sending: "Sending…", waitsForConnection: "No connection. Goes out as soon as there is one, within 15 minutes.",
   answerGone: "Too late: the question was gone. Nothing was typed.", answerUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.",
   answerExpired: "No connection for 15 minutes, so this answer was dropped. If the question is still there, answer it again.", answerRefused: "Not answered. Nothing was typed.", dismiss: "Dismiss",

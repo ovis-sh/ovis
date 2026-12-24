@@ -173,6 +173,7 @@ export const WAYS: Ways = {
   } },
 
   "an answer can also be typed, by its number": { async walk({ page, pc, open }) {
+    pc.put(inWords());
     await open();
     await see(card(page));
     await Bun.sleep(700);
@@ -190,7 +191,7 @@ export const WAYS: Ways = {
     await gone(card(page));
     deepEqual(pc.typed, ["pay answers q1: 2"]);
     // the card shows what is on its way, wherever it was given
-    pc.put({ ...push(), id: "q2", many: true });
+    pc.put(inWords({ id: "q2", many: true }));
     pc.delayMs = 1_000;
     await see(card(page));
     await Bun.sleep(700);
@@ -198,11 +199,118 @@ export const WAYS: Ways = {
     await see(card(page).locator(".option[aria-pressed=true]").nth(1));
   } },
 
+  "nothing typed in the box allows an agent anything": { async walk({ page, pc, open }) {
+    await open();
+    await see(card(page));
+    await Bun.sleep(700);
+    for (const words of ["1", "go on"]) {
+      await write(page, words);
+      await see(page.getByText("Not sent: nothing typed here allows anything. Answer on the card above."));
+      equal(await box(page).inputValue(), words);
+      await box(page).fill("");
+      await gone(page.getByText("Not sent: nothing typed here allows anything."));
+    }
+    // nor where it takes other words than yes and no
+    pc.gone("question:q1");
+    pc.put({ ...push("q2"), write: true });
+    await see(card(page).getByRole("textbox"));
+    await Bun.sleep(700);
+    await write(page, "1");
+    await see(page.getByText("Not sent: nothing typed here allows anything."));
+    deepEqual(pc.typed, []);
+    await write(page, "only on a branch");
+    await gone(card(page));
+    deepEqual(pc.typed, ["pay answers q2: only on a branch"]);
+  } },
+
+  "a question that an agent asks in its own words is shown as those are": { async walk({ page, pc, open }) {
+    pc.put(inWords({ text: "Which **database** should it use?\n\n- It must run on *one* machine\n- It must keep `backups`", options: [{ id: "1", label: "Postgres (Recommended)", detail: "The one the **rest** runs." }, { id: "2", label: "`SQLite`", detail: null }] }));
+    await open();
+    await see(card(page).locator("strong", { hasText: "database" }));
+    deepEqual(await card(page).locator("li").allInnerTexts(), ["It must run on one machine", "It must keep backups"]);
+    await see(option(page, 1).locator("strong", { hasText: "rest" }));
+    await see(option(page, 2).locator("code", { hasText: "SQLite" }));
+    doesNotMatch(await card(page).innerText(), /[*`]/);
+    // folded it is its first line
+    await card(page).getByRole("button", { name: "Whole question" }).tap();
+    ok((await card(page).boundingBox())!.height < 90);
+    // a command is what it is, to the letter
+    pc.gone("question:q1");
+    pc.put({ ...push("q2"), about: "rm -rf **/*.log `pwd`" });
+    await see(card(page).getByText("rm -rf **/*.log `pwd`"));
+  } },
+
+  "what was begun on a card is there after a look elsewhere, and goes into the box once the question is gone": { async walk({ page, pc, open }) {
+    pc.put(inWords({ write: true, many: true }));
+    await open();
+    const own = card(page).getByRole("textbox");
+    await tap(option(page, 2));
+    await own.fill("and the invoices");
+    await page.getByRole("link", { name: "Terminal", exact: true }).tap();
+    await gone(card(page));
+    await page.getByRole("link", { name: "Chat", exact: true }).tap();
+    equal(await own.inputValue(), "and the invoices");
+    equal(await option(page, 2).getAttribute("aria-pressed"), "true");
+    await written(page);
+    await elsewhere(page, open);
+    equal(await box(page).inputValue(), "");
+    await open("/next/pane/pay");
+    equal(await own.inputValue(), "and the invoices");
+    equal(await box(page).inputValue(), "");
+    // it is not gone while it is only not drawn
+    pc.gone("question:q1");
+    await gone(card(page));
+    pc.put(inWords({ write: true, many: true }));
+    await see(card(page));
+    equal(await own.inputValue(), "and the invoices");
+    // another one: what was written for the last is no answer to it
+    pc.gone("question:q1");
+    pc.put(inWords({ id: "q2", write: true }));
+    await until(async () => await box(page).inputValue() === "and the invoices");
+    equal(await own.inputValue(), "");
+    await Bun.sleep(700);
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await see(page.getByText("Not sent: a question waits for an answer."));
+    deepEqual(pc.typed, []);
+    // what was sent is not there twice
+    await box(page).fill("");
+    await own.fill("the small one");
+    await tap(card(page).getByRole("button", { name: "Send answer" }));
+    await gone(card(page));
+    await Bun.sleep(1_500);
+    equal(await box(page).inputValue(), "");
+    deepEqual(pc.typed, ["pay answers q2: the small one"]);
+  } },
+
+  "an answer that came too late goes as a message, with its question, or is copied": { async walk({ page, pc, open }) {
+    await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { globalThis.taken = text; } } })");
+    pc.put(inWords({ text: "Which parts?\n\n- first", write: true, many: true }));
+    pc.next = (request) => { pc.gone("question:q1"); return { request, result: "gone", now: null }; };
+    await open();
+    await tap(option(page, 1));
+    await card(page).getByRole("textbox").fill("and the invoices");
+    await card(page).getByRole("button", { name: "Send answer" }).tap();
+    const late = page.locator(".answered");
+    await see(late.getByText("Too late: the question was gone. Nothing was typed."));
+    await late.getByRole("button", { name: "Copy" }).tap();
+    await until(async () => await page.evaluate("globalThis.taken") === "Cart, and the invoices");
+    await late.getByRole("button", { name: "Send as a message" }).tap();
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay gets > Which parts?\n> \n> - first\n\nCart, and the invoices"]);
+    await gone(late);
+    // a yes that was meant for something else is none to what the agent does now
+    pc.next = (request) => { pc.gone("question:q2"); return { request, result: "gone", now: null }; };
+    pc.put(push("q2"));
+    await tap(option(page, 1));
+    await see(late.getByRole("button", { name: "Dismiss" }));
+    equal(await late.getByRole("button").count(), 1);
+  } },
+
   "a message begun before the question is no answer to it, nor an answer a message once the question is gone": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
     await box(page).fill("1");
-    pc.put({ ...push(), write: true });
+    pc.put(inWords({ write: true }));
     await see(card(page));
     await Bun.sleep(700);
     await page.getByRole("button", { name: "Send", exact: true }).tap();
@@ -214,7 +322,7 @@ export const WAYS: Ways = {
     await write(page, "2");
     await gone(card(page));
     deepEqual(pc.typed, ["pay answers q1: 2"]);
-    pc.put({ ...push(), id: "q2", write: true });
+    pc.put(inWords({ id: "q2", write: true }));
     await see(card(page));
     await box(page).fill("the second one");
     pc.gone("question:q2");
@@ -4749,6 +4857,8 @@ function asks(pc: ScriptedPc, pane: string, more: Partial<Question> = {}): void 
   pc.gone(...[...pc.entities].flatMap(([key, entity]) => entity.kind === "question" && entity.pane === pane ? [key] : []));
   pc.put({ ...push(id), pane, ...more });
 }
+/** What an agent asks in words of its own; `push` is what it wants to be allowed. */
+const inWords = (more: Partial<Question> = {}): Question => ({ ...push(), text: "Which parts?", about: null, prose: true, options: ["Cart", "Search", "Checkout"].map((label, at) => ({ id: String(at + 1), label, detail: null })), ...more });
 const card = (page: Page): Locator => page.getByRole("region", { name: "Question" });
 const option = (page: Page, nth: number): Locator => card(page).locator(".option").nth(nth - 1);
 export const box = (page: Page): Locator => page.locator(".composer textarea");

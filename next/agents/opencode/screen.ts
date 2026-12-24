@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { type Cell, cells, joined, linesOf, numbered, paragraphs, showsText, unwrapped } from "../screen.ts";
+import { asProse, type Cell, cells, joined, linesOf, numbered, paragraphs, showsText, unwrapped } from "../screen.ts";
 
 /** A question, and how it stands. `null` in the place of a key: this answer cannot be given with keys. */
 interface Dialog { asked: Asked; ticks: boolean[]; own: string[] | null; page: string; keys: (string | null)[] }
@@ -75,9 +75,9 @@ function form(parts: string[][], columns: number): Dialog | null {
   const last = rows.at(-1)!, write = last.label === OWN || writing;
   if (write) rows.pop();
   const texts = rows.map(({ label, more }) => unwrapped([label, ...more], columns - (many ? 13 : 9)));
-  const lines = head.map((part) => joined(part, columns - 6)), text = lines.pop()!;
+  const text = head.map((part) => asProse(part, columns - 6)).join("\n\n");
   return {
-    asked: { text, about: lines.join("\n\n") || null, many, write, options: options(texts.map(([label]) => label!), texts.map(([, ...detail]) => joined(detail) || null)) },
+    asked: { text, about: null, many, write, prose: true, options: options(texts.map(([label]) => label!), texts.map(([, ...detail]) => joined(detail) || null)) },
     ticks: rows.map(({ taken }) => taken), own: !writing ? null : last.label === OWN && last.more.length === 0 ? [] : [last.label, ...last.more],
     page: [...pages ?? [], text].join("\n"), keys: rows.map((_, at) => at < 9 ? String(at + 1) : null),
   };

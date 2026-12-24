@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { type Cell, cells, joined, linesOf, paragraphs, showsText, unwrapped } from "../screen.ts";
+import { asProse, type Cell, cells, joined, linesOf, paragraphs, showsText, unwrapped } from "../screen.ts";
 import { answersIn, type Box, boxOn, POINTER, type Row } from "./box.ts";
 
 /** A question, and how it stands. */
@@ -52,7 +52,7 @@ function approval({ title, parts: [body = [], keys = []] }: Box): Dialog | null 
 /** The questions of omp 18: a page for each, the answers under a line, and a page with a button at the end. */
 function ask({ parts: [heading = [], body = [], keys = []], columns }: Box): Dialog | null {
   // at the right edge it says that there is more of the question
-  const words = heading.filter((line, at) => at > 0 || !line.startsWith(" ")), cut = words.some((line) => / {2,}…$/.test(line)), text = joined(words, columns).replace(/ {2,}…/g, " …");
+  const words = heading.filter((line, at) => at > 0 || !line.startsWith(" ")), cut = words.some((line) => / {2,}…$/.test(line)), text = asProse(words, columns).replace(/ {2,}…/g, " …");
   if (!/(?:⏎|Enter|\u{f0311}) \w/u.test(joined(keys)) || !text) return null;
   const { head, rows, tail } = answersIn(body);
   if (text === "Review answers") {
@@ -62,7 +62,7 @@ function ask({ parts: [heading = [], body = [], keys = []], columns }: Box): Dia
   // its last answer opens a box to write in, so without it some are out of sight
   if (head.some(Boolean) || tail.some(Boolean) || !OTHER.test(rows.at(-1)?.label ?? "")) return null;
   const many = rows[0]!.many;
-  const asked: Asked = { text, about: null, ...cut ? { cut } : {}, many, write: false, options: options(rows.map(({ label }) => label), rows.map(({ more }) => more.length > 0 ? joined(more, columns - 4) : null)) };
+  const asked: Asked = { text, about: null, ...cut ? { cut } : {}, many, write: false, prose: true, options: options(rows.map(({ label }) => label), rows.map(({ more }) => more.length > 0 ? joined(more, columns - 4) : null)) };
   return pointed(asked, rows, many ? rows.map(({ taken }) => taken) : []);
 }
 
@@ -71,7 +71,7 @@ function words({ title, parts }: Box): Dialog | null {
   const lines = parts.flat().filter(Boolean), first = lines.findIndex((line) => /^> ?/.test(line)), end = lines.findIndex((line) => /\bsubmit\b.*\bcancel\b/.test(line));
   if (first !== 0 || end < 1) return null;
   const own = lines.slice(0, end).map((line) => line.replace(/^> ?/, "").trim());
-  return { ...one, cursor: 0, own: own.some(Boolean) ? own : [], asked: { text: title.replace(/^Custom answer: /, ""), about: null, many: false, write: true, options: [] } };
+  return { ...one, cursor: 0, own: own.some(Boolean) ? own : [], asked: { text: title.replace(/^Custom answer: /, ""), about: null, many: false, write: true, prose: true, options: [] } };
 }
 
 /** The form of omp 19: all its questions under each other, and only the one the pointer is in unfolded. */
@@ -85,7 +85,7 @@ function form({ parts: [rows = []], scrolls, columns }: Box): Dialog | null {
   const intro = before.slice(before.findLastIndex(folded) + 1).map((part) => unwrapped(part, columns).join("\n"));
   const asked = (head: readonly string[], more: Omit<Asked, "text" | "about">, now: string[] = []): Asked => {
     const lines = unwrapped(head, columns), text = lines.pop() ?? more.options[0]?.label ?? "";
-    return { text, about: [...intro, ...lines, ...now].join("\n\n") || null, ...more };
+    return { text, about: [...intro, ...lines, ...now].join("\n\n") || null, prose: true, ...more };
   };
   const line = POINTED.exec(rows[at] ?? "")?.[1] ?? "";
   if (/^Submit\b/.test(line) && end - start === 1 && pointers.length === 1) {

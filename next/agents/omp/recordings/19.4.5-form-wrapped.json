@@ -2,6 +2,7 @@
  "question": {
   "text": "Which route?",
   "about": null,
+  "prose": true,
   "many": false,
   "write": true,
   "options": [

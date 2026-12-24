@@ -17,6 +17,8 @@ import { isPath, pathsIn } from "./paths.ts";
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
 const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas });
 const read = (text: string): ReactNode => inline(reader.Lexer.lexInline(text, reader.defaults));
+/** A few words on something that is pressed itself: no link is in them. */
+export const Words = ({ text }: { text: string }) => <Within.Provider value>{read(text)}</Within.Provider>;
 
 // what draws comes with the first thing to draw, and until then its text stands there
 const useShots = later(() => import("./shots.tsx"));

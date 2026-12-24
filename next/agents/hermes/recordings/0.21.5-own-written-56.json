@@ -2,6 +2,7 @@
  "question": {
   "text": "Which route should carry the parcels of the shop when the bridge is closed for the winter and nobody can cross?",
   "about": null,
+  "prose": true,
   "options": [
    {
     "id": "1",

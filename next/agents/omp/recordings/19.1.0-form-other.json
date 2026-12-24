@@ -2,6 +2,7 @@
  "question": {
   "text": "Q2 · Targets",
   "about": null,
+  "prose": true,
   "many": true,
   "write": true,
   "options": [
