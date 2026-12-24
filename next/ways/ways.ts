@@ -1,6 +1,6 @@
 import { deepEqual, doesNotMatch, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Entry, Limit, Pane, Pc, Question, Shape, Tab, Workspace } from "../protocol/v1.ts";
+import type { Entry, Limit, Pane, Pc, Question, Shape, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -881,6 +881,77 @@ export const WAYS: Ways = {
     await gone(ring);
   } },
 
+  "the box says how far the plan is and what runs beside the answer, and a press shows all of it with what failed": { async walk({ page, pc, open }) {
+    const now = Date.now(), step = (title: string, state: Step["state"]): Step => ({ title, state, began: state === "open" ? null : now - 150_000, ended: state === "done" ? now - 90_000 : null });
+    const task = (id: string, title: string, state: Task["state"]): Task => ({ id, title, state, began: now - 125_000, ended: state === "runs" ? null : now - 60_000 });
+    const tasks = [task("t1", "bun test --watch", "runs"), task("t2", "Read how the till rounds", "runs"), task("t3", "bun run lint", "failed"), task("t4", "Look at the receipts", "done")];
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.work.set("pay", { tasks, plan: [step("Keep the first answer", "done"), step("Refuse another body", "now"), step("Write it down", "open")] });
+    await open();
+    const chip = page.locator(".composer").getByRole("button", { name: "Plan: 1 of 3 done · Refuse another body · 2 background tasks" }), all = page.getByRole("dialog", { name: "Plan and background tasks" });
+    await tap(chip);
+    await see(all.getByText(/^running · 2m \d+s$/));
+    await see(all.getByText("done · 1m"));
+    equal(await all.getByText("bun run lint").count(), 0);
+    await all.getByRole("button", { name: "2 recently ended · 1 failed" }).tap();
+    await see(all.getByText("failed · 1m 5s"));
+    await page.keyboard.press("Escape");
+    await gone(all);
+    // an agent at work writes all the time: it is asked now and then, and once more for the last of it
+    const asked = pc.worked;
+    for (let i = 0; i < 10; i++) { pc.say("pay", ...talk({ type: "text", id: `more${i}`, text: `Line ${i}` })); await Bun.sleep(100); }
+    pc.work.set("pay", { tasks: tasks.slice(2), plan: [] });
+    pc.change("pay", { status: "done" });
+    await see(page.locator(".composer").getByRole("button", { name: "Background tasks", exact: true }));
+    ok(pc.worked - asked <= 3, `It was asked ${pc.worked - asked} times`);
+    // another chat has its own, and one with nothing has none
+    await open("/next/pane/count");
+    await see(box(page));
+    await until(() => pc.worked > asked + 1);
+    equal(await page.locator(".composer").getByRole("button", { name: /Background|Plan/ }).count(), 0);
+  } },
+
+  "on a PC what runs beside the answer opens over the box and goes with Escape": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", background: true });
+    pc.work.set("pay", { tasks: [{ id: "t1", title: "bun test --watch", state: "runs", began: Date.now() - 5_000, ended: null }], plan: [] });
+    await open();
+    const chip = page.locator(".composer").getByRole("button", { name: "1 background task" }).filter({ hasText: "1 background task" }), all = page.getByRole("dialog", { name: "Background tasks" });
+    await chip.click();
+    await see(all.getByText("bun test --watch"));
+    // as wide as the box, and over it
+    await until(async () => { const over = (await all.boundingBox())!, under = (await page.locator(".composer form").boundingBox())!; return over.y + over.height <= under.y && Math.abs(over.width - under.width) < 2; });
+    // a connection that is lost for a moment closes nothing
+    pc.cut();
+    await Bun.sleep(400);
+    equal(await all.count(), 1);
+    await page.keyboard.press("Escape");
+    await gone(all);
+    // Escape was for the list, and not to stop the agent
+    deepEqual(pc.typed, []);
+    // nobody asks for it behind the terminal
+    await page.getByRole("link", { name: "Terminal", exact: true }).click();
+    const asked = pc.worked;
+    pc.say("pay", ...talk({ type: "text", id: "more", text: "Still on it" }));
+    pc.work.set("pay", { tasks: [], plan: [{ title: "Sweep", state: "now", began: null, ended: null }, { title: "Lock up", state: "open", began: null, ended: null }] });
+    await Bun.sleep(2_500);
+    equal(pc.worked, asked);
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
+    await see(page.locator(".composer").getByRole("button", { name: "Plan: 0 of 2 done · Sweep" }).getByText("· Sweep"));
+    // nor behind another tab of the browser
+    const hide = (hidden: boolean): Promise<unknown> => page.evaluate(`Object.defineProperty(document, "hidden", { value: ${hidden}, configurable: true }); document.dispatchEvent(new Event("visibilitychange"))`);
+    await Bun.sleep(2_100);
+    await hide(true);
+    const before = pc.worked;
+    pc.work.set("pay", { tasks: [], plan: [{ title: "Sweep", state: "done", began: null, ended: null }, { title: "Lock up", state: "now", began: null, ended: null }] });
+    pc.say("pay", ...talk({ type: "text", id: "last", text: "Swept" }));
+    await Bun.sleep(1_000);
+    equal(pc.worked, before);
+    await hide(false);
+    await see(page.locator(".composer").getByRole("button", { name: "Plan: 1 of 2 done · Lock up" }));
+  } },
+
   "many models are found by a word, and those with a star are the old client's": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const names = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-5.6-luna", "gpt-5.6", "gpt-5.5", "gpt-5.4", "gpt-5.3", "anthropic/claude-opus-5-6"], models = names.map((id) => ({ id, name: id, efforts: ["low", "high"], usual: null }));
     pc.gone("question:q1");
@@ -1019,7 +1090,7 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, []);
   } },
 
-  "pictures somebody sent, a tool answered with or a reply names are shown, and a press makes them large": { async walk({ page, pc, open }) {
+  "pictures somebody sent, a tool answered with, the agent drew or a reply names are shown, and a press makes them large": { async walk({ page, pc, open }) {
     const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     pc.files.set("/home/me/shop/shots/new.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"/>');
     const said = talk({ type: "user", text: "what is on this?", pictures: 2 }, { type: "tool", name: "Read", summary: "shots/old.png", pictures: 1 }, { type: "text", text: "Now it is ![the new page](shots/new.svg) and not ![gone](shots/gone.png) nor ![elsewhere](https://pictures.invalid/a.png)" });
@@ -1042,6 +1113,12 @@ export const WAYS: Ways = {
     await see(large);
     await page.goBack();
     await large.waitFor({ state: "hidden" });
+    // what the agent drew stands among its words
+    const drawn = talk({ type: "user", text: "draw a till" }, { type: "text", text: "", pictures: 1 }, { type: "text", text: "There it is." });
+    pc.pictures.set(`${drawn[1]!.id}/0`, dot);
+    pc.another("count", drawn);
+    await see(chat.getByText("There it is."));
+    await until(async () => await wide(chat.getByRole("button", { name: "Picture", exact: true }).locator("img")) === 1);
     deepEqual(asked, []);
   } },
 

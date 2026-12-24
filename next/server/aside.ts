@@ -75,7 +75,7 @@ export class Asides {
 /** How a conversation ends, in the words of both. */
 async function ended(records: Records, record: string): Promise<string> {
   const { entries } = (await records.read(record))!;
-  return newest(entries.flatMap((entry) => entry.type === "user" || entry.type === "text" ? [`${entry.type === "user" ? "User" : "Assistant"}: ${entry.text.length > 3_000 ? `${entry.text.slice(0, 3_000)}…` : entry.text}`] : []));
+  return newest(entries.flatMap((entry) => (entry.type === "user" || entry.type === "text") && entry.text !== "" ? [`${entry.type === "user" ? "User" : "Assistant"}: ${entry.text.length > 3_000 ? `${entry.text.slice(0, 3_000)}…` : entry.text}`] : []));
 }
 /** The last of `parts` that there is room for. */
 function newest(parts: readonly string[]): string {

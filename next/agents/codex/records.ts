@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import type { Records, Running } from "../agent.ts";
 import { type Home, homesFor } from "../homes.ts";
 import { modelOf } from "./models.ts";
-import { type Json, jsonlRecords, patched, picturesOf, planOf, titled, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, patched, pictureOf, picturesOf, planOf, titled, type Told } from "../jsonl.ts";
 
 /** Codex's own list of its conversations in this home; null where there is none yet. */
 function threads(home: string): Database | null {
@@ -86,6 +86,7 @@ function tell(line: Json): Told[] {
     }
     // the same in a conversation that an older Codex began
     case "patch_apply_end": return payload["success"] ? editedBy(payload["changes"]) : [];
+    case "image_generation_call": { const drawn = pictureOf(payload["result"]); return drawn.pictures ? [{ type: "text", at, text: "", update: true, ...drawn }] : []; }
     case "function_call": case "custom_tool_call": {
       const input = inputOf(payload["arguments"] ?? payload["input"]);
       // a question it goes on without: a message answers it
