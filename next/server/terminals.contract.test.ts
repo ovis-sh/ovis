@@ -4,8 +4,8 @@ import { HERDR, type Live, LIVE, until } from "./live.fixture.ts";
 import { Terminals } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 
-/** ctrl+b, which is herdr's own key, in kitty's way: pressed, as the Korean letter on it, let go of, with Caps Lock on. And in xterm's. */
-const KEYS = ["\x1b[98;5u", "\x1b[12640::98;5u", "\x1b[98;5:3u", "\x1b[98;69u", "\x1b[27;5;98~"];
+/** ctrl+b, which is herdr's own key, in kitty's way: pressed, as the Korean letter on it, let go of, with Caps Lock on, with its letter as text. And in xterm's. */
+const KEYS = ["\x1b[98;5u", "\x1b[12640::98;5u", "\x1b[98;5:3u", "\x1b[98;69u", "\x1b[12640::98;5;12640u", "\x1b[27;5;98~"];
 
 type Say = Extract<TerminalWord, { type: "screen" }>;
 
@@ -67,7 +67,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     // ctrl+b is herdr's own key, and `q` after it would leave
     for (const part of ["\x02", "q", "\x1b[A", "가", "\x03", "\x1b[200~a\rb\x1b[201~", "\x1b[200~c\x02", "d\x1b[20", "1~\x02", ...KEYS, "!"]) one.type(part);
     // herdr is told it by its Latin name
-    await one.shows(`^Bq^[[AM-jM-0M-^@^C^[[200~a^Mb^[[201~^[[200~c^Bd^[[201~^B${KEYS.map((key) => (name === "herdr" ? key.replace("12640::", "") : key).replace("\x1b", "^[")).join("")}!`);
+    await one.shows(`^Bq^[[AM-jM-0M-^@^C^[[200~a^Mb^[[201~^[[200~c^Bd^[[201~^B${KEYS.map((key) => (name === "herdr" ? key.replace("12640::", "").replace(";12640u", "u") : key).replace("\x1b", "^[")).join("")}!`);
     expect(one.typed()).toBe(new TextEncoder().encode(`${start}\x02q\x1b[A가\x03\x1b[200~a\rb\x1b[201~\x1b[200~c\x02d\x1b[201~\x02${KEYS.join("")}!`).length);
   }, 30_000);
 

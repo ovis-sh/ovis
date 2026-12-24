@@ -10,10 +10,10 @@ const MODES = new RegExp(`${"\x1b"}\\[(?:\\?(\\d+)[hl]|([<>])[\\d;]*([um])|\\d* 
 /** The first part of a sequence whose rest is still to come. */
 const CUT = new RegExp(`${"\x1b"}(?:\\[[<=>?]?[\\d;]*[$ ]?)?$`);
 /**
- * Its own key as it is pressed: plainly, in kitty's way, also with Caps Lock or Num Lock on, or in xterm's. `ctrl+b q`
+ * Its own key as it is pressed: plainly, in kitty's way, also with Caps Lock or Num Lock on or with its letter as text, or in xterm's. `ctrl+b q`
  * leaves it, and twice is the key itself for the program. Held or let go of, it is a key like others.
  */
-const KEYS = new RegExp(`${"\x1b"}\\[20([01])~|${"\x02"}|${"\x1b"}\\[(?:(\\d+)(?:::(\\d+))?;(?:5|69|133|197)(?::1)?u|27;5;98~)`, "g"), LEAVE = "\x02q";
+const KEYS = new RegExp(`${"\x1b"}\\[20([01])~|${"\x02"}|${"\x1b"}\\[(?:(\\d+)(?:::(\\d+))?;(?:5|69|133|197)(?::1)?(?:;[\\d:]+)?u|27;5;98~)`, "g"), LEAVE = "\x02q";
 /** Kitty's way names the letter, and where it is on an English keyboard. That place counts where the letter is not Latin: ctrl+ㅠ is ctrl+b. */
 const isB = (letter: number, place: number): boolean => letter === 98 || (place === 98 && letter >= 0x370 && !/\p{Script=Latin}/u.test(String.fromCodePoint(letter)));
 /** What is typed, with that key twice, and once in a paste, where it is text. A paste and a key may come in parts. */
@@ -26,11 +26,11 @@ function typing(): (bytes: Uint8Array) => Buffer {
       if (edge) pasting = edge === "0";
       if (edge || pasting || (letter && !isB(Number(letter), Number(place)))) return key;
       // by its Latin name every herdr knows it: 0.9.3 does not go by the place
-      const own = letter ? key.replace(/\d+(?:::\d+)?/, "98") : key;
+      const own = letter ? key.replace(/\d+(?:::\d+)?(;[\d:]+)(?:;[\d:]+)?/, "98$1") : key;
       return (at < before.length ? key : own) + own;
     }).slice(before.length);
     // more than any of them is long
-    before = text.slice(-24);
+    before = text.slice(-32);
     return Buffer.from(typed, "latin1");
   };
 }

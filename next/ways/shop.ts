@@ -1,4 +1,4 @@
-import type { Entity, Entry, Pane, Question } from "../protocol/v1.ts";
+import type { Entity, Entry, Pane, Question, Workspace } from "../protocol/v1.ts";
 import { ScriptedPc } from "./server.ts";
 
 const MINUTE = 60_000;
@@ -7,8 +7,8 @@ const claude = { id: "claude", name: "Claude Code" }, codex = { id: "codex", nam
 const pane = (id: string, agent: Pane["agent"], status: Pane["status"], title: string, more: Partial<Pane> = {}): Pane => ({ kind: "pane", id, agent, status, title, folder: "/home/me/shop", ...more });
 
 /** A workspace with a tab for each of its panes. */
-const workspace = (id: string, name: string, panes: string[]): Entity[] => [
-  { kind: "workspace", id, name, panes, tabs: panes.map((pane) => `${pane}-tab`) },
+const workspace = (id: string, name: string, panes: string[], more: Partial<Workspace> = {}): Entity[] => [
+  { kind: "workspace", id, name, panes, tabs: panes.map((pane) => `${pane}-tab`), ...more },
   ...panes.map((pane): Entity => ({ kind: "tab", id: `${pane}-tab`, name: null, shape: { pane }, alone: null })),
 ];
 
@@ -28,11 +28,16 @@ export function shop(): Map<string, ScriptedPc> {
   const now = Date.now();
   const desk = new ScriptedPc(), mini = new ScriptedPc(), hatch = new ScriptedPc();
   desk.put(
-    { kind: "pc", name: "쓰래드리퍼", runtime: "herdr", version: "1.0", problem: null, workspaces: ["checkout"], others: [{ id: "mini", name: "맥미니" }, { id: "hatch", name: "호스트해치" }] },
-    ...workspace("checkout", "checkout-api", ["pay", "export", "retry"]),
+    { kind: "pc", name: "쓰래드리퍼", runtime: "herdr", version: "1.0", problem: null, workspaces: ["checkout", "stock", "refund"], others: [{ id: "mini", name: "맥미니" }, { id: "hatch", name: "호스트해치" }] },
+    ...workspace("checkout", "checkout-api", ["pay", "export", "retry"], { repo: { id: "/home/me/shop/.git", linked: false }, branch: "main" }),
+    ...workspace("stock", "worktree-brave-valley-7fc6", ["count", "log"], { front: "count", repo: { id: "/home/me/shop/.git", linked: true }, branch: "worktree/brave-valley-7fc6" }),
+    ...workspace("refund", "환불 화면", ["refund"], { repo: { id: "/home/me/shop/.git", linked: true }, branch: "feat/refund-page" }),
     pane("pay", claude, "blocked", "결제 중복 막기", { since: now - 20_000 }),
     pane("export", codex, "done", "내보내기 버튼", { since: now - 8 * MINUTE, said: "끝났어요. 테스트 6개가 통과했습니다." }),
     pane("retry", claude, "working", "재시도 테스트", { since: now - 4 * MINUTE }),
+    pane("count", codex, "idle", "재고 세기", { since: now - 3 * 60 * MINUTE }),
+    pane("log", null, "unknown", "로그"),
+    pane("refund", pi, "working", "환불 단추 만들기", { since: now - 2 * MINUTE }),
     push(),
     { kind: "limit", id: "l1", agent: "claude", account: "me", read: now, windows: [{ name: "5h", used: .38, resets: null }] },
     { kind: "limit", id: "l2", agent: "codex", account: "me", read: now, windows: [{ name: "5h", used: .22, resets: null }, { name: "week", used: .82, resets: null }] },

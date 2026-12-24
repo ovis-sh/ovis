@@ -1,8 +1,10 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, Change, type Changed, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { Answer, Change, type Changed, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
+import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { List } from "./list.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
@@ -26,13 +28,26 @@ export interface Next {
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|commands)|chat(?:\/([^/]+))?)$/;
+/** Why a file was not given, not written or not compared. */
+function refusal(error: unknown): Response {
+  if (error instanceof Refused) {
+    const answer = failure(error.status, error.code, error.message);
+    if (error.tag) answer.headers.set("etag", error.tag);
+    return answer;
+  }
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === "ENOENT" || code === "ENOTDIR") return failure(404, "not_found", "There is no such file");
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return failure(403, "not_allowed", "This PC does not allow it");
+  return failure(500, "failed", "This could not be read or written");
+}
+
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|commands|changes)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")))): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json"))), files = new Files(folder ? [folder] : [])): Next {
   const turns = new Turns(), terminals = new Terminals(runtime, turns);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
   /** What types: each checks its body, and answers with a receipt. */
@@ -50,6 +65,41 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
       if (text !== null) return Response.json({ text } satisfies Detail);
     } catch { /* no such pane, or a place that is none */ }
     return failure(404, "not_found", entry ? "This entry is not in the pane's conversation" : `There is no chat of ${pane}`);
+  }
+
+  /** A file or a folder of this PC. */
+  async function file(request: Request, asked: URLSearchParams, until: Until | undefined): Promise<Response> {
+    // another page, also one of another port of this PC, must not even draw a file it cannot read
+    if (!["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"))) return failure(403, "cross_site", "Only Ovis itself reads files here");
+    const path = asked.get("path") ?? "", pane = asked.get("pane"), access = new AbortController(), done = until?.(() => access.abort());
+    try {
+      const folder = pane === null ? "" : (await runtime.running(pane)).folder;
+      if (request.method === "GET") {
+        const answer = await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
+        if (!access.signal.aborted) return answer;
+        await answer.body?.cancel();
+        throw revoked();
+      }
+      const tag = request.headers.get("if-match");
+      if (!tag) return failure(428, "no_tag", "Say with If-Match which text this one follows");
+      const parts: Uint8Array[] = [];
+      let size = 0;
+      for await (const part of request.body ?? []) {
+        size += part.length;
+        if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
+        parts.push(part);
+      }
+      return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, Buffer.concat(parts), access.signal) } });
+    } catch (error) { return refusal(error); } finally { done?.(); }
+  }
+
+  /** What changed in the pane's repository, or in one file of it. */
+  async function changed(pane: string, asked: URLSearchParams): Promise<Response> {
+    try {
+      const { folder } = await runtime.running(pane), path = asked.get("path");
+      if (path === null) return Response.json(await changes(folder, asked.get("of") === "branch", files) satisfies Changes, { headers: { "cache-control": "no-store" } });
+      return new Response(await patch(folder, asked.get("from") ?? "", path, asked.get("was"), files), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+    } catch (error) { return refusal(error); }
   }
 
   async function commands(pane: string): Promise<Response> {
@@ -74,10 +124,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
           return failure(409, "not_done", error instanceof Error ? error.message : String(error));
         } finally { void list.refresh(); }
       }
+      if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
       if (what === "terminal") return failure(426, "upgrade_required", "This is a WebSocket, whose address says who looks and with what room");
       const pane = decodeURIComponent(id!);
+      if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
       const refused = use("POST");
