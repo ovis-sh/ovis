@@ -14,8 +14,15 @@ export const WAYS: Ways = {
     await open();
     await tap(option(page, 1));
     await gone(card(page));
-    await see(page.getByText("Yes · git push origin feat/idempotency"));
+    const yes = page.getByText("Yes · git push origin feat/idempotency");
+    await see(yes);
     deepEqual(pc.typed, ["pay answers q1: 1"]);
+    // what the agent writes then comes after it
+    pc.change("pay", { status: "working" });
+    pc.writes("pay", "It is pushed.");
+    const words = page.getByText("It is pushed.");
+    await see(words);
+    ok((await words.boundingBox())!.y > (await yes.boundingBox())!.y);
   } },
 
   "a tap on a card nobody can have read yet does nothing": { async walk({ page, pc, open }) {
@@ -983,7 +990,6 @@ export const WAYS: Ways = {
     await open();
     await see(page.getByText("Line 199."));
     const line = page.getByText("Line 170.");
-    await fonted(page);
     await show(line);
     const before = await rest(line);
     for (let i = 0; i < 5; i++) { pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}\n\nand more\n\nand more` }); await Bun.sleep(60); }
@@ -1032,6 +1038,126 @@ export const WAYS: Ways = {
     // the key that finds in the terminal
     await page.keyboard.press("ControlOrMeta+Shift+KeyF");
     await see(field);
+  } },
+
+  "an answer is seen while it is written, and the record's takes its place without a jump or a line twice": { async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await open();
+    await see(page.getByText("원인은 재시도였습니다."));
+    const first = "먼저 **영수증**을 봅니다.", whole = `${first}\n\n1. \`receipts.ts\`에 영수증을 남깁니다.\n2. 같은 번호가 오면 그것으로 답합니다.`;
+    pc.writes("pay", first);
+    await see(page.locator(".says strong", { hasText: "영수증" }));
+    // at every frame, how often its first line stands there
+    await page.evaluate(`{ window.written = [...document.querySelectorAll(".says")].at(-1); window.frames = []; const look = () => { frames.push([...document.querySelectorAll(".says p")].filter((p) => p.textContent.startsWith("먼저 영수증")).length); requestAnimationFrame(look); }; look(); }`);
+    for (const end of [40, 60, whole.length]) { pc.writes("pay", whole.slice(0, end)); await Bun.sleep(60); }
+    await see(page.locator(".says li", { hasText: "그것으로 답합니다" }));
+    // the record has it now, and the way there takes its time
+    pc.delayMs = 400;
+    pc.say("pay", { type: "text", id: "whole", at: Date.now(), text: `${whole}\n3. 끝.` });
+    pc.writes("pay", "");
+    await see(page.locator(".says li", { hasText: "끝." }));
+    pc.delayMs = 0;
+    pc.writes("pay", "그리고 테스트를 돌립니다.");
+    await see(page.getByText("그리고 테스트를 돌립니다."));
+    const frames = await page.evaluate("frames") as number[];
+    ok(frames.length > 10 && frames.every((times) => times === 1), `the line was there ${[...new Set(frames)].join(" and ")} times`);
+    equal(await page.evaluate(`document.contains(window.written) && window.written.textContent.includes("끝.")`), true);
+    deepEqual(pc.seen, ["|pay"]);
+
+    // a link leads to all of its address, which comes after it
+    for (const address of ["https://example.com/des", "https://example.com/design"]) {
+      pc.writes("pay", `See [the design][d].\n\n[d]: ${address}`);
+      await until(async () => await page.getByRole("link", { name: "the design" }).getAttribute("href") === address);
+    }
+
+    // stopped: the agent took it back, and no record has it
+    pc.writes("pay", "");
+    await gone(page.getByText("See the design."));
+    // and in another conversation nothing of this one is written
+    pc.writes("pay", "Words of the old one");
+    await see(page.getByText("Words of the old one"));
+    pc.another("pay", [{ type: "text", id: "whole", at: Date.now(), text: "A new beginning" }]);
+    await see(page.getByText("A new beginning"));
+    await gone(page.getByText("Words of the old one"));
+    // whose entries may have the same ids: each answer is still one of its own, and long code is there to its end
+    const code = Array.from({ length: 40 }, (_, i) => `const n${i} = ${i};`).join("\n");
+    pc.writes("pay", `Some code:\n\n\`\`\`ts\n${code}`);
+    await see(page.getByText("const n39 = 39;"));
+    pc.say("pay", { type: "text", id: "code", at: Date.now(), text: `Some code:\n\n\`\`\`ts\n${code}\n\`\`\`` });
+    pc.writes("pay", "And more of it");
+    await see(page.getByText("And more of it"));
+    await see(page.getByText("const n39 = 39;"));
+    pc.another("pay", [{ type: "text", id: "code", at: Date.now(), text: "The third one" }]);
+    await gone(page.getByText("A new beginning"));
+    equal(await page.locator(".says").count(), 1);
+
+    // the list over it, another chat, and one of another PC
+    await page.getByRole("link", { name: /^Back/ }).tap();
+    await until(() => pc.seen.length === 0);
+    await page.locator(".agents").getByRole("button", { name: "Agents" }).tap();
+    await page.locator(".agents").getByRole("link", { name: /재시도 테스트/ }).tap();
+    await until(() => pc.seen.join() === "|retry");
+    await open("/next/pc/mini/pane/flag");
+    await until(() => pc.seen.join() === "mini|flag");
+    pcs.get("mini")!.writes("flag", "From the other PC");
+    await see(page.getByText("From the other PC"));
+  } },
+
+  "somebody who reads further up stays there while an answer is written": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    await open();
+    await see(page.getByText("Line 59."));
+    const lines = Array.from({ length: 60 }, (_, i) => `Written ${i}. ${"And some more words. ".repeat(i % 5)}`), stays = async (what: Locator, change: () => Promise<void>): Promise<void> => {
+      await show(what);
+      const top = async (): Promise<number> => (await what.boundingBox())!.y, before = await rest(what);
+      await change();
+      await until(async () => Math.abs(await top() - before) <= 2);
+    };
+    // in the conversation over it
+    await stays(page.getByText("Line 40."), async () => { for (let i = 1; i <= 30; i += 3) { pc.writes("pay", lines.slice(0, i).join("\n\n")); await Bun.sleep(40); } });
+    await see(page.getByRole("button", { name: "New below" }));
+    // and in the answer itself, also when the record's takes its place
+    await stays(page.getByText("Written 4."), async () => {
+      for (let i = 30; i <= 60; i += 5) { pc.writes("pay", lines.slice(0, i).join("\n\n")); await Bun.sleep(40); }
+      pc.say("pay", { type: "text", id: "whole", at: Date.now(), text: lines.join("\n\n") });
+      pc.writes("pay", "");
+      await until(async () => await page.getByText("Written 59.").count() === 1);
+    });
+    await page.getByRole("button", { name: /below|end/i }).tap();
+    await until(() => inView(page.getByText("Written 59.")));
+  } },
+
+  "a page that nobody sees asks for no words, and has them all when it is seen again": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await open();
+    await until(() => pc.seen.length === 1);
+    pc.writes("pay", "One.");
+    await see(page.getByText("One."));
+    const hide = (hidden: boolean): Promise<unknown> => page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    await hide(true);
+    await until(() => pc.seen.length === 0);
+    pc.writes("pay", "One. Two.");
+    await hide(false);
+    await see(page.getByText("One. Two."));
+    // after a longer while the PC cannot tell the beginning again: what was seen stays, until the agent rests or the record has it
+    pc.forgets("pay");
+    pc.say("pay", { type: "note", id: "note", at: Date.now(), text: "Something else" });
+    await see(page.getByText("Something else"));
+    equal(await page.getByText("One. Two.").count(), 1);
+    pc.change("pay", { status: "idle" });
+    await gone(page.getByText("One. Two."));
+    // and is not what it writes when it works again
+    pc.change("pay", { status: "working" });
+    await see(page.getByText("Working…"));
+    equal(await page.getByText("One. Two.").count(), 0);
+    // a connection that was cut begins anew
+    pc.cut();
+    pc.writes("pay", "One. Two. Three.");
+    await see(page.getByText("One. Two. Three."));
   } },
 
   "what is read at the beginning stays where it is when a row below turns out lower": { async walk({ page, pc, open }) {
@@ -1524,8 +1650,13 @@ export const WAYS: Ways = {
     await see(page.getByText("Attic", { exact: true }));
     await page.getByRole("link", { name: /cli-tools/ }).tap();
     await write(page, "이어서 해줘");
-    await until(() => pcs.get("mini")!.typed.length === 1);
+    await until(() => mini.typed.length === 1);
     equal(pc.typed.length, 0);
+    // and it alone tells what its agent writes
+    await until(() => mini.seen.join() === "|flag");
+    mini.writes("flag", "From the attic");
+    await see(page.getByText("From the attic"));
+    deepEqual(pc.seen, []);
     // what was kept of it says later on which PC it is
     await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
       const [store] = target.result.objectStoreNames, asked = target.result.transaction(store).objectStore(store).getKey("pc:/pc/mini");
@@ -2444,16 +2575,12 @@ async function written(page: Page): Promise<void> {
 /** Where a line is once it stays: the rows around it are drawn as they come into view, which may take a slow machine a while. */
 async function rest(line: Locator): Promise<number> {
   const top = async (): Promise<number> => Math.round((await line.boundingBox())!.y);
+  // with the font of the screens, which may come seconds after them, a line ends elsewhere
+  await until(() => line.page().evaluate<boolean>(`[...document.fonts].some(({ family, status }) => family.includes("Pretendard") && status === "loaded")`));
   let at = NaN;
   await until(async () => { const was = at; at = await top(); await Bun.sleep(300); return was === at && at === await top(); });
   return at;
 }
-
-/** The font has come, which is not waited for by the page: lines break elsewhere with it, and what is below a line moves. */
-const fonted = (page: Page): Promise<void> => until(() => page.evaluate(() => {
-  const states = [...document.fonts].filter(({ family }) => family.includes("Pretendard")).map(({ status }) => status);
-  return states.includes("loaded") && !states.includes("loading");
-}));
 
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
 export const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });

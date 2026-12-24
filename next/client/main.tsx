@@ -26,6 +26,7 @@ import { followTheme, settings } from "./settings.ts";
 import { FIRST_HERE, HOME, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
 import { language, t } from "./words.ts";
 import { worker } from "./worker.ts";
+import { say } from "./writing.ts";
 import { view } from "./workspaces.ts";
 import "./style.css";
 
@@ -161,7 +162,7 @@ async function start(): Promise<void> {
     }
   });
   read.subscribe(() => read.follow(all.views()));
-  document.addEventListener("visibilitychange", () => { if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
+  document.addEventListener("visibilitychange", () => { say(); if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
   window.addEventListener("pagehide", all.keepNow);
   window.addEventListener("online", () => { all.wake(); outbox.wake(); });
 

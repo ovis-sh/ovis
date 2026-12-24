@@ -3,6 +3,7 @@ import { fetch } from "../way.ts";
 import { keep, kept, keptUnder } from "../kept.ts";
 import { within } from "../outbox.ts";
 import { askedAhead, chatAt } from "./ahead.ts";
+import type { Words } from "../writing.ts";
 
 /** What is known of a pane's conversation. */
 export interface ChatView {
@@ -17,6 +18,9 @@ export interface ChatView {
   runs?: Runs | undefined;
   /** Names the program whose model can be changed. */
   program?: string | undefined;
+  /** What the agent writes now, as the entry it will be; `unsure`: its PC does not know it any more, and this is the last it told. */
+  writing?: Extract<Entry, { type: "text" }> | undefined;
+  unsure?: boolean | undefined;
 }
 
 /** So many entries of so many chats are kept on the device. */
@@ -37,6 +41,13 @@ export class ChatReader {
   #changed = new Set<() => void>();
   /** Where the PC tells of it. */
   readonly at: string;
+  /** What the PC said last of what its agent writes, and the last of it that had its place in this view. */
+  #said: Words | undefined;
+  #placed: Words | undefined;
+  #unsure = false;
+  #parts = 0;
+  /** By its id, the name under which an entry was seen while it was written: on the screen it stays the same one. */
+  readonly names = new Map<string, string>();
 
   constructor(private readonly address: string, private readonly pane: string) {
     this.at = chatAt(address, pane);
@@ -60,6 +71,39 @@ export class ChatReader {
 
   /** Where a message written now belongs: in this conversation, after its newest entry. */
   end(): { conversation: string | null; after: string | null } { return { conversation: this.#view?.conversation ?? null, after: this.#view?.entries.at(-1)?.id ?? null }; }
+
+  /** The agent writes something else now, or nothing any more. */
+  readonly hear = (words: Words): void => {
+    const view = this.#view, asked = this.#said?.after;
+    // it has only begun to look, as after a while in which nobody saw this page: what stands here may still be written
+    this.#unsure = words.conversation === null;
+    if (!this.#unsure) this.#said = words;
+    if (!view) return;
+    if (this.#unsure) return this.#show(view);
+    // the record has come further than this view: what was written may be in it, and gives its place to that and not to nothing
+    const behind = words.text ? words.conversation === view.conversation && !has(view, words) : view.writing !== undefined;
+    if (!behind) this.#show(view); else if (!words.text || words.after !== asked) void this.read();
+  };
+
+  /** The agent rests: words of which nothing is known any more are none that it goes on with. */
+  readonly rest = (): void => {
+    if (!this.#unsure) return;
+    this.#said = this.#placed = undefined;
+    if (this.#view?.writing) this.#show(this.#view);
+  };
+
+  /** Its words stand after the entry that was the newest when the PC told them, until a text comes after that: they are in it. `had`: those that stand in this conversation now. */
+  #writing(view: ChatView, had: ChatView["writing"]): ChatView["writing"] {
+    const since = ({ after }: Words): Entry[] => view.entries.slice(view.entries.findIndex(({ id }) => id === after) + 1);
+    const was = this.#placed, landed = had && was && has(view, was) && since(was).find(({ type }) => type === "text");
+    if (landed) this.names.set(landed.id, had.id);
+    if (this.#said && has(view, this.#said)) this.#placed = this.#said;
+    const now = this.#placed;
+    if (!now?.text || !has(view, now) || since(now).some(({ type }) => type === "text" || (this.#unsure && type === "user"))) return undefined;
+    if (had && !landed) return had.text === now.text ? had : { ...had, text: now.text };
+    // after every answer that was given here
+    return { type: "text", id: `writing ${++this.#parts}`, at: Infinity, text: now.text };
+  }
 
   /** Reads what is new. */
   read(): Promise<void> {
@@ -120,7 +164,11 @@ export class ChatReader {
   }
 
   #show(view: ChatView): void {
-    this.#view = view;
+    const same = this.#view?.conversation === view.conversation;
+    // the ids of another one may be the same
+    if (!same) this.names.clear();
+    const writing = this.#writing(view, same ? this.#view?.writing : undefined), unsure = this.#unsure;
+    this.#view = writing === view.writing && unsure === view.unsure ? view : { ...view, writing, unsure };
     this.#tell();
   }
 
@@ -133,7 +181,7 @@ export class ChatReader {
   #tell(): void { for (const changed of this.#changed) changed(); }
 
   async #keep(): Promise<void> {
-    const { entries, ...rest } = this.#view!;
+    const { entries, writing: _, unsure: __, ...rest } = this.#view!;
     // cut short, what stands before the kept ones is not known: without `after` the next visit reads the newest page
     const whole = entries.length <= KEPT_ENTRIES;
     await keep(this.#key, { at: Date.now(), form: FORM, view: { ...rest, entries: entries.slice(-KEPT_ENTRIES), ...whole ? {} : { before: null, after: null } } });
@@ -141,6 +189,9 @@ export class ChatReader {
     for (const [key] of [...all].sort(([, a], [, b]) => b.at - a.at).slice(KEPT_CHATS)) void keep(`chat:${key}`, undefined);
   }
 }
+
+/** Whether these words have their place in it. */
+const has = ({ conversation, entries }: ChatView, words: Words): boolean => words.conversation === conversation && (words.after === null || entries.some(({ id }) => id === words.after));
 
 /** `now` and what came since: an entry with a known id takes the place of that one. */
 function joined(now: readonly Entry[], news: readonly Entry[]): Entry[] {

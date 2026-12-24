@@ -9,6 +9,7 @@ import { later } from "../later.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { settings } from "../settings.ts";
 import { t } from "../words.ts";
+import { Unfinished } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
@@ -50,16 +51,18 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   // at first, with each connection, and whenever the PC says that there is more
   useEffect(() => { if (connected) void reader.read(); }, [reader, connected, pane.chat, pane.status]);
 
-  const entries = view?.entries ?? NONE;
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
+  useLayoutEffect(() => { if (resting) reader.rest(); }, [reader, resting, view?.unsure, view?.writing]);
+  const writing = view?.writing, record = view?.entries ?? NONE, entries = useMemo(() => writing ? [...record, writing] : record, [record, writing]);
   // cut short on the device, it does not tell what came before
-  const begun = view?.before === null && view.after !== null, last = entries.at(-1);
+  const begun = view?.before === null && view.after !== null, end = entries.at(-1);
   // its last answer stands, and what it works on now began after it
-  const over = resting || ((last?.type === "text" || last?.type === "files") && last.at !== null && pane.since !== undefined && pane.since > last.at);
-  const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: over && view?.from === "record", thinking: settings.thinking, begun }), [entries, sent, resting, over, begun, carded, view?.from]);
-  const newest = rows.findLast(({ kind }) => kind !== "foot")?.id;
-  if (key !== null && newest !== undefined && (atEnd || !seen.has(key))) seen.set(key, newest);
+  const over = resting || ((end?.type === "text" || end?.type === "files") && end.at !== null && pane.since !== undefined && pane.since > end.at);
+  // what is written now is no answer yet that somebody copies
+  const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: over && !writing && view?.from === "record", thinking: settings.thinking, begun }), [entries, sent, resting, over, writing, begun, carded, view?.from]);
+  const nameOf = ({ id }: Row): string => reader.names.get(id) ?? id, newest = rows.findLast(({ kind }) => kind !== "foot");
+  if (key !== null && newest && (atEnd || !seen.has(key))) seen.set(key, newest.id);
 
   const readOlder = useCallback((): void => { setOlder(true); void reader.older().finally(() => setOlder(false)); }, [reader]);
   // told by the browser: to measure it at each scroll moves what is read in WebKit
@@ -109,7 +112,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   const live: Live = known && status ? { status, since: pane.since } : null;
   // the line that says so: the work it does now, or what led to its question
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
-  const note = "py-2 text-center text-sm text-dim", news = key !== null && newest !== seen.get(key);
+  const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = newest !== undefined && newest.id !== last && nameOf(newest) !== last;
   return (
     <div className="chat relative min-h-0 flex-1">
       <div className="scroller flex h-full flex-col-reverse overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2" ref={scroller} onScroll={onScroll} tabIndex={0} role="log" aria-label={t.chat}>
@@ -123,11 +126,11 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
             {rows.map((row, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
-              if (mine || first || i === 0 || (isOutside(rows[i - 1]) && !isOutside(row))) part = row.id;
-              return <div key={`${conversation}|${row.id}`} data-id={row.id} data-part={part} data-over={near === part || undefined} data-found={row.id === marked || undefined} className={`row ${i === 0 || row.kind === "foot" ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+              if (mine || first || i === 0 || (isOutside(rows[i - 1]) && !isOutside(row))) part = nameOf(row);
+              return <div key={`${conversation}|${nameOf(row)}`} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={row.id === marked || undefined} className={`row ${i === 0 || row.kind === "foot" ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
-                  : <RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} />}
+                  : <Unfinished.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} /></Unfinished.Provider>}
               </div>;
             })}
             {live?.status === "working" && rows.length > 0 && rows.at(-1)!.kind !== "work" && <p className="mt-3 flex min-h-8.5 items-center gap-2 px-1 text-sm text-dim touch:min-h-11"><Working since={live.since} /></p>}
