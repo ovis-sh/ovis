@@ -191,12 +191,11 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     page.leave();
     expect(await until(not.size, (size) => size === "70x25")).toBe("70x25");
     for (const one of [other, not]) one.leave();
-    // a window on the PC that is as large as it wants may stand behind one of its Ovis, and gets it back from that
+    // what somebody wanted whoever looks is there for others once that one has gone
     const shared = await shell(), wide = look(terminals, shared, { columns: "90", rows: "30", fit: "always" }), phone = look(terminals, shared, query);
     expect(await phone.size()).toBe("90x30");
     wide.leave();
-    await until(phone.size, (size) => size !== "90x30");
-    expect(sizes(phone)).not.toContain("50x20");
+    expect(await until(phone.size, (size) => size === "50x20")).toBe("50x20");
     phone.leave();
   }, 30_000);
 
@@ -734,7 +733,9 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   // one who takes it away and wants no size gets that of the window, and not what the other made of it
   const taken = look(new Terminals(live.runtime, new Turns()), second, { take: "1" });
   await until(taken.size, (size) => size?.split("x").every((cells) => Number(cells) > 40) ?? false);
-  for (const one of [phone, wants, taken, behind]) one.leave();
+  // the phone has it again once that window is closed
   window.kill();
   await window.exited;
+  expect(await until(phone.size, (size) => size === "45x22")).toBe("45x22");
+  for (const one of [phone, wants, taken, behind]) one.leave();
 }, 30_000);
