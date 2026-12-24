@@ -2,8 +2,8 @@ import { asksToAllow } from "../protocol/plain.ts";
 import type { Pane, Question } from "../protocol/v1.ts";
 import type { Outbox, Sent } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
-import { isAway, isOn, type Pcs, paneOf, pcOf, questionIn } from "./pcs.ts";
-import { settings } from "./settings.ts";
+import { isAway, isOn, type Pcs, paneOf, pcOf, questionIn, workspacesOf } from "./pcs.ts";
+import { alertsOf, settings } from "./settings.ts";
 
 /** Something somebody is told of a pane they do not look at: its question, or else that it finished or stopped on an error. */
 export interface Item { key: string; address: string; pane: Pane; question: Question | undefined }
@@ -25,7 +25,7 @@ export const answerTo = (sent: readonly Sent[], address: string, question: Quest
   sent.filter((sent) => sent.address === address && sent.what.kind === "answer" && sent.what.question.id === question.id).pop();
 
 /** What was known of a pane before: since when it works, over the questions asked meanwhile, or worked until its rest, null where nobody saw it begin; and what of its rest is told: `failed` leaves nothing to tell, after `done` an error is still news. */
-interface Known { busy: boolean; working: number | null; told: ReturnType<typeof restOf> }
+interface Known { busy: boolean; working: number | null; told: ReturnType<typeof restOf>; /** The same for what a screen reader said of it. */ said: ReturnType<typeof restOf> }
 
 /**
  * What happened in the panes nobody looks at, since the page is looked at. What was there before is no news, nor what
@@ -39,12 +39,15 @@ export class News {
   #known = new Map<string, Map<string, Known>>();
   /** Every question that was there, told or not: one that somebody comes back to in the terminal is no other one. */
   #asked = new Set<string>();
+  /** The same for what a screen reader said. */
+  #said = new Set<string>();
   /** The PCs that could not tell what happened when somebody came back to the page. What they say first is old. */
   #missed = new Set<string>();
   #back = 0;
   #looked: string | undefined;
 
-  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox) {
+  /** `say` has a screen reader tell of each once, with the name of its workspace: also of short work, and while the alerts are off. */
+  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly say?: (item: Item, workspace: string) => void) {
     pcs.subscribe(this.#follow);
     outbox.subscribe(this.#follow);
     document.addEventListener("visibilitychange", () => {
@@ -99,12 +102,18 @@ export class News {
       // kept while it rests: the PC may learn only later when the turn really ended
       const working = busy ? before?.busy ? before.working : pane.status === "working" ? pane.since ?? null : null : rest && before ? before.working : null;
       const asked = question && `${address}|${question.id}`;
-      const news = asked ? !this.#asked.has(asked) && wantsQuestion(question) : rest !== null && before !== undefined && (before.told === null || (rest === "failed" && before.told === "done")) && wantsRest(pane, working);
+      const isNew = (told: Known["told"] | undefined): boolean => rest !== null && (told === null || (rest === "failed" && told === "done"));
+      const news = asked ? !this.#asked.has(asked) && wantsQuestion(question) : isNew(before?.told) && wantsRest(pane, working);
+      const aloud = asked ? !this.#said.has(asked) && wantsQuestion(question, alertsOf) : isNew(before?.said) && wantsRest(pane, null, alertsOf);
       // one that cannot be read yet may turn out to ask for something they do want to hear of
       if (asked && (first || news || question.options.length > 0)) this.#asked.add(asked);
-      known.set(pane.id, { busy, working, told: rest && (first || !before ? "failed" : news || pane.finish === "told" ? rest : before.told) });
-      if (!news || first || pane.quiet || silent) continue;
+      if (asked && (first || aloud || question.options.length > 0)) this.#said.add(asked);
+      const tells = (news: boolean, told: Known["told"] | undefined): Known["told"] => rest && (first || told === undefined ? "failed" : news || pane.finish === "told" ? rest : told);
+      known.set(pane.id, { busy, working, told: tells(news, before?.told), said: tells(aloud, before?.said) });
+      if ((!news && !aloud) || first || pane.quiet || silent) continue;
       const key = asked ?? `${address}|${pane.id} ${rest} ${pane.since}`, shown = !document.hidden && `${address}|${pane.id}` === this.#looked;
+      if (aloud && !old && !this.#sees({ key, address, pane, question })) this.say?.({ key, address, pane, question }, workspacesOf(view).find(({ panes }) => panes.includes(pane.id))?.name ?? view.name);
+      if (!news) continue;
       if (!shown || document.hasFocus()) void sounds?.then((loaded) => { loaded?.sound(question || pane.failed ? "question" : "done", key, shown); });
       if (!old) found.push({ key, address, pane, question });
     }
@@ -131,13 +140,13 @@ export class News {
   }
 }
 
-const wantsQuestion = (question: Question): boolean => settings.alerts?.[asksToAllow(question) ? "permission" : "question"] === true;
+const wantsQuestion = (question: Question, alerts = settings.alerts): boolean => alerts?.[asksToAllow(question) ? "permission" : "question"] === true;
 
 /** Work whose beginning nobody saw counts as long. */
-function wantsRest({ failed, since, finish }: Pane, working: number | null): boolean {
-  if (failed) return settings.alerts?.error === true;
-  if (!settings.alerts || settings.alerts.done === "off") return false;
+function wantsRest({ failed, since, finish }: Pane, working: number | null, alerts = settings.alerts): boolean {
+  if (failed) return alerts?.error === true;
+  if (!alerts || alerts.done === "off") return false;
   // one that is held may be told later
-  if (!settings.alerts.workers && (finish === "held" || finish === "told")) return false;
-  return settings.alerts.done === "always" || finish === "long" || working === null || since === undefined || since - working >= LONG_MS;
+  if (!alerts.workers && (finish === "held" || finish === "told")) return false;
+  return alerts.done === "always" || finish === "long" || working === null || since === undefined || since - working >= LONG_MS;
 }

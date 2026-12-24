@@ -49,6 +49,7 @@ function match(pattern: string, path: string): Record<string, string> | null {
 const useSheet = later(() => import("./sheet.tsx"));
 /** Comes after the first picture, or with the first thing it has to tell. */
 const useNote = later(() => import("./note.tsx"));
+const useSpoken = later(() => import("./spoken.tsx"));
 
 /** The last screen beside the list, on this device: what a phone shows behind its list. */
 const LAST = "ovis:next-last";
@@ -120,12 +121,13 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><shown.Screen {...given} /></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
   const top = useNote(useSyncExternalStore(news.subscribe, () => news.items().length > 0)), note = top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
+  const spoken = useSpoken();
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
-  return <Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
+  return <>{spoken && <spoken.Spoken />}<Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list}</Over>}{note}
-  </div></Beside>;
+  </div></Beside></>;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();
@@ -217,7 +219,7 @@ async function start(): Promise<void> {
   tellHere();
   void stayOn().catch((error: unknown) => { console.warn(error); });
 
-  const news = new News(all, outbox);
+  const news = new News(all, outbox, (item, workspace) => { useSpoken.get().then(({ tell }) => tell(item, workspace), () => {}); });
   root.render(<StrictMode><Held as="page"><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other

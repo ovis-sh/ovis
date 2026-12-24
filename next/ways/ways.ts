@@ -2536,6 +2536,49 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "half a sentence");
   } },
 
+  "a screen reader says each question, the end of the answer and what other agents ask or finish once, and no step on the way": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.say("pay", { type: "text", id: "old", at: Date.now(), text: "Said before" });
+    await open("/next/pane/pay");
+    await see(page.getByText("Said before"));
+    // what comes into a part of the page that is read by itself, as screen readers find it
+    await page.evaluate(`window.heard = []; new MutationObserver((all) => { for (const { target, addedNodes } of all) {
+      const at = target.nodeType === 1 ? target : target.parentElement, live = at?.closest("[aria-live], [role=log], [role=status], [role=alert]");
+      if (live && live.getAttribute("aria-live") !== "off") heard.push(...addedNodes.length ? [...addedNodes].map((one) => one.textContent) : [target.textContent]);
+    } }).observe(document, { subtree: true, childList: true, characterData: true })`);
+    const heard = async (): Promise<string[]> => (await page.evaluate("heard.splice(0)") as string[]).filter(Boolean), hears = async (words: RegExp): Promise<void> => {
+      let all: string[] = [];
+      await until(async () => (all = [...all, ...await heard()]).length > 0);
+      // and not once more
+      await Bun.sleep(1_300);
+      all.push(...await heard());
+      equal(all.length, 1, JSON.stringify(all));
+      ok(words.test(all[0]!), all[0]);
+    };
+    pc.say("pay", { type: "user", id: "asked", at: Date.now(), text: "Go on", files: [] });
+    pc.change("pay", { status: "working", since: Date.now() });
+    for (const ok of [null, true]) { pc.say("pay", { type: "tool", id: "step", at: Date.now(), name: "Bash", summary: "bun test", ok, detail: true }); await Bun.sleep(300); }
+    pc.writes("pay", "All 14");
+    await see(page.getByText("All 14"));
+    // the time it works goes on meanwhile
+    await Bun.sleep(1_500);
+    deepEqual(await heard(), []);
+    pc.say("pay", { type: "text", id: "answer", at: Date.now(), text: "All 14 **tests** pass." });
+    pc.forgets("pay");
+    pc.change("pay", { status: "done", since: Date.now() });
+    await hears(/^All 14 tests pass\.$/);
+    pc.change("pay", { status: "blocked", since: Date.now() });
+    pc.put(push("q2"));
+    await hears(/^Question: Do you want to proceed\? git push origin/);
+    asks(pc, "refund");
+    await hears(/^환불 단추 만들기 needs an answer in /);
+    pc.gone("question:refund?");
+    pc.change("refund", { status: "working", since: Date.now() });
+    pc.change("refund", { status: "done", since: Date.now() });
+    await hears(/^환불 단추 만들기 finished in /);
+  } },
+
   "a word that is being composed stays whole when a question comes on top": { async walk({ page, pc, open }) {
     await elsewhere(page, open);
     await box(page).click();
