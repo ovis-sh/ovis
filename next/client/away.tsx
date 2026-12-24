@@ -13,7 +13,7 @@ const en = {
   runtime: { herdr: "herdr is not running. Start it on the PC.", "herdr-core": "herdr-core is not running. Open the Herdr app on the PC." },
   pc: "No answer. Is the PC awake and Ovis on?", network: "This device seems to have no network.", relay: "Relay not reached. Check your network.", places: "Open in too many windows.", other: "It cannot be opened from here just now.",
   refused: "That PC removed this PC's access. Add it again with a new pairing link.", shut: "This device is not let in there.",
-  silent: (what: string) => `${what} does not answer. Trying again.`, cut: "Disconnected", updates: "Updating Ovis there…", notUpdated: "Ovis there could not be updated.", lastSeen: (when: string) => `Last seen ${when}`,
+  silent: (what: string) => `${what} does not answer. Trying again.`, cut: "Disconnected", notUpdated: "Ovis there could not be updated.", lastSeen: (when: string) => `Last seen ${when}`,
   why: "See why", check: "Check again", checking: "Checking…",
   unrestored: "herdr could not restore this terminal", folderGone: (folder: string) => `Its folder is not there: ${folder}. Close this terminal, or bring the folder back and restart herdr, which ends everything that runs in it.`,
 };
@@ -21,7 +21,7 @@ const ko: typeof en = {
   runtime: { herdr: "herdr가 꺼져 있어요. PC에서 herdr를 시작하세요.", "herdr-core": "herdr-core가 꺼져 있어요. PC에서 Herdr 앱을 여세요." },
   pc: "대답이 없어요. PC가 깨어 있고 Ovis가 켜져 있나요?", network: "이 기기에 네트워크가 없는 것 같아요.", relay: "릴레이에 닿지 못했어요. 네트워크를 확인하세요.", places: "창을 너무 많이 열었어요.", other: "지금은 여기서 열 수 없어요.",
   refused: "그 PC가 이 PC의 접근을 해제했어요. 새 페어링 링크로 다시 추가하세요.", shut: "그 PC에는 이 기기로 들어갈 수 없어요.",
-  silent: (what) => `${what}가 대답하지 않아요. 다시 해 보는 중이에요.`, cut: "연결 끊김", updates: "그 PC의 Ovis를 업데이트하는 중…", notUpdated: "그 PC의 Ovis를 업데이트하지 못했어요.", lastSeen: (when) => `${when}에 마지막으로 봄`,
+  silent: (what) => `${what}가 대답하지 않아요. 다시 해 보는 중이에요.`, cut: "연결 끊김", notUpdated: "그 PC의 Ovis를 업데이트하지 못했어요.", lastSeen: (when) => `${when}에 마지막으로 봄`,
   why: "까닭 보기", check: "다시 확인", checking: "확인 중…",
   unrestored: "herdr가 이 터미널을 되살리지 못했어요", folderGone: (folder) => `쓰던 폴더가 없어요: ${folder}. 이 터미널을 닫거나, 폴더를 되돌리고 herdr를 다시 시작하세요. 다시 시작하면 herdr에서 돌던 것이 모두 끝나요.`,
 };
@@ -32,7 +32,7 @@ export function troubleOf(pc: PcView): string {
   const { id, connection, cause, update, cut } = pc, now = pcOf(pc);
   if (isOn(pc)) return !now?.problem ? "" : now.off ? words.runtime[now.runtime] : words.silent(now.runtime);
   if (cut) return words.cut;
-  if (update === "runs") return words.updates;
+  if (update === "runs") return t.updatesOvis;
   if (connection === "signed_out") return id === null ? t.signIn : words.shut;
   if (connection === "refused") return words.refused;
   if (connection !== "lost" && connection !== "off") return t.connection[connection];
