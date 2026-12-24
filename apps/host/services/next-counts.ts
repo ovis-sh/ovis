@@ -53,7 +53,7 @@ export function nextCounts(telemetry: Telemetry, visit: (visit: TelemetryVisit) 
       // every card of the new client is read off the screen and answered with keys
       return (arrived: boolean) => safely(() => ends(arrived ? "screen" : null), undefined);
     }, () => {}),
-    alert: (what) => safely(() => { telemetry.tally(`alerts_${what}`); }, undefined),
+    alert: (what, since) => safely(() => { telemetry.tally(`alerts_${what}`, since); }, undefined),
     now: () => safely(now, { untold: false, since: null }),
     told: (notice) => safely(() => { if (notice === NOTICE_VERSION) telemetry.change({ notice_seen: true, notice_version: notice }); }, undefined),
     // the one thing that must not fail in silence: who turns the counts off has to hear when they are not

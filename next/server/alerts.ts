@@ -107,7 +107,8 @@ export class Alerts {
         if (call.to.includes(device.endpoint) || !wants(device.wishes) || now < call.due - early) continue;
         call.to.push(device.endpoint);
         this.#keep();
-        void this.push.send(device.endpoint, alertOf(call, device, this.counts?.now().since ?? undefined), { lasting: call.kind !== "finished", still: () => this.#calls.get(call.pane.id) === call }).then((taken) => { if (taken) this.counts?.alert("delivered"); });
+        const since = this.counts?.now().since ?? undefined;
+        void this.push.send(device.endpoint, alertOf(call, device, since), { lasting: call.kind !== "finished", still: () => this.#calls.get(call.pane.id) === call }).then((taken) => { if (taken && since !== undefined) this.counts!.alert("delivered", since); });
       }
     }
   }
