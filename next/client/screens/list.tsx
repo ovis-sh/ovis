@@ -15,9 +15,8 @@ import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { oldName, recall, remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
-import { lastOpen, saved } from "../settings.ts";
+import { lastOpen, saved, settings } from "../settings.ts";
 import sheep from "../sheep.svg?no-inline";
-import { Usage } from "../usage.tsx";
 import { use, used } from "../used.ts";
 import { fetch, FIRST_HERE, HOME, isOwn, PAGE, settingsAt, today } from "../way.ts";
 import { clock, t } from "../words.ts";
@@ -25,7 +24,7 @@ import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.t
 import { Agents } from "./agents.tsx";
 import { Behind, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, TREE, troubleIn } from "./rows.tsx";
 
-const useNewHere = later(() => import("../new-here.tsx"));
+const useNewHere = later(() => import("../new-here.tsx")), useUsage = later(() => import("../usage.tsx"));
 /** Whoever knows the earlier screens is told once that these are new. */
 // who has seen no pane in the earlier screens does not know them; a browser that keeps nothing cannot say, and would be told at every load
 const KNOWS_EARLIER = recall("ovis:last-viewed-pane") !== null;
@@ -41,6 +40,8 @@ const OPENS = "hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semi
 /** The workspaces of every PC with their worktrees, and below them every agent. `chosen` is the pane shown beside it, and `hide` folds the list away. */
 export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenProps & { chosen?: string | undefined; hide?: (() => void) | undefined }) {
   const pcs = shownOf(all), own = ownOf(all);
+  // a PC that is off cannot take back what it told of the accounts before they were turned off
+  const counts = pcOf(own)?.usage ?? settings.usage, usage = useUsage(counts);
   // nobody knows what an agent does on a PC that is off
   const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, since: undefined } : pane);
   const sent = useSyncExternalStore(outbox.subscribe, outbox.items);
@@ -174,7 +175,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">
           <SettingsLink size={16} on={all.some(({ connection }) => connection === "live")} />
           <PcButton {...{ all, pcs, on, own }} backAt={(pc) => lastOf(workspacesOf(pc).flatMap((workspace) => allOf(pc, workspace)))} />
-          <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} /><Usage pcs={all.filter(({ twin }) => !twin)} /></div>
+          <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} />{counts && usage && <usage.Usage pcs={all.filter(({ twin }) => !twin)} />}</div>
         </div>
       </footer>
     </section>
