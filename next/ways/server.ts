@@ -266,9 +266,9 @@ export class ScriptedPc {
       const all = this.chats.get(pane) ?? [], words = query.get("words")!, end = Number(query.get("before") ?? all.length), start = Math.max(0, end - this.page);
       const finds = all.slice(start, end).toReversed().flatMap((entry): Finds["finds"] => {
         const at = entry.type === "user" || entry.type === "text" ? entry.text.toLowerCase().indexOf(words.toLowerCase()) : -1;
-        return at < 0 || !("text" in entry) ? [] : [{ entry: entry.id, mine: entry.type === "user", at: entry.at, lead: entry.text.slice(0, at), words: entry.text.slice(at, at + words.length), rest: entry.text.slice(at + words.length) }];
+        return at < 0 || !("text" in entry) ? [] : [{ entry: entry.id, end: query.get("before"), mine: entry.type === "user", at: entry.at, lead: entry.text.slice(0, at), words: entry.text.slice(at, at + words.length), rest: entry.text.slice(at + words.length) }];
       });
-      return Response.json({ conversation: this.#conversationOf(pane), before: start > 0 ? String(start) : null, finds } satisfies Finds);
+      return Response.json({ conversation: this.#conversationOf(pane), before: start > 0 ? String(start) : null, ends: query.has("before") ? [query.get("before")!] : [], finds } satisfies Finds);
     }
     if (what === "chat") return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(pane, query);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);

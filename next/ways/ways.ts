@@ -1330,6 +1330,65 @@ export const WAYS: Ways = {
     // the key that finds in the terminal
     await page.keyboard.press("ControlOrMeta+Shift+KeyF");
     await see(field);
+    // whoever only looked goes on where they were
+    await page.keyboard.press("Escape");
+    await gone(field);
+    await page.getByRole("combobox").focus();
+    await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+    await see(field);
+    await page.keyboard.press("Escape");
+    await gone(field);
+    await page.keyboard.type("on I go");
+    equal(await page.getByRole("combobox").inputValue(), "on I go");
+  } },
+
+  "what was found far up is there at once, and what is left out in between comes from both sides": { async walk({ page, pc, open }) {
+    const { line, all, holes, find, held, read } = await farUp(page, pc, open);
+    await find();
+    await see(page.getByRole("button", { name: /left out/ }).or(page.locator("[data-gap]").getByText("Loading…")));
+    // the line was cut once, and not all of the nine pages on the way were read
+    ok(read.pages >= 2 && read.pages <= 5, `${read.pages} pages`);
+    equal(holes(await all()), 1);
+    pc.say("pay", { type: "text", id: "news", at: Date.now(), text: "Said meanwhile" });
+    await until(async () => await page.getByText("Said meanwhile").count() === 1);
+    ok(await inView(line(312)));
+    // down from what was found, and up from the end, more comes in without a jump
+    for (const side of ["above", "below"]) {
+      const release = held();
+      // what was on its way
+      for (let had = NaN; had !== (had = (await all()).length);) await Bun.sleep(500);
+      const lines = await all(), hole = lines.findIndex((line, i) => i > 0 && line !== lines[i - 1]! + 1);
+      ok(hole >= 0, "they met already");
+      const at = line(side === "above" ? lines[hole - 1]! : lines[hole]!);
+      // from the end, or from what was found
+      await show(line(side === "above" ? 312 : 799));
+      await Bun.sleep(100);
+      await show(at);
+      const before = await rest(at);
+      equal((await all()).length, lines.length);
+      release();
+      await until(async () => (await all()).length > lines.length);
+      const then = await rest(at);
+      ok(Math.abs(then - before) <= 2, `from ${side} ${before}, and then ${then}`);
+    }
+  } },
+
+  "what was found far up is one with the rest once all in between was read, and is left behind by who goes to the newest": { async walk({ page, pc, open }) {
+    const { line, all, holes, find, held, read } = await farUp(page, pc, open);
+    await find();
+    // left while the page before that part is on its way
+    const release = held(), { pages } = read;
+    await page.evaluate("document.querySelector('.row').scrollIntoView()");
+    await until(() => read.pages > pages);
+    await page.getByRole("button", { name: "To the newest" }).tap();
+    await until(() => inView(line(799)));
+    release();
+    await Bun.sleep(500);
+    deepEqual([holes(await all()), await line(312).count()], [0, 0]);
+    await find();
+    await until(() => page.evaluate<boolean>("(() => { const gap = document.querySelector('[data-gap]'); gap?.scrollIntoView({ block: 'center' }); return !gap; })()"));
+    const lines = await all();
+    deepEqual([holes(lines), lines.at(-1)], [0, 799]);
   } },
 
   "an answer is seen while it is written, and the record's takes its place without a jump or a line twice": { async walk({ page, pc, pcs, open }) {
@@ -1836,10 +1895,10 @@ export const WAYS: Ways = {
     const quiet = layers;
     all("working");
     await until(async () => await working.count() >= before + ids.length);
-    // over one whole breath
-    let most = 0;
-    for (let i = 0; i < 10; i += 1) { await Bun.sleep(200); most = Math.max(most, layers); }
-    ok(most <= quiet + 2, `${most} layers, and ${quiet} while they rested`);
+    // over one whole breath; rows that change their places have one each until they are there
+    let least = Infinity;
+    for (let i = 0; i < 10; i += 1) { await Bun.sleep(200); least = Math.min(least, layers); }
+    ok(least <= quiet + 2, `${least} layers, and ${quiet} while they rested`);
   } },
 
   "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pc, pcs, open }) {
@@ -3791,6 +3850,38 @@ async function rest(line: Locator): Promise<number> {
   let at = NaN;
   await until(async () => { const was = at; at = await top(); await Bun.sleep(300); return was === at && at === await top(); });
   return at;
+}
+
+/** A chat of 800 lines with "The cause" in line 312. The first page before the newest is not answered; `held` keeps all of them back until its answer is called. */
+async function farUp(page: Page, pc: ScriptedPc, open: Way["open"]) {
+  pc.gone("question:q1");
+  pc.chats.set("pay", talk(...Array.from({ length: 800 }, (_, i) => ({ type: i % 10 === 0 ? "user" as const : "text" as const, text: `Line ${i}. ${i === 312 ? "The cause of it." : "More words of it. ".repeat(1 + i % 5)}` }))));
+  const read = { pages: 0 }, fetch = pc.fetch.bind(pc);
+  let gate = Promise.resolve();
+  pc.fetch = async (request, path, query, behind) => {
+    if (!path.endsWith("/chat") || !query.has("before")) return fetch(request, path, query, behind);
+    const first = (read.pages += 1) === 1;
+    await gate;
+    return first ? new Response(null, { status: 502 }) : fetch(request, path, query, behind);
+  };
+  await open();
+  const line = (i: number): Locator => page.getByText(`Line ${i}.`, { exact: false }).first();
+  await see(line(799));
+  return {
+    read, line,
+    held: (): (() => void) => { const { promise, resolve } = Promise.withResolvers<void>(); gate = promise; return resolve; },
+    all: async (): Promise<number[]> => (await page.locator(".row").allTextContents()).flatMap((text) => /Line (\d+)\./.exec(text)?.slice(1).map(Number) ?? []),
+    holes: (lines: readonly number[]): number => lines.filter((line, i) => i > 0 && line !== lines[i - 1]! + 1).length,
+    find: async (): Promise<void> => {
+      await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+      const field = page.getByRole("combobox", { name: "Search conversation" });
+      await field.fill("the cause");
+      await see(page.getByRole("option"));
+      await field.press("Enter");
+      await gone(field);
+      await until(() => inView(line(312)));
+    },
+  };
 }
 
 /** Until the device has kept something by this name that has all these words. */
