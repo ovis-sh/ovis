@@ -77,7 +77,7 @@ export function Search({ at, conversation, agent, reveal, onClose }: { /** Where
           <Dialog.Title className="sr-only">{more.findInChat}</Dialog.Title>
           <div className="flex flex-none items-center gap-2 border-b border-hair p-3">
             <input ref={field} type="search" value={words} maxLength={MOST} placeholder={more.findPlaceholder} aria-label={more.findInChat} role="combobox" aria-expanded={finds.length > 0} aria-controls="finds" aria-activedescendant={finds.length > 0 ? `find-${active}` : undefined} autoComplete="off" spellCheck={false}
-              onChange={(event) => setWords(event.target.value)} onKeyDown={onKeyDown} className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-lg" />
+              onChange={(event) => setWords(event.target.value)} onKeyDown={onKeyDown} className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-field" />
             <Dialog.Close className={`${TOOL} text-dim`} aria-label={more.close}><X size={18} /></Dialog.Close>
           </div>
           <ul id="finds" role="listbox" aria-label={more.findInChat} className={`min-h-0 overflow-y-auto overscroll-contain p-1 empty:hidden max-wide:flex-1`}>

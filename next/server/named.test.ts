@@ -20,6 +20,9 @@ it("finds the files somebody means, in a repository without what it ignores, and
   expect(await named.find(folder, "ORDERS.ts")).toEqual(["src/orders.ts", "src/orders.test.ts"]);
   expect(await named.find(folder, "srcord")).toEqual(["src/orders.ts", "src/orders.test.ts"]);
   expect((await named.find(folder, "사과")).map((name) => name.normalize("NFC"))).toEqual(["사과.txt"]);
+  // another repository inside is no file, and what is closed is not told
+  expect(Bun.spawnSync(["git", "init", "-q", join(folder, "nested")]).exitCode).toBe(0);
+  expect(await new Named([join(folder, "docs")]).find(folder, "e")).not.toContainEqual(expect.stringMatching(/^(?:nested|docs)/));
   expect(await named.find(folder, "")).toEqual([]);
   expect(await named.find(folder, "nothing like it")).toEqual([]);
   expect(await named.find(join(home, "gone"), "a")).toEqual([]);

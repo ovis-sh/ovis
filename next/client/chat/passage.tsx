@@ -172,7 +172,7 @@ function Form({ chat, placed: { quote, left, top }, layer, close }: { chat: stri
     <form aria-label={more.commentOn} onSubmit={(event) => { event.preventDefault(); save(); }} onKeyDown={onKeyDown}
       className="pointer-events-auto absolute grid gap-2 overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-pop p-3 shadow-menu" style={foot ? { left: EDGE, right: EDGE, bottom: EDGE + over(layer), maxHeight: `calc(100% - ${2 * EDGE + over(layer)}px)` } : { left: within(left, width - FORM_W - EDGE), top: within(top, height - FORM_H), width: FORM_W, maxHeight: `calc(100% - ${2 * EDGE}px)` }}>
       <Cited>{quote}</Cited>
-      <textarea ref={field} rows={2} className="max-h-[30vh] min-h-17 resize-none rounded-md border border-line-strong bg-input px-3 py-2 text-base text-text outline-offset-0 [field-sizing:content] touch:text-lg" value={text} placeholder={more.addComment} aria-label={more.comment} onChange={({ target }) => { setText(target.value); draft.write(target.value); }} />
+      <textarea ref={field} rows={2} className="max-h-[30vh] min-h-17 resize-none rounded-md border border-line-strong bg-input px-3 py-2 text-base text-text outline-offset-0 [field-sizing:content] touch:text-field" value={text} placeholder={more.addComment} aria-label={more.comment} onChange={({ target }) => { setText(target.value); draft.write(target.value); }} />
       {failed && <p className="text-xs text-blocked" role="alert">{more.notKept}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" className={`${button} border border-line-strong text-text hover:bg-hover`} onClick={() => close(false)}>{more.cancel}</button>
@@ -182,7 +182,7 @@ function Form({ chat, placed: { quote, left, top }, layer, close }: { chat: stri
   );
 }
 
-const Cited = ({ children }: { children: string }) => <blockquote className="line-clamp-3 border-l-2 border-line-strong pl-2 text-sm break-words whitespace-pre-wrap text-dim touch:text-lg">{children}</blockquote>;
+const Cited = ({ children }: { children: string }) => <blockquote className="line-clamp-3 border-l-2 border-line-strong pl-2 text-sm break-words whitespace-pre-wrap text-dim touch:text-field">{children}</blockquote>;
 
 /** The comments that go out with the next message. `wait`: the one being written goes without them. */
 export function Comments({ chat, comments, wait }: { chat: string; comments: readonly Comment[]; wait: boolean }) {
@@ -198,7 +198,7 @@ export function Comments({ chat, comments, wait }: { chat: string; comments: rea
           <Popover.Popup aria-label={more.comments(n)} className="max-h-[min(50dvh,var(--available-height))] w-90 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-lg border border-hair-strong bg-pop shadow-menu outline-none">
             <ol className="divide-y divide-hair">{comments.map((one) => (
               <li key={one.id} className="flex items-start gap-2 p-3">
-                <div className="grid min-w-0 flex-1 gap-1"><Cited>{one.quote}</Cited><p className="text-sm break-words whitespace-pre-wrap text-text touch:text-lg">{one.comment}</p></div>
+                <div className="grid min-w-0 flex-1 gap-1"><Cited>{one.quote}</Cited><p className="text-sm break-words whitespace-pre-wrap text-text touch:text-field">{one.comment}</p></div>
                 <button type="button" className={small} aria-label={`${more.removeComment}: ${one.comment}`} title={more.removeComment} onClick={() => dropComments(chat, [one])}><X size={14} /></button>
               </li>
             ))}</ol>

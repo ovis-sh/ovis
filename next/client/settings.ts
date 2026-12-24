@@ -11,10 +11,11 @@ export function saved(key: string): unknown {
 const record = saved("ovis:settings");
 const all = typeof record === "object" && record !== null ? record as Record<string, unknown> : {};
 const oneOf = <T extends string>(name: string, words: readonly T[]): T | null => words.find((word) => word === all[name]) ?? null;
-const sized = (name: string, least: number, most: number): number | null => typeof all[name] === "number" && all[name] >= least ? Math.min(most, all[name]) : null;
+const sized = (name: string, least: number, most: number): number | null => Number.isFinite(all[name]) ? Math.min(most, Math.max(least, Math.round(all[name] as number))) : null;
 /** What the sizes somebody chose are measured against: the old client's body text, which was smaller where it was "compact". */
 const small = all["density"] === "compact", body = small ? 13 : 14, ui = sized("uiFontSize", 9, 20) ?? body;
-const font = (name: unknown): string | null => typeof name === "string" && name !== "" ? name : null;
+/** One the browser cannot read would take the fonts behind it along. */
+const font = (name: unknown): string | null => typeof name === "string" && name !== "" && CSS.supports("font-family", name) ? name : null;
 const replies = all["quickReplies"];
 // a key of its own: `true` in the record was the old default, and only `false` was somebody's choice
 const enter = saved("ovis:enter-sends");
@@ -23,7 +24,7 @@ const filters = saved("ovis:alert-filters");
 const heard = typeof filters === "object" && filters !== null ? filters as Record<string, unknown> : {};
 const own = all["shortcutOverrides"];
 
-const touch = matchMedia("(pointer: coarse)").matches;
+const touch = matchMedia("(pointer: coarse)").matches, chat = sized("chatFontSize", 9, 24);
 
 export const settings = {
   // the oldest records name a palette and no theme: Ovis was dark then
@@ -50,7 +51,9 @@ export const settings = {
   keys: Object.fromEntries(Object.entries(typeof own === "object" && own !== null ? own : {}).filter((key): key is [string, string | null] => key[1] === null || typeof key[1] === "string")) as Readonly<Record<string, string | null | undefined>>,
   /** How much larger than usual the words of the app are, and those of a chat, which follow them where nothing was chosen. */
   uiScale: ui / 14,
-  chatScale: (sized("chatFontSize", 9, 40) ?? ui) / body * (small && !touch ? 14 / 15 : 1),
+  chatScale: (chat ?? ui) / body * (small && !touch && !matchMedia("(max-width: 768px)").matches ? 14 / 15 : 1),
+  /** The smaller words of a chat follow its size where one was chosen. */
+  chatUi: chat === null ? null : chat / 14,
   uiFont: font(saved("ovis:ui-font")),
   chatFont: font(all["chatFontFamily"]),
   chatWidth: oneOf("chatWidth", ["narrow", "wide", "full"]),
@@ -69,6 +72,12 @@ function chosen(mode: "dark" | "light"): string {
   return typeof name === "string" ? name : "codex";
 }
 
+/** The first of them that is there draws all Chinese characters, whose shapes differ: so the one of the language comes first. */
+function noto(): string {
+  const language = settings.language ?? navigator.language.slice(0, 2), regions = language === "ko" ? "KR JP SC TC" : language === "zh" ? "SC TC JP KR" : "JP KR SC TC";
+  return ['"Noto Sans"', ...regions.split(" ").flatMap((region) => [`"Noto Sans ${region}"`, `"Noto Sans CJK ${region}"`]), "sans-serif"].join(", ");
+}
+
 /** Light or dark, as chosen or as the device is, and the colours, sizes and fonts chosen. */
 export function followTheme(): void {
   const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -84,7 +93,8 @@ export function followTheme(): void {
   const withOurs = (font: string): string => `${font}, ${getComputedStyle(document.body).fontFamily}`;
   if (settings.uiScale !== 1) style.setProperty("--ui", String(settings.uiScale));
   if (settings.chatScale !== 1) style.setProperty("--chat", String(settings.chatScale));
+  if (settings.chatUi !== null) style.setProperty("--chat-ui", String(settings.chatUi));
   if (settings.chatWidth) dataset["chat"] = settings.chatWidth;
-  if (uiFont) style.setProperty("--font-ui", uiFont === "system-ui" ? "system-ui, sans-serif" : withOurs(uiFont));
+  if (uiFont) style.setProperty("--font-ui", uiFont === "system-ui" ? "system-ui, sans-serif" : uiFont === '"Noto Sans"' ? noto() : withOurs(uiFont));
   if (chatFont) style.setProperty("--font-chat", withOurs(chatFont));
 }

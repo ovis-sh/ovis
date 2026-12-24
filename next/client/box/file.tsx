@@ -142,7 +142,7 @@ function Editor({ opened, edit, write, settle, setEdit, onSaved, ...given }: Giv
   </>}>
     {state && state !== "saving" && <p role="alert" className="flex-none border-b border-hair bg-blocked-soft px-4 py-2 text-sm">{t.notSaved} {t.noFile[state.why as keyof typeof t.noFile] ?? ""}</p>}
     {theirs && <Both mine={edit.text} theirs={theirs.text} onMine={() => void store(theirs.tag)} onTheirs={() => { drop(); onSaved(theirs); }} onBack={() => setTheirs(null)} />}
-    <textarea className={`min-h-0 w-full flex-1 resize-none bg-panel px-4 py-2 font-mono text-sm/5 outline-none touch:text-lg/6 ${narrow ? "" : "whitespace-pre"} ${theirs ? "hidden" : ""}`} aria-label={nameOf(path)} autoFocus={!narrow} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
+    <textarea className={`min-h-0 w-full flex-1 resize-none bg-panel px-4 py-2 font-mono text-sm/5 outline-none touch:text-field/6 ${narrow ? "" : "whitespace-pre"} ${theirs ? "hidden" : ""}`} aria-label={nameOf(path)} autoFocus={!narrow} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
       value={edit.text} onChange={({ target }) => write({ tag: edit.tag, text: target.value })}
       onKeyDown={(event) => { if (event.key === "s" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); if (changed) void store(edit.tag); } }} />
   </Frame>;

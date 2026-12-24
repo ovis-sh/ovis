@@ -13,7 +13,7 @@ export function WebBox({ pc, at, ends }: BoxProps & { at: string }) {
   const name = at === NO_PAGE ? t.webPage : at.replace(/^https?:\/\//i, "").replace(/\/$/, "");
   if (at === NO_PAGE) return <Frame icon={Globe} name={name} {...ends}>
     <form className="m-auto w-80 max-w-full p-4" onSubmit={(event) => { event.preventDefault(); const page = pageTyped(typed); if (page) ends.show(`web/${encodeURIComponent(page)}`); else setWrong(true); }}>
-      <label className="text-sm text-dim">{t.whichPage}<input className="mt-2 h-11 w-full rounded-md border border-hair-strong bg-panel px-3 font-mono text-text outline-none focus:border-accent touch:text-lg" value={typed} onChange={({ target }) => { setTyped(target.value); setWrong(false); }} placeholder="localhost:5173" inputMode="url" autoFocus autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} aria-invalid={wrong} /></label>
+      <label className="text-sm text-dim">{t.whichPage}<input className="mt-2 h-11 w-full rounded-md border border-hair-strong bg-panel px-3 font-mono text-text outline-none focus:border-accent touch:text-field" value={typed} onChange={({ target }) => { setTyped(target.value); setWrong(false); }} placeholder="localhost:5173" inputMode="url" autoFocus autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} aria-invalid={wrong} /></label>
       {wrong && <p role="alert" className="mt-2 text-sm text-blocked">{t.onlyLocalPages}</p>}
     </form>
   </Frame>;

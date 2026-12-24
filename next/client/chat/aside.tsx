@@ -140,7 +140,7 @@ function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts
       </>}
       {refused && <p className="text-xs text-notice" role="alert">{refused}</p>}
       {answers.length > 0 && n < EXCHANGES && <form className="flex items-center rounded-md border border-line-strong bg-input pl-3 focus-within:border-accent" onSubmit={follow}>
-        <input className="min-w-0 flex-1 bg-transparent text-base text-text outline-none touch:text-lg" value={next} onChange={({ target }) => set(chat, id, () => ({ next: target.value }))} placeholder={more.followUp} aria-label={more.followUp} maxLength={LONGEST} enterKeyHint="send" />
+        <input className="min-w-0 flex-1 bg-transparent text-base text-text outline-none touch:text-field" value={next} onChange={({ target }) => set(chat, id, () => ({ next: target.value }))} placeholder={more.followUp} aria-label={more.followUp} maxLength={LONGEST} enterKeyHint="send" />
         <button type="submit" className="grid size-8.5 flex-none place-items-center text-dim hover:text-strong disabled:opacity-40 touch:size-11" aria-label={more.sendFollowUp} title={more.sendFollowUp} disabled={!now.said || !next.trim()}><ArrowUp size={14} /></button>
       </form>}
     </section>

@@ -8,7 +8,7 @@
   --spacing: .25rem;
   --font-sans: var(--font-ui, "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif);
   --font-mono: "Ovis Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Pretendard Variable", monospace;
-  --text-2xs: calc(.6875rem * var(--ui)); --text-xs: calc(.75rem * var(--ui)); --text-sm: calc(.8125rem * var(--ui)); --text-base: calc(.875rem * var(--ui)); --text-chat: var(--chat-size); --text-lg: calc(1rem * var(--ui));
+  --text-2xs: calc(.6875rem * var(--ui)); --text-xs: calc(.75rem * var(--ui)); --text-sm: calc(.8125rem * var(--ui)); --text-base: calc(.875rem * var(--ui)); --text-chat: var(--chat-size); --text-lg: calc(1rem * var(--ui)); --text-field: max(16px, calc(1rem * var(--ui)));
   --leading-tight: 1.25; --leading-normal: 1.5; --tracking-tight: -.01em;
   --font-weight-normal: 400; --font-weight-medium: 500; --font-weight-semibold: 600; --font-weight-bold: 700;
   --animate-spin: spin 1s linear infinite; --animate-pulse: pulse 2s ease-in-out infinite;
@@ -38,7 +38,7 @@
 @font-face { font-family: "Ovis Mono"; src: url("./fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-display: swap; }
 
 /* how much larger than usual somebody wants the words of the app and of the chat (settings.ts), and how wide a chat may be: with its pane, between two ends */
-:root { --ui: 1; --chat: 1; --chat-size: calc(.9375rem * var(--chat)); --chat-width: max(820px, min(60rem, 71.43%)); }
+:root { --ui: 1; --chat: 1; --chat-ui: var(--ui); --chat-size: calc(.9375rem * var(--chat)); --chat-width: max(820px, min(60rem, 71.43%)); }
 @media (pointer: coarse), (max-width: 768px) { :root { --chat-size: calc(1rem * var(--chat)); } }
 [data-chat="narrow"] { --chat-width: 820px; }
 [data-chat="wide"] { --chat-width: 72rem; }
@@ -70,6 +70,7 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* ── The chat ── */
 .scroller { overflow-anchor: none; }
 .scroller, .composer { font-family: var(--font-chat, --theme(--font-sans)); }
+.scroller, .composer, .card { --ui: var(--chat-ui); }
 /* what is far off the screen costs nothing until it comes near; its last height is remembered */
 /* a diagram that is measured in the page has words of this class */
 .row:not(tspan) { content-visibility: auto; contain-intrinsic-size: auto 7rem; }

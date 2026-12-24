@@ -1,14 +1,18 @@
 import { type Dirent, promises } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { git } from "./changes.ts";
 
-const MOST = 20, KEPT_MS = 10_000, FOLDERS = 8, MOST_LIST = 16 * 1024 * 1024;
+const MOST = 20, KEPT_MS = 10_000, FOLDERS = 8, MOST_LIST = 16 * 1024 * 1024, MOST_FILES = 100_000, GIT_MS = 3_000;
 /** Where no Git tells which files are somebody's: so many, so deep and so long at most, and nothing of these. */
 const WALK = { files: 20_000, deep: 8, ms: 1_500 }, SKIPPED = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", ".next", ".cache", "Library"]);
 
 /** The files below a folder that somebody means by a few letters of their name. */
 export class Named {
-  readonly #lists = new Map<string, { until: number; files: Promise<{ path: string; lower: string }[]> }>();
+  /** `until`: nothing while it is still being made, which others who ask then wait for. */
+  readonly #lists = new Map<string, { until: number | null; files: Promise<{ path: string; lower: string }[]> }>();
+
+  /** `closed`: folders whose files are not told. */
+  constructor(private readonly closed: readonly string[] = []) {}
 
   async find(folder: string, words: string): Promise<string[]> {
     const query = fold(words.trim());
@@ -25,12 +29,15 @@ export class Named {
   }
 
   #of(folder: string): Promise<{ path: string; lower: string }[]> {
-    const now = Date.now(), kept = this.#lists.get(folder);
-    if (kept && kept.until > now) return kept.files;
-    const files = listed(folder).then((all) => [...new Set(all)].sort().map((path) => ({ path, lower: fold(path) })));
-    this.#lists.delete(folder);
-    this.#lists.set(folder, { until: now + KEPT_MS, files });
-    files.catch(() => this.#lists.delete(folder));
+    const now = Date.now();
+    for (const [old, { until }] of this.#lists) if (until !== null && until <= now) this.#lists.delete(old);
+    const kept = this.#lists.get(folder);
+    if (kept) return kept.files;
+    const closed = this.closed.map((path) => relative(folder, path)).filter((path) => path && !path.startsWith("..")).map((path) => `${path.split(sep).join("/")}/`);
+    const files = listed(folder).then((all) => [...new Set(all.filter((path) => !path.endsWith("/") && !closed.some((name) => path.startsWith(name))).slice(0, MOST_FILES))].sort().map((path) => ({ path, lower: fold(path) })));
+    const list = { until: null as number | null, files };
+    this.#lists.set(folder, list);
+    files.then(() => { list.until = Date.now() + KEPT_MS; }, () => this.#lists.delete(folder));
     for (const old of this.#lists.keys()) if (this.#lists.size > FOLDERS) this.#lists.delete(old);
     return files;
   }
@@ -52,7 +59,8 @@ function inOrder(text: string, query: string): boolean {
 }
 
 async function listed(folder: string): Promise<string[]> {
-  const told = await git(folder, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], MOST_LIST).catch(() => null);
+  // on a disk that hangs Git never ends
+  const told = await Promise.race([git(folder, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], MOST_LIST).catch(() => null), Bun.sleep(GIT_MS).then(() => null)]);
   return told ? told.text.split("\0").slice(0, -1) : await walked(folder);
 }
 

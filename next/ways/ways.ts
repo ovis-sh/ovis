@@ -434,11 +434,21 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await page.getByRole("button", { name: "Paste as text" }).first().tap();
     await until(async () => await box(page).inputValue() === `run the load test${long}`);
     equal(await page.getByText("pasted-text.txt").count(), 0);
-    await page.getByRole("button", { name: "Remove pasted-text-2.txt" }).tap();
-    await box(page).fill("x".repeat(19_950));
+    // what the keyboard of a phone kept comes as if it was typed; it takes the place of what is selected
+    await box(page).selectText();
+    await page.keyboard.insertText(long);
+    await see(page.getByText("pasted-text-3.txt"));
+    equal(await box(page).inputValue(), "");
+    for (const n of [2, 3]) await page.getByRole("button", { name: `Remove pasted-text-${n}.txt` }).tap();
+    await box(page).focus();
+    for (let i = 0; i < 14; i++) await page.keyboard.insertText("x".repeat(1_425));
     await see(page.getByText("50 characters left"));
     await box(page).fill("/nosuch");
     await see(page.getByText("No command matches."));
+    pc.change("pay", { status: "working" });
+    await box(page).press("Escape");
+    await gone(page.getByText("No command matches."));
+    pc.change("pay", { status: "idle" });
     await box(page).fill("wait");
     pc.change("pay", { status: "working" });
     await gone(page.getByRole("button", { name: "Stop" }));
@@ -1705,7 +1715,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     const chosen = await measure();
     // larger than the largest there is
     equal(chosen.app, 20);
-    equal(chosen.said, usual.said * 2);
+    equal(Math.round(chosen.said * 10), Math.round(usual.said * 240 / 14));
     ok(chosen.font.startsWith("Georgia, "), chosen.font);
     ok(chosen.wide !== usual.wide, chosen.wide);
   } },

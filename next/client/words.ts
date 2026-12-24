@@ -50,7 +50,7 @@ const en = {
   fromSession: (name?: string) => name ? `Message from another session: ${name}` : "Message from another session", taskEnded: "Background task ended", noReport: "The task reported no result.", endedAs: { failed: "failed", cancelled: "cancelled" },
   stoppedHere: "Stopped", compacted: "Conversation compacted", showSummary: "Show summary", hideSummary: "Hide summary", requestFailed: "Request failed",
   // the composer
-  messageTo: (name: string) => `Message ${name}…`, attach: "Attach files", removeFile: (name: string) => `Remove ${name}`, asText: "Paste as text", noCommand: "No command matches. Keep typing, or change the word.", signsLeft: (n: number) => `${n} characters left`, noneLeft: (most: number) => `${most.toLocaleString()}-character limit`, tooMuch: (most: number) => `This does not fit: a message has ${most.toLocaleString()} characters at most.`, send: "Send", stop: "Stop", stopping: "Stopping…",
+  messageTo: (name: string) => `Message ${name}…`, attach: "Attach files", removeFile: (name: string) => `Remove ${name}`, asText: "Paste as text", cutOff: (n: number) => `${n.toLocaleString()} characters of the paste did not fit: a message holds 20,000.`, noCommand: "No command matches. Keep typing, or change the word.", signsLeft: (n: number) => `${n} characters left`, noneLeft: (most: number) => `${most.toLocaleString()}-character limit`, tooMuch: (most: number) => `This does not fit: a message has ${most.toLocaleString()} characters at most.`, send: "Send", stop: "Stop", stopping: "Stopping…",
   stopUnclear: "It may still be working. Look at the terminal.",
   delivered: "Delivered", messageWaits: "No connection. Goes out as soon as there is one.", messageUnsure: "No answer from the PC. It may have arrived already. Asking again.", messageUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.",
   why: {
@@ -129,7 +129,7 @@ const ko: Words = {
   filesChanged: (n) => `파일 ${n}개 변경됨`, copy: "복사", copied: "복사함", failedTool: "실패", nothingMore: "더 볼 것이 없어요.",
   fromSession: (name) => name ? `다른 세션에서 온 메시지: ${name}` : "다른 세션에서 온 메시지", taskEnded: "백그라운드 작업 끝남", noReport: "작업이 결과를 남기지 않았어요.", endedAs: { failed: "실패", cancelled: "취소됨" },
   stoppedHere: "중지됨", compacted: "대화가 압축됨", showSummary: "요약 펼치기", hideSummary: "요약 접기", requestFailed: "요청 실패",
-  messageTo: (name) => `${name}에게 메시지…`, attach: "파일 붙이기", removeFile: (name) => `${name} 빼기`, asText: "텍스트로 붙여넣기", noCommand: "일치하는 명령이 없습니다. 계속 입력하거나 단어를 바꿔 보세요.", signsLeft: (n) => `${n}자 남음`, noneLeft: (most) => `${most.toLocaleString()}자 한도`, tooMuch: (most) => `다 들어가지 않아요. 메시지는 ${most.toLocaleString()}자까지 쓸 수 있어요.`, send: "보내기", stop: "멈추기", stopping: "멈추는 중…",
+  messageTo: (name) => `${name}에게 메시지…`, attach: "파일 붙이기", removeFile: (name) => `${name} 빼기`, asText: "텍스트로 붙여넣기", cutOff: (n) => `붙여넣은 내용 중 ${n.toLocaleString()}자가 들어가지 않았습니다. 메시지는 20,000자까지 담을 수 있습니다.`, noCommand: "일치하는 명령이 없습니다. 계속 입력하거나 단어를 바꿔 보세요.", signsLeft: (n) => `${n}자 남음`, noneLeft: (most) => `${most.toLocaleString()}자 한도`, tooMuch: (most) => `다 들어가지 않아요. 메시지는 ${most.toLocaleString()}자까지 쓸 수 있어요.`, send: "보내기", stop: "멈추기", stopping: "멈추는 중…",
   stopUnclear: "아직 일하고 있을 수 있어요. 터미널을 보세요.",
   delivered: "전달됨", messageWaits: "연결이 없어요. 연결되면 바로 보내요.", messageUnsure: "PC의 답이 없어요. 이미 도착했을 수도 있어요. 다시 물어보는 중이에요.", messageUnclear: "입력했지만 받아들여졌는지 알 수 없어요. 터미널을 보세요.",
   why: {
