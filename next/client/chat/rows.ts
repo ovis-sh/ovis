@@ -1,5 +1,5 @@
 import type { Entry } from "../../protocol/v1.ts";
-import { isTrouble, type Sent } from "../outbox.ts";
+import { isTrouble, openedIn, type Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
 
 /** What stands in the chat, from top to bottom: an entry, a stretch of work folded to one line, what can be done with an answer, or something sent from here. */
@@ -104,12 +104,13 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string> {
 
 /**
  * What was delivered and is over, though the record never had it, as `/model`: the agent has rested since, or has no
- * record. A command also where the agent came to something that was sent after it.
+ * record, and no view that it opened may be there still. A command also where the agent came to something that was sent
+ * after it.
  */
 export function spent(sent: readonly Sent[], view: ChatView, resting: boolean, now = Date.now()): Set<string> {
-  const has = found(sent, view), last = sent.findLastIndex(({ request, entry }) => entry !== undefined || has.has(request));
+  const has = found(sent, view), opened = openedIn(sent, now), last = sent.findLastIndex(({ request, entry }) => entry !== undefined || has.has(request));
   return new Set(sent.flatMap(({ request, what, state, entry, settled }, i) => what.kind === "message" && state === "delivered" && entry === undefined && !has.has(request)
-    && (((resting || view.from !== "record") && now - settled! > GONE_MS) || (i < last && /^\s*[/!]/.test(what.text))) ? [request] : []));
+    && (((resting || view.from !== "record") && now - settled! > GONE_MS && request !== opened?.request) || (i < last && /^\s*[/!]/.test(what.text))) ? [request] : []));
 }
 
 const sinceOf = (entries: readonly Entry[]): number => entries.find(({ at }) => at !== null)?.at ?? Infinity;
