@@ -104,6 +104,10 @@ it("makes a folder for new work without a pane, also in one's own folder, and no
   await files.make(join(home, "new/app"), null, "folder");
   await files.make("~/.hidden", null, "folder");
   expect([statSync(join(home, "new/app")).isDirectory(), existsSync(join(home, ".hidden"))]).toEqual([true, true]);
+  // folders of keys are closed also while they are not there, by any way to write them
+  symlinkSync(home, join(root, "way"));
+  for (const path of [".aws", ".AWS/x", ".codex/more"]) for (const from of [home, "~", join(root, "way")]) expect([path, from, await why(files.make(`${from}/${path}`, null, "folder"))]).toEqual([path, from, "secret"]);
+  expect(await Promise.all([home, join(shop, ".git"), join(root, "way/new")].map(async (path) => (await files.read(path, null)).headers.get("allow")))).toEqual(["GET, PUT", "GET", "GET, PUT"]);
   for (const [path, what, code] of [[join(home, "new"), "folder", "exists"], [join(home, "a.md"), "file", "outside"], ["app", "folder", "invalid"], [join(home, ".ssh/more"), "folder", "secret"], [join(shop, ".git/more"), "folder", "outside"]] as const) {
     expect([path, await why(files.make(path, null, what))]).toEqual([path, code]);
   }
@@ -118,6 +122,9 @@ it("answers over /v1 with the tag to save with, refuses a stale one with the new
   expect([saved.status, stale.status, stale.headers.get("etag"), readFileSync(pay, "utf8")]).toEqual([204, 412, saved.headers.get("etag"), "new\n"]);
   const make = (path: string) => next.fetch(new Request(`http://pc/v1/files?pane=p&path=${path}`, { method: "PUT", headers: { "if-none-match": "*" } }));
   expect([(await make("made&folder"))!.status, (await make("made/a.md"))!.status, (await make("made/a.md"))!.status, statSync(join(shop, "made/a.md")).size]).toEqual([201, 201, 409, 0]);
+  // without a pane a folder is made in one's own folder too, and nothing is written
+  const alone = async (method: string, more: string, headers: Record<string, string> = {}) => (await next.fetch(new Request(`http://pc/v1/files?path=${encodeURIComponent(home)}${more}`, { method, headers })))!;
+  expect([(await alone("GET", "")).headers.get("allow"), (await alone("PUT", "/project&folder", { "if-none-match": "*" })).status, (await alone("PUT", "/a.md", { "if-none-match": "*" })).status, statSync(join(home, "project")).isDirectory()]).toEqual(["GET, PUT", 201, 403, true]);
   // a folder is listed though that of the pane is gone
   expect((await files.read(shop, join(root, "gone"))).headers.get("allow")).toBe("GET");
   // the files of the folder that is shown, by a part of their name

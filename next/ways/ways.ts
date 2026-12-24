@@ -2170,6 +2170,7 @@ export const WAYS: Ways = {
     await folder.fill("/home/me/shop");
     await page.getByRole("button", { name: "Browse" }).tap();
     await page.getByRole("button", { name: "Folder above" }).tap();
+    await see(page.getByRole("button", { name: "shop", exact: true }));
     ok(!await page.getByRole("button", { name: ".config" }).isVisible());
     await page.getByRole("button", { name: "Show hidden files" }).tap();
     await see(page.getByRole("button", { name: ".config" }));
@@ -2179,6 +2180,29 @@ export const WAYS: Ways = {
     await name.fill("old");
     await name.press("Enter");
     await see(page.getByText("Something of this name is there already."));
+    // nothing begins beside a folder that has only its name yet
+    const begin = page.getByRole("button", { name: "Start", exact: true });
+    ok(await begin.isDisabled());
+    await see(page.getByText("Make the new folder first, or cancel it."));
+    // whoever thinks better of it while it is made stays where they are, and so does who goes elsewhere
+    const { promise: slow, resolve: answer } = Promise.withResolvers<void>();
+    pc.making = slow;
+    for (const leave of [() => name.press("Escape"), () => page.getByRole("button", { name: "Cancel" }).tap(), () => page.getByRole("button", { name: "Browse" }).tap()]) {
+      if (await name.count() === 0) await page.getByRole("button", { name: "New folder" }).tap();
+      await name.fill(`left${pc.made}`);
+      await page.getByRole("button", { name: "Make", exact: true }).tap();
+      await until(() => page.getByRole("button", { name: "Make", exact: true }).isDisabled());
+      ok(await begin.isDisabled());
+      await leave();
+      await gone(name);
+    }
+    ok(await begin.isEnabled());
+    answer();
+    await until(() => pc.made === 4);
+    await page.waitForTimeout(100);
+    equal(await folder.inputValue(), "/home/me/shop");
+    await page.getByRole("button", { name: "Browse" }).tap();
+    await page.getByRole("button", { name: "New folder" }).tap();
     // Enter there begins nothing, and what was made is the folder that is meant
     await name.fill("새 가게/api");
     await name.press("Enter");

@@ -149,7 +149,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     if (isForeign(request)) return failure(403, "cross_site", "Only Ovis itself reads files here");
     const path = asked.get("path") ?? "", pane = asked.get("pane"), access = new AbortController(), done = until?.(() => access.abort());
     try {
-      const folder = pane === null ? "" : (await runtime.running(pane)).folder;
+      const folder = pane === null ? null : (await runtime.running(pane)).folder;
       if (request.method === "GET") {
         const answer = await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
         if (!access.signal.aborted) return answer;
@@ -157,7 +157,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         throw revoked();
       }
       if (request.headers.get("if-none-match") === "*") {
-        const etag = await files.make(path, pane === null ? null : folder, asked.has("folder") ? "folder" : "file", access.signal);
+        const etag = await files.make(path, folder, asked.has("folder") ? "folder" : "file", access.signal);
         named.forget();
         return new Response(null, { status: 201, headers: etag ? { etag } : {} });
       }
@@ -170,7 +170,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
         parts.push(part);
       }
-      const etag = await files.write(path, folder, tag, Buffer.concat(parts), access.signal);
+      const etag = await files.write(path, folder ?? "", tag, Buffer.concat(parts), access.signal);
       counts?.used(request, ["file_save"]);
       return new Response(null, { status: 204, headers: { etag } });
     } catch (error) { return refusal(error); } finally { done?.(); }

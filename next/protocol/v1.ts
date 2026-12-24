@@ -593,7 +593,7 @@ export type ViewerWord = z.infer<typeof ViewerWord>;
  * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
  * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written. With `If-None-Match: *` it
  * makes an empty file, or with `&folder` a folder, and those on the way to it (201), or says that the name is taken (409).
- * `Allow` names PUT for a folder in which this may be done. A folder for new work is made without a pane.
+ * `Allow` names PUT for a folder in which this may be done. A folder for new work is made without a pane, and `Allow` of one read without a pane says whether it may.
  */
 export const Folder = z.object({
   /** Where it really is. */
