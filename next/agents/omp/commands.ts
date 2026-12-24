@@ -18,6 +18,6 @@ export async function commands(folder: string): Promise<Command[]> {
   const agent = process.env["PI_CODING_AGENT_DIR"] || join(homedir(), ".omp", "agent"), project = await upwards(folder), claude = join(homedir(), ".claude");
   // those of the person for Claude it takes only where its settings say so
   const roots = [...project.map((at) => join(at, ".omp")), agent, ...project.map((at) => join(at, ".claude")), ...project.flatMap((at) => [join(at, ".agent"), join(at, ".agents")]), join(homedir(), ".agents")];
-  const [found, written] = await Promise.all([Promise.all(roots.map((root) => skills(join(root, "skills"), { named: true }))), Promise.all([join(folder, ".omp"), agent, claude, join(folder, ".claude")].map((root) => files(join(root, "commands"))))]);
+  const [found, written] = await Promise.all([Promise.all(roots.map((root) => skills(join(root, "skills"), { named: true }))), Promise.all([...[join(folder, ".omp"), agent].map((root) => files(join(root, "commands"), { deep: 1 })), ...[claude, join(folder, ".claude")].map((root) => files(join(root, "commands")))])]);
   return listed(own(OWN), written.flat(), found.flat().map((skill) => ({ ...skill, name: `skill:${skill.name}`, inside: true as const })));
 }

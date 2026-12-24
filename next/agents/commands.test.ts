@@ -1,11 +1,11 @@
 import { expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { files, json, skills } from "./commands.ts";
 
 it("reads what lies in a folder of skills, and is held up by nothing there", async () => {
-  const root = mkdtempSync(join(tmpdir(), "commands-")), write = (file: string, text: string): void => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); };
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "commands-"))), write = (file: string, text: string): void => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); };
   try {
     write("skills/a/SKILL.md", "---\nname: ship\ndescription: Ships\n---\n");
     write("skills/team/b/SKILL.md", "---\ndescription: Deep\n---\n");
@@ -17,6 +17,7 @@ it("reads what lies in a folder of skills, and is held up by nothing there", asy
     symlinkSync(join(root, "skills"), join(root, "skills/round"));
     symlinkSync(join(root, "skills/off"), join(root, "skills/again"));
     expect((await skills(join(root, "skills"), { deep: 3, named: true, off: new Set([join(root, "skills/off")]) })).map(({ name }) => name).sort()).toEqual(["b", "ship"]);
+    expect((await skills(join(root, "skills"), { named: true, told: false })).map(({ name }) => name)).toContain("c");
     write("commands/git/commit.md", "Commit");
     symlinkSync("/", join(root, "commands/all"));
     const from = performance.now();
