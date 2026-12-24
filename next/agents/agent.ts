@@ -51,6 +51,11 @@ export interface Agent {
    */
   input?(screen: Screen): "empty" | "draft" | null;
   /**
+   * All that stands in that line, without the sign before it; null where it is not on the screen, or takes an answer.
+   * Ctrl+U takes out what stands before its cursor and Ctrl+K what stands behind it, a row for one or two of either.
+   */
+  written?(screen: Screen): string | null;
+  /**
    * What its terminal shows, by the last lines of that without colours, since it has started or begun a new conversation,
    * where nobody seems to have said anything there yet; null where somebody has, or that is not certain.
    */
