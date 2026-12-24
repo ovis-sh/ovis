@@ -49,7 +49,7 @@ export function PhoneMenu({ label, head, button, choices, row, inside, tapped }:
     <Sheet label={label} trigger={button} tapped={tapped}>
       <div className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-5">
         {head && <p className="truncate px-2 pt-2 pb-2.5 font-mono text-xs">{head}</p>}
-        {choices.map((choice) => <Drawer.Close key={choice.label} className={`${row} min-h-12 gap-3`} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Drawer.Close>)}
+        {choices.map((choice) => <Drawer.Close key={choice.label} className={`${row} min-h-12 gap-3`} {...choice.uses} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Drawer.Close>)}
         <Drawer.Close className="mt-2 min-h-11 w-full rounded-md border border-line-strong bg-box font-medium text-strong">{t.cancel}</Drawer.Close>
       </div>
     </Sheet>

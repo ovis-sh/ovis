@@ -1,5 +1,5 @@
 import { join, normalize, resolve } from "node:path";
-import { type Agents, Answer, Change, type Changed, type Changes, type Commands, type Conversations, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Pc, type Question, type Receipt, type Runs, type Workspace } from "../protocol/v1.ts";
+import { type Agents, Answer, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
@@ -36,6 +36,9 @@ export class ScriptedPc {
   looked = 0;
   /** What was asked of it that a device which may only watch is refused. */
   forbidden = 0;
+  /** What pages told for the counts, and from how wide a window; and what it answers to that. */
+  readonly told: (Told & { width: string | null })[] = [];
+  counting: Counting = { untold: false, since: 1 };
   /** How often each request came. */
   readonly asked = new Map<string, number>();
   /** The device may only look. */
@@ -117,6 +120,12 @@ export class ScriptedPc {
     if (path === "/v1/events") return this.#events(query.has("others") ? behind : new Map());
     if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
     if (path === "/v1/load") return Response.json(this.load);
+    if (path === "/v1/counts") {
+      const told = Told.parse(await request.json());
+      this.told.push({ ...told, width: request.headers.get("x-ovis-screen") });
+      if (told.seen !== undefined || told.off) this.counting = { untold: false, since: told.off ? null : 1 };
+      return Response.json(this.counting);
+    }
     // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go
     if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
     if (path === "/v1/agents") return Response.json({ agents: this.agents } satisfies Agents);

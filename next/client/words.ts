@@ -90,6 +90,17 @@ const en = {
     outside: "Only a file below this terminal's folder can be edited.", no_repository: "This folder is in no Git repository.", not_trusted: "Git does not trust this folder, as it belongs to another user.", no_base: "This repository has no main branch to compare with.", too_slow: "Git did not answer in time.", read_only: "This device may only watch.",
   },
   quickReplies: ["continue", "commit and push", "retry"],
+  // the terminal
+  opensTerminal: "Opening the terminal…", comesBack: "Connection lost. Coming back…", heldTyped: "Typed while there was no connection, and not in the terminal yet:", unsureTyped: "This may or may not have been typed. Look at the terminal:", typeNow: "Type it now", drop: "Drop",
+  notDrawn: "This terminal could not be drawn.", openAgain: "Open it again", asksSecret: "Not typed: the terminal asks for a password", notPut: "Not put in: another field is open by now",
+  exited: "The program in this terminal has ended.", taken: "Another app has this terminal open.", openHere: "Open here",
+  wantsCopy: "The program wants to copy to this device.", notCopied: "Not copied: the browser did not allow it", cannotPaste: "Not pasted: the browser did not allow it", noKey: "For Ctrl or Alt keys, switch to the English keyboard or use the key bar's ^C.", uploading: "Uploading…", notUploaded: "The file did not arrive",
+  fitHere: "Make the terminal as large as this window", ownSize: "Give the terminal its own size back", forAll: "on the PC too", wraps: "Wrap to screen", ownWidth: "Original width", markStart: "Start of the mark", markEnd: "End of the mark", selectText: "Select text", selectHere: "Select text as in a browser",
+  findInTerminal: "Find in terminal", previousPlace: "Previous match", nextPlace: "Next match", notFoundNow: "Not now",
+  inputLine: "Input line", typeLine: "Type a line…", password: "Password or PIN", neverKept: "Never kept",
+  terminalKeys: "Terminal keys", showKeyboard: "Show keyboard", hideKeyboard: "Hide keyboard", arrowPad: "Arrow pad", replies: "Quick replies", noReplies: "No quick replies yet.", sentBefore: "Sent before", nothingSent: "Nothing sent to this PC's terminals from here yet.", clearSent: "Clear",
+  paste: "Paste", enterKey: "Enter", clearLine: "Clear the line", pressKey: (key: string) => `Press ${key}`, keyLocked: (key: string) => `${key}, locked`, sendText: (text: string) => `Send ${text}`, typeText: (text: string) => `Type ${text}`,
+  keys: { ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", Backspace: "Backspace", BackTab: "Shift+Tab", "ctrl-c": "Ctrl+C", "ctrl-d": "Ctrl+D", "ctrl-z": "Ctrl+Z" } as Readonly<Record<string, string>>,
 };
 export type Words = typeof en;
 
@@ -174,6 +185,16 @@ const ko: Words = {
     outside: "이 터미널의 폴더 아래에 있는 파일만 고칠 수 있어요.", no_repository: "Git 저장소가 아닌 폴더예요.", not_trusted: "다른 사용자의 폴더라서 Git이 믿지 않아요.", no_base: "견주어 볼 메인 브랜치가 없어요.", too_slow: "Git이 제때 대답하지 않았어요.", read_only: "이 기기는 보기만 할 수 있어요.",
   },
   quickReplies: ["계속", "커밋하고 푸시", "다시"],
+  opensTerminal: "터미널을 여는 중…", comesBack: "연결이 끊겼어요. 다시 잇는 중…", heldTyped: "연결이 없을 때 친 글이에요. 아직 터미널에 넣지 않았어요.", unsureTyped: "이 글이 들어갔는지 알 수 없어요. 터미널을 보세요.", typeNow: "지금 입력", drop: "버리기",
+  notDrawn: "이 터미널을 화면에 그리지 못했어요.", openAgain: "다시 열기", asksSecret: "입력하지 않았어요. 터미널이 비밀번호를 묻고 있어요.", notPut: "넣지 않았어요. 그사이 입력하는 칸이 바뀌었어요.",
+  exited: "이 터미널의 프로그램이 끝났어요.", taken: "다른 앱이 이 터미널을 열고 있어요.", openHere: "여기서 열기",
+  wantsCopy: "프로그램이 이 기기에 복사하려고 해요.", notCopied: "복사하지 못했어요. 브라우저가 막았어요.", cannotPaste: "붙여넣지 못했어요. 브라우저가 막았어요.", noKey: "Ctrl·Alt 조합은 영문 자판으로 바꾸거나 키 바의 ^C를 쓰세요.", uploading: "올리는 중…", notUploaded: "파일을 올리지 못했어요.",
+  fitHere: "터미널을 이 창 크기로 맞추기", ownSize: "터미널을 원래 크기로", forAll: "PC에서도", wraps: "화면 폭에 맞춰 줄바꿈", ownWidth: "원래 폭으로 보기", markStart: "선택 시작", markEnd: "선택 끝", selectText: "텍스트 선택", selectHere: "브라우저처럼 길게 눌러 선택하세요",
+  findInTerminal: "터미널에서 찾기", previousPlace: "이전 결과", nextPlace: "다음 결과", notFoundNow: "지금은 못 찾아요",
+  inputLine: "입력 줄", typeLine: "한 줄 입력…", password: "비밀번호 또는 PIN", neverKept: "저장하지 않아요",
+  terminalKeys: "터미널 키", showKeyboard: "키보드 보이기", hideKeyboard: "키보드 숨기기", arrowPad: "방향 패드", replies: "빠른 답장", noReplies: "아직 빠른 답장이 없어요.", sentBefore: "보낸 줄", nothingSent: "여기서 이 PC의 터미널로 보낸 줄이 아직 없어요.", clearSent: "지우기",
+  paste: "붙여넣기", enterKey: "Enter", clearLine: "줄 지우기", pressKey: (key) => `${key} 누르기`, keyLocked: (key) => `${key}, 고정됨`, sendText: (text) => `${text} 보내기`, typeText: (text) => `${text} 입력`,
+  keys: { ArrowUp: "위", ArrowDown: "아래", ArrowLeft: "왼쪽", ArrowRight: "오른쪽", Backspace: "지우기", BackTab: "Shift+Tab", "ctrl-c": "Ctrl+C", "ctrl-d": "Ctrl+D", "ctrl-z": "Ctrl+Z" },
 };
 
 export const language = (settings.language ?? navigator.language).slice(0, 2) === "ko" ? "ko" : "en";

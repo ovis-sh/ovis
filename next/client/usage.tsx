@@ -5,6 +5,7 @@ import { Mark, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { ownOf, pcOf } from "./pcs.ts";
 import { settings } from "./settings.ts";
+import { use } from "./used.ts";
 import { percent, t } from "./words.ts";
 
 const useLimits = later(() => import("./limits.tsx"));
@@ -41,7 +42,7 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
     const say = ({ used }: Window): string => t.counted(percent(percentOf(used, chosen.count)), chosen.count);
     return `${serviceOf(agent)} · ${account.account} ${window && !isOver(window, now) ? say(window) : "—"}${short ? ` (${[t.spans[short.span], short.of].filter(Boolean).join(" · ")} ${say(short)})` : ""}`;
   })).join(", ");
-  const button = <button type="button" aria-label={said ? `${t.usage}: ${said}` : t.usage} title={said || t.usage} aria-busy={tapped && !limits} onClick={limits ? undefined : () => setTapped(true)}
+  const button = <button type="button" {...use("usage_open")} aria-label={said ? `${t.usage}: ${said}` : t.usage} title={said || t.usage} aria-busy={tapped && !limits} onClick={limits ? undefined : () => setTapped(true)}
     className="usage flex h-8.5 min-w-0 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-row-hover aria-expanded:bg-hover touch:h-11">
     {services.length === 0 ? <span className="truncate px-1 text-xs text-dim">{t.usage}</span> : <span ref={strip} className="flex h-5.5 min-w-0 flex-wrap justify-end gap-1 overflow-hidden pt-0.5">{services.map(([agent, [first, ...more]]) => {
       const window = glanceOf(first!, glance), over = !window || isOver(window, now), part = over ? 0 : percentOf(window.used, chosen.count), tone = over ? "ok" : toneOf(window.used), old = first!.problem !== null || first!.off;
