@@ -1,4 +1,4 @@
-import { Failure, Receipt, type Question, Uploaded } from "../protocol/v1.ts";
+import { Failure, Piece, Receipt, type Question, Uploaded } from "../protocol/v1.ts";
 import { keep, keptUnder, onKept } from "./kept.ts";
 import { fetch } from "./way.ts";
 
@@ -21,6 +21,8 @@ export interface Sent {
   state: "sending" | "waiting" | "expired" | "delivered" | "gone" | "refused" | "unclear";
   /** It may have arrived already, though no answer to it did: a connection can end between the two. */
   unsure?: boolean;
+  /** How many percent of its files the PC has, while they are on their way. */
+  far?: number | undefined;
   why?: Extract<Receipt, { result: "refused" }>["why"];
   /** The words that stood in that line, where a message can take their place. */
   draft?: string | undefined;
@@ -149,12 +151,12 @@ export class Outbox {
     while (open()) {
       if (what.kind === "answer" && Date.now() - sent.made > ANSWER_LIVES_MS) return this.#settle(request, { state: "expired" });
       let unsure = navigator.onLine;
-      const receipt = await ask(sent, open, () => { unsure = false; }).catch(() => null);
+      const receipt = await ask(sent, open, () => { unsure = false; }, (far) => this.#change(request, { state: "sending", far })).catch(() => null);
       // it was not done now, but an earlier try may have been
       if (receipt?.result === "refused" && receipt.why === "failed" && this.#items.find((item) => item.request === request)?.unsure) return this.#settle(request, { state: "unclear" });
       if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : {} });
       if (!open()) return;
-      this.#change(request, { state: "waiting", ...unsure ? { unsure } : {} });
+      this.#change(request, { state: "waiting", far: undefined, ...unsure ? { unsure } : {} });
       await new Promise<void>((resolve) => {
         const go = (): void => { clearTimeout(timer); this.#wake.delete(go); resolve(); };
         const timer = setTimeout(go, AGAIN_MS);
@@ -164,7 +166,7 @@ export class Outbox {
   }
 
   async #settle(request: string, how: Partial<Sent>): Promise<void> {
-    this.#change(request, { settled: Date.now(), ...how });
+    this.#change(request, { settled: Date.now(), far: undefined, ...how });
     const sent = this.#items.find((item) => item.request === request);
     if (sent && isKept(sent)) await keep(`sent:${request}`, sent);
   }
@@ -173,15 +175,19 @@ export class Outbox {
 /** By `address|pane`, the last stop from here, unless its answer was lost. What it put back into the line of the terminal comes into the box, and what goes there after it takes its place. */
 export const stops = new Map<string, string>();
 
-/** Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called when it surely did not arrive. */
-async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void): Promise<Receipt | null> {
+/** Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called when it surely did not arrive, `far` as its files do. */
+async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void, far: (percent: number | undefined) => void): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
-  if (what.kind === "message") for (const attached of what.files) {
-    if (attached.path !== undefined) continue;
-    const answer = await post(`${at}/files?name=${encodeURIComponent(attached.name)}`, attached.file, 10 * PATIENCE_MS).catch(() => null);
-    if (!answer) { never(); return null; }
-    if (!answer.ok) return { request, result: "refused", why: "failed" };
-    attached.path = Uploaded.parse(answer.said).path;
+  const files = what.kind === "message" ? what.files : [], all = files.reduce((sum, { file }) => sum + file.size, 0);
+  let before = 0;
+  for (const [i, attached] of files.entries()) {
+    if (attached.path === undefined) {
+      const path = await upload(at, attached, `${request}-${i}`, open, (there) => far(Math.floor((before + there) / all * 100)));
+      if (path === null) { never(); return null; }
+      if (!path) return { request, result: "refused", why: "failed" };
+      attached.path = path;
+    }
+    before += attached.file.size;
   }
   // somebody took it back while its files were on their way
   if (!open()) { never(); return null; }
@@ -190,6 +196,40 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
     : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }) => path), over: what.over, stop: stops.get(`${address}|${pane}`) });
   if (!receipt) never();
   return receipt;
+}
+
+/** So many bytes go at a time: as many as the line carried in two seconds before, so that a slow one loses little with a cut, and a fast one waits seldom. */
+const LEAST = 64 * 1024, MOST = 1024 * 1024, PIECE_MS = 2_000;
+
+/**
+ * Sends a file in pieces and answers where the PC keeps it; "" where the PC does not take it, null where it was not
+ * reached twice in turn or nobody wants it any more (`wanted`). With the same `id` another try goes on where the last one
+ * ended, also one after the page was loaded again. `far` hears how many bytes are there, once some are.
+ */
+export async function upload(at: string, { name, file }: Pick<Attached, "name" | "file">, id: string, wanted: () => boolean, far: (there: number) => void): Promise<string | null> {
+  let there = 0, size = LEAST, missed = false;
+  while (wanted()) {
+    const from = Date.now(), piece = file.slice(there, there + size);
+    let answer = await post(`${at}/pieces?${new URLSearchParams({ name, of: id, at: String(there), size: String(file.size) })}`, piece, PATIENCE_MS).catch(() => null);
+    if (!answer) {
+      if (missed) return null;
+      missed = true;
+      size = LEAST;
+      continue;
+    }
+    if (answer.status === 404) {
+      // an Ovis from before the pieces takes it as a whole
+      answer = await post(`${at}/files?name=${encodeURIComponent(name)}`, file, 10 * PATIENCE_MS).catch(() => null);
+      return answer && (answer.ok ? Uploaded.parse(answer.said).path : "");
+    }
+    if (!answer.ok) return "";
+    const now = Piece.parse(answer.said);
+    far(there = now.there);
+    if (now.path !== undefined) return now.path;
+    missed = false;
+    size = Math.round(Math.min(MOST, Math.max(LEAST, piece.size / (Date.now() - from || 1) * PIECE_MS)));
+  }
+  return null;
 }
 
 /** Asks a PC for something that types, and gives its receipt; null where the PC was not reached, an error where nobody knows. */
@@ -210,15 +250,15 @@ export function within(ms: number, left?: AbortSignal): AbortSignal {
 }
 
 /** The whole answer, within `patience`; null where another answered in the PC's place, that could not reach it or wants a sign-in first. */
-async function post(url: string, body: BodyInit, patience: number): Promise<{ ok: boolean; said: unknown } | null> {
+async function post(url: string, body: BodyInit, patience: number): Promise<{ ok: boolean; status: number; said: unknown } | null> {
   const over = new AbortController();
   const timer = setTimeout(() => over.abort(), patience);
   try {
-    const answer = await fetch(url, { method: "POST", body, signal: over.signal });
-    if (answer.status === 504) throw new Error("Nobody knows whether the PC took it");
+    const answer = await fetch(url, { method: "POST", body, signal: over.signal }), { status } = answer;
+    if (status === 504) throw new Error("Nobody knows whether the PC took it");
     // the PC itself says that this device may only watch: trying again changes nothing
-    if (answer.status === 403 && (Failure.safeParse(await answer.json().catch(() => null)).data?.error.code === "read_only")) return { ok: false, said: null };
-    return [401, 403, 429, 502, 503].includes(answer.status) ? null : { ok: answer.ok, said: answer.ok ? await answer.json() : null };
+    if (status === 403 && (Failure.safeParse(await answer.json().catch(() => null)).data?.error.code === "read_only")) return { ok: false, status, said: null };
+    return [401, 403, 429, 502, 503].includes(status) ? null : { ok: answer.ok, status, said: answer.ok ? await answer.json() : null };
   } finally { clearTimeout(timer); }
 }
 

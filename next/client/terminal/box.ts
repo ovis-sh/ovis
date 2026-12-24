@@ -237,9 +237,10 @@ export class TerminalBox {
   }
   /** What a program wanted to copy stays where it is. */
   uncopied(): void { this.#show({ copy: null }); }
-  note(note: string): void {
+  /** `lasts`: until there is another one. */
+  note(note: string | null, lasts = false): void {
     clearTimeout(this.#noting);
-    this.#noting = setTimeout(() => this.#show({ note: null }), NOTE_MS);
+    if (!lasts) this.#noting = setTimeout(() => this.#show({ note: null }), NOTE_MS);
     this.#show({ note });
   }
   /** The terminal gets the size of this screen, for everybody who looks at it; or the one it has without this one. */

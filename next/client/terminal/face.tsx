@@ -3,18 +3,17 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import { createPortal } from "react-dom";
 import { addressIn } from "../address.ts";
 import { looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../../packages/terminal/index.ts";
-import { Uploaded } from "../../protocol/v1.ts";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { behind, isCommand, MOST } from "../chat/comments.ts";
 import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
+import { upload as uploaded, uuid } from "../outbox.ts";
 import { pcOf } from "../pcs.ts";
 import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
 import { type Use, used } from "../used.ts";
-import { fetch } from "../way.ts";
 import { t } from "./words.ts";
 import { KeyBar, NoKeys } from "./bar.tsx";
 import { fontsReady, type Shown, TerminalBox } from "./box.ts";
@@ -253,15 +252,19 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   const upload = async (files: readonly File[], there = to): Promise<void> => {
     if (files.length === 0 || !box) return;
     if (shown.question !== null) return box.note(t.asksSecret);
-    box.note(t.uploading);
+    box.note(t.uploading, true);
+    const all = files.reduce((sum, { size }) => sum + size, 0), sent = files.map(() => 0);
     try {
-      const paths = await Promise.all(files.map(async (file) => {
-        const answer = await fetch(`${at}/files?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
-        const { path } = Uploaded.parse(await answer.json());
+      const paths = await Promise.all(files.map(async (file, i) => {
+        const path = await uploaded(at, { name: file.name, file }, uuid(), () => true, (now) => {
+          sent[i] = now;
+          box.note(`${t.uploading} ${Math.floor(sent.reduce((sum, one) => sum + one, 0) / all * 100)} %`, true);
+        });
         // a line break in it would be an Enter
-        if (!answer.ok || CONTROL.test(path)) throw new Error(path);
+        if (!path || CONTROL.test(path)) throw new Error(path ?? "The PC was not reached");
         return `'${path.replaceAll("'", "'\\''")}'`;
       }));
+      box.note(null);
       put.current(`${paths.join(" ")} `, there);
     } catch { box.note(t.notUploaded); }
   };
