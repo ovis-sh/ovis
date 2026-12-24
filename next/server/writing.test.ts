@@ -86,7 +86,8 @@ it("tells the words of an agent that says them itself, each in the conversation 
     hears.get("c")!({ part: 1, text: "The **first** one.", over: true });
     await until(() => one.words.get(" p") === "The **first** one.");
     expect(one.events.at(-1)).toMatchObject({ conversation: "c", after: "1" });
-    // the person goes on in another conversation, whose texts are counted anew
+    // the person goes on in another conversation while this one is written, whose texts are counted anew
+    hears.get("c")!({ part: 2, text: "It goes on" });
     now.conversation = "d";
     await until(() => hears.has("d"));
     expect([...hears.keys()]).toEqual(["d"]);
