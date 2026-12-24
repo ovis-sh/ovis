@@ -11,8 +11,8 @@ export default function (pi) {
   let all = false;
   pi.on("tool_call", async (event, ctx) => {
     // without its terminal, as in \`pi -p\`, nobody could answer
-    if (all || event.toolName !== "bash" || ctx.mode !== "tui") return undefined;
-    const answer = await ctx.ui.select("Permission required: bash\\n\\nCommand: $ " + event.input.command, ["Allow once", "Allow all for this session", "Deny"], { signal: ctx.signal });
+    if (all || !["bash", "powershell"].includes(event.toolName) || (ctx.mode ?? "tui") !== "tui") return undefined;
+    const answer = await ctx.ui.select("Permission required: " + event.toolName + "\\n\\nCommand: $ " + event.input.command, ["Allow once", "Allow all for this session", "Deny"], { signal: ctx.signal });
     if (answer === "Allow all for this session") all = true;
     else if (answer !== "Allow once") return { block: true, reason: "The user declined this command." };
     return undefined;

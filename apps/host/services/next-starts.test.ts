@@ -45,8 +45,8 @@ it("has Pi ask before each command as today's does, unless the setting says not 
     expect([await runs(ALLOW_LABEL), await runs(DENY_LABEL), await runs()]).toEqual([undefined, declined, declined]);
     expect(asked).toEqual(Array(3).fill(["Permission required: bash\n\nCommand: $ ls", [ALLOW_LABEL, ALLOW_SESSION_LABEL, DENY_LABEL]]));
     // reading a file needs no leave, and nobody could give it without the terminal
-    expect([await runs(DENY_LABEL, "read"), await runs(DENY_LABEL, "bash", "print")]).toEqual([undefined, undefined]);
+    expect([await runs(DENY_LABEL, "read"), await runs(DENY_LABEL, "bash", "print"), await runs(DENY_LABEL, "powershell")]).toEqual([undefined, undefined, declined]);
     expect([await runs(ALLOW_SESSION_LABEL), await runs(DENY_LABEL)]).toEqual([undefined, undefined]);
-    expect(asked.length).toBe(4);
+    expect(asked.length).toBe(5);
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
