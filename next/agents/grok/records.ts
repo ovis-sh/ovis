@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { type Json, jsonlRecords, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, patched, type Told } from "../jsonl.ts";
 
 const HOME = process.env["GROK_HOME"] || join(homedir(), ".grok");
 
@@ -46,7 +46,7 @@ function tell(line: Json): Told[] {
       return [{
         type: "answer", call: update["toolCallId"], ok: status === "completed" && !raw?.exit_code,
         text: textOf((content ?? []).flatMap((block: Json) => block["content"] ?? [])) || String(raw?.Content?.content ?? raw?.EditsApplied?.tool_output_for_prompt ?? ""),
-        edits: raw?.EditsApplied ? [raw.EditsApplied.absolute_path] : content?.some((block: Json) => block["type"] === "diff") ? content.map((block: Json) => block["path"]) : undefined,
+        edits: editedBy(content ?? [], raw?.EditsApplied ?? {}),
       }];
     }
     // what the model's service answered in the place of a reply
@@ -56,6 +56,13 @@ function tell(line: Json): Told[] {
     default: return [];
   }
 }
+
+/** Where nothing was before, there was no file, unless it says that it was one. */
+const editedBy = (content: readonly Json[], { absolute_path: whole, tool_output_for_prompt: said }: Json): unknown[] | undefined => {
+  const diffs = content.filter((block) => block["type"] === "diff");
+  if (diffs.length === 0) return whole ? [whole] : undefined;
+  return diffs.flatMap(({ path, oldText }) => patched(oldText || /has been updated/.test(said) ? "update" : "add", diffs.length === 1 && whole ? whole : path));
+};
 
 const textOf = (blocks: readonly Json[]): string => blocks.map((block) => block["type"] === "text" ? block["text"] : `[${block["type"]}]`).join("\n");
 
