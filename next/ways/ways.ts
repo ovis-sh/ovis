@@ -16,6 +16,10 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
       await page.getByRole("searchbox").fill(word);
       deepEqual(await names(), found);
     }
+    // a folder found by its own name brings its worktrees along, and their agents
+    await page.getByRole("searchbox").fill("checkout");
+    deepEqual(await names(), ["checkout-api", "brave-valley", "환불 화면"]);
+    ok((await page.locator(".agents .title").allTextContents()).includes("환불 단추 만들기"));
     await page.getByRole("searchbox").fill("");
     await page.getByRole("button", { name: "Search" }).tap();
     // nothing is folded that nobody folded, and what somebody did fold stays so
@@ -57,7 +61,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
   } },
 
-  "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pcs, open }) {
+  "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pc, pcs, open }) {
     await open("/next/");
     const agents = page.locator(".agents"), names = (): Promise<string[]> => agents.locator(".title").allTextContents();
     // a question may stand far down among the folders: the folded head tells of it on the first screen
@@ -70,6 +74,14 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await until(async () => (await names())[1] === "--retry 옵션");
     await agents.getByRole("button", { name: "+2 ready" }).tap();
     deepEqual((await names()).slice(-2), ["재고 세기", "첫 화면 문구"]);
+    // no row moves away under the pointer; once that has left, who asks goes up
+    const before = await names();
+    await agents.getByText("재고 세기").hover();
+    pc.change("count", { status: "blocked" });
+    await see(agents.getByRole("link", { name: "재고 세기" }).getByRole("img", { name: "Question" }));
+    deepEqual(await names(), before);
+    await page.locator(".workspace").first().hover();
+    await until(async () => (await names())[1] === "재고 세기");
   } },
 
   "an agent that an error stopped keeps its sign, also once it was looked at": { async walk({ page, pcs, open }) {

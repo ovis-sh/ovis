@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Search, Settings } from "lucide-react";
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Limit, Pane, Status, Workspace } from "../../protocol/v1.ts";
 import type { ScreenProps } from "../main.tsx";
 import { isTrouble, type Sent } from "../outbox.ts";
@@ -34,7 +34,10 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
   const many = pcs.length > 1;
 
   const word = wanted?.trim().toLowerCase() ?? "";
-  const fits = ({ pc, workspace, pane }: Place): boolean => !word || [pane.title, pane.agent?.name, workspace.name, workspace.branch, pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
+  const branchesOf = (pc: PcView): Branch[] => treeOf(workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0));
+  /** A folder that is found by its own name or branch brings its worktrees along, and their agents. */
+  const along = new Set(word ? pcs.flatMap(branchesOf).filter(({ workspace }) => [workspace.name, workspace.branch].some((text) => text?.toLowerCase().includes(word))).flatMap(({ under }) => under) : []);
+  const fits = ({ pc, workspace, pane }: Place): boolean => !word || along.has(workspace) || [pane.title, pane.agent?.name, workspace.name, workspace.branch, pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
   const placesOf = (pc: PcView, workspace: Workspace): Place[] => panesOf(pc, workspace).map((pane) => ({ pc, workspace, pane })).filter(fits);
   const places = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => placesOf(pc, workspace)));
   /** Finished and looked at on this device is as good as at rest. */
@@ -42,14 +45,20 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
   const limits = pcs.flatMap(({ entities }) => [...entities.values()].filter((entity): entity is Limit => entity.kind === "limit"));
   const everyone = places.filter(({ pane }) => pane.agent), asking = everyone.filter((place) => statusOf(place) === "blocked");
   const atRest = (place: Place): boolean => statusOf(place) === "idle" && !place.pane.failed;
-  /** The agents above the fold as they stood when the pointer or a finger came: none moves away under it. */
-  const [held, setHeld] = useState<readonly string[] | null>(null);
-  const stood = (held ?? []).flatMap((key) => everyone.find((place) => keyOf(place) === key) ?? []);
-  // who asks comes first, and the others in the order of the folders
-  const busy = [...stood, ...[...asking, ...everyone.filter((place) => !asking.includes(place) && !atRest(place))].filter((place) => !stood.includes(place))];
-  const ready = everyone.filter((place) => !busy.includes(place));
   // what is looked for shows also where it was folded away
   const agents = word !== "" || isOpen("agents", !narrow), rest = word !== "" || isOpen("ready", false);
+  const isShown = (place: Place): boolean => rest || chosen === keyOf(place);
+  /** The agents above and below the fold as they stood when the pointer or a finger came: no row moves away under it. */
+  const [held, setHeld] = useState<{ busy: readonly string[]; ready: readonly string[] } | null>(null);
+  const stood = (held?.busy ?? []).flatMap((key) => everyone.find((place) => keyOf(place) === key) ?? []);
+  const stays = everyone.filter((place) => isShown(place) && held?.ready.includes(keyOf(place)));
+  // who asks comes first, and the others in the order of the folders
+  const busy = [...stood, ...[...asking, ...everyone.filter((place) => !asking.includes(place) && !atRest(place))].filter((place) => !stood.includes(place) && !stays.includes(place))];
+  const ready = everyone.filter((place) => !busy.includes(place));
+  const letting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hold = (): void => { clearTimeout(letting.current); setHeld({ busy: busy.map(keyOf), ready: ready.map(keyOf) }); };
+  /** A finger often comes back at once, so its rows wait a moment longer. */
+  const letGo = (ms: number): void => { clearTimeout(letting.current); letting.current = setTimeout(() => setHeld(null), ms); };
   const agent = (place: Place) => <li key={keyOf(place)}><a href={linkTo(place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${OPENS} pl-2`}>
     <Mark agent={place.pane.agent} tint="text-text" /><span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="title truncate">{place.pane.title}</span><small className="min-w-12 flex-1 truncate text-xs font-normal text-dim touch:sr-only">{nameOf(place.workspace)}</small></span>
     {place.pane.since !== undefined && statusOf(place) !== "unknown" && <small className="flex-none text-xs font-normal tabular-nums">{age(now - place.pane.since)}</small>}<State place={place} status={statusOf(place)} sent={sent} />
@@ -80,11 +89,10 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
   };
   /** What there is to show of a folder: all of it, or what fits what is looked for, below its folder. */
   const shownOf = (pc: PcView, { workspace, under }: Branch): Branch[] => {
-    const fit = (other: Workspace): boolean => placesOf(pc, other).length > 0, named = [workspace.name, workspace.branch].some((text) => text?.toLowerCase().includes(word));
-    const left = named ? under : under.filter(fit);
+    const fit = (other: Workspace): boolean => placesOf(pc, other).length > 0, left = under.filter(fit);
     return left.length > 0 || fit(workspace) ? [{ workspace, under: left }] : [];
   };
-  const trees = pcs.map((pc) => ({ pc, branches: treeOf(workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0)).flatMap((branch) => shownOf(pc, branch)) }));
+  const trees = pcs.map((pc) => ({ pc, branches: branchesOf(pc).flatMap((branch) => shownOf(pc, branch)) }));
 
   if (pcs[0]!.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href="/">{t.openOvis}</a></section>;
   return (
@@ -113,12 +121,12 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
           </section>;
         })}
       </div>
-      {everyone.length > 0 && <section className="agents max-h-2/5 flex-none overflow-y-auto overscroll-contain px-safe-3 before:mb-2 before:block before:border-t before:border-hair-strong" onPointerEnter={() => setHeld(busy.map(keyOf))} onPointerLeave={() => setHeld(null)}>
+      {everyone.length > 0 && <section className="agents max-h-2/5 flex-none overflow-y-auto overscroll-contain px-safe-3 before:mb-2 before:block before:border-t before:border-hair-strong" onPointerEnter={hold} onPointerLeave={({ pointerType }) => { if (pointerType !== "touch") letGo(0); }} onTouchEnd={() => letGo(1_000)} onTouchCancel={() => letGo(1_000)}>
         {/* folded, it still says at once that somebody asks, whose row may be far down the list */}
         <h2><Fold open={agents} onClick={() => fold("agents")}>{t.agents}{!agents && asking.length > 0 && <b className="ml-auto min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg" role="img" aria-label={t.needYou(asking.length)}>{asking.length}</b>}</Fold></h2>
         {agents && <ul>{busy.map(agent)}</ul>}
         {agents && ready.length > 0 && <Fold open={rest} onClick={() => fold("ready")}>{t.ready(ready.length)}</Fold>}
-        {agents && <ul>{ready.filter((place) => rest || chosen === keyOf(place)).map(agent)}</ul>}
+        {agents && <ul>{ready.filter(isShown).map(agent)}</ul>}
       </section>}
       <footer className="flex-none px-safe-3 pb-safe">
         <div className="flex h-12.5 items-center gap-1 touch:h-15">

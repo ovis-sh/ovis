@@ -12,7 +12,7 @@ export function treeOf(workspaces: readonly Workspace[]): Branch[] {
   const parents = workspaces.map(({ repo }, at) => {
     if (!repo?.linked) return undefined;
     const mains = workspaces.flatMap((other, i) => other.repo?.id === repo.id && !other.repo.linked ? [i] : []);
-    return mains.filter((i) => i < at).at(-1) ?? mains[0];
+    return mains.filter((i) => i < at).pop() ?? mains[0];
   });
   return workspaces.flatMap((workspace, at) => parents[at] === undefined ? [{ workspace, under: workspaces.filter((_, i) => parents[i] === at) }] : []);
 }
