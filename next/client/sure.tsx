@@ -1,12 +1,16 @@
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { useRef } from "react";
+import { handy, useBack } from "./back.ts";
 import { t } from "./words.ts";
 
 /** Asks before something ends that nobody brings back. `said`: what came of it when it was asked before. `busy`: it is being done, and no longer to be stopped. */
 export function Sure({ title, text, said = null, yes, busy = false, act, onClose }: { title: string; text: string; said?: string | null; yes: string; busy?: boolean; act: () => void; onClose: () => void }) {
   const button = "min-h-9 rounded-md px-4 text-sm font-medium disabled:opacity-50 touch:min-h-11", sure = useRef(false);
+  /** Not while it is being done. */
+  const leave = (): void | false => { if (busy) return false; sure.current = false; onClose(); };
+  useBack(leave, handy());
   return (
-    <AlertDialog.Root open onOpenChange={(open) => { if (!open && !busy) { sure.current = false; onClose(); } }}>
+    <AlertDialog.Root open onOpenChange={(open) => { if (!open) leave(); }}>
       <AlertDialog.Portal>
         <AlertDialog.Backdrop className="fixed inset-0 bg-scrim" />
         {/* what had the focus before may end with it: then that is for whatever is shown next */}
