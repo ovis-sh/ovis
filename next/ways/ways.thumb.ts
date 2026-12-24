@@ -198,6 +198,18 @@ export const THUMB_WAYS: Ways = {
     await see(page.getByRole("log"));
   } },
 
+  "a tablet's back closes what runs beside the answer and stays in the chat": { size: { width: 1024, height: 768 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.work.set("pay", { plan: [], tasks: [{ id: "t1", title: "bun test --watch", state: "runs", began: Date.now() - 1_000, ended: null }] });
+    await open("/next/pane/pay/chat");
+    const all = page.getByRole("dialog", { name: "Background tasks" });
+    await tap(page.locator(".composer").getByRole("button", { name: "1 background task", exact: true }));
+    await see(all.getByText("bun test --watch"));
+    await page.goBack();
+    await gone(all);
+    equal(path(page), "/next/pane/pay/chat");
+  } },
+
   "what a phone's menu has of other pages leads there, and back from there is the screen": { async walk({ page, pc, first, open }) {
     pc.gone("question:q1");
     const pane = "/next/pane/pay/chat", more = page.locator("main > header").getByRole("button", { name: "More", exact: true }), sheet = page.getByRole("dialog", { name: "More" });
