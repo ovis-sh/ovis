@@ -21,8 +21,7 @@ async function still({ page, pc, open }: Way): Promise<void> {
   const last = page.getByRole("log").getByText("Line 39.");
   // the row that comes into sight above has its own height only then, and takes nobody back
   const first = await rest(last);
-  await up(-12);
-  equal(await rest(last), first + 12);
+  for (let by = 7; by <= 126; by += 7) { await up(-7); await Bun.sleep(60); equal(Math.round((await last.boundingBox())!.y), first + by); }
   await up(10_000);
   const looks = async (what: Locator, change: () => Promise<void>): Promise<number> => {
     const before = await rest(what);

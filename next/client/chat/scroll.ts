@@ -26,8 +26,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   /** Where it was left holds from the first moment on. */
   const atEnd = now.key === key ? now.end : key === null || !places.has(key);
   const setAtEnd = useCallback((end: boolean): void => setNow((now) => now.key === key && now.end === end ? now : { key, end }), [key]);
-  /** The first row on the screen, and where it stood while the box was scrolled to `at`, and could be as far as `last`. */
-  const held = useRef<{ row: Element; top: number; at: number; last: number } | null>(null);
+  /** The first row on the screen, how high it was, and where it stood while the box was scrolled to `at`, and could be as far as `last`. */
+  const held = useRef<{ row: Element; top: number; height: number; at: number; last: number } | null>(null);
 
   /** At the end what grows goes up: so far below the edge stood what somebody pressed just now. */
   const pressed = useRef<{ what: Element; below: number; when: number } | null>(null);
@@ -49,8 +49,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     left.current = null;
     setAtEnd(near);
     // more comes in between it and the rows after it, where those are read
-    const row = end ? undefined : at && at.bottom > edge && under.current ? gap!.nextElementSibling ?? undefined : drawn(firstBelow(rows.children, edge)), top = row ? topOf(row) : 0;
-    held.current = row ? { row, top, at: box.scrollTop, last: lastOf(box) } : null;
+    const row = end ? undefined : at && at.bottom > edge && under.current ? gap!.nextElementSibling ?? undefined : firstBelow(rows.children, edge), top = row ? topOf(row) : 0;
+    held.current = row ? { row, top, height: heightOf(row), at: box.scrollTop, last: lastOf(box) } : null;
     const id = row instanceof HTMLElement ? row.dataset["id"] : undefined;
     // whoever follows the end is there again when they come back
     if (key !== null) if (id && follows.current === null) places.set(key, { row: id, below: top - topOf(box) }); else places.delete(key);
@@ -65,7 +65,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const top = topOf(box) + Math.max(below, NEAR - row.getBoundingClientRect().height);
     box.scrollTop += topOf(row) - top;
     // at the beginning of the chat it does not get so far down
-    held.current = box.scrollTop > -AT_END ? null : { row, top: topOf(row), at: box.scrollTop, last: lastOf(box) };
+    held.current = box.scrollTop > -AT_END ? null : { row, top: topOf(row), height: heightOf(row), at: box.scrollTop, last: lastOf(box) };
     setAtEnd(box.scrollTop > -NEAR);
     return true;
   }, [scroller, content, setAtEnd]);
@@ -84,18 +84,21 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       hold();
       return true;
     }
-    const { row, top, at, last } = now;
+    const { row, at, last } = now;
     // it became another one, as a stretch of work that goes on further up
     if (!row.isConnected) { hold(); return false; }
+    // the row itself got its own height, as it had come into sight only a little: what stands after it stays. What somebody opens in it goes down, and so does an answer that is being written
+    const height = heightOf(row), opens = pressed.current !== null && Date.now() - pressed.current.when < PRESS_MS;
+    const top = opens || !(row.nextElementSibling as HTMLElement | null)?.dataset["id"] ? now.top : now.top + now.height - height;
     // rows are taken for higher than they are until they come near. Where they turn out lower there can be less to scroll
     // than up to here, and the browser goes back to where that ends: nobody scrolled so far, but for a bounce past the end
     const end = lastOf(box), to = box.scrollTop, taken = to <= end + 1 ? Math.max(0, to - Math.max(at, last)) : 0;
     const scrolled = to - at - taken, wanted = top - scrolled, moved = topOf(row) - wanted;
-    if (Math.abs(moved) < 2 && taken === 0) return Math.abs(scrolled) >= 1;
+    if (Math.abs(moved) < 2 && taken === 0 && height === now.height) return Math.abs(scrolled) >= 1;
     if (Math.abs(moved) >= 2) box.scrollTop += moved;
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
     // cannot be reached at the very beginning can be once older ones have come in
-    held.current = { row, top: wanted, at: box.scrollTop, last: lastOf(box) };
+    held.current = { row, top: wanted, height, at: box.scrollTop, last: lastOf(box) };
     setAtEnd(box.scrollTop > -NEAR);
     return Math.abs(scrolled) >= 1;
   }, [scroller, hold, stand, setAtEnd]);
@@ -185,17 +188,13 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
 /** Where a row stands in the window, also while its pane is on its way there. */
 const topOf = (row: Element): number => row.getBoundingClientRect().top - offBy(row);
 
+const heightOf = (row: Element): number => row.getBoundingClientRect().height;
+
 /** How far back the box can be scrolled now. */
 const lastOf = (box: HTMLElement): number => box.clientHeight - box.scrollHeight;
 
 /** Where something is left out. */
 const gapIn = (rows: Element): Element | null => rows.querySelector(":scope > [data-gap]");
-
-/** This row, or the first after it that is drawn: the height of the others is only guessed, and one that came into sight just now is about to get its own. */
-function drawn(row: Element | undefined): Element | undefined {
-  for (let one = row; one; one = one.nextElementSibling ?? undefined) if (one.checkVisibility({ contentVisibilityAuto: true })) return one;
-  return row;
-}
 
 /** The first of `rows` that reaches below `top`: they stand in order, so half of them is ruled out at each look. */
 function firstBelow(rows: HTMLCollection, top: number): Element | undefined {
