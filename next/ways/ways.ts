@@ -1084,12 +1084,12 @@ export const WAYS: Ways = {
     await open();
     const chip = page.locator(".composer").getByRole("button", { name: "1 background task" }), all = page.getByRole("dialog", { name: "Background tasks" }), beside = page.locator("[data-box]");
     // a PC from before knows no helpers, and tells what is said in the pane: those are not the words of one
-    await page.route("**/v1/panes/pay/chat?helper=*", async (route) => { const { helper: _, ...chat } = await (await route.fetch()).json(); await route.fulfill({ json: chat }); });
+    pc.knowsHelpers = false;
     await chip.click();
     await all.getByRole("link", { name: "Read the till" }).click();
     await see(beside.getByRole("alert"));
     equal(await beside.getByText("It rounds each line.").count(), 0);
-    await page.unroute("**/v1/panes/pay/chat?helper=*");
+    pc.knowsHelpers = true;
     await beside.getByRole("button", { name: "Try again" }).click();
     for (const [title, text] of [["Read the till", "It rounds each line."], ["Read the tax", /It rounds the sum/]] as const) {
       await chip.click();
