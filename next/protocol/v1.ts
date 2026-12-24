@@ -282,11 +282,12 @@ export type Receipt = z.infer<typeof Receipt>;
 
 /** One entry of a conversation. `detail`: there is more to ask for when it is opened. */
 export const Entry = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("user"), id, at: z.nullable(time), text: z.string(), files: z.array(z.string()) }),
+  // `pictures`: so many are to be had at the entry's address, one after the other from 0; without a word beside them `text` is empty
+  z.object({ type: z.literal("user"), id, at: z.nullable(time), text: z.string(), files: z.array(z.string()), pictures: z.optional(z.number()) }),
   // `update`: said on the way, as far as the record tells it from the answer
   z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
-  z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean() }),
+  z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean(), pictures: z.optional(z.number()) }),
   // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells
   z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())) }),
   /**
@@ -370,6 +371,7 @@ export type Commands = z.infer<typeof Commands>;
 export const NamedFiles = z.object({ files: z.array(z.string()) });
 export type NamedFiles = z.infer<typeof NamedFiles>;
 
+/** GET /v1/panes/:pane/chat/:entry/:n?conversation= is the picture `n` of an entry that has `pictures`: a PNG, a JPEG, a GIF or a WebP. */
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
 export const Detail = z.object({ text: z.string() });
 export type Detail = z.infer<typeof Detail>;

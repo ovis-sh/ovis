@@ -91,9 +91,12 @@ function refusal(error: unknown): Response {
   return failure(500, "failed", "This could not be read or written");
 }
 
+/** Another page, also one of another port of this PC, must not even draw what it cannot read. */
+const isForeign = (request: Request): boolean => !["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"));
+
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing)|chat(?:\/([^/]+))?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -114,6 +117,15 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   };
   const answered = (pane: string): Begins => () => { const ends = counts?.answering(pane); return ({ result }) => ends?.(result === "delivered"); };
 
+  /** A picture out of a record, which stays what it is: the browser asks for it once. */
+  async function picture(request: Request, pane: string, entry: string, n: number, conversation: string): Promise<Response> {
+    if (isForeign(request)) return failure(403, "cross_site", "Only Ovis itself reads pictures here");
+    const found = await chats.picture(pane, conversation, entry, n).catch(() => null);
+    return !found ? failure(404, "not_found", "This entry has no such picture") : new Response(Buffer.from(found.data, "base64"), {
+      headers: { "content-type": found.type, "cache-control": "private, max-age=86400, immutable", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin", "content-security-policy": "sandbox; default-src 'none'" },
+    });
+  }
+
   async function chat(pane: string, entry: string | undefined, asked: URLSearchParams): Promise<Response> {
     const [conversation, before, after] = ["conversation", "before", "after"].map((name) => asked.get(name) ?? undefined);
     try {
@@ -126,8 +138,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   /** A file or a folder of this PC. */
   async function file(request: Request, asked: URLSearchParams, until: Until | undefined): Promise<Response> {
-    // another page, also one of another port of this PC, must not even draw a file it cannot read
-    if (!["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"))) return failure(403, "cross_site", "Only Ovis itself reads files here");
+    if (isForeign(request)) return failure(403, "cross_site", "Only Ovis itself reads files here");
     const path = asked.get("path") ?? "", pane = asked.get("pane"), access = new AbortController(), done = until?.(() => access.abort());
     try {
       const folder = pane === null ? "" : (await runtime.running(pane)).folder;
@@ -331,11 +342,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         if (!refused) { here = Date.now(); host?.here?.(here + HERE_MS); }
         return refused ?? new Response(null, { status: 204 });
       }
-      const [found, id, what, entry] = PANE.exec(pathname) ?? [];
+      const [found, id, what, entry, n] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
       if (what === "terminal") return failure(426, "upgrade_required", "This is a WebSocket, whose address says who looks and with what room");
       const pane = decodeURIComponent(id!);
       if (what === "changes") return use("GET") ?? changed(pane, searchParams);
+      if (n !== undefined) return use("GET") ?? picture(request, pane, entry!, Number(n), searchParams.get("conversation") ?? "");
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
       if (what === "writing") return use("GET") ?? streamed(until, ({ tell, atEnd }) => atEnd(follow(writing, pane, undefined, tell)));
