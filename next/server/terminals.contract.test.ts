@@ -414,7 +414,9 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: leaves the 
     const sizes = join(live.root, `sizes-${i}`), file = join(live.root, `kept-${i}`), size = `${had.rows} ${had.columns}`;
     const pane = await live.open(live.root, ["sh", "-c", `while :; do now=$(stty size); [ "$now" = "$last" ] || echo "$now" >> ${sizes}; last=$now; sleep 0.02; done`]);
     const all = async (): Promise<string[]> => (await Bun.file(sizes).text()).trim().split("\n");
-    const before = new Terminals(live.runtime, new Turns(), undefined, file), one = look(before, pane, other), two = look(before, pane, had);
+    const before = new Terminals(live.runtime, new Turns(), undefined, file), one = look(before, pane, other);
+    await one.size();
+    const two = look(before, pane, had);
     await until(two.size, (now) => now === `${had.columns}x${had.rows}`);
     await until(all, (sizes) => sizes.at(-1) === size);
     // as it is on the disk when a server ends with them there

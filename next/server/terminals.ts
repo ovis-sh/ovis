@@ -248,17 +248,17 @@ export class Terminals {
     return place;
   }
 
-  /** The size it has goes to who looks on the PC, and it has one that nobody has any more. herdr-core gives it to whoever types; a window of herdr 1 would show the pane as it is here. */
+  /** The size it has goes to who looks on the PC, and it has one that nobody has any more, or only a window that nobody is at. herdr-core gives it to whoever types; a window of herdr 1 would show the pane as it is here. */
   #alone(place: Place): void {
     const { room } = place;
     place.alone = true;
     const look = (): void => {
       const last = room.sizing.at(-1);
-      if (last ? last !== place || this.runtime.kind !== "herdr" : this.#next(room) !== place) return;
+      if (last === place ? this.runtime.kind !== "herdr" : last && !last.behind || this.#next(room) !== place) return;
       void this.runtime.watched(room.pane).then((watched) => {
         if (!place.alone || room.sizing.at(-1) !== last) return;
-        if (last && watched) this.#toPc(place);
-        if (!last && !watched) this.#size(place, true);
+        if (last === place && watched) this.#toPc(place);
+        if (last !== place && !watched) this.#size(place, true);
       }, () => {});
     };
     place.watching = setInterval(look, WATCH_MS);
