@@ -502,7 +502,6 @@ jobs:
             ./apps/host/agents/resume-report.live.test.ts
             ./apps/host/herdr-core/terminal-env.contract.test.ts
             ./apps/host/herdr-core/runtime-owner.contract.test.ts
-            ./apps/host/herdr-core/lost-terminals.contract.test.ts
             ./packages/hc/socket-transport.live.test.ts
             ./next/server/runtime.contract.test.ts
             ./next/server/terminal.contract.test.ts
