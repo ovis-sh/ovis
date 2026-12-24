@@ -46,6 +46,8 @@ export interface Host {
   access(owner: string | null): Access;
   /** Nobody wants to hear of this pane. */
   muted(pane: string): boolean;
+  /** The other PCs it passes requests on to, in the order they are listed. */
+  others(): { id: string; name: string }[];
 }
 
 const failure = (status: number, code: string, message: string): Response =>
@@ -73,7 +75,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined, host ? () => host.others() : undefined)): Next {
   const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const asides = new Asides(chats);
   const turns = new Turns(), terminals = new Terminals(runtime, turns);
