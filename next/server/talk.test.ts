@@ -132,6 +132,13 @@ it("answers a question whose program cuts an answer short once its pointer has l
   expect(typed).toEqual([{ key: "z" }, { key: "enter" }]);
 }, 10_000);
 
+it("answers a question also where the runtime calls the agent done once the words are in its line", async () => {
+  const written = await recorded("claude/recordings/2.1.340-ask-one-typed-120.ansi"), empty = written.replace("only the newest month", "Type something else");
+  const { answer, typed } = pane("claude", (after) => [empty, written][after] ?? "", (after) => ({ status: (["blocked", "done"] as const)[after] ?? "working", mark: `p.${after}` }));
+  expect(await answer("only the newest month")).toBe("delivered");
+  expect(typed).toEqual([{ text: "only the newest month" }, { key: "enter" }]);
+}, 10_000);
+
 it("knows a message that went into a queue which shows only how many there are", async () => {
   const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
   const queue = (many: number, screen: string): string => `  ┃  1 queued · said long ago\n  ┃  ${many} queued · The first one\n${screen}`;
