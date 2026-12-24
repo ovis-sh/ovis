@@ -139,9 +139,30 @@ export const MENU_WAYS: Ways = {
     await at.fill("/home/me/shop");
     await page.getByRole("button", { name: "New worktree" }).click();
     await has(field("Branch"));
+    // a shell that goes elsewhere takes nobody's form away
+    pc.put({ ...home, folder: "/home/me/shop/web" });
+    await Bun.sleep(300);
+    ok(await make.isEnabled());
+    pc.put(home);
     await at.fill("");
     await at.pressSequentially("/home/me/shop-site");
     equal(await at.inputValue(), "/home/me/shop-site");
+    // who was chosen for the one is chosen for the other
+    await open("/next/new/checkout");
+    await page.getByRole("button", { name: "Codex", exact: true }).click();
+    await page.getByRole("button", { name: "New worktree" }).click();
+    await see(make);
+    equal(await page.getByRole("button", { name: "Codex", exact: true }).getAttribute("aria-pressed"), "true");
+    // and what nobody answered for in the one is not begun from the other
+    pc.loseNext = 1;
+    pc.onChange = () => null;
+    await make.click();
+    await see(page.getByRole("button", { name: "Start all the same" }));
+    pc.onChange = null;
+    await menuOf(page, checkout);
+    await entry(page, "New tab with agent…").click();
+    await see(page.getByRole("button", { name: "Start", exact: true }));
+    pc.layouts.pop();
     await open("/next/pane/refund");
     pc.dirty.add("refund");
     deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["New tab with agent…", "Earlier sessions…", "Close workspace", "Delete worktree checkout…"]);

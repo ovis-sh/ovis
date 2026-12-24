@@ -57,7 +57,7 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
       <header className="flex-none border-b border-hair bg-chrome pt-safe">
         <div className="flex h-12.75 items-center gap-1 px-safe-3 wide:h-10.25">
           <a className={TOOL} href={cameFrom() ?? `${HOME}/`} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>
-          <h1 className="min-w-0 truncate font-semibold tracking-tight text-strong">{!workspace ? t.newWork : tree && workspace.worktrees === "starts" ? treeWords[tree === "make" ? "makeIn" : "openIn"](workspace.name) : t.newIn(workspace.name)}</h1>
+          <h1 className="min-w-0 truncate font-semibold tracking-tight text-strong">{!workspace ? t.newWork : tree ? treeWords[tree === "make" ? "makeIn" : "openIn"](workspace.name) : t.newIn(workspace.name)}</h1>
         </div>
       </header>
       {pc && named ? <Form key={pc.address} pc={pc} workspace={workspace} covered={covered} earlier={at["for"] === "earlier"} {...{ tree, setTree }}>{choice}</Form>
@@ -73,15 +73,15 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => <
 
 function Form({ pc, workspace, covered, earlier, tree: wants, setTree, children }: { tree: Making; setTree: (tree: Making) => void; pc: PcView; workspace: Workspace | undefined; covered: boolean; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
   const known = recent(pc);
-  const [folder, pickFolder] = useState(workspace ? workFolder(pc, workspace) : known[0] ?? "~"), [browsing, setBrowsing] = useState(false), [pressed, setPressed] = useState(false);
-  const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, [picked, pickAgent] = useState(() => recall(AGENT));
+  const [folder, pickFolder] = useState(workspace ? workFolder(pc, workspace) : known[0] ?? "~"), [browsing, setBrowsing] = useState(false), [pressed, setPressed] = useState(false), [meant, setMeant] = useState<string | null>(null);
+  const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, draft = `${pc.address}|${workspace?.id ?? ""}`, [planned, setPlanned] = useState(() => drafts.get(draft) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT));
   const [name, setName] = useState(""), [may, setMay] = useState<{ agent: string; permission: string } | null>(null);
   // the one that was started last may not be on this PC; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
   const [state, setState] = useState<{ sending?: true; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>({});
   const { pane: made = null, failed, maybe } = state, starting = state.sending || (made !== null && pc.connection === "live"), stands = made !== null && paneOf(pc, made) !== undefined;
-  const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, (one: string) => { pickFolder(one); setPressed(false); }), setPicked = choose(agent, pickAgent);
+  const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, (one: string) => { pickFolder(one); setPressed(false); setMeant(null); }), setPicked = choose(agent, (agent: string | null) => { pickAgent(agent); plan({ ...planned, agent: agent ?? undefined }); });
   /** What an agent is started with: as in the settings, but for what was chosen here, and only what this PC knows of it. */
   const kept = startsWith(agent ?? ""), one = agents?.find(({ id }) => id === agent), permission = may?.agent === agent ? may!.permission : kept.permission;
   const allowed: Pick<Start, "permission"> = one?.permissions?.includes(permission) ? { permission } : {};
@@ -97,14 +97,12 @@ function Form({ pc, workspace, covered, earlier, tree: wants, setTree, children 
   }, [made, stands, live]);
 
   // worktrees are made from a workspace on the main checkout: the one this is about, or one that is open in the folder
-  const from = (workspace ? [workspace] : workspacesOf(pc).filter((one) => workFolder(pc, one) === folder)).find(({ worktrees }) => worktrees === "starts"), [offered, setOffered] = useState(false);
-  if (workspace && from && !offered) setOffered(true);
-  // the form of a workspace never turns into another one by itself: Enter would begin something else than was meant
-  const tree = from || offered ? wants : null, draft = `${pc.address}|${workspace?.id ?? ""}`, [planned, setPlanned] = useState(() => drafts.get(draft) ?? newTree());
+  const from = (workspace ? [workspace] : workspacesOf(pc).filter((one) => meant === null ? workFolder(pc, one) === folder : one.id === meant)).find(({ worktrees }) => worktrees === "starts");
+  // it stays that one while its shell goes elsewhere
+  if (wants && from && meant !== from.id) setMeant(from.id);
+  // no form turns into another one by itself: Enter would begin something else than was meant
+  const tree = workspace || from || meant !== null ? wants : null;
   const plan = (tree: Tree): void => { drafts.set(draft, tree); setPlanned(tree); };
-  // what was said of the one is not said of the other
-  const [said, setSaid] = useState(tree);
-  if (said !== tree) { setSaid(tree); setState((now) => now.sending || now.pane !== undefined ? now : {}); }
   // terminals that are in no workspace have no folder in common, but a worktree has its own
   const asks = workspace?.folder === undefined && !(workspace && tree);
   const start = async (change: Change): Promise<void> => {
@@ -118,7 +116,9 @@ function Form({ pc, workspace, covered, earlier, tree: wants, setTree, children 
     if (open) return setState({ pane: open.pane! });
     const outcome = await ask(pc.address, change);
     if ("pane" in outcome && asks && "folder" in change && change.folder) rememberFolder(pc, change.folder);
-    if ("pane" in outcome && change.do === "new_worktree") drafts.delete(draft);
+    // but for what was written since, by somebody who came back meanwhile
+    const kept = "pane" in outcome && drafts.get(draft);
+    if (kept) { if (change.do !== "new_worktree") drafts.set(draft, { ...kept, agent: undefined }); else if (kept.branch.trim() === change.branch) drafts.delete(draft); }
     setState("unsure" in outcome ? { failed: t.maybeStarted, maybe: change } : "failed" in outcome ? { failed: treeWords.whyNot[outcome.code ?? ""] ?? outcome.failed, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined });
   };
   const begin = (chosen: Start | undefined): void => void start({ ...from && tree ? { do: "new_worktree", workspace: from.id, branch: planned.branch.trim(), ...planned.base.trim() && { base: planned.base.trim() } } : workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...(tree ? treeName(planned) : name).trim() ? { name: (tree ? treeName(planned) : name).trim() } : {}, ...chosen ? { start: chosen } : {} });
@@ -145,7 +145,7 @@ function Form({ pc, workspace, covered, earlier, tree: wants, setTree, children 
           </Field>}
           {(from ?? tree) && <Field label={treeWords.worktree}>
             <div className="flex flex-wrap gap-2" role="group" aria-label={treeWords.worktree}>
-              {([["make", GitBranchPlus], ["open", FolderOpen]] as const).map(([how, Icon]) => <button key={how} type="button" aria-pressed={tree === how} className={CHOICE} onClick={() => { setPressed(true); setTree(tree === how ? null : how); }}><Icon size={16} />{treeWords[how]}</button>)}
+              {([["make", GitBranchPlus], ["open", FolderOpen]] as const).map(([how, Icon]) => <button key={how} type="button" aria-pressed={tree === how} className={CHOICE} onClick={() => { setPressed(true); setMeant(null); setState({}); setTree(tree === how ? null : how); }}><Icon size={16} />{treeWords[how]}</button>)}
             </div>
             {tree === "open" && from && <Trees key={from.id} pc={pc} workspace={from} onPick={(path) => void start({ do: "open_worktree", workspace: from.id, path })} />}
           </Field>}

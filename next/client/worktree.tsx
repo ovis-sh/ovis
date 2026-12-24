@@ -28,7 +28,7 @@ const ko: typeof en = {
 export const treeWords = language === "ko" ? ko : en;
 
 /** What a new worktree is made of. `name` is null while it follows the branch. */
-export interface Tree { branch: string; base: string; name: string | null }
+export interface Tree { branch: string; base: string; name: string | null; /** Who is to work there, where somebody chose that. */ agent?: string | undefined }
 const pick = (words: string): string => { const all = words.split(" "); return all[Math.floor(Math.random() * all.length)]!; };
 /** A name for a branch as herdr proposes one. */
 export const newTree = (): Tree => ({ branch: `worktree/${pick("brave clear green lucky rapid silver")}-${pick("river cloud field forest harbor meadow stone valley")}-${Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0")}`, base: "", name: null });
@@ -38,7 +38,7 @@ export const drafts = new Map<string, Tree>();
 
 export function TreeFields({ tree, field, first, onChange }: { tree: Tree; /** How a field looks. */ field: string; /** The proposed branch is there to be typed over. Not where the fields come while somebody types elsewhere. */ first: boolean; onChange: (tree: Tree) => void }) {
   const named = useRef<HTMLInputElement>(null), wanted = useRef(first);
-  useEffect(() => { if (wanted.current) named.current?.select(); }, []);
+  useEffect(() => { if (wanted.current) { named.current?.focus(); named.current?.select(); } }, []);
   const w = treeWords, literal = { autoCapitalize: "off", autoCorrect: "off", autoComplete: "off", spellCheck: false };
   const one = (label: string, hint: string, value: string, set: (value: string) => Partial<Tree>, more: object) => <label className="flex min-w-0 flex-col gap-2 text-sm text-dim">{label}
     <input className={field} aria-label={label} value={value} onChange={({ target }) => onChange({ ...tree, ...set(target.value) })} {...more} />{hint}</label>;
@@ -58,6 +58,7 @@ export function Trees({ pc, workspace, onPick }: { pc: PcView; workspace: Worksp
     const stop = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     fetch(`${pc.address}/v1/worktrees?${new URLSearchParams({ workspace: workspace.id })}`, { signal: within(20_000, stop.signal) }).then(async (answer) => {
+      if (answer.status >= 500) throw new Error();
       const said: unknown = await answer.json();
       setFound(answer.ok ? Worktrees.parse(said).worktrees : (said as Failure).error.message);
     }).catch(() => {
