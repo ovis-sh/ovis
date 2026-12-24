@@ -2,7 +2,7 @@ import { Check, Copy } from "lucide-react";
 import type { Token, Tokens } from "marked";
 import { type ReactNode, useEffect, useState } from "react";
 import { language } from "../words.ts";
-import { copy } from "./code.tsx";
+import { copy } from "../copy.ts";
 import { isBreak, plain } from "./markdown.tsx";
 import { more } from "./more-words.ts";
 
