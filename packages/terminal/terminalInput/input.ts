@@ -1,7 +1,7 @@
 // Copyright (c) The xterm.js authors. MIT License.
 // Adapted for Ovis.
 
-import { copyMarked, handlePasteEvent, moveTextAreaUnderMouseCursor, paste, rightClickHandler } from "./clipboard.ts";
+import { copyMarked, handlePasteEvent, moveTextAreaUnderMouseCursor, paste } from "./clipboard.ts";
 import { trimCopiedText } from "../trimCopiedText.ts";
 import { CompositionHelper } from "./composition.ts";
 import { C0 } from "./controls.ts";
@@ -312,6 +312,15 @@ export class TerminalInput {
     this.pasteText(text);
   }
 
+  /** Text the person marked goes into the field, for the browser's menu and, on Linux, for the middle button. It was never typed. */
+  public stage(text: string): void {
+    this._composition.commitNow();
+    this.textarea.value = text;
+    this.textarea.focus();
+    this.textarea.select();
+    this._composition.stageSelection();
+  }
+
   public cancel(event: MouseEvent | KeyboardEvent | InputEvent, force?: boolean): false | undefined {
     if (!this.host.cancelEvents && !force) return;
     event.preventDefault();
@@ -387,7 +396,7 @@ export class TerminalInput {
 
     element.addEventListener("copy", (ev) => {
       if (!this.host.hasSelection?.() || !this.host.selectionText) return;
-      copyMarked(ev, trimCopiedText(this.host.selectionText()), this.platform.isMac);
+      copyMarked(ev, trimCopiedText(this.host.selectionText()));
     }, { signal });
     const onPaste = (ev: ClipboardEvent) => {
       this._composition.finishReplacement();
@@ -397,10 +406,10 @@ export class TerminalInput {
     element.addEventListener("paste", onPaste, { signal });
 
     const rightClick = (ev: MouseEvent) => {
-      rightClickHandler(ev, textarea, screen, () => trimCopiedText(this.host.selectionText?.() ?? ""), (event) => {
-        if (this.host.rightClickSelectsWord ?? this.platform.isMac) this.host.selectWordAt?.(event);
-      });
-      this._composition.stageSelection();
+      if (this.host.rightClickSelectsWord ?? this.platform.isMac) this.host.selectWordAt?.(ev);
+      this.stage(trimCopiedText(this.host.selectionText?.() ?? ""));
+      // last: an open syllable that was just sent scrolls to the newest line, and the field goes with the cursor
+      moveTextAreaUnderMouseCursor(ev, textarea, screen);
     };
     if (this.platform.isFirefox) {
       element.addEventListener("mousedown", (ev) => { if (ev.button === 2) rightClick(ev); }, { signal });
