@@ -143,7 +143,7 @@ export function PaneScreen(props: ScreenProps) {
         </div>
       </header>
       {closing !== null && close && pc && workspace && <close.CloseWorkspace key={home} {...{ pc, workspace }} shown={at["pane"]} onClose={() => setClosing(null)} />}
-      {menu && pc && pane && workspace && <menu.PaneMenu key={home} {...{ pc, workspace, layout, offered }} shown={pane} />}
+      {menu && pc && pane && workspace && <menu.PaneMenu key={`menu ${home}`} {...{ pc, workspace, layout, offered }} shown={pane} />}
       {narrow && strip}
       {layout.said}
       {pc && pane ? <div className="flex min-h-0 flex-1">
