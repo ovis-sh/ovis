@@ -29,4 +29,7 @@ it("writes own words in their line only, and hands in what stands there", () => 
 it("finds its input line while it works", () => {
   expect(["working-56", "queued", "pending-56", "draft-56", "one-56"].map((name) => input(recorded(name)))).toEqual(["empty", "empty", "empty", "draft", null]);
   expect(["queued", "working-56"].map((name) => omo.queued!(recorded(name)))).toEqual([1, 0]);
+  // an answer may begin a line with the same word
+  expect(omo.queued!(recorded("working-56").replace(/^/, " Follow-up: write the tests\n\n"))).toBe(0);
+  expect(omo.queued!(recorded("queued").replace(/^/, " Follow-up: write the tests\n\n"))).toBe(1);
 });

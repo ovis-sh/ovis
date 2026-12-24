@@ -111,5 +111,9 @@ export function input(screen: Screen): "empty" | "draft" | null {
 export const unsaid = (terminal: string): string | null => written(terminal) !== null && !/^ *(?:Error|Warning): /m.test(terminal) && !linesOf(terminal).some((line, at, all) => /^ \$ \S/.test(line) && /^─{8,}/.test(all[at - 1] ?? ""))
   && /^ *(?:\$0\.000 \(sub\) )?0\.0%\//.test(linesOf(terminal).findLast((line) => /\d%\/\d/.test(line)) ?? "") ? terminal : null;
 
-/** How many messages wait. Of each one only the first line is shown. */
-export const queued = (screen: Screen): number => [...Bun.stripANSI(screen).matchAll(/^ *(?:Steering|Follow-up): /gm)].length;
+/** How many messages wait. They stand together over the line that says how to edit them, each with its first line only. */
+export function queued(screen: Screen): number {
+  const lines = linesOf(screen), end = lines.findLastIndex((line) => /^ ↳ .*to edit all /.test(line));
+  const over = lines.slice(0, Math.max(end, 0));
+  return over.slice(over.findLastIndex((line) => !line.trim()) + 1).filter((line) => /^ (?:Steering|Follow-up): /.test(line)).length;
+}

@@ -191,7 +191,7 @@ it("knows a message again that the agent draws without its signs, or shows the f
   expect(await sends("pi", inPi, "Look here\nand there", " Follow-up: Look here\n ↳ Alt+Up to edit all queued messages\n")).toBe("delivered");
   // Pi's line shows its last rows only, and Codex the first three of what waits, as they were typed
   const list = `Fix these files:\n${["a", "b", "c", "d"].map((name) => `- src/server/${name}.ts`).join("\n")}`, code = `왜 안 돼?\n\`\`\`js\n${"  use((x) => {\n".repeat(6)}\`\`\``;
-  expect(await sends("pi", (words) => inPi(words.split("\n").slice(-7).join("\n")), code, ` Follow-up: 왜 안 돼?\n`)).toBe("delivered");
+  expect(await sends("pi", (words) => inPi(words.split("\n").slice(-7).join("\n")), code, ` Follow-up: 왜 안 돼?\n ↳ Alt+Up to edit all queued messages\n`)).toBe("delivered");
   expect(await sends("codex", (words) => words ? codex!.replace("Ask Codex to do anything", `\x1b[0m${words}`) : codex!, list, `  ↳ ${list.split("\n").slice(0, 3).join("\n    ")}\n    …\n`)).toBe("delivered");
   // what is gone from the line and nowhere else is not known to be taken
   expect(await sends("claude", inClaude, "Use `add`", "")).toBe("unclear");
