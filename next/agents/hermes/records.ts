@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { closed, givenOf, type Json, type Line, PAGE, stretch, titled, type Told } from "../jsonl.ts";
+import { closed, givenOf, type Json, type Line, PAGE, rowsBefore, stretch, titled, type Told } from "../jsonl.ts";
 
 /** Hermes keeps all conversations in one database, a row for each message. A record is named `<database>#<conversation>`. */
 const STORE = join(process.env["HERMES_HOME"] || (process.platform === "win32" ? join(process.env["LOCALAPPDATA"] ?? homedir(), "hermes") : join(homedir(), ".hermes")), "state.db");
@@ -24,6 +24,8 @@ const parsed = (json: string): Json | null => {
 
 const inputOf = (given: string | Json): Json => typeof given === "string" ? parsed(given) ?? { arguments: given } : given;
 
+const EDITS = /^(?:write_file|patch)$/;
+
 /** What a row says to a person. One of a shape that is not known says nothing, and keeps nobody from reading the others. */
 const tell = (row: Json): Told[] => { try { return saidBy(row); } catch { return []; } };
 function saidBy(row: Json): Told[] {
@@ -41,14 +43,16 @@ function saidBy(row: Json): Told[] {
           const { name, arguments: given } = call["function"] as { name: string; arguments: string }, input = inputOf(given);
           // a tool that is loaded only when it is called, called by way of another
           const calls = name === "tool_call" ? inputOf(input["calls"] ?? {}) : null, [inner, ...more] = (Array.isArray(calls) ? calls : []) as Json[];
-          return { type: "call", at, call: call["id"], ...inner && more.length === 0 ? { name: inner["name"], input: inputOf(inner["arguments"] ?? {}) } : { name, input } };
+          const made = inner && more.length === 0 ? { name: String(inner["name"]), input: inputOf(inner["arguments"] ?? {}) } : { name, input };
+          return { type: "call", at, call: call["id"], ...made, ...EDITS.test(made.name) && { edits: [made.input["path"]] } };
         }),
+        ...called?.length ? [] : [{ type: "over" as const }],
       ];
     }
     case "tool": {
-      // a service that is connected answers with a list
-      const said = parsed(text), code = said?.["exit_code"], failed = [said, ...Array.isArray(said?.["results"]) ? said["results"] as (Json | null)[] : []].some((one) => one?.["error"]);
-      return [{ type: "answer", call: row["tool_call_id"], ok: !code && !failed, text: typeof code === "number" ? [said!["output"], said!["error"]].filter(Boolean).join("\n") : text }];
+      // under the answer, one line of JSON, Hermes may write what else the model should know. A service that is connected answers with a list
+      const said = parsed(text) ?? parsed(text.split("\n")[0]!), code = said?.["exit_code"], failed = [said, ...Array.isArray(said?.["results"]) ? said["results"] as (Json | null)[] : []].some((one) => one?.["error"]);
+      return [{ type: "answer", call: row["tool_call_id"], ok: !code && !failed && !/^\[Tool execution (?:cancelled|skipped)/.test(text), text: typeof code === "number" ? [said!["output"], said!["error"]].filter(Boolean).join("\n") : text, edits: said?.["no_change"] ? [] : Array.isArray(said?.["files_modified"]) ? said["files_modified"] : undefined }];
     }
     default: return [];
   }
@@ -82,12 +86,12 @@ export const records: Records = {
       // where to go on, and the last row that was seen: one that is gone was taken back
       const [next, seen] = from.after.split(".").map(Number) as [number, number];
       if (seen > 0 && rows(seen, seen + 1, 1).length === 0) return null;
-      const lines = rows(next, END, -1), told = stretch(lines, tell, null, lines.at(-1)?.end ?? next);
+      const lines = rows(next, END, -1), told = stretch(lines, tell, null, lines.at(-1)?.end ?? next, rowsBefore(lines, tell, rows, from));
       return { ...told, after: `${told.after}.${lines.at(-1)?.at ?? seen}` };
     }
     for (let most = PAGE; ; most *= 2) {
       const lines = rows(0, from.before === undefined ? END : Number(from.before), most), whole = lines.length < most;
-      const page = lines.slice(whole ? 0 : closed(lines, tell)), told = stretch(page, tell, whole ? null : String(page[0]?.at), page.at(-1)?.end ?? 0);
+      const page = lines.slice(whole ? 0 : closed(lines, tell)), told = stretch(page, tell, whole ? null : String(page[0]?.at), page.at(-1)?.end ?? 0, rowsBefore(page, tell, rows, from));
       if (whole || told.entries.length >= PAGE) return { ...told, after: `${told.after}.${lines.at(-1)?.at ?? 0}` };
     }
   })),

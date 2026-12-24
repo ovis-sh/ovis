@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { join, resolve } from "node:path";
 import type { Records, Stretch } from "../agent.ts";
 import { homedir } from "../homes.ts";
-import { endedOf, givenOf, type Json, type Line, type NoteKind, PAGE, stretch, titled, type Told } from "../jsonl.ts";
+import { endedOf, givenOf, type Json, type Line, type NoteKind, PAGE, rowsBefore, stretch, titled, type Told } from "../jsonl.ts";
 
 /**
  * OpenCode 2 keeps all conversations in one database. A message is a row, counted up in `seq`, which is never given
@@ -38,11 +38,12 @@ function tell(line: Json): Told[] {
       const content = (line["content"] ?? []) as Json[];
       return [
         ...content.map((block): Told => block["type"] === "tool"
-          ? { type: "call", at: block["time"]?.created ?? at, call: block["id"], name: block["name"], input: block["state"]?.input ?? {} }
+          ? { type: "call", at: block["time"]?.created ?? at, call: block["id"], name: block["name"], input: block["state"]?.input ?? {}, edits: editedBy(block, line["folder"]) }
           : { type: block["type"] === "reasoning" ? "thinking" : "text", at, text: block["text"] ?? "" }),
         ...content.flatMap(({ id, state }): Told[] => state?.status === "completed" ? [{ type: "answer", call: id, ok: !state.metadata?.exit, text: outputOf(state) }]
           : state?.status === "error" ? [{ type: "answer", call: id, ok: false, text: state.error?.message ?? "" }] : []),
         ...line["error"]?.type === "aborted" ? [] : note(line["error"]?.message).map((told) => ({ ...told, failed: true as const })),
+        ...line["time"]?.completed && line["finish"] !== "tool-calls" ? [{ type: "over" as const }] : [],
       ];
     }
     // a command of the person's own, behind `!`
@@ -54,6 +55,12 @@ function tell(line: Json): Told[] {
     default: return [];
   }
 }
+/** Its patch names the files as seen from the conversation's folder; an edit names them as the model did. */
+const editedBy = ({ name, state }: Json, folder: string): unknown[] | undefined => {
+  const paths: unknown[] = /^(?:edit|write|multiedit)$/.test(name) ? [state?.input?.path ?? state?.input?.filePath]
+    : /patch$/.test(name) ? ((state?.metadata?.files ?? []) as Json[]).map((file) => file["movePath"] ?? file["filePath"] ?? file["file"]) : [];
+  return paths.map((path) => typeof path === "string" ? resolve(folder, path) : path);
+};
 const outputOf = (state: Json): string => ((state["content"] ?? []) as Json[]).map((item) => item["type"] === "text" ? item["text"] : `[${item["type"]}]`).join("\n");
 
 interface Row { id: string; seq: number; type: string; data: string }
@@ -61,7 +68,8 @@ interface Row { id: string; seq: number; type: string; data: string }
 function conversation<Result>(record: string, read: (rows: (from: number, to: number, most: number) => Line[]) => Result): Result {
   const cut = record.lastIndexOf("#"), id = record.slice(cut + 1);
   using store = new Database(record.slice(0, cut), { readonly: true });
-  const undone = JSON.parse(store.query<{ revert: string | null }, [string]>("SELECT revert FROM session_v2 WHERE id = ?").get(id)?.revert ?? "null")?.messageID as string | undefined;
+  const session = store.query<{ revert: string | null; directory: string }, [string]>("SELECT revert, directory FROM session_v2 WHERE id = ?").get(id);
+  const undone = JSON.parse(session?.revert ?? "null")?.messageID as string | undefined;
   const end = undone && store.query<{ seq: number }, [string]>("SELECT seq FROM session_message WHERE id = ?").get(undone)?.seq || Infinity;
   const apart = store.query("SELECT 1 FROM sqlite_master WHERE name = 'session_part'").get() !== null;
   const line = ({ id: message, seq, type, data }: Row): Line => {
@@ -71,7 +79,7 @@ function conversation<Result>(record: string, read: (rows: (from: number, to: nu
       const parts = store.query<{ data: string }, [string]>("SELECT data FROM session_part WHERE message_id = ? ORDER BY ordinal").all(message);
       value["content"] = [...parts.map((part) => JSON.parse(part.data) as Json), ...value["content"] ?? []];
     }
-    return { at: seq, end: seq + 1, value: { ...value, type } };
+    return { at: seq, end: seq + 1, value: { ...value, type, folder: session?.directory ?? "/" } };
   };
   return read((from, to, most) => store.query<Row, [string, number, number, number]>(
     "SELECT id, seq, type, data FROM session_message WHERE session_id = ? AND seq >= ? AND seq < ? ORDER BY seq DESC LIMIT ?",
@@ -82,7 +90,7 @@ export const records: Records = {
   of,
   read: (record, from = {}) => Promise.resolve(conversation(record, (rows) => {
     const page = (lines: readonly Line[], before: string | null, next = 0, seen = -1): Stretch => {
-      const last = lines.at(-1), told = stretch(lines, tell, before, last?.end ?? next);
+      const last = lines.at(-1), told = stretch(lines, tell, before, last?.end ?? next, rowsBefore(lines, tell, rows, from));
       // the answer still being written is read again
       const writing = last?.value["type"] === "assistant" && !last.value["time"]?.completed ? last.at : Infinity;
       return { ...told, after: `${Math.min(Number(told.after), writing)}.${last?.at ?? seen}` };
@@ -114,9 +122,10 @@ export const records: Records = {
   about(record) {
     const cut = record.lastIndexOf("#"), resume = record.slice(cut + 1);
     using store = new Database(record.slice(0, cut), { readonly: true });
-    const row = store.query<{ folder: string; title: string; at: number }, [string]>(
+    const row = store.query<{ folder: string; title: string | null; at: number }, [string]>(
       "SELECT directory AS folder, title, time_updated AS at FROM session_v2 WHERE id = ?1 AND parent_id IS NULL AND EXISTS (SELECT 1 FROM session_message WHERE session_id = ?1 AND type = 'user')",
     ).get(resume);
-    return Promise.resolve(row && { ...row, resume, title: titled(row.title) });
+    const title = row && (row.title || conversation(record, (rows) => rows(0, Infinity, -1).flatMap(({ value }) => tell(value)).find((item) => item.type === "user"))?.text);
+    return Promise.resolve(row && title ? { ...row, resume, title: titled(title) } : null);
   },
 };
