@@ -76,7 +76,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
       </header>
       {question && form === "all" && <>
         <div className={`mt-1 max-h-44 overflow-hidden ${whole ? "" : "[mask-image:linear-gradient(#000_70%,transparent)]"}`}><div ref={words} className="flex flex-col gap-2 px-1 pb-1">
-          <p className="text-sm whitespace-pre-wrap">{question.text || (pc?.watch ? t.unreadable : t.answerInTerminal)}</p>
+          <p className="text-sm whitespace-pre-wrap">{question.text || (pc?.watch || question.screen ? t.unreadable : t.answerInTerminal)}</p>
           {question.about && <pre className="rounded-md bg-raised px-2.5 py-2 text-xs/normal break-words whitespace-pre-wrap text-strong"><Drawing text={question.about} /></pre>}
         </div></div>
         <div className="mt-2 flex gap-2">

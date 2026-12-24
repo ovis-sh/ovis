@@ -64,11 +64,12 @@ export function hasArrived({ what, state, unsure }: Sent, entries: readonly Entr
 
 /**
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
- * here, as those before it are of another conversation or stand further up, and messages until the record has them. One that was delivered and never shows up there, as `/model`, goes once the agent is `resting`.
+ * here, as those before it are of another conversation or stand further up, but no key that went into a dialog, which
+ * showed itself what came of it, and messages until the record has them. One that was delivered and never shows up there, as `/model`, goes once the agent is `resting`.
  */
 export const shown = (sent: readonly Sent[], entries: readonly Entry[], resting: boolean, now = Date.now()): Sent[] => {
   const since = entries.find(({ at }) => at !== null)?.at ?? Infinity;
-  return sent.filter((item) => item.what.kind === "answer" ? item.state !== "delivered" || askedAt(item) >= since
+  return sent.filter((item) => item.what.kind === "answer" ? item.state !== "delivered" || (!item.what.question.screen && askedAt(item) >= since)
     : !hasArrived(item, entries) && !(item.state === "delivered" && resting && now - item.settled! > GONE_MS));
 };
 const GONE_MS = 20_000;

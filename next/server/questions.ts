@@ -1,5 +1,6 @@
 import type { Agent, Asked, Screen } from "../agents/agent.ts";
 import { agentOf, sameQuestion } from "../agents/index.ts";
+import { type Cell, cells } from "../agents/screen.ts";
 import type { Question, Status } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import type { Runtime, State } from "./runtime.ts";
@@ -11,11 +12,11 @@ export interface Look {
   screen: Screen;
   /** The runtime calls it blocked, and its dialog may be drawn at any moment, or has just gone: nothing is typed now. */
   early?: boolean;
-  /** What it asks; without options and `write` where only its terminal shows that. */
+  /** What it asks; without options and `write` where Ovis cannot read that, with its `screen` for whoever answers by its keys. */
   question: Question | null;
 }
 
-/** For a dialog that only the terminal can show: the person is told that there is one. */
+/** For a dialog that nobody can read: the person is told that there is one. */
 const UNREADABLE: Asked = { text: "", about: null, options: [], many: false, write: false };
 
 /** herdr does not know every dialog, and calls an agent now one and now the other of these while it waits in one. */
@@ -38,6 +39,41 @@ const goesOn = (was: Pick<State, "status" | "mark">, now: State): boolean => now
 export const alike = (one: Question, other: Question): boolean =>
   JSON.stringify([one.text, one.about, one.options]) === JSON.stringify([other.text, other.about, other.options]);
 
+/** What stands around a dialog and is no word of it: the sides of a box, and a row that is only a line. */
+const SIDES = /^\s*[│┃]|[│┃]\s*$/g, LINE = /^[\s\u2500-\u257f▔▁-]*$/;
+/** What a program draws anew while it waits, though nobody did anything: a sign that turns, and how many tokens went. */
+const TURNS = /[\u2800-\u28ff\u{1f311}-\u{1f318}]|[·*✢✳✶✻✽](?= \S.*…)|[⇣⇡↑↓] ?\d[\d.,]*[kKmM]?/gu;
+/** A time of day, or one that something takes; and it in seconds. */
+const TIME = / *(?<![\w.:])(?:\d+(?::\d\d){1,2}|(?:\d+h ?)?(?:\d+m ?)?\d+(?:\.\d+)? ?s(?:ec(?:ond)?s?)?)\b/g;
+const secondsOf = (time: string): number => time.match(/\d+(?:\.\d+)?/g)!.reduce((sum, part) => sum * 60 + Number(part), 0);
+/** So much more than the time between two looks a clock may have gone on. */
+const CLOCK_S = 2;
+/** What of a screen counts, as it was at a look: `times` go on by themselves, but by no more than the time that passed. */
+interface Drawn { like: string; times: number[]; at: number }
+const goesOnly = (before: Drawn, now: Drawn): boolean => before.like === now.like && now.times.every((time, i) => Math.abs(time - before.times[i]!) <= (now.at - before.at) / 1000 + CLOCK_S);
+/** Neighbours on one background. A blank cell alone is where one writes, and may blink. */
+const runsOf = (row: readonly Cell[]): { ground: string; text: string }[] => row.reduce<{ ground: string; text: string }[]>((runs, { char, inverse, back }, at) => {
+  const last = runs.at(-1), ground = inverse ? "inverse" : back, next = row[at + 1];
+  if (last && (last.ground === ground || (char === " " && (!next || (next.inverse ? "inverse" : next.back) === last.ground)))) last.text += char; else runs.push({ ground, text: char });
+  return runs;
+}, []);
+/**
+ * A screen for a card that has none of its colours and may be narrower. What the keys are on may stand out by its background
+ * alone: where one place only has a background of its own, it gets a mark.
+ */
+function drawn(screen: Screen): Drawn & { text: string } {
+  const all = screen.split(/\r?\n/).map((line) => runsOf(cells(line))), places = new Map<string, number>();
+  for (const { ground } of all.flat()) places.set(ground, (places.get(ground) ?? 0) + 1);
+  const own = all.flat().filter(({ ground, text }) => ground && places.get(ground) === 1 && /^ *(?:[[(<] ?)?[\p{L}\p{N}]{2}/u.test(text));
+  const rows = all.map((runs) => {
+    const row = runs.map((run) => own.length === 1 && run === own[0] ? run.text.replace(/^( *) |^/, "$1▸") : run.text).join("").replace(SIDES, "").trimEnd();
+    return LINE.test(row) ? "" : row;
+  });
+  const kept = rows.filter((row, at) => row || rows[at - 1]), indent = Math.min(...kept.filter(Boolean).map((row) => row.search(/\S/))), times: number[] = [];
+  const like = all.map((runs) => runs.map(({ ground, text }) => `${ground}\t${text}`).join("\t").trimEnd().replace(TURNS, "~").replace(TIME, (time) => { times.push(secondsOf(time)); return "~"; }).replace(/ +/g, " ")).join("\n");
+  return { text: kept.map((row) => row.slice(indent)).join("\n").trimEnd(), like, times, at: Date.now() };
+}
+
 /** For so many questions it is remembered what became of them. */
 const KEPT = 1_000;
 function keep<T>(map: Map<string, T>, id: string, value: T): void {
@@ -58,6 +94,8 @@ export class Questions {
   #seen = new Map<string, number>();
   /** By pane, the dialog of the last look, how it was first seen, what the runtime said, and until when it is the same one under another mark. */
   #last = new Map<string, { mark: string; first: Pick<State, "mark" | "since">; asked: Asked; status: Status; until: number }>();
+  /** By pane, the screen of a dialog that nobody can read, as it was first seen. */
+  #screens = new Map<string, { question: string; last: Drawn; screen: NonNullable<Question["screen"]> }>();
 
   /** By pane, the mark with which it is called blocked while its line for messages is there, and since when. */
   #bare = new Map<string, { mark: string; at: number }>();
@@ -92,9 +130,10 @@ export class Questions {
       const read = told ?? (blocked && !early && !(line && state.otherwise) ? UNREADABLE : null);
       // it is called blocked also for a question that it goes on without
       if (!read) return { state: blocked ? { ...state, status: state.otherwise ?? "working" } : state, agent, screen, early, question: null };
+      // where the line for messages is there all the same, a key would go into that: no `screen`
       // nobody may answer the whole who saw only a part of it, or another whole
       const { cut, ...asked } = read, question = this.#question(pane, { ...state, ...first }, cut && whole !== null ? { ...asked, about: whole } : asked);
-      return { state, agent, screen, question: cut && whole === null ? { ...question, ...UNREADABLE } : question };
+      return { state, agent, screen, question: read === UNREADABLE || (cut && whole === null) ? { ...question, ...UNREADABLE, ...line ? {} : { screen: this.#screen(pane, question.id, screen) } } : question };
     }
     throw new Error(`The status of ${pane} does not rest`);
   }
@@ -126,6 +165,17 @@ export class Questions {
     keep(this.#answered, like, times);
     return `${like}~${times}`;
   }
+
+  #screen(pane: string, question: string, screen: Screen): NonNullable<Question["screen"]> {
+    const { text, ...last } = drawn(screen), before = this.#screens.get(pane);
+    // never one that was there before: what was pressed for that was pressed for another moment
+    const now = before?.question === question && goesOnly(before.last, last) ? before.screen : { id: crypto.randomUUID(), text };
+    keep(this.#screens, pane, { question, last, screen: now });
+    return now;
+  }
+
+  /** A key went into its dialog, and no other screen came of it yet: a second one is for whoever looks at it anew. */
+  keyed(pane: string): void { this.#screens.delete(pane); }
 
   /** `mark`: that of an agent called blocked while its line for messages is there. */
   #isEarly(pane: string, mark: string | null): boolean {
