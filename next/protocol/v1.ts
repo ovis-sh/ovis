@@ -23,8 +23,9 @@ export type Status = z.infer<typeof Status>;
  * Another PC, which this one passes requests on to: it answers all of /v1 under /pc/:id. `server` is what a PC is by
  * itself, whatever it is called and whoever names it. `way`: how it is reached, `address` where somebody typed its
  * address. `update`: a newer Ovis can be put on it from here, by today's /api/machines/:id/update; that was `offered`, `runs`, or `failed` the last time.
+ * `cut`: somebody disconnected it there, by today's /api/machines/:id, where it is renamed and removed too; not one of `way` "hc", which herdr-core has.
  */
-export const OtherPc = z.object({ id, name: z.string(), server: z.optional(z.string()), way: z.optional(z.string()), update: z.optional(z.enum(["offered", "runs", "failed"])) });
+export const OtherPc = z.object({ id, name: z.string(), server: z.optional(z.string()), way: z.optional(z.string()), update: z.optional(z.enum(["offered", "runs", "failed"])), cut: z.optional(z.literal(true)) });
 export type OtherPc = z.infer<typeof OtherPc>;
 
 /** The agents a restart of the PC or of its runtime ended, each while its terminal stands there again with only a shell: `at` is when it last ran. What the runtime brings back by itself is not among them. */
@@ -279,6 +280,10 @@ export type Stop = z.infer<typeof Stop>;
 export const Seen = z.object({ since: z.nullable(time) });
 export type Seen = z.infer<typeof Seen>;
 
+/** POST /v1/mute, of a PC this device reaches by itself, which calls for its own panes and for those of the PCs behind it: whether nobody wants to hear of `pane`, by the id today's Ovis has for it, of the PC `pc` where it is not its own. The pane is `quiet` then. */
+export const Mute = z.object({ pane: id, pc: z.optional(id), on: z.boolean() });
+export type Mute = z.infer<typeof Mute>;
+
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
  *   delivered  the program took it
@@ -410,6 +415,7 @@ export type Detail = z.infer<typeof Detail>;
  *              again as it closes, so what happens in that same moment is not seen
  *   name       what a pane is called; "" gives it back the name it had by itself
  *   place_tab  a tab goes before another one of its workspace; null: behind them all
+ *   order_workspaces  the workspaces stand in this order; one that is not named, after them
  *   to_workspace  a pane goes into a tab of its own in another workspace, with what runs in it. The name of its tab goes
  *              along where it was alone there. The pane keeps its id
  *   bring      a pane of another tab comes right of the pane `beside`, and keeps its id too
@@ -443,6 +449,7 @@ export const Change = z.discriminatedUnion("do", [
   z.object({ do: z.literal("name_tab"), tab: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
   z.object({ do: z.literal("name_workspace"), workspace: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
   z.object({ do: z.literal("place_tab"), tab: id, before: z.nullable(id) }),
+  z.object({ do: z.literal("order_workspaces"), workspaces: z.array(id) }),
   z.object({ do: z.literal("to_workspace"), pane: id, workspace: id }),
   z.object({ do: z.literal("bring"), pane: id, beside: id }),
   z.object({ do: z.literal("swap"), pane: id, with: id }),

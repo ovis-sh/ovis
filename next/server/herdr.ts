@@ -262,6 +262,16 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           await act("tab.move", { tab_id: change.tab, insert_index: at });
           break;
         }
+        case "order_workspaces": {
+          const order = (await snapshot()).workspaces.map(({ workspace_id }) => workspace_id);
+          for (const [at, workspace_id] of [...new Set(change.workspaces)].filter((id) => order.includes(id)).entries()) {
+            const from = order.indexOf(workspace_id);
+            if (from === at) continue;
+            await act("workspace.move", { workspace_id, insert_index: at });
+            order.splice(at, 0, ...order.splice(from, 1));
+          }
+          break;
+        }
         case "to_workspace": {
           const { tabs } = await snapshot();
           await move([change.pane], ({ tab_id, panes }) => ({ type: "new_tab", workspace_id: change.workspace, label: panes.length === 1 ? nameOf(tabs, tabs.find((tab) => tab.tab_id === tab_id)!) : null }));
@@ -276,6 +286,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     watched: async (pane) => hasWindow((await layout(pane)).area),
     own: (pane) => ids.own(pane),
+    told: (own) => ids.told({ pane_id: own, terminal_id: "" }),
     // only a look in its own window counts for herdr
     seen: async () => false,
     find: (pane, asked, access) => find((method, params) => ask(method, params, access), pane, asked),
