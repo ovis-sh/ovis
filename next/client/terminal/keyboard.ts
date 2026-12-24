@@ -1,34 +1,61 @@
 import { useSyncExternalStore } from "react";
 import { KeyboardControlStore } from "../../../packages/terminal/index.ts";
+import { touch } from "../settings.ts";
+import { terminalSettings as settings } from "./settings.ts";
 
 /** Whether the phone's keyboard is up, which it only shows by the room it takes. */
 export const keyboard = new KeyboardControlStore();
 const OWNER = "terminal";
 const LEAST_PX = 120;
 const view = window.visualViewport;
-const measure = (): void => { if (view && view.scale <= 1.01) keyboard.measure(window.innerHeight - view.height > LEAST_PX); };
-view?.addEventListener("resize", measure);
-measure();
 
 export const keyboardIsUp = (): boolean => keyboard.view(OWNER).direction === "hide";
 export const useKeyboardUp = (): boolean => useSyncExternalStore(keyboard.subscribe, keyboardIsUp);
 
-/** Brings the keyboard for `field`, or puts it away, whichever the button that was pressed says. */
+/** Whether the key bar's button brought it: that counts until it goes, or the focus leaves the terminal's fields. */
+let asked = false;
+const heard = new Set<() => void>();
+const ask = (now: boolean): void => {
+  if (asked === now) return;
+  asked = now;
+  for (const changed of heard) changed();
+};
+/** The fields of a terminal bring no keyboard for now, as somebody wants it who opens it with the key bar alone. */
+export const useKeyboardHeld = (): boolean => useSyncExternalStore((changed) => { heard.add(changed); return () => { heard.delete(changed); }; }, () => touch && settings.keyboardOnRequest && !asked);
+
+let wasUp = false;
+const measure = (): void => {
+  if (!view || view.scale > 1.01) return;
+  const up = window.innerHeight - view.height > LEAST_PX;
+  keyboard.measure(up);
+  if (wasUp && !up) ask(false);
+  wasUp = up;
+};
+view?.addEventListener("resize", measure);
+measure();
+document.addEventListener("focusout", () => setTimeout(() => { if (!document.activeElement?.closest(".terminal")) ask(false); }));
+
+/** Brings the keyboard for `field`, or puts it away from whichever has it, as the button says that was pressed. */
 export function toggleKeyboard(field: HTMLElement): void {
-  const does = keyboard.press({ refused: false, hideTarget: true, showTarget: true, owner: OWNER });
+  const does = keyboard.press({ refused: false, hideTarget: true, showTarget: true, owner: OWNER }), { activeElement } = document;
   // a field that has the focus already brings no keyboard by getting it again
-  field.blur();
-  if (does === "show") { field.inputMode = ""; field.focus(); }
+  if (activeElement instanceof HTMLElement) activeElement.blur();
+  ask(does === "show");
+  if (does === "show") { field.inputMode = ""; field.focus({ preventScroll: true }); }
   else keyboard.settled("hide", document.activeElement === document.body || document.activeElement === null);
 }
 
-/** A tap beside a field that has the focus brings its keyboard back on Android. For this one tap the field wants none. */
-export function keepKeyboard(): void {
+/** Android brings the keyboard back for a field that has the focus, with every touch the page takes for itself. Until what this returns is called, the field wants none. */
+export function hushKeyboard(): () => void {
   const field = document.activeElement;
-  if (keyboardIsUp() || !(field instanceof HTMLElement) || !field.matches("textarea, input") || field.inputMode === "none") return;
+  if (keyboardIsUp() || !(field instanceof HTMLElement) || !field.matches("textarea, input") || field.inputMode === "none") return () => {};
   const before = field.inputMode;
   field.inputMode = "none";
-  const over = new AbortController();
-  const back = (): void => { over.abort(); setTimeout(() => { field.inputMode = before; }); };
-  for (const type of ["click", "pointercancel"]) document.addEventListener(type, back, { signal: over.signal });
+  return () => void setTimeout(() => { field.inputMode = before; });
+}
+
+/** A tap on a key leaves the keyboard down. */
+export function keepKeyboard(): void {
+  const back = hushKeyboard(), over = new AbortController();
+  for (const type of ["click", "pointercancel"]) document.addEventListener(type, () => { over.abort(); back(); }, { signal: over.signal });
 }

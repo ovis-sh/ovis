@@ -2,22 +2,32 @@ import { type Colors, type KeyBarItem, keyBarFloats, recordedKeyBar, storedKeyBa
 import { remember } from "../remember.ts";
 import { all, saved, touch } from "../settings.ts";
 
-/** The settings of the terminal a person made in the old client, from where it keeps them (its lib/settings.ts). */
-const number = (value: unknown, least: number, most: number): number | null => typeof value === "number" && value >= least && value <= most ? value : null;
+/** The settings of the terminal a person made in the old client, from where it keeps them, and read as it reads them (its lib/settings.ts). */
+const within = (value: unknown, least: number, most: number): number | null => typeof value === "number" && Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : null;
 const chosen = (key: string, otherwise: boolean): boolean => { const value = saved(key); return typeof value === "boolean" ? value : otherwise; };
-const valueOf = (stored: unknown): unknown => typeof stored === "object" && stored !== null && "value" in stored ? stored.value : stored;
+const isKept = (stored: unknown): stored is Record<string, unknown> => typeof stored === "object" && stored !== null && "value" in stored;
 
 const SIZE_KEY = "ovis:terminal-font-size";
-export const SIZES = { least: 8, most: 32 };
-/** A bare 13 or 14 was written by every save of an old version, not chosen. */
-const recorded = number(all["terminalFontSize"], SIZES.least, SIZES.most);
-const size = saved(SIZE_KEY);
-const given = typeof size === "object" && size !== null ? number(valueOf(size), SIZES.least, SIZES.most) : recorded === 13 || recorded === 14 ? null : recorded;
-const height = saved("ovis:terminal-line-height");
-const heightGiven = number(valueOf(height), 0.8, 2);
+export const SIZES = { least: 9, most: 22 };
+const sizeOf = (value: unknown): number | null => { const size = within(value, SIZES.least, SIZES.most); return size && Math.round(size); };
+/** The defaults of old versions, which every save of theirs wrote into the record. */
+const WRITTEN = [11, 12, 13, 14];
+/** The size somebody chose. An older tab knows only the record: what that says is a choice where it is not what this one's own key last said it was. */
+function chosenSize(): number | null {
+  const size = saved(SIZE_KEY), recorded = sizeOf(all["terminalFontSize"]);
+  if (!isKept(size)) return recorded === 13 || recorded === 14 ? null : recorded;
+  const mirrored = sizeOf(size["mirrored"]);
+  return recorded !== null && mirrored !== null && recorded !== mirrored && !WRITTEN.includes(recorded) ? recorded : sizeOf(size["value"]);
+}
+const height = saved("ovis:terminal-line-height"), given = within(isKept(height) ? height["value"] : height, 1, 1.6);
+/** A bare 1.1 was the default of an old version. */
+const lineHeight = given !== null && (isKept(height) || given !== 1.1) ? Math.round(given * 20) / 20 : null;
+/** A screen so small has smaller letters, unless somebody chose their size. */
+export const smallScreen = matchMedia("(max-width: 768px), (pointer: coarse) and (max-height: 500px)");
+let size = chosenSize();
 
 const font = all["terminalFontFamily"];
-const speed = number(all["terminalWheelSpeed"], 0.1, 10);
+const speed = within(all["terminalWheelSpeed"], 1, 10);
 const MODE_KEY = "ovis:terminal-display-mode", SIDEWAYS_KEY = "ovis:mirror-wrap";
 const mode = saved(MODE_KEY);
 const custom = saved("ovis:key-bar-custom-style");
@@ -27,14 +37,13 @@ export const terminalSettings = {
   /** What it is drawn with: signs of a prompt first, then the font somebody chose, then ours, which is as wide on every device. */
   font: ['"Ovis Powerline"', '"Symbols Nerd Font Mono"', ...typeof font === "string" && font.trim() && CSS.supports("font-family", font) ? [font] : [],
     '"Ovis Mono"', "ui-monospace", "Menlo", "Consolas", '"Noto Sans Mono CJK KR"', '"D2Coding"', "monospace", '"Malgun Gothic"'].join(", "),
-  size: given ?? (touch ? 13 : 14),
-  /** A bare 1.1 was the default of an old version. */
-  lineHeight: heightGiven !== null && (typeof height === "object" || heightGiven !== 1.1) ? heightGiven : touch ? 1 : 1.1,
+  get size(): number { return size ?? (smallScreen.matches ? 13 : 14); },
+  get lineHeight(): number { return lineHeight ?? (smallScreen.matches ? 1 : 1.1); },
   wheelSpeed: speed ?? 1,
   pictures: chosen("ovis:terminal-pictures", true),
   /** Whether a program may put something on the clipboard. */
   copies: all["paneClipboard"] !== false,
-  history: (number(saved("ovis:terminal-scrollback-mb"), 0, 1_000) ?? 10) * 1_000_000,
+  history: (within(saved("ovis:terminal-scrollback-mb"), 0, 1_000) ?? 10) * 1_000_000,
   /**
    * What a terminal larger than this screen does: `fit` gets the size of this screen for everybody, `original` is moved
    * sideways, `wrap` has its lines broken here. A phone makes nobody's terminal small by opening it, and `fit` is no choice
@@ -47,7 +56,7 @@ export const terminalSettings = {
   hiddenField: chosen("ovis:terminal-password-field", touch),
   /** A tap on the terminal leaves the keyboard down; its button brings it. */
   keyboardOnRequest: chosen("ovis:terminal-keyboard-on-request", false),
-  /** The key bar shows only with the keyboard. */
+  /** With a line to type in, the key bar stands behind a button beside that line. */
   foldBar: chosen("ovis:terminal-fold-key-bar", false),
   haptics: chosen("ovis:key-bar-haptics", false),
   bar: items,
@@ -70,9 +79,10 @@ export function keepWrap(wraps: boolean): void {
 }
 
 /** Keeps a size made with two fingers where the old client looks for it too. */
-export function keepSize(size: number): void {
-  terminalSettings.size = size;
-  remember(SIZE_KEY, JSON.stringify({ value: size, mirrored: recorded }));
+export function keepSize(made: number): void {
+  size = made;
+  const now = saved("ovis:settings");
+  remember(SIZE_KEY, JSON.stringify({ value: made, mirrored: sizeOf((now as Record<string, unknown> | null)?.["terminalFontSize"]) }));
 }
 
 const NAMES = ["background", "foreground", "cursor", "selectionBackground", "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",

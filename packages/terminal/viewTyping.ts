@@ -162,6 +162,9 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     queueMicrotask(() => { pasting = false; });
   }, true);
 
+  // the engine empties its field when the focus goes, and would lose the last word of a keyboard that composes
+  on("blur", () => term.commitComposition(), true);
+
   // A phone's keyboard keeps a word to itself until it is whole, and Safari a Korean syllable. With Ctrl or Alt held its
   // first letter is the key, and counts as sent; the keyboard then begins a new word, and stays up.
   on("input", (event) => {

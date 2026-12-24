@@ -1,19 +1,27 @@
 import { type Cell, createTouchFling, createTouchWheelPacer, createVelocityTracker, edgeScrollDelta, extendTouchRange, finalStep, type Range, type TerminalView, wheelSteps } from "../../../packages/terminal/index.ts";
+import { hushKeyboard } from "./keyboard.ts";
 import { SIZES } from "./settings.ts";
 
 /** A finger that moved less has not moved yet; one held so long marks. */
 const SLOP_PX = 8, HOLD_MS = 450;
-/** A glide by steps ends before they come one by one. */
+/** A glide by single lines ends before they come one by one. */
 const STEP_MS = 90;
+/** How often the old lines move while a mark is held at the edge. */
+const EDGE_MS = 60;
 
 export interface TouchDoes {
   size: () => number;
-  /** two fingers make the letters larger or smaller; `done` when they are lifted */
+  /** two fingers make the letters larger or smaller; `done` when they are lifted, and else it may go back to what it was */
   resize: (size: number, done: boolean) => void;
   /** a finger marks, or has let go of what is marked */
   marks: (active: boolean) => void;
   tapped: () => void;
 }
+
+interface At { clientX: number; clientY: number }
+
+/** One finger: where it was put down and is now, and what it does. `caught`: it stopped a glide, and is no tap. */
+interface Stroke { id: number; x: number; y: number; at: At; way: "none" | "down" | "across" | "native"; hold?: ReturnType<typeof setTimeout>; caught: boolean; grabbed?: { anchor: Cell; off: At } }
 
 /**
  * Fingers on a terminal: a swipe moves the old lines and what does not fit, one held marks words, two change the size.
@@ -21,89 +29,110 @@ export interface TouchDoes {
  */
 export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoes) {
   const speed = createVelocityTracker(), fling = createTouchFling(), pacer = createTouchWheelPacer();
-  let stroke: { x: number; y: number; at: { clientX: number; clientY: number }; way: "none" | "down" | "across" | "mark" | "native"; hold: ReturnType<typeof setTimeout> | undefined; caught: boolean } | null = null;
-  let pinch: { apart: number; size: number; now: number } | null = null;
+  let stroke: Stroke | null = null;
+  let pinch: { ids: [number, number]; apart: number; size: number; now: number } | null = null;
   /** what a swipe is ahead of the last step of the wheel */
   let rest = 0;
   let marked: Range | null = null;
-  let mark: { anchor: Range | Cell; at: { clientX: number; clientY: number }; frame: number } | null = null;
+  /** `off`: how far the finger is from the letter it moves the mark by. */
+  let mark: { anchor: Range | Cell; at: At; off: At; edge?: ReturnType<typeof setTimeout> | undefined } | null = null;
 
+  const turn = (steps: number, at: At): void => pacer.push(steps, { emit: (step) => view.wheel(step, at), allowed: () => view.swipes === "wheel" });
   /** Moves what is under the finger by so many pixels, down when positive; false when nothing can. */
-  const move = (down: number, at: { clientX: number; clientY: number }): boolean => {
+  const move = (down: number, at: At): boolean => {
     if (view.pan(0, -down)) return true;
     if (view.swipes === "here") return view.scroll(-down);
     if (view.swipes !== "wheel") return false;
     const turned = wheelSteps(rest - down, view.wheelStep);
     rest = turned.rest;
-    pacer.push(turned.steps, { emit: (step) => view.wheel(step, at), allowed: () => view.swipes === "wheel" });
+    turn(turned.steps, at);
     return true;
   };
+  const stop = (): void => { fling.cancel(); pacer.cancel(); };
 
   // ── Marking ──
   const follow = (): void => {
     if (!mark) return;
-    const { clientY } = mark.at, edges = box.getBoundingClientRect(), row = view.wheelStep / 3;
-    const beyond = edgeScrollDelta(clientY, edges, row);
-    if (beyond) {
-      if (!view.pan(0, beyond) && view.swipes === "browser") view.scroll(beyond);
-      mark.frame = requestAnimationFrame(follow);
-    } else mark.frame = 0;
-    view.mark(marked = extendTouchRange(mark.anchor, view.cellAt(mark.at)));
+    const { at: { clientX, clientY }, off } = mark;
+    view.mark(marked = extendTouchRange(mark.anchor, view.cellAt({ clientX: clientX - off.clientX, clientY: clientY - off.clientY })));
+    const beyond = edgeScrollDelta(clientY, box.getBoundingClientRect(), view.cell[1] / devicePixelRatio);
+    mark.edge ??= beyond ? setTimeout(() => {
+      if (!mark) return;
+      mark.edge = undefined;
+      if (!view.pan(0, beyond) && (view.swipes === "browser" || view.swipes === "here")) view.scroll(beyond);
+      follow();
+    }, EDGE_MS) : undefined;
   };
-  const begin = (anchor: Range | Cell, at: { clientX: number; clientY: number }): void => {
-    fling.cancel();
-    mark = { anchor, at, frame: 0 };
+  const begin = (anchor: Range | Cell, at: At, off: At = { clientX: 0, clientY: 0 }): void => {
+    stop();
+    mark = { anchor, at, off };
     does.marks(true);
     follow();
   };
   const letGo = (): void => {
-    if (!mark) return;
-    cancelAnimationFrame(mark.frame);
+    clearTimeout(mark?.edge);
     mark = null;
     does.marks(false);
   };
+  /** The handle at one side of what is marked: the other side stays, wherever this one goes, and this one goes as far as the finger does. */
+  const handle = (side: "start" | "end", { clientX, clientY }: At): Stroke["grabbed"] => {
+    const at = view.handles(box)?.[side], { left, top } = box.getBoundingClientRect();
+    if (!marked || !at) return undefined;
+    return { anchor: side === "start" ? marked.end : marked.start, off: { clientX: clientX - left - at.x + (side === "start" ? -1 : 1), clientY: clientY - top - at.y + at.height / 2 } };
+  };
 
-  const end = (): void => {
+  /** What fingers do ends as if it had not begun: no size is kept, nothing is copied. */
+  const cancel = (): void => {
+    stop();
     clearTimeout(stroke?.hold);
     stroke = null;
-    letGo();
-    if (pinch) does.resize(pinch.now, true);
+    if (mark) { view.mark(null); letGo(); }
+    if (pinch) does.resize(pinch.size, false);
     pinch = null;
   };
-  const distance = ([a, b]: TouchList | readonly Touch[]): number => Math.hypot(a!.clientX - b!.clientX, a!.clientY - b!.clientY);
+
+  // ── Fingers ──
+  const isOurs = (target: EventTarget | null): boolean => target instanceof Element && box.contains(target) && !target.closest("button, a");
+  const fingers = ({ touches }: TouchEvent, ids: readonly number[]): Touch[] => ids.flatMap((id) => [...touches].find(({ identifier }) => identifier === id) ?? []);
+  const apart = ([a, b]: readonly Touch[]): number => Math.hypot(a!.clientX - b!.clientX, a!.clientY - b!.clientY);
+  /** The browser makes no click of this. */
+  const take = (event: TouchEvent): void => {
+    if (!event.cancelable) return;
+    if (event.type === "touchend") hushKeyboard()();
+    event.preventDefault();
+  };
 
   const start = (event: TouchEvent): void => {
-    const [touch] = event.touches, target = event.target as Element;
-    if (!touch || target.closest("button, a")) return;
-    // a finger put down stops what glides, and does nothing more
+    const target = event.target as Element, { touches } = event;
+    if (!isOurs(target)) return;
+    // a finger put down stops what glides, and does nothing more. Said at once: Android brings the keyboard back when it is said at the end
     const caught = fling.active;
-    fling.cancel();
-    pacer.cancel();
-    if (event.touches.length === 2) {
-      end();
-      pinch = { apart: distance(event.touches), size: does.size(), now: does.size() };
-      event.preventDefault();
-      return;
+    if (caught) take(event);
+    cancel();
+    followOn(target);
+    // with one on the keys nothing moves here
+    if (touches.length > 2 || ![...touches].every((touch) => followed.has(touch.target))) return;
+    const [touch, second] = touches;
+    if (second) {
+      pinch = { ids: [touch!.identifier, second.identifier], apart: apart([touch!, second]) || 1, size: does.size(), now: does.size() };
+      return take(event);
     }
-    if (event.touches.length > 2 || pinch) return;
-    const { clientX, clientY } = touch, at = { clientX, clientY };
+    const { clientX, clientY, identifier: id } = touch!, at = { clientX, clientY };
     speed.reset();
     speed.add(event.timeStamp, 0);
-    stroke = { x: clientX, y: clientY, at, way: "none", caught, hold: undefined };
     rest = 0;
+    stroke = { id, x: clientX, y: clientY, at, way: "none", caught };
     const side = target.closest<HTMLElement>("[data-mark]")?.dataset["mark"];
     if (side) {
-      // the other end stays, wherever this one goes
-      event.preventDefault();
-      stroke.way = "mark";
-      if (marked) begin(side === "start" ? marked.end : marked.start, at);
+      take(event);
+      const grabbed = handle(side === "start" ? "start" : "end", at);
+      if (grabbed) stroke.grabbed = grabbed;
+      else stroke = null;
       return;
     }
     // folded lines are plain text, which the browser marks by itself
     if (target.closest(".terminal-fold")) return;
     stroke.hold = setTimeout(() => {
-      if (!stroke) return;
-      stroke.way = "mark";
       navigator.vibrate?.(8);
       begin(view.word(view.cellAt(at)), at);
     }, HOLD_MS);
@@ -111,59 +140,93 @@ export function attachTouch(box: HTMLElement, view: TerminalView, does: TouchDoe
 
   const moved = (event: TouchEvent): void => {
     if (pinch) {
-      event.preventDefault();
-      if (event.touches.length !== 2) return;
-      const size = Math.min(SIZES.most, Math.max(SIZES.least, Math.round(pinch.size * distance(event.touches) / pinch.apart)));
+      take(event);
+      const both = fingers(event, pinch.ids);
+      if (both.length < 2) return;
+      const size = Math.min(SIZES.most, Math.max(SIZES.least, Math.round(pinch.size * apart(both) / pinch.apart)));
       if (size !== pinch.now) does.resize(pinch.now = size, false);
       return;
     }
-    const [touch] = event.touches;
+    const [touch] = stroke ? fingers(event, [stroke.id]) : [];
     if (!stroke || !touch) return;
-    const { clientX, clientY } = touch, across = clientX - stroke.x, down = clientY - stroke.y;
-    if (stroke.way === "none") {
+    const { clientX, clientY } = touch, across = clientX - stroke.x, down = clientY - stroke.y, at = { clientX, clientY }, before = stroke.at;
+    if (!mark && stroke.way === "none") {
       if (Math.hypot(across, down) < SLOP_PX) return;
       clearTimeout(stroke.hold);
       const upright = Math.abs(down) >= Math.abs(across), table = (event.target as Element).closest(".terminal-fold-table");
+      if (stroke.grabbed) begin(stroke.grabbed.anchor, at, stroke.grabbed.off);
       // what the browser scrolls by itself it also throws; a text it marks is its own too
-      stroke.way = (upright ? view.swipes === "browser" : table) || !document.getSelection()?.isCollapsed ? "native" : upright ? "down" : "across";
+      else stroke.way = (upright ? view.swipes === "browser" : table) || !document.getSelection()?.isCollapsed ? "native" : upright ? "down" : "across";
     }
     if (stroke.way === "native") return;
-    if (event.cancelable) event.preventDefault();
-    const at = { clientX, clientY }, before = stroke.at;
+    take(event);
     stroke.at = at;
-    if (stroke.way === "mark") {
-      if (mark) { mark.at = at; if (!mark.frame) follow(); }
-      return;
-    }
+    if (mark) { mark.at = at; return follow(); }
     if (stroke.way === "across") { view.pan(before.clientX - clientX, 0); return; }
     speed.add(event.timeStamp, down);
     move(clientY - before.clientY, at);
   };
 
   const lifted = (event: TouchEvent): void => {
-    if (event.touches.length > 0 && !pinch) return;
-    const was = stroke, now = event.timeStamp;
-    // only a tap becomes a click: not the end of a swipe, of a mark, of a pinch, nor what stopped a glide
-    if (event.cancelable && (pinch || (was && (was.way === "down" || was.way === "across" || was.way === "mark" || was.caught)))) event.preventDefault();
-    else if (was?.way === "none" && event.type === "touchend") does.tapped();
-    const glide = was?.way === "down" && event.type === "touchend" ? speed.release(now) : 0;
-    end();
-    if (!was || was.way !== "down") return;
-    if (glide) { fling.start(glide, (pixels) => move(pixels, was.at), () => {}, view.swipes === "wheel" ? view.wheelStep / STEP_MS : undefined); return; }
-    const last = finalStep(rest, view.wheelStep);
-    if (last && view.swipes === "wheel") view.wheel(last, was.at);
+    const gone = (id: number): boolean => fingers(event, [id]).length === 0;
+    if (event.type === "touchcancel") cancel();
+    if (pinch?.ids.some(gone)) {
+      take(event);
+      does.resize(pinch.now, true);
+      pinch = null;
+    }
+    if (stroke && gone(stroke.id)) {
+      const { way, at, hold, caught, grabbed } = stroke;
+      clearTimeout(hold);
+      stroke = null;
+      if (mark) { take(event); letGo(); }
+      else if (way === "none" && !caught && !grabbed) does.tapped();
+      else if (way === "down") throwOn(speed.release(event.timeStamp), at);
+    }
+    if (event.touches.length === 0) followOn(null);
+  };
+  const throwOn = (velocity: number, at: At): void => {
+    let glided = false;
+    fling.start(velocity, (pixels) => {
+      glided ||= pixels !== 0;
+      return move(pixels, at);
+    }, () => {
+      // what is left of a step is rounded, but no single line comes late after a glide of them
+      if (view.swipes === "wheel" && !(glided && view.oneRow)) turn(finalStep(rest, view.wheelStep), at);
+    }, view.swipes === "wheel" && view.oneRow ? view.wheelStep / STEP_MS : undefined);
   };
 
-  const listeners = [["touchstart", start], ["touchmove", moved], ["touchend", lifted], ["touchcancel", lifted]] as const;
-  for (const [type, listener] of listeners) box.addEventListener(type, listener, { passive: false });
+  /** What fingers were put down on. It is told of them as long as they are there, also when it is drawn anew under them and the box hears no more of it. */
+  const followed = new Set<EventTarget>();
+  const alone = (listener: (event: TouchEvent) => void) => (event: Event): void => { if (!box.contains(event.currentTarget as Node)) listener(event as TouchEvent); };
+  const onItself = [["touchmove", alone(moved)], ["touchend", alone(lifted)], ["touchcancel", alone(lifted)]] as const;
+  /** null: no finger is there any more. */
+  function followOn(target: Element | null): void {
+    if (target && followed.has(target)) return;
+    for (const [type, listener] of onItself) {
+      if (target) target.addEventListener(type, listener, { passive: false });
+      else for (const one of followed) one.removeEventListener(type, listener);
+    }
+    if (target) followed.add(target);
+    else followed.clear();
+  }
+
+  const over = new AbortController(), { signal } = over;
+  for (const [type, listener] of [["touchstart", start], ["touchmove", moved], ["touchend", lifted], ["touchcancel", lifted]] as const) box.addEventListener(type, listener, { passive: false, signal });
+  // one beside the box ends what one in it does
+  document.addEventListener("touchstart", ({ target }) => { if (!isOurs(target)) cancel(); }, { capture: true, passive: true, signal });
+  // Android has a menu for a finger that is held, and Safari enlarges the page
+  box.addEventListener("contextmenu", (event) => { if (stroke) event.preventDefault(); }, { signal });
+  for (const type of ["gesturestart", "gesturechange"]) box.addEventListener(type, (event) => event.preventDefault(), { passive: false, signal });
   return {
     /** Nothing glides on. */
-    stop: (): void => { fling.cancel(); pacer.cancel(); },
+    stop,
     detach: (): void => {
-      end();
+      cancel();
+      followOn(null);
       fling.dispose();
       pacer.dispose();
-      for (const [type, listener] of listeners) box.removeEventListener(type, listener);
+      over.abort();
     },
   };
 }

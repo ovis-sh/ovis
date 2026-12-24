@@ -3,6 +3,7 @@ import { fileUriPath } from "../protocol/fileUri.ts";
 import { parseOsc52 } from "../protocol/osc52.ts";
 import { isWebLink } from "../protocol/terminal-links.ts";
 import { unwrapAgentRows } from "./agentCopy.ts";
+import { codexTranscriptRow } from "./codexTranscript.ts";
 import { hyperlinkProvider } from "./ghostty/hyperlinks.ts";
 import type { RendererTheme } from "./ghostty/renderer.ts";
 import { SettledCursor } from "./ghostty/settledCursor.ts";
@@ -266,6 +267,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   term.onRender(options.drawn);
   term.onResize(() => { fold.sync(); follow(); });
 
+  const oneRow = (): boolean => oneRowWheel(options.agent(), term.options.scrollback > 0, term.isAlternate, term.mouseTrackingMode);
   const swipes = (): "browser" | "wheel" | "here" | "nothing" =>
     term.nativeScrollActive ? "browser" : term.modes.mouseTrackingMode !== "none" ? "wheel" : text.baseY > 0 ? "here" : "nothing";
 
@@ -327,16 +329,21 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     /** who moves the old lines under a finger: the browser itself, `wheel`, `scroll` (`here`), or nobody */
     get swipes() { return swipes(); },
     /** Turns the wheel by one step at a place on the page, up when `step` is -1. It is for the program: `pan` moves what does not fit. */
-    wheel: (step: -1 | 1, at: { clientX: number; clientY: number }): void => {
+    wheel: (step: -1 | 1, { clientX, clientY }: { clientX: number; clientY: number }): void => {
+      if (oneRow() && options.agent() === "codex") {
+        // Codex heeds it only between its head and the line one types in
+        const row = codexTranscriptRow(term.rows, text.active()), { top, height } = grid.getBoundingClientRect();
+        if (row === null) return;
+        clientY = top + (row + 0.5) * height / term.rows;
+      }
       past = true;
-      grid.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: step, deltaMode: WheelEvent.DOM_DELTA_LINE, clientX: at.clientX, clientY: at.clientY }));
+      grid.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: step, deltaMode: WheelEvent.DOM_DELTA_LINE, clientX, clientY }));
       past = false;
     },
+    /** one step of the wheel is one line, not a few */
+    get oneRow() { return oneRow(); },
     /** how far a finger goes for one step of the wheel */
-    get wheelStep() {
-      const lines = oneRowWheel(options.agent(), term.options.scrollback > 0, term.isAlternate, term.mouseTrackingMode) ? 1 : HERDR_MOUSE_SCROLL_LINES;
-      return lines * grid.offsetHeight / term.rows;
-    },
+    get wheelStep() { return (oneRow() ? 1 : HERDR_MOUSE_SCROLL_LINES) * grid.offsetHeight / term.rows; },
     /** Moves the old lines kept here, down when positive; false at their end. */
     scroll: (pixels: number): boolean => {
       term.scrollPixels(pixels);
