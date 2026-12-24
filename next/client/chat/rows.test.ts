@@ -44,7 +44,7 @@ it("ends a turn with the last thing the agent did, and takes what was said to it
   expect(turns(go, work("t1", 1_000), entry("also", 240_000, { type: "user" }), entry("and", 240_001, { type: "user" }), entry("! ls", 240_002, { type: "user" }), entry("a b", 240_003, { type: "note", of: "output" }), entry("report", 240_004, { type: "note", of: "task" }), work("t2", 250_000), done("done", 600_001)))
     .toMatchObject({ took: [null, 600_000], during: ["also", "and", "! ls", "a b"] });
   // its program was closed in the middle of a step, after it had changed a file
-  expect(turns(go, work("t1", 1_000), entry("changed", 1_000, { type: "files" }), work("t2", 20_001, { ok: null }), entry("on", 320_000, { type: "user" }), work("t3", 321_000), done("done", 380_000))).toMatchObject({ took: [20_000, 60_000], during: [] });
+  expect(turns(go, work("t1", 1_000), entry("changed", 1_000, { type: "files" }), work("t2", 20_001, { ok: null }), entry("on", 320_000, { type: "user" }), work("t3", 321_000), done("done", 380_000))).toMatchObject({ took: [null, 20_000, 60_000], during: [] });
 });
 
 it("does not sum up a turn whose beginning is not here", () => {

@@ -1399,6 +1399,8 @@ export const WAYS: Ways = {
     await other.getByRole("combobox").fill("From over there");
     await other.getByRole("button", { name: "Send" }).tap();
     await page.locator(".mine", { hasText: "From over there" }).waitFor({ state: "attached" });
+    // WebKit draws nothing in a window behind another
+    await page.bringToFront();
     const still = await rest(line);
     ok(Math.abs(still - mine) <= 2, `${mine}, and after the other window ${still}`);
   } },
