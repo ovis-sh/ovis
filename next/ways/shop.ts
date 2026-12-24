@@ -113,7 +113,7 @@ export function shop(): Map<string, ScriptedPc> {
     { type: "tool", name: "Read", summary: "src/routes/payments.ts" }, { type: "tool", name: "Edit", summary: "src/lib/idempotency.ts" }, { type: "tool", name: "Edit", summary: "src/routes/payments.ts" },
     { type: "tool", name: "Bash", summary: "bun test payments" }, { type: "tool", name: "Bash", summary: "bun test payments", ok: false }, { type: "tool", name: "Bash", summary: "bun test" },
     { type: "text", text: "원인은 재시도였습니다. 휴대폰이 답을 못 받으면 같은 요청을 한 번 더 보내는데, 서버가 그것을 새 결제로 처리했습니다.\n\n이제 같은 키로 다시 온 요청은 처음 답을 그대로 돌려줍니다." },
-    { type: "files", changed: ["src/lib/idempotency.ts", "src/routes/payments.ts"] },
+    { type: "files", changed: ["src/lib/idempotency.ts", "src/routes/payments.ts"], added: ["src/lib/idempotency.ts"] },
     { type: "user", text: "테스트 통과하면 올려 줘" },
     { type: "text", text: "테스트 14개가 모두 통과했습니다. 브랜치를 올리겠습니다." },
     { type: "tool", name: "Bash", summary: "git push origin feat/idempotency", ok: null },

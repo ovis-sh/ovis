@@ -2,6 +2,7 @@ import { afterAll, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Entry } from "../protocol/v1.ts";
 import { agentOf } from "./index.ts";
 import type { Json } from "./jsonl.ts";
 
@@ -13,7 +14,7 @@ const codex = (payload: Json): Json => ({ type: "event_msg", payload });
 const pi = (message: Json): Json => ({ type: "message", message });
 const grok = (update: Json): Json => ({ params: { update } });
 
-/** How each program writes down that it changed files, one of them in vain, and that its turn is over. */
+/** How each program writes down that it made a file and changed one, another in vain, and that its turn is over. Three of them also tell of a file that moved and one that was deleted. */
 const RECORDS: Record<string, Json[]> = {
   claude: [
     claude({ role: "assistant", stop_reason: "tool_use", content: [{ type: "tool_use", id: "1", name: "Write", input: { file_path: "/shop/a.ts" } }] }),
@@ -23,28 +24,32 @@ const RECORDS: Record<string, Json[]> = {
     claude({ role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done" }] }),
   ],
   codex: [
-    codex({ type: "item_completed", item: { type: "FileChange", id: "1", status: "completed", changes: { "/shop/a.ts": { type: "add", content: "" }, "/shop/old.ts": { type: "update", move_path: "/shop/b.ts" } } } }),
+    codex({ type: "item_completed", item: { type: "FileChange", id: "1", status: "completed", changes: { "/shop/a.ts": { type: "add", content: "" }, "/shop/b.ts": { type: "update", move_path: null }, "/shop/old.ts": { type: "update", move_path: "/shop/c.ts" }, "/shop/gone.ts": { type: "delete", content: "" } } } }),
     codex({ type: "item_completed", item: { type: "FileChange", id: "2", status: "failed", changes: { "/shop/not.ts": { type: "add", content: "" } } } }),
     codex({ type: "task_complete" }),
   ],
   omo: [
-    pi({ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "1", name: "edit", arguments: { path: "/shop/a.ts" } }, { type: "toolCall", id: "2", name: "write", arguments: { path: "/shop/not.ts" } }] }),
-    pi({ role: "toolResult", toolCallId: "1", toolName: "edit", content: [], details: { diff: "" } }),
+    pi({ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "1", name: "write", arguments: { path: "/shop/a.ts" } }, { type: "toolCall", id: "4", name: "edit", arguments: { path: "/shop/b.ts" } }, { type: "toolCall", id: "2", name: "write", arguments: { path: "/shop/not.ts" } }] }),
+    pi({ role: "toolResult", toolCallId: "1", toolName: "write", content: [], details: { operation: "add", patch: "" } }),
+    pi({ role: "toolResult", toolCallId: "3", toolName: "apply_patch", content: [], details: { result: { details: { appliedOperations: [{ preview: { filePath: "/shop/old.ts", movePath: "/shop/c.ts", operation: "update" } }, { preview: { filePath: "/shop/gone.ts", operation: "delete" } }] } } } }),
+    pi({ role: "toolResult", toolCallId: "4", toolName: "edit", content: [], details: { diff: "" } }),
     pi({ role: "toolResult", toolCallId: "2", toolName: "write", content: [], isError: true }),
-    pi({ role: "toolResult", toolCallId: "3", toolName: "apply_patch", content: [], details: { result: { appliedFiles: ["/shop/b.ts"] } } }),
     pi({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Done" }] }),
   ],
   omp: [
     // into an archive
-    pi({ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "1", name: "write", arguments: { path: "/shop/a.ts:not.ts" } }] }),
-    pi({ role: "toolResult", toolCallId: "1", toolName: "write", content: [], details: { resolvedPath: "/shop/a.ts" } }),
-    pi({ role: "toolResult", toolCallId: "2", toolName: "edit", content: [], details: { perFileResults: [{ path: "/shop/b.ts" }, { path: "/shop/not.ts", isError: true }] } }),
+    pi({ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "1", name: "write", arguments: { path: "/shop/b.ts:not.ts" } }] }),
+    pi({ role: "toolResult", toolCallId: "1", toolName: "write", content: [], details: { resolvedPath: "/shop/b.ts" } }),
+    pi({ role: "toolResult", toolCallId: "2", toolName: "edit", content: [], details: { perFileResults: [{ path: "/shop/a.ts", op: "create" }, { path: "/shop/gone.ts", op: "delete" }, { path: "/shop/not.ts", isError: true }] } }),
+    pi({ role: "toolResult", toolCallId: "3", toolName: "edit", content: [], details: { op: "update", sourcePath: "/shop/old.ts", path: "/shop/c.ts", move: "/shop/c.ts" } }),
     pi({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Done" }] }),
   ],
   grok: [
     ...["/shop/a.ts", "/shop/not.ts", "/shop/b.ts"].flatMap((file_path) => [
       grok({ sessionUpdate: "tool_call", toolCallId: file_path, title: "Edit", rawInput: { file_path }, _meta: { "x.ai/tool": { name: "search_replace" } } }),
-      grok({ sessionUpdate: "tool_call_update", toolCallId: file_path, status: file_path.includes("not") ? "failed" : "completed" }),
+      grok({ sessionUpdate: "tool_call_update", toolCallId: file_path, status: file_path.includes("not") ? "failed" : "completed", content: [{ type: "diff", path: file_path, oldText: "" }],
+        // it was there, and empty
+        ...file_path.includes("b.ts") && { rawOutput: { EditsApplied: { tool_output_for_prompt: "The file /shop/b.ts has been updated." } } } }),
     ]),
     // the same id once more, for something else
     grok({ sessionUpdate: "tool_call_update", toolCallId: "/shop/not.ts", status: "completed" }),
@@ -55,5 +60,7 @@ const RECORDS: Record<string, Json[]> = {
 it.each(Object.entries(RECORDS))("tells which files a turn of %s changed", async (id, lines) => {
   const file = join(folder, `${id}.jsonl`);
   writeFileSync(file, lines.map((line) => `${JSON.stringify({ timestamp: "2026-12-24T10:00:00Z", ...line })}\n`).join(""));
-  expect((await agentOf(id)!.records!.read(file, { files: true }))!.entries.at(-1)).toMatchObject({ type: "files", changed: ["/shop/a.ts", "/shop/b.ts"] });
+  const moves = JSON.stringify(lines).includes("old.ts"), { changed, added, deleted } = (await agentOf(id)!.records!.read(file, { files: true }))!.entries.at(-1) as Extract<Entry, { type: "files" }>;
+  expect({ changed: changed.sort(), added, deleted: deleted?.sort() }).toEqual(moves ? { changed: ["/shop/a.ts", "/shop/b.ts", "/shop/c.ts", "/shop/gone.ts", "/shop/old.ts"], added: ["/shop/a.ts", "/shop/c.ts"], deleted: ["/shop/gone.ts", "/shop/old.ts"] }
+    : { changed: ["/shop/a.ts", "/shop/b.ts"], added: ["/shop/a.ts"], deleted: undefined });
 });

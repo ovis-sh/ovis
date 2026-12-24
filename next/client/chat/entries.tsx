@@ -1,7 +1,7 @@
 import { Check, ChevronRight, Cloud, FileDiff, FileText, FilePenLine, type LucideIcon, Search, SquareTerminal, Wrench, X } from "lucide-react";
 import { memo, useContext, useEffect, useState } from "react";
 import type { Entry } from "../../protocol/v1.ts";
-import { nameOf } from "../box/files.ts";
+import { nameOf, SIGNS } from "../box/files.ts";
 import { answerOf, saidOf } from "../card.tsx";
 import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { useNow } from "../parts.tsx";
@@ -29,7 +29,7 @@ export const RowView = memo(function RowView({ row, live = null, detail, act }: 
     case "user": return <div className={BUBBLE}><Said text={entry.text} /><Files names={entry.files} /></div>;
     case "text": return <div className="says"><Markdown text={entry.text} /></div>;
     case "note": return <NoteRow note={entry} />;
-    case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} open /></div>;
+    case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
   }
 }, (a, b) => a.detail === b.detail && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && same(a.row, b.row));
 
@@ -45,10 +45,13 @@ function same(a: Row, b: Row): boolean {
 }
 
 /** Files by their names, or their whole paths; with `open` a press on one shows it. */
-function Files({ names, open = false }: { names: readonly string[]; open?: boolean }) {
+function Files({ names, of = {}, open = false }: { names: readonly string[]; of?: { added?: string[] | undefined; deleted?: string[] | undefined }; open?: boolean }) {
   const address = useContext(BoxAddress), look = "max-w-52 truncate rounded-sm bg-raised px-2 py-px font-mono text-xs/4.5 text-text";
-  return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{names.map((name, i) => open && address
-    ? <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={address(name, true)} title={name}>{nameOf(name)}</a> : <span key={i} className={look}>{nameOf(name)}</span>)}</span>;
+  return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{names.map((name, i) => {
+    const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, [letter, tint] = what && SIGNS[what] || [];
+    const said = <>{letter && <b className={`mr-1 font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}{nameOf(name)}</>;
+    return open && address && what !== "deleted" ? <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={address(name, true)} title={name}>{said}</a> : <span key={i} className={look} title={open ? name : undefined}>{said}</span>;
+  })}</span>;
 }
 
 /** A tool in the words of a person: what it did or, while the agent is at it, does, where that is plain from its name. One that waits for a yes did nothing yet: it has only its name. */
