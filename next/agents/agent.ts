@@ -83,7 +83,7 @@ export interface Agent {
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */
   queueKey?: string;
-  /** How many messages wait in its own queue, for an agent that shows their number in place of their words. */
+  /** How many messages wait in its own queue, for an agent that shows their number, or a part of each, in place of all their words. */
   queued?(screen: Screen): number;
   /**
    * The same for what stops its work, where that is not `esc`, by what the screen shows now. null where it shows none: the
