@@ -996,6 +996,43 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(strip.getByText("90%"));
   } },
 
+  "a note on a changed line is there again after a reload, until it goes with the message": { async walk({ page, pc, open }) {
+    const note = page.getByRole("textbox", { name: "Note" });
+    pc.gone("question:q1");
+    await open("/next/pane/pay/changes");
+    await page.getByRole("button", { name: /payments\.ts/ }).tap();
+    await page.locator('[data-s="+"]').first().tap();
+    await see(page.getByText("Added line 13"));
+    await page.getByRole("button", { name: "Add a note" }).tap();
+    await note.fill("drop expired answers here");
+    await written(page);
+    await page.reload();
+    await page.getByRole("button", { name: /payments\.ts/ }).tap();
+    await until(async () => await note.inputValue() === "drop expired answers here");
+    await page.getByRole("button", { name: "Add to next message" }).tap();
+    await gone(note);
+    await see(page.getByText(/^Note added/));
+    await page.getByRole("link", { name: "Back" }).tap();
+    await write(page, "and test it");
+    await until(() => pc.typed.length === 1);
+    ok(pc.typed[0]!.startsWith('pay gets > Diff note on "src/routes/payments.ts", additions side, line 13 (added)\n> PC "쓰래드리퍼", repository "/home/me/shop"\n'), pc.typed[0]);
+    ok(pc.typed[0]!.endsWith("\n> ```\n>   const cached = await lookup(client.id, key, body);\n> ```\ndrop expired answers here\n\nand test it"), pc.typed[0]);
+  } },
+
+  "a line that the agent moves is no longer picked: the note would be about another one": { async walk({ page, pc, open }) {
+    const file = "src/routes/payments.ts", mark = page.locator("[data-picked]");
+    pc.gone("question:q1");
+    await open("/next/pane/pay/changes");
+    await page.getByRole("button", { name: /payments\.ts/ }).tap();
+    await page.locator('[data-s="+"]').first().tap();
+    await until(async () => (await mark.allTextContents()).join() === "  const cached = await lookup(client.id, key, body);\n");
+    pc.patches.set(file, pc.patches.get(file)!.replace("\n+  const cached", "\n+  // the same key again\n+  const cached"));
+    pc.change("pay", { status: "working" });
+    await see(page.getByText("the same key again"));
+    await see(page.getByText("Pick a line to add a note."));
+    equal(await mark.count(), 0);
+  } },
+
   "an account whose sign-in is over: to sign in again on this device, or in a terminal": { async walk({ page, pc, open }) {
     const claude = pc.entities.get("limit:claude|sam@example.com|") as Limit;
     pc.put({ ...claude, problem: "signed_out", renew: "claude:one" });
