@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { Card } from "../card.tsx";
 import { Composer } from "../composer.tsx";
+import { answerTo } from "../news.ts";
 import type { Sent } from "../outbox.ts";
 import { linkTo, questionIn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
@@ -22,7 +23,7 @@ export function Chat({ pc, pane, outbox, drafts }: FaceProps) {
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
   }), [outbox, drafts, reader, address, pane.id, draftKey]);
   const send = (what: Sent["what"]): void => outbox.send(address, pane.id, what);
-  const answered = question && sent.findLast(({ what }) => what.kind === "answer" && what.question.id === question.id);
+  const answered = question && answerTo(sent, address, question);
   const answer = (options: string[], text: string | null): void => { if (question) send({ kind: "answer", question, options, text }); };
   return (
     <>

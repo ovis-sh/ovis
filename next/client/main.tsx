@@ -7,6 +7,8 @@ import { go, onNavigate } from "./go.ts";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
 import { later } from "./later.ts";
+import { News } from "./news.ts";
+import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
@@ -39,7 +41,7 @@ const useSheet = later(() => import("./sheet.tsx"));
 /** The last screen beside the list, on this device: what a phone shows behind its list. */
 const LAST = "ovis:next-last";
 
-function App({ all, outbox, drafts, read }: { all: Pcs } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
+function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
   const pcs = useSyncExternalStore(all.subscribe, all.views);
   const path = useSyncExternalStore(onNavigate, () => location.pathname.slice("/next".length));
   const narrow = useNarrow();
@@ -53,13 +55,16 @@ function App({ all, outbox, drafts, read }: { all: Pcs } & Pick<ScreenProps, "ou
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
   const chosen = at["pane"] === undefined ? undefined : `${at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`}|${at["pane"]}`;
   useEffect(() => { if (here && chosen !== undefined) view(chosen); });
-  const waiting = waitingAfter(pcs, here && chosen)[0];
+  const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
+  useEffect(() => { news.look(looked); });
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   const list = <List {...given} chosen={chosen} />;
   const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
-  if (narrow) return <>{shown ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
-    {(ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`/next${shown.path}`); }}>{list}</Over>}</>;
-  return <Beside {...{ pcs, read, chosen, list }}>{screen}</Beside>;
+  // under the open list of a phone it waits: the list itself tells who asks
+  const note = (here || !narrow) && <Note pcs={pcs} news={news} outbox={outbox} />;
+  if (narrow) return <div className="relative h-full">{shown ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
+    {(ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`/next${shown.path}`); }}>{list}</Over>}{note}</div>;
+  return <Beside {...{ pcs, read, chosen, list }}><div className="relative h-full min-w-0">{screen}{note}</div></Beside>;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();
@@ -109,7 +114,8 @@ async function start(): Promise<void> {
   window.addEventListener("pagehide", all.keepNow);
   window.addEventListener("online", () => { all.wake(); outbox.wake(); });
 
-  createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
+  const news = new News(all, outbox);
+  createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
 }
 void start();
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
