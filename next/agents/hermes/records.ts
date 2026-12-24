@@ -29,7 +29,7 @@ const EDITS = /^(?:write_file|patch)$/;
 const editedBy = ({ no_change, files_modified: all, files_created: created = [], files_deleted: gone = [], diff = "" }: Json): unknown[] | undefined => {
   if (no_change || !Array.isArray(all)) return no_change ? [] : undefined;
   const moves = Array.from(String(diff).matchAll(/^# Moved: (.+) -> (.+)$/gm), ([, from, to]) => [from, to]), told = [...created, ...gone, ...moves.flat()];
-  return [...all.filter((path) => !told.includes(path)), ...gone.map((deleted: unknown) => ({ deleted })), ...created.map((added: unknown) => ({ added })), ...moves.flatMap(([from, to]) => patched("move", from, to))];
+  return [...all.filter((path) => !told.includes(path)), ...gone.map((deleted: unknown) => ({ deleted })), ...moves.flatMap(([from, to]) => patched("move", from, to)), ...created.map((added: unknown) => ({ added }))];
 };
 
 /** What a row says to a person. One of a shape that is not known says nothing, and keeps nobody from reading the others. */

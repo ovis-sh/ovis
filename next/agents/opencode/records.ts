@@ -62,7 +62,7 @@ const editedBy = ({ name, state }: Json, folder: string): unknown[] | undefined 
   const moves = new Map(Array.from(String(state?.input?.patchText).matchAll(/^\*\*\* Update File: (.+)\r?\n\*\*\* Move to: (.+)$/gm), ([, from, to]) => [whole(to!.trim()), whole(from!.trim())]));
   return ((state?.metadata?.files ?? []) as Json[]).flatMap(({ type, status, movePath, filePath, file }) => {
     const now = whole(movePath ?? file ?? filePath);
-    return patched(status ?? type, moves.get(now) ?? whole(filePath ?? file), now);
+    return patched(status ?? type, status === "modified" && moves.get(now) || whole(filePath ?? file), now);
   });
 };
 const outputOf = (state: Json): string => ((state["content"] ?? []) as Json[]).map((item) => item["type"] === "text" ? item["text"] : `[${item["type"]}]`).join("\n");

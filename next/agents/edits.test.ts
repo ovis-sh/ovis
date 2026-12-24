@@ -47,7 +47,9 @@ const RECORDS: Record<string, Json[]> = {
   grok: [
     ...["/shop/a.ts", "/shop/not.ts", "/shop/b.ts"].flatMap((file_path) => [
       grok({ sessionUpdate: "tool_call", toolCallId: file_path, title: "Edit", rawInput: { file_path }, _meta: { "x.ai/tool": { name: "search_replace" } } }),
-      grok({ sessionUpdate: "tool_call_update", toolCallId: file_path, status: file_path.includes("not") ? "failed" : "completed", content: [{ type: "diff", path: file_path, oldText: file_path.includes("b.ts") ? "old" : "" }] }),
+      grok({ sessionUpdate: "tool_call_update", toolCallId: file_path, status: file_path.includes("not") ? "failed" : "completed", content: [{ type: "diff", path: file_path, oldText: "" }],
+        // it was there, and empty
+        ...file_path.includes("b.ts") && { rawOutput: { EditsApplied: { tool_output_for_prompt: "The file /shop/b.ts has been updated." } } } }),
     ]),
     // the same id once more, for something else
     grok({ sessionUpdate: "tool_call_update", toolCallId: "/shop/not.ts", status: "completed" }),
