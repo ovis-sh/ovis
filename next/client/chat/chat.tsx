@@ -47,7 +47,7 @@ export interface Shown { toEnd: () => void }
 export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   // what the PC said of the pane still holds for a moment after a cut
   const connected = pc.connection === "live", known = isOn(pc);
-  const failed = useSyncExternalStore(reader.subscribe, reader.failed), heard = useSyncExternalStore(reader.subscribe, reader.heard);
+  const failed = useSyncExternalStore(reader.subscribe, reader.failed) && !pc.brief, heard = useSyncExternalStore(reader.subscribe, reader.heard);
   const [reading, setReading] = useState<"older" | "between" | null>(null);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
   // what the browser did to the place is only to be told from a finger before other rows come in
@@ -195,7 +195,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
         <div className={`mx-auto w-full ${begins ? "my-auto" : "mb-auto"} max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text`}>
           {before != null && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={reading === "older"} onClick={readOlder}>{reading === "older" ? t.loading : t.older}</button>}
           {view?.from === "screen" && pane.agent && <p className={note}>{t.fromScreen}</p>}
-          {!view && !failed && <p className={note}>{connected ? t.loading : cut ?? t.connection[connection]}</p>}
+          {!view && !failed && <p className={note}>{known ? t.loading : cut ?? t.connection[connection]}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
           {empty && !begins && <p className={note}>{t.empty}</p>}
           {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{pc.name} · {pane.folder}</p></div>}

@@ -5,8 +5,8 @@ type Kind = "question" | "done";
 
 /** The old client's two notes: up where somebody is asked, down where work ended. */
 const NOTES = { question: [660, 880], done: [880, 660] } as const, GAP_S = .16, LENGTH_S = .3;
-/** So long a window waits for what the others say of the same thing, and then for the store. */
-const TURN_MS = 1_000;
+/** So long a window waits for what the others say of the same thing. The store answers at once, but for a PC that has very much to do. */
+const TURN_MS = 1_000, STORE_MS = 5_000;
 /** So long it is known that something was told. In the background a window may hear of it a minute late; and what does not say when it was may be another one by then. */
 const KEPT_MS = 3_600_000, SOON_MS = 60_000;
 
@@ -35,7 +35,7 @@ async function isTaken(key: string, forMs: number): Promise<boolean> {
     return before;
   });
   // where it does not answer the others were heard at least
-  await Promise.race([asked.catch((error: unknown) => { console.warn(error); }), new Promise((go) => { setTimeout(go, TURN_MS); })]);
+  await Promise.race([asked.catch((error: unknown) => { console.warn(error); }), new Promise((go) => { setTimeout(go, STORE_MS); })]);
   return taken;
 }
 
