@@ -147,6 +147,8 @@ export const Limit = z.object({
    * does not reach it; `unreadable`: what it says is not understood; `hub`: the hub does not tell.
    */
   problem: z.nullable(z.enum(["signed_out", "locked", "slow_down", "down", "timeout", "offline", "unreadable", "hub", "failed"])),
+  /** By this name the program on this PC can be signed in to it again. */
+  renew: z.optional(z.string()),
 });
 export type Limit = z.infer<typeof Limit>;
 

@@ -45,7 +45,7 @@ export const limits: Limits = {
     const homes = [...await homesOf(".codex", process.env["CODEX_HOME"]), join(homedir(), ".config", "codex")];
     const account = (home: string, tokens: Tokens, read: () => Promise<Tokens | "locked" | undefined>): Account => {
       const { ends: _, ...own } = owner(home, tokens);
-      return { ...own, async key() {
+      return { ...own, renew: own.ids[0]!, async key() {
         // Codex may have renewed it since, or be signed in as somebody else
         const now = await read();
         if (now === "locked") return { none: now };
@@ -61,7 +61,8 @@ export const limits: Limits = {
     // Codex can be told to keep those of its usual folder in the keychain
     const read = async () => { const item = await fromKeychain("Codex Auth", Keys); return item === "locked" ? item : item?.tokens; }, tokens = await read();
     if (tokens !== "locked") lastInKeychain = tokens ? [[tokens.access_token, account("keychain", tokens, read)]] : [];
-    return eachKey([...lastInKeychain, ...all]);
+    // the old Ovis does not look there where any folder has a file
+    return eachKey([...lastInKeychain.map(([key, { renew, ...own }]) => [key, renew && all.length === 0 ? { ...own, renew } : own] as const), ...all]);
   },
 
   async read(ask, { workspace }) {

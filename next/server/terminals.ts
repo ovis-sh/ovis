@@ -119,12 +119,14 @@ export class Terminals {
       const free = !place.sizes || fit === "always" || !await this.runtime.watched(pane);
       // before those who came while it was asked, and not if it said otherwise or left meanwhile
       if (free && place.sizes && !room.sizing.includes(place)) room.sizing.unshift(place);
-      return this.runtime.open(pane, room.sizing.at(-1)?.grid ?? null, types && take !== undefined);
+      const terminal = await this.runtime.open(pane, room.sizing.at(-1)?.grid ?? null, types && take !== undefined);
+      this.#sizeOf(room, terminal);
+      return terminal;
     }) };
-    const place: Place = { room, grid, sizes: types && fit !== undefined, alone: fit === "alone", showing: newShowing() }, first = !room.places.size;
+    const place: Place = { room, grid, sizes: types && fit !== undefined, alone: fit === "alone", showing: newShowing() };
     this.#rooms.set(pane, room);
     room.places.add(place);
-    if (there) this.#size(place, place.sizes && (fit === "always" || first));
+    if (there) this.#size(place, place.sizes && fit === "always");
     // herdr-core gives the size to whoever types. A window of herdr 1 would show the pane as small as it is here
     if (place.sizes && place.alone && this.runtime.kind === "herdr") place.watching = setInterval(() => {
       if (room.sizing.at(-1) === place) void this.runtime.watched(pane).then((watched) => { if (watched && place.alone) this.#size(place, false); }, () => {});
@@ -166,11 +168,8 @@ export class Terminals {
       const terminal = await room.terminal;
       if (!isHere()) return;
       showing.look = terminal.look({
-        screen: (grid) => {
-          // somebody at the PC has typed there
-          if (place.alone && this.runtime.kind === "herdr-core" && room.sizing.at(-1) === place && !same(grid, place.grid)) this.#size(place, false);
-          tellWord({ type: "screen", ...grid, yours: room.sizing.at(-1) === place });
-        },
+        // on herdr-core somebody at the PC may have given it another one
+        screen: (grid) => tellWord({ type: "screen", ...grid, yours: room.sizing.at(-1) === place && same(grid, place.grid) }),
         print: (bytes) => { if (parts.push(bytes) === 1) queueMicrotask(flush); },
         shown: () => tellWord({ type: "shown" }),
         end: (why) => void over(why),
@@ -242,10 +241,13 @@ export class Terminals {
     place.sizes = sizes;
     if (!sizes) stopWatching(place);
     room.sizing = [...room.sizing.filter((other) => other !== place), ...sizes ? [place] : []];
-    if ((sizes || sized) && room.places.size) void room.terminal.then((terminal) => {
-      paint(room, terminal);
-      terminal.size(room.sizing.at(-1)?.grid ?? null);
-    }, () => {});
+    if ((sizes || sized) && room.places.size) void room.terminal.then((terminal) => this.#sizeOf(room, terminal), () => {});
+  }
+
+  #sizeOf(room: Room, terminal: Terminal): void {
+    const last = room.sizing.at(-1);
+    paint(room, terminal);
+    terminal.size(last?.grid ?? null, last?.alone ? () => this.#size(last, false) : undefined);
   }
 
   #leave(viewer: Viewer, lost: boolean): void {

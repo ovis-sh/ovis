@@ -766,6 +766,44 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(strip.getByText("90%"));
   } },
 
+  "an account whose sign-in is over: to sign in again on this device, or in a terminal": { async walk({ page, pc, open }) {
+    const claude = pc.entities.get("limit:claude|sam@example.com|") as Limit;
+    pc.put({ ...claude, problem: "signed_out", renew: "claude:one" });
+    await open("/next/");
+    const strip = page.getByRole("button", { name: /^Subscription usage/ }), again = page.getByRole("button", { name: "Sign in again to Claude · sam@example.com" }), dialog = page.getByRole("dialog", { name: "Sign in to Claude Code" });
+    await strip.tap();
+    await again.tap();
+    await see(dialog.getByText("Waiting for Claude Code to show its sign-in page…"));
+    pc.signIn = { ...pc.signIn, url: "https://claude.ai/oauth?code=1", wants_code: true };
+    equal(await dialog.getByRole("link", { name: "Open sign-in page" }).getAttribute("href"), "https://claude.ai/oauth?code=1");
+    await dialog.getByRole("textbox", { name: "Paste the code the page shows" }).fill(" abc#state ");
+    await dialog.getByRole("button", { name: "Send code" }).tap();
+    await see(dialog.getByText("Finishing the sign-in…"));
+    pc.onRead = () => { pc.put(claude); };
+    pc.signIn = { ...pc.signIn, wants_code: false, ended: true, succeeded: true, account: "sam@example.com" };
+    await see(dialog.getByText("Signed in as sam@example.com."));
+    await dialog.getByRole("button", { name: "Done" }).tap();
+    await gone(dialog);
+    deepEqual(pc.signIns, ["claude claude:one true", "/code one abc#state"]);
+    // the numbers are read at once
+    await strip.tap();
+    await see(page.getByRole("dialog", { name: "Subscription usage" }));
+    await until(async () => await again.count() === 0);
+    // whoever closes it ends it; and a terminal does it too
+    pc.signIn = { ...pc.signIn, url: null, ended: false };
+    pc.put({ ...claude, problem: "signed_out", renew: "claude:one" });
+    await again.tap();
+    await see(dialog.getByText("Waiting for Claude Code to show its sign-in page…"));
+    await dialog.getByRole("button", { name: "Close" }).tap();
+    await gone(dialog);
+    await until(() => pc.signIns.at(-1) === "/cancel one");
+    await strip.tap();
+    await again.tap();
+    await dialog.getByRole("button", { name: "Open terminal" }).tap();
+    await page.waitForURL(/\/next\/pane\/pay\/terminal$/);
+    deepEqual(pc.signIns.slice(-3), ["claude claude:one true", "/cancel one", "claude claude:one"]);
+  } },
+
   "a PC that is off stays readable, with the time it was seen": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("cli-tools"));
