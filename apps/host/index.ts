@@ -102,7 +102,7 @@ import { defaultCodexHome } from "./agents/codex/codex-home.ts";
 import { holdOpenCodeNative } from "./panes/opencode-native.ts";
 import { holdCommandHistory } from "./agents/claude/claude-command-history.ts";
 import { holdFilePool } from "./platform/file-pool.ts";
-import { alertAccess, deviceOf } from "./routes/next-routes.ts";
+import { alertAccess, choicesOf, deviceOf, wishesOf } from "./routes/next-routes.ts";
 import { handleRequest, type RequestServices, type ServerContext } from "./routes/dispatch.ts";
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
@@ -723,9 +723,10 @@ export function createServer(
       seen: (pane) => { core.workers.seen(pane); },
       ...nextHost(machines),
       alerts: {
-        subscribed({ endpoint, keys }, owner) { const device = push.parse({ endpoint, keys }); if (device) push.subscribe(device, undefined, deviceOf(owner)); },
+        subscribed(device, owner) { const known = push.parse({ endpoint: device.endpoint, keys: device.keys }); if (known) push.subscribe(known, choicesOf(device), deviceOf(owner)); },
         unsubscribed: (endpoint) => { push.unsubscribe(endpoint); },
         told: (endpoint, pane, pc) => push.told(endpoint, pc ?? LOCAL_MACHINE, pane),
+        tell: (endpoint, pane, pc) => { push.tell(endpoint, pc ?? LOCAL_MACHINE, pane); },
         busy: core.inUse,
       },
     }),
@@ -751,7 +752,12 @@ export function createServer(
     browserControls,
     tailscaleBinary: options.tailscaleBinary,
   };
-  push.besideNew(services.next.alerts);
+  const { alerts: newAlerts } = services.next;
+  push.besideNew({
+    tells: (endpoint, machine, pane, asks) => newAlerts.tells(endpoint, machine === LOCAL_MACHINE ? null : machine, pane, asks),
+    wish: (endpoint, alerts) => { newAlerts.wish(endpoint, wishesOf(alerts)); },
+    drop: (endpoint) => { newAlerts.drop(endpoint); },
+  });
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
   accountMove?.resume();
   accountMailbox.start();

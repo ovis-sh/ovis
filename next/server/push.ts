@@ -67,6 +67,8 @@ export class Push {
 
   /** Whether this device is told here; `drop`: it is told elsewhere from now on, whoever owned it. */
   has = (endpoint: string): boolean => this.#all().some((device) => !device.gone && device.endpoint === endpoint);
+  /** What it wishes to hear of, changed elsewhere. */
+  wish(endpoint: string, wishes: AlertDevice["wishes"]): void { if (this.has(endpoint)) this.#put(this.#all().map((device) => device.endpoint === endpoint ? { ...device, wishes } : device)); }
   drop(endpoint: string): void { if (this.has(endpoint)) this.#put(this.#all().filter((device) => device.gone || device.endpoint !== endpoint)); }
 
   subscribe(device: AlertDevice, owner: string | null): "taken" | "invalid" | "gone" {

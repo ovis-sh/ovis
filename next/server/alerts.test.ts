@@ -46,7 +46,7 @@ async function start(...entities: Entity[]) {
   const alerts = new Alerts(push, join(folder, "next-called.json"), () => [{
     id: null, name: "desk", server: "a0",
     listen: async (listener) => { listening = true; tell = listener; listener({ type: "all", entities }); return () => { listening = false; }; },
-  }, ...others], () => busy, undefined, (endpoint, pane, pc) => toldBefore.includes(`${endpoint} ${pc} ${pane}`));
+  }, ...others], () => busy, undefined, { told: (endpoint, pane, pc) => toldBefore.includes(`${endpoint} ${pc} ${pane}`), tell: (endpoint, pane, pc) => { toldBefore.push(`${endpoint} ${pc} ${pane}`); } });
   alerts.follow();
   return { push, alerts };
 }
@@ -288,21 +288,25 @@ it("tries again while the push service is busy, and lets go of a device that is 
 it("tells a device that changed over once of each question, whichever screens it was told by, and nothing once those have it again", async () => {
   // its own question was told by the earlier screens, the one of the other pane was still to be told
   toldBefore = ["https://push.example/first null p"];
-  let ovis = await start(pane("blocked"), question(), pane("blocked", { id: "late" }), question({ id: "q2", pane: "late", about: "bun lint" }));
-  const first = await subscribe(ovis, "first"), calls = (name: string): boolean[] => [ovis.alerts.calls(`https://push.example/${name}`, null, "p"), ovis.alerts.calls(`https://push.example/${name}`, "b", "p")];
+  const ovis = await start(pane("blocked"), question(), pane("blocked", { id: "late" }), question({ id: "q2", pane: "late", about: "bun lint" }));
+  const first = await subscribe(ovis, "first"), tells = (name: string, asks = true): boolean[] => ["p", "other"].map((pane) => ovis.alerts.tells(`https://push.example/${name}`, null, pane, asks));
   await pass(11);
-  expect([first.map(({ tag }) => tag), calls("first"), calls("nobody")]).toEqual([["late"], [true, false], [false, false]]);
-  // Ovis is started anew, and the earlier screens have forgotten it
-  ovis.alerts.end();
-  toldBefore = [];
-  ovis = await start(pane("blocked"), question(), pane("blocked", { id: "late" }), question({ id: "q2", pane: "late", about: "bun lint" }));
+  expect([first.map(({ tag }) => tag), toldBefore[1], tells("first"), tells("nobody"), ovis.alerts.tells("https://push.example/first", "b", "p", true)]).toEqual([["late"], "https://push.example/first null late", [true, false], [false, false], false]);
+  // another question in the same pane is news, whatever they had told
+  put(question({ about: "pwd" }));
   await pass(11);
-  expect(first).toHaveLength(1);
+  expect(first).toHaveLength(2);
+  // a finish that somebody saw here calls for nothing, and is no business of theirs; a question that is not seen here is
+  tell({ type: "change", put: [pane("idle", { id: "late" })], gone: ["question:q2"] });
+  expect([ovis.alerts.tells("https://push.example/first", null, "late", false), ovis.alerts.tells("https://push.example/first", null, "late", true)]).toEqual([true, false]);
+  // what it wishes for is changed in the earlier screens, and then it is back with those
+  ovis.push.wish("https://push.example/first", { questions: false, finished: "off", failed: false, off: [] });
+  put(question({ about: "bun lint" }));
+  await pass(11);
+  const heard = first.filter(({ kind }) => kind === "call").length;
   ovis.push.drop("https://push.example/first");
   ovis.push.drop("https://push.example/nobody");
-  put(question({ about: "bun run build" }));
-  await pass(11);
-  expect([first.length, calls("first")]).toEqual([1, [false, false]]);
+  expect([heard, tells("first")]).toEqual([2, [false, false]]);
 });
 
 it("asks for a permission or for a word, as each device wishes", async () => {

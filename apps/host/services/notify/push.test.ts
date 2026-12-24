@@ -369,8 +369,8 @@ describe("push delivery", () => {
   });
 
   it("leaves to the new screens what they call a device for, and tells it all that they do not know of", async () => {
-    const push = subscribed(), calls = new Set(["null w1:p1"]), { endpoint } = fake.subscription;
-    push.besideNew({ calls: (to, pc, name) => to === endpoint && calls.has(`${pc} ${name}`), drop: () => { calls.clear(); } });
+    const push = subscribed(), wished: unknown[] = [], { endpoint } = fake.subscription;
+    push.besideNew({ tells: (to, pc, name) => to === endpoint && `${pc} ${name}` === "local w1:p1", wish: (_, alerts) => { wished.push(alerts); }, drop: () => {} });
     push.seed([{ ...pane("w1:p1", "working", "claude"), agent: "claude" }]);
     await push.onStatus("w1:p1", "blocked");
     await push.settled();
@@ -389,6 +389,14 @@ describe("push delivery", () => {
     await push.onStatus("w1:p1", "blocked", "old");
     await push.settled();
     expect([fake.received.length, push.told(endpoint, "old", "w1:p1"), push.told("https://push.example/other", "old", "w1:p1")]).toEqual([2, true, false]);
+    // what somebody chooses here holds for those screens, and what they told of is told
+    push.subscribe(fake.subscription, { input: false, done: "off" });
+    expect(wished).toEqual([{ input: false, done: "off" }]);
+    push.subscribe(fake.subscription, { input: true, done: "off" });
+    await push.onStatus("w1:p1", "working");
+    await push.onStatus("w1:p1", "blocked");
+    push.tell(endpoint, "local", "w1:p1");
+    expect(push.told(endpoint, "local", "w1:p1")).toBe(true);
   });
 
   it("tells of the next agent's terminal under the ID of one that ended, whose status came before any roster", async () => {

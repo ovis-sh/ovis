@@ -18,7 +18,7 @@ const MENDED_MS = 10_000;
 const MOST_LINES = 4, MOST_TEXT = 300;
 
 /** What a pane calls for: `mark` stays the same as long as it is the same thing, also when Ovis was started anew meanwhile. */
-interface Call { mark: string; kind: "question" | "finished" | "failed"; pane: Pane; question?: Question; due: number; to: string[]; /** It worked long enough that somebody has gone away. */ long: boolean; /** The agent that gave it the work has finished too, which was told. */ told: boolean }
+interface Call { mark: string; kind: "question" | "finished" | "failed"; pane: Pane; question?: Question; due: number; to: string[]; /** It worked long enough that somebody has gone away. */ long: boolean; /** The agent that gave it the work has finished too, which was told. */ told: boolean; /** It was there as its PC was first heard. */ first: boolean; /** Whom the earlier screens had told of it. */ passed: string[] }
 
 /** A PC whose panes may call: this one, whose `id` is null, or another one of its list. */
 export interface Source extends Omit<OtherPc, "id"> { id: string | null; listen(listener: (event: Event) => void): (() => void) | Promise<() => void> }
@@ -40,6 +40,9 @@ class Caller {
 
   /** `over`: this waits no more. */
   constructor(private readonly over: (call: Call) => void) {}
+
+  /** Whether an agent runs in the pane, as far as was heard. */
+  knows(pane: string): boolean { return !this.away && this.#panes.has(pane); }
 
   /** Nothing waits there any more, as far as anybody here can know. */
   end(): void { for (const call of [...this.calls.values()]) this.#end(call); }
@@ -90,7 +93,7 @@ class Caller {
     if (!kind || !mark) return;
     // a finish that stood there already when Ovis was started is old news; a question is not
     const worked = kind === "finished" && began !== undefined ? now - began : 0, old = kind !== "question" && now < this.begun;
-    this.calls.set(id, { mark, kind, pane, ...question ? { question } : {}, due: old ? Infinity : now + (kind === "finished" ? LONG_MS : SHORT_MS), to: [], long: worked >= LONG_MS, told: pane.finish === "told" });
+    this.calls.set(id, { mark, kind, pane, ...question ? { question } : {}, due: old ? Infinity : now + (kind === "finished" ? LONG_MS : SHORT_MS), to: [], long: worked >= LONG_MS, told: pane.finish === "told", first: now < this.begun, passed: [] });
   }
 }
 
@@ -111,15 +114,15 @@ export class Alerts {
   #ended = false;
 
   /**
-   * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now. `counts` hears of each call that a device was sent. `told`: the
-   * earlier screens told the device of the question that the pane asks now.
+   * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now. `counts` hears of each call that a device was sent. `before`: whether the
+   * earlier screens told the device of the question that the pane asks now, and that it was told here.
    */
-  constructor(private readonly push: Push, private readonly file: string, private readonly sources: () => Source[], private readonly busy: () => boolean, private readonly counts?: Pick<Counts, "alert" | "now">, private readonly told: (endpoint: string, pane: string, pc: string | null) => boolean = () => false) {}
+  constructor(private readonly push: Push, private readonly file: string, private readonly sources: () => Source[], private readonly busy: () => boolean, private readonly counts?: Pick<Counts, "alert" | "now">, private readonly before?: { told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void }) {}
 
-  /** Whether the device is told here what the pane calls for: it subscribed here, and that PC says so here. */
-  calls(endpoint: string, pc: string | null, pane: string): boolean {
+  /** Whether the device is told here of the pane: it subscribed here, and that PC is heard. Of a question (`asks`) only where it is seen here too. */
+  tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean {
     const caller = this.#callers.get(pc ?? "")?.caller;
-    return caller?.away === false && caller.calls.has(pane) && this.push.has(endpoint);
+    return caller?.knows(pane) === true && (!asks || caller.calls.get(pane)?.kind === "question") && this.push.has(endpoint);
   }
 
   /** The lists are listened to while a device wants alerts, and never otherwise. To be called when that may have changed. */
@@ -191,11 +194,15 @@ export class Alerts {
       for (const device of devices) {
         const due = call.due - (call.kind === "finished" && device.wishes.finished === "always" ? LONG_MS - SHORT_MS : 0);
         // what was over before it subscribed is no news to it
-        if (call.to.includes(device.endpoint) || !wants(device.wishes) || now < due || (call.kind !== "question" && due < device.since)) continue;
-        call.to.push(device.endpoint);
+        const { endpoint, since: joined } = device, asks = call.kind === "question";
+        if (call.to.includes(endpoint) || call.passed.includes(endpoint) || !wants(device.wishes) || now < due || (!asks && due < joined)) continue;
+        if (asks && (call.first || call.due - SHORT_MS < joined) && this.before?.told(endpoint, call.pane.id, of.id)) { call.passed.push(endpoint); continue; }
+        call.to.push(endpoint);
         this.#keep();
-        if (call.kind === "question" && this.told(device.endpoint, call.pane.id, of.id)) continue;
-        void this.push.send(device.endpoint, alertFor, call.kind !== "finished").then((taken) => { if (taken && since !== undefined) this.counts!.alert("delivered", since); });
+        void this.push.send(endpoint, alertFor, call.kind !== "finished").then((taken) => {
+          if (taken && asks) this.before?.tell(endpoint, call.pane.id, of.id);
+          if (taken && since !== undefined) this.counts!.alert("delivered", since);
+        });
       }
     }
   }
