@@ -13,7 +13,7 @@ import { press, useKey, written } from "../keys.ts";
 import { type Later, later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
-import icon from "../icon.png";
+import icon from "../icon.png?no-inline";
 import { Mark, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { faceOf, isAway, linkTo, linkToNew, paneOf, tabsOf, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
