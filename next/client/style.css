@@ -74,8 +74,10 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* a diagram that is measured in the page has words of this class */
 .row:not(tspan) { content-visibility: auto; contain-intrinsic-size: auto 7rem; }
 /* with a mouse the time and the copies of what it is on, with a finger those of what was tapped */
-.foot { opacity: 0; }
-.row[data-over] .foot, .foot:focus-within { opacity: 1; }
+.foot { opacity: 0; pointer-events: none; }
+.row[data-over] .foot, .foot:focus-within { opacity: 1; pointer-events: auto; }
+/* a finger beside a mouse has no other way to see them */
+@media (pointer: fine) and (any-pointer: coarse) { .foot { opacity: 1; pointer-events: auto; } }
 /* what somebody looked for is seen at once */
 .row[data-found] { border-radius: .5rem; animation: found 3s; }
 @keyframes found { 0%, 60% { background: var(--accent-soft); box-shadow: 0 0 0 .5rem var(--accent-soft); } }
@@ -85,7 +87,7 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 
 /* what an agent writes: its elements come from the Markdown and carry no classes */
 .says { font-size: var(--chat-size); line-height: 1.65; }
-.says > * + *, .says blockquote > * + * { margin-top: .75rem; }
+.says > * + *, .says :is(blockquote, [role=note]) > * + * { margin-top: .75rem; }
 .says li > * + *, .says li + li, .says li > :is(ul, ol) { margin-top: .25rem; }
 .says :is(h3, h4, h5, h6) { color: var(--strong); font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
 .says * + :is(h3, h4, h5, h6) { margin-top: 1.25rem; }
@@ -100,6 +102,8 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* in the room before the first word, so that no line ends between the two */
 .says .web { position: relative; padding-left: 1.18em; }
 .says .chip { padding: 0 .4em 0 1.45em; border-radius: 6px; background: var(--raised); color: var(--strong); font-family: --theme(--font-mono); font-size: .87em; text-decoration: none; }
+/* what is copied is the whole address */
+.chip > [data-name]::before { content: attr(data-name); }
 .chip:hover { background: var(--hover); }
 .says .chip > svg { top: .3em; left: .35em; }
 .web > svg { position: absolute; top: .16em; left: 0; width: .9em; height: .9em; }

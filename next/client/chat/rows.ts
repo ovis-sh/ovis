@@ -10,23 +10,25 @@ export type Row =
 
 /**
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
- * record has them. `resting`: the last turn is over too. Without `thinking` nothing is told of what the model thought.
+ * record has them. `resting`: the last turn is over too. `begun`: its beginning is here; without it nothing sums up what the
+ * oldest turn said and how long it took. Without `thinking` nothing is told of what the model thought.
  */
-export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking }: { resting: boolean; thinking: boolean }): Row[] {
+export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true }: { resting: boolean; thinking: boolean; begun?: boolean }): Row[] {
   const answers = sent.filter(({ what }) => what.kind === "answer").sort((a, b) => askedAt(a) - askedAt(b));
   const rows: Row[] = [];
-  let turn: Entry[] = [], since: number | null = null, work: Extract<Row, { kind: "work" }> | undefined;
+  let turn: Entry[] = [], since: number | null = null, whole = begun, work: Extract<Row, { kind: "work" }> | undefined;
   const over = (): void => {
     const { id, at } = turn[0] ?? {}, end = turn.at(-1)?.at, start = since ?? at;
-    if (work && start && end && end > start) work.took = end - start;
+    if (whole && work && start && end && end > start) work.took = end - start;
     const said = turn.flatMap((entry) => entry.type === "text" && !entry.update ? [entry.text] : []);
-    if (said.length > 0) rows.push({ kind: "foot", id: `foot:${id}`, text: said.join("\n\n"), at: at ?? null });
+    if (whole && said.length > 0) rows.push({ kind: "foot", id: `foot:${id}`, text: said.join("\n\n"), at: at ?? null });
     turn = [];
+    whole = true;
     work = undefined;
   };
   for (const entry of entries) {
     while (answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at) rows.push(row(answers.shift()!));
-    const begins = entry.type === "note" && (entry.of === "session" || entry.of === "task") && (turn.length === 0 || turn.at(-1)!.type === "text");
+    const begins = entry.type === "note" && (entry.of === "session" || entry.of === "task") && isOver(turn);
     if (isPersons(entry) || begins) { over(); since = entry.at; } else turn.push(entry);
     const last = rows.at(-1);
     if (entry.type !== "tool" && entry.type !== "thinking") rows.push({ kind: "entry", id: entry.id, entry, begins });
@@ -37,6 +39,12 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   rows.push(...answers.map(row));
   if (resting) over();
   return [...rows, ...sent.filter(({ what }) => what.kind === "message").map(row)];
+}
+
+/** Whether an agent had nothing more to do: it answered, was stopped, or failed. What it changed is told after its last words. */
+function isOver(turn: readonly Entry[]): boolean {
+  const last = turn.findLast(({ type }) => type !== "files");
+  return !last || last.type === "text" || (last.type === "note" && (last.of === "stop" || last.failed === true));
 }
 
 /** Whether a person said it, or ran it. */

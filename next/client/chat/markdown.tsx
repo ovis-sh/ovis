@@ -36,7 +36,7 @@ const inline = (tokens: readonly Token[] | undefined, text = ""): ReactNode => t
 
 function block(token: Token): ReactNode {
   switch (token.type) {
-    case "space": case "def": case "checkbox": return null;
+    case "space": case "checkbox": return null;
     case "code": { const code = token["text"], { language, title } = fence(String(token["lang"] ?? "")); const plain = <Code {...{ code, language, title }} />;
       // while it is still being written it is only the beginning of one
       if (!/\n {0,3}(?:```+|~~~+)\s*$/.test(token.raw)) return plain;
@@ -50,7 +50,7 @@ function block(token: Token): ReactNode {
     case "paragraph": return isDrawing(token.raw) ? <pre className="overflow-x-auto overscroll-x-contain text-sm/normal"><Drawing text={token.raw.trimEnd()} /></pre> : <p>{inline(token.tokens, token["text"])}</p>;
     // the words of a list item
     case "text": return inline(token.tokens, token["text"]);
-    default: return <p>{token.raw}</p>;
+    default: return <p className="whitespace-pre-wrap">{token.raw.trimEnd()}</p>;
   }
 }
 
@@ -66,14 +66,18 @@ const TOLD: Record<string, [LucideIcon, string, string]> = {
   note: [Info, "text-accent", "border-accent bg-accent-soft"], tip: [Lightbulb, "text-done", "border-done bg-done-soft"], important: [MessageSquareWarning, "text-strong", "border-line-strong bg-raised"],
   warning: [TriangleAlert, "text-working", "border-working bg-working-soft"], caution: [OctagonAlert, "text-blocked", "border-blocked bg-blocked-soft"],
 };
-function quote({ text, tokens }: Tokens.Blockquote): ReactNode {
-  const [marker, kind = ""] = /^\[!(note|tip|important|warning|caution)\](?:[ \t]*\n|[ \t]+|$)/i.exec(text) ?? [], [Icon, tint, box] = TOLD[kind.toLowerCase()] ?? [];
+function quote({ tokens }: Tokens.Blockquote): ReactNode {
+  const [first, ...rest] = tokens, [head, ...said] = first?.type === "paragraph" ? first.tokens! : [];
+  const [marker, kind = ""] = /^\[!(note|tip|important|warning|caution)\](?:\s+|$)/i.exec(head?.type === "text" ? head.raw : "") ?? [], [Icon, tint, box] = TOLD[kind.toLowerCase()] ?? [];
   if (marker === undefined || !Icon) return <blockquote>{blocks(tokens)}</blockquote>;
-  return <div role="note" className={`rounded-r-md border-l-3 px-3 py-2 ${box}`}><p className={`mb-1 flex items-center gap-1.5 text-xs font-semibold ${tint}`}><Icon size={14} className="flex-none" />{t.told[kind.toLowerCase() as "note"]}</p>{blocks(reader.lexer(text.slice(marker.length)))}</div>;
+  // the line ends behind it, or its words go on
+  const after = head!.raw.slice(marker.length), words = after ? [{ ...head!, raw: after, text: after }, ...said] : said[0]?.type === "br" ? said.slice(1) : said;
+  return <div role="note" className={`rounded-r-md border-l-3 px-3 py-2 ${box}`}><p className={`mb-1 flex items-center gap-1.5 text-xs font-semibold ${tint}`}><Icon size={14} className="flex-none" />{t.told[kind.toLowerCase() as "note"]}</p>{words.length > 0 && <p>{inline(words)}</p>}{blocks(rest)}</div>;
 }
 
 function list({ ordered, start, items }: Tokens.List): ReactNode {
-  const rows = items.map((item, i) => <li key={i} className={item.task ? "task" : undefined}>
+  // a person who answers `1.` and `3.` means these
+  const rows = items.map((item, i) => <li key={i} value={ordered ? parseInt(item.raw.trimStart(), 10) || undefined : undefined} className={item.task ? "task" : undefined}>
     {item.task && <input type="checkbox" checked={item.checked ?? false} readOnly disabled />}
     {blocks(item.tokens)}
   </li>);
@@ -82,6 +86,8 @@ function list({ ordered, start, items }: Tokens.List): ReactNode {
 }
 
 /** Only in the cell of a table, which has no other way to begin a line. */
+const InCell = createContext(false);
+const Break = ({ raw }: { raw: string }) => useContext(InCell) ? <br /> : raw;
 export const isBreak = ({ type, raw }: Token): boolean => type === "html" && /^<br\s*\/?>$/i.test(raw);
 const useFoot = later(() => import("./foot.tsx"));
 function Copies({ of }: { of: Tokens.Table }) {
@@ -90,7 +96,7 @@ function Copies({ of }: { of: Tokens.Table }) {
 }
 function table(all: Tokens.Table): ReactNode {
   const { header, rows } = all;
-  const cell = (Cell: "th" | "td") => ({ tokens, align }: Tokens.TableCell, i: number) => <Cell key={i} style={align ? { textAlign: align } : undefined}>{each(tokens, (token) => isBreak(token) ? <br /> : words(token))}</Cell>;
+  const cell = (Cell: "th" | "td") => ({ tokens, align }: Tokens.TableCell, i: number) => <Cell key={i} style={align ? { textAlign: align } : undefined}><InCell.Provider value>{inline(tokens)}</InCell.Provider></Cell>;
   return (
     <div className="group/table"><div className="overflow-x-auto overscroll-x-contain rounded-lg border border-hair bg-frame"><table>
       <thead><tr>{header.map(cell("th"))}</tr></thead>
@@ -113,7 +119,7 @@ function words(token: Token): ReactNode {
     case "checkbox": return null;
     case "image": return <Image href={token["href"]} label={token["text"]}><Link href={token["href"]} written={token["text"]}>{token["text"] || token["href"]}</Link></Image>;
     case "link": return <Link href={token["href"]} written={token["text"]}><Within.Provider value>{inline(token.tokens)}</Within.Provider></Link>;
-    default: return token.raw;
+    default: return isBreak(token) ? <Break raw={token.raw} /> : token.raw;
   }
 }
 
@@ -131,7 +137,7 @@ function Link({ href, written, children }: { href: string; written?: string | un
   if (!/^(?:https?:|mailto:)/i.test(href)) return <OfThePc path={href}>{children}</OfThePc>;
   const box = isLocalPage(href) ? address(href) : null;
   const [Sign, tint, name] = placeOf(href), bare = name && href === written;
-  return <a className={`web ${bare ? "chip" : ""}`} title={bare ? href : undefined} href={box ?? href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Sign aria-hidden className={tint} />{bare ? name : children}</a>;
+  return <a className={`web ${bare ? "chip" : ""}`} title={bare ? href : undefined} aria-label={bare ? name : undefined} href={box ?? href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Sign aria-hidden className={tint} />{bare ? <><span data-name={name} /><span className="text-[0px]">{href}</span></> : children}</a>;
 }
 
 /** What an address on GitHub or GitLab is of, and the short name that stands for the whole of it. */

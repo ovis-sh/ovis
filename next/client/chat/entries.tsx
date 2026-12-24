@@ -61,7 +61,10 @@ function Foot(what: { text: string; at: number | null; own?: boolean }) {
 const LONG_LINES = 12, LONG_SIGNS = 900;
 /** A person's words, read as an agent's are. */
 function Said({ text }: { text: string }) {
-  const plain = text.replace(/!?\[([^\]\n]*)\]\([^\s)]*\)/g, "$1").trim(), long = plain.length > LONG_SIGNS || plain.split("\n").length > LONG_LINES;
+  const long = useMemo(() => {
+    const plain = text.replace(/!?\[([^[\]\n]*)\]\([^\s()]*\)/g, "$1").trim();
+    return plain.length > LONG_SIGNS || plain.split("\n").length > LONG_LINES;
+  }, [text]);
   const [open, setOpen] = useState(false), [cut, setCut] = useState(false), words = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const box = words.current;
@@ -96,7 +99,7 @@ function Files({ names, of = {}, open = false }: { names: readonly string[]; of?
     const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [];
     const said = <>{letter && <b className={`mr-1 font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}{nameOf(name)}</>;
     return file !== null ? <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={file} title={name}>{said}</a> : <span key={i} className={look} title={open ? name : undefined}>{said}</span>;
-  })}{more > 0 && <button type="button" className={`${look} hover:bg-hover hover:text-strong touch:py-2`} aria-label={t.showMore} aria-expanded={false} onClick={() => setAll(true)}>+{more}</button>}</span>;
+  })}{more > 0 && <button type="button" className={`${look} hover:bg-hover hover:text-strong touch:py-2`} aria-label={`${t.showMore} +${more}`} aria-expanded={false} onClick={() => setAll(true)}>+{more}</button>}</span>;
 }
 
 /** A tool in the words of a person: what it did or, while the agent is at it, does, where that is plain from its name. One that waits for a yes did nothing yet: it has only its name. */

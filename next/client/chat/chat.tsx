@@ -20,6 +20,8 @@ const useSearch = later(() => import("./search.tsx"));
 
 /** So near its beginning, the chat reads on by itself. */
 const EARLY = 400;
+/** So far back it looks for the beginning of a turn by itself. */
+const MANY = 400;
 const NONE: readonly Entry[] = [];
 /** Whether a person said it, or ran it. */
 const isMine = (row: Row | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "entry" && isPersons(row.entry);
@@ -37,7 +39,7 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   const failed = useSyncExternalStore(reader.subscribe, reader.failed);
   const [older, setOlder] = useState(false);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
-  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, toRow } = useReading(scroller, content, key), passage = usePassage();
+  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, onPress, toRow } = useReading(scroller, content, key), passage = usePassage();
 
   // at first, with each connection, and whenever the PC says that there is more
   useEffect(() => { if (connected) void reader.read(); }, [reader, connected, pane.chat, pane.status]);
@@ -45,19 +47,25 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   const entries = view?.entries ?? NONE;
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
-  const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: resting && view?.from === "record", thinking: settings.thinking }), [entries, sent, resting, carded, view?.from]);
+  // cut short on the device, it does not tell what came before
+  const begun = view?.before === null && view.after !== null, last = entries.at(-1);
+  // its last answer stands, and what it works on now began after it
+  const over = resting || ((last?.type === "text" || last?.type === "files") && last.at !== null && pane.since !== undefined && pane.since > last.at);
+  const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: over && view?.from === "record", thinking: settings.thinking, begun }), [entries, sent, resting, over, begun, carded, view?.from]);
   const newest = rows.findLast(({ kind }) => kind !== "foot")?.id;
   if (key !== null && newest !== undefined && (atEnd || !seen.has(key))) seen.set(key, newest);
 
   const readOlder = useCallback((): void => { setOlder(true); void reader.older().finally(() => setOlder(false)); }, [reader]);
   // told by the browser: to measure it at each scroll moves what is read in WebKit
-  const before = view?.before, more = useRef<HTMLButtonElement>(null);
+  const before = view?.before, unbegun = entries.length > 0 && entries.length < MANY && !rows.some((row) => row.kind === "entry" && (isPersons(row.entry) || row.begins)), more = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (before == null || !connected || failed) return;
-    const near = new IntersectionObserver((seen) => { if (seen.some(({ isIntersecting }) => isIntersecting)) readOlder(); }, { root: scroller.current, rootMargin: `${EARLY}px 0px 0px` });
-    near.observe(more.current!);
-    return () => near.disconnect();
-  }, [before, connected, failed, readOlder]);
+    // what the newest turn said is copied whole, and its time counts from its beginning
+    if (unbegun) return readOlder();
+    const watch = new IntersectionObserver((seen) => { if (seen.some(({ isIntersecting }) => isIntersecting)) readOlder(); }, { root: scroller.current, rootMargin: `${EARLY}px 0px 0px` });
+    watch.observe(more.current!);
+    return () => watch.disconnect();
+  }, [before, connected, failed, unbegun, readOlder]);
   /** What somebody found in it: older ones are read until it is here. */
   const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching);
   useKey("find", () => setSearching(true));
@@ -76,15 +84,15 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
     return "shown";
   };
   /** The part of the chat whose time and copies are in sight: the one under the mouse, or the one that was tapped. */
-  const [over, setOver] = useState<string | null>(null), selecting = useRef(false);
+  const [near, setNear] = useState<string | null>(null), selecting = useRef(false);
   const partAt = ({ target, currentTarget }: MouseEvent): string | null => target instanceof Element && currentTarget.contains(target) ? target.closest<HTMLElement>(".row")?.dataset["part"] ?? null : null;
   // where they take room, as with a finger, none comes for a mouse: it would move what is under it
-  const point = (event: PointerEvent): void => { if (!touch.matches) setOver(partAt(event)); };
+  const point = (event: PointerEvent): void => { if (!touch.matches) setNear(partAt(event)); };
   const tap = (event: MouseEvent): void => {
     const part = partAt(event), pressed = (event.target as Element).closest(PRESSED);
     // a tap that puts a selection away is no more than that
     if (!touch.matches || !part || selecting.current || getSelection()?.isCollapsed === false || (pressed && event.currentTarget.contains(pressed))) return;
-    setOver(part === over ? null : part);
+    setNear(part === near ? null : part);
   };
   let part = "";
   const live: Live = known && status ? { status, since: pane.since } : null;
@@ -100,12 +108,12 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
           {!view && !failed && <p className={note}>{connected ? t.loading : t.noConnection}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
           {view && rows.length === 0 && <p className={note}>{t.empty}</p>}
-          <div ref={content} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setOver(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
+          <div ref={content} onClickCapture={({ target }) => onPress(target as Element)} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setNear(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
             {rows.map((row, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
-              if (mine || first || (isOutside(rows[i - 1]) && !isOutside(row))) part = row.id;
-              return <div key={`${conversation}|${row.id}`} data-id={row.id} data-part={part} data-over={over === part || undefined} data-found={row.id === marked || undefined} className={`row ${i === 0 || row.kind === "foot" ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+              if (mine || first || i === 0 || (isOutside(rows[i - 1]) && !isOutside(row))) part = row.id;
+              return <div key={`${conversation}|${row.id}`} data-id={row.id} data-part={part} data-over={near === part || undefined} data-found={row.id === marked || undefined} className={`row ${i === 0 || row.kind === "foot" ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} />}
