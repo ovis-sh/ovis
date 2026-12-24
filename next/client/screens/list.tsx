@@ -2,6 +2,8 @@ import { ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Monitor, Sear
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
 import { Edge, useSize } from "../edge.tsx";
+import { go } from "../go.ts";
+import { useKey } from "../keys.ts";
 import type { ScreenProps } from "../main.tsx";
 import { isTrouble, type Sent } from "../outbox.ts";
 import { Mark, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
@@ -28,7 +30,7 @@ const TREE = "relative before:absolute before:top-0 before:bottom-0 before:left-
 const SCROLLS = "overflow-y-auto overscroll-contain [scrollbar-gutter:stable] [scrollbar-width:thin]";
 
 /** The folders and their worktrees in the order each PC has them, and below them every agent. `chosen` is the pane shown beside it. */
-export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: string | undefined }) {
+export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { chosen?: string | undefined }) {
   const now = useNow();
   const sent = useSyncExternalStore(outbox.subscribe, outbox.items);
   const seen = useSyncExternalStore(read.subscribe, read.panes);
@@ -39,6 +41,11 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
   /** How high the folders are above the agents, once somebody moved the edge between them. */
   const [height, resize] = useSize("ovis:next-folders-height", "ovis:sidebar-split");
   const many = pcs.length > 1;
+  const field = useRef<HTMLInputElement>(null);
+  // a phone's list has to come first
+  useKey("search", () => { if (narrow) go("/next/"); setWanted(wanted ?? ""); field.current?.select(); });
+  const searching = wanted !== null, away = narrow && !covered;
+  useEffect(() => { if (searching && !away) field.current?.focus(); }, [searching, away]);
 
   const word = wanted?.trim().toLowerCase() ?? "";
   const branchesOf = (pc: PcView): Branch[] => treeOf(workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0));
@@ -139,7 +146,13 @@ export function List({ pcs, outbox, read, chosen }: ScreenProps & { chosen?: str
         <div className="flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
           <a className={`${TOOL} text-dim`} href="/" aria-label={t.settings} title={t.settings}><Settings size={18} /></a>
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
-          {wanted !== null ? <input autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={(event) => setWanted(event.target.value)} />
+          {wanted !== null ? <input ref={field} autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={(event) => setWanted(event.target.value)}
+            onKeyDown={({ key, nativeEvent }) => {
+              if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
+              const found = everyone[0] ?? places[0], opens = key === "Enter" && word !== "" && found;
+              if (opens) go(linkTo(found.pc, found.pane.id));
+              if (opens || key === "Escape") setWanted(null);
+            }} />
             : <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connections pcs={pcs} /><Usage pcs={pcs} /></div>}
         </div>
       </footer>
