@@ -89,6 +89,8 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
     return () => clearTimeout(timer);
   }, [made, stands, live]);
 
+  // terminals that are in no workspace have no folder in common
+  const asks = workspace?.folder === undefined;
   const start = async (change: Change): Promise<void> => {
     setState({ sending: true });
     // what may have been started once may be so still, whatever comes of this
@@ -99,12 +101,10 @@ function Form({ pc, workspace, covered, children }: { pc: PcView; workspace: Wor
     const open = talks.conversations.find((one) => one.pane !== null && keyOf(one) === wanted);
     if (open) return setState({ pane: open.pane! });
     const outcome = await ask(pc.address, change);
-    if ("pane" in outcome && change.do === "new_workspace") rememberFolder(pc, change.folder);
+    if ("pane" in outcome && asks && "folder" in change && change.folder) rememberFolder(pc, change.folder);
     setState("unsure" in outcome ? { failed: t.maybeStarted, maybe: change } : "failed" in outcome ? { ...outcome, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined });
   };
   const begin = (chosen: Start | undefined): void => void start({ ...workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...name.trim() ? { name: name.trim() } : {}, ...chosen ? { start: chosen } : {} });
-  // terminals that are in no workspace have no folder in common
-  const asks = workspace?.folder === undefined;
 
   return (
     <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => {
@@ -163,7 +163,7 @@ function rememberFolder(pc: PcView, folder: string): void {
   if (/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(folder)) remember(foldersOf(pc), JSON.stringify([folder, ...begunIn(pc).filter((one) => one !== folder)]));
 }
 /** A folder nobody begins new work in: a worktree herdr made, or one that is only there for a while. */
-const PASSING = /[\\/]\.herdr[\\/]worktrees[\\/]|^(?:\/private)?\/(?:tmp|var\/tmp|var\/folders)(?:\/|$)|[\\/]AppData[\\/]Local[\\/]Temp[\\/]/i;
+const PASSING = /[\\/]\.herdr[\\/]worktrees[\\/]|^(?:\/private)?\/(?:tmp|var\/tmp|var\/folders)(?:\/|$)|[\\/]AppData[\\/]Local[\\/]Temp(?:[\\/]|$)/i;
 
 /** The folders that are open on a PC, the one that was looked at last first, and then those that work was begun in before. */
 function recent(pc: PcView): string[] {

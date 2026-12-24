@@ -10,7 +10,9 @@ import { existsSync } from "node:fs";
 import { join, normalize, resolve, sep } from "node:path";
 import { accountServiceOrigin, CSP_DIRECTIVES, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, parseFrameAncestors, REVALIDATE, shellContentSecurityPolicy } from "../../../packages/protocol/web-policy.ts";
 import { GLOBAL_RELAY, REGIONAL_RELAYS } from "../../../packages/protocol/relay-regions.ts";
+import { FIRST, NEW_FIRST } from "../../../next/protocol/first.ts";
 import { ASSETS } from "../platform/entries.ts";
+import { capabilities } from "../runtime/capabilities.ts";
 
 export { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, parseFrameAncestors, REVALIDATE, shellContentSecurityPolicy };
 
@@ -182,10 +184,25 @@ export function accountShell(html: string): string {
   return origin === null ? html : html.replace("</head>", `<meta name="ovis-pc-account-service" content="${origin}" />\n</head>`);
 }
 
-async function body(file: BunFile, kind: "manifest" | "shell" | null, origin?: string): Promise<BunFile | string> {
+/** Whether `/` opens the new screens (next/protocol/first.ts), as this server is told or this build has it. */
+export function newFirst(): boolean {
+  const told = process.env["OVIS_NEW_FIRST"];
+  if (told === "1" || told === "0") return told === "1";
+  // nobody has tried the new terminal on Windows with herdr 1's own attach command yet: this line goes once somebody has
+  if (process.platform === "win32" && capabilities().attach === "pty-cli") return false;
+  return NEW_FIRST;
+}
+
+/** Either page, with the word that this PC opens the new screens first. It stands before the first script, which asks for it. */
+export const firstPage = (html: string): string => newFirst() ? html.replace("</title>", `</title>\n    <meta name="${FIRST}" content="1" />`) : html;
+
+async function body(file: BunFile, kind: "manifest" | "shell" | null, nextPage: string, origin?: string): Promise<BunFile | string> {
   if (kind === "manifest" && origin !== undefined) return manifestBody(await file.text(), origin);
   const name = appName();
-  if (kind === "shell") return accountShell(name ? renameShell(await file.text(), name) : await file.text());
+  if (kind === "shell") {
+    const page = accountShell(name ? renameShell(await file.text(), name) : await file.text());
+    return existsSync(nextPage) ? firstPage(page) : page;
+  }
   if (!name || !kind) return file;
   return renameManifest(await file.text(), name);
 }
@@ -214,6 +231,8 @@ async function isRegularFile(file: BunFile): Promise<boolean> {
 export function staticSite(named = DIST_DIR): (pathname: string, acceptEncoding?: string | null, origin?: string) => Promise<Response> {
   // absolute once, from where the server started: join() drops a leading "./", and a sibling such as dist-old is not inside
   const dist = resolve(named);
+  // the new client (next/client) is built into dist/next, and its page stands for all its screens
+  const nextPath = join(dist, "next", "index.html");
   return async (pathname, acceptEncoding, origin) => {
     const indexPath = join(dist, "index.html");
     if (!existsSync(indexPath)) {
@@ -243,9 +262,9 @@ export function staticSite(named = DIST_DIR): (pathname: string, acceptEncoding?
           }
           return new Response(null, { status: 406, headers: { vary: "Accept-Encoding", ...cspHeader() } });
         }
-      } else if (await isRegularFile(file)) {
+      } else if (candidate !== nextPath && await isRegularFile(file)) {
         const kind = pathname === "/manifest.webmanifest" ? "manifest" : candidate === indexPath ? "shell" : null;
-        return new Response(await body(file, kind, origin), {
+        return new Response(await body(file, kind, nextPath, origin), {
           headers: { "content-type": contentTypeFor(candidate, file), "cache-control": cacheControlFor(pathname), ...cspHeader(origin) },
         });
       }
@@ -255,12 +274,10 @@ export function staticSite(named = DIST_DIR): (pathname: string, acceptEncoding?
     if (pathname.startsWith("/assets/") || pathname.startsWith("/icons/") || pathname.startsWith("/next/assets/")) {
       return new Response(null, { status: 404, headers: { "cache-control": REVALIDATE, ...cspHeader() } });
     }
-    // the new client (next/client) is built into dist/next, and its page stands for all its screens
-    const nextPage = Bun.file(join(dist, "next", "index.html"));
-    if (/^\/next(?:\/|$)/.test(pathname) && await isRegularFile(nextPage)) {
-      return new Response(nextPage, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": REVALIDATE, ...cspHeader(origin) } });
+    if (/^\/next(?:\/|$)/.test(pathname) && existsSync(nextPath)) {
+      return new Response(firstPage(await Bun.file(nextPath).text()), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": REVALIDATE, ...cspHeader(origin) } });
     }
-    return new Response(await body(Bun.file(indexPath), "shell"), {
+    return new Response(await body(Bun.file(indexPath), "shell", nextPath), {
       // a sign-in's return carries its code in the address (apps/web/src/lib/account/ownWindow.ts): no cache keeps that page, and nothing may frame it
       headers: { "content-type": "text/html; charset=utf-8", "cache-control": pathname === "/callback" ? "no-store" : REVALIDATE, ...cspHeader(origin, { allowFrameAncestors: pathname !== "/callback" }) },
     });
