@@ -64,9 +64,9 @@ export interface Line { at: number; end: number; value: Json }
 
 /** A page is made of whole windows of the file, the first of this size, until it has so many entries. */
 const WINDOW = 256 * 1024;
-/** So far back at most the beginning of the last turn is looked for. */
-const TURN = 16 * WINDOW;
-/** And so far back at most what a turn that ends has changed. */
+/** So much is read at once at most, where more is to be looked through. */
+const WIDE = 16 * WINDOW;
+/** So far back at most the beginning of a turn is looked for: pictures make few lines of many bytes. */
 const LONG = 64 * WINDOW;
 export const PAGE = 40;
 
@@ -233,15 +233,15 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
   return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...runs && { runs }, ...opened.length > 0 && { opened } };
 }
 
-/** How far a record was followed, and what that told. */
-interface Followed { work: Work; end: number }
+/** How far a record was followed, how large it was then, and what it told. */
+interface Followed { work: Work; end: number; size: number }
 /** So many are followed at most: one that is dropped is read anew from where its last turn began. */
 const FOLLOWED = 200;
 /** What a record tells from where its last turn began, if that is not too far back. */
 async function started(file: FileHandle, size: number, tell: (line: Json) => Told[]): Promise<Followed> {
   let told: Told[] = [], end: number | undefined, start = size;
-  for (let window = WINDOW, to = size; start > Math.max(0, size - TURN) && !told.some(beginsTurn); window *= 4) {
-    start = Math.max(0, to - window);
+  for (let window = WINDOW, to = size; start > Math.max(0, size - LONG) && !told.some(beginsTurn); window = Math.min(window * 4, WIDE)) {
+    start = Math.max(0, start - window);
     const lines = await linesIn(file, start, to);
     end ??= lines.at(-1)?.end;
     told = [...lines.flatMap(({ value }) => tell(value)), ...told];
@@ -250,7 +250,7 @@ async function started(file: FileHandle, size: number, tell: (line: Json) => Tol
   }
   const work = new Work(start === 0);
   for (const item of told) work.take(item);
-  return { work, end: end ?? start };
+  return { work, end: end ?? start, size };
 }
 
 async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
@@ -307,7 +307,10 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
   /** By record, how far it was followed: whoever asks meanwhile waits, as the lines come once and in their order. */
   const followed = new Map<string, Promise<Followed>>();
   const follow = async (file: FileHandle, size: number, last: Followed | undefined): Promise<Followed> => {
-    const now = last && last.end <= size ? last : await started(file, size, tell);
+    // nothing new, though its end may be no whole line yet
+    if (last?.size === size) return last;
+    const now = last && last.end <= size && size - last.end <= LONG ? last : await started(file, size, tell);
+    now.size = size;
     for (let window = WINDOW; now.end < size;) {
       const lines = await linesIn(file, now.end, Math.min(size, now.end + window));
       for (const { value } of lines) for (const item of tell(value)) now.work.take(item);
@@ -367,7 +370,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
         const lines = [...head, ...tail].map(({ value }) => value), known = await about(record, lines);
         const title = known && (known.title || lines.flatMap(tell).flatMap((item) => item.type === "user" ? item.text : [])[0]);
         if (title) return { ...known, title: titled(title), at: (await file.stat()).mtimeMs };
-        if (first >= Math.min(size, TURN)) return null;
+        if (first >= Math.min(size, WIDE)) return null;
       }
     }),
   };

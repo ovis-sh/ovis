@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentOf } from "../agents/index.ts";
@@ -75,4 +75,23 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     Object.assign(claude, { staysAtWork: stays });
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+it("tells the end of a pane's record and what goes on after it, both anew once it has more", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), file = join(home, "projects/-shop/a.jsonl");
+  try {
+    const line = (type: string, content: unknown, more: object = {}): string => `${JSON.stringify({ type, uuid: crypto.randomUUID(), message: { content }, ...more })}\n`;
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    writeFileSync(file, line("user", "Run the tests", { permissionMode: "default" }) + line("assistant", [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "bun test" } }])
+      + line("user", [{ type: "tool_result", tool_use_id: "t1", content: "" }], { toolUseResult: { backgroundTaskId: "b1" } }) + line("assistant", [{ type: "text", text: "The tests are running now." }]));
+    let terminal = "Run the tests\nThe tests are running now.";
+    const chats = new Chats({ kind: "herdr", state: async () => ({ agent: "claude", status: "idle", mark: "1", since: 1 }), history: async () => terminal, running: async () => ({ folder: "/shop", processes: [], session: null }) } as unknown as Runtime);
+    const told = async (): Promise<unknown[]> => { const { entries, background } = await chats.last("p", true), last = entries.at(-1); return [last && "text" in last && last.text, background]; };
+    expect([await told(), await told()]).toEqual([["The tests are running now.", true], ["The tests are running now.", true]]);
+    appendFileSync(file, `${JSON.stringify({ type: "queue-operation", content: "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Done</summary>\n</task-notification>" })}\n` + line("assistant", [{ type: "text", text: "They all passed." }]));
+    expect(await told()).toEqual(["They all passed.", undefined]);
+    // nothing agrees with it
+    terminal = "Another program";
+    expect(await told()).toEqual([undefined, "unknown"]);
+  } finally { rmSync(home, { recursive: true }); }
 });

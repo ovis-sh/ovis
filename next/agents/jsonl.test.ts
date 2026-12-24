@@ -130,8 +130,10 @@ it("knows what its last turn started in the background and has not ended, as far
   expect(await goesOn(line(said("go")), ...starts("server"), done(), line(said("and the docs")), ...starts("suite"), done(), ended("suite"), done())).toBe(false);
   const wide = Array.from({ length: 300 }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, "x".repeat(9_000)))]).flat(), long = record(line(said("go")), ...starts("suite"), line({ type: "wakes", at: 5 }), ...wide, done());
   expect(await records.work!(long)).toEqual({ background: true, wakes: 5 });
-  // too far back to be looked for
-  expect(await records.work!(record(line(said("go")), ...starts("suite"), ...wide, ...wide, ...wide))).toEqual({ background: "unknown" });
+  // pictures make few lines of many bytes. At some length nobody looks for the beginning any more
+  const pictures = (count: number): string[] => Array.from({ length: count }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, "x".repeat(500_000)))]).flat();
+  expect(await records.work!(record(line(said("go")), ...starts("server"), done(), line(said("and look")), ...pictures(20), done()))).toEqual({});
+  expect(await records.work!(record(line(said("go")), ...starts("suite"), ...pictures(40)))).toEqual({ background: "unknown" });
 });
 
 it("reads a record it follows once, and then what is new in it, each line one time however many ask", async () => {
