@@ -1,5 +1,5 @@
 import { type Hold, inPieces, LEFT, type Took } from "./herdr-terminal.ts";
-import type { Grid } from "./terminal.ts";
+import { type Grid, same } from "./terminal.ts";
 
 /** Holds one terminal of herdr open: `take` is for one that somebody else holds. */
 type Holds = (grid: Grid, take: boolean, took: Took) => Hold;
@@ -35,11 +35,11 @@ export async function sizeOf(pid: number | null): Promise<Grid> {
   return rows && columns ? { columns, rows } : { columns: 80, rows: 24 };
 }
 
-/** How long a size needs to reach herdr. */
-const SIZED_MS = 100;
+/** herdr hands a size on to the program after about 100 ms, on a Mac after up to 200, and no more once it is left. */
+const SIZED_MS = 100, SIZED_MOST_MS = 600;
 
-/** `herdr terminal attach`, on a PTY. */
-export function attaching(command: readonly string[], socket: string, terminal: string): Holds {
+/** `herdr terminal attach`, on a PTY. `size` is the one the program has now. */
+export function attaching(command: readonly string[], socket: string, terminal: string, size: () => Promise<Grid>): Holds {
   return (grid, take, took) => {
     const from = Date.now(), silent = Promise.withResolvers<void>();
     let sized = 0;
@@ -57,10 +57,15 @@ export function attaching(command: readonly string[], socket: string, terminal: 
       type: (bytes) => void child.terminal!.write(typing(bytes)),
       size(to) {
         sized = Date.now();
+        grid = to;
         child.terminal!.resize(to.columns, to.rows);
       },
       paint: () => child.kill("SIGWINCH"),
-      leave: () => void Bun.sleep(Math.max(0, sized + SIZED_MS - Date.now())).then(() => child.terminal!.write(LEAVE)),
+      leave: () => void (async () => {
+        await Bun.sleep(Math.max(0, sized + SIZED_MS - Date.now()));
+        while (Date.now() < sized + SIZED_MOST_MS && !same(await size().catch(() => grid), grid)) await Bun.sleep(20);
+        child.terminal!.write(LEAVE);
+      })(),
       kill: () => child.kill(),
     };
   };

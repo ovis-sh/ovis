@@ -130,3 +130,9 @@ export function cells(line: string): Cell[] {
     return characters(part.slice(end)).map((char) => ({ char, bold, dim, italic, inverse, color, back }));
   });
 }
+
+/** The colours under the last rule across the screen, where a program that takes messages between two of them says what its keys do. */
+export function colorsUnder(screen: Screen): ReadonlySet<string> {
+  const lines = screen.split(/\r?\n/), end = lines.findLastIndex((line) => /^─{8,}/.test(Bun.stripANSI(line)));
+  return new Set(lines.slice(end + 1).flatMap(cells).flatMap(({ char, color }) => char.trim() && color ? [color] : []));
+}

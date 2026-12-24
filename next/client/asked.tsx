@@ -1,10 +1,12 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type MouseEvent as Press, type ReactNode, useEffect, useRef, useState } from "react";
 import { asksMenu } from "./keys.ts";
 import { type Choice, inside, row, useMenu, useSheet } from "./more.tsx";
 import { useNarrow } from "./parts.tsx";
 
 /** A finger that rests as long on a row as in today's Ovis asks for its menu, and one that went this far scrolls. */
 const RESTS_MS = 450, SLOP = 8;
+/** Two presses that are closer are one double press. */
+const DOUBLE_MS = 400;
 
 /** A menu somebody asked for: over what (its `data-menu`, and the very element), where, and by what. It is kept once it is closed, for what the menu began. */
 export interface Asked { key: string; on: Element; x: number; y: number; by: "mouse" | "finger" | "keys"; open: boolean }
@@ -101,8 +103,12 @@ export function AskedMenu({ asked, subject, onClose }: { asked: Asked; subject: 
   const below = useNarrow() && asked.by === "finger", sheet = useSheet(below), menu = useMenu(!below);
   const over = !subject || subject.choices.length === 0;
   useEffect(() => { if (over) onClose(); }, [over]);
+  /** The entry whose own choices are shown in place of all. */
+  const [chosen, choose] = useState<{ asked: Asked; label: string } | null>(null), into = chosen?.asked === asked ? subject?.choices.find(({ label }) => label === chosen.label)?.into : undefined;
+  // the second press of a double one is none on what has come under it
+  const since = useRef(0), onClickCapture = (event: Press): void => { if (event.detail > 0 && performance.now() - since.current < DOUBLE_MS) { event.preventDefault(); event.stopPropagation(); } };
   if (over) return null;
-  const { title, place, choices } = subject;
-  if (below) return sheet && <sheet.PhoneMenu label={title} head={<span className="font-sans text-sm font-medium text-strong">{title}</span>} {...{ choices, row, inside, onClose }} />;
-  return menu && <menu.PointMenu key={`${asked.x} ${asked.y}`} x={asked.x} y={asked.y} keys={asked.by === "keys"} {...{ title, place, choices, row, inside, onClose }} />;
+  const { title } = into ?? subject, choices = (into ?? subject).choices.map((choice) => choice.into ? { ...choice, act: () => { since.current = performance.now(); choose({ asked, label: choice.label }); } } : choice);
+  if (below) return sheet && <sheet.PhoneMenu label={title} head={<span className="font-sans text-sm font-medium text-strong">{title}</span>} {...{ choices, row, inside, onClose, onClickCapture }} />;
+  return menu && <menu.PointMenu key={`${asked.x} ${asked.y} ${into ? 1 : 0}`} x={asked.x} y={asked.y} keys={into !== undefined || asked.by === "keys"} place={into ? null : subject.place} {...{ title, choices, row, inside, onClose, onClickCapture }} />;
 }
