@@ -51,6 +51,11 @@ export interface Agent {
    */
   input?(screen: Screen): "empty" | "draft" | null;
   /**
+   * All that stands in that line, without the sign before it; null where it is not on the screen, or takes an answer.
+   * Ctrl+U takes out what stands before its cursor and Ctrl+K what stands behind it, a row for one or two of either.
+   */
+  written?(screen: Screen): string | null;
+  /**
    * What its terminal shows, by the last lines of that without colours, since it has started or begun a new conversation,
    * where nobody seems to have said anything there yet; null where somebody has, or that is not certain.
    */
@@ -90,6 +95,11 @@ export interface Agent {
    * key that stops one agent quits another that has just come to rest.
    */
   stop?(screen: Screen): string | null;
+  /**
+   * For how many seconds it says that it works, null where it does not, and how many times that it was stopped: for an
+   * agent whose lists, records or way of typing take the key that stops it first. By these it shows whether one did.
+   */
+  turn?(screen: Screen): { seconds: number | null; stops: number };
 
   /** The model and the effort it runs, by what its terminal shows and what its record said last; null where the record says nothing new. */
   runs?(screen: Screen, recorded: Runs | null): Runs;

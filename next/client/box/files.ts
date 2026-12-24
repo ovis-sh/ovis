@@ -20,8 +20,10 @@ export const linkToFile = (pc: PcView, pane: string, path: string): string => li
 
 const from = (folder: string, named: string): string => folder && !WHOLE.test(named) ? `${folder.replace(/[\\/]$/, "")}/${named}` : named;
 /** The address of the box for what a text of the pane names: a page the PC serves, or a file from `folder`. An agent leaves out folders, so behind a `;` stands how it wrote a name that begins nowhere. */
-export const addressOf = (pc: PcView, pane: string, named: string, folder = ""): string => linkTo(pc, pane,
-  isLocalPage(named) ? `web/${encodeURIComponent(named)}` : `file/${part(/^\.{1,2}$/.test(named) ? `./${named}` : from(folder, named))}${WHOLE.test(named) ? "" : `;${part(placed(named).path)}`}`);
+export function addressOf(pc: PcView, pane: string, named: string, folder = ""): string {
+  const path = from(folder, named);
+  return linkTo(pc, pane, isLocalPage(named) ? `web/${encodeURIComponent(named)}` : `file/${part(/^\.{1,2}$/.test(path) ? `./${path}` : path)}${WHOLE.test(named) ? "" : `;${part(placed(named).path)}`}`);
+}
 
 /** Where the picture is that a text of the pane shows, from `folder`, or below the pane's as with a file; null where its name is none of a picture. */
 export const pictureOf = (pc: string, pane: string, named: string, folder = ""): string | null =>

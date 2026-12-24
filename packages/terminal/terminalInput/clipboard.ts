@@ -33,13 +33,12 @@ export function paste(text: string, textarea: HTMLTextAreaElement, bracketed: bo
 }
 
 /**
- * Answers a copy with what is marked. Blanks alone, as of two presses on an empty place, leave what was copied before. The
- * browser's own copy, which would take what the hidden field holds, is held back all the same, but not on a Mac: WebKit
- * empties the clipboard of a copy that is held back and has nothing to write.
+ * Answers a copy with what is marked. Blanks alone, as of two presses on an empty place, leave what was copied before: the
+ * browser's own copy, which would take what the hidden field holds, is held back all the same.
  */
-export function copyMarked(event: ClipboardEvent, words: string, mac: boolean): void {
+export function copyMarked(event: ClipboardEvent, words: string): void {
   if (words) event.clipboardData?.setData("text/plain", words);
-  if (words || !mac) event.preventDefault();
+  event.preventDefault();
 }
 
 export function handlePasteEvent(event: ClipboardEvent, pasteText: (text: string) => void): void {
@@ -54,14 +53,4 @@ export function moveTextAreaUnderMouseCursor(event: MouseEvent, textarea: HTMLTe
     top: (event.clientY - rect.top - 10) + "px", zIndex: "1000",
   });
   textarea.focus();
-}
-
-export function rightClickHandler(
-  event: MouseEvent, textarea: HTMLTextAreaElement, screen: HTMLElement,
-  selectionText?: () => string, selectWordAt?: (event: MouseEvent) => void,
-): void {
-  moveTextAreaUnderMouseCursor(event, textarea, screen);
-  selectWordAt?.(event);
-  textarea.value = selectionText?.() ?? "";
-  textarea.select();
 }

@@ -29,7 +29,8 @@ const kindOf = ({ at }: Place): string => at === "changes" ? "file" : at.split("
  */
 export function withOpen(all: readonly Open[], { pane, at }: Place, { from, busy = [], instead = false }: { from?: number | undefined; busy?: readonly number[]; /** The other face of what it shows: no step to go back to. */ instead?: boolean } = {}): readonly Open[] {
   const place = { pane, at };
-  if (all.some((box) => same(box, place))) return all;
+  // where it found nothing it looks again for the name that was pressed now
+  if (all.some((box) => same(box, place))) return at.includes(";") && !all.some((box) => box.at === at) ? all.map((box) => same(box, place) ? { ...box, at } : box) : all;
   const free = all.filter((box) => kindOf(box) === kindOf(place) && !box.pinned && !busy.includes(box.id));
   const into = free.find(({ id }) => id === from) ?? free.at(-1);
   if (!into) return [...all, { ...place, id: Math.max(0, ...all.map(({ id }) => id)) + 1, was: [] }];

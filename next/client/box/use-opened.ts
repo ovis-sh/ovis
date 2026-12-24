@@ -14,8 +14,8 @@ export const MOST_READ = 300_000;
  * answers those with a word where nothing is new. `holds`: somebody writes over it, and is told at the end what is there.
  */
 export function useOpened(pc: PcView, pane: Pane, path: string | null, reads: number, { named, holds = false }: { named?: string | undefined; holds?: boolean } = {}): [Opened | null, (opened: Opened) => void] {
-  const [opened, setOpened] = useState<Opened | null>(null), now = useRef({ opened, holds });
-  now.current = { opened, holds };
+  const [opened, setOpened] = useState<Opened | null>(null), now = useRef({ opened, named, holds });
+  now.current = { opened, named, holds };
   useEffect(() => {
     if (path === null) return;
     const over = new AbortController(), { signal } = over;
@@ -24,7 +24,7 @@ export function useOpened(pc: PcView, pane: Pane, path: string | null, reads: nu
       if (reading || signal.aborted) return;
       reading = true;
       clearTimeout(timer);
-      const { opened: before } = now.current;
+      const { opened: before, named } = now.current;
       const found = await read(pc.address, pane.id, path, { signal, named, before: again ? before : null }).catch((): Opened => before ?? { kind: "none", why: "connection" });
       reading = false;
       if (signal.aborted) return;

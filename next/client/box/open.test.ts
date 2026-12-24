@@ -26,7 +26,10 @@ test("a box shows the next file in its place and leads back, and one that is pin
 test("a box that was opened by a short name goes on to the file, and one that was there already stays the only one", () => {
   const short = at("x%2Fb;b"), real = "file/x%2Fsrc%2Fb", first = withMeant(withOpen([], short), 1, real);
   expect(shown(first)).toEqual([real]);
-  expect(withOpen(first, at("x%2Fsrc%2Fb;src%2Fb"))).toBe(first);
+  // it hears that a short name was pressed again, and what it goes back to stays
+  const again = withOpen(first, at("x%2Fsrc%2Fb;src%2Fb"));
+  expect([again, withOpen(again, at("x%2Fsrc%2Fb;src%2Fb")) === again]).toEqual([[{ ...first[0]!, at: `${real};src%2Fb` }], true]);
+  expect(withOpen(first, at("x%2Fsrc%2Fb"))).toBe(first);
   // pressed once more: no step back to the same file
   expect(withMeant(withOpen(first, short), 1, real)).toEqual(first);
   // in another box, which keeps what it shows

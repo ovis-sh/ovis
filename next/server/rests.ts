@@ -133,19 +133,20 @@ export class Rests {
 
   async #read(pane: Pane, known: Known): Promise<void> {
     const { id, agent, status } = pane, resting = status !== "working", program = agentOf(agent!.id), background = resting && !(this.runtime.tellsBackground && program?.background?.told) ? program?.background : undefined;
-    const [{ entries, background: started, wakes = 0 }, screen] = await Promise.all([this.chats.last(id, background !== undefined), resting && (program?.suggestion || background?.shown) ? this.runtime.screen(id) : null]);
+    const [{ entries, background: started, wakes }, screen] = await Promise.all([this.chats.last(id, background !== undefined), resting && (program?.suggestion || background?.shown) ? this.runtime.screen(id) : null]);
     const last = entries.findLast(({ type }) => type !== "files"), failed = resting && last?.type === "note" && last.failed === true;
     // for a runtime that does not know since when: an agent works since it was written to, and rests since its last line
     const since = (resting ? last : entries.findLast(({ type }) => type === "user"))?.at;
-    const said = resting ? lineOf(failed ? last : entries.findLast(({ type }) => type === "text")) : undefined;
+    const said = resting ? lineOf(failed ? last : entries.findLast((entry) => entry.type === "text" && entry.text !== "")) : undefined;
     const suggestion = screen === null ? null : program?.suggestion?.(screen);
     // where its record is not found for a moment, what is known stays
     known.more = { ...entries.length === 0 && known.more, ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {} };
     const now = Date.now(), shown = background ? background.shown?.(screen ?? "") ?? null : false;
-    if (resting && wakes > now) known.busy = wakes + WAKES_MS;
+    if (resting && wakes !== undefined && wakes > now) known.busy = wakes + WAKES_MS;
     // the screen counts what an earlier turn started too, and at times tells nothing: then its record alone does
     else if (started && (shown ?? started === true)) known.busy = Infinity;
-    else if (!started || (shown === false && known.busy === Infinity)) known.busy = Math.min(known.busy, now + WAKES_MS);
+    // a wake-up that was taken back leaves nothing to wait for, whatever else is not known
+    else if (!started || (shown === false && known.busy === Infinity) || (wakes === 0 && known.busy !== Infinity)) known.busy = Math.min(known.busy, now + WAKES_MS);
     // its record ends with its own words, so there is no more to come
     if (known.old && !shown && !goesOn(known) && (failed || last?.type === "text")) known.looks = LOOKS;
   }
@@ -153,5 +154,5 @@ export class Rests {
 
 /** The last line of what was said, without its Markdown. */
 const lineOf = (entry: Entry | undefined): string | undefined => entry && "text" in entry
-  ? entry.text.replace(/^```[^]*?^```/gm, "").split("\n").map((line) => line.replace(/^\s*(?:#+|[-*+>]|\d+\.)\s+/, "").replace(/\*\*|__|`/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim()).findLast((line) => /[\p{L}\p{N}]/u.test(line))?.slice(0, 300)
+  ? entry.text.replace(/^```[^]*?^```/gm, "").split("\n").map((line) => line.replace(/^\s*(?:#+|[-*+>]|\d+\.)\s+/, "").replace(/\*\*|__|`/g, "").replace(/!?\[((?:\\.|[^\]\\])+)\]\((?:<[^>]*>|[^)]*)\)/g, (_, name: string) => name.replace(/\\(.)/g, "$1")).trim()).findLast((line) => /[\p{L}\p{N}]/u.test(line))?.slice(0, 300)
   : undefined;
