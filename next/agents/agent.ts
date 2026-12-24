@@ -183,6 +183,8 @@ export interface Stretch {
   background?: true | "unknown";
   /** When it goes on by itself, as its last turn set. */
   wakes?: number;
+  /** What commands printed that were to open a pull request: its address often stands nowhere else. */
+  opened?: { at: number | null; text: string }[];
   /** The model and the effort as these lines say them last. */
   runs?: Runs;
 }
