@@ -1,4 +1,4 @@
-import { ChevronLeft, ExternalLink, Folder as FolderIcon, FolderOpen, History } from "lucide-react";
+import { ChevronLeft, ExternalLink, Folder as FolderIcon, FolderOpen, GitBranchPlus, History } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Start, type Workspace } from "../protocol/v1.ts";
 import { nameOf, read } from "./box/files.ts";
@@ -15,6 +15,7 @@ import { saved, startsWith } from "./settings.ts";
 import { fetch, HOME } from "./way.ts";
 import { age, language, t } from "./words.ts";
 import { viewed } from "./workspaces.ts";
+import { newTree, TreeFields, treeName, Trees, treeWords } from "./worktree.tsx";
 
 /** The agent that was started last on this device, by its id; "" for a plain terminal. */
 const AGENT = "ovis:next-agent";
@@ -30,12 +31,15 @@ const PATIENCE_MS = 20_000;
 
 const FIELD = "h-10 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-lg";
 
+/** Whether somebody makes a worktree of the repository there, or opens one that is there. */
+type Making = "make" | "open" | null;
+
 /** New work: an agent, or a plain terminal, in a workspace of its own in some folder, or in a new tab of the workspace its address names. */
 export function NewWork({ pcs, at, covered }: ScreenProps) {
   const [address, setAddress] = useState(at["pc"] !== undefined ? `/pc/${encodeURIComponent(at["pc"])}` : at["workspace"] !== undefined ? "" : null);
   // nothing starts for a device that may only watch
   const may = ownOf(pcs).watch ? [] : pcs.filter(({ watch }) => !watch), shown = shownOf(may), pc = may.find((one) => one.address === address), workspace = pc && workspacesOf(pc).find(({ id }) => id === at["workspace"]);
-  const named = at["workspace"] === undefined || workspace;
+  const named = at["workspace"] === undefined || workspace, [tree, setTree] = useState<Making>(at["for"] === "worktree" ? "make" : at["for"] === "worktrees" ? "open" : null);
   // where nobody chose it is the one this address is of, or else the first one, and stays that one: when it is gone somebody has to choose
   const there = shown.filter((one) => !isSaid(one)), first = there.find((one) => one.address === "") ?? there[0] ?? shown[0];
   if (address === null && first) setAddress(first.address);
@@ -50,10 +54,10 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
       <header className="flex-none border-b border-hair bg-chrome pt-safe">
         <div className="flex h-12.75 items-center gap-1 px-safe-3 wide:h-10.25">
           <a className={TOOL} href={cameFrom() ?? `${HOME}/`} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>
-          <h1 className="min-w-0 truncate font-semibold tracking-tight text-strong">{workspace ? t.newIn(workspace.name) : t.newWork}</h1>
+          <h1 className="min-w-0 truncate font-semibold tracking-tight text-strong">{!workspace ? t.newWork : tree && workspace.worktrees === "starts" ? treeWords[tree === "make" ? "makeIn" : "openIn"](workspace.name) : t.newIn(workspace.name)}</h1>
         </div>
       </header>
-      {pc && named ? <Form key={pc.address} pc={pc} workspace={workspace} covered={covered} earlier={at["earlier"] !== undefined}>{choice}</Form>
+      {pc && named ? <Form key={pc.address} pc={pc} workspace={workspace} covered={covered} earlier={at["for"] === "earlier"} {...{ tree, setTree }}>{choice}</Form>
         : choice && pcs[0]!.seen !== null ? <div className="mx-auto w-full max-w-176 px-safe-4 py-5">{choice}</div>
         : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? t.goneWorkspace : t.onlyWatches}</p>}
     </main>
@@ -64,7 +68,7 @@ const CHOICE = "flex min-h-9 max-w-full items-center gap-2 rounded-md border bor
 
 const Field = ({ label, children }: { label: string; children: ReactNode }) => <section className="flex min-w-0 flex-col gap-2"><h2 className="text-sm text-dim">{label}</h2>{children}</section>;
 
-function Form({ pc, workspace, covered, earlier, children }: { pc: PcView; workspace: Workspace | undefined; covered: boolean; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
+function Form({ pc, workspace, covered, earlier, tree: wants, setTree, children }: { tree: Making; setTree: (tree: Making) => void; pc: PcView; workspace: Workspace | undefined; covered: boolean; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
   const known = recent(pc);
   const [folder, pickFolder] = useState(workspace ? workFolder(pc, workspace) : known[0] ?? "~"), [browsing, setBrowsing] = useState(false);
   const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, [picked, pickAgent] = useState(() => recall(AGENT));
@@ -81,7 +85,7 @@ function Form({ pc, workspace, covered, earlier, children }: { pc: PcView; works
   // a conversation that is gone on with keeps its own, unless somebody chose here what it may do
   const runs = { ...takes && LaunchModel.safeParse(kept.model).success && { model: kept.model }, ...one?.efforts?.includes(kept.effort) && { effort: kept.effort } };
   // the terminal is shown as soon as the PC tells of it, but not to somebody who has left: they find it in the list
-  useEffect(() => { if (made !== null && covered) { setState({}); setMay(null); setName(""); } else if (stands) go(linkTo(pc, made!, state.agent ? agentsFace() : undefined), true); });
+  useEffect(() => { if (made !== null && covered) { setState({}); setMay(null); setName(""); plan(newTree()); } else if (stands) go(linkTo(pc, made!, state.agent ? agentsFace() : undefined), true); });
   // one that ended at once is never told of
   useEffect(() => {
     if (made === null || stands || !live) return;
@@ -89,8 +93,10 @@ function Form({ pc, workspace, covered, earlier, children }: { pc: PcView; works
     return () => clearTimeout(timer);
   }, [made, stands, live]);
 
-  // terminals that are in no workspace have no folder in common
-  const asks = workspace?.folder === undefined;
+  // worktrees are made from a workspace on the main checkout: the one this is about, or one that is open in the folder
+  const from = (workspace ? [workspace] : workspacesOf(pc).filter((one) => workFolder(pc, one) === folder)).find(({ worktrees }) => worktrees === "starts"), tree = from ? wants : null, [planned, plan] = useState(newTree);
+  // terminals that are in no workspace have no folder in common, but a worktree has its own
+  const asks = workspace?.folder === undefined && !(workspace && tree);
   const start = async (change: Change): Promise<void> => {
     setState({ sending: true });
     // what may have been started once may be so still, whatever comes of this
@@ -102,13 +108,15 @@ function Form({ pc, workspace, covered, earlier, children }: { pc: PcView; works
     if (open) return setState({ pane: open.pane! });
     const outcome = await ask(pc.address, change);
     if ("pane" in outcome && asks && "folder" in change && change.folder) rememberFolder(pc, change.folder);
-    setState("unsure" in outcome ? { failed: t.maybeStarted, maybe: change } : "failed" in outcome ? { ...outcome, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined });
+    setState("unsure" in outcome ? { failed: t.maybeStarted, maybe: change } : "failed" in outcome ? { failed: treeWords.whyNot[outcome.code ?? ""] ?? outcome.failed, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined });
   };
-  const begin = (chosen: Start | undefined): void => void start({ ...workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...name.trim() ? { name: name.trim() } : {}, ...chosen ? { start: chosen } : {} });
+  const begin = (chosen: Start | undefined): void => void start({ ...from && tree ? { do: "new_worktree", workspace: from.id, branch: planned.branch.trim(), ...planned.base.trim() && { base: planned.base.trim() } } : workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...(tree ? treeName(planned) : name).trim() ? { name: (tree ? treeName(planned) : name).trim() } : {}, ...chosen ? { start: chosen } : {} });
 
   return (
     <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => {
       event.preventDefault();
+      // one that is there is opened from its row, and not with Enter in the field of the folder
+      if (tree === "open") return;
       if (maybe) return void start(maybe);
       remember(AGENT, agent!);
       begin(agent ? { agent, ...allowed, ...runs } : undefined);
@@ -124,7 +132,14 @@ function Form({ pc, workspace, covered, earlier, children }: { pc: PcView; works
             {browsing ? <Browse pc={pc} at={folder} onPick={setFolder} />
               : known.length > 1 && <ul className="flex flex-wrap gap-2" aria-label={t.recentFolders}>{known.slice(0, 6).map((one) => <li key={one} className="min-w-0"><button type="button" title={one} aria-pressed={one === folder} className={CHOICE} onClick={() => setFolder(one)}><FolderIcon size={14} className="flex-none text-dim" /><span className="truncate">{nameOf(one)}</span></button></li>)}</ul>}
           </Field>}
-          <Field label={t.agent}>
+          {from && <Field label={treeWords.worktree}>
+            <div className="flex flex-wrap gap-2" role="group" aria-label={treeWords.worktree}>
+              {([["make", GitBranchPlus], ["open", FolderOpen]] as const).map(([how, Icon]) => <button key={how} type="button" aria-pressed={tree === how} className={CHOICE} onClick={() => { setTree(tree === how ? null : how); setState({}); }}><Icon size={16} />{treeWords[how]}</button>)}
+            </div>
+            {tree === "open" && <Trees pc={pc} workspace={from} onPick={(path) => void start({ do: "open_worktree", workspace: from.id, path })} />}
+          </Field>}
+          {tree === "make" && <TreeFields tree={planned} field={FIELD} onChange={(tree) => { plan(tree); setState({}); }} />}
+          {tree !== "open" && <><Field label={t.agent}>
             <div className="grid grid-cols-2 gap-2 wide:grid-cols-3" role="group" aria-label={t.agent}>
               {agents === null && <p className="col-span-full text-sm text-dim">{t.lookingForAgents}</p>}
               {agents?.map((one) => <button key={one.id} type="button" aria-pressed={one.id === agent} className={CHOICE} onClick={() => setPicked(one.id)}><Mark agent={one} tint="text-text" /><span className="truncate">{one.name}</span></button>)}
@@ -137,15 +152,15 @@ function Form({ pc, workspace, covered, earlier, children }: { pc: PcView; works
               <option value="">{WORDS.usual}</option>{one.permissions.map((each) => <option key={each} value={each}>{(WORDS.may as Record<string, string>)[each] ?? each}</option>)}
             </select>
             <p className="text-sm text-dim">{WORDS.once}</p>
-          </Field>}
-          {live && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && allowed })} />}
-          {takes && <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={80} placeholder={workspace ? undefined : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); setState({}); }} autoComplete="off" /></Field>}
+          </Field>}</>}
+          {live && !tree && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && allowed })} />}
+          {takes && !tree && <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={80} placeholder={workspace ? undefined : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); setState({}); }} autoComplete="off" /></Field>}
         </fieldset>
       </div>
       <footer className="flex-none border-t border-hair bg-chrome pb-safe">
         <div className="mx-auto flex max-w-176 items-center gap-3 px-safe-4 py-2.5">
-          <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? t.starting : failed ? <span className="text-blocked">{failed}</span> : !live && t.connection[pc.connection]}</p>
-          <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || (!folder && asks) || agent === null}>{maybe ? t.startAnyway : t.start}</button>
+          <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : t.starting : failed ? <span className="text-blocked">{failed}</span> : !live && t.connection[pc.connection]}</p>
+          {tree !== "open" && <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || (!folder && asks) || agent === null}>{maybe ? t.startAnyway : tree ? treeWords.create : t.start}</button>}
         </div>
       </footer>
     </form>

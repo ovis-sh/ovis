@@ -79,6 +79,53 @@ export const MENU_WAYS: Ways = {
     await until(() => new URL(page.url()).pathname === "/next/");
   } },
 
+  "a worktree is made and opened from the menu of its workspace, and its checkout deleted with its changes only when somebody says so twice": { ...PC, async walk({ page, pc, open }) {
+    const home = { kind: "workspace" as const, id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"], folder: "/home/me/shop", worktrees: "starts" as const };
+    const folder = "/home/me/.herdr/worktrees/shop/feat-refund-page", linked = { kind: "workspace" as const, id: "refund", name: "환불 화면", panes: ["refund"], tabs: ["refund-tab"], folder, worktrees: "deletes" as const };
+    pc.put({ ...home, repo: { id: "/home/me/shop/.git", linked: false } }, { ...linked, repo: { id: "/home/me/shop/.git", linked: true } });
+    pc.trees = [{ path: "/home/me/shop", branch: "main", open: "checkout" }, { path: folder, branch: "feat/refund-page", open: "refund" }, { path: "/home/me/old", branch: null, detached: true }, { path: "/home/me/lost", branch: "lost", gone: true }];
+    await open("/next/pane/pay");
+    const checkout = row(page, "workspace", "|checkout"), make = page.getByRole("button", { name: "Create worktree" }), field = (name: string): Locator => page.getByRole("textbox", { name, exact: true });
+    deepEqual(await menuOf(page, checkout), ["New tab with agent…", "Earlier sessions…", "Close group", "New worktree", "Open worktree…", "Collapse"]);
+    await entry(page, "New worktree").click();
+    await see(page.getByRole("heading", { name: "New worktree · checkout-api" }));
+    ok(/^worktree\/[a-z]+-[a-z]+-[0-9a-f]{4}$/.test(await field("Branch").inputValue()));
+    await field("Branch").fill("fix/pay twice");
+    equal(await field("Name").inputValue(), "fix-pay twice");
+    pc.refuses = "fatal: 'fix/pay twice' is not a valid branch name";
+    pc.because = "bad_branch";
+    await make.click();
+    await see(page.getByText("Git can't use this branch name."));
+    pc.refuses = null;
+    await field("Branch").fill("fix/pay");
+    await field("Start from").fill("v1.2");
+    await make.click();
+    await until(() => /\/pane\/new\d+/.test(page.url()));
+    deepEqual(pc.layouts.at(-1), { do: "new_worktree", workspace: "checkout", branch: "fix/pay", base: "v1.2", name: "fix-pay", start: { agent: "claude" } });
+    // from one of these to the other it is another form
+    await menuOf(page, checkout);
+    await entry(page, "New worktree").click();
+    await see(make);
+    await menuOf(page, checkout);
+    await entry(page, "Open worktree…").click();
+    await gone(make);
+    ok(await page.getByRole("button", { name: /^lost/ }).isDisabled());
+    equal(await page.getByRole("button", { name: /^main/ }).count(), 0);
+    await page.getByRole("button", { name: /^Detached HEAD/ }).click();
+    await until(() => pc.layouts.length === 3);
+    deepEqual(pc.layouts[2], { do: "open_worktree", workspace: "checkout", path: "/home/me/old" });
+    await open("/next/pane/refund");
+    pc.dirty.add("refund");
+    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["New tab with agent…", "Earlier sessions…", "Close workspace", "Delete worktree checkout…"]);
+    await entry(page, "Delete worktree checkout…").click();
+    await see(asks(page).getByText(`The folder at ${folder} is deleted`));
+    await asks(page).getByRole("button", { name: "Delete", exact: true }).click();
+    await see(asks(page).getByRole("alert"));
+    await asks(page).getByRole("button", { name: "Delete anyway" }).click();
+    await until(() => new URL(page.url()).pathname === "/next/");
+    deepEqual(pc.layouts.slice(3), [{ do: "delete_worktree", workspace: "refund", folder }, { do: "delete_worktree", workspace: "refund", folder, force: true }]);
+  } },
+
   "earlier sessions of a workspace, and new work on another PC, are one right click away": { ...PC, async walk({ page, open }) {
     await open("/next/pane/pay");
     await menuOf(page, row(page, "workspace", "|checkout"));
