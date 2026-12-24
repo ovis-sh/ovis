@@ -118,10 +118,11 @@ export const tabOf = ({ entities }: PcView, { id }: Pane): Tab | undefined => [.
 export const questionIn = ({ entities }: PcView, pane: string): Question | undefined =>
   [...entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane);
 export const tabsOf = (pc: PcView, workspace: Workspace): Tab[] => workspace.tabs.flatMap((id) => pc.entities.get(`tab:${id}`) as Tab | undefined ?? []);
-/** What is left beside `pane`, which ended: in its tab, or else in the next one or the one before, as they stood while it `was` there. undefined: nothing in its workspace. */
+/** What is left beside `pane`, which ended: in its tab, or else in the next one or the one before, as they stood while it `was` there, or in a newer one. undefined: nothing in its workspace. */
 export function besideOf(was: PcView, now: PcView, pane: string): string | undefined {
   const workspace = workspacesOf(was).find(({ panes }) => panes.includes(pane)), tabs = workspace ? tabsOf(was, workspace).map(({ shape }) => panesIn(shape)) : [];
-  const at = tabs.findIndex((panes) => panes.includes(pane)), left = [...tabs.slice(Math.max(0, at)), ...tabs.slice(0, Math.max(0, at)).reverse()].map((panes) => panes.filter((id) => paneOf(now, id)));
+  const at = Math.max(0, tabs.findIndex((panes) => panes.includes(pane))), newer = workspacesOf(now).find(({ id }) => id === workspace?.id)?.panes ?? [];
+  const left = [...tabs.slice(at), ...tabs.slice(0, at).reverse(), newer].map((panes) => panes.filter((id) => paneOf(now, id)));
   return lastOf(now.address, left.find((panes) => panes.length > 0) ?? []);
 }
 /** Where a window goes that was not told where: to the pane that was looked at last on this device, of those there are; where these screens are new to it, to the one today's showed last; else to the first agent of its own PC, or its first terminal. */
