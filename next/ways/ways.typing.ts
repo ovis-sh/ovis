@@ -117,7 +117,11 @@ async function type(page: Page, steps: readonly Step[]): Promise<void> {
   }
 }
 
-/** What real devices sent for a line, recorded on them and played again: the shell has to get that line. */
+/**
+ * What a keyboard sends for a line, played again: the shell has to get that line. Korean on a Mac and an iPad was recorded
+ * on them, and on an iPhone in its simulator; dictation and SwiftKey are as others have found them (THIRD_PARTY_NOTICES.md).
+ * What is composed on Android and on a PC goes through the browser's own input.
+ */
 export const TYPING_WAYS: Ways = Object.fromEntries(Object.entries(DEVICES).flatMap(([name, { types, ...on }]) => Object.entries(types).map(([what, [steps, line]]) => [`typed on ${name}: ${what}`, {
   ...on,
   walk: async ({ page, pc, open }) => {
