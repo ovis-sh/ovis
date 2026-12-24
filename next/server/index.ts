@@ -280,7 +280,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         const others = (shown: boolean): Far[] => searchParams.has("others") ? host?.others().map(({ id }) => far(id, shown ? "?usage" : "")) ?? [] : [];
         return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted }, others, writes, (look) => {
           const reader = searchParams.get("reader");
-          if (reader) readers.set(reader, look);
+          // a page that lost its stream begins another one, and the old one may not know yet
+          if (reader) { readers.get(reader)?.([]); readers.set(reader, look); }
           return () => { if (reader && readers.get(reader) === look) readers.delete(reader); };
         });
       }
