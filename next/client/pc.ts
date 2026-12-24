@@ -64,6 +64,8 @@ export class PcConnection {
       event: (said) => { this.#writings.opened(); this.#hear(said); },
       end: (answer) => {
         this.#writings.ended();
+        // an Ovis from before this client answers with its page: somebody went back to one
+        if (answer?.ok) return this.#lose(of.address, "update");
         const out = answer?.status === 401 || answer?.status === 403;
         for (const view of [...this.#known.values()]) {
           if (view.address === of.address && answer?.status === 409) this.#lose(view.address, "update");

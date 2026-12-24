@@ -27,6 +27,8 @@ export interface Shown {
   above: boolean;
   /** Marked by a finger: what, and where its ends are. */
   marks: { text: string; at: Handles | null } | null;
+  /** Marked by the mouse, which has copied it; not where `marks` has it. */
+  marked: string;
   /** The keys of the key bar that are held for the next one. */
   latch: ModifierLatch;
   /** What came of looking for a text. */
@@ -75,7 +77,7 @@ export class TerminalBox {
   readonly view: TerminalView;
   readonly line: TerminalConnection;
   readonly #finder: Finder;
-  #shown: Shown = { ready: false, grid: null, foreign: false, theirs: false, asked: false, wraps: settings.wide !== "original", question: null, above: false, marks: null, latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
+  #shown: Shown = { ready: false, grid: null, foreign: false, theirs: false, asked: false, wraps: settings.wide !== "original", question: null, above: false, marks: null, marked: "", latch: NO_MODIFIER_LATCH, found: null, copy: null, note: null, broken: false };
   #changed = new Set<() => void>();
   #off: (() => void)[] = [];
   /** The size of letters a person wants, and the one they have to be for a larger terminal to fit. */
@@ -111,7 +113,7 @@ export class TerminalBox {
       noKey: () => this.note(t.noKey),
       typed: (bytes, mouse) => this.#typed(bytes, mouse),
       link: opened.link,
-      marked: (text) => void this.copy(text),
+      marked: (text) => { if (!touch) this.#show({ marked: text }); void this.copy(text); },
       // the other way to copy takes the focus, in the middle of what somebody types: that is for a tap
       copies: (text) => { if (settings.copies) void (async () => navigator.clipboard.writeText(text))().catch(() => this.#show({ copy: text })); },
       secret: (question) => this.#show({ question }),
@@ -226,8 +228,6 @@ export class TerminalBox {
   get size(): number { return this.#wanted; }
   unmark(): void { this.view.mark(null); this.#look(); }
   async copy(text: string): Promise<void> {
-    // a finger held on an empty place marks a blank
-    if (!text) return;
     this.#show({ copy: null });
     const typing = document.activeElement === this.view.field, done = await copy(text);
     if (this.#closed) return;
@@ -357,7 +357,8 @@ export class TerminalBox {
   /** After something was drawn. */
   #look = (): void => {
     this.#finder.drawn();
-    const { above, marks } = this.#shown;
+    const { above, marks, marked } = this.#shown;
+    if (marked && this.view.markEnds === null) this.#show({ marked: "" });
     const text = touch ? this.view.marked() : "", now = this.opened.keeps ? this.view.behind > 0 : this.#up > 0;
     if (text || marks) this.#show({ above: now, marks: text ? { text: this.#marking ? "" : text, at: this.view.handles(this.box) } : null });
     else if (now !== above) this.#show({ above: now });

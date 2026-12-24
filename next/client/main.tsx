@@ -14,7 +14,7 @@ import { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { besideOf, inNeed, linkTo, ownOf, paneOf, Pcs, seenWith, toldBy, waitingAfter } from "./pcs.ts";
+import { besideOf, inNeed, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
@@ -23,8 +23,8 @@ import { PaneScreen, useChat, usePaneMenu } from "./screens/pane.tsx";
 import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
-import { FIRST_HERE, HOME, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
-import { language, t } from "./words.ts";
+import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
+import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
 import { say } from "./writing.ts";
 import { view } from "./workspaces.ts";
@@ -153,13 +153,17 @@ function followKeyboard(): void {
   fit();
 }
 
+/** What is only done where these screens and today's meet. It is here before it is needed: a PC that went back to an Ovis of before has it no more. */
+const withOld = () => import("./with-old.ts");
+/** Other parts read them while they are loaded, so none is fetched before. */
+const learned = learn();
 /** Without a chat on the screen it comes after the list, for the first tap on a row, and to be there while the PC is off. */
-const fetchChat = (): void => { useChat.get().catch(() => {}); };
+const fetchChat = (): void => { learned.then(useChat.get).catch(() => {}); };
 
 const root = createRoot(document.getElementById("root")!);
 async function start(): Promise<void> {
   document.documentElement.lang = language;
-  followTheme();
+  const themed = followTheme();
   followKeyboard();
   // an iPad, which may have an app in a window
   if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});
@@ -171,11 +175,11 @@ async function start(): Promise<void> {
     event.preventDefault();
     go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
   });
-  const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open()]);
-  const all = new Pcs(before, settings.usage);
+  const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);
+  const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 
-  let live = "", onIcon: number | undefined;
+  let live = "", found = false, leaving = false, onIcon: number | undefined;
   all.subscribe(() => {
     const pcs = all.views();
     read.follow(pcs);
@@ -183,9 +187,17 @@ async function start(): Promise<void> {
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); fetchChat(); }
-    const waiting = inNeed(pcs);
+    const waiting = inNeed(pcs), own = ownOf(pcs);
     // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
-    if (FIRST_HERE && SERVED && ownOf(pcs).connection === "signed_out") unlock();
+    if (FIRST_HERE && SERVED && own.connection === "signed_out") unlock();
+    // as the page found it: whoever closes the last one later is at work
+    if (!found && own.connection === "live" && !pcOf(own)?.problem) { found = true; if (FIRST_HERE && SERVED && !own.watch && workspacesOf(own).length === 0 && isOwn(pcIn(begun.slice(HOME.length)))) void withOld().then(({ guide }) => { guide(); }).catch(() => {}); }
+    if (SERVED && own.connection === "update" && !leaving) {
+      leaving = true;
+      // nothing more can be begun here, and what was typed into a terminal goes into its line
+      root.render(<p className="p-8 text-dim">{t.connection.connecting}</p>);
+      withOld().then(({ leave }) => leave(outbox, drafts)).catch(() => { location.replace("/"); });
+    }
     document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
     // the icon of the installed app says the same. Other windows write it too: one that has no list yet does not
     if (waiting !== onIcon && (now || onIcon !== undefined)) {
@@ -202,19 +214,22 @@ async function start(): Promise<void> {
   tellHere();
   void stayOn().catch((error: unknown) => { console.warn(error); });
 
+  const named = new URLSearchParams(location.search).get("ws");
+  if (named !== null) void withOld().then(({ follow }) => { follow(all, begun, named); }).catch((error: unknown) => { console.warn(error); });
   const news = new News(all, outbox);
   root.render(<StrictMode><Held as="page"><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other
 const opened = match("/pane/:pane", screenAt(location.href).slice(HOME.length));
 if (opened) { fetchChat(); askAhead(opened["pc"]!, opened["pane"]!); }
-start().catch((error: unknown) => { console.error(error); root.render(<Broke as="page" error={error} />); });
+start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come
-setTimeout(() => {
+void learned.then(() => setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
+  withOld().catch(() => {});
   for (const part of [useNote, useListMenu, usePaneMenu, useBroken]) part.want();
-}, navigator.serviceWorker?.controller ? 0 : 3_000);
+}, navigator.serviceWorker?.controller ? 0 : 3_000));
 // it keeps this page for a time without a connection
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(({ active }) => active?.postMessage({ keep: `${HOME}/` })).catch((error: unknown) => { console.warn(error); });

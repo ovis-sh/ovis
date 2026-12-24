@@ -6,7 +6,9 @@ import type { PcView } from "./pc.ts";
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })), window: globalThis });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
 const { troubleAt, troubleOf, words } = await import("./away.tsx");
-const { t } = await import("./words.ts");
+const said = await import("./words.ts");
+await said.learn();
+const { t } = said;
 
 const desk: Pc = { kind: "pc", name: "desk", runtime: "herdr", version: "1", problem: null, workspaces: [] };
 const view = (more: Partial<PcView> = {}, pc: Partial<Pc> = {}): PcView => ({ id: null, address: "", name: "desk", connection: "live", brief: false, entities: new Map([["pc", { ...desk, ...pc }]]), seen: 1, watch: false, ...more });

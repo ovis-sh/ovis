@@ -15,12 +15,15 @@ export interface Sent {
   what:
     | { kind: "answer"; question: Question; options: string[]; text: string | null }
     /** `after`: the newest entry of the chat when it was written. Its own entry comes later than that one. */
-    | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null };
+    /** `over`: the words in the line of the terminal that this one takes the place of. */
+    | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null; over?: string | undefined };
   /** `waiting`: for a connection. `expired`: an answer that found none in time. The others are the PC's words. */
   state: "sending" | "waiting" | "expired" | "delivered" | "gone" | "refused" | "unclear";
   /** It may have arrived already, though no answer to it did: a connection can end between the two. */
   unsure?: boolean;
   why?: Extract<Receipt, { result: "refused" }>["why"];
+  /** The words that stood in that line, where a message can take their place. */
+  draft?: string | undefined;
   /** Of a message: its conversation and the entry it was there, once the record had it. Somebody may take it back there later. */
   entry?: string;
   settled?: number;
@@ -37,7 +40,7 @@ const REMEMBERED_MS = 7 * 24 * 60 * 60_000;
 /** What is pasted and too long for a box becomes such a file. */
 export const PASTED = /^pasted-text(?:-\d+)?\.txt$/;
 
-export const isOpen = ({ state }: Sent): boolean => state === "sending" || state === "waiting";
+export const isOpen = ({ state }: Pick<Sent, "state">): boolean => state === "sending" || state === "waiting";
 /** It did not arrive, or nobody knows: something a person has to be told. */
 export const isTrouble = ({ state }: Sent): boolean => state === "expired" || state === "gone" || state === "refused" || state === "unclear";
 
@@ -53,6 +56,8 @@ export class Outbox {
   #wake = new Set<() => void>();
   /** Those not written down yet, which reading what is written would lose. */
   #writing = new Set<string>();
+  /** Those that could not be written down: only this page has them. */
+  #loose = new Set<string>();
 
   static async open(): Promise<Outbox> {
     const outbox = new Outbox();
@@ -74,7 +79,7 @@ export class Outbox {
     this.#tell();
     // on its way only once it is written down, or a page that dies now would forget it
     this.#writing.add(sent.request);
-    return (isKept(sent) ? keep(`sent:${sent.request}`, sent) : Promise.resolve(true)).then((kept) => { this.#writing.delete(sent.request); this.#work(); if (!kept) return this.#settled(sent.request); });
+    return (isKept(sent) ? keep(`sent:${sent.request}`, sent) : Promise.resolve(true)).then((kept) => { this.#writing.delete(sent.request); if (!kept) this.#loose.add(sent.request); this.#work(); if (!kept) return this.#settled(sent.request); });
   }
 
   #settled(request: string): Promise<void> {
@@ -90,6 +95,17 @@ export class Outbox {
     void keep(`sent:${request}`, undefined);
     this.#tell();
   }
+  /** Takes one back for good, and says whether it is this tab's to go on with: not where another was first, or where it stays kept and is handed over later all the same. */
+  async take(request: string): Promise<boolean> {
+    let there = false;
+    const done = await keep(`sent:${request}`, undefined, (now) => there = now !== undefined && isOpen(now as Sent));
+    this.#items = this.#items.filter((sent) => sent.request !== request);
+    this.#tell();
+    // what another tab knows to have arrived is shown so
+    if (done && !there) void this.#read();
+    // asked last: it may have turned out only now that there is no room to write it down
+    return done && there || this.#loose.delete(request);
+  }
 
   /** The record has it, as this `entry`. */
   recorded({ request, settled }: Sent, entry: string): void { void this.#settle(request, { state: "delivered", entry, settled: settled! }); }
@@ -102,7 +118,7 @@ export class Outbox {
     for (const [request, { settled }] of all) if (settled && now - settled > REMEMBERED_MS) { all.delete(request); void keep(`sent:${request}`, undefined); }
     // what this tab knows to be settled stays so, whatever it read meanwhile
     const settled = new Map(this.#items.filter((sent) => !isOpen(sent)).map((sent) => [sent.request, sent]));
-    const unwritten = this.#items.filter((sent) => (this.#writing.has(sent.request) || !isKept(sent)) && !all.has(sent.request));
+    const unwritten = this.#items.filter((sent) => (this.#writing.has(sent.request) || this.#loose.has(sent.request) || !isKept(sent)) && !all.has(sent.request));
     // unless another has seen it in the record since
     const known = (sent: Sent, own = settled.get(sent.request)): Sent => own && (own.entry !== undefined || sent.entry === undefined) ? own : sent;
     this.#items = [...[...all.values()].map((sent) => known(sent)), ...unwritten].sort((a, b) => a.made - b.made);
@@ -136,7 +152,7 @@ export class Outbox {
       const receipt = await ask(sent, open, () => { unsure = false; }).catch(() => null);
       // it was not done now, but an earlier try may have been
       if (receipt?.result === "refused" && receipt.why === "failed" && this.#items.find((item) => item.request === request)?.unsure) return this.#settle(request, { state: "unclear" });
-      if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why } : {} });
+      if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : {} });
       if (!open()) return;
       this.#change(request, { state: "waiting", ...unsure ? { unsure } : {} });
       await new Promise<void>((resolve) => {
@@ -154,6 +170,9 @@ export class Outbox {
   }
 }
 
+/** By `address|pane`, the last stop from here, unless its answer was lost. What it put back into the line of the terminal comes into the box, and what goes there after it takes its place. */
+export const stops = new Map<string, string>();
+
 /** Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called when it surely did not arrive. */
 async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
@@ -168,7 +187,7 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
   if (!open()) { never(); return null; }
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
     ? { request, question: what.question.id, options: what.options, text: what.text, screen: what.question.screen?.id }
-    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }) => path) });
+    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }) => path), over: what.over, stop: stops.get(`${address}|${pane}`) });
   if (!receipt) never();
   return receipt;
 }
