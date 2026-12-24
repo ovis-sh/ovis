@@ -10,6 +10,13 @@ export const useMenu = later(() => import("./menu.tsx"));
 /** One thing a menu does: go somewhere, with `replace` as to another face of the same place, or `act`. */
 export interface Choice { icon: ComponentType<{ size?: number; className?: string }>; label: string; hint?: string; /** Whether it is the one of several that holds now. */ on?: boolean; /** Another part of the menu begins with it, under this name if it has one. */ part?: string; /** The key that does it too. */ keys?: string | undefined; href?: string; replace?: boolean; act?: () => void; /** What there is to choose from then, in place of these. */ into?: { title: string; choices: readonly Choice[] }; /** It ends something. */ ends?: true; /** What it is counted as. */ uses?: { "data-use": string } | false }
 
+/** The entries of each part of a menu; its first one has the name. */
+export const partsOf = (choices: readonly Choice[]): (readonly [Choice, ...Choice[]])[] => choices.reduce<[Choice, ...Choice[]][]>((parts, choice) => {
+  const last = parts.at(-1);
+  if (!last || choice.part !== undefined) parts.push([choice]); else last.push(choice);
+  return parts;
+}, []);
+
 /** A button with a list of things to do: a menu at the button with a mouse, a sheet from below on a phone. */
 export const More = (props: MoreProps) => useNarrow() ? <OnPhone {...props} /> : <OnPc {...props} />;
 

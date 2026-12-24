@@ -1,14 +1,20 @@
 import { Menu } from "@base-ui/react/menu";
 import { Fragment, type MouseEvent, type ReactElement, type ReactNode, useState } from "react";
-import type { Choice } from "./more.tsx";
+import { type Choice, partsOf } from "./more.tsx";
 
 const POPUP = "max-h-(--available-height) max-w-96 min-w-52 overflow-y-auto rounded-lg border border-hair-strong bg-pop p-1 shadow-menu outline-none";
 
 interface Rows { choices: readonly Choice[]; row: string; inside: (choice: Choice) => ReactNode }
-const Items = ({ choices, row, inside }: Rows) => choices.map((choice, at) => <Fragment key={`${at} ${choice.label}`}>
-  {choice.part !== undefined && at > 0 && <Menu.Separator className="-mx-1 my-1 h-px bg-hair" />}{choice.part && <p className="px-2 pt-1.5 pb-1 text-xs text-dim">{choice.part}</p>}
-  <Menu.Item closeOnClick={!choice.into} className={`${row} min-h-8.5 touch:min-h-11 gap-2 text-sm data-highlighted:bg-hover`} {...choice.uses} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Menu.Item>
-</Fragment>);
+const Items = ({ choices, row, inside }: Rows) => partsOf(choices).map((those, at) => {
+  const name = those[0].part, Part = name ? Menu.Group : Fragment;
+  return <Fragment key={at}>
+    {at > 0 && <Menu.Separator className="-mx-1 my-1 h-px bg-hair" />}
+    <Part>
+      {name && <Menu.GroupLabel className="px-2 pt-1.5 pb-1 text-xs text-dim">{name}</Menu.GroupLabel>}
+      {those.map((choice, index) => <Menu.Item key={`${index} ${choice.label}`} closeOnClick={!choice.into} className={`${row} min-h-8.5 touch:min-h-11 gap-2 text-sm data-highlighted:bg-hover`} {...choice.uses} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Menu.Item>)}
+    </Part>
+  </Fragment>;
+});
 
 /** A moment later: Base UI looks first what had the focus, and what the menu began gives it back to that. */
 const first = (menu: HTMLElement | null): void => { requestAnimationFrame(() => menu?.querySelector<HTMLElement>("[role=menuitem]")?.focus()); };
