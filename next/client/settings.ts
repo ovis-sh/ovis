@@ -54,6 +54,12 @@ export const settings = {
   chatFontSize: typeof size === "number" && size >= 9 && size <= 40 ? size : null,
 };
 
+/** The pane of the PC `id` that somebody had open last in the old client, on this device. */
+export function lastOpen(id: string): string | undefined {
+  const kept = saved("ovis:last-viewed-pane");
+  return Array.isArray(kept) ? kept.find((entry): entry is [string, string] => Array.isArray(entry) && entry[0] === `pc:${id}:${id}` && typeof entry[1] === "string")?.[1] : undefined;
+}
+
 /** The themes that are only dark or only light. Somebody can choose one for the other as well, and then has it as it is. */
 const ONE_SIDED: Readonly<Record<string, "dark" | "light">> = { "catppuccin-latte": "light", "tokyo-night": "dark", "tokyo-night-day": "light" };
 

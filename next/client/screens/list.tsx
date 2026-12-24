@@ -13,7 +13,7 @@ import { isAway, isOn, linkTo, ownOf, panesOf as panesNow, pcOf, shownOf, tabOf,
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { recall, remember } from "../remember.ts";
-import { saved } from "../settings.ts";
+import { lastOpen, saved } from "../settings.ts";
 import { Usage } from "../usage.tsx";
 import { fetch, HOME, today } from "../way.ts";
 import { use, used } from "../used.ts";
@@ -229,9 +229,11 @@ function Whereabouts({ pc, away, watch }: { pc: PcView; away: boolean; /** This 
     if (!taken) setAsked("refused");
   };
   const why = !away ? now?.problem && t.runtimeSilent(now.runtime) : update === "runs" ? t.updatesOvis : connection === "update" && (update === "failed" || asked === "refused") ? t.notUpdated : t.connection[connection];
-  return <div role="status" className="flex items-center gap-2 pr-2 pb-1 pl-8.5 text-xs text-dim empty:hidden">
-    {why && <p className="min-w-0 flex-1">{why}{away && (connection === "lost" || connection === "off") && seen !== null && ` · ${t.lastSeen(clock(seen))}`}</p>}
-    {away && !watch && connection === "update" && update && update !== "runs" && <button type="button" aria-disabled={asked === "asks"} className="min-h-7 flex-none rounded-md border border-line-strong px-2 font-medium text-strong hover:bg-hover aria-disabled:opacity-50 touch:min-h-11" onClick={() => { if (asked !== "asks") void ask(); }}>{t.updateOvis}</button>}
+  const old = away && connection === "update";
+  return <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-2 pb-1 pl-8.5 text-xs text-dim empty:hidden">
+    {why && <p className={old ? "w-full" : "min-w-0 flex-1"}>{why}{away && (connection === "lost" || connection === "off") && seen !== null && ` · ${t.lastSeen(clock(seen))}`}</p>}
+    {old && !watch && update && update !== "runs" && <button type="button" aria-disabled={asked === "asks"} className="min-h-7 flex-none rounded-md border border-line-strong px-2 font-medium text-strong hover:bg-hover aria-disabled:opacity-50 touch:min-h-11" onClick={() => { if (asked !== "asks") void ask(); }}>{t.updateOvis}</button>}
+    {/* it shows that PC still, with what somebody had open there last */ old && <a className="flex-none py-1 text-accent touch:py-3" href={today(pc.address, lastOpen(id!))}>{t.openInOld}</a>}
   </div>;
 }
 
