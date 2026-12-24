@@ -30,11 +30,11 @@ const ASK_MS = 20_000, KEPT_MS = 10 * 60_000, MISSED_MS = 30_000;
 export async function askProgram<T>(argv: readonly string[], input: string, read: (line: any) => T | undefined): Promise<T | null> {
   let child: Bun.Subprocess<"pipe", "pipe", "ignore">;
   // a group of its own, as some start the real program below themselves
-  try { child = Bun.spawn([...argv], { cwd: homedir(), stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true, windowsHide: true }); } catch { return null; }
+  try { child = Bun.spawn([...argv], { cwd: homedir(), env: process.env, stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true, windowsHide: true }); } catch { return null; }
   const end = (): void => { try { process.kill(process.platform === "win32" ? child.pid : -child.pid, "SIGKILL"); } catch { /* it has ended */ } };
   const over = setTimeout(end, ASK_MS);
   try {
-    child.stdin.write(input);
+    void child.stdin.write(input);
     await child.stdin.flush();
     let text = "";
     for await (const part of child.stdout.pipeThrough(new TextDecoderStream())) {

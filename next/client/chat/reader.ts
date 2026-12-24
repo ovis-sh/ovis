@@ -1,4 +1,4 @@
-import { Chat, Detail, Entry, known } from "../../protocol/v1.ts";
+import { Chat, Detail, Entry, known, type Runs } from "../../protocol/v1.ts";
 import { keep, kept, keptUnder } from "../kept.ts";
 
 /** What is known of a pane's conversation. */
@@ -10,6 +10,9 @@ export interface ChatView {
   /** Where older ones end; null at the beginning. */
   before: string | null;
   after: string | null;
+  /** What the program runs, as far as anything said it. */
+  runs?: Runs | undefined;
+  changes?: true | undefined;
 }
 
 /** So many entries of so many chats are kept on the device. */
@@ -47,9 +50,8 @@ export class ChatReader {
     return this.#turn(async () => {
       const now = this.#view;
       const chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {});
-      const { from, conversation, after } = chat;
-      this.#show(chat.fresh || !now ? { from, conversation, entries: chat.entries, before: chat.before, after }
-        : { ...now, entries: joined(now.entries, chat.entries), after });
+      this.#show(chat.fresh || !now ? this.#anew(chat)
+        : { ...now, entries: joined(now.entries, chat.entries), after: chat.after, runs: { ...now.runs, ...chat.runs }, changes: chat.changes });
       await this.#keep();
     });
   }
@@ -61,7 +63,7 @@ export class ChatReader {
       if (!now?.conversation || now.before === null) return;
       const chat = await this.#ask({ conversation: now.conversation, before: now.before });
       // the pane went on to another conversation meanwhile
-      if (chat.fresh) { const { from, conversation, entries, before, after } = chat; this.#show({ from, conversation, entries, before, after }); return this.#keep(); }
+      if (chat.fresh) { this.#show(this.#anew(chat)); return this.#keep(); }
       const have = new Set(now.entries.map(({ id }) => id));
       this.#show({ ...now, entries: [...chat.entries.filter(({ id }) => !have.has(id)), ...now.entries], before: chat.before });
     });
@@ -73,6 +75,12 @@ export class ChatReader {
     if (!answer.ok) throw new Error(`${answer.status}`);
     return Detail.parse(await answer.json()).text;
   };
+
+  #anew({ from, conversation, entries, before, after, runs, changes }: Chat): ChatView {
+    // a terminal does not always show what the program runs
+    const same = changes && this.#view?.conversation === conversation ? this.#view.runs : undefined;
+    return { from, conversation, entries, before, after, runs: { ...same, ...runs }, changes };
+  }
 
   get #key(): string { return `chat:${this.address}|${this.pane}`; }
 

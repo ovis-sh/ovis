@@ -2,6 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { addressOf, linkToFile } from "../box/files.ts";
 import { Card } from "../card.tsx";
 import { Composer } from "../composer.tsx";
+import { useModel } from "../model.tsx";
 import { answerTo } from "../news.ts";
 import type { Sent } from "../outbox.ts";
 import { linkTo, questionIn } from "../pcs.ts";
@@ -18,7 +19,9 @@ export function Chat({ pc, pane, outbox, drafts }: FaceProps) {
   const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
-  const question = questionIn(pc, pane.id);
+  const model = useModel(address, pane, reader), asks = questionIn(pc, pane.id);
+  // what its program asks about a change made here its PC answers itself
+  const question = model.changing ? undefined : asks;
   const box = useCallback((named: string, whole?: boolean): string => (whole ? linkToFile : addressOf)(pc, pane.id, named), [address, pane.id]);
   const act = useMemo((): Acts => ({
     forget: ({ request }) => outbox.forget(request),
@@ -34,7 +37,7 @@ export function Chat({ pc, pane, outbox, drafts }: FaceProps) {
       {question && <Card key={question.id} question={question} sent={answered} answer={answer} watch={pc.watch} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
-      {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} drafts={drafts} draftKey={draftKey} asked={question && { question, answered, answer }}
+      {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }}
         send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
     </BoxAddress.Provider>
   );
