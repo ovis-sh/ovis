@@ -46,7 +46,7 @@ export const Pc = z.object({
   /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
   usage: z.optional(z.nullable(z.boolean())),
   stopped: z.optional(Stopped),
-  /** What somebody chose there for all their devices, by the names today's settings have. What nobody chose is not among it. */
+  /** What somebody chose there for all their devices, by the names today's settings have, under which a device keeps it. What nobody chose is not among it. */
   settings: z.optional(z.record(z.string(), z.unknown())),
 });
 export type Pc = z.infer<typeof Pc>;

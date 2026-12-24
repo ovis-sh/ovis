@@ -1893,33 +1893,54 @@ export const WAYS: Ways = {
     await goesOn({});
   } },
 
-  "an agent starts as it was chosen on its PC, on a phone that never saw those settings and on one that has others": { async walk({ page, pc, pcs, open }) {
-    const mini = pcs.get("mini")!, may = page.getByRole("combobox", { name: "Permissions" }), start = page.getByRole("button", { name: "Start", exact: true });
-    const chosen = (of: ScriptedPc, settings: NonNullable<Pc["settings"]>): void => { of.put({ ...of.entities.get("pc") as Pc, settings }); }, starts = async (of: ScriptedPc, start: Start) => { await until(() => (of.layouts.at(-1) as { start?: Start } | undefined)?.start?.agent === start.agent); deepEqual((of.layouts.at(-1) as { start?: Start }).start, start); };
-    mini.agents = [...pc.agents];
-    chosen(pc, { claudeLaunchMode: "plan", claudeLaunchModel: "haiku", agentPermissions: {} });
+  "an agent starts as it was chosen on the PC, on a phone that never saw those settings and on one that has others": { async walk({ page, pc, pcs, open }) {
+    const mini = pcs.get("mini")!, may = page.getByRole("combobox", { name: "Permissions" }), start = page.getByRole("button", { name: "Start", exact: true }), claude = page.getByRole("button", { name: "Claude Code" }), codex = page.getByRole("button", { name: "Codex" });
+    const chosen = (of: ScriptedPc, settings: NonNullable<Pc["settings"]>): void => { of.put({ ...of.entities.get("pc") as Pc, settings }); }, startOf = (change: unknown) => (change as { start?: Start } | undefined)?.start;
+    const starts = async (of: ScriptedPc, start: Start) => { await until(() => startOf(of.layouts.at(-1))?.agent === start.agent); deepEqual(startOf(of.layouts.at(-1)), start); of.layouts.length = 0; };
+    const [first, second, ...others] = pc.agents;
+    pc.agents = mini.agents = [first!, { ...second!, permissions: ["readOnly", "fullAccess"] }, ...others];
+    chosen(pc, { claudeLaunchMode: "plan", claudeLaunchModel: "haiku", codexLaunchMode: "readOnly" });
     await open("/next/new");
     await see(page.getByText("Starts with haiku, as in your settings."));
     equal(await may.inputValue(), "plan");
-    // somebody chooses otherwise there while the form is open here
-    chosen(pc, { claudeLaunchMode: "acceptEdits" });
+    // what may have begun is not begun once more as the settings said before
+    pc.loseNext = 1;
+    await start.tap();
+    await see(page.getByRole("button", { name: "Start all the same" }));
+    chosen(pc, { claudeLaunchMode: "acceptEdits", claudeLaunchModel: "", codexLaunchMode: "readOnly" });
     await until(async () => await may.inputValue() === "acceptEdits");
+    pc.layouts.length = 0;
     await start.tap();
     await starts(pc, { agent: "claude", permission: "acceptEdits" });
 
-    // what this phone still has from before gives way, but for what nobody chose on a PC
-    await page.addInitScript(`localStorage.setItem("ovis:settings", '{"claudeLaunchMode":"bypassPermissions","claudeLaunchEffort":"high"}')`);
-    await open("/next/new");
-    await see(page.getByText("Starts with high, as in your settings."));
-    equal(await may.inputValue(), "acceptEdits");
+    // what is chosen this once for an agent goes with its conversation, whatever another one starts with
+    await open("/next/new/checkout");
+    await claude.tap();
+    await may.selectOption("Plan");
+    await codex.tap();
+    equal(await may.inputValue(), "readOnly");
+    await page.getByRole("button", { name: /결제 화면의 느린 첫 그림/ }).tap();
+    await starts(pc, { agent: "claude", resume: "c3d9", permission: "plan" });
 
-    // another PC has a word of its own, and where it has none that of the page's PC holds there too
-    await page.getByRole("button", { name: "맥미니" }).tap();
-    equal(await may.inputValue(), "acceptEdits");
-    chosen(mini, { claudeLaunchMode: "default" });
+    // changed on this phone since, in today's client, and the PC has not heard of it; until it says something else itself
+    await page.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings")), claudeLaunchMode: "plan" }))`);
+    await open("/next/new");
+    await claude.tap();
+    await see(may);
+    equal(await may.inputValue(), "plan");
+    chosen(pc, { claudeLaunchMode: "default", claudeLaunchModel: "", codexLaunchMode: "readOnly" });
     await until(async () => await may.inputValue() === "");
+
+    // on another PC the settings of this one hold, and what nobody chose in them is as that one was told
+    chosen(mini, { claudeLaunchMode: "bypassPermissions", claudeLaunchModel: "opus", claudeLaunchEffort: "high", codexLaunchMode: "fullAccess", codexLaunchModel: "gpt" });
+    await page.getByRole("button", { name: "맥미니" }).tap();
+    await see(may);
+    equal(await may.inputValue(), "");
+    await codex.tap();
+    await see(page.getByText("Starts with gpt, as in your settings."));
+    equal(await may.inputValue(), "readOnly");
     await start.tap();
-    await starts(mini, { agent: "claude", effort: "high" });
+    await starts(mini, { agent: "codex", permission: "readOnly", model: "gpt" });
   } },
 
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {

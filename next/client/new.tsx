@@ -73,13 +73,17 @@ function Form({ pc, own, workspace, covered, earlier, children }: { pc: PcView; 
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
   const [state, setState] = useState<{ sending?: true; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>({});
-  const { pane: made = null, failed, maybe } = state, starting = state.sending || (made !== null && pc.connection === "live"), stands = made !== null && paneOf(pc, made) !== undefined;
+  const { pane: made = null, failed } = state, starting = state.sending || (made !== null && pc.connection === "live"), stands = made !== null && paneOf(pc, made) !== undefined;
   const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, pickFolder), setPicked = choose(agent, pickAgent);
-  /** What an agent is started with: as in the settings, but for what was chosen here, and only what this PC knows of it. The word of the PC it runs on goes before that of the PC of this page. */
-  const kept = startsWith(agent ?? "", [pc, own].map((one) => pcOf(one)?.settings)), one = agents?.find(({ id }) => id === agent), permission = may?.agent === agent ? may!.permission : kept.permission;
-  const allowed: Pick<Start, "permission"> = one?.permissions?.includes(permission) ? { permission } : {};
+  /** What an agent is started with: as in the settings, but for what was chosen here, and only what this PC knows of it. */
+  const kept = startsWith(agent ?? "", pcOf(own)?.settings, pcOf(pc)?.settings), one = agents?.find(({ id }) => id === agent);
+  const permits = (id: string | null, permission: string): Pick<Start, "permission"> => agents?.find((one) => one.id === id)?.permissions?.includes(permission) ? { permission } : {};
+  const allowed = permits(agent, may?.agent === agent ? may!.permission : kept.permission);
   // a conversation that is gone on with keeps its own, unless somebody chose here what it may do
   const runs = { ...takes && LaunchModel.safeParse(kept.model).success && { model: kept.model }, ...one?.efforts?.includes(kept.effort) && { effort: kept.effort } };
+  // nor is it begun as the settings said before, where somebody chose otherwise in them since
+  const asked = state.maybe && "start" in state.maybe ? state.maybe.start : undefined, now: Partial<Start> = { ...allowed, ...runs };
+  const maybe = !asked || asked.resume !== undefined || (["permission", "model", "effort"] as const).every((name) => asked[name] === now[name]) ? state.maybe : undefined;
   // the terminal is shown as soon as the PC tells of it, but not to somebody who has left: they find it in the list
   useEffect(() => { if (made !== null && covered) { setState({}); setMay(null); setName(""); } else if (stands) go(linkTo(pc, made!, state.agent ? agentsFace() : undefined), true); });
   // one that ended at once is never told of
@@ -138,14 +142,14 @@ function Form({ pc, own, workspace, covered, earlier, children }: { pc: PcView; 
             </select>
             <p className="text-sm text-dim">{WORDS.once}</p>
           </Field>}
-          {live && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && allowed })} />}
+          {live && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && permits(agent.id, may.permission) })} />}
           {takes && <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={80} placeholder={workspace ? undefined : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); setState({}); }} autoComplete="off" /></Field>}
         </fieldset>
       </div>
       <footer className="flex-none border-t border-hair bg-chrome pb-safe">
         <div className="mx-auto flex max-w-176 items-center gap-3 px-safe-4 py-2.5">
           <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? t.starting : failed ? <span className="text-blocked">{failed}</span> : !live && t.connection[pc.connection]}</p>
-          <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || (!folder && asks) || agent === null}>{maybe ? t.startAnyway : t.start}</button>
+          <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || /* its settings are not known yet */ own.connection === "connecting" || (!folder && asks) || agent === null}>{maybe ? t.startAnyway : t.start}</button>
         </div>
       </footer>
     </form>
