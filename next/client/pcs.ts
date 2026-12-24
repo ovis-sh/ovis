@@ -133,7 +133,8 @@ export function besideOf(was: PcView, now: PcView, pane: string): string | undef
 }
 /** Where a window goes that was not told where: to the pane that was looked at last on this device, of those there are; where these screens are new to it, to the one today's showed last; else to the first agent of its own PC, or its first terminal. */
 export function lastLooked(pcs: readonly PcView[]): string | undefined {
-  const page = ownOf(pcs), shown = shownOf(pcs), on = shown.filter((pc) => !isAway(pcs, pc));
+  // the page's own PC comes back first, and says a moment later how the others do
+  const page = ownOf(pcs), shown = shownOf(pcs), on = shown.filter((pc) => !isAway(pcs, pc) || (pc.connection === "lost" && page.connection === "live"));
   // on app.ovis.sh somebody chose this PC: a pane of another one is not to stand in its place
   const all = (reached ? [page] : on.length > 0 ? on : shown).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), own = all.filter(({ pc }) => pc === page);
   const seen = viewed().map((key) => all.find(({ pc, pane }) => key === `${pc.address}|${pane.id}`)).find(Boolean);
