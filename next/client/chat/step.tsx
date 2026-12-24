@@ -3,7 +3,6 @@ import { Fragment, type ReactNode, useContext, useEffect, useRef, useState } fro
 import type { Detail } from "../../protocol/v1.ts";
 import { withoutPart } from "../box/files.ts";
 import { t } from "../words.ts";
-import { inChat } from "./words.ts";
 import { copy } from "../copy.ts";
 import { Drawing, isDrawing } from "./drawing.tsx";
 import { BoxAddress } from "./markdown.tsx";
@@ -32,7 +31,7 @@ function Folded({ many, size, children }: { many: number; /** All of it in lette
   const [open, setOpen] = useState(false), long = many > LONG || size > 6_000, box = useRef<HTMLDivElement>(null);
   const fold = (): void => { setOpen(!open); if (open) upTo(box.current!); };
   return <div ref={box} className="flow-root">{children(open || !long)}
-    {long && <button type="button" className="block min-h-8.5 w-full border-t border-line px-3 text-left font-mono text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? inChat.showLess : many > LONG ? inChat.allLines(many) : words.allSigns(size)}</button>}
+    {long && <button type="button" className="block min-h-8.5 w-full border-t border-line px-3 text-left font-mono text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : many > LONG ? t.allLines(many) : words.allSigns(size)}</button>}
   </div>;
 }
 /** A text by its lines, the first of them where it is long. */
@@ -119,6 +118,6 @@ function given(input: Given, summary: string): { shown: ReactNode; change?: bool
 /** All of one step: what the tool was given, and what it answered. A change that went well says all there is. */
 export function Step({ detail: { given: input, answer }, ok, summary }: { detail: Detail; ok: boolean | null; summary: string }) {
   const { shown, change } = given(input, summary), said = answer?.trim() && !(change && ok) ? answer : null;
-  if (!shown && said === null) return <p className="px-3 pb-2 text-xs text-dim">{inChat.nothingMore}</p>;
+  if (!shown && said === null) return <p className="px-3 pb-2 text-xs text-dim">{t.nothingMore}</p>;
   return <div className="mb-2 divide-y divide-hair overflow-hidden rounded-md border border-hair-strong bg-code font-mono text-xs/normal">{shown}{said !== null && <Long text={said} />}</div>;
 }

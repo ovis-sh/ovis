@@ -8,7 +8,6 @@ import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { useNow } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { spent, t } from "../words.ts";
-import { inChat } from "./words.ts";
 import { BoxAddress, Markdown } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
 import type { ChatReader } from "./reader.ts";
@@ -39,7 +38,7 @@ export const RowView = memo(function RowView({ row, live = null, reader, act }: 
     </>;
     case "text": return <div className="says"><Markdown text={entry.text} /></div>;
     case "note": return <NoteRow note={entry} />;
-    case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{inChat.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
+    case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
   }
 }, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && same(a.row, b.row));
 
@@ -78,7 +77,7 @@ function Said({ text }: { text: string }) {
   const fold = (): void => { setOpen(!open); if (open) upTo(words.current!); };
   return <>
     <div ref={words} className={`says ${long && !open ? `-ml-4 max-h-[calc(12*1.65*var(--chat-size))] overflow-hidden pl-4 ${cut ? "[-webkit-mask-image:linear-gradient(#000_calc(100%-1.65*var(--chat-size)),transparent)] [mask-image:linear-gradient(#000_calc(100%-1.65*var(--chat-size)),transparent)]" : ""}` : ""}`}><Markdown text={text} /></div>
-    {(open || (long && cut)) && <button type="button" className="-mr-1 mt-1 ml-auto block min-h-5 rounded-sm px-1 text-xs text-dim hover:bg-hover hover:text-strong touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? inChat.showLess : inChat.wholeMessage}</button>}
+    {(open || (long && cut)) && <button type="button" className="-mr-1 mt-1 ml-auto block min-h-5 rounded-sm px-1 text-xs text-dim hover:bg-hover hover:text-strong touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : t.wholeMessage}</button>}
   </>;
 }
 
@@ -105,7 +104,7 @@ function Files({ names, of = {}, open = false }: { names: readonly string[]; of?
 
 /** A tool in the words of a person: what it did or, while the agent is at it, does, where that is plain from its name. One that waits for a yes did nothing yet: it has only its name. */
 function told({ name, ok }: Tool, working: boolean): { icon: LucideIcon; tint: string; words: string } {
-  const kind = kindOf(name), called = { edit: name, write: name, read: name, command: name }, said = ok !== null ? inChat.did : working ? inChat.does : called;
+  const kind = kindOf(name), called = { edit: name, write: name, read: name, command: name }, said = ok !== null ? t.did : working ? t.does : called;
   if (kind === "edit") return { icon: FilePenLine, tint: "text-accent", words: /write|create/i.test(name) ? said.write : said.edit };
   if (kind === "command") return { icon: SquareTerminal, tint: "text-accent", words: said.command };
   if (kind === "read") return /read|view/i.test(name) ? { icon: FileText, tint: "", words: said.read } : { icon: Search, tint: "", words: name };
@@ -140,7 +139,7 @@ const Turning = () => <i className="flex-none animate-[spin_1.6s_steps(8)_infini
 export function Working({ since, tool, counts }: { since: number | undefined; tool?: Tool | undefined; counts?: string }) {
   const step = tool && told(tool, true);
   return <>
-    <Billowing /><b className="shines flex-none font-medium text-text">{inChat.workingNow}</b>
+    <Billowing /><b className="shines flex-none font-medium text-text">{t.workingNow}</b>
     {step && <span className="flex min-w-0 items-center gap-1.5 text-xs text-text">· {tool.ok === null ? <Turning /> : <step.icon size={13} className={`flex-none ${step.tint}`} />}<span className="truncate">{step.words} <Given tool={tool} /></span></span>}
     {since !== undefined && <Elapsed since={since} />}
     {counts && <span className="truncate max-wide:hidden">· {counts}</span>}
@@ -151,18 +150,18 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
   const [open, setOpen] = useState(false);
   const tools = work.entries.filter((entry): entry is Tool => entry.type === "tool");
   const count = (kind: Kind): number => tools.filter(({ name }) => kindOf(name) === kind).length;
-  const failed = tools.filter(({ ok }) => ok === false).length, time = work.took === null ? inChat.worked : inChat.workedFor(spent(work.took));
-  const counts = ([["edit", inChat.edits], ["read", inChat.reads], ["command", inChat.commands], ["other", inChat.tools]] as const).flatMap(([kind, say]) => count(kind) > 0 ? [say(count(kind))] : []);
+  const failed = tools.filter(({ ok }) => ok === false).length, time = work.took === null ? t.worked : t.workedFor(spent(work.took));
+  const counts = ([["edit", t.edits], ["read", t.reads], ["command", t.commands], ["other", t.tools]] as const).flatMap(([kind, say]) => count(kind) > 0 ? [say(count(kind))] : []);
   return (
     <div className="work">
       <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />
         {live?.status === "working" ? <Working since={live.since} tool={tools.findLast(({ ok }) => ok === null) ?? tools.at(-1)} counts={counts.join(" · ")} /> : <>
           {live && <i className="size-1.75 flex-none rounded-full bg-blocked" />}
-          <span className="truncate">{[live ? t.needsYou : tools.length > 0 ? time : inChat.thought, ...counts].join(" · ")}</span>
+          <span className="truncate">{[live ? t.needsYou : tools.length > 0 ? time : t.thought, ...counts].join(" · ")}</span>
         </>}
         {/* never cut, as the counts before it may be */}
-        {failed > 0 && <span className="flex-none">· {inChat.failedOnes(failed)}</span>}
+        {failed > 0 && <span className="flex-none">· {t.failedOnes(failed)}</span>}
       </button>
       {open && <ul className="mt-1 ml-2.5 border-l border-line pl-3">{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>}
     </div>
@@ -170,7 +169,7 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
 }
 
 const Thought = ({ text }: { text: string }) => <details className="group" open={settings.thoughtsOpen}>
-  <summary className={`${LINE} cursor-pointer list-none hover:bg-row-hover`}><Brain size={13} className="flex-none" /><span className="flex-1">{inChat.thinking}</span><ChevronRight size={13} className="flex-none opacity-50 group-open:rotate-90" /></summary>
+  <summary className={`${LINE} cursor-pointer list-none hover:bg-row-hover`}><Brain size={13} className="flex-none" /><span className="flex-1">{t.thinking}</span><ChevronRight size={13} className="flex-none opacity-50 group-open:rotate-90" /></summary>
   <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
 </details>;
 
@@ -182,11 +181,11 @@ function ToolRow({ tool, working, reader }: { tool: Tool; working: boolean; read
     if (!open) return;
     let over = false;
     const show = (more: Detail | string): void => { if (!over) setMore(more); };
-    reader.detail(tool.id).then((all) => show(all.answer?.trim() || Object.keys(all.given).length > 0 ? all : inChat.nothingMore), () => show(inChat.chatFailed));
+    reader.detail(tool.id).then((all) => show(all.answer?.trim() || Object.keys(all.given).length > 0 ? all : t.nothingMore), () => show(t.chatFailed));
     return () => { over = true; };
   }, [open, reader, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);
-  const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<span className="min-w-0 flex-1 truncate">{words} <Given tool={tool} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{inChat.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
+  const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<span className="min-w-0 flex-1 truncate">{words} <Given tool={tool} /></span>{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
   return tool.detail
     ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
       {open && (part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>)}
@@ -215,7 +214,7 @@ const DO = "min-h-8.5 px-2 font-medium text-accent touch:min-h-11";
 function MessageRow({ sent, act }: { sent: Sent; act: Acts }) {
   const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ file }) => !isPicture(file)), pictures = useMemo(() => files.filter(({ file }) => isPicture(file)), [files]), shots = useShots(pictures.length > 0);
   if (sent.what.kind !== "message") return null;
-  const said = sent.state === "refused" ? inChat.why[sent.why ?? "failed"] : saidOf(sent) ?? inChat.delivered;
+  const said = sent.state === "refused" ? t.why[sent.why ?? "failed"] : saidOf(sent) ?? t.delivered;
   return (
     <div className="mine">
       {pictures.length > 0 && <div className={`${SHOTS} justify-end ${isOpen(sent) ? "opacity-65" : ""}`}>{shots && <shots.Leaving files={pictures} />}</div>}

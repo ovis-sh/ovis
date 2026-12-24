@@ -1,7 +1,6 @@
 import { Bell, ChevronRight, CircleAlert, GitBranch, type LucideIcon } from "lucide-react";
 import type { Entry } from "../../protocol/v1.ts";
-import { clock } from "../words.ts";
-import { inChat } from "./words.ts";
+import { clock, t } from "../words.ts";
 import { Drawing, isDrawing } from "./drawing.tsx";
 import { Markdown } from "./markdown.tsx";
 
@@ -17,23 +16,23 @@ export function NoteRow({ note }: { note: Note }) {
   const { of, text, title, ended, failed, at } = note, time = at !== null && <span className="flex-none tabular-nums">{clock(at)}</span>;
   if (failed) return (
     <details className="my-2 w-fit max-w-full rounded-md border border-blocked bg-raised text-xs" open>
-      <summary className="flex min-h-8.5 cursor-pointer list-none items-center gap-2 px-3 touch:min-h-11"><CircleAlert size={14} className="flex-none text-blocked" />{inChat.requestFailed}</summary>
+      <summary className="flex min-h-8.5 cursor-pointer list-none items-center gap-2 px-3 touch:min-h-11"><CircleAlert size={14} className="flex-none text-blocked" />{t.requestFailed}</summary>
       <pre className={`${WORDS} ${wraps(text)} px-3 pb-2 pl-9`}>{text}</pre>
     </details>
   );
   if (of === "output") return <pre className={`${WORDS} ${wraps(text)} ml-auto max-h-[60vh] w-fit max-w-full rounded-md border border-hair bg-code px-3 py-2 wide:max-w-[80%]`} tabIndex={0}><Drawing text={text} /></pre>;
   if (of === "summary" && text) return (
     <details className="group my-2">
-      <summary className={`${RULED} cursor-pointer list-none touch:min-h-11`}><span>{inChat.compacted}{time && <> · {time}</>}</span><span className="flex-none text-text group-open:hidden">{inChat.showSummary}</span><span className="flex-none text-text not-group-open:hidden">{inChat.hideSummary}</span></summary>
+      <summary className={`${RULED} cursor-pointer list-none touch:min-h-11`}><span>{t.compacted}{time && <> · {time}</>}</span><span className="flex-none text-text group-open:hidden">{t.showSummary}</span><span className="flex-none text-text not-group-open:hidden">{t.hideSummary}</span></summary>
       <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
     </details>
   );
   if (of === "stop" || of === "summary" || (!of && !text.includes("\n") && text.length <= 160))
-    return <p className={RULED}><span className="min-w-0 text-center">{of === "stop" ? inChat.stoppedHere : of ? inChat.compacted : text}{time && <> · {time}</>}</span></p>;
+    return <p className={RULED}><span className="min-w-0 text-center">{of === "stop" ? t.stoppedHere : of ? t.compacted : text}{time && <> · {time}</>}</span></p>;
 
   const lines = text.split("\n").map((line) => line.replace(/^\s*(?:#+|[-*+>])\s+|\*\*|`/g, "").trim()).filter((line) => /[\p{L}\p{N}]/u.test(line));
-  const [name, icon, about]: [string, LucideIcon, string | undefined] = of === "task" ? [title ?? inChat.taskEnded, GitBranch, lines[0]]
-    : of === "session" ? [inChat.fromSession(title), Bell, lines[0]] : [lines[0] ?? text, Bell, lines[1]];
+  const [name, icon, about]: [string, LucideIcon, string | undefined] = of === "task" ? [title ?? t.taskEnded, GitBranch, lines[0]]
+    : of === "session" ? [t.fromSession(title), Bell, lines[0]] : [lines[0] ?? text, Bell, lines[1]];
   const Icon = ended === "failed" ? CircleAlert : icon;
   return (
     <details className="told group my-1">
@@ -43,10 +42,10 @@ export function NoteRow({ note }: { note: Note }) {
           <span className="block truncate text-sm text-text group-open:whitespace-normal">{name}</span>
           {about && <span className="block truncate text-xs text-dim group-open:hidden">{about}</span>}
         </span>
-        <span className="flex flex-none items-center gap-2 text-xs/5 text-dim">{ended && <b className={`font-medium ${ended === "failed" ? "text-blocked" : ""}`}>{inChat.endedAs[ended]}</b>}{time}<ChevronRight size={13} className="opacity-50 group-open:rotate-90" /></span>
+        <span className="flex flex-none items-center gap-2 text-xs/5 text-dim">{ended && <b className={`font-medium ${ended === "failed" ? "text-blocked" : ""}`}>{t.endedAs[ended]}</b>}{time}<ChevronRight size={13} className="opacity-50 group-open:rotate-90" /></span>
       </summary>
       <div className="mt-1 mb-2 ml-3 border-l border-line pl-3">
-        {!text ? <p className="text-xs text-dim">{inChat.noReport}</p> : of === "task" ? <div className="says [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div> : <pre className={`${WORDS} ${wraps(text)}`}><Drawing text={text} /></pre>}
+        {!text ? <p className="text-xs text-dim">{t.noReport}</p> : of === "task" ? <div className="says [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div> : <pre className={`${WORDS} ${wraps(text)}`}><Drawing text={text} /></pre>}
       </div>
     </details>
   );

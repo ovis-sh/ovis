@@ -13,7 +13,6 @@ import { shortOf, TOOL } from "./parts.tsx";
 import { settings } from "./settings.ts";
 import { shows, use, used } from "./used.ts";
 import { fetch, isOwn } from "./way.ts";
-import { inChat } from "./chat/words.ts";
 import { t } from "./words.ts";
 
 const useAside = later(() => import("./chat/aside.tsx")), useShots = later(() => import("./chat/shots.tsx"));
@@ -120,12 +119,12 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
 
   const write = (text: string, files = drafts.of(draftKey).files): void => { setMarked(0); setClosed(""); setRefused(null); if (model.trouble) model.look(null); drafts.write(draftKey, { text, files, to: empty ? asked?.question.id : draft.to }); };
   // a question takes no files, and they must not go out with the message after it
-  const attach = (files: Iterable<File>): void => asked ? setRefused(inChat.why.question) : write(box.current!.value, [...drafts.of(draftKey).files, ...files]);
+  const attach = (files: Iterable<File>): void => asked ? setRefused(t.why.question) : write(box.current!.value, [...drafts.of(draftKey).files, ...files]);
   const put = (text: string, caret = text.length): void => { box.current!.value = text; write(text); box.current!.focus(); box.current!.setSelectionRange(caret, caret); setCaret(caret); };
   const choose = ({ words }: Offer): void => {
     if (isOwn(address) && meant === null) used("composer_slash");
     const text = box.current!.value, { from, to } = word!, before = text.slice(0, from) + words, rest = text.slice(to), whole = `${before}${rest.startsWith(" ") ? "" : " "}${rest}`;
-    if (whole.length > MOST) return setRefused(inChat.tooMuch(MOST));
+    if (whole.length > MOST) return setRefused(t.tooMuch(MOST));
     put(whole, before.length + 1);
   };
 
@@ -137,8 +136,8 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     setRefused(null);
   }, [content]);
   const range = asked && (asked.question.options.length > 1 ? `1–${asked.question.options.length}` : "1");
-  const hint = !asked ? inChat.messageTo(pane.agent ? shortOf(pane.agent) : t.terminal) : asked.question.options.length === 0 ? inChat.typeAnswer
-    : asked.question.many ? inChat.typeNumbers : asked.question.write ? inChat.typeNumberOrWords(range!) : inChat.typeNumber(range!);
+  const hint = !asked ? t.messageTo(pane.agent ? shortOf(pane.agent) : t.terminal) : asked.question.options.length === 0 ? t.typeAnswer
+    : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
 
   /** When something was sent: a double tap does so once, also where another chip or the way to stop has come under the finger. */
   const tapped = useRef(0);
@@ -146,8 +145,8 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     const field = box.current!, picked = numbered(question, field.value);
     if ((answered && !isTrouble(answered)) || !field.value.trim()) return;
     // begun before the question came, or put here to be mended: it is a message, and no answer to it
-    if (drafts.of(draftKey).to !== question.id) return setRefused(inChat.why.question);
-    if (!picked && !question.write) return setRefused(inChat.chooseFirst(range!));
+    if (drafts.of(draftKey).to !== question.id) return setRefused(t.why.question);
+    if (!picked && !question.write) return setRefused(t.chooseFirst(range!));
     tapped.current = Date.now();
     answer(picked ?? [], picked ? null : field.value.trim());
     field.value = "";
@@ -174,7 +173,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
       write("");
       return model.look(part as Part);
     }
-    if (withComments(carried, field.value).length > MOST) return setRefused(inChat.tooMuch(MOST));
+    if (withComments(carried, field.value).length > MOST) return setRefused(t.tooMuch(MOST));
     if (beside(field.value, files.length)) return;
     say(field.value, files);
     field.value = "";
@@ -205,12 +204,12 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   const [stopped, setStopped] = useState<string | null>(null), turn = useRef(0);
   useEffect(() => { turn.current += 1; setStopped(null); }, [working]);
   const stop = async (): Promise<void> => {
-    if (stopped === inChat.stopping) return;
+    if (stopped === t.stopping) return;
     const of = turn.current;
-    setStopped(inChat.stopping);
+    setStopped(t.stopping);
     const receipt = await act(`${at}/stop`, { request: uuid() }).catch(() => navigator.onLine ? { result: "unclear" } : null);
     // it may come when what was to end is over, and another has begun
-    if (turn.current === of) setStopped(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : inChat.stopUnclear);
+    if (turn.current === of) setStopped(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
   };
 
   const chip = (text: string): void => {
@@ -247,7 +246,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     if (!settings.longPaste || asked || !text.trim() || (text.length < LONG_SIGNS && text.split(/\r\n?|\n/).length < LONG_LINES)) {
       const over = value.length - (to - from) + text.length - MOST;
       // the browser cuts it, and says nothing
-      if (over > 0) setTimeout(() => setRefused(inChat.cutOff(over)));
+      if (over > 0) setTimeout(() => setRefused(t.cutOff(over)));
       return false;
     }
     insert.preventDefault();
@@ -274,7 +273,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   const unfold = async (file: File): Promise<void> => {
     const text = await file.text(), field = box.current!, { files } = drafts.of(draftKey);
     if (!files.includes(file)) return;
-    if (field.value.length - (field.selectionEnd - field.selectionStart) + text.length > MOST) return setRefused(inChat.tooMuch(MOST));
+    if (field.value.length - (field.selectionEnd - field.selectionStart) + text.length > MOST) return setRefused(t.tooMuch(MOST));
     const from = field.selectionStart, before = field.value.slice(0, from) + text, rest = field.value.slice(field.selectionEnd);
     put(before + rest, before.length);
     write(field.value, files.filter((other) => other !== file));
@@ -302,9 +301,9 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
         <li key={offer.words} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
           className="flex min-h-8.5 cursor-pointer items-center gap-x-3 rounded-lg pr-10 pl-3 aria-selected:bg-hover touch:min-h-11 touch:pr-13 max-wide:flex-wrap max-wide:content-center max-wide:py-1.5"
           onMouseDown={(event) => event.preventDefault()} onClick={() => choose(offer)}><b className="max-w-full flex-none truncate text-sm font-medium text-strong touch:text-lg wide:min-w-[min(12em,38%)]">{offer.name}</b><span className="truncate text-xs text-dim max-wide:basis-full touch:text-base">{offer.about}</span></li>
-      ))}</ul><button type="button" className={`${TOOL} absolute! top-1 right-1 bg-pop text-dim`} aria-label={inChat.closeList} title={inChat.closeList} onMouseDown={(event) => event.preventDefault()} onClick={() => setClosed(draft.text)}><X size={14} /></button></div>}
+      ))}</ul><button type="button" className={`${TOOL} absolute! top-1 right-1 bg-pop text-dim`} aria-label={t.closeList} title={t.closeList} onMouseDown={(event) => event.preventDefault()} onClick={() => setClosed(draft.text)}><X size={14} /></button></div>}
       {/* it is there before its words are, or nobody hears them */}
-      <p className={unknown ? "absolute inset-x-3 bottom-full z-10 mb-1 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-xs text-dim shadow-menu" : "sr-only"} role="status">{unknown && inChat.noCommand}</p>
+      <p className={unknown ? "absolute inset-x-3 bottom-full z-10 mb-1 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-xs text-dim shadow-menu" : "sr-only"} role="status">{unknown && t.noCommand}</p>
       {offers && <div className="flex gap-2 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
         {suggestion && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => put(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
         {replies.map((text, i) => <button key={i} type="button" {...use("composer_quick_reply")} className={chips} onClick={() => chip(text)}>{text}</button>)}
@@ -314,8 +313,8 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
       {aside && <aside.Sides chat={draftKey} drafts={drafts} />}
       <form className={`mb-4 rounded-2xl border ${dragged ? "border-accent [box-shadow:0_0_0_1px_var(--accent)]" : "border-line-strong"} bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
         {draft.files.length > 0 && <ul className="flex flex-wrap gap-1.5 px-3 pt-3">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs">{shots && isPicture(file) ? <shots.Thumb file={file} /> : <FileIcon size={14} className="flex-none text-dim" />}<span className="truncate">{file.name}</span>
-          {NAMED.test(file.name) && <button type="button" className="min-h-8 flex-none rounded-sm px-1 text-accent touch:min-h-10" aria-label={`${inChat.asText}: ${file.name}`} onClick={() => void unfold(file)}>{inChat.asText}</button>}
-          <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={inChat.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}</ul>}
+          {NAMED.test(file.name) && <button type="button" className="min-h-8 flex-none rounded-sm px-1 text-accent touch:min-h-10" aria-label={`${t.asText}: ${file.name}`} onClick={() => void unfold(file)}>{t.asText}</button>}
+          <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}</ul>}
         <textarea ref={box} rows={1} maxLength={MOST} placeholder={suggestion && empty && !asked ? suggestion : hint} aria-label={hint} className="block max-h-[40vh] min-h-11 w-full resize-none overflow-x-hidden bg-transparent px-4 pt-4 pb-1 text-[length:max(11px,var(--chat-size))]/normal text-strong outline-none [field-sizing:content] touch:px-3 touch:pt-3 touch:pb-0 touch:text-[length:max(16px,var(--chat-size))]"
           enterKeyHint={settings.enterSends ? "send" : "enter"} autoCapitalize="sentences" role="combobox" aria-expanded={menu.length > 0} aria-controls="commands"
           onChange={(event) => { write(event.target.value); setCaret(event.target.selectionStart); }} onSelect={(event) => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} onPaste={onPaste}
@@ -323,10 +322,10 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
         <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-2 touch:px-1 touch:pt-1.5">
           <button type="button" {...use("composer_attach")} className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
-          <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{stopped ?? (left > FEW_LEFT ? null : left > 0 ? inChat.signsLeft(left) : inChat.noneLeft(MOST))}</span>
+          <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{stopped ?? (left > FEW_LEFT ? null : left > 0 ? t.signsLeft(left) : t.noneLeft(MOST))}</span>
           <span className="flex min-w-0 flex-1 justify-end"><ModelPill control={model} pane={pane} /></span>
           {/* one of the two, as before: with something to send Escape still stops */}
-          {working && nothing ? <button type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={inChat.stop} aria-disabled={stopped === inChat.stopping} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (Date.now() - tapped.current >= 1_000) void stop(); }}><i className={`${round} group-aria-disabled:opacity-70`}><Square size={16} /></i></button>
+          {working && nothing ? <button type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} aria-disabled={stopped === t.stopping} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (Date.now() - tapped.current >= 1_000) void stop(); }}><i className={`${round} group-aria-disabled:opacity-70`}><Square size={16} /></i></button>
             : <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i className={`${round} group-disabled:opacity-70`}><ArrowUp size={16} /></i></button>}
         </div>
       </form>
