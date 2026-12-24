@@ -148,12 +148,12 @@ export class Rests {
     const suggestion = screen === null ? null : program?.suggestion?.(screen);
     // where its record is not found for a moment, what is known stays
     known.more = { ...entries.length === 0 && known.more, ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {} };
-    // its record ends with its own words, so there is no more to come
-    if (known.old && (failed || last?.type === "text")) known.looks = LOOKS;
-    const now = Date.now();
+    const now = Date.now(), shown = started && background && screen !== null ? background.shown(screen) : false;
     if (resting && wakes > now) known.busy = wakes + WAKES_MS;
-    // under a dialog its screen does not tell
-    else known.busy = started && background && screen !== null && background.shown(screen) !== false ? Infinity : Math.min(known.busy, now + WAKES_MS);
+    // under a dialog its screen does not tell, and its record alone counts
+    else known.busy = shown ?? entries.length > 0 ? Infinity : Math.min(known.busy, now + WAKES_MS);
+    // its record ends with its own words, so there is no more to come
+    if (known.old && !goesOn(known) && (failed || last?.type === "text")) known.looks = LOOKS;
   }
 }
 

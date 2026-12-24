@@ -1,13 +1,14 @@
-import { ChevronsRight, CircleHelp, Ellipsis, ExternalLink, Link, type LucideIcon, Menu, MessageCircle, Monitor, SquareTerminal } from "lucide-react";
+import { CircleHelp, Ellipsis, ExternalLink, Link, type LucideIcon, Menu, MessageCircle, Monitor, SquareTerminal } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
+import { Card } from "../card.tsx";
 import { copy } from "../chat/code.tsx";
 import type { ScreenProps } from "../main.tsx";
 import { More } from "../more.tsx";
 import icon from "../icon.png";
 import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, paneOf, panesOf, pcOf, workspacesOf } from "../pcs.ts";
+import { linkTo, paneOf, panesOf, pcOf, questionIn, workspacesOf } from "../pcs.ts";
 import { isRead } from "../read.ts";
 import { t } from "../words.ts";
 
@@ -19,7 +20,7 @@ export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane }
  * takes the place of OldTerminal. Files and web pages are boxes of their own, and hang on a pane the same way.
  */
 const FACES: readonly { face: string; icon: LucideIcon; label: string; Face: ComponentType<FaceProps> }[] = [
-  { face: "", icon: MessageCircle, label: t.chat, Face: OldTerminal },
+  { face: "", icon: MessageCircle, label: t.chat, Face: Chat },
   { face: "terminal", icon: SquareTerminal, label: t.terminal, Face: OldTerminal },
 ];
 
@@ -49,7 +50,7 @@ export function PaneScreen(props: ScreenProps) {
   const strip = pc && pane && workspace && <Strip pc={pc} workspace={workspace} pane={pane} face={shown} read={read} />;
   const more = pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
-      ...elsewhere[0] ? [{ icon: ChevronsRight, label: t.nextWaiting, hint: String(elsewhere.length), href: elsewhere[0] }] : [],
+      ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), href: elsewhere[0] }] : [],
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
       { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
     ]} />;
@@ -96,6 +97,20 @@ function Strip({ pc, workspace, pane, face, read }: { pc: PcView; workspace: Wor
         </a>
       ))}
     </nav>
+  );
+}
+
+function Chat(props: FaceProps) {
+  const { pc, pane, outbox } = props, { address } = pc;
+  const all = useSyncExternalStore(outbox.subscribe, outbox.items);
+  const question = questionIn(pc, pane.id);
+  const answered = question && all.findLast((item) => item.address === address && item.pane === pane.id && item.what.kind === "answer" && item.what.question.id === question.id);
+  return (
+    <>
+      <OldTerminal {...props} />
+      {question && <Card key={question.id} question={question} sent={answered} answer={(options, text) => outbox.send(address, pane.id, { kind: "answer", question, options, text })}
+        terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
+    </>
   );
 }
 
