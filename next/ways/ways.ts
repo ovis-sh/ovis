@@ -3237,6 +3237,9 @@ export const WAYS: Ways = {
     const context = page.context();
     // what is played is written down instead
     await context.addInitScript(() => {
+      // a browser with much to do is slow to hand on what one window tells another
+      const { postMessage } = BroadcastChannel.prototype;
+      BroadcastChannel.prototype.postMessage = function (said) { setTimeout(() => postMessage.call(this, said), 1_000); };
       localStorage.setItem("ovis:settings", JSON.stringify({ alertSound: true, alertDone: "always" }));
       const played: number[] = [], param = { setValueAtTime() {}, exponentialRampToValueAtTime() {} };
       const node = { connect: (next: unknown) => next, gain: param };
@@ -3254,12 +3257,12 @@ export const WAYS: Ways = {
     const heard = async (): Promise<number[]> => (await Promise.all([page, other].map((each) => each.evaluate(() => (globalThis as unknown as { played: number[] }).played)))).flat();
     asks(pcs.get("mini")!, "flag");
     await until(async () => (await heard()).length > 0);
-    await Bun.sleep(400);
+    await Bun.sleep(1_500);
     deepEqual(await heard(), [660, 880]);
     pc.change("export", { status: "working", since: Date.now() - 1_000 });
     await Bun.sleep(200);
     pc.change("export", { status: "done", since: Date.now() });
-    await Bun.sleep(600);
+    await Bun.sleep(2_500);
     deepEqual(await heard(), [660, 880]);
   } },
 

@@ -16,7 +16,8 @@ const opened = (): Promise<IDBDatabase | null> => new Promise((resolve) => {
 });
 let store = opened();
 
-async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStore) => Pick<IDBRequest<T>, "result">): Promise<T | undefined> {
+/** One thing after the other, also where several windows ask. undefined where the browser keeps nothing. */
+export async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStore) => Pick<IDBRequest<T>, "result">): Promise<T | undefined> {
   const had = store, open = await had;
   let all: IDBTransaction | undefined;
   try { all = open?.transaction("kept", mode); } catch {

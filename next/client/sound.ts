@@ -1,23 +1,30 @@
+import { run } from "./kept.ts";
 import { settings } from "./settings.ts";
 
 type Kind = "question" | "done";
 
 /** The old client's two notes: up where somebody is asked, down where work ended. */
 const NOTES = { question: [660, 880], done: [880, 660] } as const, GAP_S = .16, LENGTH_S = .3;
-/** So long a window waits for what the others say of the same thing. */
-const TURN_MS = 200, KEPT_MS = 60_000;
+/** So long a window waits for one that has it open, and may be told a little later. */
+const TURN_MS = 1_000, KEPT_MS = 3_600_000;
 
 let audio: AudioContext | undefined;
 /** Until when it sounds, and whether that asks something. */
 let ends = 0, asks = false;
-/** By what is told, the least number a window named for it: that window sounds. Below them all is one where it sounded or somebody looks at it. */
-const least = new Map<string, number>(), DONE = -1;
-const windows = settings.sound && "BroadcastChannel" in window ? new BroadcastChannel("ovis-next-sound") : null;
-const hear = ([key, number]: readonly [string, number]): void => {
-  if (!least.has(key)) setTimeout(() => least.delete(key), KEPT_MS);
-  least.set(key, Math.min(number, least.get(key) ?? 1));
-};
-if (windows) windows.onmessage = ({ data }: MessageEvent<[string, number]>) => { hear(data); };
+/** Whether no other window took this before, by the store they share: what one tells the other may come too late, and the browser's locks are only for a page with https. */
+async function take(key: string): Promise<boolean> {
+  let isFirst = true;
+  await run("readwrite", (all) => {
+    const asked: IDBRequest<[key: string, at: number][] | undefined> = all.get("sounded");
+    asked.onsuccess = () => {
+      const now = Date.now(), before = asked.result?.filter(([, at]) => now - at < KEPT_MS) ?? [];
+      isFirst = !before.some(([taken]) => taken === key);
+      if (isFirst) all.put([...before, [key, now]], "sounded");
+    };
+    return asked;
+  });
+  return isFirst;
+}
 
 /** A page may sound only after a press on it, which an iPhone's call or another app undoes. */
 if (settings.sound && "AudioContext" in window) for (const kind of ["pointerdown", "pointerup", "keydown"]) window.addEventListener(kind, () => {
@@ -28,14 +35,10 @@ if (settings.sound && "AudioContext" in window) for (const kind of ["pointerdown
 /** Sounds for what `key` names, in one of the windows that are open; in none where somebody `looks` at it. */
 export function sound(kind: Kind, key: string, looks: boolean): void {
   if (!settings.sound || (!looks && audio?.state !== "running")) return;
-  const say = (number: number): void => { hear([key, number]); windows?.postMessage([key, number]); };
-  const mine = looks ? DONE : Math.random();
-  say(mine);
-  if (!looks) setTimeout(() => {
-    if (least.get(key) !== mine || audio?.state !== "running") return;
-    say(DONE);
-    play(audio, kind);
-  }, windows ? TURN_MS : 0);
+  if (looks) void take(key);
+  else setTimeout(async () => {
+    if (audio?.state === "running" && await take(key)) play(audio, kind);
+  }, TURN_MS);
 }
 
 /** Of several at once one is heard, but a question also after work that ended. */
