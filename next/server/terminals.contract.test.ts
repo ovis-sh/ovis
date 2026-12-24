@@ -293,9 +293,7 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
 
 for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: types into a program that stops in the middle of an update of the screen, and as much as anybody types at once`, async () => {
   await using live = await start();
-  // an attach reads what is no paste in small parts, and herdr throws away what is more than 1,024 of those before the program reads
-  const plain = name === "herdr" ? 300_000 : 1_100_000;
-  const pane = await live.open(live.root, ["sh", "-c", `stty raw -echo; printf '\\033[?2026h'; head -c 6; printf '\\033[?2026l'; head -c ${1_200_004 + plain} | tr -d x; exec cat`]);
+  const pane = await live.open(live.root, ["sh", "-c", "stty raw -echo; printf '\\033[?2026h'; head -c 6; printf '\\033[?2026l'; head -c 2300004 | tr -d x; exec cat"]);
   await Bun.sleep(300);
   // another size would end the update
   const one = look(new Terminals(live.runtime, new Turns()), pane);
@@ -306,7 +304,7 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   expect(Date.now() - from).toBeLessThan(12_000);
   // herdr itself takes no more than 1 MiB at once
   one.type(`\x1b[200~${"x".repeat(1_200_000)}가\x1b[201~`);
-  one.type(`${"x".repeat(plain)}!`);
+  one.type(`${"x".repeat(1_100_000)}!`);
   await one.shows("abcdef가!");
   one.leave();
 }, 30_000);

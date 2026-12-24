@@ -405,6 +405,30 @@ export const TerminalWord = z.discriminatedUnion("type", [
 export type TerminalWord = z.infer<typeof TerminalWord>;
 
 /**
+ * POST /v1/panes/:pane/find: where the old lines of a terminal are kept by the runtime alone, it is asked for the next place
+ * of a text in them, and brings that into view for everybody who looks. Without a capital in the text, capitals do not
+ * count. A viewer that has the old lines itself (herdr-core) finds it there.
+ *
+ *   text      null: back to the newest line
+ *   from      the place before, as it was told. null: from what shows
+ *   columns   the width of the terminal, as its viewers were told
+ */
+export const Find = z.object({
+  text: z.nullable(z.string().check(z.minLength(1), z.maxLength(1024))), to: z.enum(["up", "down"]), columns: cells,
+  from: z.nullable(z.object({ line: z.number(), index: z.number() })),
+});
+export type Find = z.infer<typeof Find>;
+const cell = z.object({ row: z.number(), col: z.number() });
+export const Found = z.object({
+  total: z.number(),
+  /** null where the text is nowhere. `number`: which one it is, from 1, the oldest. `start`, `end`: where its first and its last letter begin, in rows from the first one that shows. */
+  at: z.nullable(z.object({ number: z.number(), line: z.number(), index: z.number(), start: cell, end: cell })),
+  /** So many rows are further down. */
+  behind: z.number(),
+});
+export type Found = z.infer<typeof Found>;
+
+/**
  * What a viewer says there.
  *
  *   seen   how many frames of the screen it has shown, as in the address. Once more than 256 KiB have come beyond what it has
