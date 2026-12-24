@@ -45,7 +45,7 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   // it passes on what is its own only: there the list goes no further
   expect(await pcOf(await ask("/v1/events"))).toMatchObject({ kind: "pc", others: [] });
   expect((await fetch(`${a.base}/pc/nobody/v1/load`, { headers: signedIn })).status).toBe(404);
-  expect([await status("/v1/alerts"), await status("/v1/here", { method: "POST" })]).toEqual([404, 404]);
+  expect([await status("/v1/alerts"), await status("/v1/here", { method: "POST" }), await status("/v1/counts", { method: "POST" }), await status("/v1/alerts/opened", { method: "POST" })]).toEqual([404, 404, 404, 404]);
 
   const watcher = { authorization: `Device ${a.devices.pair(a.devices.startPairing().code, "Viewer", "watch")!.token}` };
   expect([

@@ -184,7 +184,9 @@ function box(screen: Screen): Cell[] | null {
   });
 }
 
-export const written = (screen: Screen): string | null => box(screen)?.map(({ char }) => char).join("").replace(/^❯\s?/, "").trim() ?? null;
+/** What an editor beside Claude has selected is told in the box, and is nothing typed. */
+const SIGN = /^❯\s?(?:\[⧉ [^\]]+\])?/;
+export const written = (screen: Screen): string | null => box(screen)?.map(({ char }) => char).join("").replace(SIGN, "").trim() ?? null;
 
 /** Claude's own words in the empty box, null when somebody typed there; undefined where that cannot be told. */
 function greyIn(screen: Screen): string | null | undefined {
@@ -192,8 +194,7 @@ function greyIn(screen: Screen): string | null | undefined {
   if (!found) return undefined;
   const text = found.map(({ char }) => char).join("");
   if (text.startsWith("!")) return null;
-  // what an editor beside Claude has selected is told in the box, and is nothing typed
-  const from = /^❯\s?(?:\[⧉ [^\]]+\])?/.exec(text)![0].length;
+  const from = SIGN.exec(text)![0].length;
   const words = text.slice(from).trim();
   if (!words) return "";
   let length = 0;
