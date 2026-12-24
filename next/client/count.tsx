@@ -48,6 +48,9 @@ let untold = false;
 /** What the PC knows to have been shown today, on this width. */
 let known = new Set<string>(), knownFor = "";
 
+/** Of which day and width `known` is. */
+const knownNow = (): string => `${new Date().toISOString().slice(0, 10)} ${at}`;
+
 /** What was shown and the PC does not know of. */
 const newly = (): string[] => [...shown].filter((name) => SHOWN.some((other) => other === name) && !known.has(name));
 
@@ -63,7 +66,7 @@ function look(): void {
 async function tell(more: Pick<Told, "seen" | "off"> = {}): Promise<boolean> {
   if (over) return false;
   if (at === width()) look();
-  const day = `${new Date().toISOString().slice(0, 10)} ${at}`, asked = turn;
+  const day = knownNow(), asked = turn;
   if (day !== knownFor) { known = new Set(); knownFor = day; }
   // nothing from before the notice, or from while the counts are off, is ever told
   if (since === null) { uses.length = 0; shown.clear(); }
@@ -139,6 +142,6 @@ setInterval(() => {
   if (document.hidden || over) return;
   // while nothing is counted nothing is kept
   if (since === null) { uses.length = 0; shown.clear(); } else look();
-  if (++looks % LOOKS === 0 && (!heard || uses.length > 0 || newly().length > 0 || !knownFor.startsWith(new Date().toISOString().slice(0, 10)))) void tell();
+  if (++looks % LOOKS === 0 && (!heard || uses.length > 0 || newly().length > 0 || knownFor !== knownNow())) void tell();
 }, LOOK_MS);
 void tell();

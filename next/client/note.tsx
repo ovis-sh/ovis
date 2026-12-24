@@ -9,7 +9,7 @@ import { isOpen, isTrouble, type Outbox, type Sent } from "./outbox.ts";
 import { Mark, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { workspacesOf } from "./pcs.ts";
-import { used, wasShown } from "./used.ts";
+import { shows, used, wasShown } from "./used.ts";
 import { HOME } from "./way.ts";
 import { t } from "./words.ts";
 
@@ -43,6 +43,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
     const timer = setTimeout(() => news.drop(key), HOLD_MS);
     return () => clearTimeout(timer);
   }, [news, key, question === undefined, form === null]);
+  // also where it goes before somebody looks what stands here
   useEffect(() => { if (address === "" && form !== null) wasShown("in_app_alert"); }, [address, form === null]);
   const from = useRef(0), swiped = useRef(false);
 
@@ -59,7 +60,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
   return (
     // a press takes the focus from nobody: who types goes on, and a word that is being composed stays whole
     <section ref={box} aria-label={t.news} className={`note touch-none bg-bg text-text rounded-2xl ${form === "all" ? "p-3" : "px-3 py-1"}`} onMouseDown={(event) => event.preventDefault()}
-      {...begins} onPointerDownCapture={(event) => { from.current = event.clientY; swiped.current = false; begins.onPointerDownCapture(event); }}
+      {...address === "" && shows("in_app_alert")} {...begins} onPointerDownCapture={(event) => { from.current = event.clientY; swiped.current = false; begins.onPointerDownCapture(event); }}
       onPointerMove={(event) => { if (event.buttons > 0 && event.clientY - from.current < -SWIPE_PX) swiped.current = true; }}
       onPointerUp={() => { if (swiped.current && isMeant()) news.drop(key); }}
       // a key's click has no `detail`, and no swipe before it
