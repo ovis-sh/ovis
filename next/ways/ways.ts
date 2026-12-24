@@ -108,6 +108,42 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByText("const KEEP_MS"));
   } },
 
+  "boxes beside a pane on a PC: the next file takes the place of the last, never that of a pinned one, and all stand there after a reload": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
+    const boxes = page.locator("[data-box]"), names = () => page.locator("[data-box] h2 > span").allTextContents(), stand = (...wanted: string[]) => until(async () => String(await names()) === String(wanted));
+    using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1>Payments</h1><input aria-label=note>", { headers: { "content-type": "text/html" } }) });
+    await open("/next/pane/pay");
+    await page.getByRole("link", { name: "Files" }).click();
+    await boxes.getByRole("link", { name: "README.md" }).click();
+    await stand("README.md");
+    ok(page.url().endsWith("/next/pane/pay"));
+    await page.getByRole("button", { name: "Keep it here" }).click();
+    await boxes.getByRole("link", { name: "처음 답" }).click();
+    await stand("README.md", "idempotency.ts");
+    // the next one takes the place of the one that is not pinned, and the arrow brings that back
+    await page.locator("main > header").getByRole("link", { name: "Changes" }).click();
+    await stand("README.md", "shop");
+    await boxes.getByRole("button", { name: "Back" }).click();
+    await stand("README.md", "idempotency.ts");
+    // one that is being written in stays too
+    await boxes.nth(1).getByRole("button", { name: "Edit" }).click();
+    await page.locator("main > header").getByRole("link", { name: "Changes" }).click();
+    await stand("README.md", "idempotency.ts", "shop");
+    await boxes.nth(2).getByRole("button", { name: "Close" }).click();
+    // a page the PC serves, which is not loaded anew because another box closes
+    await page.getByRole("button", { name: "More" }).first().click();
+    await page.getByText("Web page").click();
+    await page.getByRole("textbox", { name: "Address on this PC" }).fill(String(served.port));
+    await page.keyboard.press("Enter");
+    const frame = page.frameLocator("iframe");
+    await frame.getByRole("textbox", { name: "note" }).fill("kept");
+    await boxes.nth(1).getByRole("button", { name: "Close" }).click();
+    equal(await frame.getByRole("textbox", { name: "note" }).inputValue(), "kept");
+    await stand("README.md", `localhost:${served.port}`);
+    await page.reload();
+    await see(frame.getByRole("heading", { name: "Payments" }));
+    await stand("README.md", `localhost:${served.port}`);
+  } },
+
   "a PC that is off stays readable, with the time it was seen": { async walk({ page, pcs, open }) {
     await open("/next/");
     await see(page.getByText("--retry 옵션"));

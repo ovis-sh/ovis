@@ -2,6 +2,7 @@ import { Globe } from "lucide-react";
 import { Marked, type Token, type Tokens } from "marked";
 import cjkFriendly from "marked-cjk-friendly";
 import { createContext, Fragment, memo, type ReactNode, useContext } from "react";
+import { isLocalPage } from "../box/pages.ts";
 import { Code } from "./code.tsx";
 import { Drawing, isDrawing } from "./drawing.tsx";
 
@@ -57,26 +58,30 @@ function words(token: Token): ReactNode {
     case "strong": return <strong>{inline(token.tokens)}</strong>;
     case "em": return <em>{inline(token.tokens)}</em>;
     case "del": return <del>{inline(token.tokens)}</del>;
-    case "codespan": return FILE.test(token["text"]) ? <OfThePc path={token["text"]}><code>{token["text"]}</code></OfThePc> : <code>{token["text"]}</code>;
+    case "codespan": { const code = <code>{token["text"]}</code>; return isLocalPage(token["text"]) ? <Link href={token["text"]}>{code}</Link> : FILE.test(token["text"]) ? <OfThePc path={token["text"]}>{code}</OfThePc> : code; }
     case "br": return <br />;
     // the list draws its own
     case "checkbox": return null;
     // a picture elsewhere is a link: loading it would tell its server who reads
-    case "link": case "image": return link(token["href"], token["text"] && token.type === "image" ? token["text"] : inline(token.tokens));
+    case "link": case "image": return <Link href={token["href"]}>{token["text"] && token.type === "image" ? token["text"] : inline(token.tokens)}</Link>;
     default: return token.raw;
   }
 }
 
-const link = (href: string, shown: ReactNode): ReactNode =>
-  /^(?:https?:|mailto:)/i.test(href) ? <a className="web" href={href} target="_blank" rel="noreferrer"><Globe aria-hidden />{shown}</a> : <OfThePc path={href}>{shown}</OfThePc>;
+function Link({ href, children }: { href: string; children: ReactNode }) {
+  const address = useContext(BoxAddress);
+  if (!/^(?:https?:|mailto:)/i.test(href)) return <OfThePc path={href}>{children}</OfThePc>;
+  const box = address && isLocalPage(href);
+  return <a className="web" href={box ? address(href) : href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Globe aria-hidden />{children}</a>;
+}
 
-/** The address of the box that shows a file of the PC, by its path as the text says it; null where there is none. */
-export const FileAddress = createContext<((path: string) => string) | null>(null);
+/** The address of the box that shows a file or a local page of the PC, as the text names it; null where there is none. */
+export const BoxAddress = createContext<((named: string) => string) | null>(null);
 /** A word that is surely a file: it has a folder before it and an end after its name. */
 const FILE = /^(?:~\/|\.{0,2}\/)?(?:[\p{L}\p{N}\p{M}_@.+-]+\/)+[\p{L}\p{N}\p{M}_@+-][\p{L}\p{N}\p{M}_@.+-]*\.[a-z\d]{1,8}(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?$/iu;
 
 function OfThePc({ path, children }: { path: string; children: ReactNode }) {
-  const address = useContext(FileAddress);
+  const address = useContext(BoxAddress);
   // what else has a scheme leads to another program, and `#part` to a place in the same text
   if (!address || /^(?:(?!file:)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return <span title={path}>{children}</span>;
   let plain = path.replace(/^file:\/\//i, "");

@@ -4,16 +4,22 @@ import type { Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 
 /** What stands at the two ends of a box's title, by where it is shown: the way back on a phone, the pin and the cross on a PC. */
-export interface Ends { before?: ReactNode; after?: ReactNode }
+export interface Ends {
+  before?: ReactNode; after?: ReactNode;
+  /** Told while somebody writes in it, so that nothing else takes its place. */
+  editing?: (on: boolean) => void;
+  /** Shows another thing in this very box. */
+  show: (at: string) => void;
+}
 
 export interface BoxProps { pc: PcView; pane: Pane; ends: Ends }
 
 /** A box that hangs on a pane: what it shows, by name and place, and its tools. */
-export const Frame = ({ icon: Icon, name, place, tools, before, after, children }: Ends & { icon: LucideIcon; name: string; place?: string | undefined; tools?: ReactNode; children: ReactNode }) => (
+export const Frame = ({ icon: Icon, name, place, tools, before, after, children }: Pick<Ends, "before" | "after"> & { icon: LucideIcon; name: string; place?: string | undefined; tools?: ReactNode; children: ReactNode }) => (
   <section className="box flex h-full min-h-0 min-w-0 flex-col bg-panel" aria-label={name}>
     <header className="flex-none border-b border-hair bg-chrome pt-safe wide:bg-panel wide:pt-0">
       <div className="flex h-12.75 items-center gap-1 px-safe-3 wide:h-10.25">
-        {before ?? <Icon size={16} className="mr-1 flex-none text-dim" />}
+        {before || <Icon size={16} className="mr-1 flex-none text-dim" />}
         <h2 className="flex min-w-0 flex-1 items-baseline gap-2 font-semibold tracking-tight text-strong"><span className="max-w-full flex-none truncate">{name}</span>{place && <small className="min-w-0 truncate font-mono text-xs font-normal text-dim" title={place}>{place}</small>}</h2>
         {tools}{after}
       </div>

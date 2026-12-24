@@ -7,7 +7,8 @@ import { Logo, Mark, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, panesOf, pcOf, questionIn, workspacesOf } from "../pcs.ts";
 import { isRead } from "../read.ts";
-import { remember, saved } from "../settings.ts";
+import { remember } from "../remember.ts";
+import { saved } from "../settings.ts";
 import { ago, clock, t } from "../words.ts";
 
 /** A pane where it stands. */

@@ -1,8 +1,11 @@
-import { ChevronsRight, CircleHelp, Ellipsis, ExternalLink, FolderOpen, GitCompare, Link, type LucideIcon, Menu, MessageCircle, Monitor, SquareTerminal } from "lucide-react";
-import { type ComponentType, useEffect, useRef, useSyncExternalStore } from "react";
+import { ChevronsRight, CircleHelp, Ellipsis, ExternalLink, FolderOpen, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, SquareTerminal } from "lucide-react";
+import { type ComponentType, type MouseEvent, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
 import { linkToFile } from "../box/files.ts";
+import { NO_PAGE } from "../box/pages.ts";
+import { change, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { copy } from "../chat/code.tsx";
+import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { More } from "../more.tsx";
 import icon from "../icon.png";
@@ -11,6 +14,8 @@ import type { PcView } from "../pc.ts";
 import { linkTo, paneOf, panesOf, pcOf, workspacesOf } from "../pcs.ts";
 import { isRead } from "../read.ts";
 import { t } from "../words.ts";
+
+const useBeside = later(() => import("../box/beside.tsx"));
 
 /** What a face of a pane is given. */
 export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane }
@@ -42,17 +47,29 @@ export function PaneScreen(props: ScreenProps) {
   // under the open list nobody sees the question of this pane either
   const count = covered ? waiting : elsewhere.length;
   const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id));
+  const home = pc && workspace ? `${pc.address}|${workspace.id}` : "", open = useOpen(home), busy = useRef(new Set<number>()), beside = useBeside();
+  /** On a PC a link to a box of this workspace opens it beside, and the address stays. */
+  function openBeside(event: MouseEvent): void {
+    const link = (event.target as Element).closest<HTMLAnchorElement>("a[href^='/next/']"), place = link && placeOf(link.pathname);
+    if (narrow || !place || place.pc !== pc?.address || !workspace?.panes.includes(place.pane) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const from = link.closest<HTMLElement>("[data-box]")?.dataset["box"];
+    change(home, (all) => withOpen(all, place, { from: from === undefined ? undefined : Number(from), busy: [...busy.current], instead: link.dataset["replace"] !== undefined }));
+  }
+
+  const boxed = !narrow && open.length > 0 && beside;
   const strip = pc && pane && workspace && <Strip pc={pc} workspace={workspace} pane={pane} face={shown} read={read} />;
   const boxes = pc && pane ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, ".") }] : [];
-  const more = pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
+  const more = pc && pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
       ...elsewhere[0] ? [{ icon: ChevronsRight, label: t.nextWaiting, hint: String(elsewhere.length), href: elsewhere[0] }] : [],
       ...narrow ? boxes : [],
+      { icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, `web/${NO_PAGE}`) },
       { icon: Link, label: t.copyLink, act: () => void copy(location.href) },
       { icon: ExternalLink, label: t.openInOld, href: oldOvis(at["pc"], pane.id, shown || "chat") },
     ]} />;
   return (
-    <main className="pane flex h-full min-w-0 flex-col bg-panel">
+    <main className="pane flex h-full min-w-0 flex-col bg-panel" onClick={openBeside}>
       <header className="flex-none border-b border-hair bg-chrome pt-safe">
         <div className="flex h-12.75 items-center gap-2 px-safe-3 wide:h-10.25">
           {narrow && !covered && <a className={`back ${TOOL}`} href="/next/" aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
@@ -69,7 +86,10 @@ export function PaneScreen(props: ScreenProps) {
         </div>
       </header>
       {narrow && strip}
-      {pc && pane ? <Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /> : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null ? t.connecting : t.gone}</p>}
+      {pc && pane ? <div className={`flex min-h-0 flex-1 ${boxed ? "bg-chrome p-1.5" : ""}`}>
+        <div className={`flex min-w-0 flex-1 flex-col ${boxed ? "overflow-hidden rounded-md border border-line bg-panel" : ""}`}><Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /></div>
+        {boxed && <beside.Beside pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} />}
+      </div> : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null ? t.connecting : t.gone}</p>}
       {!narrow && pc && <footer className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pcOf(pc)?.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
         {/* the branch, how long it has worked and the load of the PC stand here once a PC tells them */}

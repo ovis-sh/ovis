@@ -1,12 +1,12 @@
 import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, WrapText } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { copy } from "../chat/code.tsx";
-import { FileAddress, Markdown } from "../chat/markdown.tsx";
+import { BoxAddress, Markdown } from "../chat/markdown.tsx";
 import { keep, kept } from "../kept.ts";
 import { type Choice, More } from "../more.tsx";
 import { TOOL, useNarrow } from "../parts.tsx";
 import { t } from "../words.ts";
-import { folderOf, linkToFile, nameOf, type Opened, placed, read, save, urlOf, wholePath } from "./files.ts";
+import { addressOf, folderOf, nameOf, type Opened, placed, read, save, urlOf, wholePath } from "./files.ts";
 import { FolderBox } from "./folder.tsx";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
 import { Source } from "./source.tsx";
@@ -60,13 +60,13 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
   const reads = /\.(?:md|markdown)$/i.test(path);
   const [read, setRead] = useState(reads && line === null), [wrap, setWrap] = useState(narrow && /\.(?:md|markdown|txt|log)$/i.test(path));
   // a link in it is from where the file stands
-  const from = useCallback((to: string): string => linkToFile(pc, pane.id, /^(?:[\\/~]|[a-z]:)/i.test(to) || !folderOf(path) ? to : `${folderOf(path)}/${to}`), [pc.address, pane.id, path]);
+  const from = useCallback((named: string): string => addressOf(pc, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
   return <Frame icon={FileText} name={nameOf(path)} place={folderOf(path)} {...ends} tools={<>
     {reads && <Switch label={nameOf(path)}>{[true, false].map((as) => <button key={String(as)} type="button" className={PART_OF_SWITCH} aria-pressed={read === as} onClick={() => setRead(as)}>{as ? t.reading : t.source}</button>)}</Switch>}
     {opened.editable && <button type="button" className={TOOL} aria-label={t.edit} title={t.edit} onClick={onEdit}><Pencil size={16} /></button>}
     <Tools {...given} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], { icon: Copy, label: t.copyAll, act: () => void copy(opened.text) }]} />
   </>}>
-    {read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says mx-auto max-w-184 px-safe-4 py-4"><FileAddress.Provider value={from}><Markdown text={opened.text} /></FileAddress.Provider></article></div>
+    {read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><Markdown text={opened.text} /></BoxAddress.Provider></article></div>
       : <Source path={path} text={opened.text} wrap={wrap} line={line} />}
   </Frame>;
 }
@@ -74,7 +74,8 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
 function Editor({ opened, edit, write, onSaved, ...given }: Given & { opened: Text; edit: Edit; write: (edit: Edit | null) => void; onSaved: (opened: Text) => void }) {
   const { pc, pane, path, ends } = given, narrow = useNarrow();
   const [state, setState] = useState<"saving" | { why: string } | null>(null), [theirs, setTheirs] = useState<Text | null>(null);
-  const changed = edit.text !== opened.text;
+  const changed = edit.text !== opened.text, { editing } = ends;
+  useEffect(() => { editing?.(true); return () => editing?.(false); }, [editing]);
 
   const done = (text: string, tag: string): void => { write(null); onSaved({ ...opened, text, tag }); };
   async function store(tag: string): Promise<void> {

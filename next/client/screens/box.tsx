@@ -1,19 +1,28 @@
 import { ChevronLeft } from "lucide-react";
-import { cameFrom } from "../go.ts";
+import { useEffect } from "react";
+import { change, placeOf, withOpen } from "../box/open.ts";
+import { cameFrom, go } from "../go.ts";
 import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
-import { TOOL } from "../parts.tsx";
-import { linkTo, paneOf } from "../pcs.ts";
+import { TOOL, useNarrow } from "../parts.tsx";
+import { linkTo, paneOf, workspacesOf } from "../pcs.ts";
 import { t } from "../words.ts";
 
-const useBoxes = later(async () => ({ ...await import("../box/file.tsx"), ...await import("../box/folder.tsx") }));
+const useBoxes = later(() => import("../box/beside.tsx"));
 
-/** A file, a folder or what changed, of the pane that its address names. */
+/** The box that its address names: alone on a phone, and on a PC beside its pane, whose address it then takes. */
 export function BoxScreen({ pcs, at }: ScreenProps) {
   const pc = pcs.find(({ address }) => address === (at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`)), pane = pc && paneOf(pc, at["pane"]!);
-  const boxes = useBoxes();
-  if (!pc || !pane || !boxes) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{pcs[0]!.seen === null || (pc && pane) ? t.opening : t.gone}</main>;
+  const place = placeOf(location.pathname), boxes = useBoxes(), narrow = useNarrow();
+  const workspace = pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), beside = !narrow && place && workspace && `${pc.address}|${workspace.id}`;
+  useEffect(() => {
+    if (!beside) return;
+    change(beside, (all) => withOpen(all, place));
+    go(linkTo(pc, place.pane), true);
+  }, [beside]);
+  if (!place || !pc || !pane || !boxes || beside) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{!place || (pcs[0]!.seen !== null && !(pc && pane)) ? t.gone : t.opening}</main>;
   // back to what was there before: the chat, or the folder it was opened from
-  const ends = { before: <a className={`back ${TOOL}`} href={cameFrom() ?? linkTo(pc, pane.id)} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a> }, path = at["path"];
-  return <main className="h-full min-w-0">{path === undefined ? <boxes.FolderBox pc={pc} pane={pane} ends={ends} /> : <boxes.FileBox key={path} pc={pc} pane={pane} at={path} ends={ends} />}</main>;
+  return <main className="h-full min-w-0"><boxes.Box pc={pc} pane={pane} at={place.at} ends={{
+    before: <a className={`back ${TOOL}`} href={cameFrom() ?? linkTo(pc, pane.id)} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>, show: (at) => go(linkTo(pc, pane.id, at), true),
+  }} /></main>;
 }

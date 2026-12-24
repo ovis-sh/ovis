@@ -1,9 +1,16 @@
 import type { Changes, Failure, Folder, Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 import { linkTo } from "../pcs.ts";
+import { isLocalPage } from "./pages.ts";
+
+const WHOLE = /^(?:[\\/~]|[a-z]:)/i;
 
 /** The address of the box that shows `path`; one that begins nowhere is from the folder of the pane. A browser takes a lone dot out of an address. */
 export const linkToFile = (pc: PcView, pane: string, path: string): string => linkTo(pc, pane, `file/${encodeURIComponent(/^\.{1,2}$/.test(path) ? `./${path}` : path)}`);
+
+/** The address of the box for what a text of the pane names: a page the PC serves, or a file from `folder`. */
+export const addressOf = (pc: PcView, pane: string, named: string, folder = ""): string =>
+  isLocalPage(named) ? linkTo(pc, pane, `web/${encodeURIComponent(named)}`) : linkToFile(pc, pane, folder && !WHOLE.test(named) ? `${folder}/${named}` : named);
 
 /** `a.ts:12`, `a.ts:12:5` and `a.ts#L12` are a file and the line in it. */
 export function placed(at: string): { path: string; line: number | null } {
@@ -13,7 +20,7 @@ export function placed(at: string): { path: string; line: number | null } {
 export const nameOf = (path: string): string => path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || path;
 export const folderOf = (path: string): string => path.slice(0, -nameOf(path).length).replace(/[\\/]+$/, "");
 /** The same for each way to write a path from this pane. */
-export const wholePath = (pane: Pane, path: string): string => /^(?:[\\/~]|[a-z]:)/i.test(path) ? path : `${pane.folder}/${path.replace(/^(?:\.\/)+/, "")}`;
+export const wholePath = (pane: Pane, path: string): string => WHOLE.test(path) ? path : `${pane.folder}/${path.replace(/^(?:\.\/)+/, "")}`;
 
 export const urlOf = (pc: string, pane: string, path: string, more: Record<string, string> = {}): string => `${pc}/v1/files?${new URLSearchParams({ path, pane, ...more })}`;
 
