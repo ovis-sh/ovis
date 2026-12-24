@@ -318,13 +318,31 @@ it.skipIf(!core.here)("herdr-core: leaves the size to whoever has it on the PC, 
   await using live = await core.start();
   const pane = await live.open(live.root, ["sh"]), phone = look(new Terminals(live.runtime, new Turns()), pane, { columns: "50", rows: "20", fit: "alone" });
   expect(await phone.size()).toBe("50x20");
-  phone.say({ type: "size", columns: 45, rows: 22 });
-  expect(await until(phone.size, (size) => size === "45x22")).toBe("45x22");
+  for (const [columns, rows] of [[45, 22], [44, 21], [46, 23]] as const) phone.say({ type: "size", columns, rows });
+  expect(await until(phone.size, (size) => size === "46x23")).toBe("46x23");
+  expect(phone.words.findLast((word) => word.type === "screen")).toMatchObject({ yours: true });
   // herdr-core knows no difference between that and a program of its own
   const pc = look(new Terminals(live.runtime, new Turns()), pane, { columns: "120", rows: "40", fit: "always" });
   await until(phone.size, (size) => size === "120x40");
   expect(phone.words.findLast((word) => word.type === "screen")).toMatchObject({ yours: false });
   phone.say({ type: "size", columns: 50, rows: 20 });
+  phone.type("stty size\r");
+  await pc.shows("40 120");
+  expect(await pc.size()).toBe("120x40");
+  phone.leave();
+  pc.leave();
+}, 30_000);
+
+it.skipIf(!core.here)("herdr-core: a phone that is far behind and types does not take the size it has not heard of", async () => {
+  await using live = await core.start();
+  const pane = await live.open(live.root, ["sh"]), phone = look(new Terminals(live.runtime, new Turns()), pane, { columns: "50", rows: "20", fit: "alone" }, true, 60_000);
+  await phone.size();
+  phone.type("seq 1 200000; echo e''nd\r");
+  await Bun.sleep(1_000);
+  const pc = look(new Terminals(live.runtime, new Turns()), pane, { columns: "120", rows: "40", fit: "always" });
+  await pc.shows("end");
+  expect(await pc.size()).toBe("120x40");
+  expect(await phone.size()).toBe("50x20");
   phone.type("stty size\r");
   await pc.shows("40 120");
   expect(await pc.size()).toBe("120x40");

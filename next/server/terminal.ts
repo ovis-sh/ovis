@@ -37,8 +37,11 @@ export interface Terminal {
   look(reader: Reader, history: number): Look;
   /** Types it as it is. Resolved once the runtime has it; when it fails, nobody knows whether it arrived. */
   type(bytes: Uint8Array): Promise<void>;
-  /** The size somebody wants it to have. null: the one it has where nobody here wants another. */
-  size(wanted: Grid | null): void;
+  /**
+   * The size somebody wants it to have. null: the one it has where nobody here wants another. `taken`: it is wanted only as
+   * long as nobody at the PC gives it another one, where the runtime lets everybody (herdr-core); then it keeps that.
+   */
+  size(wanted: Grid | null, taken?: () => void): void;
   /** What a program that asks is told of the screen of who types. */
   looks?(looks: Looks): void;
   /** Lets go of it, once all that was typed is through. Until this settles it may be open still. */

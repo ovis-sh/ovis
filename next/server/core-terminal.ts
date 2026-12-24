@@ -1,5 +1,5 @@
 import { type Channel, CLOSE, DATA, FACTS, FOCUS, Frames, RESIZE, type Took } from "./core-frames.ts";
-import { AHEAD, focusOf, type Grid, type Look, type Reader, type Terminal } from "./terminal.ts";
+import { AHEAD, focusOf, type Grid, type Look, type Reader, same, type Terminal } from "./terminal.ts";
 
 /** Where a paint of the whole screen ends. */
 const PAINTED = new RegExp(`${"\x1b"}\\[\\?9001[hl]`);
@@ -46,10 +46,35 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
   /** Only where it is there: a size nobody could set is no reason to fail, the terminal is over or herdr-core is gone. */
   const handDoes = (act: (channel: Channel) => void): void => void hand?.then(act, () => {});
 
+  let taken: (() => void) | undefined;
+  /** Whether it still has the size last asked for here; if not, that is given up. On one connection herdr-core has done all that was said before it answers. */
+  const isOurs = async (): Promise<boolean> => {
+    if (!taken || !wanted || !hand) return true;
+    const { columns, rows } = wanted;
+    await hand;
+    const is = await frames.call("terminal.get", { terminal }) as { cols: number; rows: number };
+    if (is.cols === columns && is.rows === rows) return true;
+    now = { columns: is.cols, rows: is.rows };
+    taken?.();
+    return false;
+  };
+  const resize = (grid: Grid | null): void => {
+    wanted = grid;
+    if (grid && !hand) void typing().catch(() => {});
+    else if (grid) handDoes((channel) => channel.send(RESIZE, sizeOf(grid)));
+    else {
+      // the size goes back to whoever else types there
+      handDoes((channel) => channel.send(CLOSE));
+      hand = undefined;
+    }
+  };
+  let sizes = 0;
+
   /** Settles once herdr-core has all that was typed. */
   let typed: Promise<unknown> = Promise.resolve();
   const type = async (bytes: Uint8Array): Promise<void> => {
     const focus = focusOf(bytes);
+    if (focus !== false) await isOurs();
     // whose screen loses the focus types nothing: where nobody here does, no attachment stays, which herdr-core would take the size of
     const passing = focus === false && !hand, channel = await (passing ? attachment(true) : typing());
     try {
@@ -84,6 +109,7 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
           now = { columns: payload.readUInt16LE(0), rows: payload.readUInt16LE(2) };
           painting = true;
           tail = "";
+          if (wanted && !same(now, wanted)) void isOurs().catch(() => {});
           return reader.screen(now);
         }
         if (kind !== DATA) return;
@@ -139,15 +165,11 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
       typed = Promise.allSettled([typed, done]);
       return done;
     },
-    size(grid) {
-      wanted = grid;
-      if (grid && !hand) void typing().catch(() => {});
-      else if (grid) handDoes((channel) => channel.send(RESIZE, sizeOf(grid)));
-      else {
-        // the size goes back to whoever else types there
-        handDoes((channel) => channel.send(CLOSE));
-        hand = undefined;
-      }
+    size(grid, whenTaken) {
+      const turn = ++sizes, wasOnlyAlone = taken !== undefined;
+      taken = whenTaken;
+      if (grid && taken && wasOnlyAlone) void isOurs().then((ours) => { if (ours && turn === sizes) resize(grid); }, () => {});
+      else resize(grid);
     },
     looks({ text, back, cursor, cell }) {
       const next = { fg: text, bg: back, cursor, cell };
