@@ -37,10 +37,12 @@
  "before": null,
  "after": "6651",
  "runs": {
+  "plans": false,
   "model": {
    "id": "claude-haiku-4-5",
    "name": "Haiku 4.5"
-  }
+  },
+  "context": null
  },
  "wakes": 0
 }
