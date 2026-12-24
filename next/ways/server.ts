@@ -1,5 +1,6 @@
-import { Answer, type AsideAnswer, type AsideQuestion, type Changes, type Commands, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Question, type Receipt, type Runs } from "../protocol/v1.ts";
 import { join, normalize, resolve } from "node:path";
+import { Answer, type AsideAnswer, type AsideQuestion, type Changes, type Commands, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Question, type Receipt, type Runs } from "../protocol/v1.ts";
+import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
 export class ScriptedPc {
@@ -7,6 +8,7 @@ export class ScriptedPc {
   /** By pane, the conversation, oldest first. */
   readonly chats = new Map<string, Entry[]>();
   readonly details = new Map<string, string>();
+  readonly #terminals = new Map<string, ScriptedTerminal>();
   commands: Commands["commands"] = [];
   /** What was asked beside a conversation, and what is answered to it, once `answering` is over. */
   readonly asides: AsideQuestion[] = [];
@@ -39,6 +41,10 @@ export class ScriptedPc {
   watch = false;
   /** Off: every request ends without an answer. */
   off = false;
+  /** Its Ovis is from before /v1. */
+  old = false;
+  /** How often it was asked to be updated from the PC the page came from. */
+  updates = 0;
   /** Hung: nothing is answered or said, and nothing closes either. */
   hung = false;
   /** Loses the next so many: the answer to one that types, after it was carried out, or the word that a pane was looked at. */
@@ -92,13 +98,22 @@ export class ScriptedPc {
     this.say(pane, ...entries);
   }
 
-  /** Every open connection ends, as in a tunnel; `off` keeps new ones out. */
-  cut(): void { for (const reader of [...this.#readers]) reader.end(); }
+  terminal(pane: string): ScriptedTerminal {
+    const terminal = this.#terminals.get(pane) ?? new ScriptedTerminal();
+    this.#terminals.set(pane, terminal);
+    return terminal;
+  }
 
-  async fetch(request: Request, path: string, query: URLSearchParams): Promise<Response> {
+  /** Every open connection ends, as in a tunnel; `off` keeps new ones out. */
+  cut(): void {
+    for (const reader of [...this.#readers]) reader.end();
+    for (const terminal of this.#terminals.values()) terminal.cut();
+  }
+
+  async fetch(request: Request, path: string, query: URLSearchParams, behind: ReadonlyMap<string, ScriptedPc>): Promise<Response> {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
-    if (path === "/v1/events") return this.#events();
+    if (path === "/v1/events") return this.#events(query.has("others") ? behind : new Map());
     if (path === "/v1/limits") { this.onRead(); return new Response(null, { status: 204 }); }
     if (path === "/v1/load") return Response.json(this.load);
     // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go
@@ -215,20 +230,39 @@ export class ScriptedPc {
     });
   }
 
-  #events(): Response {
-    const encoder = new TextEncoder();
-    let reader: { tell(event: Event): void; end(): void }, pulse: ReturnType<typeof setInterval>;
-    const readers = this.#readers;
+  /** What it tells, and what each PC `behind` it does. */
+  #events(behind: ReadonlyMap<string, ScriptedPc>): Response {
+    const encoder = new TextEncoder(), ends: (() => void)[] = [];
+    let end = (): void => {};
     return new Response(new ReadableStream<Uint8Array>({
       start: (stream) => {
         const tell = (event: Event): void => stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
-        reader = { tell, end: () => { clearInterval(pulse); readers.delete(reader); stream.close(); } };
-        pulse = setInterval(() => { if (!this.hung) stream.enqueue(encoder.encode(":\n\n")); }, 1_000);
-        readers.add(reader);
-        tell({ type: "all", entities: [...this.entities.values()], ...this.watch && { watch: true } });
+        const pulse = setInterval(() => { if (!this.hung) stream.enqueue(encoder.encode(":\n\n")); }, 1_000);
+        end = () => { clearInterval(pulse); for (const leave of ends) leave(); };
+        ends.push(this.#listen({ tell, end: () => { end(); stream.close(); } }));
+        for (const [id, pc] of behind) if (pc !== this) {
+          let away: "" | "on" | "off" | "update" = "", leave = (): void => {};
+          const look = (): void => {
+            const now = pc.old ? "update" as const : pc.off || pc.hung ? "off" as const : "on" as const;
+            if (now === away) return;
+            away = now;
+            leave();
+            if (now === "on") leave = pc.#listen({ tell: (event) => tell({ ...event, pc: id, ...event.type === "all" && this.watch && { watch: true } } as Event), end: () => { leave(); tell({ type: "away", pc: id, why: away = "off" }); } });
+            else tell({ type: "away", pc: id, why: now });
+          };
+          look();
+          const looks = setInterval(look, 100);
+          ends.push(() => { clearInterval(looks); leave(); });
+        }
       },
-      cancel: () => { clearInterval(pulse); readers.delete(reader); },
+      cancel: () => end(),
     }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+  }
+
+  #listen(reader: { tell(event: Event): void; end(): void }): () => void {
+    this.#readers.add(reader);
+    reader.tell({ type: "all", entities: [...this.entities.values()], ...this.watch && { watch: true } });
+    return () => { this.#readers.delete(reader); };
   }
 
   #tell(event: Event): void { for (const reader of this.#readers) reader.tell(event); }
@@ -236,19 +270,28 @@ export class ScriptedPc {
 
 /** The built client and the scripted PCs behind one address, as an Ovis serves them: the first is the PC itself, the others are at /pc/:id. */
 export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, port = 0): ReturnType<typeof Bun.serve> {
-  return Bun.serve({
+  return Bun.serve<Viewing>({
     port, hostname: "127.0.0.1", idleTimeout: 0,
-    async fetch(request) {
+    async fetch(request, server) {
       const { pathname, searchParams } = new URL(request.url);
       const [, other, path] = /^(?:\/pc\/([^/]+))?(\/v1\/.*)$/.exec(pathname) ?? [];
-      if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams) ?? new Response(null, { status: 502 });
+      const looksAt = /^\/v1\/panes\/([^/]+)\/terminal$/.exec(path ?? "")?.[1], pc = looksAt && pcs().get(other ?? "");
+      if (pc) return !pc.off && server.upgrade(request, { data: { terminal: pc.terminal(decodeURIComponent(looksAt)), query: searchParams } }) ? undefined : new Response(null, { status: 502 });
+      if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams, pcs()) ?? new Response(null, { status: 502 });
       // the first one hands out the page too
       if (pcs().get("")!.off) return new Response(null, { status: 502 });
+      const [, updated] = /^\/api\/machines\/([^/]+)\/update$/.exec(pathname) ?? [];
+      if (updated) { const asked = ["x-herdr-machine", "x-herdr-update"].every((name) => request.headers.get(name) === "1"); pcs().get(updated)!.updates += asked ? 1 : 0; return new Response(null, { status: asked ? 202 : 403 }); }
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const file = Bun.file(join(dist, normalize(pathname)));
       if (pathname.startsWith("/next/assets/")) return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
       if (pathname === "/next/sw.js") return new Response(Bun.file(join(dist, "next", "sw.js")));
       return pathname.startsWith("/next") ? new Response(Bun.file(join(dist, "next", "index.html"))) : new Response(null, { status: 404 });
+    },
+    websocket: {
+      open: (wire) => wire.data.terminal.open(wire),
+      message: (wire, message) => wire.data.terminal.message(wire, message),
+      close: (wire) => wire.data.terminal.close(wire),
     },
   });
 }
