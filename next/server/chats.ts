@@ -49,11 +49,13 @@ export class Chats {
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
     const lines = await Promise.all(paths.map(async (path) => [...await this.#linesOf(records, path), ...this.writes.get(path)?.split("\n") ?? []]));
     const { at: shown, ahead } = belongs(terminal, lines, paths.indexOf(known!), last !== undefined && at - last.at < CLOSE_MS, said);
-    // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same
-    const agrees = paths[shown], stays = busy && agent?.staysAtWork === true, sameStatus = stays && status !== "unknown" && last?.mark === mark;
-    const held = agrees ?? (sameStatus ? known : undefined);
-    // such an answer can take minutes, and after a start of ours no look came before it: then the program itself may tell
-    const own = held === undefined && agent.staysAtWork && (busy || status === "unknown") ? await records.own?.(running, paths) : undefined;
+    // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same,
+    // also where another agent has written the same, unless that record is the likelier one
+    const stays = busy && agent?.staysAtWork === true, sameStatus = stays && status !== "unknown" && last?.mark === mark;
+    const agrees = sameStatus && known !== undefined && shown > paths.indexOf(known) ? undefined : paths[shown], held = agrees ?? (sameStatus ? known : undefined);
+    // such an answer can take minutes, and after a start of ours no look came before it, or the terminal is so small that it shows
+    // next to nothing: then the program itself may tell
+    const own = held === undefined ? await records.own?.(running, paths) : undefined;
     const record = held ?? own ?? (stays && last?.busy && at - last.at < CLOSE_MS ? known : undefined);
     // one that looked later may be done before this one: what it saw stays
     if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, pid, mark: agrees || own || !last ? mark : last.mark, busy, at });

@@ -50,7 +50,7 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     chats.writes.set(join(home, "projects/-shop/a.jsonl"), "One reason.\n\nAnother reason.\n\nThe last reason.");
     terminal = "Another reason.\nThe last reason.";
     expect((await chats.read("p")).from).toBe("record");
-    // after a start of ours in the middle of a long answer only the program itself tells; at rest the screen has the word
+    // after a start of ours in the middle of a long answer only the program itself tells, and at rest in a terminal that is too small
     if (process.platform !== "linux") return;
     const id = "11111111-2222-4333-8444-555555555555", start = readFileSync("/proc/self/stat", "utf8").split(") ").at(-1)!.split(" ")[19];
     const note = (more: object): void => writeFileSync(join(home, `sessions/${process.pid}.json`), JSON.stringify({ sessionId: id, procStart: start, ...more }));
@@ -64,13 +64,21 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
       [status, mark] = [says, `${after.length}`];
       after.push((await anew.find("p")).chat?.sure);
     }
-    expect(after).toEqual([true, true, true, true, true, true, undefined]);
+    expect(after).toEqual([true, true, true, true, true, true, true]);
     // its note stays on the old conversation when that went on in the background; and it may be one of a dead process
     status = "working";
     for (const more of [{ parkedJobId: "1a2b3c4d" }, { procStart: "1" }]) {
       note(more);
       expect((await new Chats(runtime).find("p")).chat).toBeNull();
     }
+    // another agent writes the same at the same time, and has it in its record first
+    note({});
+    writeFileSync(join(home, "projects/-shop/a.jsonl"), terminal.split("\n").map((text, at) => `${JSON.stringify({ type: "assistant", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+    status = "working";
+    expect((await anew.find("p")).chat?.record).toEndWith(`${id}.jsonl`);
+    // at rest it may have gone on in that one, whatever its note says
+    status = "idle";
+    expect((await anew.find("p")).chat?.record).toEndWith("/a.jsonl");
   } finally {
     Object.assign(claude, { staysAtWork: stays });
     rmSync(home, { recursive: true, force: true });

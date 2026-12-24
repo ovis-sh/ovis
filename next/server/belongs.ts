@@ -1,5 +1,5 @@
-/** Of a line only its letters and digits: a terminal wraps, marks and colours it, and leaves out what Markdown says with signs. */
-const bare = (line: string): string => line.normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "");
+/** Of a line only its letters and digits: a terminal wraps, marks and colours it, and leaves out what Markdown says with signs, or draws `a^2` as `a²`. */
+const bare = (line: string): string => line.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
 
 /** So many of its newest lines a record is known by, and so many of the lowest lines on the screen decide between two. */
 const NEWEST = 12, LOWEST = 3;
@@ -41,25 +41,31 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
       places.set(at, Math.max(much, places.get(at) ?? 0));
       top.set(at, Math.max(much, top.get(at) ?? 0));
     }
-    return { all: newest.length, places, ends: stand[0] !== undefined && stand[0][0] >= 0 };
+    // on a small terminal only so many of them have room
+    let room = text.length;
+    const fit = Math.min(rows.length, newest.filter((line) => (room -= line.length) >= 0).length);
+    return { all: newest.length, fit, places, ends: stand[0] !== undefined && stand[0][0] >= 0 };
   });
   const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST);
+  /** Where the newest lines are the same, as of two agents that gave the same long answer: how many of those before them are there. */
+  const older = (index: number): number => [...new Set(records[index]!.map(bare))].filter((line) => line && place(line)[0] >= 0).length;
   let best = -1, most = [0, 0, 0], agrees = false;
-  for (const [index, { all, places }] of found.entries()) {
-    if (places.size < (index === known ? 1 : Math.min(all, 2)) || places.size * 3 < all) continue;
+  for (const [index, { all, fit, ends, places }] of found.entries()) {
+    // a third of them, or the very last one with another: a diagram is drawn as no record has it, and may push the rest away
+    if (places.size < (index === known ? 1 : Math.min(all, 2)) || (places.size * 3 < fit && !(ends && places.size > 1))) continue;
     const own = [...places].flatMap(([at, much]) => much === top.get(at) ? [at] : []);
     if (own.length === 0) continue;
     if (index === known) agrees = true;
     // then how many there are, and how few are missing. Of two that say the same it is the likelier, which comes first
     const here = [lowest.filter((at) => own.includes(at)).length, own.length, own.length / all];
     const differs = here.findIndex((value, at) => value !== most[at]);
-    if (here[differs]! > most[differs]!) { best = index; most = here; }
+    if (differs < 0 ? older(index) > older(best) : here[differs]! > most[differs]!) { best = index; most = here; }
   }
   // what was said just now is on the screen before it is in the pane's own record. One that began as that did, a fork say,
   // may have the same words ("go on") and be ahead by them: the pane is in that one only if its newest line is there too
   if (best === known || !just || !agrees || found[best]!.ends) return { at: best, ahead: false };
   const shown = [...found[best]!.places.keys()], shared = shown.filter((at) => found[known]!.places.has(at));
-  return shared.length * 2 >= shown.length ? { at: known, ahead: true } : { at: best, ahead: false };
+  return shared.length < shown.length && shared.length * 2 >= shown.length ? { at: known, ahead: true } : { at: best, ahead: false };
 }
 
 /** Whether `part`, a dialog's own shortened view with its headings and line numbers, is one of `whole`. */

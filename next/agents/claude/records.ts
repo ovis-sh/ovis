@@ -170,9 +170,9 @@ export const records: Records = {
     for (const { pid } of processes) {
       const note = await noteOf(pid);
       if (!note) continue;
+      const own = records.find((path) => basename(path, ".jsonl") === note["sessionId"]);
       // one that went on in the background and was opened again here is another by now, and the note stays on the old one
-      if (note["parkedJobId"] || !await isOf(pid, String(note["procStart"]))) return;
-      return records.find((path) => basename(path, ".jsonl") === note["sessionId"]);
+      return own && !note["parkedJobId"] && await isOf(pid, String(note["procStart"])) ? own : undefined;
     }
   },
   ...jsonlRecords({
