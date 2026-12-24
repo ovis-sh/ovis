@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Records, Stretch } from "../agent.ts";
+import { homedir } from "../homes.ts";
 import { endedOf, givenOf, type Json, type Line, type NoteKind, PAGE, stretch, titled, type Told } from "../jsonl.ts";
 
 /**
@@ -9,16 +9,19 @@ import { endedOf, givenOf, type Json, type Line, type NoteKind, PAGE, stretch, t
  * twice; the answer being written is changed in its row. `/undo` hides the rows from a message on, and the next message
  * removes them. A record is named `<database>#<conversation>`.
  */
-const STORE = resolve(process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share"), "opencode", process.env["OPENCODE_DB"] || "opencode.db");
+export const storeOf = (): string => resolve(folderOf(), process.env["OPENCODE_DB"] || "opencode.db");
+/** The folder of all it keeps, wherever its database is. */
+export const folderOf = (): string => join(process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share"), "opencode");
 
 const of: Records["of"] = ({ folder, processes, session }) => {
   try {
-    using store = new Database(STORE, { readonly: true });
+    const path = storeOf();
+    using store = new Database(path, { readonly: true });
     const argv = processes.flatMap(({ argv }) => argv), named = [session, ...argv.filter((_, at) => /^(?:-s|--session)$/.test(argv[at - 1] ?? ""))];
     const rows = store.query<{ id: string }, [string, string]>(
       "SELECT id FROM session_v2 ORDER BY id IN (SELECT value FROM json_each(?)) DESC, directory = ? DESC, parent_id IS NULL DESC, time_updated DESC LIMIT 40",
     ).all(JSON.stringify(named), folder);
-    return Promise.resolve(rows.map(({ id }) => `${STORE}#${id}`));
+    return Promise.resolve(rows.map(({ id }) => `${path}#${id}`));
   } catch { return Promise.resolve([]); }
 };
 
