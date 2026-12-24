@@ -126,6 +126,7 @@ export class Files {
     try {
       if (missing.length > 1) await mkdir(parent, { recursive: true });
       if (await realpath(parent) !== parent) throw new Refused(409, "moved", "The folder was replaced just now");
+      if (access?.aborted) throw revoked();
       if (what === "folder") await mkdir(real); else await (await open(real, "wx")).close();
       return what === "folder" ? null : tagOf(new Uint8Array());
     } catch (error) {

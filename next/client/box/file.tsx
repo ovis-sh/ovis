@@ -69,16 +69,17 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
 
   useEffect(() => { if (opened?.kind === "text" && edit !== undefined && madeNow.delete(key) && !edit && !opened.text) setEdit({ tag: opened.tag, text: "" }); }, [opened, edit, key]);
   // where nobody has typed yet, what is written there meanwhile is what stands there
-  const last = useRef<Opened | null>(null);
+  const last = useRef<Text | null>(null);
   useEffect(() => {
+    if (opened?.kind !== "text") return;
     const before = last.current;
     last.current = opened;
-    if (before?.kind !== "text" || opened?.kind !== "text" || before.tag === opened.tag || edit?.tag !== before.tag || edit.text !== before.text) return;
+    if (!before || before.tag === opened.tag || edit?.tag !== before.tag || edit.text !== before.text) return;
     setEdit({ tag: opened.tag, text: opened.text });
-    settle(edit.text);
+    void keep(key, undefined, (now) => (now as Edit | undefined)?.text === edit.text && (now as Edit).tag === edit.tag);
   }, [opened]);
 
-  if (opened?.kind === "folder") return <FolderBox pc={pc} pane={pane} ends={ends} folder={opened.folder} takes={opened.takes} again={() => setReads(reads + 1)} />;
+  if (opened?.kind === "folder") return <FolderBox key={opened.folder.path} pc={pc} pane={pane} ends={ends} folder={opened.folder} takes={opened.takes} again={() => setReads(reads + 1)} />;
   const given = { pc, pane, path, ends };
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);

@@ -201,7 +201,7 @@ export class ScriptedPc {
     const folder = (this.entities.get(`pane:${query.get("pane")}`) as Pane | undefined)?.folder ?? "/", path = resolve(folder, query.get("path")!), text = this.files.get(path);
     const none = (status: number, code: string): Response => Response.json({ error: { code, message: code } }, { status });
     if (request.headers.get("if-none-match") === "*") {
-      if ([...this.files.keys()].some((file) => file === path || file.startsWith(`${path}/`))) return none(409, "exists");
+      if ([...this.files.keys()].some((file) => file === path || file.startsWith(`${path}/`) || path.startsWith(`${file}/`))) return none(409, "exists");
       // a folder stands here by what is in it, and this is hidden
       this.files.set(query.has("folder") ? `${path}/.made` : path, "");
       return new Response(null, { status: 201, headers: { etag: `"${Bun.hash("")}"` } });

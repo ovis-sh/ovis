@@ -73,7 +73,7 @@ export function FolderBox({ pc, pane, ends, folder, takes, again }: BoxProps & {
       again();
     }} />}
     <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-2 py-2 pb-safe" onScroll={({ currentTarget }) => leave({ top: currentTarget.scrollTop })}><div>
-      {words ? <Found pc={pc} pane={pane} folder={folder} words={words} hidden={hidden} list={found} entered={entered} /> : <>
+      {words ? <Found key={String(hidden)} pc={pc} pane={pane} folder={folder} words={words} hidden={hidden} list={found} entered={entered} /> : <>
         {above && <a className={`${ROW} pl-2 text-dim`} href={linkToFile(pc, pane.id, above)}><FolderIcon size={16} className="flex-none" />{t.folderAbove}</a>}
         <Entries pc={pc} pane={pane} folder={folder} depth={0} open={view.open} hidden={hidden} turn={turn} />
       </>}

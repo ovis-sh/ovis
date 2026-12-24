@@ -1267,6 +1267,13 @@ export const WAYS: Ways = {
     pc.files.set("/home/me/shop/wide.md", "by an agent");
     pc.change("pay", { status: "working" });
     await until(async () => await box.getByRole("textbox", { name: "wide.md" }).inputValue() === "by an agent");
+    // also where a look between found nothing
+    pc.files.delete("/home/me/shop/wide.md");
+    pc.change("pay", { status: "idle" });
+    await gone(box.getByRole("textbox", { name: "wide.md" }));
+    pc.files.set("/home/me/shop/wide.md", "once more");
+    pc.change("pay", { status: "working" });
+    await until(async () => await box.getByRole("textbox", { name: "wide.md" }).inputValue() === "once more");
   } },
 
   "an edit stays with its file: the pane goes to another folder, and a second box on it saves first": { async walk({ page, pc, open }) {
