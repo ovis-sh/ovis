@@ -207,7 +207,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const place = key === null ? undefined : places.get(key);
     if (place && stand(place)) return;
     toEnd();
-    if (place) left.current = { ...place, since: null };
+    // it holds until it is known that it is gone, or somebody goes on: the page may be loaded anew before
+    if (key !== null && place) { left.current = { ...place, since: null }; leave(key, place); }
   }, [key, stand, toEnd]);
   const toRow = useCallback((row: string): boolean => {
     if (!stand({ row, below: UPPER })) return false;

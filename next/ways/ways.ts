@@ -2231,8 +2231,11 @@ export const WAYS: Ways = {
     // one on the screen: of those above it WebKit only guesses how high they are
     const line = page.getByText("Line 46.", { exact: true }), at = await rest(line);
     ok(await inView(line));
-    await page.reload();
-    await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+    // and over the next one too, where nobody scrolled meanwhile
+    for (let times = 0; times < 2; times += 1) {
+      await page.reload();
+      await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+    }
     // who went to the end is there again
     await page.getByRole("button", { name: "To the newest" }).tap();
     await until(() => inView(page.getByText("Line 119.")));
@@ -4513,6 +4516,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // each of several windows is known by what it shows
     await page.locator(".workspace a", { hasText: "checkout-api" }).first().tap();
     await until(async () => /^\(1\) .+ · Ovis$/.test(await page.title()));
+    // also where one of its files lies over it
+    await open("/next/pane/pay/file/README.md");
+    await until(async () => await page.title() === "(1) 결제 중복 막기 · Ovis");
     await open("/next/");
     await says(1);
     pc.change("count", { failed: true });

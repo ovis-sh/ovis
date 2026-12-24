@@ -138,7 +138,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
   useEffect(() => { news.look(looked); });
-  const needs = inNeed(views), title = here && of && pane !== undefined && paneOf(of, pane)?.title;
+  const needs = inNeed(views), title = here && of && at["pane"] !== undefined && paneOf(of, at["pane"])?.title;
   useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   // before the list is drawn, whose link to this pane leads to the face one sees

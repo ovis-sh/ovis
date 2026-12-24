@@ -121,9 +121,10 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const lacks = view?.before != null && (unbegun || isLost);
   useEffect(() => {
     if (!connected || failed) return;
-    // what the newest turn said is copied whole, and its time counts from its beginning. What was sent further up is there, or still waits
-    // so is the place where somebody left it
-    if (lacks || (heard && seeks(view?.before != null && isShort))) return read(apart ? "between" : "older", reader.fill());
+    const isSought = heard && seeks(view?.before != null && isShort);
+    // what the newest turn said is copied whole, and its time counts from its beginning. What was sent further up is there, or still waits.
+    // So is the place where somebody left it
+    if (lacks || isSought) return read(apart ? "between" : "older", reader.fill());
     const watch = new IntersectionObserver((seen) => { const near = seen.find(({ isIntersecting }) => isIntersecting); if (near) if (near.target === gap.current) readBetween(); else readOlder(); }, { root: scroller.current, rootMargin: `${EARLY}px 0px` });
     for (const mark of [more.current, gap.current]) if (mark) watch.observe(mark);
     return () => watch.disconnect();
