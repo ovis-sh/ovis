@@ -3,6 +3,7 @@ import { Check, Copy, ExternalLink, SquareTerminal, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import * as z from "zod/mini";
 import { serviceOf } from "./allowance.ts";
+import { handy, useBack } from "./back.ts";
 import { copy } from "./copy.ts";
 import { go } from "./go.ts";
 import { within } from "./outbox.ts";
@@ -129,6 +130,7 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
     setSending(false);
   };
 
+  useBack(close, handy());
   const over = failed !== null || step?.ended === true, main = "flex min-h-8.5 items-center gap-2 self-start rounded-md bg-primary px-4 font-medium text-on-primary disabled:opacity-50 touch:min-h-11";
   const body = (): ReactNode => {
     if (moving) return <p>{t.signInStarts}</p>;
