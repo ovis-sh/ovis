@@ -222,7 +222,7 @@ async function start(): Promise<void> {
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other
 const opened = match("/pane/:pane", screenAt(location.href).slice(HOME.length));
 if (opened) { fetchChat(); askAhead(opened["pc"]!, opened["pane"]!); }
-start().catch((error: unknown) => { console.error(error); root.render(<Broke as="page" error={error} />); });
+start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come
 void learned.then(() => setTimeout(() => {

@@ -13,7 +13,7 @@ const KEPT = `{
   const side = old || all.theme === "dark" || (all.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
   const own = kept("custom-themes")[side], row = kept("custom-theme-rows")[side], name = kept("themes")[side + "Theme"] || all[side + "Theme"] || all.palette;
   if ((own && row && row.id === "custom:" + own ? row.mode : ${JSON.stringify(ONE_SIDED)}[name] || side) === "light") document.documentElement.dataset.theme = "light";
-  if (name && name !== "codex") document.querySelector("link[rel=palettes]").rel = "preload";
+  if (name ? name !== "codex" : Object.keys(all).length) document.querySelector("link[rel=palettes]").rel = "preload";
   const words = [...document.querySelectorAll("link[rel=words]")], language = (/^(?:en|ko|ja|zh)$/.test(all.language) ? all.language : navigator.language).slice(0, 2);
   (words.find((link) => link.hreflang === language) || words.find((link) => link.hreflang === "en")).rel = "modulepreload";
 }\n`;

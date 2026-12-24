@@ -132,26 +132,38 @@ function noto(): string {
 /** The terminal's colours of a theme somebody brought along, once the page is drawn in it (own-theme.ts). */
 export const brought: { terminal?: Readonly<Record<string, string>> } = {};
 
+/** Both halves of a pair have one name in palettes.css. */
+const paletteOf = (theme: string): string => theme.replace(/-(?:latte|day)$/, "");
+
 /** Light or dark, as chosen or as the device is, and the colours, sizes and fonts chosen. Over once the page has its colours. */
 export function followTheme(): Promise<void> {
   const dark = matchMedia("(prefers-color-scheme: dark)"), { style, dataset } = document.documentElement;
-  let shown: "dark" | "light";
+  let shown: "dark" | "light" | undefined;
+  // a phone's own bars, or that of the installed app's window, take the colour of the header beside them, and their signs what stands out on it
+  const bars = (): void => { document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim()); };
   const paint = async (): Promise<void> => {
-    const mode = shown = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode);
-    // both halves of a pair have one name here
-    const palette = name.replace(/-(?:latte|day)$/, ""), own = (saved("ovis:custom-themes") as Record<string, unknown> | null)?.[mode];
-    dataset["theme"] = ONE_SIDED[name] ?? mode;
+    const first = !shown, mode = shown = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode), palette = paletteOf(name);
+    const own = (saved("ovis:custom-themes") as Record<string, unknown> | null)?.[mode], theme = ONE_SIDED[name] ?? mode;
+    // the style that every page has knows Codex alone: a page that opens has at least its right side, and an open one turns once it has all of the other
+    const plain = (): void => { Object.assign(dataset, { theme, palette: "codex" }); bars(); };
+    if (first) plain();
     try {
-      // the style that every page has knows Codex alone
       if (palette !== "codex") await import("./palettes.css");
-      if (shown !== mode) return;
-      dataset["palette"] = palette;
       // a theme file somebody brought along
-      if (typeof own === "string") { const { draw } = await import("./own-theme.ts"); if (shown !== mode) return; draw(mode, own); }
-    } catch (error) { console.warn(error); setTimeout(() => { if (shown === mode) void paint(); }, 10_000); }
-    // a phone's own bars, or that of the installed app's window, take the colour of the header beside them, and their signs what stands out on it
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim());
+      const brings = typeof own === "string" ? await import("./own-theme.ts") : null;
+      if (shown !== mode) return;
+      Object.assign(dataset, { theme, palette });
+      brings?.draw(mode, String(own));
+      bars();
+    } catch (error) {
+      if (shown !== mode) return;
+      plain();
+      console.warn(error);
+      setTimeout(() => { if (shown === mode) void paint(); }, 10_000);
+    }
   };
+  // the colours of the other side are here before the device turns to it
+  if (!settings.theme && (["dark", "light"] as const).some((mode) => paletteOf(chosen(mode)) !== "codex")) import("./palettes.css").catch(() => {});
   dark.addEventListener?.("change", () => void paint());
   const drawn = paint();
   const { uiFont, chatFont } = settings;
