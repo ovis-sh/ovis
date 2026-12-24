@@ -220,7 +220,7 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
       const { pane: beside, made } = await paneFor(paneId, where, signal);
       let panel: BrowserPanel;
       try {
-        panel = await requests.open({ machine_id: pc, pane_id: beside, url, placement: "pane", ...(profile !== undefined ? { profile } : {}) }, signal);
+        panel = await requests.open({ machine_id: pc, pane_id: beside, url, placement: "pane", ...(profile !== undefined ? { profile } : {}) }, signal, paneId);
       } catch (error) {
         // the split or tab made for a page the server refused is no one's: it goes, and the refusal is told
         if (made) await sendJson(transport, "POST", machinePath(pc, "pane/close"), { pane_id: beside }, undefined, "terminals.close").catch(() => undefined);
