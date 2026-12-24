@@ -75,8 +75,9 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     equal(await page.locator(".workspace").getByText(/재고 세기|로그|환불 단추/).count(), 0);
     // it opens what stands in front there, or where one was last on this device
     equal(await row("brave-valley").getAttribute("href"), "/next/pane/count");
-    await page.evaluate(`localStorage.setItem("ovis:next-viewed", '["|log"]')`);
-    await page.reload();
+    await open("/next/pane/log");
+    await see(page.getByRole("heading", { name: "로그" }));
+    await open("/next/");
     await see(row("brave-valley"));
     equal(await row("brave-valley").getAttribute("href"), "/next/pane/log");
     pc.gone("question:q1");
