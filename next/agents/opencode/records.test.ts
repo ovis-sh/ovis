@@ -75,24 +75,33 @@ it("reads a long conversation page by page", async () => {
 
 it("knows a command and a helper that go on after their turn until it is told that each has ended", async () => {
   const started = (name: string, metadata: Json): Json => ({ type: "tool", id: name, name, state: { status: "completed", input: {}, content: [], metadata: { status: "running", ...metadata } } });
-  const goesOn = async (): Promise<unknown> => (await records.work!(record)).background, ended = (seq: number, metadata: Json): void => row(seq, "synthetic", { metadata: { state: "completed", ...metadata }, text: "done" });
+  const goesOn = async (): Promise<unknown> => (await records.work!(record)).goesOn().background, ended = (seq: number, metadata: Json): void => row(seq, "synthetic", { metadata: { state: "completed", ...metadata }, text: "done" });
   row(2, "assistant", { time: { completed: 5 }, finish: "tool-calls", content: [shell("completed", "make"), started("shell", { shellID: "sh_1" }), started("subagent", { sessionID: "ses_2" })] });
   row(3, "assistant", { time: { completed: 6 }, finish: "stop", content: [{ type: "text", text: "Two go on" }] });
   expect(await goesOn()).toBe(true);
-  ended(4, { source: "shell", shellID: "sh_1", jobID: "sh_1", exit: 3 });
+  // what follows an answer that is still written is told once that is whole
+  row(4, "assistant", { time: {}, content: [shell("running", "wait")] });
+  ended(5, { source: "shell", shellID: "sh_1", jobID: "sh_1", exit: 3 });
+  const states = async (): Promise<string[]> => (await records.work!(record, true)).tasks().map(({ id, state }) => `${id} ${state}`);
+  expect(await states()).toEqual(["ses_2 runs", "sh_1 runs"]);
+  store.run("UPDATE session_message SET data = ? WHERE seq = 4", [JSON.stringify({ time: { completed: 6 }, content: [shell("completed", "wait")] })]);
+  expect(await states()).toEqual(["ses_2 runs", "sh_1 failed"]);
   // a command of the person's own begins no turn
-  row(5, "shell", { command: "ls", output: { output: "a.ts" } });
+  row(6, "shell", { command: "ls", output: { output: "a.ts" } });
   expect(await goesOn()).toBe(true);
-  ended(6, { source: "subagent", childID: "ses_2" });
+  ended(7, { source: "subagent", childID: "ses_2" });
   expect(await goesOn()).toBeUndefined();
-  row(7, "assistant", { time: { completed: 7 }, finish: "stop", content: [started("shell", { shellID: "sh_3" })] });
-  expect(await goesOn()).toBe(true);
   // a message that gets in on the way of a turn is no other turn
   row(8, "user", { text: "and then" });
-  row(9, "assistant", { finish: "tool-calls", content: [started("shell", { shellID: "sh_4" })] });
+  row(9, "assistant", { time: { completed: 7 }, finish: "tool-calls", content: [started("shell", { shellID: "sh_3" })] });
   row(10, "user", { text: "faster" });
   row(11, "assistant", { time: { completed: 9 }, finish: "stop", content: [{ type: "text", text: "It runs" }] });
   expect(await goesOn()).toBe(true);
+  // what was taken back has started nothing
+  store.run("UPDATE session_v2 SET revert = ?", [JSON.stringify({ messageID: "msg_8" })]);
+  expect([await goesOn(), await states()]).toEqual([undefined, ["ses_2 done", "sh_1 failed"]]);
+  store.run("UPDATE session_v2 SET revert = NULL");
+  expect([await goesOn(), await states()]).toEqual([true, ["sh_3 runs", "ses_2 done", "sh_1 failed"]]);
   // nobody waits for what an earlier turn started
   row(12, "user", { text: "go on" });
   expect(await goesOn()).toBeUndefined();

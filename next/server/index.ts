@@ -1,6 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Finds, type Found, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Finds, type Found, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
@@ -107,7 +107,7 @@ const isForeign = (request: Request): boolean => !["same-origin", "none", null].
 const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:worktrees|files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside|writing|work)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -406,6 +406,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (entry === "search") return use("GET") ?? search(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
+      if (what === "work") return use("GET") ?? chats.work(pane).then((work) => Response.json(work satisfies Work), () => failure(500, "failed", `What the agent of ${pane} works on cannot be read now`));
       if (what === "writing") return use("GET") ?? streamed(until, ({ tell, atEnd }) => atEnd(follow(writing, pane, undefined, tell)));
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
       if (what === "files" && request.method === "GET") {

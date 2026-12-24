@@ -1,4 +1,6 @@
+import type { Step, Task } from "../protocol/v1.ts";
 import type { Told } from "./jsonl.ts";
+import { summaryOf } from "./summary.ts";
 
 /** What goes on after a turn, as the record of an agent tells it. */
 export interface GoesOn {
@@ -8,13 +10,22 @@ export interface GoesOn {
   wakes?: number;
 }
 
-/** Follows what a record tells, one after the other, for what an agent has started and has not told the end of. */
+/** So many steps of a plan are kept, and so many things that have ended. */
+const STEPS = 100, ENDED = 10;
+
+type Call = Extract<Told, { type: "call" }>;
+type Kind = Pick<Call, "apart" | "until">;
+
+/** Follows what a record tells, one after the other, for what an agent has started, and for the plan it keeps. */
 export class Work {
-  /** By its name, the turn that started it, and whether it has ended. */
-  readonly #tasks = new Map<string, { turn: number; over: boolean } & Pick<Call, "apart" | "until">>();
-  readonly #calls = new Map<string, Pick<Call, "apart" | "until">>();
+  /** By its name, with the turn that started it. The one that ended last stands last. */
+  readonly #tasks = new Map<string, Task & Kind & { turn: number }>();
+  /** By a call that has no answer yet, what it is about, and what it says of what it starts. */
+  readonly #calls = new Map<string, { title: string } & Pick<Call, "at"> & Kind>();
+  #plan = new Map<string, Step>();
   #turn = 0;
   #wakes = 0;
+  #waits = false;
   /** The turn is over, and the next message begins one. */
   #over: boolean;
 
@@ -22,32 +33,82 @@ export class Work {
   constructor(private begins: boolean, private readonly steers: boolean) { this.#over = begins; }
 
   take(item: Told): void {
+    if (item.type === "call" || item.type === "over" || item.type === "user") this.#waits = false;
     if (item.type === "call") {
-      const { apart, until } = item;
       this.#over = false;
-      if (apart || until) this.#calls.set(item.call, { apart, until });
+      this.#calls.set(item.call, { title: summaryOf(item), at: item.at, apart: item.apart, until: item.until });
     } else if (item.type === "over") this.#over = true;
-    else if (item.type === "answer") {
-      const { apart, until } = this.#calls.get(item.call) ?? {};
-      this.#calls.delete(item.call);
-      if (item.background) this.#tasks.set(item.background, { turn: this.#turn, over: false, apart, until });
-    } else if (item.type === "ended") for (const [name, task] of this.#tasks) { if (item.background === null || item.background === name) task.over = true; }
+    else if (item.type === "answer") this.#answered(item);
+    else if (item.type === "began") for (const { id, title } of item.tasks) this.#began(id, title, item.at);
+    else if (item.type === "ended") for (const id of item.background === null ? [...this.#tasks.keys()] : [item.background]) this.#ended(id, item);
     else if (item.type === "wakes") this.#wakes = item.at;
+    else if (item.type === "plan") {
+      const before = [...this.#plan.values()];
+      this.#plan = new Map(item.steps.slice(0, STEPS).map((step, at) => [`${at}`, stepped(before.find(({ title }) => title === step.title) ?? NEW, step, item.at)]));
+    } else if (item.type === "step") this.#step(item);
     else if (beginsTurn(item) && (!this.steers || this.#over)) {
       this.#over = false;
       this.#turn += 1;
       this.#wakes = 0;
       this.begins = true;
+      // a call that a message follows was given up
+      this.#calls.clear();
     }
   }
 
-  get goesOn(): GoesOn {
-    const background = [...this.#tasks.values()].some(({ turn, over, apart, until = Infinity }) => !over && !apart && turn === this.#turn && until > Date.now()) || (this.begins ? undefined : "unknown");
+  #answered({ call, background, waits }: Extract<Told, { type: "answer" }>): void {
+    const { title, at = null, ...kind } = this.#calls.get(call) ?? {};
+    this.#calls.delete(call);
+    if (waits) this.#waits = true;
+    if (background) this.#began(background, title ?? background, at, kind);
+  }
+
+  /** One that goes on by a message is not called by that, and has run since it began, or anew where it had ended. */
+  #began(id: string, title: string, at: number | null, kind: Kind = {}): void {
+    const known = this.#tasks.get(id);
+    this.#tasks.set(id, { id, title: known?.title ?? title.slice(0, 300), state: "runs", began: known?.state === "runs" ? known.began : at, ended: null, turn: this.#turn, ...kind });
+  }
+
+  #ended(id: string, { how = "done", at = null, rang }: Extract<Told, { type: "ended" }>): void {
+    const task = this.#tasks.get(id);
+    if (task?.state !== "runs" || (rang && task.apart)) return;
+    this.#tasks.delete(id);
+    this.#tasks.set(id, { ...task, state: how, ended: at });
+    const [oldest, ...others] = [...this.#tasks.values()].filter(({ state }) => state !== "runs");
+    if (oldest && others.length >= ENDED) this.#tasks.delete(oldest.id);
+  }
+
+  /** One step of a plan that is told step by step. After the last one is done a new one begins another plan. */
+  #step({ step: id, at, title, state }: Extract<Told, { type: "step" }>): void {
+    const known = this.#plan.get(id);
+    if (state === null) return void this.#plan.delete(id);
+    if (!known && title === undefined) return;
+    if (!known && [...this.#plan.values()].every(({ state }) => state === "done")) this.#plan.clear();
+    if (known || this.#plan.size < STEPS) this.#plan.set(id, stepped(known ?? NEW, { title: title ?? known!.title, state: state ?? known?.state ?? "open" }, at));
+  }
+
+  /** `since`: when the program that runs now began. What the one before it had started ended with that, which no record tells. */
+  goesOn(since = 0): GoesOn {
+    const background = this.#waits || [...this.#tasks.values()].some((task) => task.turn === this.#turn && !task.apart && runs(task) && !isLost(task, since)) || (this.begins ? undefined : "unknown");
     return { ...background && { background }, ...this.#wakes > 0 && { wakes: this.#wakes } };
   }
+
+  /** What runs, the newest first, and then what ended last. */
+  tasks(since = 0): Task[] {
+    const all = [...this.#tasks.values()].reverse();
+    const ended = all.flatMap((task) => task.state !== "runs" ? [task] : isLost(task, since) ? [{ ...task, state: "lost" as const, ended: since }] : []);
+    return [...all.filter((task) => runs(task) && !isLost(task, since)), ...ended.sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0)).slice(0, ENDED)]
+      .map(({ turn: _turn, apart: _apart, until: _until, ...task }) => task);
+  }
+  get plan(): Step[] { return [...this.#plan.values()]; }
 }
 
-type Call = Extract<Told, { type: "call" }>;
+const runs = ({ state, until = Infinity }: Pick<Task, "state"> & Kind): boolean => state === "runs" && until > Date.now();
+const isLost = ({ began }: Pick<Task, "began">, since: number): boolean => began !== null && began < since;
+
+const NEW: Step = { title: "", state: "open", began: null, ended: null };
+const stepped = ({ began, ended, state: was }: Step, { title, state }: Pick<Step, "title" | "state">, at: number | null): Step =>
+  ({ title: title.slice(0, 300), state, began: state === "open" ? null : began ?? at, ended: state !== "done" ? null : was === "done" ? ended : at });
 
 /** A message that the turn got on its way begins none. */
 export const beginsTurn = (item: Told): boolean => item.type === "user" && !item.during;
