@@ -26,7 +26,7 @@ export function Beside({ list, children, ...strip }: StripProps & { list: ReactN
   const { pcs, chosen } = strip, on = pcs.find((pc) => chosen?.startsWith(`${pc.address}|`)) ?? ownOf(pcs);
   const plus = canBegin(pcs, on) && on.connection !== "signed_out" && <a className={`${TOOL} text-dim`} href={`${HOME}${on.address}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
   return (
-    <div className="flex h-full">
+    <div className="flex h-full bg-chrome">
       {list && (folded ? <Strip {...strip} plus={plus} unfold={fold(false)} /> : <>
         <div ref={stands} className="flex flex-none flex-col border-r border-hair bg-chrome" style={{ width: `min(${width ?? 320}px, 50vw)` }}>
           <header className="flex h-10.5 flex-none items-center pr-2 pl-3.5"><Logo height={20} /><span className="flex-1" />{plus}

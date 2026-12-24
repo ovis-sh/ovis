@@ -12,11 +12,14 @@ const placeOf = (card: HTMLElement): Place => { const { x, y, width, height } = 
 const same = (a: Place, b: Place): boolean => SIDES.every((side) => Math.abs(a[side] - b[side]) < 1);
 const between = (a: Place, b: Place, part: number): Place => Object.fromEntries(SIDES.map((side) => [side, a[side] + (b[side] - a[side]) * part])) as unknown as Place;
 
-/** A new card takes its room from the one that stood there, from the far edge of that; where none stood that is left, it is there at once. */
-function comesFrom(to: Place, before: readonly Place[]): Place | undefined {
-  const x = to.x + to.width / 2, y = to.y + to.height / 2, of = before.find((it) => it.x <= x && x < it.x + it.width && it.y <= y && y < it.y + it.height);
-  if (!of) return undefined;
-  return to.width / of.width < to.height / of.height ? { ...to, x: to.x > of.x ? of.x + of.width : to.x, width: 0 } : { ...to, y: to.y > of.y ? of.y + of.height : to.y, height: 0 };
+/** A new card comes from the edge where the one that stood there gives it room; where none stood that is left, it is there at once. */
+function comesFrom(to: Place, others: readonly { from: Place; to: Place }[]): Place | undefined {
+  const x = to.x + to.width / 2, y = to.y + to.height / 2, other = others.find(({ from }) => from.x <= x && x < from.x + from.width && from.y <= y && y < from.y + from.height);
+  if (!other) return undefined;
+  const { from: was, to: is } = other;
+  if (is.x + is.width <= to.x) return { ...to, x: was.x + was.width, width: 0 };
+  if (to.x + to.width <= is.x) return { ...to, width: 0 };
+  return is.y + is.height <= to.y ? { ...to, y: was.y + was.height, height: 0 } : { ...to, height: 0 };
 }
 
 /**
@@ -44,9 +47,9 @@ function move(): void {
   for (const { end } of [...moves.values()]) end();
   look();
   if (document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const before = [...seen.values()].filter((place) => place !== null);
-  const ways = [...cards].flatMap(([card, to]) => { const from = seen.get(card) ?? comesFrom(to!, before); return from && !same(from, to!) ? [[card, from, to!] as const] : []; });
-  for (const way of ways) start(...way);
+  const stayed = [...cards].flatMap(([card, to]) => { const from = seen.get(card); return from ? [{ card, from, to: to! }] : []; });
+  const came = [...cards].flatMap(([card, to]) => { const from = seen.get(card) ? undefined : comesFrom(to!, stayed); return from ? [{ card, from, to: to! }] : []; });
+  for (const { card, from, to } of [...stayed, ...came]) if (!same(from, to)) start(card, from, to);
 }
 const look = (): void => { for (const card of cards.keys()) if (!moves.has(card)) cards.set(card, placeOf(card)); };
 
