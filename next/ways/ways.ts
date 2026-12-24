@@ -244,12 +244,12 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   } },
 
   "the search has a key on one narrow window too, and a key somebody chose is theirs": { async walk({ page, open }) {
-    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { palette: "ctrl+alt+p", "toggle-view": null } }))`);
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { palette: ",", "toggle-view": null } }))`);
     await open("/next/pane/count");
     // the list behind the pane is made ready once that stands
     await page.locator(".list").waitFor({ state: "attached" });
     await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
-    await page.keyboard.press("Control+Alt+KeyP");
+    await page.keyboard.press("ControlOrMeta+Shift+Comma");
     await page.waitForURL("**/next/");
     await see(search(page));
   } },
