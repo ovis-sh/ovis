@@ -9,6 +9,7 @@ import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
 import { settings } from "./settings.ts";
+import { shows, use, used } from "./used.ts";
 import { fetch } from "./way.ts";
 import { t } from "./words.ts";
 
@@ -110,6 +111,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
   const attach = (files: Iterable<File>): void => asked ? setRefused(t.why.question) : write(box.current!.value, [...drafts.of(draftKey).files, ...files]);
   const put = (text: string, caret = text.length): void => { box.current!.value = text; write(text); box.current!.focus(); box.current!.setSelectionRange(caret, caret); setCaret(caret); };
   const choose = ({ words }: Offer): void => {
+    if (!address && meant === null) used("composer_slash");
     const text = box.current!.value, { from, to } = word!, before = text.slice(0, from) + words, rest = text.slice(to);
     put(`${before}${rest.startsWith(" ") ? "" : " "}${rest}`, before.length + 1);
   };
@@ -203,12 +205,12 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
     // Enter that ends a syllable or picks a Chinese character. Safari says so only by the number
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (menu.length > 0) {
-      const pick = event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && menu[chosen]!.words !== draft.text.slice(word!.from, word!.to));
+      const picks = event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && menu[chosen]!.words !== draft.text.slice(word!.from, word!.to));
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
       if (step) setMarked((chosen + step + menu.length) % menu.length);
-      else if (pick) choose(menu[chosen]!);
+      else if (picks) choose(menu[chosen]!);
       else if (event.key === "Escape") setClosed(draft.text);
-      if (step || pick || event.key === "Escape") return event.preventDefault();
+      if (step || picks || event.key === "Escape") return event.preventDefault();
     }
     // with an empty box Escape is nobody's, as before
     if (event.key === "Escape" && working && !nothing) { event.preventDefault(); void stop(); return; }
@@ -262,8 +264,8 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
       ))}</ul>}
       {unknown && <p className="absolute inset-x-3 bottom-full z-10 mb-1 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-xs text-dim shadow-menu" role="status">{t.noCommand}</p>}
       {offers && <div className="flex gap-2 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
-        {suggestion && <button type="button" className={chips} onClick={() => chip(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
-        {replies.map((text, i) => <button key={i} type="button" className={chips} onClick={() => chip(text)}>{text}</button>)}
+        {suggestion && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => chip(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
+        {replies.map((text, i) => <button key={i} type="button" {...use("composer_quick_reply")} className={chips} onClick={() => chip(text)}>{text}</button>)}
       </div>}
       {comments.length > 0 && passage && <div className="px-1 pb-2"><passage.Comments chat={draftKey} comments={comments} wait={carried.length === 0} /></div>}
       {(refused ?? (model.open ? null : model.trouble)) && <p className="px-3 pb-2 text-xs text-notice" role="alert">{refused ?? model.trouble}</p>}
@@ -277,12 +279,12 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, conver
           onChange={(event) => { write(event.target.value); setCaret(event.target.selectionStart); }} onSelect={(event) => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} onPaste={onPaste}
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} />
         <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-2 touch:px-1 touch:pt-1.5">
-          <button type="button" className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
+          <button type="button" {...use("composer_attach")} className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
           {(left <= FEW_LEFT || stopped) && <span className="min-w-0 truncate text-xs text-dim" role="status">{stopped ?? (left > 0 ? t.signsLeft(left) : t.noneLeft(MOST))}</span>}
           <span className="flex min-w-0 flex-1 justify-end"><ModelPill control={model} pane={pane} /></span>
           {/* one of the two, as before: with something to send Escape still stops */}
-          {working && nothing ? <button type="button" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} disabled={stopped === t.stopping} onClick={() => { if (Date.now() - tapped.current >= 1_000) void stop(); }}><i className={`${round} group-disabled:opacity-70`}><Square size={16} /></i></button>
+          {working && nothing ? <button type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} disabled={stopped === t.stopping} onClick={() => { if (Date.now() - tapped.current >= 1_000) void stop(); }}><i className={`${round} group-disabled:opacity-70`}><Square size={16} /></i></button>
             : <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i className={`${round} group-disabled:opacity-70`}><ArrowUp size={16} /></i></button>}
         </div>
       </form>

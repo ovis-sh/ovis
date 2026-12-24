@@ -37,21 +37,21 @@ export class Drafts {
 
   of(pane: string): Draft { return this.#all.get(pane) ?? NONE; }
 
-  /** What the box holds now. */
-  write(pane: string, draft: Draft): void {
+  /** What the box holds now. `keeps`: it may stand on this device's disk. */
+  write(pane: string, draft: Draft, keeps = true): void {
     this.#next(pane);
     this.#set(pane, draft);
-    void keep(`draft:${pane}`, draft.text || draft.files.length > 0 ? draft : undefined);
+    void keep(`draft:${pane}`, keeps && (draft.text || draft.files.length > 0) ? draft : undefined);
     this.#tell();
   }
 
   /** Puts words into the box from elsewhere, after what stands there. */
-  add(pane: string, { text, files }: Draft): void {
+  add(pane: string, { text, files }: Draft, keeps = true): void {
     const now = this.of(pane);
-    this.put(pane, { text: [now.text, text].filter(Boolean).join("\n"), files: [...now.files, ...files] });
+    this.put(pane, { text: [now.text, text].filter(Boolean).join("\n"), files: [...now.files, ...files] }, keeps);
   }
   /** Puts `draft` into the box from elsewhere, in place of what stands there. */
-  put(pane: string, draft: Draft): void { this.#given += 1; this.write(pane, draft); }
+  put(pane: string, draft: Draft, keeps = true): void { this.#given += 1; this.write(pane, draft, keeps); }
 
   #next(pane: string): number {
     const turn = (this.#turn.get(pane) ?? 0) + 1;
