@@ -1,9 +1,10 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { type Agents, AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Message, ModelChange, type Models, type OtherPc, type Pane, type Receipt, Seen, Stop, Tapped, Told, type Uploaded } from "../protocol/v1.ts";
+import { type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Message, ModelChange, type Models, type OtherPc, type Pane, type Receipt, Seen, Stop, Tapped, Told, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
+import { Asides } from "./aside.ts";
 import { Refusal } from "./ask.ts";
 import { Chats } from "./chats.ts";
 import { type Begins, BY_CHANGE, type Counts, delivered, isPressed } from "./counts.ts";
@@ -31,6 +32,8 @@ export interface Next {
   fetch(request: Request, until?: Until, owner?: string | null, types?: boolean): Promise<Response | null>;
   /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. */
   socket(url: URL, types: boolean, until?: Until): Wired | null;
+  /** Ends what it started beside the terminals; over once nothing of it is left. */
+  stop(): Promise<void>;
 }
 
 /** What the host knows that next/ does not. Without it no allowance is read and nobody is alerted. */
@@ -80,7 +83,7 @@ function refusal(error: unknown): Response {
 
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:files|load|limits|panes\/[^/]+\/(?:files|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model)|chat(?:\/([^/]+))?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|find|commands|changes|model|aside)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -88,6 +91,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  */
 export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane) }) : undefined, host ? () => ({ server: host.server(), others: host.others(), usage: host.usage() }) : undefined)): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
+  const asides = new Asides(chats);
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane));
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns, (pane) => host?.typed(pane));
   /** What types: each checks its body, and answers with a receipt. */
@@ -241,6 +245,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   return {
+    stop: () => asides.stop(),
     socket({ pathname, searchParams }, types, until) {
       const [, pane, what] = PANE.exec(pathname) ?? [];
       return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types, until) : null;
@@ -299,6 +304,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       }
       if (what === "find") return find(pane, request, until);
       const access = new AbortController(), done = until?.(() => access.abort());
+      if (what === "aside") {
+        const given = AsideQuestion.safeParse(await request.json().catch(() => null));
+        if (given.success) return asides.ask(pane, given.data, access, done);
+        done?.();
+        return failure(400, "invalid", "This is no question");
+      }
       try {
         const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request);
         if (!receipt) return failure(400, "invalid", `This is no ${what}`);
