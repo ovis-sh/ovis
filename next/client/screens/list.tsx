@@ -22,7 +22,7 @@ import { fetch, FIRST_HERE, HOME, isOwn, PAGE, today } from "../way.ts";
 import { age, clock, t } from "../words.ts";
 import { type Branch, branchNote, nameOf, treeOf, viewed } from "../workspaces.ts";
 
-const useNewHere = later(() => import("../new-here.tsx"));
+const useNotice = later(() => import("../notice.tsx"));
 /** Whoever knows the earlier screens is told once that these are new. */
 // who has seen no pane in the earlier screens does not know them; a browser that keeps nothing cannot say, and would be told at every load
 const KNOWS_EARLIER = recall("ovis:last-viewed-pane") !== null;
@@ -67,7 +67,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
   const field = useRef<HTMLInputElement>(null);
   // a phone's list has to come first
   useKey("search", () => { if (narrow) go(`${HOME}/`); setWanted(wanted ?? ""); field.current?.select(); });
-  const searching = wanted !== null, away = narrow && !covered, newHere = useNewHere(NEW_HERE);
+  const searching = wanted !== null, away = narrow && !covered, notice = useNotice(!away);
   useEffect(() => { if (searching && !away) field.current?.focus(); }, [searching, away]);
 
   const word = wanted?.trim().toLowerCase() ?? "";
@@ -176,7 +176,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
         {agents && ready.length > 0 && <div className="pt-2"><Fold open={rest} onClick={() => fold("ready")}>{t.ready(ready.length)}</Fold></div>}
         {agents && <ul>{ready.filter(isShown).map(agent)}</ul>}
       </section>}
-      {newHere && !away && <newHere.NewHere />}
+      {notice && !away && <notice.Notice pc={own} newHere={NEW_HERE} />}
       <footer className="flex-none px-safe-3 pb-safe">
         <div className="flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
           <SettingsLink size={18} on={all.some(({ connection }) => connection === "live")} />

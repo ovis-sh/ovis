@@ -623,6 +623,21 @@ export const Load = z.object({
 });
 export type Load = z.infer<typeof Load>;
 
+/**
+ * GET /v1/notices: what whoever uses this PC ought to know, for the device that asks.
+ *
+ *   open      whoever reaches this address of it on its network can type into every pane: no device is paired and no token set
+ *   devices   those that were let in and nobody has looked at yet. Somebody did, for every device, once their id went to today's
+ *             POST /api/devices/joins/seen. `by`: the device it was allowed on
+ *   version   a newer Ovis can be put on it, by who may type here. Whatever puts it on is asked for elsewhere
+ */
+export const Notices = z.object({
+  open: z.optional(z.string()),
+  devices: z.array(z.object({ id, name: z.string(), at: time, by: z.optional(z.string()) })),
+  version: z.optional(z.object({ id, name: z.nullable(z.string()) })),
+});
+export type Notices = z.infer<typeof Notices>;
+
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
 const language = z.enum(["en", "ko"]);
@@ -634,9 +649,10 @@ export type AlertWishes = z.infer<typeof AlertWishes>;
  * POST /v1/here, without a body: somebody uses Ovis on this device now. Said again every 30 seconds while that is so, as
  * alerts wait meanwhile.
  *
- * GET /v1/alerts: the key to subscribe with (`applicationServerKey`).
+ * GET /v1/alerts: the key to subscribe with (`applicationServerKey`). With `?endpoint=` of a device, `refused` tells that its
+ * push service did not take the last alert to it, and would not take it later.
  */
-export const AlertKey = z.object({ key: z.string() });
+export const AlertKey = z.object({ key: z.string(), refused: z.optional(z.literal(true)) });
 export type AlertKey = z.infer<typeof AlertKey>;
 
 /**

@@ -17,6 +17,15 @@ it("lets nobody into /v1 without signing in, nor from another page, and answers 
   expect(new TextDecoder().decode(value)).toContain('data: {"type":"all","entities":[{"kind":"pc"');
 }));
 
+it("tells who is let in which devices are new here, and nobody else, nor of another PC", () => withTestServer({ token: "secret", machines: false }, async ({ port }) => {
+  const ask = (path: string, headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${port}${path}`, { headers });
+  const signedIn = { authorization: "Bearer secret" };
+  expect((await ask("/v1/notices")).status).toBe(401);
+  // on this PC alone nobody else reaches it, and nothing puts another Ovis on it here
+  expect(await (await ask("/v1/notices", signedIn)).json()).toEqual({ devices: [] });
+  expect((await ask("/pc/other/v1/notices", signedIn)).status).toBe(404);
+}));
+
 it("connects to a terminal only who is signed in, from its own page and with an address that says who looks", () => withTestServer({ token: "secret", machines: false }, async ({ port }) => {
   const signedIn = { authorization: "Bearer secret" };
   const first = (query: string, headers: Record<string, string>) => new Promise<unknown>((resolve) => {

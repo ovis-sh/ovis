@@ -40,8 +40,8 @@ export interface Way {
   openAlone?: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
   today: (pc?: string, pane?: string, view?: string) => string;
-  /** The address of the settings, which only today's Ovis has. Closing them leads to the screen `back`, which is what stands after `home`. Without it these screens do not come before today's in the app. */
-  settings?: (back: string) => string;
+  /** The address of the settings, which only today's Ovis has. Closing them leads to the screen `back`, which is what stands after `home`; `page` is the one of them to open. Without it these screens do not come before today's in the app. */
+  settings?: (back: string, page?: string) => string;
 }
 
 const app = (globalThis as { readonly ovisWay?: Way }).ovisWay;
@@ -63,7 +63,7 @@ const browsers: Way = {
 const way = app ?? browsers;
 export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
 /** The settings, which only today's Ovis has. Where these screens come first, closing them leads back to the one that is open now. */
-export const settingsAt = (): string => FIRST_HERE ? way.settings?.(backHere()) ?? `/?${new URLSearchParams({ settings: "menu", [TODAY]: backHere() })}` : today();
+export const settingsAt = (page?: string): string => FIRST_HERE ? way.settings?.(backHere(), page) ?? `/?${new URLSearchParams({ settings: page ?? "menu", [TODAY]: backHere() })}` : page ? `/?settings=${page}` : today();
 const backHere = (): string => screenAt(location.href).slice(HOME.length) || "/";
 /** Where today's Ovis lets this device in, and then leads back. */
 export const unlock = (): void => location.replace(`/?${new URLSearchParams({ [TODAY]: backHere() })}`);

@@ -285,6 +285,26 @@ it("tries again while the push service is busy, and lets go of a device that is 
   for (const endpoint of ["http://push.example/x", "https://192.168.0.1/admin", "https://[::1]/", "https://2130706433/", "https://router/", "https://printer.local/"]) expect(ovis.push.subscribe({ ...browser("x").device, endpoint }, null)).toBe("invalid");
 });
 
+it("knows whose last alert the push service refused, until that takes one or the device has a new address", async () => {
+  const ovis = await start(pane("working")), phone = "https://push.example/phone", refused = (owner: string | null = "d1") => ovis.push.refused(phone, owner);
+  await subscribe(ovis, "phone", {}, "d1");
+  status = 503;
+  put(pane("blocked"), question());
+  await pass(12);
+  expect(refused()).toBe(false);
+  status = 403;
+  await pass(12);
+  expect([refused(), refused(null), refused("d2")]).toEqual([true, true, false]);
+  // it says at each start that it is there, which mends nothing
+  expect(ovis.push.subscribe(browsers[0]!.device, "d1")).toBe("taken");
+  expect(new Push(folder, () => "all").refused(phone, "d1")).toBe(true);
+  expect(ovis.push.devices()).toHaveLength(1);
+  status = 201;
+  put(question({ id: "q2", about: "pwd" }));
+  await pass(12);
+  expect(refused()).toBe(false);
+});
+
 it("tells a device that changed over once of each question, whichever screens it was told by, and nothing once those have it again", async () => {
   // its own question was told by the earlier screens, the one of the other pane was still to be told
   toldBefore = ["https://push.example/first null p"];

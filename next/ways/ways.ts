@@ -2513,6 +2513,62 @@ export const WAYS: Ways = {
     equal(await page.locator(".list").getByRole("button", { name: "Alerts" }).count(), 0);
   } },
 
+  "one line at the foot of the list tells what somebody ought to know, the weightiest first, until it is put away": { async walk({ page, pc, first, open }) {
+    pc.notices = { open: "192.168.0.7", devices: [{ id: "j1", name: "Pixel", at: Date.now() - 60_000, by: "iPhone" }], version: { id: "r6", name: "0.6.1" } };
+    await page.addInitScript(() => {
+      Object.assign(globalThis, { Notification: class { static permission = "granted"; }, PushManager: class {} });
+      if (sessionStorage.getItem("told")) return;
+      sessionStorage.setItem("told", "1");
+      localStorage.setItem("ovis:next-alerts", "failed");
+      localStorage.setItem("ovis:last-viewed-pane", "[]");
+    });
+    await open("/next/");
+    const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) });
+    const back = first ? "&today=%2F" : "";
+    const putAway = async (text: string | RegExp, action?: string, href?: string): Promise<void> => {
+      await see(line.getByText(text));
+      equal(await line.count(), 1);
+      if (href) equal(await line.getByRole("link", { name: action! }).getAttribute("href"), href);
+      else if (action) await see(line.getByRole("button", { name: action }));
+      // the second tap of two lands on the line that comes in its place, which nobody has read
+      while (await line.getByText(text).count() > 0) { await line.getByRole("button", { name: "Dismiss" }).dblclick(); await Bun.sleep(100); }
+    };
+    await putAway("Anyone who can reach 192.168.0.7 on your network", "Connect devices", `/?settings=environments${back}`);
+    await putAway(/A new device joined at .+: Pixel, approved on iPhone\./, "Connect devices", `/?settings=environments${back}`);
+    await putAway("This device gets no alerts", "Turn alerts on again");
+    // who was looked at here is looked at on every device
+    equal(pc.notices.devices.length, 0);
+    await putAway("Ovis v0.6.1 is available.", "What's new", `/?settings=about${back}`);
+    if (first) await putAway("New screens.");
+    equal(await line.count(), 0);
+    const told = page.waitForResponse("**/v1/notices");
+    await page.reload();
+    await told;
+    await see(page.getByText("landing"));
+    equal(await line.count(), 0);
+    // it is told again when it was over and has come back
+    const ask = async (): Promise<void> => { const answer = page.waitForResponse("**/v1/notices"); await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); }); await answer; };
+    const { open: address, ...others } = pc.notices;
+    pc.notices = others;
+    await ask();
+    pc.notices = { ...others, open: address };
+    await Bun.sleep(300);
+    await ask();
+    await see(line.getByText("Anyone who can reach 192.168.0.7 on your network"));
+  } },
+
+  "a device whose last alert was refused says so, and leads to where one tries it": { async walk({ page, pc, first, open }) {
+    pc.refusedAlert = true;
+    await page.addInitScript(() => {
+      Object.assign(globalThis, { Notification: class { static permission = "granted"; }, PushManager: class {} });
+      Object.defineProperty(navigator.serviceWorker, "getRegistration", { value: () => Promise.resolve({ scope: "", pushManager: { getSubscription: () => Promise.resolve({ endpoint: "https://push.example/1" }) } }) });
+    });
+    await open("/next/");
+    const line = page.getByRole("status").getByText("The push service refused the last alert to this device.");
+    await see(line);
+    equal(await line.getByRole("link", { name: "Alerts" }).getAttribute("href"), `/?settings=alerts${first ? "&today=%2F" : ""}`);
+  } },
+
   "what somebody turned off is not told": { async walk({ page, pc, open }) {
     await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ alertInput: false, alertDone: "off" }))`);
     await elsewhere(page, open);

@@ -18,8 +18,8 @@ const MOST_GONE = 50;
 const SUBJECT = "https://github.com/ovis-sh/ovis";
 
 const Keys = z.object({ publicKey: z.string(), privateKey: z.string() });
-/** `owner`: who subscribed it, as the host knows them; null for the person at this PC. `gone`: its push service said so, and a browser may still hand that address over. */
-const Device = z.extend(AlertDevice, { owner: z.nullable(z.string()), gone: z.optional(z.boolean()) });
+/** `owner`: who subscribed it, as the host knows them; null for the person at this PC. `gone`: its push service said so, and a browser may still hand that address over. `refused`: that did not take the last alert, and gives no hope of another try. */
+const Device = z.extend(AlertDevice, { owner: z.nullable(z.string()), gone: z.optional(z.boolean()), refused: z.optional(z.boolean()) });
 type Device = z.infer<typeof Device>;
 /** `answers`: it may also answer. `since`: when it subscribed, 0 for one that already had when Ovis was started. */
 export type Listener = Device & { answers: boolean; since: number };
@@ -78,9 +78,12 @@ export class Push {
     if (Buffer.from(device.keys.p256dh, "base64url").length !== 65 || Buffer.from(device.keys.auth, "base64url").length !== 16) return "invalid";
     if (this.#all().some(({ endpoint, gone }) => gone && endpoint === device.endpoint)) return "gone";
     if (!this.has(device.endpoint)) this.#since.set(device.endpoint, Date.now());
-    this.#put([...this.#all().filter(({ endpoint }) => endpoint !== device.endpoint), { ...device, owner }]);
+    this.#put([...this.#all().filter(({ endpoint }) => endpoint !== device.endpoint), { ...device, owner, ...this.refused(device.endpoint, null) ? { refused: true } : {} }]);
     return "taken";
   }
+
+  /** Whether the push service refused the last alert to this address of `owner`, or of anybody for the person at this PC. */
+  refused = (address: string, owner: string | null): boolean => this.#all().some((device) => device.endpoint === address && device.refused === true && (owner === null || device.owner === owner));
 
   /** `owner` ends its own; the person at this PC ends any. Whether that one had been told here. */
   unsubscribe(endpoint: string, owner: string | null): boolean {
@@ -104,7 +107,11 @@ export class Push {
         this.#put([...others.filter((one) => !one.gone), ...gone.slice(1 - MOST_GONE), { ...device, gone: true }]);
         return false;
       }
-      if (status !== null && status !== 429 && status < 500) return status < 300;
+      if (status !== null && status !== 429 && status < 500) {
+        const refused = status >= 300;
+        if (refused !== this.refused(endpoint, null)) this.#put(this.#all().map((one) => one.endpoint === endpoint ? { ...one, refused } : one));
+        return !refused;
+      }
     }
     return false;
   }

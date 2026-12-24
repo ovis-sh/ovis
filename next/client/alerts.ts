@@ -50,7 +50,8 @@ async function subscribe(): Promise<boolean> {
   for (let tries = 0; tries < 2; tries++) {
     // made for another PC's key, or for one this PC does not have any more
     if (subscription && text(subscription.options.applicationServerKey) !== key) { await subscription.unsubscribe(); subscription = null; }
-    subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    // what the browser or the PC refuses is known from now on, also where somebody turned them on long ago
+    subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch((error: unknown) => { remember(FAILED, "failed"); throw error; });
     const { endpoint, keys } = subscription.toJSON();
     const device = { endpoint: endpoint!, keys: { p256dh: keys!["p256dh"]!, auth: keys!["auth"]! }, language, wishes: WISHES, ...TAKES_BACK ? { over: true } : {} } satisfies AlertDevice;
     const { ok, status } = await fetch(where(), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(device), signal: within(READY_MS) });
@@ -60,11 +61,22 @@ async function subscribe(): Promise<boolean> {
       await kept().then((all) => all.put(where(), new Response(JSON.stringify(device)))).catch((error: unknown) => { console.warn(error); });
       return true;
     }
+    remember(FAILED, "failed");
     if (status !== 410) throw new Error(`The PC did not take this device: ${status}`);
     await subscription.unsubscribe();
     subscription = null;
   }
   return false;
+}
+
+/** Why the alerts somebody wants do not reach this device, as far as anybody knows: it has no address for them, or its push service did not take the last one. */
+export async function alertTrouble(): Promise<"unmade" | "refused" | null> {
+  if (!wanted()) return null;
+  if (recall(FAILED) === "failed") return "unmade";
+  const subscription = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
+  if (!subscription) return null;
+  const answer = await fetch(where(subscription.endpoint), { signal: within(READY_MS) });
+  return answer.ok && (await answer.json() as AlertKey).refused ? "refused" : null;
 }
 
 export const turnOff = (): Promise<void> => inTurn(async () => {
