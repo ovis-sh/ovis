@@ -5752,13 +5752,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/pay");
     const usual = await measure();
     equal(usual.app, 14);
-    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize: 21, chatFontSize: 28, chatWidth: "wide", chatFontFamily: "Georgia" }))`);
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize: 21, chatFontSize: 28, chatWidth: "wide", chatFontFamily: "Georgia, Pretendard Variable" }))`);
     await page.reload();
     const chosen = await measure();
     // larger than the largest there is
     equal(chosen.app, 20);
     equal(Math.round(chosen.said * 10), Math.round(usual.said * 240 / 14));
-    ok(chosen.font.startsWith("Georgia, "), chosen.font);
+    // the old client knows our font by the name it came with
+    ok(chosen.font.replaceAll('"', "").startsWith("Georgia, Ovis Sans, "), chosen.font);
     ok(chosen.wide !== usual.wide, chosen.wide);
   } },
 
@@ -5842,8 +5843,8 @@ async function written(page: Page): Promise<void> {
 /** Where a line is once it stays: the rows around it are drawn as they come into view, which may take a slow machine a while. */
 async function rest(line: Locator): Promise<number> {
   const top = async (): Promise<number> => Math.round((await line.boundingBox())!.y);
-  // with the font of the screens, which may come seconds after them, a line ends elsewhere
-  await until(() => line.page().evaluate<boolean>(`[...document.fonts].some(({ family, status }) => family.includes("Pretendard") && status === "loaded")`));
+  // with the font of the screens, which comes behind them, a line ends elsewhere
+  await until(() => line.page().evaluate<boolean>(`[...document.fonts].some(({ family, status }) => family.includes("Ovis Sans") && status === "loaded")`));
   let at = NaN;
   await until(async () => { const was = at; at = await top(); await Bun.sleep(300); return was === at && at === await top(); });
   return at;
