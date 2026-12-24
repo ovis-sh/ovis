@@ -22,9 +22,9 @@ import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useChat, usePaneMenu } from "./screens/pane.tsx";
 import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
-import { followTheme, settings } from "./settings.ts";
+import { followTheme, settings, take } from "./settings.ts";
 import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
-import { language, learn, t } from "./words.ts";
+import { isOutdated, language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
 import { say } from "./writing.ts";
 import { view } from "./workspaces.ts";
@@ -180,14 +180,19 @@ async function start(): Promise<void> {
   drafts.follow(all.views());
 
   let live = "", found = false, leaving = false, onIcon: number | undefined;
+  const reloaded = performance.getEntriesByType("navigation").some((entry) => (entry as PerformanceNavigationTiming).type === "reload");
   all.subscribe(() => {
-    const pcs = all.views();
+    const pcs = all.views(), own = ownOf(pcs);
+    // until it answers there is only what it said the last time
+    if (own.connection === "live") take(pcOf(own)?.settings);
+    // the page is still new to whoever opened it, and is loaded again once at most. Else the next one has the other language
+    if (isOutdated() && performance.now() < 5_000 && !reloaded && navigator.userActivation?.hasBeenActive === false) location.reload();
     read.follow(pcs);
     drafts.follow(pcs);
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); fetchChat(); }
-    const waiting = inNeed(pcs), own = ownOf(pcs);
+    const waiting = inNeed(pcs);
     // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
     if (FIRST_HERE && SERVED && own.connection === "signed_out") unlock();
     // as the page found it: whoever closes the last one later is at work
