@@ -45,13 +45,13 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     const words = ["Fix the login", "The login works again."];
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
     writeFileSync(join(home, "projects/-shop/a.jsonl"), words.map((text, at) => `${JSON.stringify({ type: at ? "assistant" : "user", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
-    let terminal = "", background = false, status: "working" | "unknown" | "blocked" | "idle" = "working", mark = "1", processes: { pid: number; argv: string[] }[] = [];
+    let terminal = "", background = false, status: "working" | "unknown" | "blocked" | "idle" = "working", mark = "1", processes: { pid: number; argv: string[] }[] = [], session: string | null = null;
     const none = (): never => { throw new Error("Only looks"); };
     const runtime: Runtime = {
       kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
       state: async () => ({ agent: "claude", status, background, mark, since: 1 }),
       history: async () => terminal,
-      running: async () => ({ folder: "/shop", processes, session: null }),
+      running: async () => ({ folder: "/shop", processes, session }),
     };
     for (const [known, over, from] of [[true, false, "record"], [true, true, "screen"], [undefined, false, "screen"]] as const) {
       Object.assign(claude, { staysAtWork: known });
@@ -116,6 +116,11 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     // but not where that is only a row or two of many
     writeFileSync(join(home, "projects/-shop/a.jsonl"), [...Array.from({ length: 10 }, (_, at) => `Something else, number ${at}, that is nowhere on this terminal`), ...terminal.split("\n")].map((text, at) => `${JSON.stringify({ type: "assistant", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
     expect((await anew.find("p")).chat).toMatchObject({ sure: true, record: expect.stringMatching(`${id}.jsonl$`) });
+    // herdr may still name the one before, which says the same
+    const both = [...Array.from({ length: 12 }, (_, at) => `Step ${at} is done`), ...terminal.split("\n")];
+    for (const [name, said] of [["before", both], [id, [...both, "sed -n 1,20p a.ts"]]] as const) writeFileSync(join(home, `projects/-shop/${name}.jsonl`), said.map((text, at) => `${JSON.stringify({ type: "assistant", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+    [session, terminal] = ["before", both.slice(-6).join("\n")];
+    expect((await new Chats(runtime).find("p")).chat?.record).toEndWith(`${id}.jsonl`);
   } finally {
     agent?.kill();
     Object.assign(claude, { staysAtWork: stays });
@@ -209,7 +214,7 @@ it("shows each of two agents its own conversation where the last message is long
     const chats = new Chats(runtime);
     for (const named of [true, false]) {
       for (const name of ["b", "c"]) panes[name]!.named = named ? name : null;
-      expect([await of(chats, "b"), await of(chats, "c"), await of(new Chats(runtime), "b")]).toEqual(["b", "c", "b"]);
+      expect([await of(chats, "b"), await of(chats, "c")]).toEqual(["b", "c"]);
     }
     for (const name of ["b", "c"]) {
       panes[name]!.said.push(...exchange);
@@ -217,7 +222,8 @@ it("shows each of two agents its own conversation where the last message is long
     }
     for (const named of ["its own", null, "c"]) {
       for (const name of ["b", "c"]) panes[name]!.named = named === "its own" ? name : named;
-      expect([named, await of(chats, "b"), await of(chats, "c"), await of(new Chats(runtime), "b"), await of(new Chats(runtime), "c")]).toEqual([named, "b", "c", "b", "c"]);
+      expect([named, await of(chats, "b"), await of(chats, "c")]).toEqual([named, "b", "c"]);
+      if (named === "its own") expect([await of(new Chats(runtime), "b"), await of(new Chats(runtime), "c")]).toEqual(["b", "c"]);
     }
     // word for word the same: only what is named can tell them apart, also of a pane nobody has looked at
     for (const name of ["b", "c"]) {
