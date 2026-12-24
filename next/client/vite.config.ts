@@ -10,7 +10,8 @@ export default defineConfig({
   root: import.meta.dirname,
   base: "/next/",
   plugins: [tailwindcss(), react()],
-  server: { proxy: { "/v1": { target: process.env["OVIS_URL"] ?? "http://localhost:7317", changeOrigin: false, ws: true } } },
+  // the sign-in to an account again is the old host's
+  server: { proxy: Object.fromEntries(["/v1", "/api/usage/login"].map((path) => [path, { target: process.env["OVIS_URL"] ?? "http://localhost:7317", changeOrigin: false, ws: true }])) },
   // the phones the apps run on today
   build: { outDir: "../../dist/next", emptyOutDir: true, target: ["es2020", "edge88", "firefox78", "chrome87", "safari14"] },
 });

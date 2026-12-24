@@ -5,7 +5,7 @@ import type { Workspace } from "../protocol/v1.ts";
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
 const { branchNote, nameOf, treeOf } = await import("./workspaces.ts");
 
-const on = (name: string, repo?: string, linked = false, branch?: string): Workspace => ({ kind: "workspace", id: name, name, panes: [], branch, ...repo ? { repo: { id: repo, linked } } : {} });
+const on = (name: string, repo?: string, linked = false, branch?: string): Workspace => ({ kind: "workspace", id: name, name, panes: [], tabs: [], branch, ...repo ? { repo: { id: repo, linked } } : {} });
 
 it("hangs each worktree under the nearest workspace on its main checkout before it, else the first, else nowhere", () => {
   const tree = treeOf([on("early", "a", true), on("a1", "a"), on("alone", "b", true), on("w1", "a", true), on("daily"), on("a2", "a"), on("w2", "a", true)]);

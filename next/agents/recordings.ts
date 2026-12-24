@@ -16,7 +16,7 @@ export const recordings = (): Recording[] => AGENTS.flatMap((agent) =>
   }));
 
 export async function resultOf({ file, agent }: Recording): Promise<unknown> {
-  if (file.endsWith(".jsonl")) return await agent.records?.read(file);
+  if (file.endsWith(".jsonl")) return await agent.records?.read(file, { files: true });
   const screen = readFileSync(file, "utf8");
   return { question: agent.question?.(screen) ?? null, input: agent.input?.(screen) ?? null, suggestion: agent.suggestion?.(screen) ?? null, ...agent.background?.shown(screen) ? { background: true } : {} };
 }

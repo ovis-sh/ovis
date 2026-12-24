@@ -37,7 +37,7 @@ const waitOf = (said: string | null): number => said === null ? 0 : (/^\s*\d+\s*
 
 /** An account, the `names` it may be hidden by, and how it is asked: with the key on this PC, or through the hub, which has the key and tells it to nobody. */
 interface Source {
-  agent: string; account: Pick<Account, "name" | "workspace" | "here" | "shown">; names: readonly string[]; hub: boolean;
+  agent: string; account: Pick<Account, "name" | "workspace" | "here" | "shown" | "renew">; names: readonly string[]; hub: boolean;
   /** By any of these it is still the same one, where its names are others now. */
   whose: readonly string[];
   /** Its plan, as it stood beside the key that was used. */
@@ -174,18 +174,24 @@ export class Limits {
       // what is known of a hidden one stays here unseen, with how long its maker is to be left alone
       if (isHidden()) return;
       if (before && before.next > Date.now()) {
+        const { last, limit } = before;
+        // it can be signed in to again only where it still is
+        if (last?.renew && !sources.some(({ account }) => account.renew === last.renew)) Object.assign(before, { last: { ...last, renew: undefined }, limit: limit && { ...limit, renew: undefined } });
         if (before.last && before.problem) before.limit = await standIn(sources, before.last, before.problem, before.limit);
         return;
       }
-      const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.last, problem: null };
-      let problem: Limit["problem"] = null, wait = 0, quiet = SOON_MS, hasNone = false;
+      const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.last, problem: null, renew: undefined };
+      let problem: Limit["problem"] = null, wait = 0, quiet = 0, hasNone = false, renew: string | undefined;
       for (const source of sources) {
         try {
           const left = await agentOf(agent)!.limits!.read(async (url, headers = {}, body) => {
             check();
             const answer = await source.get(check, url, { accept: "application/json", "user-agent": "ovis", ...headers }, body).catch((error: Error) => {
+              if (!(error instanceof Fault)) quiet = Math.max(quiet, SOON_MS);
               throw error instanceof Fault ? error : new Fault(source.hub ? "hub" : error.name === "TimeoutError" ? "timeout" : "offline", LOOK_MS);
             });
+            // where there was no key nobody was asked, and it may be tried again as soon as somebody signs in
+            quiet = Math.max(quiet, SOON_MS);
             if (answer.ok) return await answer.json();
             const said = waitOf(answer.headers.get("retry-after")) || (answer.status === 429 ? FRESH_MS : 0);
             // also where the reader can do without this answer
@@ -201,13 +207,17 @@ export class Limits {
         } catch (error) {
           const fault = error instanceof Fault ? error : new Fault("unreadable");
           problem = fault.problem;
+          if (problem === "signed_out") renew ??= source.account.renew;
           wait = Math.max(wait, fault.wait);
           // its maker has had enough, by whichever key
           if (fault.quiet > 0) break;
         }
       }
       if (hasNone) this.#known.set(id, { ...from, limit: null, last: null, problem: null, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet });
-      else this.#known.set(id, { ...from, limit: await standIn(sources, limit, problem!, before?.limit), last: limit, problem, next: Date.now() + wait, soonest: Date.now() + quiet });
+      else {
+        const last: Limit = problem === "signed_out" && renew ? { ...limit, renew } : limit;
+        this.#known.set(id, { ...from, limit: await standIn(sources, last, problem!, before?.limit), last, problem, next: Date.now() + wait, soonest: Date.now() + quiet });
+      }
     }));
     const hidden = [...accounts.values()].filter((sources) => this.#isHidden(sources.flatMap(({ names }) => names))).length, problems = [...this.#known.values()].flatMap(({ limit, gone }) => gone ? [] : limit?.problem ?? []);
     this.#say([
