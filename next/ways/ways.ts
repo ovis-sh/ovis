@@ -1838,7 +1838,8 @@ export const WAYS: Ways = {
     await page.goBack();
     await stands("/next/");
     // the list of a phone stays open, and has the one beside it behind it
-    await open("/next/pane/pay");
+    await page.getByRole("link", { name: /checkout-api/ }).first().tap();
+    await stands("/next/pane/pay");
     await page.getByRole("link", { name: "Back" }).tap();
     await see(page.getByRole("dialog"));
     pc.ends("pay");
@@ -1847,8 +1848,9 @@ export const WAYS: Ways = {
     await page.touchscreen.tap(380, 500);
     await stands("/next/pane/export");
     // or nothing, where nothing is left
-    await open("/next/pane/refund");
-    await see(page.getByRole("heading", { name: "환불 단추 만들기" }));
+    await page.getByRole("link", { name: "Back" }).tap();
+    await page.getByRole("link", { name: /환불 화면/ }).first().tap();
+    await stands("/next/pane/refund");
     pc.ends("refund");
     await stands("/next/");
     await see(page.getByRole("dialog"));
