@@ -975,7 +975,7 @@ export const WAYS: Ways = {
     await until(async () => await line.count() > 0 && Math.abs(await top() - before) <= 2);
 
     // near the beginning it reads on by itself
-    const oldest = page.getByText("Line 156."), stands = async (): Promise<number> => Math.round((await oldest.boundingBox())!.y);
+    const oldest = page.getByText("Line 153."), stands = async (): Promise<number> => Math.round((await oldest.boundingBox())!.y);
     await oldest.evaluate((line) => { line.scrollIntoView(); });
     let at = NaN;
     await until(async () => { const was = at; at = await stands(); await Bun.sleep(200); return was === at && at === await stands(); });
