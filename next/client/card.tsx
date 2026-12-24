@@ -24,8 +24,10 @@ export function useRead(content: string) {
   const fresh = stands.content !== content || !stands.read;
   useEffect(() => {
     if (stands.read) return;
-    const timer = setTimeout(() => setStands({ ...stands, read: true }), FRESH_MS);
-    return () => clearTimeout(timer);
+    // from the picture on: a slow device draws it long after it was made, a hidden page not at all
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => { timer = setTimeout(() => setStands({ ...stands, read: true }), FRESH_MS); });
+    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
   }, [stands]);
   /** What stood there when the press began; null where that could not be read, undefined where nobody heard it begin. */
   const began = useRef<typeof stands | null>(undefined);
