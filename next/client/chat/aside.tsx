@@ -41,10 +41,11 @@ export function ask(chat: string, at: string, conversation: string | null, { tex
     const spare = kept.filter(({ exchanges, next }) => exchanges.at(-1)!.said && !next).slice(0, Math.max(0, kept.length + 1 - CARDS));
     return [...kept.filter((one) => !spare.includes(one)).map((one) => ({ ...one, folded: true })), side];
   });
+  const again = drafts.late(chat);
   void go(chat, { ...side, exchanges: [] }, question).then((answered) => {
     // the words are there again to be sent once more; where something else is written by now they stay on the card
     if (answered !== false || drafts.of(chat).text || drafts.of(chat).files.length > 0) return;
-    drafts.put(chat, { ...drafts.of(chat), text });
+    again({ text, files: [] });
     set(chat, side.id, () => ({ back: true }));
   });
   return null;
@@ -141,7 +142,7 @@ function Card({ chat, side, drafts }: { chat: string; side: Side; drafts: Drafts
       </>}
       {refused && <p className="text-xs text-notice" role="alert">{refused}</p>}
       {answers.length > 0 && (n < EXCHANGES || (now.said && "failed" in now.said)) && <form className="flex items-center rounded-md border border-line-strong bg-input pl-3 focus-within:border-accent" onSubmit={follow}>
-        <input className="min-w-0 flex-1 bg-transparent text-base text-text outline-none touch:text-lg" value={next} onChange={({ target }) => set(chat, id, () => ({ next: target.value }))} placeholder={more.followUp} aria-label={more.followUp} maxLength={LONGEST} enterKeyHint="send" />
+        <input className="min-w-0 flex-1 bg-transparent text-base text-text outline-none touch:text-field" value={next} onChange={({ target }) => set(chat, id, () => ({ next: target.value }))} placeholder={more.followUp} aria-label={more.followUp} maxLength={LONGEST} enterKeyHint="send" />
         <button type="submit" className="grid size-8.5 flex-none place-items-center text-dim hover:text-strong disabled:opacity-40 touch:size-11" aria-label={more.sendFollowUp} title={more.sendFollowUp} disabled={!now.said || !next.trim()}><ArrowUp size={14} /></button>
       </form>}
     </section>

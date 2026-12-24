@@ -11,23 +11,25 @@ export type Row =
 
 /**
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
- * record has them. `resting`: the last turn is over too. Without `thinking` nothing is told of what the model thought.
+ * record has them. `resting`: the last turn is over too. `begun`: its beginning is here; without it nothing sums up what the
+ * oldest turn said and how long it took. Without `thinking` nothing is told of what the model thought.
  */
-export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking }: { resting: boolean; thinking: boolean }): Row[] {
+export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true }: { resting: boolean; thinking: boolean; begun?: boolean }): Row[] {
   const answers = sent.filter(({ what }) => what.kind === "answer").sort((a, b) => askedAt(a) - askedAt(b));
   const rows: Row[] = [];
-  let turn: Entry[] = [], since: number | null = null, work: Extract<Row, { kind: "work" }> | undefined;
+  let turn: Entry[] = [], since: number | null = null, whole = begun, work: Extract<Row, { kind: "work" }> | undefined;
   const over = (): void => {
     const { id, at } = turn[0] ?? {}, end = turn.at(-1)?.at, start = since ?? at;
-    if (work && start && end && end > start) work.took = end - start;
+    if (whole && work && start && end && end > start) work.took = end - start;
     const said = turn.flatMap((entry) => entry.type === "text" && !entry.update ? [entry.text] : []);
-    if (said.length > 0) rows.push({ kind: "foot", id: `foot:${id}`, text: said.join("\n\n"), at: at ?? null });
+    if (whole && said.length > 0) rows.push({ kind: "foot", id: `foot:${id}`, text: said.join("\n\n"), at: at ?? null });
     turn = [];
+    whole = true;
     work = undefined;
   };
   for (const entry of entries) {
     while (answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at) rows.push(row(answers.shift()!));
-    const begins = entry.type === "note" && (entry.of === "session" || entry.of === "task") && (turn.length === 0 || turn.at(-1)!.type === "text");
+    const begins = entry.type === "note" && (entry.of === "session" || entry.of === "task") && isOver(turn);
     if (isPersons(entry) || begins) { over(); since = entry.at; } else turn.push(entry);
     const last = rows.at(-1);
     if (entry.type !== "tool" && entry.type !== "thinking") rows.push({ kind: "entry", id: entry.id, entry, begins });
@@ -38,6 +40,12 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   rows.push(...answers.map(row));
   if (resting) over();
   return [...rows, ...sent.filter(({ what }) => what.kind === "message").map(row)];
+}
+
+/** Whether an agent had nothing more to do: it answered, was stopped, or failed. What it changed is told after its last words. */
+function isOver(turn: readonly Entry[]): boolean {
+  const last = turn.findLast(({ type }) => type !== "files");
+  return !last || last.type === "text" || (last.type === "note" && (last.of === "stop" || last.failed === true));
 }
 
 /** Whether a person said it, or ran it. */
@@ -56,20 +64,19 @@ const words = (text: string): string => text.replace(/\s+/g, " ").trim().replace
 const SCREEN = "terminal";
 type Of = Pick<ChatView, "conversation" | "entries">;
 
-/**
- * Where the entries begin that came after it was written; null where that place is not here, and undefined where nothing
- * tells it: it was written before the chat was there, or in another conversation, whose ids may be the same.
- */
-function placeOf({ after, conversation }: Message, view: Of): number | null | undefined {
-  if (after === null || after === SCREEN || conversation !== view.conversation) return undefined;
-  return view.entries.findIndex(({ id }) => id === after) + 1 || null;
+/** Whether it was written in another conversation. There it stands, and its ids may be the same as here. */
+const isElsewhere = ({ conversation }: Message, view: Of): boolean => conversation !== null && view.conversation !== null && conversation !== view.conversation;
+
+/** Where the entries begin that came after it was written; null where that place is not here, and undefined where nothing tells it, as before the chat was there. */
+function placeOf({ after }: Message, { entries }: Of): number | null | undefined {
+  return after === null || after === SCREEN ? undefined : entries.findIndex(({ id }) => id === after) + 1 || null;
 }
 
 /** Whether this entry is the message, by its words. Files follow them as paths, or as whatever the agent makes of them. */
 function isSaid(entry: Entry, { text, files }: Message): boolean {
   if (entry.type !== "user") return false;
-  const mine = words(text), said = words(entry.text);
-  return files.length === 0 ? said === mine : mine ? said.startsWith(mine) : entry.pictures !== undefined || files.some(({ name, path }) => said.includes(words(path ?? name)));
+  const mine = words(text), said = words(entry.text), pictures = files.filter(({ file }) => isPicture(file)).length;
+  return files.length === 0 ? said === mine : mine ? said.startsWith(mine) : (pictures > 0 && entry.pictures === pictures) || files.some(({ name, path }) => said.includes(words(path ?? name)));
 }
 
 /**
@@ -82,10 +89,9 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string> {
   const open = sent.flatMap((item) => {
     const { what, state, unsure, entry } = item;
     // what never left is not there, though somebody may have written the same elsewhere
-    if (what.kind !== "message" || entry !== undefined || state === "refused" || (state === "waiting" && !unsure)) return [];
+    if (what.kind !== "message" || entry !== undefined || isElsewhere(what, view) || state === "refused" || (state === "waiting" && !unsure)) return [];
     const place = placeOf(what, view);
-    if (place === null || (place === undefined && what.after !== null && state !== "delivered")) return [];
-    return [{ item, what, place, rank: place === undefined ? 3 : state === "delivered" ? 0 : state === "unclear" ? 2 : 1 }];
+    return place === null ? [] : [{ item, what, place, rank: place === undefined ? 3 : state === "delivered" ? 0 : state === "unclear" ? 2 : 1 }];
   });
   for (const { item, what, place } of open.sort((a, b) => a.rank - b.rank || (a.rank === 3 ? b.item.made - a.item.made : 0))) {
     const entry = view.entries.slice(place).find((entry) => isSaid(entry, what) && !taken.has(nameOf(entry)) && (place !== undefined || (entry.at ?? Infinity) > item.made - CLOCKS_MS));
@@ -111,7 +117,7 @@ const sinceOf = (entries: readonly Entry[]): number => entries.find(({ at }) => 
 const CLOCKS_MS = 10 * 60_000;
 /** Whether it was written further up in this conversation than what is here, so that only older entries tell what became of it. */
 export const isAbove = (item: Sent, view: ChatView): boolean => item.what.kind === "message" && item.entry === undefined && (item.state === "delivered" || item.state === "unclear")
-  && view.from === "record" && view.before !== null && placeOf(item.what, view) === null && sinceOf(view.entries) > item.made - CLOCKS_MS;
+  && view.from === "record" && view.before !== null && !isElsewhere(item.what, view) && placeOf(item.what, view) === null && sinceOf(view.entries) > item.made - CLOCKS_MS;
 
 /**
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
@@ -121,15 +127,15 @@ export const isAbove = (item: Sent, view: ChatView): boolean => item.what.kind =
  * A key that went into a dialog only where that went wrong: the dialog showed itself what came of it.
  */
 export const shown = (sent: readonly Sent[], view: ChatView | null, resting: boolean, now = Date.now()): Sent[] => {
-  const entries = view?.entries ?? [], since = sinceOf(entries), newest = entries.findLast(({ at }) => at !== null)?.at ?? 0, has = view && found(sent, view), done = view && spent(sent, view, resting, now);
+  const entries = view?.entries ?? [], since = sinceOf(entries), has = view && found(sent, view), done = view && spent(sent, view, resting, now);
   const cleared = entries.length > 0 ? -1 : sent.findLastIndex(({ state, what }) => state === "delivered" && what.kind === "message" && what.after !== null && what.after !== SCREEN);
   const isEarlier = (item: Sent, what: Message): boolean => view?.from === "record" && entries.length > 0
-    && (what.after === null || what.after === SCREEN ? item.made < since : what.conversation === view.conversation ? placeOf(what, view) === null : item.made < newest);
+    && (isElsewhere(what, view) || placeOf(what, view) === null || (placeOf(what, view) === undefined && item.made < since));
   return sent.filter((item, i) => {
     const { what, state } = item;
     if (what.kind === "answer") return what.question.screen ? isTrouble(item) : state !== "delivered" || askedAt(item) >= since;
     if (item.entry !== undefined || has?.has(item.request)) return false;
-    return state !== "delivered" || !(isEarlier(item, what) || done?.has(item.request) || (resting && i <= cleared));
+    return state !== "delivered" || !(isEarlier(item, what) || done?.has(item.request) || (i <= cleared && (resting || (view !== null && isElsewhere(what, view)))));
   });
 };
 /** So long after it was delivered, and in a rest of the agent, the record has a message or never will. */
