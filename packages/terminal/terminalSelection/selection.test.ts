@@ -22,9 +22,12 @@ test("drag redraws immediately, then publishes the inclusive/exclusive buffer po
 
 test.each([
   { detail: 2, point: [23, 3], text: "alpha", wrapped: [] },
+  // the right half of its last letter, and of the blank before the next word
+  { detail: 2, point: [47, 3], text: "alpha", wrapped: [] },
+  { detail: 2, point: [57, 3], text: "beta", wrapped: [] },
   { detail: 3, point: [23, 23], text: "alpha beta0123456789", wrapped: [1] },
 ] satisfies { detail: number; point: [number, number]; text: string; wrapped: number[] }[])(
-  "selects $text when click count is $detail", ({ detail, point, text, wrapped }) => {
+  "selects $text when click count is $detail at $point", ({ detail, point, text, wrapped }) => {
     const { host, click } = terminal(undefined, { wrapped });
     using selection = disposable(createSelection(host));
     click(point, { detail });

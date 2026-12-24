@@ -312,6 +312,15 @@ export class TerminalInput {
     this.pasteText(text);
   }
 
+  /** Text the person marked goes into the field, for Linux to paste with the middle button. It was never typed. */
+  public stage(text: string): void {
+    this._composition.commitNow();
+    this.textarea.value = text;
+    this.textarea.focus();
+    this.textarea.select();
+    this._composition.stageSelection();
+  }
+
   public cancel(event: MouseEvent | KeyboardEvent | InputEvent, force?: boolean): false | undefined {
     if (!this.host.cancelEvents && !force) return;
     event.preventDefault();

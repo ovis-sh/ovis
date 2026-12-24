@@ -61,14 +61,18 @@ type Word = { start: number; length: number };
 
 /**
  * the word under `point` (start column, may be negative when it began on a row above, and its length in columns): xterm's
- * run between separators. Where `cell`, the clicked cell (`point` is the nearest cell edge, which may round past it), is
- * Chinese or Japanese, the run at that cell is cut to the word the browser's word segmentation finds there, unless the run
- * is a path or a link.
+ * run between separators. `point` is the nearest cell edge, which may round past `cell`, the clicked cell: a letter there
+ * is the one that counts, or a press on the right half of a word's last letter took the blank after it. Where it is
+ * Chinese or Japanese, the run is cut to the word the browser's word segmentation finds there, unless the run is a path
+ * or a link.
  */
 export function wordAt(rows: ScreenRows, cols: number, separators: string, point: Point, allowWhitespace: boolean,
   cell: Point = point): Word | undefined {
   const column = unspacedColumn(rows, cell);
-  if (column === undefined || typeof Intl.Segmenter !== "function") return runAt(rows, cols, separators, point, allowWhitespace);
+  if (column === undefined || typeof Intl.Segmenter !== "function") {
+    const line = rows.getLine(cell[1]), letter = line !== undefined && !wrapSeparator(line, cell[0], separators);
+    return runAt(rows, cols, separators, letter ? cell : point, allowWhitespace);
+  }
   const run = runAt(rows, cols, separators, cell, allowWhitespace);
   return run && cjkWord(rows, cols, [column, cell[1]], run);
 }

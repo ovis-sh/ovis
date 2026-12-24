@@ -40,6 +40,8 @@ test("a double click on Chinese or Japanese takes one word of the run, as the br
     katakana: wordAt(rows, 20, SEPARATORS, [8, 1], false),
     particle: wordAt(rows, 20, SEPARATORS, [6, 1], false),
     korean: wordAt(rows, 20, SEPARATORS, [2, 2], false),
+    // on the right of 어: the nearest edge is the blank's after it
+    koreanEnd: wordAt(rows, 20, SEPARATORS, [8, 2], false, [7, 2]),
     path: wordAt(rows, 20, SEPARATORS, [0, 3], false),
     inPath: wordAt(rows, 20, SEPARATORS, [4, 3], false),
     wrapped: wordAt(rows, 20, SEPARATORS, [0, 5], false),
@@ -50,7 +52,7 @@ test("a double click on Chinese or Japanese takes one word of the run, as the br
   // row 4; Việt-Nam 0-7
   expect(words).toEqual({
     chinese: { start: 4, length: 4 }, secondHalf: { start: 4, length: 4 }, roundedPast: { start: 0, length: 4 },
-    katakana: { start: 8, length: 8 }, particle: { start: 6, length: 2 }, korean: { start: 0, length: 8 },
+    katakana: { start: 8, length: 8 }, particle: { start: 6, length: 2 }, korean: { start: 0, length: 8 }, koreanEnd: { start: 0, length: 8 },
     path: { start: 0, length: 11 }, inPath: { start: 0, length: 11 }, wrapped: { start: -2, length: 4 },
     markedLatin: { start: 0, length: 8 },
   });

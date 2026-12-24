@@ -65,7 +65,7 @@ const swipe = async (page: Page, by: number, ms?: number): Promise<void> => {
   await fingers(page, Array.from({ length: 11 }, (_, step) => ({ 1: [x, y + by * step / 10] as At })), ms);
 };
 /** Where a word is on the screen. */
-const wordAt = (page: Page, word: string): Promise<At> => face(page).evaluate((face, word) => {
+export const wordAt = (page: Page, word: string): Promise<At> => face(page).evaluate((face, word) => {
   const page = face.ownerDocument, rows = face.querySelector(".terminal-fold") ?? face.querySelector(".xterm-screen")!, texts = page.createTreeWalker(rows, 4), range = page.createRange();
   // some rows are kept ready above and below those that show
   for (let text = texts.nextNode(); text; text = texts.nextNode()) {

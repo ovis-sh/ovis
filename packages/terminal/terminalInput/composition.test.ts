@@ -1102,6 +1102,61 @@ describe("Samsung Keyboard on Android", () => {
   });
 });
 
+// On Linux what the mouse marked stands selected in the field, for the middle button to paste. What is typed next takes its
+// place there: "한글" came as "글", and a period of an input method sent a DEL for each letter that had been marked.
+describe("typed after a mark on Linux", () => {
+  function linux() {
+    const e = fixture({ platform: { platform: "Linux x86_64", userAgent: "Chrome/159.0" } }), { textarea } = e.term;
+    editors.push(e);
+    const mark = () => {
+      e.term.stage("status");
+      // what textarea.select() does in a browser
+      textarea.selectionStart = 0;
+      textarea.selectionEnd = textarea.value.length;
+    };
+    const key = (data: string, isComposing: boolean) => {
+      const inputType = isComposing ? "insertCompositionText" : "insertText";
+      dispatch(textarea, "keydown", { key: "Process", keyCode: 229 });
+      if (isComposing) {
+        dispatch(textarea, "compositionstart");
+        dispatch(textarea, "compositionupdate", { data });
+      }
+      dispatch(textarea, "beforeinput", { inputType, data, isComposing });
+      textarea.value = data;
+      textarea.selectionStart = textarea.selectionEnd = data.length;
+      dispatch(textarea, "input", { inputType, data, isComposing });
+    };
+    return { e, textarea, mark, key };
+  }
+
+  it("a syllable arrives whole", () => {
+    const { e, textarea, mark, key } = linux();
+    mark();
+    key("한", true);
+    dispatch(textarea, "compositionend", { data: "한" });
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["한"]);
+  });
+
+  it("an open syllable arrives, and nothing of what is marked over it", () => {
+    const { e, textarea, mark, key } = linux();
+    key("한", true);
+    mark();
+    dispatch(textarea, "compositionend", { data: "한" });
+    dispatch(textarea, "keydown", { key: "Enter", keyCode: 13 });
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["한", "\r"]);
+  });
+
+  it("a period of the input method deletes nothing", () => {
+    const { e, mark, key } = linux();
+    mark();
+    key(".", false);
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["."]);
+  });
+});
+
 // A committed syllable reaches the screen only when the pty echoes it. Until a drawn frame shows it, it stays drawn
 // where it was composed and the next syllable is composed after it: at an 80 ms round trip each one vanished for
 // a frame or more, and the next jamo sat in its cell. Each send is let go at whichever comes first: 400 ms after the
