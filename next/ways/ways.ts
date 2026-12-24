@@ -33,8 +33,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   "a double tap does not answer the next question": { async walk({ page, pc, open }) {
     pc.onAnswer = () => { pc.gone("question:q1"); if (pc.typed.length === 1) pc.put({ ...push("q2"), text: "Delete everything?" }); };
     await open();
-    await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     const { x, y } = (await option(page, 1).boundingBox())!;
     for (let i = 0; i < 4; i++) { await page.touchscreen.tap(x + 20, y + 20); await Bun.sleep(50); }
     await see(page.getByText("Delete everything?"));
@@ -392,6 +391,85 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     // its turn is over, and only what it started goes on
     pc.change("pay", { background: true });
     await gone(page.getByRole("button", { name: "Stop" }));
+  } },
+
+  "the model and how hard it thinks are changed at the box, and what was not confirmed is not said to be done": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    await open();
+    const pill = page.locator(".composer").getByRole("button", { name: /Opus|Sonnet/ }), choice = page.getByRole("dialog", { name: "Model and reasoning" });
+    await pill.getByText("Opus 5.6").click();
+    equal(await choice.getByRole("radio", { name: "Opus 5.6" }).getAttribute("aria-checked"), "true");
+    await see(choice.getByText("Claude Code may also keep what you pick as its default for new sessions."));
+    // the program asks whether to switch, which its PC answers: nobody here has to
+    const done = Promise.withResolvers<void>();
+    pc.changing = done.promise;
+    await choice.getByRole("radio", { name: "Sonnet 5.6" }).click();
+    await see(pill.getByText("Changing the model…"));
+    pc.put({ kind: "question", id: "q9", pane: "pay", asked: Date.now(), text: "Switch model?", about: null, options: [{ id: "1", label: "Yes, switch to Sonnet 5.6", detail: null }, { id: "2", label: "No, go back", detail: null }], many: false, write: false });
+    await Bun.sleep(300);
+    equal(await card(page).count(), 0);
+    // unless it stays: then it is another one
+    await see(card(page));
+    pc.gone("question:q9");
+    done.resolve();
+    await see(pill.getByText("Sonnet 5.6"));
+    await until(async () => await pill.getAttribute("aria-disabled") === "false");
+    // a box that has just changed from an answer to a message takes no press meant for the other
+    await Bun.sleep(700);
+    // with the keys, from the command that opens the program's own choice
+    await box(page).fill("/effort");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await see(choice);
+    await until(async () => await choice.locator(":focus").textContent() === "high");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await see(pill.getByText("xhigh"));
+    equal(await box(page).inputValue(), "");
+    deepEqual(pc.typed, ["pay takes claude-sonnet-5-6", "pay takes xhigh"]);
+
+    pc.next = (request) => ({ request, result: "refused", why: "draft" });
+    await pill.click();
+    await choice.getByRole("radio", { name: "low" }).click();
+    await see(page.locator(".composer").getByText("Not changed: somebody's words stand in the terminal's input line."));
+    pc.next = (request) => ({ request, result: "unclear" });
+    await pill.click();
+    await choice.getByRole("radio", { name: "low" }).click();
+    await see(page.locator(".composer").getByText("The agent has not confirmed the change. Check its terminal."));
+    await see(pill.getByText("xhigh"));
+    equal(pc.typed.length, 2);
+  } },
+
+  "many models are found by a word, and those with a star are the old client's": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const names = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-5.6-luna", "gpt-5.6", "gpt-5.5", "gpt-5.4", "gpt-5.3", "anthropic/claude-opus-5-6"], models = names.map((id) => ({ id, name: id, efforts: ["low", "high"], usual: null }));
+    pc.gone("question:q1");
+    pc.runs.set("pay", { model: { id: names[0]!, name: names[0]! } });
+    pc.models.delete("pay");
+    pc.models.set("count", { models });
+    pc.runs.set("count", { model: { id: names[0]!, name: names[0]! } });
+    await page.addInitScript(`localStorage.getItem("ovis:model-favorites:v1:[null,\\"local\\",\\"codex\\"]") ?? localStorage.setItem("ovis:model-favorites:v1:[null,\\"local\\",\\"codex\\"]", '["gpt-5.4"]')`);
+    await open("/next/pane/count");
+    const pill = page.locator(".composer").getByRole("button", { name: /gpt-/ }), choice = page.getByRole("dialog", { name: "Model and reasoning" });
+    await pill.click();
+    await see(choice.getByRole("searchbox"));
+    equal(await choice.getByRole("radio", { name: /gpt|claude/ }).count(), 6);
+    await see(choice.getByRole("button", { name: "Show more +2" }));
+    await choice.getByRole("button", { name: "Favorites", exact: true }).click();
+    equal(await choice.getByRole("radio", { name: /gpt|claude/ }).count(), 1);
+    await choice.getByRole("button", { name: "OpenAI", exact: true }).click();
+    equal(await choice.getByRole("radio", { name: /gpt|claude/ }).count(), 7);
+    await choice.getByRole("button", { name: "Add gpt-5.3 to favorites" }).click();
+    deepEqual(await page.evaluate(`JSON.parse(localStorage.getItem('ovis:model-favorites:v1:[null,"local","codex"]'))`), ["gpt-5.4", "gpt-5.3"]);
+    // the search reaches all of them, and Enter takes the first
+    await choice.getByRole("searchbox").fill("opus anthropic");
+    await page.keyboard.press("Enter");
+    await gone(choice);
+    await until(() => pc.typed.at(-1) === "count takes anthropic/claude-opus-5-6");
+    await page.keyboard.press("Escape");
+    // where nothing can be changed from here it only says what runs
+    await open("/next/pane/pay");
+    await see(page.locator(".composer").getByText("gpt-6.3-astra"));
+    equal(await pill.count(), 0);
   } },
 
   "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
@@ -1208,10 +1286,17 @@ async function written(page: Page): Promise<void> {
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
 const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
 
+/** A card takes no press until it has been there long enough to be read, which a slow machine counts from later on. */
+async function ready(what: Locator): Promise<void> {
+  await see(what);
+  await until(async () => await what.getAttribute("aria-disabled") !== "true");
+}
+
 /** Taps once the card has been there long enough to be read. */
 async function tap(what: Locator): Promise<void> {
   await see(what);
   await Bun.sleep(700);
+  await ready(what);
   await what.tap();
 }
 
