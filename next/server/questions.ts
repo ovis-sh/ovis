@@ -52,7 +52,7 @@ export class Questions {
       // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
       const same = shown && last?.mark === state.mark && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? last.asked : shown;
       let whole: string | null = null;
-      if (told?.cut) {
+      if (told && told.cut) {
         whole = await this.chats.whole(pane, told.about ?? "").catch(() => null);
         // that takes long enough for another question to come up, or for somebody to move in this one
         screen = await this.runtime.screen(pane);
@@ -62,11 +62,11 @@ export class Questions {
       if ((await this.runtime.state(pane))?.mark !== state.mark) continue;
       if (told) keep(this.#last, pane, { mark: state.mark, asked: told });
       const read = told ?? (state.status === "blocked" ? UNREADABLE : null);
-      if (!read) return { state, agent, screen, question: null };
-      const { cut, ...asked } = read, question = this.#question(pane, state, asked);
-      // nobody may answer the whole who saw only a part of it
-      if (cut) Object.assign(question, whole === null ? UNREADABLE : { about: whole });
-      return { state, agent, screen, question };
+      // herdr calls it blocked for a question that it goes on without
+      if (!read) return { state: told === false && state.status === "blocked" ? { ...state, status: "working" } : state, agent, screen, question: null };
+      // nobody may answer the whole who saw only a part of it, or another whole
+      const { cut, ...asked } = read, question = this.#question(pane, state, cut && whole !== null ? { ...asked, about: whole } : asked);
+      return { state, agent, screen, question: cut && whole === null ? { ...question, ...UNREADABLE } : question };
     }
     throw new Error(`The status of ${pane} does not rest`);
   }

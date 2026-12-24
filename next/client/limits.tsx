@@ -109,8 +109,8 @@ function Card({ account: whole, chosen: { count }, now, renew }: { account: Acco
         {unfolded && <div className="ml-0.5 flex flex-col gap-2 border-l-2 border-hair pl-2.5">{folded.map((window) => row(window, folded.filter(({ of }) => of === window.of).length > 1 ? undefined : partOf(window)))}</div>}
       </div>}
       {extra && <div className={windows.length > 0 ? "border-t border-hair pt-2" : ""}><Extra extra={extra} count={count} old={old} /></div>}
-      {spare && <div className={windows.length > 0 && !extra ? "border-t border-hair pt-2" : ""}><Row label={t.spare} value={t.spareLeft(spare.count)} tone="ok" old={old} back={spare.ends !== null && spare.ends > now && <Back at={spare.ends} now={now} say={t.endsIn} />} /></div>}
-      {windows.length === 0 && !extra && !spare && !problem && <p className="text-xs text-dim">{t.noLimits}</p>}
+      {spare !== undefined && spare.count > 0 && <div className={windows.length > 0 && !extra ? "border-t border-hair pt-2" : ""}><Row label={t.spare} value={t.spareLeft(spare.count)} tone="ok" old={old} back={spare.ends !== null && spare.ends > now && <Back at={spare.ends} now={now} say={t.endsIn} />} /></div>}
+      {windows.length === 0 && !extra && !spare?.count && !problem && <p className="text-xs text-dim">{t.noLimits}</p>}
     </li>
   );
 }

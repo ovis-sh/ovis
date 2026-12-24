@@ -136,10 +136,14 @@ there("shows what the status line said last while the maker does not answer, and
   // the file's own time is the real one, which is behind the later one of this test
   utimesSync(join(home, ".herdr/statusline-last.json"), Date.now() / 1000, Date.now() / 1000);
   expect(await read(limits)).toEqual(["claude|one@example.com|, session 0.9, week 0.6, week Fable 0.05"]);
-  answers = () => Response.json(USAGE);
-  later = 16 * 60_000;
-  expect(await read(limits)).toEqual([all]);
+  // the week is not newer than it was, and without the line all is as the maker told it
+  expect(limits.now()[0]!.windows.map(({ span, read }) => [span, (read ?? Infinity) < limits.now()[0]!.read!])).toEqual([["session", false], ["week", true], ["week", true]]);
   rmSync(join(home, ".herdr"), { recursive: true });
+  later = 12 * 60_000;
+  expect(await read(limits)).toEqual([`${all}, down`]);
+  answers = () => Response.json(USAGE);
+  later = 18 * 60_000;
+  expect(await read(limits)).toEqual([all]);
 });
 
 there("where nobody turned it on or off for all devices, tells a device that shows it, no other, and the log how it stands", async () => {

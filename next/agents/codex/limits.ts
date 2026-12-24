@@ -73,11 +73,11 @@ export const limits: Limits = {
       const used = numberOf(part?.used_percent);
       return used === null ? [] : [{ span: spanOf(numberOf(part?.limit_window_seconds) ?? 0), of, used: shareOf(used), resets: momentOf(part?.reset_at) }];
     }));
-    const { credits } = usage, count = numberOf(usage.rate_limit_reset_credits?.available_count) ?? 0, left = numberOf(credits?.balance) ?? 0;
+    const { credits } = usage, count = numberOf(usage.rate_limit_reset_credits?.available_count), left = numberOf(credits?.balance) ?? 0;
     // when they end is told elsewhere: without that their number is worth telling
-    const ends = count > 0 ? await ask("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits", as).then((told) => Resets.parse(told).credits.flatMap(({ status, expires_at }) => status === "available" ? momentOf(expires_at) ?? [] : []), () => []) : [];
+    const ends = count ? await ask("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits", as).then((told) => Resets.parse(told).credits.flatMap(({ status, expires_at }) => status === "available" ? momentOf(expires_at) ?? [] : [])).catch(() => []) : [];
     return {
-      plan: usage.plan_type ?? null, windows, ...count > 0 ? { spare: { count, ends: ends.sort((a, b) => a - b)[0] ?? null } } : {},
+      plan: usage.plan_type ?? null, windows, ...count !== null ? { spare: { count, ends: ends.sort((a, b) => a - b)[0] ?? null } } : {},
       extra: credits?.unlimited ? { currency: null, used: null, most: null, left: null, unlimited: true } : credits?.has_credits ? { currency: null, used: null, most: null, left: left > 0 ? left : null } : null,
     };
   },
