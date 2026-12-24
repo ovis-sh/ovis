@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Command, Running } from "../agent.ts";
 import { folders, json, listed, type Looks, own, skills, toml, upwards } from "../commands.ts";
-import { homesFor } from "../homes.ts";
+import { homeOf } from "./records.ts";
 
 /** Those that do something without a screen of their own. */
 const OWN = {
@@ -41,8 +41,8 @@ function spaces(): (folder: string) => Promise<string | null> {
 
 const DEEP = { deep: 6, named: true };
 /** Its own commands, and with a `$` the skills of the project, the person, the machine and the plugins that are on. */
-export async function commands(folder: string, processes: Running["processes"]): Promise<Command[]> {
-  const home = (await homesFor({ processes }, ".codex", "CODEX_HOME"))[0]!;
+export async function commands(folder: string, processes: Running["processes"], record?: string): Promise<Command[]> {
+  const { at: home } = await homeOf(processes, record);
   const config = await toml(join(home, "config.toml")) as any, set: any[] = Array.isArray(config.skills?.config) ? config.skills.config : [];
   const off = new Set(await Promise.all(set.flatMap((one) => one?.enabled === false && typeof one.path === "string" ? [realpath(dirname(one.path)).catch(() => one.path as string)] : [])));
   const looks = { ...DEEP, off, space: spaces() };

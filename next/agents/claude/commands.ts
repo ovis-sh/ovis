@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { Command, Running } from "../agent.ts";
 import { files, json, listed, own, skills, upwards } from "../commands.ts";
-import { homesFor } from "../homes.ts";
+import { homeOf } from "./records.ts";
 
 /** Its own, of those that do something without a screen of their own, which only its terminal shows whole. */
 const OWN: Record<string, string> = {
@@ -26,8 +26,8 @@ async function ofPlugins(home: string, enabled: Record<string, unknown>): Promis
 }
 
 /** Its own commands, and the skills and command files of the person, the project and the plugins that are on. The first of a name counts, as for Claude. */
-export async function commands(folder: string, processes: Running["processes"]): Promise<Command[]> {
-  const home = (await homesFor({ processes }, ".claude", "CLAUDE_CONFIG_DIR"))[0]!;
+export async function commands(folder: string, processes: Running["processes"], record?: string): Promise<Command[]> {
+  const { at: home } = await homeOf(processes, record);
   const roots = [home, ...(await upwards(folder)).map((at) => join(at, ".claude"))];
   // the nearest settings count, and somebody's own before the project's
   const settings = await Promise.all([roots[0]!, ...roots.slice(1).reverse()].flatMap((root) => ["settings.json", "settings.local.json"].map((file) => json(join(root, file)))));

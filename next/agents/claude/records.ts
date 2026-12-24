@@ -1,15 +1,20 @@
 import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, join } from "node:path";
-import type { Records } from "../agent.ts";
-import { homesFor } from "../homes.ts";
+import { basename, join, sep } from "node:path";
+import type { Records, Running } from "../agent.ts";
+import { type Home, homesFor } from "../homes.ts";
 import { modelOf, runsAfter } from "./models.ts";
 import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, type Told } from "../jsonl.ts";
 
-const homesOf = (running: Parameters<typeof homesFor>[0]): Promise<string[]> => homesFor(running, ".claude", "CLAUDE_CONFIG_DIR");
+const homesOf = (running: Parameters<typeof homesFor>[0]): Promise<Home[]> => homesFor(running, ".claude", "CLAUDE_CONFIG_DIR");
+/** The home of these processes: the one that conversation is in, where several may be it. */
+export async function homeOf(processes: Running["processes"], record = ""): Promise<Home> {
+  const homes = await homesOf({ processes });
+  return homes.find(({ at }) => record.startsWith(join(at, "projects", sep))) ?? homes[0]!;
+}
 
 /** What Claude notes of this process, the conversation it is in among it. */
-const noteOf = async (homes: readonly string[], pid: number): Promise<Json | null> => {
-  const notes = await Promise.all(homes.map((home) => readFile(join(home, "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null)));
+const noteOf = async (homes: readonly Home[], pid: number): Promise<Json | null> => {
+  const notes = await Promise.all(homes.map(({ at }) => readFile(join(at, "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null)));
   return notes.find((note) => typeof note?.sessionId === "string") ?? null;
 };
 /** Whether that note is not of a dead process that had the same number: by the start of it, as Claude writes that. On Windows nobody tells. */
@@ -31,15 +36,18 @@ const of: Records["of"] = async ({ folder, processes, session, past }) => {
   }
   if (session) named.push(basename(session, ".jsonl"));
   const ids = [...named, ...begun].filter((name) => /^[\da-f-]{36}$/.test(name));
-  const files = (await Promise.all(homes.map(async (home) => {
-    const all = join(home, "projects"), projects = await readdir(all).catch(() => []);
-    return [...ids.flatMap((id) => projects.map((project) => join(all, project, `${id}.jsonl`))), ...await inFolder(all, folder)];
+  const found = (await Promise.all(homes.map(async ({ at }) => {
+    const all = join(at, "projects"), projects = await readdir(all).catch(() => []);
+    const files = new Set([...ids.flatMap((id) => projects.map((project) => join(all, project, `${id}.jsonl`))), ...await inFolder(all, folder)]);
+    const there = (await Promise.all([...files].map((path) => stat(path).then(({ mtimeMs }) => [{ path, at: mtimeMs, id: basename(path, ".jsonl") }], () => [])))).flat().sort((a, b) => b.at - a.at);
+    let room = past ? 100 : 20;
+    return there.filter(({ id }) => ids.includes(id) || room-- > 0);
   }))).flat();
-  const found = await Promise.all(files.map((path) => stat(path).then(({ mtimeMs }) => ({ path, mtimeMs, id: basename(path, ".jsonl") }), () => null)));
-  const there = found.flatMap((file) => file ?? []).sort((a, b) => b.mtimeMs - a.mtimeMs);
-  let room = past ? 100 : 20;
-  const newest = there.filter(({ id }) => !named.includes(id) && (begun.includes(id) || room-- > 0));
-  return [...new Set([...named.flatMap((name) => there.filter(({ id }) => id === name)), ...newest].map(({ path }) => path))];
+  // a copy of a home has the same conversations, and all of them newer: of the same one that of the likelier home stands first
+  const last = new Map<string, number>();
+  for (const { id, at } of found) last.set(id, Math.max(at, last.get(id) ?? 0));
+  const newest = found.filter(({ id }) => !named.includes(id)).sort((a, b) => last.get(b.id)! - last.get(a.id)!);
+  return [...named.flatMap((name) => found.filter(({ id }) => id === name)), ...newest].map(({ path }) => path);
 };
 
 async function inFolder(projects: string, at: string): Promise<string[]> {

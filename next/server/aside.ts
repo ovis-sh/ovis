@@ -49,7 +49,7 @@ export class Asides {
   }
 
   async #answer(pane: string, { conversation, question, before }: AsideQuestion, signal: AbortSignal, say: (answer: AsideAnswer) => void): Promise<void> {
-    const began = Date.now(), { agent, folder, chat } = await this.chats.find(pane), aside = agent?.aside;
+    const began = Date.now(), { agent, folder, processes, chat } = await this.chats.find(pane), aside = agent?.aside;
     if (!aside) return say({ failed: "unsupported" });
     if (!chat) return say({ failed: "no_conversation" });
     if (chat.conversation !== conversation) return say({ failed: "conversation" });
@@ -60,7 +60,7 @@ export class Asides {
       before.length > 0 ? `Asked beside it before:\n${newest(before.map(({ question, answer }) => `Question: ${question}\nAnswer: ${answer}`))}` : "",
       `Side question: ${question}`,
     ].filter(Boolean).join("\n\n");
-    const { argv, input, folder: at, env = {}, left: keeps } = await aside.run(chat.record, folder, words, signal);
+    const { argv, input, folder: at, env = {}, left: keeps } = await aside.run(chat.record, folder, words, signal, processes);
     let text = "", failed = false, left = keeps;
     try {
       const end = await runProgram(argv, input, (line) => { const said = aside.read(line); text = said?.text ?? text; failed ||= said?.failed === true; left ??= said?.left; }, { folder: at, env, ms: PATIENCE_MS - (Date.now() - began), signal });

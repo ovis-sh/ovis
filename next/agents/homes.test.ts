@@ -1,48 +1,113 @@
 import { Database } from "bun:sqlite";
-import { afterAll, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, expect, it } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { aside } from "./claude/aside.ts";
+import { commands } from "./claude/commands.ts";
 import { records as claude } from "./claude/records.ts";
-import { records as codex } from "./codex/records.ts";
-import { homedir, homesFor } from "./homes.ts";
+import { homeOf, records as codex } from "./codex/records.ts";
+import { homesFor, inHome, toldBy } from "./homes.ts";
 
-const root = mkdtempSync(join(tmpdir(), "homes-")), work = join(root, "a second one"), started: Bun.Subprocess[] = [];
-afterAll(() => { for (const one of started) one.kill(); rmSync(root, { recursive: true, force: true }); });
-/** A program that was started with this besides. */
-const program = (env: Record<string, string>): { pid: number; argv: string[] } => {
-  const one = Bun.spawn(["sleep", "30"], { env: { HOME: homedir(), PATH: process.env["PATH"], ...env } });
+const root = mkdtempSync(join(tmpdir(), "homes-")), work = join(root, "a second one"), started: Bun.Subprocess[] = [], NAMES = ["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_API_KEY"], before = NAMES.map((name) => process.env[name]);
+beforeAll(() => { for (const name of NAMES) delete process.env[name]; process.env["HOME"] = root; });
+afterAll(() => {
+  for (const one of started) one.kill();
+  for (const [at, name] of NAMES.entries()) if (before[at] === undefined) delete process.env[name]; else process.env[name] = before[at];
+  rmSync(root, { recursive: true, force: true });
+});
+/** A program that was started with this besides, once it stands there. */
+async function program(env: Record<string, string>, argv = ["sleep", "30"]): Promise<{ pid: number; argv: string[] }> {
+  const one = Bun.spawn(argv, { env: { HOME: root, PATH: process.env["PATH"], ...env } });
   started.push(one);
-  return { pid: one.pid, argv: ["sleep", "30", JSON.stringify(env)] };
-};
-const put = (path: string, text = ""): string => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); return path; };
+  if (process.platform === "linux") while (!readFileSync(`/proc/${one.pid}/environ`, "utf8")) await Bun.sleep(5); else await Bun.sleep(200);
+  return { pid: one.pid, argv };
+}
+/** One nobody can ask any more. */
+async function ended(): Promise<{ pid: number; argv: string[] }> {
+  const one = Bun.spawn(["true"]);
+  await one.exited;
+  return { pid: one.pid, argv: ["true"] };
+}
+const put = (path: string, text = "", at = 1): string => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); utimesSync(path, at, at); return path; };
+const at = (path: string) => ({ at: path, given: path }), usual = { at: join(root, ".agent"), given: undefined };
+const posix = it.skipIf(process.platform === "win32");
 
-it.skipIf(process.platform === "win32")("looks for what an agent keeps in the folder that its process was given, and in all that are known where nobody tells", async () => {
-  const usual = join(homedir(), ".agent"), of = (...programs: { pid: number; argv: string[] }[]) => homesFor({ processes: programs }, ".agent", "AGENT_HOME");
-  expect(await of(program({ AGENT_HOME: work, LATER: "1" }))).toEqual([work]);
-  expect(await of(program({}))).toEqual([usual]);
+posix("looks for what an agent keeps in the folder that its process was given, and in all that are known where nobody tells", async () => {
+  const of = (...processes: { pid: number; argv: string[] }[]) => homesFor({ processes }, ".agent", "AGENT_HOME");
+  expect(await of(await program({ AGENT_HOME: work, LATER: "1" }))).toEqual([at(work)]);
+  expect(await of(await program({}), await ended())).toEqual([usual]);
+  // a script gives it to its program alone
+  expect(await of(await program({}), await program({ AGENT_HOME: work }))).toEqual([at(work)]);
   // one that is started again is given what the server has
-  expect(await homesFor({ processes: [], past: true }, ".agent", "AGENT_HOME")).toEqual([usual]);
-  const over = Bun.spawn(["true"]);
-  await over.exited;
-  process.env["AGENT_HOME"] = join(root, "the server's");
-  try { expect(await of({ pid: over.pid, argv: ["true"] })).toEqual([process.env["AGENT_HOME"], usual]); } finally { delete process.env["AGENT_HOME"]; }
+  const beside = join(root, ".agent-work"), ours = join(root, "the server's");
+  mkdirSync(beside);
+  process.env["AGENT_HOME"] = ours;
+  try {
+    expect(await homesFor({ processes: [], past: true }, ".agent", "AGENT_HOME")).toEqual([at(ours)]);
+    for (const processes of [[], [await ended()], [await program({ AGENT_HOME: "~/.agent-work" })]]) expect(await of(...processes)).toEqual([at(ours), usual, at(beside)]);
+  } finally { delete process.env["AGENT_HOME"]; }
 });
 
-it.skipIf(process.platform === "win32")("finds the records of a second account, and of a folder whose letters a Mac takes apart", async () => {
-  const folder = "/home/u/작업", there = { folder: folder.normalize("NFD"), session: null };
-  const said = put(join(work, "projects/-home-u---/a.jsonl"), "{}\n");
-  expect(await claude.of({ ...there, processes: [program({ CLAUDE_CONFIG_DIR: work })] })).toEqual([said]);
-  const id = "01a2a8d5-814c-7e90-9128-e86b1ea337f7", rollout = put(join(work, `sessions/2026/12/25/rollout-${id}.jsonl`)), list = new Database(join(work, "state_5.sqlite"));
-  list.run("CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, source TEXT, archived INTEGER, updated_at INTEGER)");
-  const add = (id: string, path: string, at: number): void => { list.run("INSERT INTO threads VALUES (?, ?, '/shop', 'Build the shop', 'cli', 0, ?)", [id, path, at]); };
-  add(id, rollout, 5);
-  expect(await codex.of({ ...there, processes: [program({ CODEX_HOME: work })] })).toEqual([rollout]);
+it("reads what a Mac tells of a process, and not what its command says", () => {
+  const argv = ["claude", "why does CLAUDE_CONFIG_DIR=/a fail here"], ps = (more: string): string => `${argv.join(" ")} USER=me HOME=/Users/me${more} PATH=/bin:/usr/bin\n`;
+  expect(toldBy(ps(" CLAUDE_CONFIG_DIR=/Users/me/my=2 work"), argv, "CLAUDE_CONFIG_DIR")).toBe("/Users/me/my=2 work");
+  expect(toldBy(ps(""), argv, "CLAUDE_CONFIG_DIR")).toBe("");
+  // it hides that, or calls itself something else by now
+  expect([toldBy(argv.join(" "), argv, "CLAUDE_CONFIG_DIR"), toldBy(ps(""), ["node"], "CLAUDE_CONFIG_DIR")]).toEqual([null, null]);
+});
+
+posix("finds the conversations, the commands and the sign-in of a second account", async () => {
+  const id = "01a2a8d5-814c-7e90-9128-e86b1ea337f7", name = `projects/-shop/${id}.jsonl`, second = await program({ CLAUDE_CONFIG_DIR: work });
+  const own = put(join(root, ".claude", name), "{}\n"), said = put(join(work, name), "{}\n"), of = (...processes: { pid: number; argv: string[] }[]) => claude.of({ folder: "/shop", session: null, processes });
+  expect(await of(second)).toEqual([said]);
+  // where nobody tells, a copy of the home has the same conversation, and newer: the usual one stands first
+  const copy = put(join(root, ".claude-copy", name), "{}\n", 9), other = put(join(root, ".claude-copy/projects/-shop/b.jsonl"), "{}\n", 5);
+  expect(await of()).toEqual([own, copy, other]);
+  put(join(work, "skills/there/SKILL.md"), "---\ndescription: Only there\n---\n");
+  expect((await commands("/shop", [second])).map((command) => command.name)).toContain("there");
+  expect((await commands("/shop", [])).map((command) => command.name)).not.toContain("there");
+  const env = async (record: string, ...processes: { pid: number; argv: string[] }[]) => (await aside.run(record, "/shop", "why?", new AbortController().signal, processes)).env!;
+  process.env["ANTHROPIC_API_KEY"] = "ours";
+  try {
+    expect(await env(said, second)).toMatchObject({ CLAUDE_CONFIG_DIR: work, ANTHROPIC_API_KEY: undefined });
+    expect(await env(copy)).toMatchObject({ CLAUDE_CONFIG_DIR: join(root, ".claude-copy") });
+    // our own is left as it is
+    for (const one of [await env(own), await env(own, await program({}))]) expect(Object.keys(one)).toEqual(["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]);
+    process.env["CLAUDE_CONFIG_DIR"] = join(root, ".claude/");
+    expect(await env(own)).not.toHaveProperty("CLAUDE_CONFIG_DIR");
+    expect(inHome(usual, "CLAUDE_CONFIG_DIR", [])).toEqual({ CLAUDE_CONFIG_DIR: undefined });
+  } finally { delete process.env["ANTHROPIC_API_KEY"]; delete process.env["CLAUDE_CONFIG_DIR"]; }
+});
+
+it("finds what was said in a folder whose letters a Mac takes apart", async () => {
+  const said = put(join(root, ".claude/projects/-home-u---/a.jsonl"), "{}\n");
+  expect(await claude.of({ folder: "/home/u/작업".normalize("NFD"), session: null, processes: [], past: true })).toEqual([said]);
+});
+
+posix("finds the conversations of a second Codex, also in a full folder and in one that began as a copy", async () => {
+  const id = "01a2a8d5-814c-7e90-9128-e86b1ea337f7", rollout = put(join(work, `sessions/2026/12/25/rollout-${id}.jsonl`)), second = await program({ CODEX_HOME: work });
+  const list = (home: string, ...rows: [id: string, path: string, at: number][]): void => {
+    const path = join(home, "state_5.sqlite"), fresh = !existsSync(path);
+    mkdirSync(home, { recursive: true });
+    using all = new Database(path);
+    if (fresh) all.run("CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, source TEXT, archived INTEGER, updated_at INTEGER)");
+    for (const [id, path, at] of rows) all.run("INSERT INTO threads VALUES (?, ?, '/shop', 'Build the shop', 'cli', 0, ?)", [id, path, at]);
+  };
+  list(work, [id, rollout, 5]);
+  const of = (argv: string[]) => codex.of({ folder: "/shop", session: null, processes: [{ ...second, argv }] });
+  expect(await of(["codex"])).toEqual([rollout]);
+  expect(await codex.about(rollout)).toEqual({ resume: id, folder: "/shop", title: "Build the shop", at: 5_000 });
   // of many the one that its command names stays, and stands where its time puts it
   const newer = Array.from({ length: 50 }, (_, at) => put(join(work, `sessions/2026/12/26/${at}.jsonl`)));
-  for (const [at, path] of newer.entries()) add(`${at}`, path, 10 + at);
-  const { pid } = program({ CODEX_HOME: work }), all = await codex.of({ folder: "/shop", session: null, processes: [{ pid, argv: ["codex", "resume", id] }] });
+  list(work, ...newer.map((path, at): [string, string, number] => [`${at}`, path, 10 + at]));
+  const all = await of(["codex", "resume", id]);
   expect([all.length, all[0], all.at(-1)]).toEqual([40, newer.at(-1), rollout]);
-  list.close();
-  expect(await codex.about(rollout)).toEqual({ resume: id, folder: "/shop", title: "Build the shop", at: 5_000 });
+  // both list it: it went on where it was said last
+  const old = put(join(root, ".codex/sessions/2026/12/25/old.jsonl"));
+  list(join(root, ".codex"), ["old", old, 1]);
+  list(join(root, ".codex-work"), ["old", old, 2]);
+  put(join(root, ".codex-broken/state_9.sqlite"), "no list");
+  expect(await codex.of({ folder: "/shop", session: null, processes: [] })).toContain(old);
+  expect([await homeOf([], old), await homeOf([], "/nowhere")]).toEqual([at(join(root, ".codex-work")), { at: join(root, ".codex"), given: undefined }]);
 });

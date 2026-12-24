@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Records, Running } from "../agent.ts";
-import { homesFor } from "../homes.ts";
+import { type Home, homesFor } from "../homes.ts";
 import { modelOf } from "./models.ts";
 import { type Json, jsonlRecords, patched, picturesOf, titled, type Told } from "../jsonl.ts";
 
@@ -17,9 +17,9 @@ interface Row { path: string; named: number; here: number; at: number }
 async function newest({ folder, processes, session, past }: Running): Promise<string[]> {
   const words = processes.flatMap(({ argv }) => argv);
   const named = [session ?? "", words[words.indexOf("resume") + 1] ?? ""].map((name) => /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/.exec(name)?.[0] ?? "");
-  const found = (await homesFor({ processes, past }, ".codex", "CODEX_HOME")).flatMap((home) => {
+  const found = (await homesFor({ processes, past }, ".codex", "CODEX_HOME")).flatMap(({ at }) => {
     try {
-      using list = threads(home);
+      using list = threads(at);
       // the rest is what programs and Codex's own helpers said to it
       return list?.query<Row, string[]>(`SELECT rollout_path AS path, id = ?1 AS named, id = ?2 OR cwd IN (?3, '\\\\?\\' || ?3) AS here, updated_at AS at FROM threads
         WHERE id IN (?1, ?2) OR (source IN ('cli', 'vscode') AND archived = 0)
@@ -29,14 +29,24 @@ async function newest({ folder, processes, session, past }: Running): Promise<st
   return found.sort((a, b) => b.named - a.named || b.here - a.here || b.at - a.at).map(({ path }) => path).filter((path) => existsSync(path) || (past && existsSync(`${path}.zst`)));
 }
 
-/** The home a record is in. */
-export const homeOf = (record: string): string => /^(.*)[\\/](?:archived_)?sessions[\\/]/s.exec(record)?.[1] ?? "";
+/** What a home's list says of a conversation. */
+function listed(home: string, record: string): Json | null | undefined {
+  using list = threads(home);
+  // most files end with their conversation's id, which the list finds at once
+  const at = (where: string, ...values: string[]): Json | null | undefined => list?.query<Json, string[]>(`SELECT * FROM threads WHERE ${where}rollout_path = ?`).get(...values, record);
+  return at("id = ? AND ", basename(record, ".jsonl").slice(-36)) ?? at("");
+}
+/** The home of these processes: where several may be it, the one that conversation went on in last. One that began as a copy of another lists the same. */
+export async function homeOf(processes: Running["processes"], record?: string): Promise<Home> {
+  const homes = await homesFor({ processes }, ".codex", "CODEX_HOME");
+  if (!record || homes.length === 1) return homes[0]!;
+  const last = homes.map(({ at }): number => { try { return listed(at, record)?.["updated_at"] ?? 0; } catch { return 0; } });
+  return homes[last.indexOf(Math.max(...last))]!;
+}
 
 const about: Records["about"] = (record) => {
-  using list = threads(homeOf(record));
-  // most files end with their conversation's id, which the list finds at once. An older Codex has no names
-  const at = (where: string, ...values: string[]): Json | null | undefined => list?.query<Json, string[]>(`SELECT * FROM threads WHERE ${where}rollout_path = ?`).get(...values, record);
-  const row = at("id = ? AND ", basename(record, ".jsonl").slice(-36)) ?? at(""), title: string | undefined = row?.["name"] || row?.["title"] || row?.["first_user_message"];
+  // an older Codex has no names
+  const row = listed(/^(.*)[\\/](?:archived_)?sessions[\\/]/s.exec(record)?.[1] ?? "", record), title: string | undefined = row?.["name"] || row?.["title"] || row?.["first_user_message"];
   return Promise.resolve(row && title ? { resume: row["id"], folder: row["cwd"].replace(/^\\\\\?\\(?=[a-z]:\\)/i, ""), title: titled(title), at: row["updated_at"] * 1000 } : null);
 };
 

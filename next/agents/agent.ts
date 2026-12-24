@@ -98,8 +98,8 @@ export interface Agent {
   /** How it is asked something beside its conversation. */
   aside?: Aside;
 
-  /** What it does for a message that starts with `/` and one of these names, in `folder`; `processes` are the pane's, as one may have settings of its own. */
-  commands?(folder: string, processes: Running["processes"]): Promise<Command[]>;
+  /** What it does for a message that starts with `/` and one of these names, in `folder`. The pane's `processes`, and its conversation where that is known, tell which of a person's settings they have. */
+  commands?(folder: string, processes: Running["processes"], record?: string): Promise<Command[]>;
 
   /** Its own record of what was said. */
   records?: Records;
@@ -117,8 +117,8 @@ interface Run { argv: readonly string[]; input: string; folder: string; env?: Re
 export interface Aside {
   /** The run has the whole conversation. Without this it is told the end of it in words. */
   copies?: true;
-  /** `record` is the conversation, `folder` where its pane works. What `words` says goes to the standard input as `input`: everybody on this PC can read the arguments of a command. */
-  run(record: string, folder: string, words: string, signal: AbortSignal): Run | Promise<Run>;
+  /** `record` is the conversation, `folder` where its pane works, `processes` what runs there. What `words` says goes to the standard input as `input`: everybody on this PC can read the arguments of a command. */
+  run(record: string, folder: string, words: string, signal: AbortSignal, processes: Running["processes"]): Run | Promise<Run>;
   /** What one line of its output says: the last `text` is the answer, unless it `failed` or the run did not end well. `left` names what the run keeps all the same. */
   read(line: string): { text?: string; failed?: true; left?: string } | undefined;
   /** Takes that away; `signal` when there is no more time for it. */
