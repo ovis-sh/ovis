@@ -126,7 +126,7 @@ export class List {
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), ...this.told() };
-      this.#take([this.#pc, ...[...this.#entities.values()].map(({ entity }) => entity).filter(({ kind }) => kind !== "pc" && kind !== "limit"), ...this.limits?.now() ?? []]);
+      this.#take([this.#pc, ...[...this.#entities.values()].map(({ entity }) => entity.kind === "pane" ? { ...entity, ...this.alerts(entity.id) } : entity).filter(({ kind }) => kind !== "pc" && kind !== "limit"), ...this.limits?.now() ?? []]);
     }
   }
 

@@ -7,6 +7,9 @@ export function remember(key: string, value: string | null): void {
   try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* until the page is closed */ }
 }
 
+/** The last screen beside the list, on this device: what a phone shows behind its list. */
+export const LAST = "ovis:next-last";
+
 /** What the old client calls the PC at `address`, on the page of any other: one of the account by a longer name than its id. */
 export function oldName(address: string): string {
   const id = decodeURIComponent(/^(?:\/pc\/([^/]+))+/.exec(address)?.[1] ?? "local");

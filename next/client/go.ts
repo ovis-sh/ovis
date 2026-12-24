@@ -1,3 +1,4 @@
+import { LAST, recall, remember } from "./remember.ts";
 import { HOME, screenAt } from "./way.ts";
 
 /** The screen this one was opened from, kept with its place in the browser's history: to go there is to go back, so that a phone's own back leads out and not through the list again. */
@@ -23,6 +24,12 @@ export function go(href: string, replace = false): void {
   if (screen === cameFrom()) { leaving = true; return history.back(); }
   if (replace) history.replaceState(history.state, "", href); else history.pushState({ from: here }, "", href);
   changed();
+}
+
+/** Nobody stays at a screen of the other PC at `address`, which goes from the list, nor comes back to it from the list of a phone. */
+export function leave(address: string): void {
+  if (recall(LAST)?.startsWith(`${address}/`)) remember(LAST, null);
+  if (screenAt(location.href).startsWith(`${HOME}${address}/`)) go(`${HOME}/`, true);
 }
 
 /** A link to a screen is a plain `<a href={`${HOME}/…`}>`: it changes the address and not the page. `data-replace` replaces it. */

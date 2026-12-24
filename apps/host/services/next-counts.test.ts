@@ -5,7 +5,7 @@ import { NOTICE_VERSION } from "../../../packages/protocol/telemetry-notice.ts";
 import { createNext } from "../../../next/server/index.ts";
 import type { Runtime } from "../../../next/server/runtime.ts";
 import { cameBy, NEXT_AGENTS, NEXT_COUNTED, nextCounts } from "./next-counts.ts";
-import { nextStopped } from "./next-stopped.ts";
+import { nextStopped, stoppedAs } from "./next-stopped.ts";
 import { Telemetry } from "./telemetry.ts";
 import type { TelemetryVisit } from "./telemetry-records.ts";
 
@@ -14,7 +14,7 @@ afterEach(newDir.removeAll);
 
 const none = (): never => { throw new Error("only the counts"); };
 const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none };
-const host = { usage: () => false, hidden: () => new Set<string>(), order: () => [], kept: [], access: () => "all" as const, muted: () => false, finish: () => undefined, typed: () => {}, seen: () => {}, server: () => undefined, others: () => [], ask: none };
+const host = { usage: () => false, hidden: () => new Set<string>(), order: () => [], kept: [], access: () => "all" as const, mute: () => {}, muted: () => false, finish: () => undefined, typed: () => {}, seen: () => {}, server: () => undefined, others: () => [], ask: none };
 const from = (screen?: string): Request => new Request("http://pc/v1/x", { method: "POST", headers: screen === undefined ? {} : { "x-ovis-screen": screen } });
 function server(env: Record<string, string> = {}) {
   const visits: TelemetryVisit[] = [];
@@ -97,6 +97,16 @@ test("agents started again after a restart count once for a press, and only when
   // two more would be another bucket
   for (const pane of ["p2", "p3"]) await start(pane, { counted: true });
   expect(today().wide?.counts).toEqual({ stopped_restore: 1 });
+});
+
+test("an agent that a restart ended is offered at its pane though that went to another workspace", async () => {
+  const asked: string[] = [], one = (pane: string) => ({ pane, agent: { id: "claude", name: "Claude Code" }, at: 1 });
+  const ids: Record<string, string> = { "w1:p1": "w2:p5" }, stopped = stoppedAs({ offers: () => ({ restart: "r", panes: [one("w2:p5"), one("w1:p1"), one("w1:p2")] }), again: async ({ panes }) => { asked.push(...panes); return { panes: panes.map((pane) => ({ pane, result: "started" })) }; } },
+    { own: (pane) => ids[pane] ?? pane, told: (own) => own === "w2:p5" ? "w1:p1" : own === "w1:p1" ? undefined : own });
+  // another one has that id at herdr now, and is told by none yet
+  expect(stopped.offers()?.panes.map(({ pane }) => pane)).toEqual(["w1:p1", "w1:p2"]);
+  expect(await stopped.again({ restart: "r", do: "start", panes: ["w1:p1"] })).toEqual({ panes: [{ pane: "w1:p1", result: "started" }] });
+  expect(asked).toEqual(["w2:p5"]);
 });
 
 test("nothing is kept once it is off, and nobody is asked where the environment forbids it", () => {

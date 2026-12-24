@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Pc } from "../../../../next/protocol/v1.ts";
 import { until } from "../../../../next/server/live.fixture.ts";
-import type { Machine } from "../../../../packages/protocol/machines.ts";
+import { type Machine, paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { createServer } from "../../index.ts";
 import { bounded, deferred } from "../../relay/test-helpers.ts";
 import { openAddressPcForward } from "./address-pc.ts";
@@ -52,10 +52,16 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
     await status("/v1/load", { headers: {} }), await status("/v1/load", { headers: { ...signedIn, "sec-fetch-site": "same-site" } }),
     await status("/v1/load", { headers: watcher }), await status("/v1/files?path=/", { headers: watcher }), await status("/v1/panes/p/message", { method: "POST", headers: watcher }),
   ]).toEqual([401, 403, 200, 403, 403]);
+  // a pane there is muted here, where today's Ovis keeps that too, and by nobody who may only watch
+  const mute = async (headers: Record<string, string>, path = "/v1/mute") => (await fetch(a.base + path, { method: "POST", headers, body: JSON.stringify({ pane: "p", pc: id, on: true }) })).status;
+  expect([await mute(watcher), await mute(signedIn, `/pc/${id}/v1/mute`), await mute(signedIn)]).toEqual([403, 404, 204]);
+  expect((await (await fetch(`${a.base}/api/preferences`, { headers: signedIn })).json() as { muted_panes: string[] }).muted_panes).toEqual([paneStorageId(id, "p")]);
 
   await b.app.stop();
   await until(async () => await status("/v1/load") === 503);
   expect(await (await ask("/v1/events")).json()).toEqual({ error: { code: "machine_offline", message: "This PC is disconnected" } });
+  await fetch(`${a.base}/api/machines/${id}`, { method: "PATCH", headers: { ...signedIn, origin: a.base, "x-herdr-machine": "1", "x-herdr-update": "1", "content-type": "application/json" }, body: JSON.stringify({ enabled: false }) });
+  expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).others).toMatchObject([{ id, cut: true }]);
 });
 
 /** Another PC that only tells what it is asked, reached as one added by its address. */

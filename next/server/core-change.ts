@@ -75,18 +75,24 @@ export async function changeCore(
     if (at < 0) throw new Error("There is no such tab any more");
     return [...rest.slice(0, at), ...tabs.filter((tab) => tab.id === id), ...rest.slice(at)];
   };
-  /** Writes the document with one tab changed, or standing `before` another one; from the start again where somebody else has written it in between. */
-  const arrange = async (id: string, edit: (tab: Tab, now: Seen) => Partial<Tab>, now: Seen, tries = 2, before?: string | null): Promise<void> => {
-    mayArrange(now, id);
-    const value = ownDocument(now.workspaces.filter((workspace) => workspace.id !== OTHER).map((workspace) => {
-      const tabs = now.tabs.filter((tab) => workspace.tabs.includes(tab.id) && !tab.fixed).map((tab) => tab.id === id ? { ...tab, ...edit(tab, now) } : tab);
-      return { id: workspace.id, tabs: before === undefined || !workspace.tabs.includes(id) ? tabs : placed(tabs, id, before) };
-    }));
+  type Placed = Parameters<typeof ownDocument>[0][number];
+  /** Writes the document as `edit` has it; from the start again where somebody else has written it in between. */
+  const write = async (edit: (workspaces: Placed[], now: Seen) => Placed[], now: Seen, tries = 2): Promise<void> => {
+    mayChange(now);
+    const value = ownDocument(edit(now.workspaces.filter(({ id }) => id !== OTHER).map(({ id, tabs }) => ({ id, tabs: now.tabs.filter((tab) => tabs.includes(tab.id) && !tab.fixed) })), now));
     try { await ask("doc.set", { name: "ovis-layout", value, version: now.document.version }); } catch (error) {
       if (tries === 1 || !(error instanceof Refusal && error.kind === "conflict")) throw error;
-      await arrange(id, edit, await look(), tries - 1, before);
+      await write(edit, await look(), tries - 1);
     }
   };
+  /** With one tab changed, or standing `before` another one. */
+  const arrange = (id: string, edit: (tab: Tab, now: Seen) => Partial<Tab>, now: Seen, before?: string | null): Promise<void> => write((workspaces, now) => {
+    mayArrange(now, id);
+    return workspaces.map((workspace) => {
+      const tabs = workspace.tabs.map((tab) => tab.id === id ? { ...tab, ...edit(tab, now) } : tab);
+      return { ...workspace, tabs: before === undefined || !tabs.some((tab) => tab.id === id) ? tabs : placed(tabs, id, before) };
+    });
+  }, now);
 
   const spaceOf = (id: string): Workspace => {
     const workspace = seen.workspaces.find((one) => one.id === id);
@@ -167,7 +173,12 @@ export async function changeCore(
       if (change.workspace === OTHER) throw new Error("These terminals belong to no workspace");
       await label(spaceOf(change.workspace).panes, { "ovis.workspace": change.name });
       break;
-    case "place_tab": await arrange(change.tab, () => ({}), seen, 2, change.before); break;
+    case "order_workspaces": {
+      const place = ({ id }: Placed): number => { const at = change.workspaces.indexOf(id); return at < 0 ? change.workspaces.length : at; };
+      await write((workspaces) => workspaces.sort((a, b) => place(a) - place(b)), seen);
+      break;
+    }
+    case "place_tab": await arrange(change.tab, () => ({}), seen, change.before); break;
     case "share": await arrange(change.tab, ({ shape }) => ({ shape: shareAt(shape, change.path, change.share) }), seen); break;
     case "alone": await arrange(tabOf(seen, change).id, (tab, now) => {
       if (tabOf(now, change) !== tab) throw new Error("Somebody moved it meanwhile");
