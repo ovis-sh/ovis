@@ -1,4 +1,3 @@
-import { SCREENS } from "../protocol/first.ts";
 import { LAST, recall, remember } from "./remember.ts";
 import { HOME, screenAt } from "./way.ts";
 
@@ -34,8 +33,6 @@ export function exit(href: string, replace = overlays() > 0): void {
   setTimeout(() => { ending = false; }, 1_000);
   if (replace) location.replace(href); else location.assign(href);
 }
-/** Somebody wants today's screens on this device from now on, and this one of them first. */
-export const leaveFor = (href: string): void => { remember(SCREENS, "today"); exit(href); };
 
 /** Whether the screen shown came by itself, to somebody who may type elsewhere: it takes no keyboard. */
 export const cameAlone = (): boolean => alone;

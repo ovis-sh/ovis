@@ -2,8 +2,7 @@ import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { TOOL } from "./parts.tsx";
 import { recall, remember } from "./remember.ts";
-import { leaveFor } from "./go.ts";
-import { today } from "./way.ts";
+import { leaveFor, today } from "./way.ts";
 import { language } from "./words.ts";
 
 /** One line for whoever knows the earlier screens: that these are new, and where the way back is. Once it has stood there for a moment it does not come again. */

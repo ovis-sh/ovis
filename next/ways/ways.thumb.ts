@@ -186,6 +186,9 @@ export const THUMB_WAYS: Ways = {
     await tap(more);
     await tap(sheet.getByRole("button", { name: first ? "Back to the earlier screens" : "Open in the old Ovis" }));
     await until(async () => path(page) === "/" && await page.title() === "another page");
+    // whoever goes back to the earlier screens stays with them
+    const chosen = (): Promise<string | null> => page.evaluate("localStorage.getItem('ovis:screens')");
+    equal(await chosen(), first ? "today" : null);
     await page.goBack();
     await until(() => path(page) === pane);
     await see(more);
@@ -194,6 +197,14 @@ export const THUMB_WAYS: Ways = {
     await tap(page.getByRole("button", { name: /^PCs/ }));
     await tap(page.getByRole("button", { name: "Add a PC" }));
     await until(async () => path(page) === "/" && await page.title() === "another page");
+    // the same from the menu of a PC
+    await page.evaluate("localStorage.removeItem('ovis:screens')");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open(pane);
+    await tap(more);
+    await tap(page.getByRole("menuitem", { name: first ? "Back to the earlier screens" : "Open in the old Ovis" }));
+    await until(async () => path(page) === "/" && await page.title() === "another page");
+    equal(await chosen(), first ? "today" : null);
   } },
 
   "a phone's back leaves a question alone that is being done, and all that lies behind it": { async walk({ page, pc, open }) {
