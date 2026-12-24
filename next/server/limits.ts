@@ -108,7 +108,7 @@ export class Limits {
       const at = sorted.findIndex((name) => names.includes(name));
       return at < 0 ? sorted.length + this.#order.indexOf(id) : at;
     };
-    return [...this.#known].sort(([a, one], [b, two]) => place(a, one.names) - place(b, two.names)).flatMap(([, { limit, names, told, gone }]) => limit && !gone && !this.#isHidden([...names, ...told]) ? [limit] : []).map((limit, place) => ({ ...limit, place }));
+    return [...this.#known].sort(([a, one], [b, two]) => place(a, one.names) - place(b, two.names)).flatMap(([, { limit, names, told, whose, gone }]) => limit && !gone && !this.#isHidden([...names, ...told, ...whose.flatMap((one) => this.#hiders.get(one) ?? [])]) ? [limit] : []).map((limit, place) => ({ ...limit, place }));
   }
 
   /** The same, once what is being read has come. */

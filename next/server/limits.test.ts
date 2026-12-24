@@ -32,7 +32,7 @@ async function read(limits: Limits): Promise<string[]> {
   return (await limits.whole()).map(({ id, windows, problem }) => [id, ...windows.map(({ span, of, used }) => [span, of, used].filter((part) => part !== null).join(" ")), ...problem ? [problem] : []].join(", ")).sort();
 }
 
-beforeAll(() => { mkdirSync(state); process.env["HOME"] = process.env["USERPROFILE"] = home; for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete process.env[name]; });
+beforeAll(() => { mkdirSync(state); process.env["HOME"] = process.env["USERPROFILE"] = home; for (const name of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "GH_CONFIG_DIR", "OPENCODE_DB", "OPENCODE_API_KEY", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTIGRAVITY_APP_DATA_DIR"]) delete process.env[name]; });
 afterEach(() => { asked = []; later = 0; });
 afterAll(() => { for (const spy of [maker, now]) spy.mockRestore(); Object.assign(process.env, kept); rmSync(home, { recursive: true }); });
 

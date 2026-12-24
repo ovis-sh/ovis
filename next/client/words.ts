@@ -47,6 +47,8 @@ const en = {
   workedFor: (time: string) => `Worked ${time}`, edits: (n: number) => n === 1 ? "1 edit" : `${n} edits`, commands: (n: number) => n === 1 ? "1 command" : `${n} commands`,
   reads: (n: number) => n === 1 ? "1 read" : `${n} reads`, tools: (n: number) => n === 1 ? "1 other tool" : `${n} other tools`, thought: "Thought",
   filesChanged: (n: number) => n === 1 ? "1 file changed" : `${n} files changed`, copy: "Copy", copied: "Copied", failedTool: "failed", nothingMore: "There is nothing more.",
+  fromSession: (name?: string) => name ? `Message from another session: ${name}` : "Message from another session", taskEnded: "Background task ended", noReport: "The task reported no result.", endedAs: { failed: "failed", cancelled: "cancelled" },
+  stoppedHere: "Stopped", compacted: "Conversation compacted", showSummary: "Show summary", hideSummary: "Hide summary", requestFailed: "Request failed",
   // the composer
   messageTo: (name: string) => `Message ${name}…`, attach: "Attach files", removeFile: (name: string) => `Remove ${name}`, send: "Send", stop: "Stop", stopping: "Stopping…",
   stopUnclear: "It may still be working. Look at the terminal.",
@@ -116,6 +118,8 @@ const ko: Words = {
   seconds: (n) => `${n}초`, workingNow: "작업 중…", needsYou: "응답 필요", did: { edit: "편집함", write: "작성함", read: "읽음", command: "실행함" }, does: { edit: "편집 중", write: "작성 중", read: "읽는 중", command: "실행 중" }, wrap: "줄 바꿈",
   workedFor: (time) => `${time} 작업`, edits: (n) => `편집 ${n}개`, commands: (n) => `명령 ${n}개`, reads: (n) => `파일 읽기 ${n}개`, tools: (n) => `다른 도구 ${n}개`, thought: "생각함",
   filesChanged: (n) => `파일 ${n}개 변경됨`, copy: "복사", copied: "복사함", failedTool: "실패", nothingMore: "더 볼 것이 없어요.",
+  fromSession: (name) => name ? `다른 세션에서 온 메시지: ${name}` : "다른 세션에서 온 메시지", taskEnded: "백그라운드 작업 끝남", noReport: "작업이 결과를 남기지 않았어요.", endedAs: { failed: "실패", cancelled: "취소됨" },
+  stoppedHere: "중지됨", compacted: "대화가 압축됨", showSummary: "요약 펼치기", hideSummary: "요약 접기", requestFailed: "요청 실패",
   messageTo: (name) => `${name}에게 메시지…`, attach: "파일 붙이기", removeFile: (name) => `${name} 빼기`, send: "보내기", stop: "멈추기", stopping: "멈추는 중…",
   stopUnclear: "아직 일하고 있을 수 있어요. 터미널을 보세요.",
   delivered: "전달됨", messageWaits: "연결이 없어요. 연결되면 바로 보내요.", messageUnsure: "PC의 답이 없어요. 이미 도착했을 수도 있어요. 다시 물어보는 중이에요.", messageUnclear: "입력했지만 받아들여졌는지 알 수 없어요. 터미널을 보세요.",
