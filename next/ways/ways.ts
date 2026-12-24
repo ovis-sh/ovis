@@ -1152,7 +1152,15 @@ export const WAYS: Ways = {
     await page.getByRole("link", { name: "Back" }).tap();
     await see(page.getByRole("link", { name: /idempotency/ }));
     equal(await find.inputValue(), "idemp");
+    // Enter means the words that stand there, not what was found for those before
+    await find.fill("readme");
+    await find.press("Enter");
+    await see(page.getByRole("heading", { name: "README.md" }));
+    await page.getByRole("link", { name: "Back" }).tap();
     await find.fill("nothing like it");
+    await see(page.getByText("No matching files."));
+    // it finds no hidden one while those are not shown
+    await find.fill("env.ex");
     await see(page.getByText("No matching files."));
 
     // what begins with a dot stands there only when it is asked for
@@ -1189,7 +1197,28 @@ export const WAYS: Ways = {
     await until(() => pc.files.get("/home/me/shop/src/plans/next.md") === "# Next");
     await page.getByRole("link", { name: "Back" }).tap();
     await see(page.getByRole("link", { name: "next.md" }));
-
+    // one that is left untouched is no edit that waits: what an agent writes there is what stands there
+    await menu("New file");
+    await file.fill("src/plans/later.md");
+    await file.press("Enter");
+    await see(page.getByRole("textbox", { name: "later.md" }));
+    await page.getByRole("link", { name: "Back" }).tap();
+    pc.files.set("/home/me/shop/src/plans/later.md", "by an agent");
+    await page.getByRole("link", { name: "later.md" }).tap();
+    await see(page.getByText("by an agent"));
+    await see(page.getByRole("button", { name: "Edit" }));
+    // on a PC it opens in the box, beside the chat
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open("/next/pane/pay");
+    await page.getByRole("link", { name: "Files", exact: true }).click();
+    const box = page.locator("[data-box]");
+    await box.getByRole("button", { name: "More" }).click();
+    await page.getByText("New file", { exact: true }).click();
+    await file.fill("wide.md");
+    await file.press("Enter");
+    await see(box.getByRole("textbox", { name: "wide.md" }));
+    equal(await box.count(), 1);
+    ok(page.url().endsWith("/next/pane/pay"));
   } },
 
   "an edit stays with its file: the pane goes to another folder, and a second box on it saves first": { async walk({ page, pc, open }) {

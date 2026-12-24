@@ -361,7 +361,7 @@ export type Commands = z.infer<typeof Commands>;
 
 /**
  * GET /v1/panes/:pane/files?named=: the files below its folder, or the one that `below` names, that somebody means by
- * these letters, by their paths from there, the likeliest first: 20 of them, or as many as `most` says, up to 100.
+ * these letters, by their paths from there, the likeliest first: 20 of them, or as many as `most` says, up to 100; `plain`: without what begins with a dot.
  */
 export const NamedFiles = z.object({ files: z.array(z.string()) });
 export type NamedFiles = z.infer<typeof NamedFiles>;

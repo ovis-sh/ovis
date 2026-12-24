@@ -164,7 +164,7 @@ export class ScriptedPc {
       await this.answering;
       return new Response(`  ${JSON.stringify(this.aside)}`, { headers: { "content-type": "application/x-ndjson" } });
     }
-    if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(), below = `${query.get("below") ?? "/home/me/shop"}/`; return Response.json({ files: [...this.files.keys()].filter((path) => path.startsWith(below)).map((path) => path.slice(below.length)).filter((path) => path.toLowerCase().includes(named)) } satisfies NamedFiles); }
+    if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(), below = `${query.get("below") ?? "/home/me/shop"}/`; return Response.json({ files: [...this.files.keys()].filter((path) => path.startsWith(below)).map((path) => path.slice(below.length)).filter((path) => path.toLowerCase().includes(named) && !(query.has("plain") && /(?:^|\/)\./.test(path))) } satisfies NamedFiles); }
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
     if (what === "find") {
       const find = Find.parse(await request.json());

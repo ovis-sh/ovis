@@ -7,7 +7,7 @@ import { type Choice, More } from "../more.tsx";
 import { TOOL, useNarrow } from "../parts.tsx";
 import { address, download, openAlone } from "../way.ts";
 import { t } from "../words.ts";
-import { addressOf, editOf, folderOf, nameOf, type Opened, placed, placeIn, read, save, urlOf, wholePath } from "./files.ts";
+import { addressOf, editOf, folderOf, madeNow, nameOf, type Opened, placed, placeIn, read, save, urlOf, wholePath } from "./files.ts";
 import { FolderBox } from "./folder.tsx";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
 import { Source } from "./source.tsx";
@@ -59,6 +59,8 @@ export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
   const write = useCallback((edit: Edit): void => { setEdit(edit); void keep(key, edit); }, [key]);
   /** Puts `edit` in the place of the kept one, or nothing, while that is still `text`: another box on this file may have kept its own since. */
   const settle = useCallback((text: string, edit?: Edit | null): void => { void keep(key, edit ?? undefined, (now) => (now as Edit | undefined)?.text === text); }, [key]);
+
+  useEffect(() => { if (opened?.kind === "text" && edit === null && madeNow.delete(key)) setEdit({ tag: opened.tag, text: opened.text }); }, [opened, edit, key]);
 
   if (opened?.kind === "folder") return <FolderBox pc={pc} pane={pane} ends={ends} folder={opened.folder} takes={opened.takes} again={() => setReads(reads + 1)} />;
   const given = { pc, pane, path, ends };

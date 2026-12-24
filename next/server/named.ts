@@ -4,18 +4,22 @@ import { git } from "./changes.ts";
 
 const KEPT_MS = 10_000, FOLDERS = 8, MOST_LIST = 16 * 1024 * 1024;
 /** Where no Git tells which files are somebody's: so many, so deep and so long at most, and nothing of these. */
-const WALK = { files: 20_000, deep: 8, ms: 1_500 }, SKIPPED = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", ".next", ".cache", "Library"]);
+const WALK = { files: 20_000, deep: 8, ms: 1_500 }, SKIPPED = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", ".next", ".cache", "Library", ".ssh", ".aws", ".gnupg", ".claude", ".codex"]);
 
 /** The files below a folder that somebody means by a few letters of their name. */
 export class Named {
   readonly #lists = new Map<string, { until: number; files: Promise<{ path: string; lower: string }[]> }>();
 
-  async find(folder: string, words: string, most = 20): Promise<string[]> {
+  /** Something was made: what was listed before does not have it. */
+  forget(): void { this.#lists.clear(); }
+
+  /** `plain`: without what begins with a dot. */
+  async find(folder: string, words: string, { most = 20, plain = false } = {}): Promise<string[]> {
     const query = fold(words.trim());
     if (!query) return [];
     const best: { path: string; score: number }[] = [];
     for (const { path, lower } of await this.#of(folder)) {
-      const score = scoreOf(lower, query);
+      const score = plain && /(?:^|\/)\./.test(path) ? -1 : scoreOf(lower, query);
       if (score < 0 || (best.length === most && score <= best[most - 1]!.score)) continue;
       const at = best.findIndex((other) => other.score < score);
       best.splice(at < 0 ? best.length : at, 0, { path, score });
@@ -53,7 +57,8 @@ function inOrder(text: string, query: string): boolean {
 
 async function listed(folder: string): Promise<string[]> {
   const told = await git(folder, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], MOST_LIST).catch(() => null);
-  return told ? told.text.split("\0").slice(0, -1) : await walked(folder);
+  // of a folder that it ignores Git tells nothing
+  return told?.text ? told.text.split("\0").slice(0, -1) : await walked(folder);
 }
 
 async function walked(folder: string): Promise<string[]> {

@@ -114,12 +114,13 @@ export class Files {
   /** Makes an empty file, or a folder, where nothing stands yet, with the folders on the way to it, and answers the tag of a file. Only below the pane's folder, as for an edit. */
   async make(path: string, folder: string, what: "file" | "folder", access?: AbortSignal): Promise<string | null> {
     const named = placeOf(path, folder), missing = [basename(named)];
+    if (WINDOWS) await onThisPc(named, folder);
     let above = dirname(named);
     for (; dirname(above) !== above && !await lstat(above).catch(() => null); above = dirname(above)) missing.unshift(basename(above));
     const real = join(await this.reach(above, folder), ...missing), parent = dirname(real);
     if (isSecret(named) || (await namesOf(real)).some(isSecret)) throw secret();
-    // Windows writes some names as others, or into another file
-    if (WINDOWS && missing.some((name) => /[<>:"|?*]|[. ]$/.test(name))) throw new Refused(400, "invalid", "Windows has no such name");
+    // Windows writes some names as others, and some of them are devices
+    if (WINDOWS && missing.some((name) => /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name))) throw new Refused(400, "invalid", "Windows has no such name");
     if (!await this.#editable(real, folder)) throw new Refused(403, "outside", "Only below the pane's folder something can be made");
     if (access?.aborted) throw revoked();
     try {
@@ -128,7 +129,8 @@ export class Files {
       if (what === "folder") await mkdir(real); else await (await open(real, "wx")).close();
       return what === "folder" ? null : tagOf(new Uint8Array());
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Refused(409, "exists", "Something of this name is there already");
+      // a file on the way to it, or one of its own name
+      if (["EEXIST", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new Refused(409, "exists", "Something of this name is there already");
       throw error;
     }
   }
@@ -160,7 +162,10 @@ export class Files {
   /** Not in Git's own folder, whose hooks are programs, and nowhere while the pane stands above the folders with keys. */
   async #editable(real: string, folder: string): Promise<boolean> {
     if (!isAbsolute(folder)) return false;
-    const own = await realpath(folder), above = await Promise.all(homes().map(async (home) => inside(own, await realpath(home).catch(() => home))));
+    const own = await realpath(folder).catch(() => null);
+    // an agent's folder may be gone while its terminal is still there
+    if (own === null) return false;
+    const above = await Promise.all(homes().map(async (home) => inside(own, await realpath(home).catch(() => home))));
     return own !== real && inside(own, real) && !above.includes(true) && !(await namesOf(real)).some((name) => parts(name).includes(".git"));
   }
 
@@ -220,7 +225,9 @@ async function onThisPc(path: string, folder: string): Promise<void> {
   let at = root;
   for (const name of path.slice(root.length).split("\\")) {
     at = join(at, name);
-    if ((await lstat(at)).isSymbolicLink()) throw new Refused(403, "link", "Ovis follows no links on Windows");
+    const there = await lstat(at).catch(() => null);
+    if (!there) return;
+    if (there.isSymbolicLink()) throw new Refused(403, "link", "Ovis follows no links on Windows");
   }
 }
 

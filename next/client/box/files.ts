@@ -40,6 +40,8 @@ export const folderOf = (path: string): string => bare(path.slice(0, -nameOf(pat
 /** The same for each way to write a path from this pane. */
 export const wholePath = (pane: Pane, path: string): string => WHOLE.test(path) ? path : `${pane.folder}/${path.replace(/^(?:\.\/)+/, "")}`;
 
+/** New files that wait to be written, by where their edits are kept: each is opened to be written, once. */
+export const madeNow = new Set<string>();
 /** Where the device keeps what somebody wrote in this file and has not saved. */
 export const editOf = (pc: PcView, pane: Pane, path: string): string => `edit:${pc.address}|${wholePath(pane, path)}`;
 
@@ -83,16 +85,16 @@ export async function save(pc: string, pane: string, path: string, text: string,
   return answer.ok ? { tag: answer.headers.get("etag") ?? "" } : { why: await whyOf(answer) };
 }
 
-/** Makes an empty file, or a folder, and those on the way to it, where nothing of this name is; answers the file's tag, or why not. */
-export async function make(pc: string, pane: string, path: string, folder: boolean): Promise<{ tag: string } | { why: string }> {
+/** Makes an empty file, or a folder, and those on the way to it, where nothing of this name is; answers why not. */
+export async function make(pc: string, pane: string, path: string, folder: boolean): Promise<string | null> {
   const answer = await fetch(urlOf(pc, pane, path, folder ? { folder: "" } : {}), { method: "PUT", headers: { "if-none-match": "*" } });
-  return answer.ok ? { tag: answer.headers.get("etag") ?? "" } : { why: await whyOf(answer) };
+  return answer.ok ? null : await whyOf(answer);
 }
 
 export const MOST_NAMED = 100;
-/** The files below `folder` that somebody means by these letters, by their paths from there, or why nobody knows. */
-export async function namedIn(pc: string, pane: string, folder: string, words: string, signal: AbortSignal): Promise<readonly string[] | string> {
-  const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/files?${new URLSearchParams({ named: words, below: folder, most: String(MOST_NAMED) })}`, { signal });
+/** The files below `folder` that somebody means by these letters, by their paths from there, or why nobody knows. `plain`: without what begins with a dot. */
+export async function namedIn(pc: string, pane: string, folder: string, words: string, plain: boolean, signal: AbortSignal): Promise<readonly string[] | string> {
+  const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/files?${new URLSearchParams({ named: words, below: folder, most: String(MOST_NAMED), ...plain && { plain: "" } })}`, { signal });
   return answer.ok ? (await answer.json() as NamedFiles).files : await whyOf(answer);
 }
 

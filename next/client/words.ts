@@ -69,7 +69,7 @@ const en = {
   edit: "Edit", cancel: "Cancel",
   alerts: "Alerts on this device", alertsOn: "Alerts are on.", alertsOff: "Alerts are off.", alertsBlocked: "This browser does not allow alerts from Ovis.", alertsFailed: "The alerts could not be turned on.",
   // files and what changed
-  files: "Files", changes: "Changed files", opening: "Opening…", notLoaded: "This part of Ovis did not load.", folderAbove: "Folder above", findFile: "Find a file by its name", newFile: "New file", newFolder: "New folder", nameOfNew: "Name, or folder/name", showHidden: "Show hidden files", hideHidden: "Hide hidden files", noneNamed: "No matching files.", bestNamed: (n: number) => `Only the best ${n} are looked at. Type more of the name.`, emptyFolder: "Empty", andMore: "There are more.", openFile: (name: string) => `Open ${name}`,
+  files: "Files", changes: "Changed files", opening: "Opening…", notLoaded: "This part of Ovis did not load.", folderAbove: "Folder above", findFile: "Find a file by its name", newFile: "New file", newFolder: "New folder", nameOfNew: "Name, or folder/name", showHidden: "Show hidden files", hideHidden: "Hide hidden files", onlyHidden: "Only hidden files", notMade: "This could not be made.", noneNamed: "No matching files.", bestNamed: (n: number) => `Only the best ${n} are looked at. Type more of the name.`, emptyFolder: "Empty", andMore: "There are more.", openFile: (name: string) => `Open ${name}`,
   notCommitted: "Not committed", wholeBranch: "Whole branch", nothingChanged: "Nothing has changed.", what: { new: "New", added: "Added", changed: "Changed", renamed: "Renamed", deleted: "Deleted", conflict: "In conflict" },
   reading: "Read", source: "Source", noWrap: "Do not wrap lines", copyAll: "Copy all of it", copyPath: "Copy path", download: "Download", openAlone: "Open in a tab of its own", notShown: "Ovis cannot show this file.",
   changedFiles: (n: number) => `Changed files ${n}`, unchanged: (n: number) => `${n} unchanged ${n === 1 ? "line" : "lines"}`, sideBySide: "Chat and terminal side by side",
@@ -170,7 +170,7 @@ const ko: Words = {
   },
   edit: "고치기", cancel: "취소",
   alerts: "이 기기의 알림", alertsOn: "알림을 켰어요.", alertsOff: "알림을 껐어요.", alertsBlocked: "이 브라우저가 Ovis의 알림을 막고 있어요.", alertsFailed: "알림을 켜지 못했어요.",
-  files: "파일", changes: "바뀐 파일", opening: "여는 중…", notLoaded: "Ovis의 이 부분을 불러오지 못했어요.", folderAbove: "위 폴더", findFile: "파일 이름으로 찾기", newFile: "새 파일", newFolder: "새 폴더", nameOfNew: "이름, 또는 폴더/이름", showHidden: "숨김 파일 보기", hideHidden: "숨김 파일 숨기기", noneNamed: "맞는 파일이 없어요.", bestNamed: (n) => `가장 잘 맞는 ${n}개까지만 봐요. 이름을 더 적어 보세요.`, emptyFolder: "비어 있음", andMore: "더 있어요.", openFile: (name) => `${name} 열기`,
+  files: "파일", changes: "바뀐 파일", opening: "여는 중…", notLoaded: "Ovis의 이 부분을 불러오지 못했어요.", folderAbove: "위 폴더", findFile: "파일 이름으로 찾기", newFile: "새 파일", newFolder: "새 폴더", nameOfNew: "이름, 또는 폴더/이름", showHidden: "숨김 파일 보기", hideHidden: "숨김 파일 숨기기", onlyHidden: "숨김 파일만 있음", notMade: "만들지 못했어요.", noneNamed: "맞는 파일이 없어요.", bestNamed: (n) => `가장 잘 맞는 ${n}개까지만 봐요. 이름을 더 적어 보세요.`, emptyFolder: "비어 있음", andMore: "더 있어요.", openFile: (name) => `${name} 열기`,
   notCommitted: "커밋 전", wholeBranch: "브랜치 전체", nothingChanged: "바뀐 것이 없어요.", what: { new: "새 파일", added: "추가됨", changed: "바뀜", renamed: "이름 바뀜", deleted: "지워짐", conflict: "충돌" },
   reading: "읽기", source: "원문", noWrap: "줄 바꿈 끄기", copyAll: "전체 복사", copyPath: "경로 복사", download: "내려받기", openAlone: "새 탭에서 열기", notShown: "Ovis가 보여 줄 수 없는 파일이에요.",
   changedFiles: (n) => `바뀐 파일 ${n}`, unchanged: (n) => `그대로인 줄 ${n}개`, sideBySide: "채팅과 터미널 나란히",

@@ -81,6 +81,8 @@ it("edits a file there with the tag it was read with, and says no word of who as
   }), false);
   expect([answer.status, answer.headers.get("etag"), answer.headers.get("allow"), answer.headers.get("set-cookie"), answer.headers.get("x-more")]).toEqual([204, '"2"', "GET, PUT", null, null]);
   expect(asked).toMatchObject([{ url: "/v1/files?path=a.txt", body: "new", headers: { "if-match": '"1"', "content-type": "text/plain", authorization: "Device fictional-device-token" } }]);
+  await passOn(machines, "b", "/v1/files?path=b.txt", new Request("http://a/pc/b/v1/files?path=b.txt", { method: "PUT", headers: { "if-none-match": "*" } }), false);
+  expect(asked[1]).toMatchObject({ url: "/v1/files?path=b.txt", headers: { "if-none-match": "*" } });
   for (const name of ["cookie", "tailscale-user-login", "x-forwarded-for"]) expect(asked[0]!.headers[name]).toBeUndefined();
 });
 
