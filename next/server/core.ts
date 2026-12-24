@@ -7,7 +7,7 @@ import { changeCore, type Seen } from "./core-change.ts";
 import { appLayout, checkoutOf, type Kept, OTHER, ownLayout, tabId, withPanes } from "./core-layout.ts";
 import { type Line, lineTo, type Machine, ownLine } from "./core-line.ts";
 import { coreTerminal } from "./core-terminal.ts";
-import { type Found, folderName, pasted, type Reading, type Runtime } from "./runtime.ts";
+import { type Found, folderName, Homes, pasted, type Reading, type Runtime } from "./runtime.ts";
 import { worktreesOf } from "./worktrees.ts";
 
 const text = z.nullish(z.string());
@@ -55,7 +55,7 @@ function paneOf(terminal: Terminal, first: FirstTurns): Found {
   const background = agent && report?.state === "working" && agentOf(agent.id)?.background?.told(report.msg ?? "");
   // Antigravity leaves its terminal the shell's title and names its conversation in its reports. Where it is known what an agent's title says, that counts
   const titled = agent && !agentOf(agent.id)?.topic && report?.title || title;
-  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, given: labels["ovis.pane"] || name || null, titled: titled || null, terminal: `${id}.${foreground?.pid}`, ...background ? { background } : since ? { since } : {} };
+  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, given: labels["ovis.pane"] || name || null, ...labels["ovis.pane"] ? { named: true as const } : {}, titled: titled || null, terminal: `${id}.${foreground?.pid}`, ...background ? { background } : since ? { since } : {} };
 }
 
 /** What the Herdr app writes on a terminal: `<workspace> / <tab>`, a tab without a name by its number among the app's own. */
@@ -73,7 +73,7 @@ const isShown = ({ state, address }: Terminal): boolean => state === "live" && !
  * labels, then the terminal that started it. The documents give the order and the shapes, and what neither names comes
  * after, a terminal without a tab in one of its own.
  */
-export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own: Kept[] | null, first: FirstTurns = new Map()): Omit<Reading, "version"> {
+export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own: Kept[] | null, first: FirstTurns = new Map(), places = new Homes()): Omit<Reading, "version"> {
   const live = new Map(terminals.filter(isShown).map((terminal) => [terminal.address, terminal]));
   const panes = new Map([...live].map(([address, terminal]) => [address, paneOf(terminal, first)]));
   const placed = new Map((app ?? []).flatMap(({ id, tabs }) => tabs.flatMap((tab) => tab.shape ? panesIn(tab.shape).map((pane) => [pane, { workspace: id, tab: tab.id }] as const) : [])));
@@ -111,18 +111,20 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
     const byApp = name || members.map((terminal) => whereOf(terminal)[1]).find(Boolean), given = members.map(({ labels }) => labels["ovis.tab"]).find(Boolean);
     return { workspace, members, tab: { kind: "tab" as const, id, name: called(byApp && !(pane && isAgentsName(byApp, pane)) ? byApp : null, given), shape: stands, alone: alone && addresses.length > 1 && addresses.includes(alone) ? alone : null, ...app || !own || loose || workspace === OTHER ? { fixed: true as const } : {} } };
   });
+  /** The terminal of a workspace that says where it works. */
+  const worksAt = (id: string, members: readonly Terminal[]): Terminal => { const folder = places.of(id, members.map(({ cwd }) => cwd)); return members.find(({ cwd }) => cwd === folder)!; };
   const nameOf = (id: string, members: readonly Terminal[]): string => {
     if (id === OTHER) return "Other terminals";
     const space = app?.find((candidate) => candidate.id === id);
     const byApp = space?.name || members.map((terminal) => whereOf(terminal)[0]).find(Boolean), given = members.map(({ labels }) => labels["ovis.workspace"]).find(Boolean);
-    return called(byApp, given) ?? folderName(space?.folder || panes.get(members[0]!.address)!.folder);
+    return called(byApp, given) ?? folderName(space?.folder || panes.get(worksAt(id, members).address)!.folder);
   };
   /** Where a workspace works. The other terminals have nothing in common. */
   const placeOf = (id: string, members: readonly Terminal[]): Pick<Workspace, "folder" | "repo" | "loose" | "worktrees"> => {
     if (id === OTHER) return { loose: true };
     const checkout = members.map(checkoutOf).find(Boolean), worktrees = app || !own ? {} : { worktrees: "deletes" as const };
     if (checkout) return { ...worktrees, folder: checkout.checkout_path, repo: { id: checkout.repo_key, linked: checkout.is_linked_worktree } };
-    return { ...worktrees, folder: app?.find((candidate) => candidate.id === id)?.folder || members[0]!.cwd };
+    return { ...worktrees, folder: app?.find((candidate) => candidate.id === id)?.folder || worksAt(id, members).cwd };
   };
   const ids = new Set([...kept.map(({ id }) => id), ...tabs.map(({ workspace }) => workspace)]);
   const others = ids.delete(OTHER) ? [OTHER] : [];
@@ -149,13 +151,14 @@ const UNWATCHED = { cols: 200, rows: 120 };
 export function core(socket: string, env: () => Promise<Record<string, string>> = async () => ({}), machine: Machine | null = null): Runtime {
   const { ask, placeOf }: Line = machine ? lineTo(socket, machine) : ownLine(socket);
   let first: FirstTurns = new Map();
+  const places = new Homes();
   const look = async (): Promise<Seen> => {
     // the documents before the terminals: so none is missing that whoever wrote them had
     const [app, own] = await Promise.all(["herdr-app", "ovis-layout"].map(async (name) => Document.parse(await ask("doc.get", { name }))));
     const { terminals } = Terminals.parse(await ask("terminal.list"));
     first = new Map(terminals.map(({ address, turn }) => [address, first.get(address) ?? turn ?? 0]));
     const shown = new Set(terminals.filter(isShown).map(({ address }) => address)), layout = appLayout(app!.value, (terminal) => shown.has(terminal));
-    return { ...arrange(terminals, layout, ownLayout(own!.value), first), terminals, byApp: layout !== null, document: own! };
+    return { ...arrange(terminals, layout, ownLayout(own!.value), first, places), terminals, byApp: layout !== null, document: own! };
   };
   const single = async (terminal: string) => Single.parse(await ask("terminal.get", { terminal }));
   const attached = async (pane: string, write?: Parameters<typeof attach>[2]) => attach(socket, { ...await single(pane), address: placeOf(pane) }, write);

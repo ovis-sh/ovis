@@ -1,6 +1,6 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
-import { type Agents, Answer, type AsideAnswer, type AsideQuestion, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace, type Worktrees } from "../protocol/v1.ts";
+import { type Agents, Answer, type AsideAnswer, type AsideQuestion, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Message, type ModelChange, type Models, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, Told, type Workspace, type Worktrees } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
@@ -170,6 +170,7 @@ export class ScriptedPc {
       await this.answering;
       return new Response(`  ${JSON.stringify(this.aside)}`, { headers: { "content-type": "application/x-ndjson" } });
     }
+    if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(); return Response.json({ files: [...this.files.keys()].map((path) => path.replace("/home/me/shop/", "")).filter((path) => path.toLowerCase().includes(named)) } satisfies NamedFiles); }
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
     if (what === "find") {
       const find = Find.parse(await request.json());
@@ -357,7 +358,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const file = Bun.file(join(dist, normalize(pathname)));
       if (pathname.startsWith("/next/assets/")) return await file.exists() && !pcs().get("")!.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
-      if (pathname === "/next/sw.js") return new Response(Bun.file(join(dist, "next", "sw.js")));
+      if (pathname === "/sw.js") return new Response(Bun.file(join(import.meta.dir, "..", "client", "sw.js")));
       return pathname.startsWith("/next") ? await page() : new Response(null, { status: 404 });
     },
     websocket: {

@@ -24,7 +24,7 @@ export function NoteRow({ note }: { note: Note }) {
   if (of === "summary" && text) return (
     <details className="group my-2">
       <summary className={`${RULED} cursor-pointer list-none touch:min-h-11`}><span>{t.compacted}{time && <> · {time}</>}</span><span className="flex-none text-text group-open:hidden">{t.showSummary}</span><span className="flex-none text-text not-group-open:hidden">{t.hideSummary}</span></summary>
-      <div className="says py-1 text-dim [--chat-size:.8125rem]"><Markdown text={text} /></div>
+      <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
     </details>
   );
   if (of === "stop" || of === "summary" || (!of && !text.includes("\n") && text.length <= 160))
@@ -45,7 +45,7 @@ export function NoteRow({ note }: { note: Note }) {
         <span className="flex flex-none items-center gap-2 text-xs/5 text-dim">{ended && <b className={`font-medium ${ended === "failed" ? "text-blocked" : ""}`}>{t.endedAs[ended]}</b>}{time}<ChevronRight size={13} className="opacity-50 group-open:rotate-90" /></span>
       </summary>
       <div className="mt-1 mb-2 ml-3 border-l border-line pl-3">
-        {!text ? <p className="text-xs text-dim">{t.noReport}</p> : of === "task" ? <div className="says [--chat-size:.8125rem]"><Markdown text={text} /></div> : <pre className={`${WORDS} ${wraps(text)}`}><Drawing text={text} /></pre>}
+        {!text ? <p className="text-xs text-dim">{t.noReport}</p> : of === "task" ? <div className="says [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div> : <pre className={`${WORDS} ${wraps(text)}`}><Drawing text={text} /></pre>}
       </div>
     </details>
   );

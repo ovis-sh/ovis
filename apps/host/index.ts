@@ -102,7 +102,7 @@ import { defaultCodexHome } from "./agents/codex/codex-home.ts";
 import { holdOpenCodeNative } from "./panes/opencode-native.ts";
 import { holdCommandHistory } from "./agents/claude/claude-command-history.ts";
 import { holdFilePool } from "./platform/file-pool.ts";
-import { alertAccess } from "./routes/next-routes.ts";
+import { alertAccess, choicesOf, deviceOf, wishesOf } from "./routes/next-routes.ts";
 import { handleRequest, type RequestServices, type ServerContext } from "./routes/dispatch.ts";
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
@@ -388,6 +388,8 @@ export function createServer(
     restoreLostScreen = on;
     if (typeof on === "boolean") coreRestoreScreen(on).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));
   });
+  // pi asks before its shell commands until a browser turns the shared setting off
+  const asks = (kind: string): boolean => kind !== "pi" || preferences.get().settings.piApprovals !== false;
   // a turn a hook tells of goes to the status of its pane, and a command it ran to the chat's send of it: no hook runs
   // before the core below starts an agent
   const approvals = new ApprovalHub(join(stateDir, "approval hooks"), driverApprovals, {
@@ -395,8 +397,7 @@ export function createServer(
     onCommand: (paneId, kind, command) => noteHookCommand(paneId, kind, command),
     onContext: (paneId, context) => core.hookContextChanged(paneId, context),
     onDelta: (paneId, _kind, delta) => publishConversationDelta(paneId, delta),
-    // pi's approvals stay on until a browser turns the shared setting off
-    wanted: (kind) => kind !== "pi" || preferences.get().settings.piApprovals !== false,
+    wanted: asks,
   });
   const codexServers = new CodexServers(approvals);
   // on herdr-core an agent pinned here is pinned in the Herdr app and its other clients too
@@ -722,7 +723,15 @@ export function createServer(
       finish: (pane) => core.workers.alertOf(pane),
       typed: core.personTyped,
       seen: (pane) => { core.workers.seen(pane); },
+      asks,
       ...nextHost(machines),
+      alerts: {
+        subscribed(device, owner) { const known = push.parse({ endpoint: device.endpoint, keys: device.keys }); if (known) push.subscribe(known, choicesOf(device), deviceOf(owner)); },
+        unsubscribed: (endpoint) => { push.unsubscribe(endpoint); },
+        told: (endpoint, pane, pc) => push.told(endpoint, pc ?? LOCAL_MACHINE, pane),
+        tell: (endpoint, pane, pc) => { push.tell(endpoint, pc ?? LOCAL_MACHINE, pane); },
+        busy: core.inUse,
+      },
     }),
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({
@@ -746,6 +755,12 @@ export function createServer(
     browserControls,
     tailscaleBinary: options.tailscaleBinary,
   };
+  const { alerts: newAlerts } = services.next;
+  push.besideNew({
+    tells: (endpoint, machine, pane, asks) => newAlerts.tells(endpoint, machine === LOCAL_MACHINE ? null : machine, pane, asks),
+    wish: (endpoint, alerts) => { newAlerts.wish(endpoint, wishesOf(alerts)); },
+    drop: (endpoint) => { newAlerts.drop(endpoint); },
+  });
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
   accountMove?.resume();
   accountMailbox.start();

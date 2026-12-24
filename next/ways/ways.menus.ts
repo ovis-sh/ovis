@@ -21,7 +21,7 @@ async function menuOf(page: Page, on: Locator): Promise<string[]> {
   await see(on);
   await come(page);
   await on.click({ button: "right" });
-  await see(menu(page));
+  await has(menu(page));
   return menu(page).getByRole("menuitem").locator("span").allInnerTexts();
 }
 /** What the browser itself does with a right click there: its own menu comes only where the page did not take it. */
@@ -44,7 +44,7 @@ export const MENU_WAYS: Ways = {
     const box = page.locator(".composer textarea"), checkout = row(page, "workspace", "|checkout");
     await come(page);
     await box.focus();
-    deepEqual(await menuOf(page, checkout), ["New tab with agent…", "Earlier sessions…", "Close group", "Collapse"]);
+    deepEqual(await menuOf(page, checkout), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close group", "Collapse"]);
     // the button that asked for it is let go of over it, and presses nothing there
     await entry(page, "Close group").hover();
     await page.mouse.up({ button: "right" });
@@ -66,7 +66,7 @@ export const MENU_WAYS: Ways = {
     await gone(row(page, "workspace", "|refund"));
     deepEqual((await menuOf(page, checkout)).at(-1), "Expand");
     await entry(page, "Expand").click();
-    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["New tab with agent…", "Earlier sessions…", "Close workspace"]);
+    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close workspace"]);
     await page.keyboard.press("Escape");
     equal(pc.layouts.length, 0);
     await menuOf(page, checkout);
@@ -86,7 +86,7 @@ export const MENU_WAYS: Ways = {
     pc.trees = [{ path: "/home/me/shop", branch: "main", open: "checkout" }, { path: folder, branch: "feat/refund-page", open: "refund" }, { path: "/home/me/old", branch: null, detached: true }, { path: "/home/me/lost", branch: "lost", gone: true }];
     await open("/next/pane/pay");
     const checkout = row(page, "workspace", "|checkout"), make = page.getByRole("button", { name: "Create worktree" }), field = (name: string): Locator => page.getByRole("textbox", { name, exact: true });
-    deepEqual(await menuOf(page, checkout), ["New tab with agent…", "Earlier sessions…", "Close group", "New worktree", "Open worktree…", "Collapse"]);
+    deepEqual(await menuOf(page, checkout), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close group", "New worktree", "Open worktree…", "Collapse"]);
     await entry(page, "New worktree").click();
     await see(page.getByRole("heading", { name: "New worktree · checkout-api" }));
     ok(/^worktree\/[a-z]+-[a-z]+-[0-9a-f]{4}$/.test(await field("Branch").inputValue()));
@@ -165,7 +165,7 @@ export const MENU_WAYS: Ways = {
     pc.layouts.pop();
     await open("/next/pane/refund");
     pc.dirty.add("refund");
-    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["New tab with agent…", "Earlier sessions…", "Close workspace", "Delete worktree checkout…"]);
+    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close workspace", "Delete worktree checkout…"]);
     await entry(page, "Delete worktree checkout…").click();
     await see(asks(page).getByText(`The folder at ${folder} is deleted`));
     await asks(page).getByRole("button", { name: "Delete", exact: true }).dblclick();
@@ -210,11 +210,47 @@ export const MENU_WAYS: Ways = {
     equal(pc.terminal("pay").typed, "");
   } },
 
+  "a workspace is renamed, a tab goes one place on, a pane loses the name it was given, and the middle button closes a tab": { ...PC, async walk({ page, pc, open }) {
+    pc.onChange = () => null;
+    pc.change("retry", { agent: null, title: "Logs", named: true });
+    await open("/next/pane/pay/terminal");
+    await menuOf(page, row(page, "workspace", "|checkout"));
+    await entry(page, "Rename workspace").click();
+    await page.getByRole("dialog").getByRole("textbox", { name: "Workspace name" }).fill("till");
+    await page.keyboard.press("Enter");
+    await menuOf(page, row(page, "tab", "pay-tab"));
+    await entry(page, "Move tab right").click();
+    await menuOf(page, row(page, "tab", "retry-tab"));
+    await entry(page, "Move tab left").click();
+    // a tab that stands beside the one that started it has no place of its own
+    pc.put({ kind: "tab", id: "export-tab", name: null, shape: { pane: "export" }, alone: null, fixed: true });
+    await until(async () => { const said = await menuOf(page, row(page, "tab", "export-tab")); await page.keyboard.press("Escape"); return !said.includes("Move tab left"); });
+    await menuOf(page, row(page, "tab", "pay-tab"));
+    await entry(page, "Move tab right").click();
+    ok(!(await menuOf(page, row(page, "pane", "pay"))).includes("Clear pane name"));
+    await page.keyboard.press("Escape");
+    await row(page, "tab", "retry-tab").click();
+    await menuOf(page, row(page, "pane", "retry"));
+    await entry(page, "Clear pane name").click();
+    await until(() => pc.layouts.length === 5);
+    // in the field of its name that button pastes
+    await row(page, "tab", "retry-tab").getByRole("link").dblclick();
+    await row(page, "tab", "retry-tab").getByRole("textbox").click({ button: "middle" });
+    await page.keyboard.press("Escape");
+    await row(page, "tab", "retry-tab").getByRole("link").click({ button: "middle", clickCount: 2 });
+    await until(() => pc.layouts.length === 6);
+    deepEqual(pc.layouts, [
+      { do: "name_workspace", workspace: "checkout", name: "till" }, { do: "place_tab", tab: "pay-tab", before: "retry-tab" }, { do: "place_tab", tab: "retry-tab", before: "export-tab" }, { do: "place_tab", tab: "pay-tab", before: null },
+      { do: "name", pane: "retry", name: "" }, { do: "close_tab", tab: "retry-tab" },
+    ]);
+    equal(page.context().pages().length, 1);
+  } },
+
   "closing the other tabs asks, leaves nobody at one that is gone, and stops where one is not closed": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.onChange = (change) => { if (change.do === "close_tab") pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["export", "retry"], tabs: ["export-tab", "retry-tab"] }); pc.loseNext = pc.layouts.length === 2 ? 1 : 0; return null; };
     await open("/next/pane/pay");
-    deepEqual(await menuOf(page, row(page, "tab", "retry-tab")), ["New tab with agent…", "Rename tab", "Close tab", "Close other tabs"]);
+    deepEqual(await menuOf(page, row(page, "tab", "retry-tab")), ["Move tab left", "New tab with agent…", "Rename tab", "Close tab", "Close other tabs"]);
     await page.keyboard.press("Escape");
     ok((await menuOf(page, row(page, "tab", "pay-tab"))).includes("Close tabs to the right"));
     await page.keyboard.press("Escape");

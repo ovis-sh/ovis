@@ -1,6 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, type OtherPc, type Pane, type Receipt, Seen, Stop, Tapped, Told, type Uploaded, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
+import { type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Look, Message, ModelChange, type Models, type NamedFiles, type OtherPc, type Pane, type Receipt, Seen, Stop, Tapped, Told, type Uploaded, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
@@ -12,6 +12,7 @@ import { Far } from "./far.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
+import { Named } from "./named.ts";
 import { load } from "./load.ts";
 import { type Access, Push } from "./push.ts";
 import { Questions } from "./questions.ts";
@@ -22,7 +23,7 @@ import { Talk } from "./talk.ts";
 import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 import { keep } from "./upload.ts";
-import { change as begin, conversations, installed } from "./work.ts";
+import { asking, change as begin, conversations, installed } from "./work.ts";
 import { FarWriting, type Source as Writes, telling, Writing } from "./writing.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
@@ -33,6 +34,8 @@ export interface Next {
   fetch(request: Request, until?: Until, owner?: string | null, types?: boolean): Promise<Response | null>;
   /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. */
   socket(url: URL, types: boolean, until?: Until): Wired | null;
+  /** The devices this one tells of what waits. The host has alerts of its own for the earlier screens (`Host.alerts`), which leave to these what they tell (`Alerts.tells`), and take a device back with `drop`. */
+  alerts: { tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean; wish(endpoint: string, wishes: AlertDevice["wishes"]): void; drop(endpoint: string): void };
   /** Ends what it started beside the terminals; over once nothing of it is left. */
   stop(): Promise<void>;
 }
@@ -63,6 +66,10 @@ export interface Host {
   /** Asks one of them for `path` of its /v1. `waits`: somebody waits for it, so one that is off is tried again now. */
   ask(pc: string, path: string, signal: AbortSignal, waits: boolean): Promise<Response>;
   counts?: Counts;
+  /** Whether this agent, which does everything without asking by itself, is to ask. Where nobody says so it is. */
+  asks?(agent: string): boolean;
+  /** The alerts of the earlier screens. They know every device, and tell it what these do not know of. `told`: one was told there of the question that the pane asks now; `tell`: it was here. `busy`: somebody uses those screens. */
+  alerts?: { subscribed(device: AlertDevice, owner: string | null): void; unsubscribed(endpoint: string): void; told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void; busy(): boolean };
 }
 
 const failure = (status: number, code: string, message: string): Response =>
@@ -97,7 +104,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
 export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane) }) : undefined, host ? () => ({ server: host.server(), others: host.others(), usage: host.usage() }) : undefined)): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const writing = new Writing(runtime, chats, list);
-  const asides = new Asides(chats);
+  const asides = new Asides(chats), named = new Named();
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane));
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns, (pane) => host?.typed(pane));
   /** What types: each checks its body, and answers with a receipt. */
@@ -171,7 +178,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
-      const pane = await begin(counted, wanted.data, turns, access.signal);
+      const pane = await begin(counted, wanted.data, turns, access.signal, asking(folder, (agent) => host?.asks?.(agent) ?? true));
       if ("start" in wanted.data && wanted.data.start?.resume) counts?.used(request, ["session_resume"]);
       return Response.json({ pane } satisfies Changed);
     } catch (error) {
@@ -245,17 +252,18 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
   const calling = (): Source[] => [{ id: null, name: hostname(), server: host!.server(), listen: (listener) => list.listen(listener) },
     ...host!.others().map((pc): Source => ({ ...pc, listen: (listener) => far(pc.id, "").listen(listener) }))];
-  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), calling, () => Date.now() - here < HERE_MS, counts);
+  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), calling, () => Date.now() - here < HERE_MS || host!.alerts?.busy() === true, counts, host!.alerts);
   alerts?.follow();
 
   async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
     if (!push || !alerts) return failure(404, "not_found", "This PC sends no alerts");
     if (request.method === "GET") return Response.json({ key: push.key() } satisfies AlertKey);
-    if (request.method === "DELETE") push.unsubscribe(endpoint ?? "", owner);
+    if (request.method === "DELETE") { if (push.unsubscribe(endpoint ?? "", owner)) host!.alerts?.unsubscribed(endpoint!); }
     else if (request.method === "PUT") {
       const given = AlertDevice.safeParse(await request.json().catch(() => null));
       const result = given.success ? push.subscribe(given.data, owner) : "invalid";
       if (result !== "taken") return result === "gone" ? failure(410, "gone", "The push service has given this address up") : failure(400, "invalid", "This is no device for alerts");
+      host!.alerts?.subscribed(given.data!, owner);
     } else return failure(405, "method_not_allowed", "Use GET, PUT or DELETE");
     alerts.follow();
     return new Response(null, { status: 204 });
@@ -279,7 +287,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   return {
-    stop: () => asides.stop(),
+    alerts: { tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
+    stop() { alerts?.end(); return asides.stop(); },
     socket({ pathname, searchParams }, types, until) {
       const [, pane, what] = PANE.exec(pathname) ?? [];
       return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types, until) : null;
@@ -331,6 +340,10 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (what === "commands") return use("GET") ?? commands(pane);
       if (what === "writing") return use("GET") ?? streamed(until, ({ tell, atEnd }) => atEnd(follow(writing, pane, undefined, tell)));
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
+      if (what === "files" && request.method === "GET") {
+        const files = await runtime.running(pane).then(({ folder }) => isAbsolute(folder) ? named.find(folder, searchParams.get("named") ?? "") : []).catch(() => null);
+        return files ? Response.json({ files } satisfies NamedFiles) : failure(404, "not_found", `Nobody knows the files of ${pane}`);
+      }
       const refused = use("POST");
       if (refused) return refused;
       if (what === "files") {

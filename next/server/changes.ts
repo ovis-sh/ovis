@@ -18,7 +18,7 @@ const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const WHAT: Record<string, Changes["files"][number]["what"]> = { A: "added", D: "deleted", R: "renamed", U: "conflict" };
 
 /** What git printed, `cut` where that was more than `most`; null where it refused. */
-async function git(folder: string, args: string[], most = 64 * 1024): Promise<{ text: string; cut: boolean } | null> {
+export async function git(folder: string, args: string[], most = 64 * 1024): Promise<{ text: string; cut: boolean } | null> {
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
   const run = Bun.spawn(["git", ...QUIET, "-C", folder, ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: DEADLINE_MS, killSignal: "SIGKILL", maxBuffer: most });
   const [bytes, fault] = await Promise.all([new Response(run.stdout).bytes(), new Response(run.stderr).text(), run.exited]);

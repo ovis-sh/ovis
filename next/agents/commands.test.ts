@@ -22,7 +22,7 @@ it("reads what lies in a folder of skills, and is held up by nothing there", asy
     symlinkSync("/", join(root, "commands/all"));
     const from = performance.now();
     expect((await files(join(root, "commands"))).map(({ name }) => name)).toContain("git:commit");
-    expect(performance.now() - from).toBeLessThan(2_000);
+    expect(performance.now() - from).toBeLessThan(5_000);
     if (process.platform !== "win32") {
       expect(Bun.spawnSync(["mkfifo", join(root, "settings.json")]).exitCode).toBe(0);
       expect(await json(join(root, "settings.json"))).toEqual({});

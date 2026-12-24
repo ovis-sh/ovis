@@ -12,7 +12,7 @@ import { isSaid, type PcView } from "./pc.ts";
 import { agentsFace, linkTo, linkToNew, ownOf, paneOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { oldName, recall, remember } from "./remember.ts";
 import { saved, startsWith } from "./settings.ts";
-import { fetch, HOME } from "./way.ts";
+import { fetch, HOME, isOwn } from "./way.ts";
 import { age, language, t } from "./words.ts";
 import { viewed } from "./workspaces.ts";
 import { drafts, newTree, TreeFields, treeName, Trees, treeWords, type Tree } from "./worktree.tsx";
@@ -36,7 +36,7 @@ type Making = "make" | "open" | null;
 
 /** New work: an agent, or a plain terminal, in a workspace of its own in some folder, or in a new tab of the workspace its address names. */
 export function NewWork({ pcs, at, covered }: ScreenProps) {
-  const [address, setAddress] = useState(at["pc"] !== undefined ? `/pc/${encodeURIComponent(at["pc"])}` : at["workspace"] !== undefined ? "" : null);
+  const [address, setAddress] = useState(at["pc"] || at["workspace"] !== undefined ? at["pc"]! : null);
   // nothing starts for a device that may only watch
   const may = ownOf(pcs).watch ? [] : pcs.filter(({ watch }) => !watch), shown = shownOf(may), pc = may.find((one) => one.address === address), workspace = pc && workspacesOf(pc).find(({ id }) => id === at["workspace"]);
   const named = at["workspace"] === undefined || workspace, [picked, pick] = useState<Making>(null);
@@ -44,7 +44,7 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
   const tree = at["workspace"] === undefined ? picked : at["for"] === "worktree" ? "make" : at["for"] === "worktrees" ? "open" : null;
   const setTree = (tree: Making): void => { if (at["workspace"] === undefined || !pc) pick(tree); else go(`${linkToNew(pc, at["workspace"])}${tree ? tree === "make" ? "/worktree" : "/worktrees" : ""}`, true); };
   // where nobody chose it is the one this address is of, or else the first one, and stays that one: when it is gone somebody has to choose
-  const there = shown.filter((one) => !isSaid(one)), first = there.find((one) => one.address === "") ?? there[0] ?? shown[0];
+  const there = shown.filter((one) => !isSaid(one)), first = there.find((one) => isOwn(one.address)) ?? there[0] ?? shown[0];
   if (address === null && first) setAddress(first.address);
   // one that is off, or whose Ovis is too old for this, is not offered, but whoever had chosen it keeps what they wrote
   const offered = may.filter((one) => one === pc || (shown.includes(one) && !isSaid(one)));
@@ -60,9 +60,9 @@ export function NewWork({ pcs, at, covered }: ScreenProps) {
           <h1 className="min-w-0 truncate font-semibold tracking-tight text-strong">{!workspace ? t.newWork : tree ? treeWords[tree === "make" ? "makeIn" : "openIn"](workspace.name) : t.newIn(workspace.name)}</h1>
         </div>
       </header>
-      {pc && named ? <Form key={pc.address} pc={pc} workspace={workspace} covered={covered} earlier={at["for"] === "earlier"} {...{ tree, setTree }}>{choice}</Form>
+      {/* its folders are known once it has told them */ pc && pc.seen !== null && named ? <Form key={pc.address} pc={pc} workspace={workspace} covered={covered} earlier={at["for"] === "earlier"} {...{ tree, setTree }}>{choice}</Form>
         : choice && pcs[0]!.seen !== null ? <div className="mx-auto w-full max-w-176 px-safe-4 py-5">{choice}</div>
-        : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? t.goneWorkspace : t.onlyWatches}</p>}
+        : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null || pc?.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? t.goneWorkspace : t.onlyWatches}</p>}
     </main>
   );
 }
@@ -183,7 +183,7 @@ const looked = (pc: PcView, panes: readonly string[]): number => { const seen = 
 const workFolder = (pc: PcView, workspace: Workspace): string => workspace.folder ?? panesOf(pc, workspace).sort((a, b) => looked(pc, [a.id]) - looked(pc, [b.id]))[0]?.folder ?? "";
 
 /** Where today's client keeps the folders of a PC that work was begun in on this device, the last one first. */
-const foldersOf = (pc: PcView): string => `ovis:recent-directories:${oldName(pc.address)}`;
+const foldersOf = (pc: PcView): string => `ovis:recent-directories:${isOwn(pc.address) ? "local" : oldName(pc.address)}`;
 const begunIn = (pc: PcView): string[] => { const kept = saved(foldersOf(pc)); return Array.isArray(kept) ? kept.filter((one) => typeof one === "string") : []; };
 function rememberFolder(pc: PcView, folder: string): void {
   if (/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(folder)) remember(foldersOf(pc), JSON.stringify([folder, ...begunIn(pc).filter((one) => one !== folder)]));
