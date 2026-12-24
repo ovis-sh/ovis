@@ -1,6 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Finds, type Found, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Pc, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Finds, type Found, type Load, Look, Message, ModelChange, type Models, Mute, type NamedFiles, type OtherPc, type Pane, type Pc, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
@@ -35,6 +35,8 @@ export interface Next {
   fetch(request: Request, until?: Until, owner?: string | null, types?: boolean): Promise<Response | null>;
   /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. `owner`: as for `fetch`. */
   socket(url: URL, types: boolean, until?: Until, owner?: string | null): Wired | null;
+  /** Has who looks at the terminal of a pane here let go of it, for another program that wants it: `Terminals.giveWay`. */
+  giveWay(own: string): Promise<boolean>;
   /** The devices this one tells of what waits. The host has alerts of its own for the earlier screens (`Host.alerts`), which leave to these what they tell (`Alerts.tells`), and take a device back with `drop`. */
   alerts: { tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean; wish(endpoint: string, wishes: AlertDevice["wishes"]): void; drop(endpoint: string): void };
   /** Ends what it started beside the terminals; over once nothing of it is left. */
@@ -59,6 +61,8 @@ export interface Host {
   muted(pane: string, pc?: string): boolean;
   /** Keeps whether that is so, by the id today's Ovis has for the pane. When it cannot, the error says why. */
   mute(pane: string, on: boolean, pc?: string): void;
+  /** What today's list has pinned, and a change to that, with which those go that are `gone`. When it cannot be made, the error says why. */
+  pins?: { all(): Pin[]; pin(pin: Pin, on: boolean, gone: (pin: Pin) => boolean): void };
   /** Somebody uses Ovis on a device, `until` then at least: the host's own alerts wait as well. */
   here?(until: number): void;
   /** Whose the finish of a pane of this PC is, and that a person typed into one or read it, which may change that. */
@@ -115,7 +119,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.() }) : undefined)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), pins: host.pins?.all() }) : undefined)): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const writing = new Writing(runtime, chats, list);
   const asides = new Asides(chats), named = new Named(files.closed);
@@ -288,6 +292,18 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return new Response(null, { status: 204 });
   }
 
+  /** Pins a workspace or an agent, or no more, which everybody is told at once. */
+  async function pin(request: Request): Promise<Response> {
+    const given = PinChange.safeParse(await request.json().catch(() => null));
+    if (!given.success || !host?.pins) return failure(400, "invalid", "This pins nothing");
+    await list.refresh();
+    const { entities } = list.all(), here = entities.find((entity) => entity.kind === "pc"), there = new Set(entities.flatMap((entity) => entity.kind === "pane" ? `pane ${entity.own ?? entity.id}` : entity.kind === "workspace" ? `workspace ${entity.id}` : []));
+    // herdr gives an id out again, whose pin would then be another one's. Of the panes of another PC nobody here knows that they are closed
+    const gone = ({ pc, kind, id }: Pin): boolean => pc === undefined && here?.problem === null && !there.has(`${kind} ${id}`);
+    try { host.pins.pin(given.data.pin, given.data.on, gone); } catch (error) { return failure(500, "failed", error instanceof Error ? error.message : String(error)); } finally { void list.news(); }
+    return new Response(null, { status: 204 });
+  }
+
   /** What the agents of the other PCs write. */
   const farWriting = new Map<string, FarWriting>();
   const writes = (pc?: string): Writes => {
@@ -363,6 +379,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   return {
     alerts: { tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
     stop() { alerts?.end(); return asides.stop(); },
+    giveWay: (own) => terminals.giveWay(own),
     socket({ pathname, searchParams }, types, until, owner = null) {
       if (pathname === "/v1/events") return carried(() => news(searchParams, until, owner, types));
       const [, pane, what] = PANE.exec(pathname) ?? [];
@@ -374,6 +391,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? news(searchParams, until, owner, types);
       if (pathname === "/v1/mute") return use("POST") ?? mute(request);
+      if (pathname === "/v1/pin") return use("POST") ?? pin(request);
       if (pathname === "/v1/look") return use("POST") ?? look(request, owner);
       if (runtime.elsewhere && DISK.test(pathname)) return failure(404, "elsewhere", "The files of that machine are not on this PC");
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
