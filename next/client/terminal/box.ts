@@ -276,8 +276,6 @@ export class TerminalBox {
     void this.copy(text, late);
   }
   async copy(text: string, late?: Promise<string>): Promise<void> {
-    // a finger held on an empty place marks a blank
-    if (!text) return;
     this.#copied = text;
     const isLast = (): boolean => this.#copied === text;
     this.#show({ copy: null });

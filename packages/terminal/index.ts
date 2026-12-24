@@ -274,7 +274,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     event.target.dispatchEvent(new MouseEvent("mouseup", click));
   });
   on(host, "copy", (event) => {
-    if (text.hasSelection()) copyMarked(event, marked(), mac);
+    if (text.hasSelection()) copyMarked(event, marked());
   });
   term.onSelectionChange(options.drawn);
 
