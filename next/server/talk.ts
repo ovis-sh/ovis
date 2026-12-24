@@ -395,7 +395,7 @@ export class Talk {
         over = isOver(now) ? over + 1 : 0;
         if (more > 0 && over === 0 && now && !now.question && !now.early && now.screen !== last) {
           const { seconds, stops } = agent!.turn!(now.screen), counted = seconds === null ? null : seconds * 1_000 - (Date.now() - first);
-          isNext ||= stops > agent!.turn!(last).stops || (counted !== null && counted < 0);
+          isNext ||= stops > agent!.turn!(last).stops || (counted !== null && counted <= 0);
           last = now.screen;
           if (Date.now() - pressed >= DRAWN_MS && (counted === null ? !isNext : counted > ROUND_MS)) draws++;
         }
