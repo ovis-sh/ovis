@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ClipboardPaste, CornerDownLeft, Delete, Eraser, History, Keyboard, KeyboardOff, Lock, Move, Paperclip, TextCursorInput, TextQuote, Trash2 } from "lucide-react";
 import { type MouseEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { clearSentHistory, createKeyRepeat, isRepeatableKeyBarItem, type KeyBarItem, keyBarItemId, keyBarItemLabel, sentHistory, type StickyModifiers, subscribeSentHistory } from "../../../packages/terminal/index.ts";
+import { useBack } from "../back.ts";
 import { chatSettings as settings } from "../chat/settings.ts";
 import { type Use, use } from "../used.ts";
 import { t } from "./words.ts";
@@ -92,6 +93,7 @@ export function KeyBar({ box, shown, pc, does }: { box: TerminalBox; shown: Show
   const up = useKeyboardUp();
   const [open, setOpen] = useState<"arrows" | "replies" | "history" | null>(null);
   const close = (): void => setOpen(null);
+  useBack(close, open !== null);
   // no higher than what lies over the bar: a phone on its side with the keyboard up has little of that
   const whole = useRef<HTMLDivElement>(null), [most, setMost] = useState(0);
   useLayoutEffect(() => { if (open) setMost(Math.min(innerHeight * 0.45, whole.current!.getBoundingClientRect().top - whole.current!.closest("section")!.getBoundingClientRect().top - 8)); }, [open, up]);
