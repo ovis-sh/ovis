@@ -20,6 +20,7 @@ import type { PcView } from "../pc.ts";
 import { faceOf, isAway, linkTo, linkToNew, paneOf, tabsOf, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
+import { Restarted } from "../restarted.tsx";
 import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
 import { FIRST_HERE, HOME, isOwn, leaveFor, screenAt, today } from "../way.ts";
@@ -154,8 +155,10 @@ export function PaneScreen(props: ScreenProps) {
       </header>
       {closing !== null && close && pc && workspace && <close.CloseWorkspace key={home} {...{ pc, workspace }} shown={at["pane"]} onClose={() => setClosing(null)} />}
       {menu && pc && pane && workspace && <menu.PaneMenu key={`menu ${home}`} {...{ pc, workspace, layout, offered }} shown={pane} />}
+      <Restarted pcs={pcs} />
       {narrow && strip}
       {layout.said}
+      {pc && pane && <Restarted key={`stopped ${address}|${pane.id}`} pcs={[pc]} pane={pane.id} />}
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
           head={several ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} faces={switchOf(one, false)}
