@@ -113,5 +113,12 @@
   "Understood: a message that is taken back"
  ],
  "before": null,
- "after": "6795"
+ "after": "6795",
+ "runs": {
+  "model": {
+   "id": "stub/stub-small",
+   "name": "stub-small"
+  },
+  "effort": "medium"
+ }
 }

@@ -132,8 +132,9 @@ export const givenOf = (input: Json): string => Object.entries(input).map(([key,
 export const patched = (what: unknown, path: unknown, moved?: unknown): unknown[] =>
   /^(?:add|added|create)$/.test(String(what)) ? [{ added: path }] : /^deleted?$/.test(String(what)) ? [{ deleted: path }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [path];
 
-const OPENS = /\bgh\b[^\n|;&]*\bpr create\b/;
-const opens = (input: Json): boolean => Object.entries(input).some(([key, value]) => /^(?:command|cmd|commandline|script)$/i.test(key) && OPENS.test(typeof value === "string" ? value : JSON.stringify(value)));
+/** A command that opens a pull request, and not one that only looks for such words. */
+const OPENS = /(?:^!?|[\n;&|(])[ \t]*(?:\w+=\S*[ \t]+)*gh(?:[ \t]+(?:-R|--repo)[ \t=]\S+)?[ \t]+pr[ \t]+create\b/;
+const opens = ({ command }: Json): boolean => { const line: unknown = Array.isArray(command) ? command.at(-1) : command; return typeof line === "string" && OPENS.test(line); };
 
 /** The files a turn changes, taken together over what its lines tell one after the other. */
 class Edits {
@@ -180,7 +181,7 @@ export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[],
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] | null): Stretch {
   const entries: Entry[] = [], shown: string[] = [], opened: NonNullable<Stretch["opened"]> = [];
   const open = new Map<string, { entry: Tool; line: number; opens: boolean }>(), background = new Set<string>();
-  let begins = before === null, wakes = 0, runs: Runs | undefined;
+  let begins = before === null, wakes = 0, ran: { at: number } | null = null, runs: Runs | undefined;
   const edits = new Edits();
   for (const item of earlier ?? []) edits.take(item);
   for (const line of lines) {
@@ -206,11 +207,12 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         open.set(item.call, { entry, line: line.at, opens: opens(item.input) });
         shown.push(shownOf(item.input) ?? "");
       } else {
-        const { during, call: _call, same, ...entry } = item, last = entries.at(-1), told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
+        const { during, call: _call, same, ...entry } = item, told = same === undefined ? -1 : entries.findIndex((known) => known.id === same);
         if (told >= 0) { entries[told] = { id: same!, ...entry }; continue; }
         entries.push({ id: same ?? id, ...entry });
-        // a person ran it in the agent's own shell
-        if (entry.type === "note" && entry.of === "output" && last?.type === "user" && OPENS.test(last.text)) opened.push({ at: entry.at, text: entry.text });
+        // a person ran it in the agent's own shell, which may answer much later
+        if (ran && entry.type === "note" && entry.of === "output") opened.push({ at: entry.at, text: entry.text });
+        ran = entry.type === "user" && entry.text.startsWith("!") && OPENS.test(entry.text) ? line : null;
         if (entry.type === "user" || entry.type === "text") shown.push(...entry.text.split("\n"));
         if (entry.type !== "user") continue;
         // a call that a message follows was given up
@@ -222,7 +224,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       }
     }
   }
-  const waiting = Math.min(end, ...[...open.values()].map(({ line }) => line));
+  const waiting = Math.min(end, ran?.at ?? end, ...[...open.values()].map(({ line }) => line));
   return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...background.size > 0 ? { background: true } : begins ? {} : { background: "unknown" }, ...wakes > 0 && { wakes }, ...runs && { runs }, ...opened.length > 0 && { opened } };
 }
 

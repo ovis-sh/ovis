@@ -25,6 +25,8 @@ const OfBranches = z.object({ data: z.object({ repository: z.record(z.string(), 
 const Spoken = z.object({ data: z.record(z.string(), z.nullable(z.object({ pullRequest: z.nullable(Asked) }))) });
 
 type Chat = { records: Records; record: string } | null;
+/** As it stood at that time: two questions may have an answer to the same one. */
+type Known = Pull & { asked: number };
 /** The address of a pull request, and when it was spoken of. */
 interface Mention { address: string; at: number }
 
@@ -35,15 +37,13 @@ interface Mention { address: string; at: number }
  */
 export class Pulls {
   /** By repository, the pull requests by branch, and when to ask again. */
-  #repos = new Map<string, { branches: readonly string[]; pulls: Map<string, Pull[]>; next: number }>();
+  #repos = new Map<string, { branches: readonly string[]; pulls: Map<string, Known[]>; next: number }>();
   /** By workspace, those that were spoken of there. */
-  #spoken = { next: 0, asking: false, of: new Map<string, Pull[]>() };
-  /** By address, how each stood when it was asked for last, in whichever of the two questions. */
-  #latest = new Map<string, Pull>();
+  #spoken = { next: 0, asking: false, of: new Map<string, Known[]>() };
   /** By pane, what was found in its chat, how its terminal and its record stood then, and how far that was read. */
   #found = new Map<string, { mark: string | undefined; chat: NonNullable<Chat>; said: string; after: string | null; all: readonly Mention[] }>();
 
-  constructor(private readonly chats: { find(pane: string): Promise<{ chat: Chat }> }, private readonly gh: readonly string[] = ["gh"]) {}
+  constructor(private readonly chats: { find(pane: string): Promise<{ agent?: { records?: Records | undefined } | undefined; chat: Chat }> }, private readonly gh: readonly string[] = ["gh"]) {}
 
   /** `marks`: by pane, what changes with its terminal. */
   place(workspaces: readonly Workspace[], marks: ReadonlyMap<string, string>): Workspace[] {
@@ -56,7 +56,7 @@ export class Pulls {
     for (const [id, { folder, branches }] of repos) {
       const before = this.#repos.get(id), names = [...branches];
       if (before && before.next > Date.now() && names.every((name) => before.branches.includes(name))) continue;
-      const now = { branches: names, pulls: before?.pulls ?? new Map<string, Pull[]>(), next: Date.now() + FRESH_MS };
+      const now = { branches: names, pulls: before?.pulls ?? new Map<string, Known[]>(), next: Date.now() + FRESH_MS };
       this.#repos.set(id, now);
       void this.#ofBranches(folder, names).then((pulls) => { now.pulls = pulls; }, () => { now.next = Date.now() + WITHOUT_MS; });
     }
@@ -67,22 +67,23 @@ export class Pulls {
     }
     return workspaces.map((workspace) => {
       const { id, repo, branch } = workspace, all = [...repo && branch ? this.#repos.get(repo.id)?.pulls.get(branch) ?? [] : [], ...this.#spoken.of.get(id) ?? []];
-      const pulls = [...new Map(all.map(({ url }) => [url, this.#latest.get(url)!])).values()].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.number - a.number);
+      const pulls = [...new Map(all.toSorted((a, b) => a.asked - b.asked).map(({ number, url, title, state }) => [url, { number, url, title, state }])).values()].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.number - a.number);
       return pulls.length > 0 ? { ...workspace, pulls } : workspace;
     });
   }
 
-  async #ofBranches(folder: string, all: readonly string[]): Promise<Map<string, Pull[]>> {
+  async #ofBranches(folder: string, all: readonly string[]): Promise<Map<string, Known[]>> {
+    const asked = Date.now();
     const branches = all.slice(0, MOST), rest = all.slice(MOST);
     // a name stands in the question as a JSON text, which is one of GraphQL too
     const parts = branches.map((name, i) => `b${i}:pullRequests(headRefName:${JSON.stringify(name)},last:5){nodes{${FIELDS}}}`);
     const { repository } = OfBranches.parse(await this.#ask(`query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${parts.join(" ")}}}`, folder, "-F", "owner={owner}", "-F", "name={repo}")).data;
     return new Map([...rest.length ? await this.#ofBranches(folder, rest) : [], ...branches.map((name, i) =>
       // somebody else's fork may have a branch of the same name
-      [name, (repository[`b${i}`]?.nodes ?? []).filter(({ isCrossRepository }) => !isCrossRepository).flatMap((one) => this.#told(one))] as const)]);
+      [name, (repository[`b${i}`]?.nodes ?? []).filter(({ isCrossRepository }) => !isCrossRepository).flatMap((one) => told(one, asked))] as const)]);
   }
 
-  async #ofChats(workspaces: readonly Workspace[], marks: ReadonlyMap<string, string>): Promise<Map<string, Pull[]>> {
+  async #ofChats(workspaces: readonly Workspace[], marks: ReadonlyMap<string, string>): Promise<Map<string, Known[]>> {
     const spoken = new Map<string, string[]>(), panes = new Set(workspaces.flatMap(({ panes }) => panes));
     for (const pane of this.#found.keys()) if (!panes.has(pane)) this.#found.delete(pane);
     for (const { id, panes } of workspaces) {
@@ -91,14 +92,15 @@ export class Pulls {
       for (const pane of panes) all.push(...await this.#mentionsIn(pane, marks.get(pane)).catch(() => this.#found.get(pane)?.all ?? []));
       if (all.length > 0) spoken.set(id, newest(all).map(({ address }) => address));
     }
-    const addresses = [...new Set([...spoken.values()].flat())], known = new Map<string, Pull[]>();
+    const addresses = [...new Set([...spoken.values()].flat())], known = new Map<string, Known[]>();
     for (let from = 0; from < addresses.length; from += MOST) {
       const some = addresses.slice(from, from + MOST), parts = some.map((address, i) => {
         const [, , , owner, name, , number] = address.split("/");
         return `p${i}:repository(owner:"${owner}",name:"${name}"){pullRequest(number:${number}){${FIELDS}}}`;
       });
-      const { data } = Spoken.parse(await this.#ask(`{${parts.join(" ")}}`));
-      for (const [i, address] of some.entries()) { const pull = data[`p${i}`]?.pullRequest; if (pull) known.set(address, this.#told(pull)); }
+      // these addresses are all of github.com, whichever GitHub `gh` asks as a rule
+      const asked = Date.now(), { data } = Spoken.parse(await this.#ask(`{${parts.join(" ")}}`, undefined, "--hostname", "github.com"));
+      for (const [i, address] of some.entries()) { const pull = data[`p${i}`]?.pullRequest; if (pull) known.set(address, told(pull, asked)); }
     }
     return new Map([...spoken].map(([id, addresses]) => [id, addresses.flatMap((address) => known.get(address) ?? [])]));
   }
@@ -108,12 +110,16 @@ export class Pulls {
     const before = this.#found.get(pane);
     // an agent may be at work for an hour, in which only its record changes
     if (before && before.mark === mark && await before.chat.records.mark(before.chat.record).catch(() => null) === before.said) return before.all;
-    const { chat } = await this.chats.find(pane);
-    if (!chat) return before?.all ?? [];
+    const { agent, chat } = await this.chats.find(pane);
+    if (!chat) {
+      // the agent is gone, and not only its record not found for now
+      if (!agent?.records) this.#found.delete(pane);
+      return this.#found.get(pane)?.all ?? [];
+    }
     const { records, record } = chat, said = await records.mark(record), found: Mention[] = [];
     const look = (stretch: Stretch | null): void => {
-      const texts = [...stretch?.opened ?? [], ...stretch?.entries.flatMap((entry) => entry.type === "text" || entry.type === "user" ? [entry] : []) ?? []];
-      for (const { at, text } of texts) for (const [address] of text.matchAll(ADDRESS)) found.push({ address: address.toLowerCase(), at: at ?? 0 });
+      const texts = [...stretch?.entries.flatMap((entry) => entry.type === "text" || entry.type === "user" ? [entry] : []) ?? [], ...stretch?.opened ?? []];
+      found.push(...texts.flatMap(({ at, text }) => [...text.matchAll(ADDRESS)].map(([address]) => ({ address: address.toLowerCase(), at: at ?? 0 }))).reverse());
     };
     const since = before?.chat.record === record && before.after !== null ? await records.read(record, { after: before.after }) : null;
     let after = since?.after ?? null;
@@ -131,14 +137,6 @@ export class Pulls {
     return all;
   }
 
-  #told(asked: z.infer<typeof Asked>): Pull[] {
-    const { number, url, title } = asked;
-    if (!url.startsWith("https://")) return [];
-    const pull = { number, url, title, state: stateOf(asked) };
-    this.#latest.set(url, pull);
-    return [pull];
-  }
-
   async #ask(query: string, folder?: string, ...more: string[]): Promise<unknown> {
     const run = Bun.spawn([...this.gh, "api", "graphql", ...more, "-f", `query=${query}`], {
       ...folder === undefined ? {} : { cwd: folder }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 20_000, killSignal: "SIGKILL",
@@ -147,6 +145,8 @@ export class Pulls {
     return new Response(run.stdout).json();
   }
 }
+
+const told = (pull: z.infer<typeof Asked>, asked: number): Known[] => pull.url.startsWith("https://") ? [{ number: pull.number, url: pull.url, title: pull.title, state: stateOf(pull), asked }] : [];
 
 /** Those spoken of last, each once. */
 const newest = (all: readonly Mention[]): Mention[] => {

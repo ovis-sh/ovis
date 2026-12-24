@@ -1,6 +1,6 @@
 import type { Runs } from "../../protocol/v1.ts";
 import type { Screen } from "../agent.ts";
-import { askProgram, keptList, type ModelChoice } from "../models.ts";
+import { askProgram, jsonOf, keptList, literal, type ModelChoice } from "../models.ts";
 import { press, question, written } from "./screen.ts";
 
 /** Asks what it offers: no message, no session, and neither hooks nor servers of the person's are started. */
@@ -34,17 +34,17 @@ export function runs(screen: Screen, recorded: Runs | null): Runs {
 }
 
 export const models: ModelChoice = {
-  list: keptList(() => askProgram(ASK, `${JSON.stringify({ type: "control_request", request_id: "models", request: { subtype: "initialize" } })}\n`, (line) => {
+  list: keptList(() => askProgram(ASK, `${JSON.stringify({ type: "control_request", request_id: "models", request: { subtype: "initialize" } })}\n`, jsonOf((line) => {
     if (line.type !== "control_response") return undefined;
     // `default` runs one the list names again. An alias may be another model where Claude was started with other settings
     const listed = (line.response.response.models as any[]).filter(({ value, resolvedModel }) => value !== "default" && resolvedModel);
     return [...new Map(listed.map(({ resolvedModel: id, supportedEffortLevels }) => [id as string, { ...modelOf(id), efforts: (supportedEffortLevels ?? []) as string[], usual: null }])).values()];
-  })),
+  }))),
   keeps: true, written,
   change(to) {
     if ("effort" in to) return { words: `/effort ${to.effort}`, done: new RegExp(`⎿ Set effort level to ${to.effort}\\b`) };
     // one with the greater context is another choice, and is called so
-    const large = to.model.endsWith("[1m]"), { id, name } = modelOf(to.model.replace(/\[1m\]$/, "")), called = `(?:${(large ? [to.model, `${name} (1M context)`] : [id, name]).map((word) => word.replace(/[[\]().+]/g, "\\$&")).join("|")})`;
+    const large = to.model.endsWith("[1m]"), { id, name } = modelOf(to.model.replace(/\[1m\]$/, "")), called = `(?:${(large ? [to.model, `${name} (1M context)`] : [id, name]).map(literal).join("|")})`;
     return {
       words: `/model ${to.model}`,
       // with much said already it asks once more. Somebody at the terminal may have asked for another one

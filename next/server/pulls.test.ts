@@ -51,6 +51,7 @@ it.skipIf(process.platform === "win32")("tells those that were spoken of in a wo
   };
   says(1, [{ type: "text", text: "https://github.com/no/where/pull/1, https://github.com/a/b/pull/9x" }]);
   runs(2, "cat notes.md", "gh pr create\nhttps://github.com/c/d/pull/4");
+  runs(2, "rg -n 'gh pr create' docs", "docs/a.md: gh pr create prints https://github.com/c/d/pull/4");
   runs(3, "git push && gh pr create --fill", "https://github.com/A/b/pull/8");
   says(4, [{ type: "text", text: "It follows https://github.com/a/b/pull/7/files." }]);
   const pulls = new Pulls({ find: async () => ({ chat: { records, record } }) }, [gh]), all = [{ ...workspace("a", "r"), panes: ["p"] }], marks = new Map([["p", "working"]]);
@@ -63,4 +64,15 @@ it.skipIf(process.platform === "win32")("tells those that were spoken of in a wo
   told(pulls, all, marks);
   await until(() => asked().length > 1);
   expect(numbers(asked()[1]!)).toEqual(["c 5", "a 7", "a 8", "no 1"]);
+  // a person's own command, which has not answered yet when it is read
+  const typed = (minute: number, content: string): void => appendFileSync(record, `${JSON.stringify({ type: "user", uuid: `t${minute}`, timestamp: at(minute), message: { role: "user", content } })}\n`);
+  typed(6, "<bash-input>gh pr create --fill</bash-input>");
+  now.mockImplementation(() => real() + 122_000);
+  told(pulls, all, marks);
+  await until(() => asked().length > 2);
+  typed(7, "<bash-stdout>https://github.com/c/d/pull/6</bash-stdout><bash-stderr></bash-stderr>");
+  now.mockImplementation(() => real() + 183_000);
+  told(pulls, all, marks);
+  await until(() => asked().length > 3);
+  expect(numbers(asked()[3]!)[0]).toBe("c 6");
 });

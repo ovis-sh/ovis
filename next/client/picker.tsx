@@ -9,6 +9,7 @@ import { within } from "./outbox.ts";
 import { Mark, useNarrow } from "./parts.tsx";
 import { oldName, recall, remember } from "./remember.ts";
 import { Sheet } from "./sheet.tsx";
+import { fetch } from "./way.ts";
 import { t } from "./words.ts";
 
 /** So many models are shown at first. */
