@@ -1077,11 +1077,12 @@ export const WAYS: Ways = {
     const its = (address: string): string => `/next/pane/pay/web/${encodeURIComponent(address)}`, github = "https://github.com/ovis-sh/ovis/pull/7907", wiki = "https://ko.wikipedia.org/wiki/한글";
     pc.another("pay", talk({ type: "text", text: `${github}에서 봅니다.\n\nhttp://localhost:3000/에서 봅니다.\n\nhttps://example.com/guide。次に\n\n${wiki}\n\nhttps://namu.wiki/w/C언어\n\n[페이지](localhost:17994), [기록](0/out.log)` }));
     await open();
-    const link = (name: string | RegExp): Locator => page.locator("a.web", { hasText: name });
+    const link = (name: string): Locator => page.getByRole("link", { name });
     await see(link("페이지"));
     for (const [name, to] of [["ovis-sh/ovis#7907", github], ["localhost:3000", its("http://localhost:3000/")], ["guide", "https://example.com/guide"], ["wikipedia", wiki], ["namu", "https://namu.wiki/w/C언어"], ["페이지", its("http://localhost:17994")]] as const)
       equal(await link(name).getAttribute("href"), to);
-    await see(page.getByText("ovis-sh/ovis#7907에서 봅니다."));
+    // the short name is only its look: what is copied is the address
+    await see(page.locator("p", { hasText: `${github}에서 봅니다.` }));
     ok(!(await page.getByRole("link", { name: "기록" }).getAttribute("href"))!.includes("/web/"));
   } },
 
