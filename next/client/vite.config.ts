@@ -1,7 +1,9 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { pdfjsAssets } from "../../scripts/pdfjs-assets.ts";
 import { ONE_SIDED } from "./one-sided.ts";
 
 /**
@@ -49,6 +51,24 @@ const facesEarly: Plugin = {
   } },
 };
 
+/** What pdf.js asks for by its own names while it reads a document (box/pdf.tsx): what draws scanned pages, and what tells the letters of Korean, Chinese and Japanese fonts. They keep those names. */
+const pdfFiles = (): Plugin => {
+  const library = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json")), files = new Map<string, string>();
+  for (const [folder, wanted] of [["wasm", /^(?:jbig2|openjpeg)/], ["cmaps", /\.bcmap$/]] as const) for (const name of readdirSync(join(library, folder))) if (wanted.test(name)) files.set(`assets/pdfjs-${folder}/${name}`, join(library, folder, name));
+  return {
+    name: "next-pdf-files",
+    generateBundle() { for (const [fileName, path] of files) this.emitFile({ type: "asset", fileName, source: readFileSync(path) }); },
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const path = files.get(request.url?.split("?")[0]?.replace(/^.*(?=assets\/pdfjs-)/, "") ?? "");
+        if (path === undefined) { next(); return; }
+        response.setHeader("content-type", path.endsWith(".wasm") ? "application/wasm" : path.endsWith(".js") ? "text/javascript" : "application/octet-stream");
+        response.end(readFileSync(path));
+      });
+    },
+  };
+};
+
 /**
  * The new client, built into the old one's folder and served by the same host at /next. `bun --bun vite next/client`
  * shows it while it is written, on the terminals of the Ovis that runs on this PC (OVIS_URL names another).
@@ -56,7 +76,7 @@ const facesEarly: Plugin = {
 export default defineConfig({
   root: import.meta.dirname,
   base: "/next/",
-  plugins: [tailwindcss(), react(), pdfjsAssets({ letters: true }), facesEarly],
+  plugins: [tailwindcss(), react(), pdfFiles(), facesEarly],
   // the sign-in to an account again is the old host's
   server: { proxy: Object.fromEntries(["/v1", "/api/usage/login"].map((path) => [path, { target: process.env["OVIS_URL"] ?? "http://localhost:7317", changeOrigin: false, ws: true }])) },
   // the phones the apps run on today

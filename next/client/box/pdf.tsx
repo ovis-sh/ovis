@@ -7,7 +7,7 @@ import type { Opened } from "./read.ts";
 import { t } from "./words.ts";
 import "./pdf.css";
 
-/** What pdf.js fetches by its own names (scripts/pdfjs-assets.ts): what draws scanned pages, and the letters of Korean, Chinese and Japanese fonts that a document names and does not bring. */
+/** What pdf.js fetches by its own names (vite.config.ts): what draws scanned pages, and the letters of Korean, Chinese and Japanese fonts that a document names and does not bring. */
 const carried = (folder: string): string => new URL(`${import.meta.env.BASE_URL}assets/${folder}/`, location.href).href;
 /** An iPhone draws nothing on a larger canvas, and most browsers nothing on a longer one. */
 const MOST_PIXELS = 2 ** 24, LONGEST = 32_000;
