@@ -863,6 +863,8 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
   } },
 
   "what is read stays where it is while the chat grows above and below": { async walk({ page, pc, open }) {
+    const older = Promise.withResolvers<void>();
+    pc.older = older.promise;
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 200 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
     await open();
@@ -877,11 +879,21 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await see(page.getByRole("button", { name: "New below" }));
     // looked at between two frames it may stand elsewhere for a moment, which nobody sees
     await until(async () => Math.abs(await top() - before) <= 2);
+    // and it is there again after a look at the terminal
+    await page.getByRole("link", { name: "Terminal", exact: true }).tap();
+    await gone(line);
+    await page.getByRole("link", { name: "Chat", exact: true }).tap();
+    await until(async () => await line.count() > 0 && Math.abs(await top() - before) <= 2);
 
     // near the beginning it reads on by itself
-    const oldest = page.getByText("Line 151."), at = await oldest.evaluate((line) => { line.scrollIntoView(); return line.getBoundingClientRect().y; });
-    await page.getByText("Line 101.").waitFor({ state: "attached" });
-    await until(async () => Math.abs((await oldest.boundingBox())!.y - at) <= 2);
+    const oldest = page.getByText("Line 156."), stands = async (): Promise<number> => Math.round((await oldest.boundingBox())!.y);
+    await oldest.evaluate((line) => { line.scrollIntoView(); });
+    let at = NaN;
+    await until(async () => { const was = at; at = await stands(); await Bun.sleep(200); return was === at && at === await stands(); });
+    equal(await page.getByText("Line 106.").count(), 0);
+    older.resolve();
+    await page.getByText("Line 106.").waitFor({ state: "attached" });
+    await until(async () => Math.abs(await stands() - at) <= 2);
 
     await page.getByRole("button", { name: "New below" }).tap();
     await see(page.getByText("News 4"));

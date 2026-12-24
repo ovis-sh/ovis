@@ -7,6 +7,8 @@ export class ScriptedPc {
   /** By pane, the conversation, oldest first. */
   readonly chats = new Map<string, Entry[]>();
   readonly details = new Map<string, Detail>();
+  /** Older pages of a chat are given once this is over. */
+  older: Promise<void> | null = null;
   commands: Commands["commands"] = [];
   /** What was asked beside a conversation, and what is answered to it, once `answering` is over. */
   readonly asides: AsideQuestion[] = [];
@@ -112,6 +114,7 @@ export class ScriptedPc {
     if (this.delayMs) await Bun.sleep(this.delayMs);
     const picture = entry && /^.+\/(\d+)$/.exec(entry) && this.pictures.get(entry);
     if (picture) return new Response(Buffer.from(picture, "base64"), { headers: { "content-type": "image/png" } });
+    if (what === "chat" && query.has("before")) await this.older;
     if (what === "chat") return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(pane, query);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "aside") {

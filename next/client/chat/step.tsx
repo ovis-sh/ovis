@@ -65,7 +65,7 @@ function Patch({ text }: { text: string }) {
 function Plan({ steps }: { steps: readonly Record<string, unknown>[] }) {
   return <ul className="flex flex-col gap-1 px-3 py-2 font-sans text-sm">{steps.map(({ status, content, step, title }, i) => {
     const Sign = status === "completed" ? Check : status === "in_progress" ? LoaderCircle : Circle;
-    return <li key={i} className={`flex gap-2 ${status === "completed" ? "text-dim" : ""}`}><Sign size={13} className={`mt-1 flex-none ${status === "completed" ? "text-done" : status === "in_progress" ? "text-accent" : "text-dim"}`} />{String(content ?? step ?? title ?? "")}</li>;
+    return <li key={i} className={`flex gap-2 ${status === "completed" ? "text-dim" : ""}`}><Sign size={13} className={`mt-1 flex-none ${status === "completed" ? "text-done" : status === "in_progress" ? "text-accent" : "text-dim"}`} />{[content, step, title].find((words) => typeof words === "string") as string | undefined}</li>;
   })}</ul>;
 }
 

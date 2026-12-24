@@ -3,13 +3,19 @@ import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "
 /** So near the end, a reader is at the end and stays there. */
 const NEAR = 32;
 
+/** Where somebody left a chat above its end: the first row on the screen, and how far below the edge it stood. */
+const places = new Map<string, { row: string; below: number }>();
+
 /**
- * Keeps what is read where it is. The chat hangs on its lower end (`flex-direction: column-reverse`), so its newest
+ * Keeps what is read where it is, and by `key` where it was, until the page is closed. The chat hangs on its lower end (`flex-direction: column-reverse`), so its newest
  * line is in place without a script, and older ones that come in above move nothing. Only what grows below a reader has
  * to be made up for: the first row on the screen is remembered, and put back where it was.
  */
-export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>): { atEnd: boolean; onScroll: () => void; toEnd: () => void } {
-  const [atEnd, setAtEnd] = useState(true);
+export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null): { atEnd: boolean; onScroll: () => void; toEnd: () => void } {
+  const [now, setNow] = useState({ key, end: true });
+  /** Where it was left holds from the first moment on. */
+  const atEnd = now.key === key ? now.end : key === null || !places.has(key);
+  const setAtEnd = useCallback((end: boolean): void => setNow((now) => now.key === key && now.end === end ? now : { key, end }), [key]);
   /** The first row on the screen, and where it stood while the box was scrolled to `at`. */
   const held = useRef<{ row: Element; top: number; at: number } | null>(null);
 
@@ -18,9 +24,11 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (!box || !rows) return;
     const end = box.scrollTop > -NEAR;
     setAtEnd(end);
-    const row = end ? undefined : firstBelow(rows.children, box.getBoundingClientRect().top);
-    held.current = row ? { row, top: row.getBoundingClientRect().top, at: box.scrollTop } : null;
-  }, [scroller, content]);
+    const edge = box.getBoundingClientRect().top, row = end ? undefined : firstBelow(rows.children, edge), top = row?.getBoundingClientRect().top ?? 0;
+    held.current = row ? { row, top, at: box.scrollTop } : null;
+    const id = row instanceof HTMLElement ? row.dataset["id"] : undefined;
+    if (key !== null) if (id) places.set(key, { row: id, below: top - edge }); else places.delete(key);
+  }, [scroller, content, key, setAtEnd]);
 
   /** Whatever the held row moved beyond what was scrolled, something below it grew or shrank. */
   const settle = useCallback((): void => {
@@ -48,9 +56,11 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const box = scroller.current, rows = content.current;
     if (!box || !rows) return;
     // also for what grows by itself, as a picture that has loaded or a line that was opened
+    let told = false;
     const sizes = new ResizeObserver((changed) => {
-      // the box itself: a keyboard came or went, and what is on the screen now is the new place
-      if (changed.some(({ target }) => target === box)) hold(); else settle();
+      // the box itself: a keyboard came or went, and what is on the screen now is the new place. At first it tells of both, and nothing came
+      if (told && changed.some(({ target }) => target === box)) hold(); else settle();
+      told = true;
     });
     sizes.observe(rows);
     sizes.observe(box);
@@ -58,6 +68,16 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   }, [scroller, content, hold, settle]);
 
   const toEnd = useCallback((): void => { held.current = null; scroller.current?.scrollTo({ top: 0 }); }, [scroller]);
+  // another conversation begins where it was left, or at its end, whatever was read in the one before
+  useLayoutEffect(() => {
+    const box = scroller.current, place = key === null ? undefined : places.get(key);
+    const row = place && Array.from(content.current?.children ?? []).find((one) => (one as HTMLElement).dataset["id"] === place.row);
+    if (!box || !row) return toEnd();
+    const top = box.getBoundingClientRect().top + place.below;
+    box.scrollTop += row.getBoundingClientRect().top - top;
+    held.current = { row, top, at: box.scrollTop };
+    setAtEnd(false);
+  }, [scroller, content, key, toEnd, setAtEnd]);
   return { atEnd, onScroll, toEnd };
 }
 
