@@ -52,6 +52,10 @@ it("tells who started a pane, by the runtime's word before the host's", async ()
   const list = new List(fake({ reading: { ...reading, panes } }), "desk", 1_000, undefined, undefined, undefined, null, (id) => ({ parent: id === "p" ? undefined : "p" }));
   await list.refresh();
   expect(["p", "opened", "both"].map((id) => list.pane(id)?.parent)).toEqual([undefined, "p", "opened"]);
+  // the tab of the first is closed, of which the host hears nothing
+  panes.shift();
+  await list.refresh();
+  expect(["opened", "both"].map((id) => list.pane(id)?.parent)).toEqual([undefined, "opened"]);
 });
 
 it("tells a late word that an agent's work was seen from one about its last work", async () => {

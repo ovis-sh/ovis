@@ -4,7 +4,7 @@
  * Ovis opened them, and Herdr knows of none.
  *
  * A pane that had been there before it was given a task (tasks.assign) is nobody's helper: its person started it. Kept in
- * memory only, so after a restart of Ovis each stands by itself.
+ * memory only, so after a restart of Ovis or of the runtime each stands by itself.
  */
 import type { ServerMessage } from "../../../packages/protocol/protocol.ts";
 
@@ -13,7 +13,7 @@ export class StartedPanes {
 
   opened(paneId: string, by: string): void { this.starters.set(paneId, by); }
 
-  /** The pane whose agent this one was opened for, as long as both are there. */
+  /** The pane whose agent this one was opened for. With Herdr it may have ended with its tab, which tells of no pane. */
   starterOf(paneId: string): string | undefined { return this.starters.get(paneId); }
 
   /** What the host tells its pages (status.ts broadcastAll): on Herdr a pane that moves gets another ID. */

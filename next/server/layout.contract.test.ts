@@ -102,7 +102,7 @@ it.skipIf(!LIVE[1].here)("herdr-core: a pane does not take the terminals it star
   const child = await start({ rm: true });
   const other = await start({ outlive_parent: true });
   // whoever reads the list hears who started the two
-  expect((await runtime.read()).panes.map(({ id, parent: by }) => [id, by]).sort()).toEqual([[parent, undefined], [child, parent], [other, parent]].sort());
+  expect(new Map((await runtime.read()).panes.map((pane) => [pane.id, pane.parent]))).toEqual(new Map([[parent, undefined], [child, parent], [other, parent]]));
   expect(await runtime.change({ do: "close", pane: parent }).catch((error: Error) => error.message)).toMatch(/Close those first/);
   expect((await runtime.read()).panes.length).toBe(3);
   await runtime.change({ do: "close", pane: child });
