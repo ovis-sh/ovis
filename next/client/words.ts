@@ -41,7 +41,7 @@ const en = {
   // the chat
   loading: "Reading the conversation…", empty: "Nothing said yet.", older: "Show earlier messages", chatFailed: "The conversation could not be read.", tryAgain: "Try again",
   fromScreen: "No record of this conversation was found. This is the terminal's text.", toEnd: "To the newest", newBelow: "New below",
-  seconds: (n: number) => `${n}s`, workingNow: "Working…", needsYou: "Needs you", did: { edit: "Edited", write: "Wrote", read: "Read", command: "Ran" }, wrap: "Wrap lines",
+  seconds: (n: number) => `${n}s`, workingNow: "Working…", needsYou: "Needs you", did: { edit: "Edited", write: "Wrote", read: "Read", command: "Ran" }, does: { edit: "Editing", write: "Writing", read: "Reading", command: "Running" }, wrap: "Wrap lines",
   workedFor: (time: string) => `Worked ${time}`, edits: (n: number) => n === 1 ? "1 edit" : `${n} edits`, commands: (n: number) => n === 1 ? "1 command" : `${n} commands`,
   reads: (n: number) => n === 1 ? "1 read" : `${n} reads`, tools: (n: number) => n === 1 ? "1 other tool" : `${n} other tools`, thought: "Thought",
   filesChanged: (n: number) => n === 1 ? "1 file changed" : `${n} files changed`, copy: "Copy", copied: "Copied", failedTool: "failed", nothingMore: "There is nothing more.",
@@ -96,7 +96,7 @@ const ko: Words = {
   answerExpired: "15분 동안 연결이 없어 이 답을 버렸어요. 질문이 아직 있으면 다시 답하세요.", answerRefused: "답하지 못했어요. 아무것도 입력하지 않았어요.", dismiss: "닫기", answered: "답함",
   loading: "대화를 읽는 중…", empty: "아직 나눈 말이 없어요.", older: "이전 대화 보기", chatFailed: "대화를 읽지 못했어요.", tryAgain: "다시 해 보기",
   fromScreen: "이 대화의 기록을 찾지 못해 터미널의 글을 보여 줘요.", toEnd: "맨 아래로", newBelow: "새 메시지",
-  seconds: (n) => `${n}초`, workingNow: "작업 중…", needsYou: "응답 필요", did: { edit: "편집함", write: "작성함", read: "읽음", command: "실행함" }, wrap: "줄 바꿈",
+  seconds: (n) => `${n}초`, workingNow: "작업 중…", needsYou: "응답 필요", did: { edit: "편집함", write: "작성함", read: "읽음", command: "실행함" }, does: { edit: "편집 중", write: "작성 중", read: "읽는 중", command: "실행 중" }, wrap: "줄 바꿈",
   workedFor: (time) => `${time} 작업`, edits: (n) => `편집 ${n}개`, commands: (n) => `명령 ${n}개`, reads: (n) => `파일 읽기 ${n}개`, tools: (n) => `다른 도구 ${n}개`, thought: "생각함",
   filesChanged: (n) => `파일 ${n}개 변경됨`, copy: "복사", copied: "복사함", failedTool: "실패", nothingMore: "더 볼 것이 없어요.",
   messageTo: (name) => `${name}에게 메시지…`, attach: "파일 붙이기", removeFile: (name) => `${name} 빼기`, send: "보내기", stop: "멈추기", stopping: "멈추는 중…",

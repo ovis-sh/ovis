@@ -261,11 +261,11 @@ export function broadcastMessage(recipients: Iterable<Client>, message: ServerMe
   }
 }
 
-export function relayClient(client: Client): { send(raw: string): number; getBufferedAmount(): number; large(): number; close(code?: number, reason?: string): void } {
+export function relayClient(client: Client): { send(raw: string | Uint8Array): number; getBufferedAmount(): number; large(): number; close(code?: number, reason?: string): void } {
   return { send: (raw) => sendEncoded(client, raw), getBufferedAmount: () => backlog(client), large: () => excusedBytes(client), close: (code, reason) => client.close(code, reason) };
 }
 
-export function sendEncoded(client: Client, encoded: string, overflow?: () => void): number {
+export function sendEncoded(client: Client, encoded: string | Uint8Array, overflow?: () => void): number {
   const state = stateOf(client);
   if (state.closing) return 0;
   try {
@@ -281,7 +281,8 @@ export function sendEncoded(client: Client, encoded: string, overflow?: () => vo
       return 0;
     }
     // -1 means ALREADY queued. Never retry that frame, or terminal bytes repeat.
-    const result = client.send(encoded);
+    // a socket of Bun and one of the relay both take bytes, which only the new Ovis sends (next/server/terminals.ts)
+    const result = (client as { send(data: string | Uint8Array): number }).send(encoded);
     if (result === 0) { if (overflow) overflow(); else client.close(OUTPUT_STALLED_CLOSE_CODE, "output delivery failed"); }
     else {
       if (state.excused) { state.excused.last += bytes; excusedBytes(client); }
@@ -462,7 +463,7 @@ export function createConnections({ clients, present, pending, devices, detachCl
     waiting.clear();
   }
 
-  function end(client: Client, reason: "stalled" | "revoked" | "gated" | "closed"): void {
+  function end(client: Client, reason: "stalled" | "revoked" | "gated" | "closed", code?: number): void {
     const state = stateOf(client);
     state.stopMachineEvents?.(); state.stopMachineEvents = undefined;
     switch (reason) {
@@ -500,7 +501,8 @@ export function createConnections({ clients, present, pending, devices, detachCl
         state.unwatchLock?.();
         state.closing = true;
         present.delete(client);
-        if (client.data.relay) { client.data.relay.close(); return; }
+        // 1000 is one the other end is done with; without a code it was lost
+        if (client.data.relay) { client.data.relay.close(code === 1000 ? code : undefined); return; }
         killWatches(client);
         pending.close(client);
         clients.delete(client);

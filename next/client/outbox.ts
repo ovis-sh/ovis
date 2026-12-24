@@ -110,7 +110,7 @@ export class Outbox {
     while (open()) {
       if (what.kind === "answer" && Date.now() - sent.made > ANSWER_LIVES_MS) return this.#settle(request, { state: "expired" });
       let unsure = navigator.onLine;
-      const receipt = await ask(sent, () => { unsure = false; }).catch(() => null);
+      const receipt = await ask(sent, open, () => { unsure = false; }).catch(() => null);
       if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why } : {} });
       if (!open()) return;
       this.#change(request, { state: "waiting", ...unsure ? { unsure } : {} });
@@ -130,7 +130,7 @@ export class Outbox {
 }
 
 /** Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called when it surely did not arrive. */
-async function ask({ request, address, pane, what }: Sent, never: () => void): Promise<Receipt | null> {
+async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
   if (what.kind === "message") for (const attached of what.files) {
     if (attached.path !== undefined) continue;
@@ -139,6 +139,8 @@ async function ask({ request, address, pane, what }: Sent, never: () => void): P
     if (!answer.ok) return { request, result: "refused", why: "failed" };
     attached.path = Uploaded.parse(answer.said).path;
   }
+  // somebody took it back while its files were on their way
+  if (!open()) { never(); return null; }
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
     ? { request, question: what.question.id, options: what.options, text: what.text }
     : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }) => path) });
