@@ -39,6 +39,8 @@ it("tells the new last words of an agent that worked while nobody was there, and
   expect(await now("done", "1")).toBeUndefined();
   words = "One";
   await now("done", "1");
+  // only a first look is waited for
+  await Bun.sleep(0);
   expect(await now("done", "1")).toBe("One");
   words = "Two";
   // it rested before anybody asked, so it is not looked at again
