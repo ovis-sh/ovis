@@ -3,7 +3,7 @@ import { Check, Copy, ExternalLink, SquareTerminal, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import * as z from "zod/mini";
 import { serviceOf } from "./allowance.ts";
-import { copy } from "./chat/code.tsx";
+import { copy } from "./copy.ts";
 import { go } from "./go.ts";
 import { within } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";

@@ -2,6 +2,7 @@ import { Chat, Detail, Entry, known, type Runs } from "../../protocol/v1.ts";
 import { fetch } from "../way.ts";
 import { keep, kept, keptUnder } from "../kept.ts";
 import { within } from "../outbox.ts";
+import { askedAhead, chatAt } from "./ahead.ts";
 
 /** What is known of a pane's conversation. */
 export interface ChatView {
@@ -24,6 +25,8 @@ const KEPT_ENTRIES = 50, KEPT_CHATS = 20;
 const FORM = 2;
 /** One question to the PC may hold up the next so long. */
 const PATIENCE_MS = 20_000;
+/** And so long what was asked for ahead of all of them (ahead.ts). */
+const AHEAD_MS = 2_000;
 
 /** The conversation in one pane, read from what the device kept and then from the PC. */
 export class ChatReader {
@@ -36,8 +39,15 @@ export class ChatReader {
   readonly at: string;
 
   constructor(private readonly address: string, private readonly pane: string) {
-    this.at = `${address}/v1/panes/${encodeURIComponent(pane)}/chat`;
-    void kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: known(Entry, before.view.entries) }); });
+    this.at = chatAt(address, pane);
+    const before = kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: known(Entry, before.view.entries) }); }).catch(() => {});
+    const ahead = askedAhead(this.at);
+    if (!ahead) return;
+    let over = false;
+    // what the device kept has more, and is only carried on
+    const early = Promise.all([ahead, before]).then(([said]) => { const chat = Chat.safeParse(said).data; if (chat && !over && !this.#view) this.#show(this.#anew({ ...chat, entries: known(Entry, chat.entries) })); });
+    // the first reading brings what was said since, and waits for this, but not on a line that was cut meanwhile
+    this.#last = Promise.race([early, new Promise((done) => { setTimeout(done, AHEAD_MS); })]).then(() => { over = true; });
   }
 
   /** The conversation; null until something of it is known. */

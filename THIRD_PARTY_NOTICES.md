@@ -77,7 +77,7 @@ bounded private storage and absent-only response defaults.
 ## Agent of Empires IME rewrite sequences
 
 The dictation hypotheses and SwiftKey word-commit sequences in
-`scripts/terminal-safari-ime-regression.ts` and `scripts/terminal-ipad-ime-regression.ts` adapt
+`scripts/terminal-safari-ime-regression.ts`, `scripts/terminal-ipad-ime-regression.ts` and `next/ways/ways.typing.ts` adapt
 the test sequences of
 [`agent-of-empires/agent-of-empires`](https://github.com/agent-of-empires/agent-of-empires),
 `web/tests/live-terminal-ime-rewrite.spec.ts` and

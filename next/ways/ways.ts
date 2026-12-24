@@ -291,6 +291,30 @@ export const WAYS: Ways = {
     equal(await page.evaluate<number>("history.length"), entries);
   } },
 
+  "a page opened at a chat asks for its words and for what draws them beside its own start, also in an old browser": { async walk({ page, open }) {
+    // Safari before 16 has none
+    await page.addInitScript(() => { Reflect.deleteProperty(AbortSignal, "timeout"); });
+    const asked: string[] = [];
+    page.on("request", (request) => { asked.push(new URL(request.url()).pathname); });
+    await open();
+    await see(card(page));
+    await see(page.locator(".chat .row"));
+    const [words, list] = ["/v1/panes/pay/chat", "/v1/events"].map((path) => asked.indexOf(path)) as [number, number];
+    ok(words >= 0 && words < list);
+    ok(await page.locator("link[rel=modulepreload][href*='/face-']").count() > 0);
+  } },
+
+  "a part that an update took away is said to be missing, and comes with the new page": { async walk({ page, pc, open }) {
+    pc.lacks = /\/face-/;
+    await open();
+    const again = page.getByRole("alert").getByRole("button", { name: "Try again" });
+    await see(again);
+    page.once("framenavigated", () => { pc.lacks = null; });
+    await again.tap();
+    await see(card(page));
+    await see(box(page));
+  } },
+
   "a message is typed once and stands in the chat once": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.onMessage = (pane, { text }) => setTimeout(() => pc.say(pane, { type: "user", id: "new", at: Date.now(), text, files: [] }), 300);
@@ -1421,7 +1445,7 @@ export const WAYS: Ways = {
 
   "new work: an agent in a folder, an earlier conversation in a new tab, and all of it closed again": { async walk({ page, pc, open }) {
     await open("/next/");
-    await page.getByRole("link", { name: "New work" }).tap();
+    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
     await see(page.getByRole("heading", { name: "New work" }));
     // the folder is found by going into the ones above it
     await page.getByRole("button", { name: "Browse" }).tap();
@@ -1460,7 +1484,7 @@ export const WAYS: Ways = {
 
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {
     await open("/next/");
-    await page.getByRole("link", { name: "New work" }).tap();
+    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
     pc.loseNext = 1;
     await page.getByRole("button", { name: "Start", exact: true }).tap();
     await see(page.getByText(/It may have started all the same/));
@@ -1471,7 +1495,7 @@ export const WAYS: Ways = {
     await Bun.sleep(500);
     equal(new URL(page.url()).pathname, "/next/");
     // nor does it lead away from the next work somebody begins
-    await page.getByRole("link", { name: "New work" }).tap();
+    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
     await Bun.sleep(300);
     await see(page.getByRole("button", { name: "Start", exact: true }));
     equal(new URL(page.url()).pathname, "/next/new");
@@ -1481,12 +1505,15 @@ export const WAYS: Ways = {
     pcs.get("hatch")!.old = true;
     await page.addInitScript(`localStorage.setItem("ovis:pc-order", '["mini","local","hatch"]')`);
     await open("/next/");
-    await see(page.getByText("cli-tools"));
+    await page.getByRole("link", { name: "New work · 맥미니" }).tap();
+    const choice = page.getByRole("group", { name: "PC", exact: true }).getByRole("button");
+    await see(choice.first());
+    equal(await page.getByRole("button", { name: "맥미니", pressed: true }).count(), 1);
+    await page.goBack();
     pcs.get("mini")!.off = true;
     pcs.get("mini")!.cut();
     await see(page.getByRole("region", { name: "맥미니" }).getByText(/^No connection/));
-    await page.getByRole("link", { name: "New work" }).tap();
-    const choice = page.getByRole("group", { name: "PC", exact: true }).getByRole("button");
+    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
     await see(choice);
     deepEqual([await choice.allTextContents(), await choice.getAttribute("aria-pressed")], [["쓰래드리퍼"], "true"]);
   } },
@@ -1668,7 +1695,7 @@ export const WAYS: Ways = {
     await page.addInitScript(`localStorage.setItem("ovis:pc-order", '["mini","gone","local"]'); localStorage.setItem("ovis:hidden-pcs", '["attic"]'); localStorage.setItem("ovis:pc-collapsed:hatch", "1")`);
     await open("/next/");
     await see(page.getByText("cli-tools").first());
-    deepEqual(await page.locator(".pc h2 span").allTextContents(), ["맥미니", "쓰래드리퍼 · 0105a", "호스트해치", "쓰래드리퍼 · 0105b"]);
+    deepEqual(await page.locator(".pc h2 button span").allTextContents(), ["맥미니", "쓰래드리퍼 · 0105a", "호스트해치", "쓰래드리퍼 · 0105b"]);
     equal(await page.getByText("landing").count(), 0);
     // its own question, and one on each of the other two
     await until(async () => await page.title() === "(3) Ovis");

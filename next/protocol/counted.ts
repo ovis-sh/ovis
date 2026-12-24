@@ -13,10 +13,10 @@ export const DONE = [
 ] as const;
 /** What only the page knows: it was pressed there, and nothing is asked of the server. `to_next`: somebody came from today's page. */
 export const PRESSED = [
-  "composer_attach", "composer_quick_reply", "composer_slash", "composer_suggestion", "files_by_button", "files_by_menu", "in_app_alert", "own_shortcut",
-  "settings_by_button", "sidebar_by_button", "sidebar_filter", "status_bar_waiting", "to_next", "usage_open",
+  "composer_attach", "composer_quick_reply", "composer_slash", "composer_suggestion", "files_by_button", "files_by_menu", "in_app_alert", "key_bar_own_key", "own_shortcut",
+  "settings_by_button", "sidebar_by_button", "sidebar_filter", "status_bar_waiting", "terminal_attach", "terminal_double_tap_paste", "terminal_password_field", "to_next", "usage_open",
 ] as const;
 /** The agents a switch of the view is told of by name. Any other is `other`: a name somebody gave theirs goes nowhere. */
 export const AGENTS = ["agy", "claude", "cmd", "codex", "copilot", "devin", "dsh-tui", "gemini", "gjc", "grok", "hermes", "kimi", "kiro", "muse", "omo", "omp", "opencode", "pi"] as const;
 /** What does not always stand there, so that nobody using it can be told from nobody having seen it. */
-export const SHOWN = ["composer", "composer_quick_reply", "composer_stop", "composer_suggestion", "in_app_alert", "model_picker", "pr_badge", "status_bar", "view_switch_header"] as const;
+export const SHOWN = ["composer", "composer_quick_reply", "composer_stop", "composer_suggestion", "in_app_alert", "model_picker", "pr_badge", "status_bar", "terminal_password_field", "view_switch_header"] as const;

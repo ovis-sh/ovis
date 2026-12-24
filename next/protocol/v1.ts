@@ -117,6 +117,8 @@ export const Pane = z.object({
    * gave work to, as after a long turn however short it was.
    */
   finish: z.optional(z.enum(["held", "told", "long"])),
+  /** herdr 1: nothing is above what its agent shows. The wheel goes to the agent then, and does not move old lines of herdr's. */
+  whole: z.optional(z.boolean()),
 });
 export type Pane = z.infer<typeof Pane>;
 
@@ -195,6 +197,26 @@ export const Event = z.discriminatedUnion("type", [
   z.object({ type: z.literal("away"), pc: id, why: z.enum(["off", "update", "refused"]) }),
 ]);
 export type Event = { type: "all"; pc?: string; entities: Entity[]; watch?: true } | { type: "change"; pc?: string; put: Entity[]; gone: string[] } | { type: "away"; pc: string; why: "off" | "update" | "refused" };
+
+/**
+ * POST /v1/look: the chats this page shows now, none while nobody sees it. `reader` is a name the page made up for its
+ * `/v1/events?reader=`, which from then on tells what their agents write, until that ends. 404: there is no such stream any more.
+ */
+export const Look = z.object({ reader: id, panes: z.array(z.object({ pc, pane: id })).check(z.maxLength(12)) });
+export type Look = z.infer<typeof Look>;
+
+/**
+ * One more event: what the agent of a pane writes now, before its record has it. The first `keep` characters of what was
+ * told of this pane before stay, and `text` follows them; nothing at all is nothing that is being written. The first one
+ * comes at once. So it is on GET /v1/panes/:pane/writing, which tells of this pane alone and is for the PC that passes it on.
+ */
+export const Writing = z.object({
+  type: z.literal("writing"), pc, pane: id,
+  /** The chat's `conversation` it belongs to, and the newest entry there when this was told: once there is a text after that, these words are in it. */
+  conversation: z.nullable(id), after: z.nullable(id),
+  keep: z.number(), text: z.string(),
+});
+export type Writing = z.infer<typeof Writing>;
 
 /** The items of a list this version knows; the others belong to a newer one. */
 export const known = <Schema extends z.ZodMiniType>(schema: Schema, items: readonly unknown[]): z.infer<Schema>[] =>
@@ -482,8 +504,9 @@ export type Found = z.infer<typeof Found>;
  *          seen, nothing more comes until it has; and so much again where it was so far behind that a whole new screen begins
  *   size   what the viewer has room for now. The terminal gets that size too where it has the one of this viewer. With `wish`
  *          it is to have it from now on, whoever looks, until the viewer leaves or says "own", or another one that wants a
- *          size types or says so. By looking alone, or by typing alone, nobody changes it
+ *          size types, presses the mouse or says so. By looking alone, or by typing alone, nobody changes it
  *   own    this viewer wants no size any more
+ *   alone  it wants the one it has only as long as nobody looks on the PC itself: for a viewer that nobody uses just now
  *   there  asks a PC that has been quiet for long whether it is there. `typed` is the answer
  *   looks  the colours here and the pixels of a cell, for a program that asks: it is told those of who typed last, where
  *          the runtime knows how
@@ -492,7 +515,7 @@ const colour = z.string().check(z.regex(/^#[0-9a-f]{6}$/i)), pixels = z.int().ch
 export const ViewerWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("seen"), frames: z.int() }),
   z.object({ type: z.literal("size"), columns: cells, rows: cells, wish: z.optional(z.int()) }),
-  z.object({ type: z.literal("own"), wish: z.int() }),
+  z.object({ type: z.enum(["own", "alone"]), wish: z.int() }),
   z.object({ type: z.literal("there") }),
   z.object({ type: z.literal("looks"), text: colour, back: colour, cursor: colour, cell: z.tuple([pixels, pixels]) }),
 ]);
