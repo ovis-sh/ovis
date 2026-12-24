@@ -1,7 +1,7 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
-import { Again, type Agents, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Pane, type Pc, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, Find, type Finds, type Folder, type Found, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, Told, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -33,6 +33,11 @@ export class ScriptedPc {
   readonly pictures = new Map<string, string>();
   /** A save is answered only after this. */
   saving: Promise<void> = Promise.resolve();
+  /** The same for a new file or folder, and how many were asked for. */
+  making: Promise<void> = Promise.resolve();
+  /** Folders in which it makes nothing. */
+  readonly locked = new Set<string>();
+  made = 0;
   changes: Changes | null = null;
   agents: Agents["agents"] = [];
   /** By folder, the earlier conversations. */
@@ -97,6 +102,10 @@ export class ScriptedPc {
   /** What happens in the terminal when an answer or a message was typed. */
   onAnswer: (question: Question, answer: Answer) => void = (question) => { this.gone(keyOf(question)); };
   onMessage: (pane: string, message: Message) => void = () => {};
+  /** By pane, what stands in the line of its terminal; and what a stop gives back. */
+  readonly lines = new Map<string, string>();
+  back: { request: string; text: string }[] = [];
+  #put = { stop: "", line: "" };
   /** Every change asked of its tabs, and what happens then: the pane it made. */
   readonly layouts: Change[] = [];
   /** What it was told of the PCs it keeps: which, and what was to be done with it. */
@@ -105,6 +114,12 @@ export class ScriptedPc {
 
   /** What a person is told who wants the limits read again. */
   onRead: () => void = () => {};
+
+  /** What it tells whoever uses it, and whether the push service refused its last alert to the device that asks. */
+  notices: Notices = { devices: [] };
+  refusedAlert: string | null = null;
+  /** It cannot say whether that is so now. */
+  alertsFail = false;
 
   /** What the sign-in that somebody follows shows now, and all that was asked of it. */
   signIn = { url: null as string | null, user_code: null as string | null, wants_code: false, ended: false, succeeded: undefined as boolean | undefined, account: null as string | null };
@@ -220,7 +235,14 @@ export class ScriptedPc {
       return Response.json(this.counting);
     }
     // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go
-    if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+    if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$|notices$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+    if (path === "/v1/notices") return Response.json(this.notices satisfies Notices);
+    if (path === "/v1/alerts" && this.refusedAlert) return this.alertsFail ? new Response(null, { status: 503 }) : request.method === "GET" ? Response.json({ key: "", ...query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey) : new Response(null, { status: 204 });
+    if (path === "/v1/pin") {
+      const { pin, on } = PinChange.parse(await request.json()), now = this.entities.get("pc") as Pc, others = now.pins!.filter((one) => !Bun.deepEquals(one, pin));
+      this.put({ ...now, pins: on ? [...others, pin] : others });
+      return new Response(null, { status: 204 });
+    }
     if (path === "/v1/mute") {
       const { pane, pc = "", on } = Mute.parse(await request.json());
       behind.get(pc)!.change(pane, { quiet: on || undefined });
@@ -252,6 +274,14 @@ export class ScriptedPc {
     if (this.delayMs) await Bun.sleep(this.delayMs);
     const picture = entry && /^.+\/(\d+)$/.exec(entry) && this.pictures.get(entry);
     if (picture) return new Response(Buffer.from(picture, "base64"), { headers: { "content-type": "image/png" } });
+    if (what === "chat" && entry === "search") {
+      const all = this.chats.get(pane) ?? [], words = query.get("words")!, end = Number(query.get("before") ?? all.length), start = Math.max(0, end - this.page);
+      const finds = all.slice(start, end).toReversed().flatMap((entry): Finds["finds"] => {
+        const at = entry.type === "user" || entry.type === "text" ? entry.text.toLowerCase().indexOf(words.toLowerCase()) : -1;
+        return at < 0 || !("text" in entry) ? [] : [{ entry: entry.id, mine: entry.type === "user", at: entry.at, lead: entry.text.slice(0, at), words: entry.text.slice(at, at + words.length), rest: entry.text.slice(at + words.length) }];
+      });
+      return Response.json({ conversation: this.#conversationOf(pane), before: start > 0 ? String(start) : null, finds } satisfies Finds);
+    }
     if (what === "chat") return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(pane, query);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "aside") {
@@ -297,6 +327,8 @@ export class ScriptedPc {
     const folder = (this.entities.get(`pane:${query.get("pane")}`) as Pane | undefined)?.folder ?? "/", path = resolve(folder, query.get("path")!), text = this.files.get(path);
     const none = (status: number, code: string): Response => Response.json({ error: { code, message: code } }, { status });
     if (request.headers.get("if-none-match") === "*") {
+      this.made += 1;
+      await this.making;
       if ([...this.files.keys()].some((file) => file === path || file.startsWith(`${path}/`) || path.startsWith(`${file}/`))) return none(409, "exists");
       // a folder stands here by what is in it, and this is hidden
       this.files.set(query.has("folder") ? `${path}/.made` : path, "");
@@ -305,7 +337,7 @@ export class ScriptedPc {
     if (text === undefined) {
       const below = [...this.files.keys()].filter((file) => file.startsWith(`${path}/`)).map((file) => file.slice(path.length + 1));
       const names = [...new Set(below.map((file) => file.split("/")[0]!))], entries = names.map((name) => ({ name, folder: !below.includes(name), size: 1, changed: 0 }));
-      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder, { headers: { allow: "GET, PUT" } }) : none(404, "not_found");
+      return names.length > 0 ? Response.json({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder, { headers: { allow: this.locked.has(path) ? "GET" : "GET, PUT" } }) : none(404, "not_found");
     }
     const tag = (text: string): string => `"${Bun.hash(text)}"`;
     if (request.method === "PUT") {
@@ -363,6 +395,9 @@ export class ScriptedPc {
       if (open) return { request, result: "refused", why: "question" };
       const message = Message.parse(body);
       if (message.conversation && message.conversation !== this.#conversationOf(pane)) return { request, result: "refused", why: "conversation" };
+      const held = this.lines.get(pane);
+      if (held !== undefined && held !== message.over && (message.stop !== this.#put.stop || held !== this.#put.line)) return { request, result: "refused", why: "draft", draft: held };
+      if (this.lines.delete(pane)) this.typed.push(`${pane} clears ${held}`);
       this.typed.push(`${pane} gets ${[message.text, ...message.files].join(" ")}`);
       this.onMessage(pane, message);
     } else if (what === "model") {
@@ -374,6 +409,11 @@ export class ScriptedPc {
     } else {
       this.typed.push(`${pane} stops`);
       this.change(pane, { status: "idle" });
+      if (this.back.length > 0) {
+        this.#put = { stop: request, line: this.back.map(({ text }) => text).join(" ") };
+        this.lines.set(pane, this.#put.line);
+        return { request, result: "delivered", back: this.back.splice(0) };
+      }
     }
     return { request, result: "delivered" };
   }
@@ -454,11 +494,18 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       const [, other, path] = /^(?:\/pc\/([^/]+))?(\/v1\/.*)$/.exec(pathname) ?? [];
       const looksAt = /^\/v1\/panes\/([^/]+)\/terminal$/.exec(path ?? "")?.[1], pc = looksAt && pcs().get(other ?? "");
       if (pc) return !pc.off && server.upgrade(request, { data: { terminal: pc.terminal(decodeURIComponent(looksAt)), query: searchParams } }) ? undefined : new Response(null, { status: 502 });
+      // an Ovis from before these screens answers with its page whatever it does not know
+      if (path && pcs().get("")!.old) return new Response("<!doctype html>", { headers: { "content-type": "text/html" } });
       const news = path === "/v1/events" && request.headers.has("upgrade") ? pcs().get(other ?? "") : undefined;
       if (news && !news.hung) return !news.off && !news.requests && server.upgrade(request, { data: telling(news.events(searchParams, pcs())) }) ? undefined : new Response(null, { status: 502 });
       if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams, pcs()) ?? new Response(null, { status: 502 });
       // the first one hands out the page too
       if (pcs().get("")!.off) return new Response(null, { status: 502 });
+      if (pathname === "/api/devices/joins/seen") {
+        const own = pcs().get("")!, { event_id: seen } = await request.json() as { event_id: string };
+        own.notices = { ...own.notices, devices: own.notices.devices.filter(({ id }) => id !== seen) };
+        return Response.json({ seen: true });
+      }
       const [, updated] = /^\/api\/machines\/([^/]+)\/update$/.exec(pathname) ?? [], asked = ["x-herdr-machine", "x-herdr-update"].every((name) => request.headers.get(name) === "1");
       if (updated) { pcs().get(updated)!.updates += asked ? 1 : 0; return new Response(null, { status: asked ? 202 : 403 }); }
       const [, kept] = /^\/api\/machines\/([^/]+)$/.exec(pathname) ?? [];

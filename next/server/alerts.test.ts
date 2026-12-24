@@ -72,13 +72,14 @@ const question = (more: Partial<Question> = {}): Question => ({
 it("calls for a question after ten seconds with a yes and a no, once, and takes that back where the device can when it was answered elsewhere, also over a new start", async () => {
   const ovis = await start(pane("working"));
   expect(listening).toBe(false);
-  const phone = await subscribe(ovis, "phone"), safari = await subscribe(ovis, "safari", { over: undefined, language: "ko" }), none = await subscribe(ovis, "none", { wishes: { questions: false, finished: "off", failed: false } });
+  const phone = await subscribe(ovis, "phone"), safari = await subscribe(ovis, "safari", { over: undefined, language: "ko" }), newer = await subscribe(ovis, "newer", { language: "ja" }), none = await subscribe(ovis, "none", { wishes: { questions: false, finished: "off", failed: false } });
   put(pane("blocked"), question());
   await pass(8);
   expect(phone).toEqual([]);
   await pass(4);
   const call = { kind: "call" as const, language: "en" as const, tag: "p", mark: expect.any(String), pane: "p", title: "Fix the shop", text: "Do you want to proceed?\nbun test", question: "q1", buttons: [{ option: "0", label: "Yes" }, { option: "2", label: "No" }] };
   expect(phone).toEqual([call]);
+  expect(newer).toEqual([{ ...call, language: "ja" }]);
   expect(safari).toMatchObject([{ buttons: [{ label: "예" }, { label: "아니요" }] }]);
   // the same question has another id after a new start of Ovis, and is not told again
   await start(pane("blocked"), question({ id: "q2" }));
@@ -289,6 +290,31 @@ it("tries again while the push service is busy, and lets go of a device that is 
   expect(ovis.push.subscribe(browsers[0]!.device, null)).toBe("gone");
   // the way into the PC's own network
   for (const endpoint of ["http://push.example/x", "https://192.168.0.1/admin", "https://[::1]/", "https://2130706433/", "https://router/", "https://printer.local/"]) expect(ovis.push.subscribe({ ...browser("x").device, endpoint }, null)).toBe("invalid");
+});
+
+it("knows whose last alert the push service refused, until that takes one or the device has a new address", async () => {
+  const ovis = await start(pane("working")), phone = "https://push.example/phone", refused = (owner: string | null = "d1") => ovis.push.refused(phone, owner);
+  await subscribe(ovis, "phone", {}, "d1");
+  status = 503;
+  put(pane("blocked"), question());
+  await pass(12);
+  expect(refused()).toBe(false);
+  status = 403;
+  await pass(12);
+  expect([refused(), refused(null), refused("d2")]).toEqual([true, true, false]);
+  // it says at each start that it is there, which mends nothing
+  expect(ovis.push.subscribe(browsers[0]!.device, "d1")).toBe("taken");
+  expect(new Push(folder, () => "all").refused(phone, "d1")).toBe(true);
+  expect(ovis.push.devices()).toHaveLength(1);
+  status = 201;
+  put(question({ id: "q2", about: "pwd" }));
+  await pass(12);
+  expect(refused()).toBe(false);
+  // gone for good: a page that stays open hears of it as well
+  status = 410;
+  put(question({ id: "q3", about: "id" }));
+  await pass(12);
+  expect([refused(), refused("d2"), ovis.push.devices()]).toEqual([true, false, []]);
 });
 
 it("tells a device that changed over once of each question, whichever screens it was told by, and nothing once those have it again", async () => {

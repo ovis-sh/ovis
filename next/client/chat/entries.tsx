@@ -74,7 +74,10 @@ function Foot(what: { text: string; at: number | null; own?: boolean }) {
 const LONG_LINES = 12, LONG_SIGNS = 900;
 /** A person's words, read as an agent's are. */
 function Said({ text }: { text: string }) {
-  const plain = text.replace(/!?\[([^\]\n]*)\]\([^\s)]*\)/g, "$1").trim(), long = plain.length > LONG_SIGNS || plain.split("\n").length > LONG_LINES;
+  const long = useMemo(() => {
+    const plain = text.replace(/!?\[([^[\]\n]*)\]\([^\s()]*\)/g, "$1").trim();
+    return plain.length > LONG_SIGNS || plain.split("\n").length > LONG_LINES;
+  }, [text]);
   const [open, setOpen] = useState(false), [cut, setCut] = useState(false), words = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const box = words.current;
@@ -109,7 +112,7 @@ function Files({ names, of = {}, open = false }: { names: readonly string[]; of?
     const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [];
     const said = <>{letter && <b className={`mr-1 font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}{nameOf(name)}</>;
     return file !== null ? <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={file} title={name}>{said}</a> : <span key={i} className={look} title={open ? name : undefined}>{said}</span>;
-  })}{more > 0 && <button type="button" className={`${look} hover:bg-hover hover:text-strong touch:py-2`} aria-label={t.showMore} aria-expanded={false} onClick={() => setAll(true)}>+{more}</button>}</span>;
+  })}{more > 0 && <button type="button" className={`${look} hover:bg-hover hover:text-strong touch:py-2`} aria-label={`${t.showMore} +${more}`} aria-expanded={false} onClick={() => setAll(true)}>+{more}</button>}</span>;
 }
 
 /** A tool in the words of a person: what it did or, while the agent is at it, does, where that is plain from its name. One that waits for a yes did nothing yet: it has only its name. */
@@ -205,7 +208,7 @@ function ToolRow({ tool, working, reader }: { tool: Tool; working: boolean; read
 
 /** What can be done with something sent from here. */
 /** `again`: null where this device may only watch. */
-export interface Acts { forget(sent: Sent): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void }
+export interface Acts { forget(sent: Sent): void; /** The record has it, as this entry. */ recorded(sent: Sent, entry: string): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void; /** The way there. */ terminal: ReactNode }
 
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;
@@ -224,8 +227,9 @@ const DO = "min-h-8.5 px-2 font-medium text-accent touch:min-h-11";
 /** Whether it went, and what can still be done with it. */
 function Went({ sent, act }: { sent: Sent; act: Acts }) {
   const said = sent.state === "refused" ? t.why[sent.why ?? "failed"] : saidOf(sent) ?? t.delivered;
-  return <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}
-    {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{t.tryAgain}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
+  return <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}{sent.draft?.trim() && <q className="block max-h-24 overflow-y-auto break-words text-text">{sent.draft}</q>}
+    {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{sent.draft === undefined ? t.tryAgain : t.clearAndSend}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
+    {sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input") && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
     {sent.state === "waiting" && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
     {(sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
   </p>;

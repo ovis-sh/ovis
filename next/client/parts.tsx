@@ -1,4 +1,4 @@
-import { type AnimationEvent, type ReactNode, useSyncExternalStore } from "react";
+import { type MouseEvent, type ReactNode, useSyncExternalStore } from "react";
 import { Check, Settings, SquareTerminal, TriangleAlert } from "lucide-react";
 import type { Status } from "../protocol/v1.ts";
 import logoDark from "./logo-dark.png";
@@ -18,9 +18,13 @@ export const SMALL = "relative grid size-6.5 flex-none place-items-center rounde
 /** On a PC each pane, and each box beside them, is a card. */
 export const CARD = "flex min-h-0 flex-1 flex-col border-hair bg-panel wide:overflow-hidden wide:rounded-md wide:border data-on:border-accent/60";
 
-/** To the settings. Where they lead back here they take this screen's place in the history, so that Back does not open them once more. In an app they do not open without a PC that is `on`, and Back is the way here. */
-export const SettingsLink = ({ size, on }: { size: number; on: boolean }) => <a className={`${TOOL} text-dim`} href={settingsAt()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}
-  onClick={(event) => { if (!FIRST_HERE || (!SERVED && !on) || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); location.replace(settingsAt()); }}><Settings size={size} /></a>;
+/** What leads to the settings, or to one page of them. Where they lead back here they take this screen's place in the history, so that Back does not open them once more. In an app they do not open without a PC that is `on`, and Back is the way here. */
+export const settingsLink = (on: boolean, page?: string) => ({ href: settingsAt(page), onClick: (event: MouseEvent): void => {
+  if (!FIRST_HERE || (!SERVED && !on) || event.metaKey || event.ctrlKey || event.shiftKey) return;
+  event.preventDefault();
+  location.replace(settingsAt(page));
+} });
+export const SettingsLink = ({ size, on }: { size: number; on: boolean }) => <a className={`${TOOL} text-dim`} {...use("settings_by_button")} aria-label={t.settings} title={t.settings} {...settingsLink(on)}><Settings size={size} /></a>;
 
 /** Where a phone's header ends. */
 export const UNDER = "top-[calc(3.25rem+var(--top))]";
@@ -50,15 +54,33 @@ const hueOf = (name: string): number => Array.from(name).reduce((hash, char) => 
 export function StatusSign({ status, failed = false, background = false }: { status: Status; failed?: boolean | undefined; background?: boolean | undefined }): ReactNode {
   if (failed) return <TriangleAlert size={14} className="flex-none text-blocked" role="img" aria-label={t.stopped} />;
   switch (status) {
-    case "working": return background ? <i className="mx-px block size-2 flex-none rounded-full border-2 border-working" role="img" aria-label={t.background} /> : <i className="mx-px block size-2 flex-none animate-breathe rounded-full bg-working" onAnimationStart={inStep} role="img" aria-label={t.working} />;
+    case "working": return background ? <i className="mx-px block size-2 flex-none rounded-full border-2 border-working" role="img" aria-label={t.background} /> : <i className="mx-px block size-2 flex-none breathes rounded-full" ref={breathe} role="img" aria-label={t.working} />;
     case "blocked": return <i className="w-2.5 flex-none text-center text-sm/none font-semibold text-blocked not-italic" role="img" aria-label={t.question}>?</i>;
     case "done": return <Check size={12} strokeWidth={2.5} className="flex-none text-done" role="img" aria-label={t.done} />;
     case "idle": case "unknown": return null;
   }
 }
 
-/** All that works breathes as one, whenever it was shown or moved: each of its animations counts from the beginning of the page. */
-const inStep = ({ currentTarget }: AnimationEvent): void => { for (const breath of currentTarget.getAnimations()) breath.startTime = 0; };
+/**
+ * All that works breathes as one: bright for a second, and dim for the next. An endless animation would give each of them
+ * a layer of its own, and with forty of them each frame of a chat that is scrolled took the browser four times as long to put together.
+ */
+const breathing = new Set<HTMLElement>();
+/** A timer may come a moment early: that is the next second already. */
+const now = (): number => performance.now() + 5;
+const isOut = (at: number): boolean => at % 2000 >= 1000;
+let turning: ReturnType<typeof setTimeout> | undefined;
+const turn = (): void => {
+  const at = now();
+  for (const sign of breathing) sign.toggleAttribute("data-out", isOut(at));
+  turning = breathing.size > 0 ? setTimeout(turn, 1000 - at % 1000) : undefined;
+};
+const breathe = (sign: HTMLElement): (() => void) => {
+  breathing.add(sign);
+  sign.toggleAttribute("data-out", isOut(now()));
+  turning ??= setTimeout(turn, 1000 - now() % 1000);
+  return () => { breathing.delete(sign); };
+};
 
 const matching = (query: string): (() => boolean) => {
   const media = matchMedia(query), listen = (changed: () => void): (() => void) => { media.addEventListener("change", changed); return () => media.removeEventListener("change", changed); };
