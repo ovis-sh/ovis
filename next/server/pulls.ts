@@ -6,7 +6,7 @@ type Pull = NonNullable<Workspace["pull"]>;
 const FRESH_MS = 60_000;
 /** Where `gh` is not there, not signed in, or knows no such repository, that seldom changes. */
 const WITHOUT_MS = 10 * 60_000;
-/** What GitHub answers one question with. */
+/** So many branches in one question, which GitHub answers in time. */
 const MOST = 50;
 
 const Found = z.object({ data: z.object({ repository: z.record(z.string(), z.object({ nodes: z.array(z.object({
@@ -32,7 +32,7 @@ export class Pulls {
     }
     for (const id of this.#repos.keys()) if (!repos.has(id)) this.#repos.delete(id);
     for (const [id, { folder, branches }] of repos) {
-      const before = this.#repos.get(id), names = [...branches].slice(0, MOST);
+      const before = this.#repos.get(id), names = [...branches];
       if (before && before.next > Date.now() && names.every((name) => before.branches.includes(name))) continue;
       const now = { branches: names, pulls: before?.pulls ?? new Map<string, Pull>(), next: Date.now() + FRESH_MS };
       this.#repos.set(id, now);
@@ -41,7 +41,8 @@ export class Pulls {
     return workspaces.map((workspace) => ({ ...workspace, pull: workspace.repo && workspace.branch ? this.#repos.get(workspace.repo.id)?.pulls.get(workspace.branch) : undefined }));
   }
 
-  async #ask(folder: string, branches: readonly string[]): Promise<Map<string, Pull>> {
+  async #ask(folder: string, all: readonly string[]): Promise<Map<string, Pull>> {
+    const branches = all.slice(0, MOST), rest = all.slice(MOST);
     // a name stands in the question as a JSON text, which is one of GraphQL too
     const parts = branches.map((name, i) => `b${i}:pullRequests(headRefName:${JSON.stringify(name)},last:5){nodes{number url state isDraft isCrossRepository reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}`);
     const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${parts.join(" ")}}}`;
@@ -50,11 +51,11 @@ export class Pulls {
       env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1", GIT_TERMINAL_PROMPT: "0" },
     });
     const { repository } = Found.parse(await new Response(run.stdout).json()).data;
-    return new Map(branches.flatMap((name, i) => {
+    return new Map([...rest.length ? await this.#ask(folder, rest) : [], ...branches.flatMap((name, i) => {
       // somebody else's fork may have a branch of the same name
       const own = repository[`b${i}`]?.nodes.filter(({ isCrossRepository, url }) => !isCrossRepository && url.startsWith("https://")) ?? [], pull = own.findLast(({ state }) => state === "OPEN") ?? own.at(-1);
       return pull ? [[name, { number: pull.number, url: pull.url, state: stateOf(pull) }] as const] : [];
-    }));
+    })]);
   }
 }
 

@@ -53,7 +53,7 @@ async function used(): Promise<number | null> {
   const text = await new Response(Bun.spawn(["/usr/bin/vm_stat"], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 2_000 }).stdout).text();
   const pages = (name: string): number => Number(new RegExp(`^${name}:\\s+(\\d+)`, "m").exec(text)?.[1] ?? NaN);
   // as its Activity Monitor counts
-  const sum = (pages("Anonymous pages") - pages("Pages purgeable") + pages("Pages wired down") + pages("Pages occupied by compressor")) * Number(/page size of (\d+)/.exec(text)?.[1] ?? NaN);
+  const sum = (Math.max(0, pages("Anonymous pages") - pages("Pages purgeable")) + pages("Pages wired down") + pages("Pages occupied by compressor")) * Number(/page size of (\d+)/.exec(text)?.[1] ?? NaN);
   return Number.isFinite(sum) ? Math.min(sum, os.totalmem()) : null;
 }
 
