@@ -141,7 +141,7 @@ export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[],
   if (!endsIn(lines, tell)) return [];
   for (let most = 20; ; most *= 5) {
     const before = rows(0, lines[0]!.at, most), told = before.flatMap(({ value }) => tell(value));
-    if (before.length < most || most > 2_000 || told.some(isEnd)) return told;
+    if (before.length < most || most > 10_000 || told.some(isEnd)) return told;
   }
 }
 
