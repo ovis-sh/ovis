@@ -1,0 +1,115 @@
+import { Check, CircleHelp, LoaderCircle, TriangleAlert, X } from "lucide-react";
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
+import { plain } from "../protocol/plain.ts";
+import { askedIn, saidOf, useRead } from "./card.tsx";
+import { Drawing } from "./chat/drawing.tsx";
+import { answerTo, type Item, type News } from "./news.ts";
+import { isOpen, isTrouble, type Outbox, type Sent } from "./outbox.ts";
+import { Mark, TOOL } from "./parts.tsx";
+import type { PcView } from "./pc.ts";
+import { pcOf, workspacesOf } from "./pcs.ts";
+import { t } from "./words.ts";
+
+/** So long the line of something that needs no answer stays, once there is room for it. */
+const HOLD_MS = 3_600;
+/** What one line takes, with the room under it, in the size of the page's letters. */
+const LINE_REM = 4.5;
+/** A finger that goes up this far puts the note away. */
+const SWIPE_PX = 18;
+
+/** What happened in a pane that is not on the screen, on top of the one that is, a question with its answers. One at a time; the others are a number. */
+export function Note({ pcs, news, outbox }: { pcs: readonly PcView[]; news: News; outbox: Outbox }) {
+  const items = useSyncExternalStore(news.subscribe, news.items), item = items[0], all = useSyncExternalStore(outbox.subscribe, outbox.items);
+  const place = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={place} role="status" className="absolute inset-x-3 top-[calc(4rem+env(safe-area-inset-top,0px))] z-1 mx-auto max-w-85 wide:top-13.5 wide:max-w-99">
+      {item && <One key={item.key} {...{ item, news, outbox, place }} sent={item.question && answerTo(all, item.address, item.question)} pc={pcs.find(({ address }) => address === item.address)} many={pcs.length > 1} others={items.length - 1} />}
+    </div>
+  );
+}
+
+function One({ item: { key, address, pane, question }, sent, news, outbox, place, pc, many, others }: {
+  item: Item; sent: Sent | undefined; news: News; outbox: Outbox; place: RefObject<HTMLDivElement | null>; pc: PcView | undefined; many: boolean; others: number;
+}) {
+  const said = sent && saidOf(sent), trouble = sent && isTrouble(sent) ? sent : undefined;
+  const box = useRef<HTMLElement>(null), words = useRef<HTMLDivElement>(null);
+  const { form, whole } = useFit(place, box, words, question ? askedIn(question) : null, said);
+  const { fresh, begins, isMeant } = useRead(JSON.stringify([question && askedIn(question), form, whole, trouble?.request]));
+  useEffect(() => {
+    if (question || form === null) return;
+    const timer = setTimeout(() => news.drop(key), HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [news, key, question === undefined, form === null]);
+  const from = useRef(0), swiped = useRef(false);
+
+  if (form === null) return null;
+  const answers = question && whole && sent?.state !== "gone" ? plain(question) : null;
+  const out = sent && !trouble && sent.what.kind === "answer" ? sent.what.options[0] : undefined;
+  const give = (id: string): void => { if (question && out === undefined) outbox.send(address, pane.id, { kind: "answer", question, options: [id], text: null }); };
+  const href = `/next${address}/pane/${encodeURIComponent(pane.id)}`;
+  const where = pc && [workspacesOf(pc).find(({ panes }) => panes.includes(pane.id))?.name, many && pcOf(pc)?.name].filter(Boolean).join(" · ");
+  const [Sign, tone, what] = question ? [CircleHelp, "text-blocked", t.needsYou] as const : pane.failed ? [TriangleAlert, "text-blocked", t.stopped] as const : [Check, "text-done", t.done] as const;
+  const button = "flex min-h-8.5 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-semibold aria-disabled:opacity-50 touch:min-h-11";
+  const answer = (id: string, label: string, look: string): ReactNode =>
+    <button type="button" className={`${button} ${look}`} aria-disabled={fresh || out !== undefined} aria-pressed={out === id} onClick={() => give(id)}>{out === id && isOpen(sent!) && <LoaderCircle size={14} className="animate-spin" />}{label}</button>;
+  return (
+    // a press takes the focus from nobody: who types goes on, and a word that is being composed stays whole
+    <section ref={box} aria-label={t.news} className={`note touch-none bg-bg text-text rounded-2xl ${form === "all" ? "p-3" : "px-3 py-1"}`} onMouseDown={(event) => event.preventDefault()}
+      {...begins} onPointerDownCapture={(event) => { from.current = event.clientY; swiped.current = false; begins.onPointerDownCapture(event); }}
+      onPointerMove={(event) => { if (event.buttons > 0 && event.clientY - from.current < -SWIPE_PX) swiped.current = true; }}
+      onPointerUp={() => { if (swiped.current && isMeant()) news.drop(key); }}
+      // a key's click has no `detail`, and no swipe before it
+      onClickCapture={(event) => { if (!isMeant() || (swiped.current && event.detail > 0)) { event.preventDefault(); event.stopPropagation(); } }}>
+      <header className="flex items-center gap-2.5">
+        <a href={href} draggable={false} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 pl-1">
+          <Mark agent={pane.agent} size={22} />
+          <span className="min-w-0 flex-1"><b className="block truncate text-sm font-semibold text-strong">{pane.title}</b>
+            <small className="flex items-center gap-1 text-xs text-dim"><Sign size={12} className={`flex-none ${tone}`} /><span className={`flex-none ${tone}`}>{what}</span><span className="truncate">{where}</span></small></span>
+        </a>
+        {others > 0 && <span className="flex-none rounded-full bg-raised px-2 text-xs/5 text-dim">{t.others(others)}</span>}
+        <button type="button" className={`${TOOL} text-dim`} aria-label={t.dismiss} onClick={() => news.drop(key)}><X size={16} /></button>
+      </header>
+      {question && form === "all" && <>
+        <div className={`mt-1 max-h-44 overflow-hidden ${whole ? "" : "[mask-image:linear-gradient(#000_70%,transparent)]"}`}><div ref={words} className="flex flex-col gap-2 px-1 pb-1">
+          <p className="text-sm whitespace-pre-wrap">{question.text || t.answerInTerminal}</p>
+          {question.about && <pre className="rounded-md bg-raised px-2.5 py-2 text-xs/normal break-words whitespace-pre-wrap text-strong"><Drawing text={question.about} /></pre>}
+        </div></div>
+        <div className="mt-2 flex gap-2">
+          {answers && answer(answers.yes, t.yes, "bg-primary text-on-primary")}
+          {answers && answer(answers.no, t.no, "bg-raised text-strong")}
+          <a href={href} draggable={false} className={`${button} ${answers ? "text-dim" : "bg-raised text-strong"}`}>{t.view}</a>
+        </div>
+        {said && <p className={`mt-2 px-1 text-xs/normal ${trouble ? "text-blocked" : "text-dim"}`}>{said}</p>}
+      </>}
+    </section>
+  );
+}
+
+/**
+ * How much of a note there is room for above the message box, or above the question or the keyboard that took its
+ * place: all of it, its one line, or nothing. `whole`: every word of what is asked can be seen, also by somebody who has not drawn the page larger than the screen.
+ */
+function useFit(place: RefObject<HTMLElement | null>, box: RefObject<HTMLElement | null>, words: RefObject<HTMLElement | null>, content: string | null, said: string | null | undefined): { form: "all" | "line" | null; whole: boolean } {
+  const [room, setRoom] = useState(Infinity), [width, setWidth] = useState(0), [size, setSize] = useState({ of: "", said, height: 0, whole: false });
+  const of = `${width} ${content}`, known = size.of === of;
+  useLayoutEffect(() => {
+    // a note that comes with its place is there before React names that
+    const top = place.current ?? box.current!.parentElement!, screen = top.parentElement!, view = window.visualViewport, floors = [...screen.querySelectorAll(".card, .composer")];
+    const measure = (): void => {
+      setWidth(top.clientWidth);
+      setRoom(Math.min(screen.getBoundingClientRect().bottom, ...floors.map((floor) => floor.getBoundingClientRect().top)) - top.getBoundingClientRect().top);
+      if (!box.current || !words.current) return;
+      const next = { of, said, height: box.current.offsetHeight, whole: words.current.offsetHeight <= words.current.parentElement!.clientHeight && (view?.scale ?? 1) < 1.01 };
+      setSize((now) => now.of === next.of && now.said === next.said && now.height === next.height && now.whole === next.whole ? now : next);
+    };
+    measure();
+    // before the next picture: what grew is never seen under the note
+    const again = (): void => flushSync(measure), observer = new ResizeObserver(again);
+    view?.addEventListener("resize", again);
+    for (const element of [screen, ...floors, box.current, words.current]) if (element) observer.observe(element);
+    return () => { observer.disconnect(); view?.removeEventListener("resize", again); };
+  });
+  if (room < LINE_REM * Number.parseFloat(getComputedStyle(document.documentElement).fontSize)) return { form: null, whole: false };
+  return content !== null && (!known || size.said !== said || size.height + 8 <= room) ? { form: "all", whole: known && size.whole } : { form: "line", whole: false };
+}
