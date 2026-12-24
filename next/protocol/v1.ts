@@ -127,6 +127,8 @@ export const Pane = z.object({
    * gave work to, as after a long turn however short it was.
    */
   finish: z.optional(z.enum(["held", "told", "long"])),
+  /** The pane that started this one, or whose agent had it opened for a task, where that is known and still there. */
+  parent: z.optional(id),
   /** herdr 1: nothing is above what its agent shows. The wheel goes to the agent then, and does not move old lines of herdr's. */
   whole: z.optional(z.boolean()),
 });

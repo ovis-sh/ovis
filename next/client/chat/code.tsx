@@ -2,7 +2,7 @@ import { Check, Copy, WrapText } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { copy } from "../copy.ts";
 import { TOOL } from "../parts.tsx";
-import { t } from "../words.ts";
+import { t } from "./words.ts";
 import { later } from "../later.ts";
 import { Drawing, isDrawing } from "./drawing.tsx";
 import { upTo } from "./scroll.ts";

@@ -198,6 +198,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       return await herdrTerminal({
         hold: windows ? controlling(command, socket, terminal) : attaching(command, socket, terminal, size), size,
         place: async () => JSON.stringify((await stands()).rect),
+        arrow: async (key) => { await ask("pane.scroll", { pane_id, offset_from_bottom: 0 }); await ask("pane.send_keys", { pane_id, keys: [key] }); },
       }, wanted, take);
     },
     async change(change, access) {
