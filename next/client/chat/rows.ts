@@ -15,7 +15,7 @@ type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; sinc
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
  * record has them. `resting`: the last turn is over too. `begun`: its beginning is here; without it nothing sums up what the
  * oldest turn said and how long it took. Without `thinking` nothing is told of what the model thought.
- * `waits`: from which of the messages that went they wait for the agent, which is at something else, if only at the one before.
+ * `waits`: from which of the messages that went they wait for the agent, as it is at the one before or at something else; null where none does.
  */
 export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true, waits = null }: { resting: boolean; thinking: boolean; begun?: boolean; waits?: number | null }): Row[] {
   const answers = sent.filter(({ what }) => what.kind === "answer").sort((a, b) => askedAt(a) - askedAt(b));
