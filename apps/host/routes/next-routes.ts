@@ -23,7 +23,6 @@ export function nextRoutes({ request, url, pathname, ctx, permissions, loopback,
   if (path === null) return NO_ROUTE;
   const pc = pathname === path ? null : pathname.split("/")[2]!;
   setRequestRoute(pc === null ? "/v1" : "/pc/:id/v1");
-  if (next === null) return failure(404, "not_found", "This server shows another machine's terminals");
   const until = permissions.streamLifetime(devices);
   // only `upgrade` knows whether it can be one: what comes through the relay has no header that says so
   const relay = pc === null ? next.socket(url, !permissions.readOnly, until)
