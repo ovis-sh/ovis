@@ -1127,10 +1127,13 @@ export const WAYS: Ways = {
     await until(async () => await taken() === table);
     const listing = page.locator("figure"), last = listing.getByText("n119");
     await see(listing.getByText(/^src\/n\.ts/));
+    // the kind of the file stands before its name, as a sign
+    await see(listing.locator(".kind svg"));
     await rest(listing);
     equal(await last.count(), 0);
     await listing.getByRole("button", { name: "Copy" }).tap();
     await until(async () => await taken() === code);
+    await see(listing.getByRole("button", { name: "Copied" }));
     // opened at the end of the chat, its beginning stays in sight
     await listing.getByRole("button", { name: "Show all 120 lines" }).tap();
     await last.waitFor({ state: "attached" });
@@ -1292,6 +1295,7 @@ export const WAYS: Ways = {
     const code = Array.from({ length: 40 }, (_, i) => `const n${i} = ${i};`).join("\n");
     pc.writes("pay", `Some code:\n\n\`\`\`ts\n${code}`);
     await see(page.getByText("const n39 = 39;"));
+    await see(page.getByRole("img", { name: "ts", exact: true }).locator("svg"));
     pc.say("pay", { type: "text", id: "code", at: Date.now(), text: `Some code:\n\n\`\`\`ts\n${code}\n\`\`\`` });
     pc.writes("pay", "And more of it");
     await see(page.getByText("And more of it"));

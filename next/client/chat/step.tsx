@@ -1,9 +1,9 @@
-import { Check, Circle, Copy, LoaderCircle, X } from "lucide-react";
-import { Fragment, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { Check, Circle, LoaderCircle, X } from "lucide-react";
+import { Fragment, type ReactNode, useContext, useRef, useState } from "react";
 import type { Detail } from "../../protocol/v1.ts";
 import { withoutPart } from "../box/files.ts";
 import { t } from "./words.ts";
-import { copy } from "../copy.ts";
+import { CopyButton } from "./code.tsx";
 import { Drawing, isDrawing } from "./drawing.tsx";
 import { BoxAddress } from "./markdown.tsx";
 import { more as words } from "./more-words.ts";
@@ -13,12 +13,6 @@ type Given = Detail["given"];
 /** Of an answer with more lines than this so many are shown. */
 const LONG = 30, HEAD = 20;
 const TEXT = "break-words whitespace-pre-wrap px-3 py-2";
-
-function CopyIt({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  useEffect(() => { if (!done) return; const timer = setTimeout(() => setDone(false), 1_500); return () => clearTimeout(timer); }, [done]);
-  return <button type="button" className="float-right mt-1 mr-1 ml-1 grid size-7 flex-none place-items-center rounded-sm text-dim hover:bg-hover touch:size-11" aria-label={done ? t.copied : t.copy} title={t.copy} onClick={() => void copy(text).then(setDone)}>{done ? <Check size={13} className="text-done" /> : <Copy size={13} />}</button>;
-}
 
 /** The file a step worked on, at the head of what it did there. */
 function File({ path, more = "" }: { path: string; more?: string }) {
@@ -31,7 +25,7 @@ function Folded({ many, size, children }: { many: number; /** All of it in lette
   const [open, setOpen] = useState(false), long = many > LONG || size > 6_000, box = useRef<HTMLDivElement>(null);
   const fold = (): void => { setOpen(!open); if (open) upTo(box.current!); };
   return <div ref={box} className="flow-root">{children(open || !long)}
-    {long && <button type="button" className="block min-h-8.5 w-full border-t border-line px-3 text-left font-mono text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : many > LONG ? t.allLines(many) : words.allSigns(size)}</button>}
+    {long && <button type="button" className="block min-h-8.5 w-full px-3 text-left font-sans text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : many > LONG ? t.allLines(many) : words.allSigns(size)}</button>}
   </div>;
 }
 /** A text by its lines, the first of them where it is long. */
@@ -39,7 +33,7 @@ function Long({ text, children }: { text: string; children?: ReactNode }) {
   const lines = text.replace(/\n+$/, "").split("\n");
   return <Folded many={lines.length} size={text.length}>{(open) => {
     const shown = open ? text : lines.slice(0, HEAD).join("\n").slice(0, 4_000);
-    return <><CopyIt text={text} /><pre className={isDrawing(shown) ? "overflow-x-auto overscroll-x-contain px-3 py-2" : TEXT}>{children}<Drawing text={shown} /></pre></>;
+    return <><CopyButton text={text} look="float-right mt-1 mr-1 ml-1" /><pre className={isDrawing(shown) ? "overflow-x-auto overscroll-x-contain px-3 py-2" : TEXT}>{children}<Drawing text={shown} /></pre></>;
   }}</Folded>;
 }
 
@@ -119,5 +113,5 @@ function given(input: Given, summary: string): { shown: ReactNode; change?: bool
 export function Step({ detail: { given: input, answer }, ok, summary }: { detail: Detail; ok: boolean | null; summary: string }) {
   const { shown, change } = given(input, summary), said = answer?.trim() && !(change && ok) ? answer : null;
   if (!shown && said === null) return <p className="px-3 pb-2 text-xs text-dim">{t.nothingMore}</p>;
-  return <div className="mb-2 divide-y divide-hair overflow-hidden rounded-md border border-hair-strong bg-code font-mono text-xs/normal">{shown}{said !== null && <Long text={said} />}</div>;
+  return <div className="mb-2 overflow-hidden rounded-lg bg-code font-mono text-xs/normal">{shown}{said !== null && <Long text={said} />}</div>;
 }

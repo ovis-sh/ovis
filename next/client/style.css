@@ -19,7 +19,7 @@
   --color-text: var(--text); --color-dim: var(--dim); --color-name: var(--name); --color-faint: var(--faint); --color-strong: var(--strong); --color-accent: var(--accent); --color-accent-soft: var(--accent-soft); --color-primary: var(--primary); --color-on-primary: var(--on-primary);
   --color-working: var(--working); --color-blocked: var(--blocked); --color-done: var(--done); --color-notice: var(--notice); --color-working-soft: var(--working-soft); --color-blocked-soft: var(--blocked-soft); --color-done-soft: var(--done-soft); --color-notice-soft: var(--notice-soft); --color-merged: var(--merged); --color-merged-soft: var(--merged-soft);
   --color-bubble: var(--bubble); --color-bubble-line: var(--bubble-line); --color-tab: var(--tab); --color-row: var(--row); --color-row-hover: var(--row-hover); --color-key: var(--key); --color-pill: var(--pill); --color-scrim: var(--scrim);
-  --color-code: var(--code); --color-code-head: var(--code-head); --color-code-word: var(--code-word);
+  --color-code: var(--code); --color-code-word: var(--code-word);
 }
 /* what Tailwind says in a layer, for the iPhones that know neither @layer nor @property */
 @supports (-webkit-hyphens: none) and (not (margin-trim: block)) {
@@ -79,7 +79,10 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 :where(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 ::placeholder { color: var(--dim); opacity: 1; }
 [data-theme="light"] .for-dark, [data-theme="dark"] .for-light { display: none; }
-.mark svg { display: block; width: 100%; height: 100%; }
+.mark svg, .kind svg { display: block; width: 100%; height: 100%; }
+/* the sign of what kind of file it is, as high as the words it stands before */
+.kind { display: inline-block; flex: none; width: 1.15em; height: 1.15em; vertical-align: -.2em; color: var(--dark); }
+[data-theme="light"] .kind { color: var(--light); }
 
 @keyframes spin { to { transform: rotate(1turn); } }
 /* What says that an agent works moves for hours: only see-through and place, which the browser does without the page, and in
@@ -118,6 +121,9 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 @media (pointer: coarse) { .row:not([data-over]) .foot:not(:focus-within) { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); } }
 /* what takes two cells of a terminal does so here */
 .wide { display: inline-block; width: 2ch; text-align: center; }
+
+/* on the ground of a message, code has that of the page */
+.me { --code: var(--panel); }
 
 /* what an agent writes: its elements come from the Markdown and carry no classes */
 .says { font-size: var(--chat-size); line-height: 1.65; }
