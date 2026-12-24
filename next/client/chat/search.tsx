@@ -2,6 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { LoaderCircle, User, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Finds, type Pane } from "../../protocol/v1.ts";
+import { handy, useBack } from "../back.ts";
 import { Mark, TOOL } from "../parts.tsx";
 import { fetch } from "../way.ts";
 import { timeOf } from "./foot.tsx";
@@ -75,6 +76,7 @@ export function Search({ at, conversation, agent, reveal, onClose }: { /** Where
   const says = going === "goes" ? more.loadsEarlier : going === "missing" ? more.notThere : going === "failed" ? more.earlierFailed
     : conversation === null ? more.noRecord : !wanted ? more.findsWhat : wanted.length < LEAST ? more.atLeast(LEAST) : !state || state === "looks" ? more.searching
     : state === "gone" ? more.conversationGone : state === "failed" ? more.searchFailed : state === "many" ? more.newestFinds(MOST) : finds.length === 0 ? more.noFinds : more.searchedAll;
+  useBack(() => onClose(false), handy());
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(false); }}>
       <Dialog.Portal>
