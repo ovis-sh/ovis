@@ -2,13 +2,14 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { IsolatedCore, coreFolder, stoppedCleanly } from "../../../scripts/test-hc.ts";
+import type { Entity } from "../../../next/protocol/v1.ts";
 import type { Machine } from "../../../packages/protocol/machines.ts";
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { createOvisClient, type OvisClient } from "../../../packages/sdk/index.ts";
 
 /**
  * What a launch through this server starts on a real runtime: the mode saved in Settings on the agent's command line, and
- * the project's Collie. This server's own process, a runtime of the test's own (Herdr 1, and herdr-core where
+ * the project's Collie; and what the new screens are told of terminals that were lost. This server's own process, a runtime of the test's own (Herdr 1, and herdr-core where
  * OVIS_TEST_HC_BIN names it), and stand-in agents that write down the arguments they were started with.
  */
 const HC = process.env["OVIS_TEST_HC_BIN"];
@@ -158,6 +159,29 @@ async function checkCollie(root: string, env: Record<string, string>, runtime: R
   expect(await collies()).toEqual([(await again.json() as { pane_id: string }).pane_id]);
 }
 
+/** What the new screens (next/) are told of this PC as they open. */
+async function pcAt(url: string): Promise<Entity & { kind: "pc" }> {
+  let told = "";
+  for await (const bytes of (await fetch(`${url}/v1/events`)).body!) {
+    told += new TextDecoder().decode(bytes);
+    const all = /^data: (\{"type":"all".*)\n\n/m.exec(told)?.[1];
+    if (all) return (JSON.parse(all) as { entities: Entity[] }).entities.find((entity) => entity.kind === "pc")!;
+  }
+  throw new Error("the server told nothing of this PC");
+}
+
+/** Ovis opens its terminals so that a shell comes back in the place of a lost program: herdr-core itself says nothing of the loss then. */
+async function checkLost(root: string, env: Record<string, string>, runtime: Record<string, string>): Promise<void> {
+  const { url } = await serve(root, { ...env, ...runtime });
+  const hc = (...args: string[]) => JSON.parse(Bun.spawnSync([HC!, ...args], { env: JSON.parse(runtime["OVIS_HC_ENV"]!) as Record<string, string>, stderr: "inherit" }).stdout.toString()) as Record<string, unknown>;
+  const { address, pid } = hc("run", "--bg", "--no-parent", "--keep", "sleep", "600") as { address: string; pid: number };
+  expect(await pcAt(url)).not.toHaveProperty("lost");
+  const begun = Date.now(), { holder } = hc("server", "status") as { holder: { pid: number } };
+  process.kill(holder.pid, "SIGKILL");
+  await until(() => { const now = hc("get", address); return (now["pid"] && now["pid"] !== pid && !now["reason"]) || undefined; }, "a shell in its place");
+  expect((await pcAt(url)).lost).toBeWithin(begun, Date.now() + 1);
+}
+
 type Check = typeof check;
 
 async function onCore(checked: Check): Promise<void> {
@@ -196,4 +220,8 @@ describe.skipIf(process.platform === "win32")("the saved launch mode on an SDK c
 describe.skipIf(process.platform === "win32")("a project's Collie", () => {
   it.skipIf(!HC)("is one agent, kept over a restart and ended with its process, on herdr-core", () => onCore(checkCollie), TEST_MS);
   it.skipIf(NO_HERDR)("is one agent, kept over a restart and ended with its process, on Herdr 1", () => onHerdr1(checkCollie), TEST_MS);
+});
+
+describe.skipIf(process.platform === "win32")("terminals that were lost while no page was open", () => {
+  it.skipIf(!HC)("are told of once somebody opens the new screens, though each has a shell again", () => onCore(checkLost), TEST_MS);
 });

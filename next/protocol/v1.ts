@@ -59,6 +59,10 @@ export const Pc = z.object({
   settings: z.optional(z.looseObject({})),
   /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
   pins: z.optional(z.array(Pin)),
+  /** The runtime's programs end with the last login of the account it runs under. `user`: that account, which has to be let linger for them to stay. */
+  logout: z.optional(z.object({ user: z.nullable(z.string()) })),
+  /** When its programs ended all at once last: what held them was killed, as Linux does where the memory is used up. */
+  lost: z.optional(time),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -612,30 +616,6 @@ export const TerminalWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("end"), why: z.enum(["exited", "gone", "taken"]) }),
 ]);
 export type TerminalWord = z.infer<typeof TerminalWord>;
-
-/**
- * POST /v1/panes/:pane/find: where the old lines of a terminal are kept by the runtime alone, it is asked for the next place
- * of a text in them, and brings that into view for everybody who looks. Without a capital in the text, capitals do not
- * count. A viewer that has the old lines itself (herdr-core) finds it there.
- *
- *   text      null: back to the newest line
- *   from      the place before, as it was told. null: from what shows
- *   columns   the width of the terminal, as its viewers were told
- */
-export const Find = z.object({
-  text: z.nullable(z.string().check(z.minLength(1), z.maxLength(1024))), to: z.enum(["up", "down"]), columns: cells,
-  from: z.nullable(z.object({ line: z.number(), index: z.number() })),
-});
-export type Find = z.infer<typeof Find>;
-const cell = z.object({ row: z.number(), col: z.number() });
-export const Found = z.object({
-  total: z.number(),
-  /** null where the text is nowhere. `number`: which one it is, from 1, the oldest. `start`, `end`: where its first and its last letter begin, in rows from the first one that shows. */
-  at: z.nullable(z.object({ number: z.number(), line: z.number(), index: z.number(), start: cell, end: cell })),
-  /** So many rows are further down. */
-  behind: z.number(),
-});
-export type Found = z.infer<typeof Found>;
 
 /**
  * What a viewer says there.

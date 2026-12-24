@@ -263,6 +263,17 @@ export class CompositionHelper {
     // Not finishReplacement(): this event precedes the edit a pending 229 diff waits for.
     this._finishReplacementComposition();
     this._commitInsert = commitInsert;
+    // Of a second space soon after the first a Mac makes a full stop and a space. Safari tells of that as a change of the
+    // first one, which stands there as U+00A0, before the key itself (229), which puts nothing in. A terminal gets the
+    // space that was pressed.
+    const { value, selectionStart, selectionEnd } = this._textarea;
+    if (this.platform.isMac && !this.platform.isTouch && ev.inputType === 'insertReplacementText' && ev.data === '. ' && /^\s$/.test(value.slice(selectionStart, selectionEnd))) {
+      ev.preventDefault();
+      // the first space stays selected for it, and the next letter would take its place
+      this._textarea.selectionStart = selectionEnd;
+      this.send(' ');
+      return;
+    }
     // Only a Hangul preedit or a dictation hypothesis starts this path. Paste, emoji and browsers
     // emitting real composition events retain their existing input handling. iPadOS puts two
     // syllables back at once when a final consonant moves on (\ub9dd + \u314f: \ub9c8\uc544).

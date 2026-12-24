@@ -6,7 +6,7 @@ import { type Page, type Pane, type Step, type Task, Work } from "../../protocol
 import { handy, useBack } from "../back.ts";
 import { within } from "../outbox.ts";
 import { StatusSign, useNarrow, useNow } from "../parts.tsx";
-import { settings } from "../settings.ts";
+import { chatSettings as settings } from "./settings.ts";
 import { Sheet } from "../sheet.tsx";
 import { fetch, HOME } from "../way.ts";
 import { since } from "../words.ts";
