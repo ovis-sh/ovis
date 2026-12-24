@@ -596,13 +596,14 @@ export const WAYS: Ways = {
     await open("/next/pane/count");
     const tells = (...all: string[]): Promise<void> => until(async () => JSON.stringify(await page.locator(".mine").getByRole("status").allTextContents()) === JSON.stringify(all));
     await write(page, "Count the bolts");
-    pc.change("count", { status: "working", since: Date.now() });
+    const at = Date.now();
+    pc.change("count", { status: "working", since: at });
     // a command is carried out at once
     for (const words of ["/status", "And the nuts", "And the screws"]) await write(page, words);
     await tells("", "", "", "2 messages wait their turn");
     // the next one is its own as soon as a turn ends, and between two it rests for a moment
     await page.evaluate(`{ globalThis.lines = []; new MutationObserver(() => lines.push([...document.querySelectorAll(".mine [role=status]")].at(-1)?.textContent)).observe(document.querySelector("[role=log]"), { subtree: true, childList: true, characterData: true }); }`);
-    pc.say("count", { type: "user", id: "bolts", at: Date.now(), text: "Count the bolts", files: [] }, { type: "text", id: "forty", at: Date.now(), text: "There are 40.", ends: true });
+    pc.say("count", { type: "user", id: "bolts", at, text: "Count the bolts", files: [] }, { type: "text", id: "forty", at: Date.now(), text: "There are 40.", ends: true });
     await tells("", "", "Waits its turn");
     pc.change("count", { status: "idle" });
     await Bun.sleep(500);

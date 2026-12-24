@@ -240,11 +240,11 @@ const DO = "min-h-8.5 px-2 font-medium text-accent touch:min-h-11";
 
 /** So long nothing is said of a message on its way: by then most have gone, and an agent at work has read them. */
 const WHILE_MS = 2_000;
-/** Whether it is a while since then. */
+/** Whether it is a while since then. Once it is, it stays so: what is told by it does not go for a moment because the first of several was read. */
 function useWhile(since: number): boolean {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => { const timer = setTimeout(() => setNow(since + WHILE_MS), Math.max(0, since + WHILE_MS - Date.now())); return () => clearTimeout(timer); }, [since]);
-  return now - since >= WHILE_MS;
+  const [over, setOver] = useState(() => Date.now() - since >= WHILE_MS);
+  useEffect(() => { const timer = setTimeout(() => setOver(true), since + WHILE_MS - Date.now()); return () => clearTimeout(timer); }, [since]);
+  return over;
 }
 /** What is to be told of a message, but for one that simply goes or went: only where that takes a while, and at the last of so many (`n`). */
 function newsOf(sent: Sent, n = 0): string | null {
