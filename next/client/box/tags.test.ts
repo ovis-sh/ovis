@@ -16,6 +16,8 @@ it("takes no tag for one that was never closed, or whose words were not", () => 
 
 it("leaves out what is no text of a page, and only that", () => {
   expect(read("a<!-- b -->c<style>d</style>e<SCRIPT src=x>f</SCRIPT >g<title>h")).toEqual(["aceg&lt;title>h"]);
+  // within a line Markdown gives each tag by itself
+  expect(read("<iframe src=\"x\">", "</iframe>", "<svg>", null, "</svg>", "<title>", null)).toEqual(["", "", "", null, "", "&lt;title>", null]);
   // Markdown gives the rest of a file with one of these that is not closed: that stands as it was written
   expect(read("<script> tags into the page.\n\n## The rest", "<!-- to do", "<pre>as it is</pre>")).toEqual([null, null, "<pre>as it is</pre>"]);
 });

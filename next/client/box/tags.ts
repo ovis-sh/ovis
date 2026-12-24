@@ -8,7 +8,8 @@ const OPEN = names("br hr img input source p li dt dd tr td th thead tbody tfoot
 /** A browser opens these again in each paragraph until they are closed. */
 const LOOKS = names("b big code em font i nobr s small strike strong tt u");
 /** These are gone with all that is in them, once they are closed. */
-const GONE = /<(?:(script|style|template|noscript|iframe|object|svg|math|select|textarea|title)\b[^<>]*>|!--)/y;
+const LEFT_OUT = "script style template noscript iframe object svg math select textarea title";
+const GONE = new RegExp(`<(?:(${LEFT_OUT.replaceAll(" ", "|")})\\b[^<>]*>|!--)`, "y"), OUT = names(LEFT_OUT);
 /** Of such a one that is not closed Markdown gives all that follows. */
 const TAKES_ALL = /^\s*<(?:(script|style|textarea|pre)\b|!--)/;
 const TAG = /<(\/?)([a-z][a-z\d]*)(?:\s+[a-z:@_][\w:@.-]*(?:\s*=\s*(?:"[^"<]*"|'[^'<]*'|[^\s"'=<>`]+))?)*\s*\/?>/y;
@@ -35,9 +36,10 @@ export function tagsOf(pieces: readonly (string | null)[]): (string[] | null)[] 
       // it is not further on either
       if (close) lacks.add(close);
       const [tag, end, name = ""] = TAG.exec(low) ?? [], n = made.length;
-      if (!tag || !KNOWN.has(name)) { made.push(WRITTEN); at += 1; continue; }
+      if (!tag || !(KNOWN.has(name) || OUT.has(name))) { made.push(WRITTEN); at += 1; continue; }
       const written = WRITTEN + piece.slice(at + 1, at += tag.length);
-      made.push(LOOKS.has(name) ? `<${end}${name}>` : `<${written.slice(WRITTEN.length)}`);
+      // within a line Markdown gives each tag by itself, and the words between two of them as its own
+      made.push(OUT.has(name) ? "" : LOOKS.has(name) ? `<${end}${name}>` : `<${written.slice(WRITTEN.length)}`);
       if (OPEN.has(name)) continue;
       if (!end) { if (waits.length < DEEPEST) waits.push({ name, asWritten: () => { made[n] = written; } }); else made[n] = written; continue; }
       const from = waits.findLastIndex((one) => one.name === name);
