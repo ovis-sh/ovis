@@ -21,7 +21,7 @@ import { List } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen } from "./screens/pane.tsx";
 import { recall, remember } from "./remember.ts";
-import { followTheme } from "./settings.ts";
+import { followTheme, settings } from "./settings.ts";
 import { language, t } from "./words.ts";
 import { view } from "./workspaces.ts";
 import "./style.css";
@@ -107,7 +107,7 @@ async function start(): Promise<void> {
   // somebody tapped an alert, which may be while this still starts
   navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith("/next/")) go(data.open); });
   const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open()]);
-  const all = new Pcs(before);
+  const all = new Pcs(before, settings.usage);
 
   let live = "";
   all.subscribe(() => {

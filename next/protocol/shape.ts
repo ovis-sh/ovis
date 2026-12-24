@@ -2,8 +2,8 @@ import type { Shape } from "./v1.ts";
 
 export const panesIn = (shape: Shape): string[] => "pane" in shape ? [shape.pane] : [...panesIn(shape.first), ...panesIn(shape.second)];
 
-/** No pane gets so little that nothing of it is seen. */
-export const fair = (share: number): number => Math.min(0.9, Math.max(0.1, share));
+/** No pane gets so little that nothing of it is seen, and half where nothing sensible was said. */
+export const fair = (share: number): number => Number.isFinite(share) ? Math.min(0.9, Math.max(0.1, share)) : 0.5;
 
 /** `shape` with another share for the split at the end of `path`: false for `first`, true for `second`. */
 export function shareAt(shape: Shape, [second, ...path]: readonly boolean[], share: number): Shape {

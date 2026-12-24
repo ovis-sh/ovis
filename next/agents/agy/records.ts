@@ -8,22 +8,34 @@ import { type Json, jsonlRecords, type Named, type Told } from "../jsonl.ts";
 
 const HOME = join(homedir(), ".gemini", "antigravity-cli"), BRAIN = join(HOME, "brain");
 
-/** The one herdr names, then the newest of all: Antigravity does not say in which folder a conversation was. */
-const of: Records["of"] = async ({ session }) => {
+/** The one herdr names, then this folder's by Antigravity's own list, then the newest of all: the list has a conversation only later. */
+const of: Records["of"] = async ({ session, folder }) => {
+  const here = inFolder(folder);
   const found = await Promise.all((await readdir(BRAIN).catch(() => [])).map(async (name) => {
     const path = join(BRAIN, name, ".system_generated", "logs", "transcript_full.jsonl");
-    return await stat(path).then(({ mtimeMs }) => ({ path, at: name === session ? Infinity : mtimeMs }), () => null);
+    return await stat(path).then(({ mtimeMs }) => ({ path, at: name === session ? Infinity : here.has(name) ? 1e15 + mtimeMs : mtimeMs }), () => null);
   }));
   return found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 40).map(({ path }) => path);
 };
+
+/** `file:` and the folder, in the list's words. */
+const folderIn = (uris: string | null): string | null => { const [uri] = JSON.parse(uris || "[]") as string[]; return uri?.startsWith("file:") ? fileURLToPath(uri) : null; };
+
+function inFolder(folder: string): Set<string> {
+  try {
+    using list = new Database(join(HOME, "conversation_summaries.db"), { readonly: true });
+    const rows = list.query<{ id: string; uris: string | null }, []>("SELECT conversation_id AS id, workspace_uris AS uris FROM conversation_summaries").all();
+    return new Set(rows.filter(({ uris }) => folderIn(uris) === folder).map(({ id }) => id));
+  } catch { return new Set(); /* no such list yet */ }
+}
 
 /** Its folder is only in Antigravity's own list, which it writes later than the conversation. */
 function about(record: string): Named | null {
   const resume = basename(join(record, "../../.."));
   using list = new Database(join(HOME, "conversation_summaries.db"), { readonly: true });
   const row = list.query<{ title: string | null; uris: string | null }, [string]>("SELECT title, workspace_uris AS uris FROM conversation_summaries WHERE conversation_id = ?").get(resume);
-  const [uri] = JSON.parse(row?.uris || "[]") as string[];
-  return uri?.startsWith("file:") ? { resume, folder: fileURLToPath(uri), title: row!.title } : null;
+  const folder = folderIn(row?.uris ?? null);
+  return folder === null ? null : { resume, folder, title: row!.title };
 }
 
 /** Each line is a step. The answers to a step's calls are the steps right after it, in the order of the calls. */

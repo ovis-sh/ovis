@@ -138,9 +138,9 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     // asked for its colours, herdr leaves a program's wheel alone: for the bare text it turns the wheel of an idle agent, in front of whoever looks
     history: async (pane, lines) => Bun.stripANSI(await text(pane, { source: "recent_unwrapped", format: "ansi", strip_ansi: false, lines })),
-    async type(pane_id, input) {
-      if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] });
-      else await ask("pane.send_text", { pane_id, text: "command" in input ? `${input.command}\r` : pasted(input.text) });
+    async type(pane_id, input, access) {
+      if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] }, access);
+      else await ask("pane.send_text", { pane_id, text: "command" in input ? `${input.command}\r` : pasted(input.text) }, access);
     },
     async running(pane) {
       const [{ foreground_cwd, cwd, agent_session }, { running }] = await Promise.all([info(pane), processes(pane)]);
