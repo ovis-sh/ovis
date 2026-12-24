@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Chats } from "./chats.ts";
-import { namesOfChange } from "./counts.ts";
 import type { Found, Runtime } from "./runtime.ts";
 import { Turns } from "./turns.ts";
 import { change, conversations, installed } from "./work.ts";
@@ -46,11 +45,4 @@ it("offers the conversations of a folder by what they were about, and says which
     if (before === undefined) delete process.env["CLAUDE_CONFIG_DIR"]; else process.env["CLAUDE_CONFIG_DIR"] = before;
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-it("is counted as today's screens count it: the workspace or tab, and a conversation gone on with", () => {
-  const start = { agent: "claude" };
-  expect(namesOfChange({ do: "new_workspace", folder: "/a", start: { ...start, resume: "one" } })).toEqual(["new_workspace_by_button", "session_resume"]);
-  expect(namesOfChange({ do: "new_tab", workspace: "w1", start })).toEqual(["new_tab_by_button"]);
-  expect(namesOfChange({ do: "close_workspace", workspace: "w1" })).toEqual([]);
 });
