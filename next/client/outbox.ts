@@ -178,7 +178,7 @@ export const stops = new Map<string, string>();
 /** Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called when it surely did not arrive, `far` as its files do. */
 async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void, far: (percent: number | undefined) => void): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
-  const files = what.kind === "message" ? what.files : [], all = files.reduce((sum, { file }) => sum + file.size, 0);
+  const files = what.kind === "message" ? what.files : [], all = files.reduce((sum, { file }) => sum + file.size, 0) || 1;
   let before = 0;
   for (const [i, attached] of files.entries()) {
     if (attached.path === undefined) {

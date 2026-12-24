@@ -253,7 +253,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     if (files.length === 0 || !box) return;
     if (shown.question !== null) return box.note(t.asksSecret);
     box.note(t.uploading, true);
-    const all = files.reduce((sum, { size }) => sum + size, 0), sent = files.map(() => 0);
+    const all = files.reduce((sum, { size }) => sum + size, 0) || 1, sent = files.map(() => 0);
     try {
       const paths = await Promise.all(files.map(async (file, i) => {
         const path = await uploaded(at, { name: file.name, file }, uuid(), () => true, (now) => {
