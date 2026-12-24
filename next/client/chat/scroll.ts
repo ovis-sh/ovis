@@ -42,7 +42,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   /** The place somebody left whose row is not here yet: the PC may tell of it in a moment. */
   const left = useRef<Place & { when: number } | null>(null);
 
-  const hold = useCallback((): void => {
+  /** `scrolled`: by somebody, who left it here. Where only the window or a line in it became another size they did not. */
+  const hold = useCallback((scrolled = true): void => {
     const box = scroller.current, rows = content.current;
     if (!box || !rows) return;
     const end = box.scrollTop > -NEAR;
@@ -51,7 +52,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const edge = box.getBoundingClientRect().top, row = end ? undefined : firstBelow(rows.children, edge), top = row ? topOf(row) : 0;
     held.current = row ? { row, top, at: box.scrollTop, last: lastOf(box) } : null;
     const id = row instanceof HTMLElement ? row.dataset["id"] : undefined;
-    if (key !== null) if (id) leave(key, { row: id, below: top - topOf(box) }); else places.delete(key);
+    if (key !== null) if (!id) places.delete(key); else if (scrolled || !places.has(key)) leave(key, { row: id, below: top - topOf(box) });
   }, [scroller, content, key, setAtEnd]);
 
   const stand = useCallback(({ row: id, below }: Place): boolean => {
@@ -110,7 +111,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     let told = false;
     const sizes = new ResizeObserver((changed) => {
       // the box itself: a keyboard came or went, and what is on the screen now is the new place. At first it tells of both, and nothing came
-      if (told && changed.some(({ target }) => target === box)) hold(); else settle();
+      if (told && changed.some(({ target }) => target === box)) hold(false); else settle();
       told = true;
     });
     sizes.observe(rows);

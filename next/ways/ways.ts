@@ -1408,10 +1408,12 @@ export const WAYS: Ways = {
     await see(page.getByText("Line 119."));
     // the first of what comes at once, and with that the older ones are read
     await page.getByText("Line 75.").evaluate((line) => line.scrollIntoView());
-    const line = page.getByText("Line 40.", { exact: true });
-    await line.waitFor({ state: "attached" });
-    await line.evaluate((line) => line.scrollIntoView());
-    const at = await rest(line);
+    const left = page.getByText("Line 40.", { exact: true });
+    await left.waitFor({ state: "attached" });
+    await left.evaluate((line) => line.scrollIntoView());
+    // one on the screen: of those above it WebKit only guesses how high they are
+    const line = page.getByText("Line 46.", { exact: true }), at = await rest(line);
+    ok(await inView(line));
     await page.reload();
     await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
     // who went to the end is there again
