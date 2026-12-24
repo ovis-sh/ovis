@@ -1,9 +1,11 @@
 import { Dialog } from "@base-ui/react/dialog";
+import { handy, useBack } from "./back.ts";
 import { t } from "./words.ts";
 
 /** Asks for the new name of something that has no place of its own to write it in. `empty`: without one it goes by the name it has by itself. `most`: so many letters it takes. */
 export function Rename({ title, label, save, name, empty = false, most = 200, onName, onClose }: { title: string; label: string; save: string; name: string; empty?: boolean; most?: number; onName: (name: string) => void; onClose: () => void }) {
   const button = "min-h-9 rounded-md px-4 text-sm font-medium touch:min-h-11";
+  useBack(onClose, handy());
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
       <Dialog.Portal>
