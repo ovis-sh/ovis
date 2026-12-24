@@ -53,10 +53,10 @@ it("tells the new last words of an agent that worked while nobody was there, and
 describe("an agent that ends its turn while a command it started goes on", () => {
   const start = Date.now(), running = "2.1.357-background-119.ansi", over = "2.1.311-suggestion-119.ansi", dialog = "2.1.354-model.ansi";
   /** What the list tells `seconds` after the turn's end, with this on the screen; the record is as it says. */
-  function follow(record: { background: boolean }): (seconds: number, recording: string, status?: Pane["status"], mark?: string) => Promise<Pane> {
+  function follow(record: { background?: boolean; wakes?: number }, broken = () => false): (seconds: number, recording: string, status?: Pane["status"], mark?: string) => Promise<Pane> {
     let screen = "";
     const entries = [{ ...asked, at: start }, { ...said, at: start }];
-    const rests = new Rests({ screen: async () => screen } as unknown as Runtime, { last: async () => ({ entries, ...record }) } as unknown as Chats);
+    const rests = new Rests({ screen: async () => { if (broken()) throw new Error("Not now"); return screen; } } as unknown as Runtime, { last: async () => ({ entries, ...record }) } as unknown as Chats);
     return async (seconds, recording, status = "done", mark = "2") => {
       setSystemTime(start + seconds * 1_000);
       screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings", recording)).text();
@@ -74,6 +74,17 @@ describe("an agent that ends its turn while a command it started goes on", () =>
     // also while a dialog covers what tells it, and where nobody asked for a minute, in which the command ended
     for (const [second, screen] of [[5, running], [20, dialog], [40, dialog], [100, over], [109, over]] as const) expect((await after(second, screen)).background).toBe(true);
     expect((await after(110, over, "working", "3")).background).toBeUndefined();
+
+    const covered = follow({ background: true });
+    await covered(-5, over, "working", "1");
+    for (let second = 0; second < 30; second++) expect((await covered(second, dialog)).background).toBe(true);
+  });
+
+  it("has not finished while it is to go on by itself at a time it set", async () => {
+    const after = follow({ wakes: start + 1_200_000 });
+    await after(-5, over, "working", "1");
+    for (const second of [0, 5, 1_200, 1_209]) expect((await after(second, over)).background).toBe(true);
+    expect((await after(1_210, over)).status).toBe("done");
   });
 
   it("has finished when nothing follows the command's end, and when half an hour has brought none", async () => {
@@ -85,8 +96,14 @@ describe("an agent that ends its turn while a command it started goes on", () =>
     after = follow({ background: true });
     await after(0, running);
     for (let second = 5; second < 1_800; second += 5) expect((await after(second, running)).background).toBe(true);
-    await after(1_800, running);
-    expect((await after(1_801, running)).status).toBe("done");
+    expect((await after(1_800, running)).status).toBe("done");
+
+    let broken = false;
+    after = follow({ background: true }, () => broken);
+    for (let second = 0; second < 20; second++) await after(second, running);
+    broken = true;
+    expect((await after(1_799, running)).background).toBe(true);
+    expect((await after(1_800, running)).status).toBe("done");
   });
 
   it("has finished where only what an earlier turn started goes on", async () => {
@@ -96,6 +113,13 @@ describe("an agent that ends its turn while a command it started goes on", () =>
     record.background = false;
     await after(2, running, "working", "3");
     expect(await after(3, running, "done", "4")).toMatchObject({ status: "done", said: "Done: see the test" });
+
+    // also where the command of this one ended meanwhile
+    const both = { background: true }, later = follow(both);
+    for (let second = 0; second < 9; second++) expect((await later(second, running)).background).toBe(true);
+    both.background = false;
+    for (let second = 9; second < 19; second++) expect((await later(second, running)).background).toBe(true);
+    expect(await later(20, running)).toMatchObject({ status: "done", said: "Done: see the test" });
   });
 });
 

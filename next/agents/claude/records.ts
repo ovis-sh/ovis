@@ -41,8 +41,7 @@ function tell(line: Json): Told[] {
     const tagged = (tag: string): string | undefined => new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`).exec(text)?.[1];
     if (origin?.["kind"] === "task-notification" || (!origin && text.startsWith("<task-notification>"))) {
       // a watch also tells what it sees, without a status, and goes on
-      const call = tagged("status") && tagged("tool-use-id");
-      return [...note(tagged("summary")), ...call ? [{ type: "ended" as const, call }] : []];
+      return [...note(tagged("summary")), ...tagged("status") ? over(tagged("task-id")) : []];
     }
     if (origin?.["kind"] === "peer") return note(origin["body"] ?? text);
     if (line["isMeta"]) return [];
@@ -62,10 +61,10 @@ function tell(line: Json): Told[] {
       // a picture without a word is a message too
       if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) return said(textOf(blocks), line["origin"]);
       return blocks.flatMap((block): Told[] => block["type"] === "tool_result"
-        ? [{ type: "answer", call: block["tool_use_id"], ok: block["is_error"] !== true, text: textOf(block["content"]), background: goesOn(line["toolUseResult"]) }]
+        ? [{ type: "answer", call: block["tool_use_id"], ok: block["is_error"] !== true, text: textOf(block["content"]), background: startedBy(line["toolUseResult"]) }, ...changedBy(line["toolUseResult"])]
         : block["type"] === "text" ? said(block["text"], line["origin"]) : []);
     // a message that was sent while Claude worked
-    case "attachment": return line["attachment"]?.type === "queued_command" ? said(textOf(line["attachment"].prompt), line["attachment"].origin) : [];
+    case "attachment": return line["attachment"]?.type === "queued_command" ? said(textOf(line["attachment"].prompt), line["attachment"].origin).map((told) => told.type === "user" ? { ...told, during: true } : told) : [];
     case "assistant": return blocks.flatMap((block): Told[] => {
       if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {} }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
@@ -79,8 +78,13 @@ function tell(line: Json): Told[] {
   }
 }
 
-/** Whether a tool's result is that something was started and goes on: a command, a watch, a subagent or a workflow. */
-const goesOn = (result: Json | undefined): boolean => result?.["backgroundTaskId"] !== undefined || result?.["persistent"] !== undefined || result?.["status"] === "async_launched";
+/** What a tool started that goes on: a command, a watch, a subagent or a workflow. */
+const startedBy = (result: Json | undefined): string | undefined =>
+  result?.["backgroundTaskId"] ?? (result?.["persistent"] !== undefined || result?.["status"] === "async_launched" ? result["taskId"] ?? result["agentId"] : undefined);
+const over = (background: unknown): Told[] => typeof background === "string" ? [{ type: "ended", background }] : [];
+/** What a tool stopped, or when it lets Claude go on by itself: 0 where no more. */
+const changedBy = (result: Json | undefined): Told[] =>
+  [...over(result?.["task_id"] ?? result?.["shell_id"]), ...typeof result?.["scheduledFor"] === "number" ? [{ type: "wakes" as const, at: result["scheduledFor"] }] : []];
 
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map((block) => block.type === "text" ? block.text : `[${block.type}]`).join("\n") : "";

@@ -9,11 +9,14 @@ type Tool = Extract<Entry, { type: "tool" }>;
 
 /** What one line of a record tells: an entry, a call of a tool, or the answer to an earlier call. */
 export type Told =
-  | Without<Exclude<Entry, Tool>, "id">
+  // `during`: the turn that works got it on its way, and it begins none
+  | Without<Exclude<Entry, Tool>, "id"> & { during?: true }
   | { type: "call"; call: string; at: number | null; name: string; input: Json }
-  /** `background`: what it started goes on, until it is told as `ended`. */
-  | { type: "answer"; call: string; ok: boolean | null; text: string; background?: boolean }
-  | { type: "ended"; call: string };
+  /** `background`: it started this, which goes on until it is told as `ended`. */
+  | { type: "answer"; call: string; ok: boolean | null; text: string; background?: string | undefined }
+  | { type: "ended"; background: string }
+  /** It goes on by itself at this time. */
+  | { type: "wakes"; at: number };
 
 /**
  * Where a line stands in its conversation, for programs that go back to an earlier message and on from there in the same
@@ -104,7 +107,7 @@ export const givenOf = (input: Json): string => Object.entries(input).map(([key,
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number): Stretch {
   const entries: Entry[] = [], shown: string[] = [];
   const open = new Map<string, { entry: Tool; line: number }>(), background = new Set<string>();
-  let begins = before === null, atWork = false;
+  let begins = before === null, wakes = 0;
   for (const line of lines) {
     for (const [index, item] of tell(line.value).entries()) {
       const id = `${line.at}.${index}`;
@@ -112,31 +115,32 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         const asked = open.get(item.call);
         if (asked) asked.entry.ok = item.ok;
         open.delete(item.call);
-        if (item.background) background.add(item.call);
-        atWork = true;
+        if (item.background) background.add(item.background);
       } else if (item.type === "ended") {
-        background.delete(item.call);
+        background.delete(item.background);
+      } else if (item.type === "wakes") {
+        wakes = item.at;
       } else if (item.type === "call") {
         const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };
         entries.push(entry);
         open.set(item.call, { entry, line: line.at });
         shown.push(shownOf(item.input) ?? "");
       } else {
-        entries.push({ id, ...item });
-        if (item.type === "user" || item.type === "text") shown.push(...item.text.split("\n"));
-        if (item.type === "text") atWork = false;
-        if (item.type !== "user") continue;
+        const { during, ...entry } = item;
+        entries.push({ id, ...entry });
+        if (entry.type === "user" || entry.type === "text") shown.push(...entry.text.split("\n"));
+        if (entry.type !== "user") continue;
         // a call that a message follows was given up
         open.clear();
-        // what follows a tool's answer was sent while the agent worked, and begins no turn
-        if (atWork) continue;
+        if (during) continue;
         background.clear();
+        wakes = 0;
         begins = true;
       }
     }
   }
   const waiting = Math.min(end, ...[...open.values()].map(({ line }) => line));
-  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...(background.size > 0 || !begins) && { background: true } };
+  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...(background.size > 0 || !begins) && { background: true }, ...wakes > 0 && { wakes } };
 }
 
 export function jsonlRecords({ of, tell: told, place: placed = () => null }: {

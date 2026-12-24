@@ -122,4 +122,6 @@ export interface Stretch {
   after: string;
   /** Something that its last turn started in the background goes on; or may, where these entries do not go back to the turn's beginning. */
   background?: true;
+  /** When it goes on by itself, as its last turn set. */
+  wakes?: number;
 }

@@ -1,5 +1,5 @@
-import { expect, it } from "bun:test";
-import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { afterAll, expect, it } from "bun:test";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../protocol/v1.ts";
@@ -18,8 +18,10 @@ function line(value: Json, parent: string | null = `${written}`): string {
 const said = (text: string, type = "user"): Json => ({ type, at: null, text, files: [] });
 const call = (name: string): Json => ({ type: "call", at: null, call: name, name, input: { command: `run ${name}\nand more` } });
 const answer = (name: string, text = "done"): Json => ({ type: "answer", call: name, ok: true, text });
+const folder = mkdtempSync(join(tmpdir(), "jsonl-"));
+afterAll(() => rmSync(folder, { recursive: true }));
 function record(...lines: string[]): string {
-  const file = join(mkdtempSync(join(tmpdir(), "jsonl-")), "record.jsonl");
+  const file = join(folder, `${written}.jsonl`);
   writeFileSync(file, lines.join(""));
   return file;
 }
@@ -86,12 +88,12 @@ it("goes back to the beginning, to a message far above, and to one on a way that
 });
 
 it("knows what its last turn started in the background and has not ended, and that it may be more where its beginning is too far back", async () => {
-  const starts = (name: string): string[] => [line(call(name)), line({ ...answer(name), background: true })], ended = (name: string): string => line({ type: "ended", call: name }), done = (): string => line(said("done", "text"));
+  const starts = (name: string): string[] => [line(call(name)), line({ ...answer(name), background: name })], ended = (name: string): string => line({ type: "ended", background: name }), done = (): string => line(said("done", "text"));
   const goesOn = async (...lines: string[]): Promise<boolean> => (await records.read(record(...lines)))!.background === true;
   expect(await goesOn(line(said("go")), ...starts("suite"), done())).toBe(true);
   expect(await goesOn(line(said("go")), ...starts("suite"), done(), ended("suite"), done())).toBe(false);
-  // a message sent while it worked begins no turn, one sent after it does
-  expect(await goesOn(line(said("go")), ...starts("suite"), line(said("and the docs")), done())).toBe(true);
+  // a message that the turn got on its way begins none, also after its words; one sent after it does
+  expect(await goesOn(line(said("go")), ...starts("suite"), done(), line({ ...said("and the docs"), during: true }), done())).toBe(true);
   expect(await goesOn(line(said("go")), ...starts("server"), done(), line(said("and the docs")), ...starts("suite"), done(), ended("suite"), done())).toBe(false);
   const wide = Array.from({ length: 300 }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, "x".repeat(9_000)))]).flat();
   expect(await goesOn(line(said("go")), ...wide, done())).toBe(true);

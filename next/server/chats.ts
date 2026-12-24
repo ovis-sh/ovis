@@ -62,7 +62,7 @@ export class Chats {
   }
 
   /** The end of its record; no entries where no record agrees with its terminal, which leaves open what runs in the background. */
-  async last(pane: string): Promise<Pick<Stretch, "entries" | "background">> {
+  async last(pane: string): Promise<Pick<Stretch, "entries" | "background" | "wakes">> {
     const { chat } = await this.find(pane);
     return chat ? (await chat.records.read(chat.record))! : { entries: [], background: true };
   }
