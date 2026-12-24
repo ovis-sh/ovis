@@ -12,7 +12,7 @@ import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, PASTED, type Sent, stops, uuid } from "./outbox.ts";
 import { shortOf, TOOL } from "./parts.tsx";
 import { isTaken, oldPane, recall, unsentIn } from "./remember.ts";
-import { fitting, numberedPictures } from "./photo.ts";
+import { fitting, isPhoto, numberedPictures } from "./photo.ts";
 import { settings } from "./settings.ts";
 import { shows, use, used } from "./used.ts";
 import { fetch, isOwn, today } from "./way.ts";
@@ -80,7 +80,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   /** Why what was typed to a question went nowhere. */
   const [refused, setRefused] = useState<string | null>(null);
   const empty = !draft.text.trim() && draft.files.length === 0;
-  const comments = useComments(draftKey), passage = usePassage(), shots = useShots(draft.files.some(isPicture)), going = useGoing(pane.agent !== null);
+  const comments = useComments(draftKey), passage = usePassage(), shots = useShots(draft.files.some((file) => isPicture(file) || isPhoto(file))), going = useGoing(pane.agent !== null);
   // none goes before somebody could see that it waits
   const waiting = (text: string) => asked || !passage ? [] : goWith(draftKey, text), carried = waiting(draft.text), nothing = empty && carried.length === 0;
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
@@ -345,6 +345,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
         {draft.files.length > 0 && <ul className="flex flex-wrap gap-1.5 px-3 pt-3">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs">{shots && isPicture(file) ? <shots.Thumb file={file} /> : <FileIcon size={14} className="flex-none text-dim" />}{numbers[i] && <b className="flex-none font-medium text-strong">{t.image(numbers[i])}</b>}<span className="truncate">{file.name}</span>
           {PASTED.test(file.name) && <button type="button" className="min-h-8 flex-none rounded-sm px-1 text-accent touch:min-h-10" aria-label={`${t.asText}: ${file.name}`} onClick={() => void unfold(file)}>{t.asText}</button>}
           <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}</ul>}
+        {shots && <shots.Unchanged files={draft.files} />}
         <textarea ref={box} rows={1} maxLength={MOST} placeholder={suggestion && empty && !asked ? suggestion : hint} aria-label={hint} className="block max-h-[40vh] min-h-11 w-full resize-none overflow-x-hidden bg-transparent px-4 pt-4 pb-1 text-[length:max(11px,var(--chat-size))]/normal text-strong outline-none [field-sizing:content] touch:px-3 touch:pt-3 touch:pb-0 touch:text-[length:max(16px,var(--chat-size))]"
           enterKeyHint={settings.enterSends ? "send" : "enter"} autoCapitalize="sentences" role="combobox" aria-expanded={menu.length > 0} aria-controls="commands"
           onChange={(event) => { write(event.target.value); setCaret(event.target.selectionStart); }} onSelect={(event) => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} onPaste={onPaste}

@@ -40,6 +40,8 @@ export class ScriptedPc {
   readonly pictures = new Map<string, string>();
   /** A save is answered only after this. */
   saving: Promise<void> = Promise.resolve();
+  /** What is in a file goes out no sooner than this. */
+  reading: Promise<void> = Promise.resolve();
   /** The same for a new file or folder, and how many were asked for. */
   making: Promise<void> = Promise.resolve();
   /** Folders in which it makes nothing. */
@@ -373,6 +375,7 @@ export class ScriptedPc {
       await this.saving;
       return new Response(null, { status: 204, headers: { etag: tag(this.files.get(path)!) } });
     }
+    await this.reading;
     return new Response(text, { headers: { "content-type": path.endsWith(".svg") ? "image/svg+xml" : "text/plain; charset=utf-8", etag: tag(text), allow: "GET, PUT" } });
   }
 

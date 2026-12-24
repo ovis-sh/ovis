@@ -1,4 +1,5 @@
 import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { isPhoto, photo } from "../photo.ts";
 import { address } from "../way.ts";
 import { Live } from "./markdown.tsx";
 import { more } from "./more-words.ts";
@@ -26,12 +27,12 @@ function useSource(url: string, live: boolean): string | null {
 }
 
 /** One picture; a press shows it over the whole window. `children` stand there where the browser cannot draw it. */
-export function Shot({ url, label, look, children }: { url: string; label: string; look: string; children?: ReactNode }) {
+export function Shot({ url, label, look, room = "", children }: { url: string; label: string; look: string; room?: string; children?: ReactNode }) {
   const [at, setAt] = useState<Point | null>(null), [broken, setBroken] = useState(""), live = useContext(Live), src = useSource(url, live);
   useEffect(() => { if (live) setBroken(""); }, [live]);
   if (broken === url) return <>{children}</>;
   return <>
-    <button type="button" aria-label={label || more.picture} className="max-w-full min-w-11 cursor-zoom-in overflow-hidden rounded-md border border-hair-strong bg-raised align-top hover:border-line-strong"
+    <button type="button" aria-label={label || more.picture} className={`${room} max-w-full min-w-11 cursor-zoom-in overflow-hidden rounded-md border border-hair-strong bg-raised align-top hover:border-line-strong`}
       onClick={({ clientX, clientY, currentTarget }) => { const { left, top, width, height } = currentTarget.getBoundingClientRect(); setAt(clientX ? { x: (clientX - left) / width, y: (clientY - top) / height } : { x: .5, y: 0 }); }}>
       {src && <img loading="lazy" src={src} alt="" draggable={false} className={look} onError={() => setBroken(url)} />}
     </button>
@@ -39,11 +40,12 @@ export function Shot({ url, label, look, children }: { url: string; label: strin
   </>;
 }
 
-/** The pictures of a message, or those a tool answered with. */
-export function Shots({ urls, names = [] }: { urls: readonly string[]; names?: readonly string[] }) {
+/** The pictures of a message, or those a tool answered with. `tiles`: several are of one size, so their room is there before anybody knows how wide they are. */
+export function Shots({ urls, names = [], tiles = false }: { urls: readonly string[]; names?: readonly string[]; tiles?: boolean }) {
+  const even = tiles && urls.length > 1;
   return <>{urls.map((url, i) => {
     const label = names[i] ?? more.pictureOf(i + 1, urls.length);
-    return <Shot key={i} url={url} label={label} look="h-36 w-auto min-w-11 max-w-full object-cover object-top"><span className="self-end rounded-sm bg-raised px-2 py-px text-xs text-dim">{label}</span></Shot>;
+    return <Shot key={i} url={url} label={label} room={even ? "size-36" : ""} look={even ? "size-full object-cover" : "h-36 w-auto min-w-11 max-w-full object-cover object-top"}><span className="self-end rounded-sm bg-raised px-2 py-px text-xs text-dim">{label}</span></Shot>;
   })}</>;
 }
 
@@ -58,6 +60,16 @@ function useUrls(files: readonly Blob[]): readonly string[] {
   return urls;
 }
 /** The pictures of a message that is on its way. */
-export const Leaving = ({ files }: { files: readonly { name: string; file: Blob }[] }) => <Shots urls={useUrls(useMemo(() => files.map(({ file }) => file), [files]))} names={files.map(({ name }) => name)} />;
+export const Leaving = ({ files }: { files: readonly { name: string; file: Blob }[] }) => <Shots urls={useUrls(useMemo(() => files.map(({ file }) => file), [files]))} names={files.map(({ name }) => name)} tiles />;
 /** One that waits in the box to be sent. */
 export const Thumb = ({ file }: { file: Blob }) => <img src={useUrls(useMemo(() => [file], [file]))[0]} alt="" className="-ml-1 size-8 flex-none rounded-sm object-cover" />;
+/** Which of the photos in the box go as they are, since this browser cannot draw them: so an iPhone's outside Safari. */
+export function Unchanged({ files }: { files: readonly File[] }) {
+  const [names, setNames] = useState("");
+  useEffect(() => {
+    let over = false;
+    void Promise.all(files.filter(isPhoto).map(async (file) => await photo(file) === file ? [file.name] : [])).then((all) => { if (!over) setNames(all.flat().join(", ")); });
+    return () => { over = true; };
+  }, [files]);
+  return names === "" ? null : <p className="px-4 pt-2 text-xs text-dim" role="status">{more.unchanged(names)}</p>;
+}

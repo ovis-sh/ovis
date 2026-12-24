@@ -11,8 +11,9 @@ import { useNow } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { spent } from "../words.ts";
 import { t } from "./words.ts";
+import { attachedIn, sentAs } from "./attached.ts";
 import { BoxAddress } from "./linked.tsx";
-import { Markdown } from "./markdown.tsx";
+import { Markdown, PictureAddress } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
 import type { ChatReader } from "./reader.ts";
 import { isPicture, type Kind, kindOf, type Row } from "./rows.ts";
@@ -44,12 +45,7 @@ function RowIn({ row, live = null, reader, act }: RowProps) {
   if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} act={act} />;
   const { entry } = row;
   switch (entry.type) {
-    case "user": return <>
-      <Pictures of={entry} reader={reader} look="justify-end" />
-      {(entry.text !== "" || !entry.pictures) && <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
-        <div className={`${BUBBLE} m-0 min-w-0`}><Said text={entry.text} /><Files names={entry.files} /></div><Foot text={entry.text} at={entry.at} own />
-      </div>}
-    </>;
+    case "user": return <Mine entry={entry} reader={reader} />;
     case "text": return <>{entry.text !== "" && <div className="says"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
     case "note": return <NoteRow note={entry} />;
     case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
@@ -57,6 +53,18 @@ function RowIn({ row, live = null, reader, act }: RowProps) {
 }
 
 type Reader = Pick<ChatReader, "detail" | "picture">;
+
+/** What somebody said. The pictures they sent along stand over it as they did on their way, the other files under it. */
+function Mine({ entry, reader }: { entry: Extract<Entry, { type: "user" }>; reader: Reader }) {
+  const { words, files } = attachedIn(entry.text), address = useContext(PictureAddress), pictures = files.filter((file) => address(file)), others = files.filter((file) => !address(file)), shots = useShots(pictures.length > 0);
+  return <>
+    <Pictures of={entry} reader={reader} look="justify-end" />
+    {pictures.length > 0 && <div className={`${SHOTS} justify-end`}>{shots ? <shots.Shots urls={pictures.map((file) => address(file)!)} names={pictures.map(sentAs)} tiles /> : pictures.length > 1 && pictures.map((file) => <i key={file} className="size-36" />)}</div>}
+    {(words !== "" || others.length > 0 || !(entry.pictures || pictures.length > 0)) && <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
+      <div className={`${BUBBLE} m-0 min-w-0`}><Said text={words} /><Files names={entry.files} /><Files names={others} called={sentAs} open /></div><Foot text={words} at={entry.at} own />
+    </div>}
+  </>;
+}
 
 const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx")), useStep = later(() => import("./step.tsx"));
 const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly { name: string; file: Blob }[] = [];
@@ -105,13 +113,13 @@ function same(a: Row, b: Row): boolean {
 
 /** So many files stand on their line; a press shows the others. */
 const FEW = 3;
-/** Files by their names, or their whole paths; with `open` a press on one shows it. */
-function Files({ names, of = {}, open = false }: { names: readonly string[]; of?: { added?: string[] | undefined; deleted?: string[] | undefined }; open?: boolean }) {
+/** Files by their names, or as they are `called`; with `open` a press on one shows it. */
+function Files({ names, of = {}, open = false, called = nameOf }: { names: readonly string[]; of?: { added?: string[] | undefined; deleted?: string[] | undefined }; open?: boolean; called?: (name: string) => string }) {
   const [all, setAll] = useState(false), more = open && !all ? names.length - FEW : 0;
   const address = useContext(BoxAddress), look = "max-w-52 truncate rounded-sm bg-raised px-2 py-px font-mono text-xs/4.5 text-text";
   return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{(more > 0 ? names.slice(0, FEW) : names).map((name, i) => {
     const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [];
-    const said = <>{letter && <b className={`mr-1 font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}{nameOf(name)}</>;
+    const said = <>{letter && <b className={`mr-1 font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}{called(name)}</>;
     return file !== null ? <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={file} title={name}>{said}</a> : <span key={i} className={look} title={open ? name : undefined}>{said}</span>;
   })}{more > 0 && <button type="button" className={`${look} hover:bg-hover hover:text-strong touch:py-2`} aria-label={`${t.showMore} +${more}`} aria-expanded={false} onClick={() => setAll(true)}>+{more}</button>}</span>;
 }

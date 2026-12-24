@@ -11,7 +11,7 @@ import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { openedIn } from "../outbox.ts";
 import { linkTo, pcOf } from "../pcs.ts";
-import { fitting, photo } from "../photo.ts";
+import { fitting, isPhoto, photo } from "../photo.ts";
 import { handOver, leave, typesAhead } from "../typed-ahead.ts";
 import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
@@ -283,7 +283,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   const upload = async (files: readonly File[], there = to): Promise<void> => {
     if (files.length === 0 || !box) return;
     if (shown.question !== null) return box.note(t.asksSecret);
-    const { fit, large } = fitting(files), tell = (trouble = ""): void => { const all = [trouble, large && t.tooLarge(large)].filter(Boolean); if (all.length > 0) box.note(all.join(" · ")); };
+    const { fit, large } = fitting(files), same: string[] = [], tell = (trouble = ""): void => { const all = [trouble, large && t.tooLarge(large), same.length > 0 && t.unchanged(same.join(", "))].filter(Boolean); if (all.length > 0) box.note(all.join(" · ")); };
     if (fit.length === 0) return tell();
     box.note(t.uploading);
     try {
@@ -292,6 +292,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
         const { path } = Uploaded.parse(await answer.json());
         // a line break in it would be an Enter
         if (!answer.ok || CONTROL.test(path)) throw new Error(path);
+        if (body === file && isPhoto(file)) same.push(file.name);
         return `'${path.replaceAll("'", "'\\''")}'`;
       }));
       tell();
