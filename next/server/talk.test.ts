@@ -115,7 +115,8 @@ it("sends a message of so many lines that nothing but them is on the screen, and
   expect(typed.at(-1)).toEqual({ key: "enter" });
 }, 10_000);
 
-it("calls a change of the model done only by a line the program adds, and types none where somebody else's words or its own work stand", async () => {
+// its stand-in for Claude Code is a script of a shell
+it.skipIf(process.platform === "win32")("calls a change of the model done only by a line the program adds, and types none where somebody else's words or its own work stand", async () => {
   const folder = mkdtempSync(join(tmpdir(), "models-")), path = process.env["PATH"];
   const answer = { type: "control_response", response: { response: { models: [{ value: "sonnet", resolvedModel: "claude-sonnet-5-6", supportedEffortLevels: ["low", "high"] }] } } };
   writeFileSync(join(folder, "claude"), `#!/bin/sh\nread asked\necho '${JSON.stringify(answer)}'\n`, { mode: 0o755 });

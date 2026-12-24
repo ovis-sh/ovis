@@ -37,28 +37,29 @@ const STAYS_MS = 2_000;
 
 export function useModel(address: string, pane: Pane, reader: ChatReader, waits: string | undefined): ModelControl {
   const view = useSyncExternalStore(reader.subscribe, reader.view), at = `${address}/v1/panes/${encodeURIComponent(pane.id)}/model`;
-  const [now, setNow] = useState<{ part: Part; waited: string | undefined; told?: true } | null>(null), [trouble, setTrouble] = useState<string | null>(null), [open, setOpen] = useState<Part | null>(null);
-  const look = useCallback((part: Part | null) => { setOpen(part); if (!part) setTrouble(null); }, []);
+  const [now, setNow] = useState<{ of: string; part: Part; waited: string | undefined; told?: true } | null>(null), [failed, setFailed] = useState<{ of: string; why: string } | null>(null), [open, setOpen] = useState<Part | null>(null);
+  const look = useCallback((part: Part | null) => { setOpen(part); if (!part) setFailed(null); }, []);
   const program = view?.program ?? null, asked = useRef(waits);
   useEffect(() => { asked.current = waits; });
   const change = useCallback(async (to: Pick) => {
     if (!program) return;
-    setTrouble(null);
-    setNow({ part: "model" in to ? "model" : "effort", waited: asked.current });
+    setFailed(null);
+    setNow({ of: program, part: "model" in to ? "model" : "effort", waited: asked.current });
     const receipt = await act(at, { request: uuid(), program, ...to }).catch(() => ({ result: "unclear" as const }));
-    setNow((now) => now && { ...now, told: true });
+    setNow((now) => now?.of === program ? { ...now, told: true } : now);
     // what it runs now is told with the chat
     if (receipt?.result === "delivered") await reader.read();
-    else setTrouble(!receipt ? t.noConnection : receipt.result === "refused" ? t.notChanged[receipt.why] : t.changeUnclear);
-    setNow(null);
+    else setFailed({ of: program, why: !receipt ? t.noConnection : receipt.result === "refused" ? t.notChanged[receipt.why] : t.changeUnclear });
+    setNow((now) => now?.of === program ? null : now);
   }, [at, program, reader]);
-  const came = now && !now.told && waits !== now.waited ? waits : undefined, [stays, setStays] = useState<string>();
+  // what was changed in the program before says nothing about this one
+  const came = now?.of === program && !now.told && waits !== now.waited ? waits : undefined, [stays, setStays] = useState<string>();
   useEffect(() => {
     if (came === undefined) return;
     const timer = setTimeout(() => setStays(came), STAYS_MS);
     return () => clearTimeout(timer);
   }, [came]);
-  return { at, runs: view?.runs ?? NOTHING, program, changing: now?.part ?? null, asks: (question) => question === came && question !== stays, trouble, open, look, change };
+  return { at, runs: view?.runs ?? NOTHING, program, changing: now?.of === program ? now.part : null, asks: (question) => question === came && question !== stays, trouble: failed?.of === program ? failed.why : null, open, look, change };
 }
 
 /** The maker of a model, where its name tells one that has a mark. */

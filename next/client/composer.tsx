@@ -114,9 +114,9 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, send }
     const part = model.program && files.length === 0 && /^\/(model|effort)$/i.exec(field.value.trim())?.[1]!.toLowerCase();
     if (part) {
       if (model.changing) return;
-      model.look(part as Part);
       field.value = "";
-      return write("");
+      write("");
+      return model.look(part as Part);
     }
     // an answer whose question is gone: said once, and then it is a message for whoever sends it again
     if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); return setRefused(t.answerGone); }

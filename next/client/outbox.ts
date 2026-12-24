@@ -112,6 +112,8 @@ export class Outbox {
       if (what.kind === "answer" && Date.now() - sent.made > ANSWER_LIVES_MS) return this.#settle(request, { state: "expired" });
       let unsure = navigator.onLine;
       const receipt = await ask(sent, open, () => { unsure = false; }).catch(() => null);
+      // it was not done now, but an earlier try may have been
+      if (receipt?.result === "refused" && receipt.why === "failed" && this.#items.find((item) => item.request === request)?.unsure) return this.#settle(request, { state: "unclear" });
       if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why } : {} });
       if (!open()) return;
       this.#change(request, { state: "waiting", ...unsure ? { unsure } : {} });
