@@ -8,6 +8,7 @@ import { appLayout, checkoutOf, type Kept, OTHER, ownLayout, tabId, withPanes } 
 import { type Line, lineTo, type Machine, ownLine } from "./core-line.ts";
 import { coreTerminal } from "./core-terminal.ts";
 import { type Found, folderName, Homes, pasted, type Reading, type Runtime } from "./runtime.ts";
+import { worktreesOf } from "./worktrees.ts";
 
 const text = z.nullish(z.string());
 /** What a program says of itself (OSC 7501). */
@@ -119,11 +120,11 @@ export function arrange(terminals: readonly Terminal[], app: Kept[] | null, own:
     return called(byApp, given) ?? folderName(space?.folder || panes.get(worksAt(id, members).address)!.folder);
   };
   /** Where a workspace works. The other terminals have nothing in common. */
-  const placeOf = (id: string, members: readonly Terminal[]): Pick<Workspace, "folder" | "repo" | "loose"> => {
+  const placeOf = (id: string, members: readonly Terminal[]): Pick<Workspace, "folder" | "repo" | "loose" | "worktrees"> => {
     if (id === OTHER) return { loose: true };
-    const checkout = members.map(checkoutOf).find(Boolean);
-    if (checkout) return { folder: checkout.checkout_path, repo: { id: checkout.repo_key, linked: checkout.is_linked_worktree } };
-    return { folder: app?.find((candidate) => candidate.id === id)?.folder || worksAt(id, members).cwd };
+    const checkout = members.map(checkoutOf).find(Boolean), worktrees = app || !own ? {} : { worktrees: "deletes" as const };
+    if (checkout) return { ...worktrees, folder: checkout.checkout_path, repo: { id: checkout.repo_key, linked: checkout.is_linked_worktree } };
+    return { ...worktrees, folder: app?.find((candidate) => candidate.id === id)?.folder || worksAt(id, members).cwd };
   };
   const ids = new Set([...kept.map(({ id }) => id), ...tabs.map(({ workspace }) => workspace)]);
   const others = ids.delete(OTHER) ? [OTHER] : [];
@@ -167,7 +168,12 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
       const [{ workspaces, tabs, panes, marks }, status] = await Promise.all([look(), ask("server.status")]);
       return { version: (status as { version: string }).version, workspaces, tabs, panes, marks };
     },
-    change: (change, access) => changeCore((method, params) => ask(method, params, access), look, env, change),
+    async worktrees(id) {
+      const { workspaces } = await look(), workspace = workspaces.find((one) => one.id === id);
+      if (!workspace) throw new Error(`There is no workspace ${id}`);
+      return await worktreesOf(workspace, workspaces);
+    },
+    change: (change, access) => changeCore((method, params) => ask(method, params, access), async () => { const now = await look(); access?.throwIfAborted(); return now; }, env, change),
     async state(pane) {
       const terminal = await single(pane);
       const { agent, status, background } = paneOf(terminal, first);
