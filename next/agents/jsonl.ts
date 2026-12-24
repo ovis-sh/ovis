@@ -17,9 +17,10 @@ export type Told =
   | Without<Exclude<Entry, Tool | { type: "files" }>, "id" | "pictures"> & { during?: true; call?: string; same?: string; pictures?: Picture[] }
   /**
    * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
-   * is told. Only whole paths among them count, as nobody knows the folder of the others.
+   * is told. Only whole paths among them count, as nobody knows the folder of the others. `to`: what goes on again in the
+   * background by it, if it goes well.
    */
-  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined }
+  | { type: "call"; call: string; at: number | null; name: string; input: Json; edits?: unknown[] | undefined; to?: string | undefined }
   /**
    * `background`: it started this, which goes on until it is told as `ended`. `edits`: what it says it changed, in place of
    * what was asked for; or only that this was a file that was not there before.
@@ -28,7 +29,8 @@ export type Told =
   | { type: "edited"; edits: unknown[] }
   /** The turn ends here. One that does not say so ends with the next message. */
   | { type: "over" }
-  | { type: "ended"; background: string }
+  /** That, or all of it. */
+  | { type: "ended"; background: string | null }
   /** It goes on by itself at this time. */
   | { type: "wakes"; at: number }
   /** What it runs from here on. */

@@ -68,4 +68,6 @@ it("takes a task for ended by its notice, whatever its report quotes", async () 
   expect((await shown(user(notice('Agent "Look" failed: Error opening "a" for reading', "", "failed")))).notes).toMatchObject([{ title: "Look", text: 'Error opening "a" for reading' }]);
   expect(await shown(user(notice('Agent "Look" is waiting on its own background work', "", "failed")))).toMatchObject({ notes: [{ title: "Look", ended: "failed" }], background: undefined });
   expect(await shown(user(notice('Agent "Look" is waiting on its own background work', "")))).toEqual({ notes: [], background: true });
+  // it goes on by a message after its end
+  expect(await shown(user(notice('Agent "Look" finished', "Seen")), user([{ type: "tool_result", tool_use_id: "t2", content: "Resuming agent look" }], { toolUseResult: { success: true, resumedAgentId: "a1" } }))).toMatchObject({ background: true });
 });

@@ -48,7 +48,7 @@ export interface Running {
 /** The program that owns the terminals: herdr 1 (herdr.ts) or herdr-core (core.ts). Nothing else in next/ knows which. */
 export interface Runtime {
   readonly kind: Pc["runtime"];
-  /** It hands on what a program says of its work in the background. Where it does not, the screen of one at rest tells that. */
+  /** It hands on what a program says of its work in the background. For one that says nothing its record tells that, and where this does not its screen too. */
   readonly tellsBackground?: true;
   /** The name of the other machine its programs run on: no folder, no record and no process it names is one of this PC. */
   readonly elsewhere?: string;

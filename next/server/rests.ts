@@ -132,8 +132,8 @@ export class Rests {
   }
 
   async #read(pane: Pane, known: Known): Promise<void> {
-    const { id, agent, status } = pane, resting = status !== "working", program = agentOf(agent!.id), background = resting && !this.runtime.tellsBackground ? program?.background : undefined;
-    const [{ entries, background: started, wakes = 0 }, screen] = await Promise.all([this.chats.last(id, background !== undefined), resting && (program?.suggestion || background) ? this.runtime.screen(id) : null]);
+    const { id, agent, status } = pane, resting = status !== "working", program = agentOf(agent!.id), background = resting && !(this.runtime.tellsBackground && program?.background?.told) ? program?.background : undefined;
+    const [{ entries, background: started, wakes = 0 }, screen] = await Promise.all([this.chats.last(id, background !== undefined), resting && (program?.suggestion || background?.shown) ? this.runtime.screen(id) : null]);
     const last = entries.findLast(({ type }) => type !== "files"), failed = resting && last?.type === "note" && last.failed === true;
     // for a runtime that does not know since when: an agent works since it was written to, and rests since its last line
     const since = (resting ? last : entries.findLast(({ type }) => type === "user"))?.at;
@@ -141,7 +141,7 @@ export class Rests {
     const suggestion = screen === null ? null : program?.suggestion?.(screen);
     // where its record is not found for a moment, what is known stays
     known.more = { ...entries.length === 0 && known.more, ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {} };
-    const now = Date.now(), shown = background && screen !== null ? background.shown(screen) : false;
+    const now = Date.now(), shown = background ? background.shown?.(screen ?? "") ?? null : false;
     if (resting && wakes > now) known.busy = wakes + WAKES_MS;
     // the screen counts what an earlier turn started too, and at times tells nothing: then its record alone does
     else if (started && (shown ?? started === true)) known.busy = Infinity;

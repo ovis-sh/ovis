@@ -71,15 +71,29 @@ function tell(line: Json): Told[] {
     case "PLANNER_RESPONSE": return [
       ...line["thinking"]?.trim() ? [{ type: "thinking" as const, at, text: line["thinking"].trim() }] : [],
       ...words.trim() ? [{ type: "text" as const, at, text: words.trim() }] : [],
-      ...((line["tool_calls"] ?? []) as Json[]).map((call, index): Told => ({ type: "call", at, call: String(step + 1 + index), name: call["name"], input: inputOf(call["args"] ?? {}), ...EDITS.test(call["name"]) && { edits: [call["args"]?.Path] } })),
+      ...((line["tool_calls"] ?? []) as Json[]).map((call, index): Told => ({ type: "call", at, call: String(step + 1 + index), name: call["name"], input: inputOf(call["args"] ?? {}), ...call["name"] === "send_message" && { to: call["args"]?.Recipient }, ...EDITS.test(call["name"]) && { edits: [call["args"]?.Path] } })),
       ...failed(line["error"]),
       ...line["tool_calls"]?.length ? [] : [{ type: "over" as const }],
     ];
     // a command that goes on in the background is RUNNING, and has answered all the same
-    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? ""), ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }];
+    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: words || (line["error"] ?? ""), background: startedBy(line["status"], words), ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }, ...over(stoppedBy(words))];
+    case "SYSTEM_MESSAGE": return over(endedBy(words));
     case "ERROR_MESSAGE": return failed(line["error"]);
     default: return [];
   }
+}
+
+const over = (background: string | null | undefined): Told[] => background === undefined ? [] : [{ type: "ended", background }];
+/** A command or a timer, or a helper: only its first words say so, a file it read may hold the same. */
+const startedBy = (status: string, words: string): string | undefined => (status === "RUNNING" ? /^Tool is running as a background task with task id: (\S+\/task-\d+)/ : /^Created the following subagent:\s*\{[^]*?"conversationId"\s*:\s*"([\da-f-]{36})"/).exec(timeless(words))?.[1];
+/** What it stopped itself, or asked after and found ended. */
+const stoppedBy = (words: string): string | undefined => { const [, one, other] = /^(?:Task "(\S+\/task-\d+)" cancell?ed|Task: (\S+\/task-\d+)\s+Status: (?!RUNNING))/.exec(timeless(words)) ?? []; return one ?? other; };
+const timeless = (words: string): string => words.replace(/^(?:(?:Created|Completed) At:.*\n)+/, "");
+/** What a message of its own to the model says has ended: null for all of it, as after a new start. */
+function endedBy(words: string): string | null | undefined {
+  const [, sender, text = ""] = /\[Message\][ \t]+(?:timestamp=\S+[ \t]+)?sender=(\S+)[ \t]+(?:priority=\S+[ \t]+)?content=([^]*)/.exec(words) ?? [];
+  if (sender === "system") return text.startsWith("[Notice] All your subagents and background tasks have been stopped") ? null : /^Subagent ([\da-f-]{36}) (?:has gone idle|(?:was |has been )?(?:killed|terminated|cancell?ed|failed|errored))\b/.exec(text)?.[1];
+  return sender && /\/task-\d+$/.test(sender) && !/^Background command is still running after \d+s\b/.test(text) ? sender : undefined;
 }
 
 const EDITS = /^(?:write|edit)_file$/;

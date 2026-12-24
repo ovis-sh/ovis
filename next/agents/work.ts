@@ -10,8 +10,10 @@ export interface GoesOn {
 
 /** Follows what a record tells, one after the other, for what an agent has started and has not told the end of. */
 export class Work {
-  /** By its name, the turn that started it. */
-  readonly #tasks = new Map<string, number>();
+  /** By its name, the turn that started it, and whether it has ended. */
+  readonly #tasks = new Map<string, { turn: number; over: boolean }>();
+  /** By a call that has no answer yet, what it wrote to. */
+  readonly #to = new Map<string, string>();
   #turn = 0;
   #wakes = 0;
 
@@ -19,8 +21,12 @@ export class Work {
   constructor(private begins: boolean) {}
 
   take(item: Told): void {
-    if (item.type === "answer" && item.background) this.#tasks.set(item.background, this.#turn);
-    else if (item.type === "ended") this.#tasks.delete(item.background);
+    if (item.type === "call" && item.to) this.#to.set(item.call, item.to);
+    else if (item.type === "answer") {
+      const to = this.#to.get(item.call), task = item.background ?? (item.ok && to && this.#tasks.has(to) ? to : undefined);
+      this.#to.delete(item.call);
+      if (task) this.#tasks.set(task, { turn: this.#turn, over: false });
+    } else if (item.type === "ended") for (const [name, task] of this.#tasks) { if (item.background === null || item.background === name) task.over = true; }
     else if (item.type === "wakes") this.#wakes = item.at;
     else if (beginsTurn(item)) {
       this.#turn += 1;
@@ -30,7 +36,7 @@ export class Work {
   }
 
   get goesOn(): GoesOn {
-    const background = [...this.#tasks.values()].includes(this.#turn) || (this.begins ? undefined : "unknown");
+    const background = [...this.#tasks.values()].some(({ turn, over }) => !over && turn === this.#turn) || (this.begins ? undefined : "unknown");
     return { ...background && { background }, ...this.#wakes > 0 && { wakes: this.#wakes } };
   }
 }

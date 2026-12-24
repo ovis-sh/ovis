@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import type { Records, Stretch } from "../agent.ts";
 import { homedir } from "../homes.ts";
 import { endedOf, type Json, type Line, type NoteKind, PAGE, patched, rowsBefore, stretch, titled, type Told } from "../jsonl.ts";
+import { beginsTurn, Work } from "../work.ts";
 
 /**
  * OpenCode 2 keeps all conversations in one database. A message is a row, counted up in `seq`, which is never given
@@ -40,21 +41,24 @@ function tell(line: Json): Told[] {
         ...content.map((block): Told => block["type"] === "tool"
           ? { type: "call", at: block["time"]?.created ?? at, call: block["id"], name: block["name"], input: block["state"]?.input ?? {}, edits: editedBy(block, line["folder"]) }
           : { type: block["type"] === "reasoning" ? "thinking" : "text", at, text: block["text"] ?? "" }),
-        ...content.flatMap(({ id, name, state }): Told[] => state?.status === "completed" ? [{ type: "answer", call: id, ok: !state.metadata?.exit, text: outputOf(state), ...name === "write" && outputOf(state).startsWith("Created file ") && { edits: "added" as const } }]
+        ...content.flatMap(({ id, name, state }): Told[] => state?.status === "completed" ? [{ type: "answer", call: id, ok: !state.metadata?.exit, text: outputOf(state), background: startedBy(state), ...name === "write" && outputOf(state).startsWith("Created file ") && { edits: "added" as const } }]
           : state?.status === "error" ? [{ type: "answer", call: id, ok: false, text: state.error?.message ?? "" }] : []),
         ...line["error"]?.type === "aborted" ? [] : note(line["error"]?.message).map((told) => ({ ...told, failed: true as const })),
         ...line["time"]?.completed && line["finish"] !== "tool-calls" ? [{ type: "over" as const }] : [],
       ];
     }
     // a command of the person's own, behind `!`
-    case "shell": return [{ type: "user", at, text: `! ${line["command"]}`, files: [] }, ...note(line["output"]?.output, { of: "output" })];
+    case "shell": return [{ type: "user", at, text: `! ${line["command"]}`, files: [], during: true }, ...note(line["output"]?.output, { of: "output" })];
     // what woke the model: work in the background that ended. The person's own command comes this way too, and was told
     case "synthetic": return line["metadata"]?.source === "shell" && line["metadata"].jobID === undefined ? []
-      : line["description"] || line["text"] ? [{ type: "note", at, text: String(line["text"] ?? "").replace(/^\s*<(shell|subagent)\b[^>]*>([^]*)<\/\1>\s*$/, "$2").trim(), of: "task", ...line["description"] && { title: line["description"] }, .../^(?:error|cancelled)$/.test(line["metadata"]?.state) && endedOf(line["metadata"].state) }] : [];
+      : [...over(line["metadata"]?.childID ?? line["metadata"]?.shellID), ...line["description"] || line["text"] ? [{ type: "note", at, text: String(line["text"] ?? "").replace(/^\s*<(shell|subagent)\b[^>]*>([^]*)<\/\1>\s*$/, "$2").trim(), of: "task", ...line["description"] && { title: line["description"] }, .../^(?:error|cancelled)$/.test(line["metadata"]?.state) && endedOf(line["metadata"].state) }] : []];
     case "compaction": return line["status"] === "completed" ? [{ type: "note", at, text: String(line["summary"] ?? "").trim(), of: "summary" }] : [];
     default: return [];
   }
 }
+/** A command or a helper that goes on. */
+const startedBy = ({ metadata }: Json): string | undefined => metadata?.status === "running" ? metadata.sessionID ?? metadata.shellID : undefined;
+const over = (background: unknown): Told[] => typeof background === "string" ? [{ type: "ended", background }] : [];
 /** Its patch names the files as seen from the conversation's folder, one that moved only by where it is now; an edit names them as the model did. */
 const editedBy = ({ name, state }: Json, folder: string): unknown[] | undefined => {
   const whole = (path: unknown): unknown => typeof path === "string" ? resolve(folder, path) : path;
@@ -66,6 +70,9 @@ const editedBy = ({ name, state }: Json, folder: string): unknown[] | undefined 
   });
 };
 const outputOf = (state: Json): string => ((state["content"] ?? []) as Json[]).map((item) => item["type"] === "text" ? item["text"] : `[${item["type"]}]`).join("\n");
+
+/** By record, what went on in it at its last mark. */
+const worked = new Map<string, { mark: string; work: Work }>();
 
 interface Row { id: string; seq: number; type: string; data: string }
 
@@ -89,6 +96,9 @@ function conversation<Result>(record: string, read: (rows: (from: number, to: nu
     "SELECT id, seq, type, data FROM session_message WHERE session_id = ? AND seq >= ? AND seq < ? ORDER BY seq DESC LIMIT ?",
   ).all(id, from, Math.min(to, end, Number.MAX_SAFE_INTEGER), most).reverse().map(line));
 }
+
+/** The answer being written stands in one of the last rows, before what was sent meanwhile. */
+const markOf = (rows: (from: number, to: number, most: number) => Line[]): string => Bun.hash(JSON.stringify(rows(0, Infinity, 3))).toString(36);
 
 export const records: Records = {
   of,
@@ -114,6 +124,19 @@ export const records: Records = {
       if (read.entries.length >= PAGE) return read;
     }
   })),
+  work: (record) => Promise.resolve(conversation(record, (rows) => {
+    const mark = markOf(rows), kept = worked.get(record);
+    if (kept?.mark === mark) return kept.work.goesOn;
+    for (let most = 20; ; most *= 5) {
+      const lines = rows(0, Infinity, most), told = lines.flatMap(({ value }) => tell(value)), whole = lines.length < most;
+      if (!whole && most < 1_000 && !told.some(beginsTurn)) continue;
+      const work = new Work(whole);
+      for (const item of told) work.take(item);
+      if (worked.size > 200) worked.clear();
+      worked.set(record, { mark, work });
+      return work.goesOn;
+    }
+  })),
   detail: (record, entry) => Promise.resolve(conversation(record, (rows) => {
     const [at, index] = entry.split(".").map(Number) as [number, number];
     const told = rows(at, at + 1, 1).flatMap(({ value }) => tell(value)), call = told[index];
@@ -121,8 +144,7 @@ export const records: Records = {
     const answer = told.find((item) => item.type === "answer" && item.call === call.call);
     return { given: call.input, answer: answer?.type === "answer" ? answer.text : null };
   })),
-  // the answer being written stands in one of the last rows, before what was sent meanwhile
-  mark: async (record) => conversation(record, (rows) => Bun.hash(JSON.stringify(rows(0, Infinity, 3))).toString(36)),
+  mark: async (record) => conversation(record, markOf),
   about(record) {
     const cut = record.lastIndexOf("#"), resume = record.slice(cut + 1);
     using store = new Database(record.slice(0, cut), { readonly: true });

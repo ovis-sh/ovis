@@ -53,14 +53,14 @@ it("tells the new last words of an agent that worked while nobody was there, and
 describe("an agent that ends its turn while a command it started goes on", () => {
   const start = Date.now(), running = "2.1.357-background-119.ansi", over = "2.1.311-suggestion-119.ansi", dialog = "2.1.354-model.ansi", typing = "2.1.354-input-bash.ansi";
   /** What the list tells `seconds` after the turn's end, with this on the screen; the record is as it says. */
-  function follow(record: { background?: boolean | "unknown"; wakes?: number; entries?: Entry[] }, broken = () => false): (seconds: number, recording: string, status?: Pane["status"], mark?: string) => Promise<Pane> {
+  function follow(record: { background?: boolean | "unknown"; wakes?: number; entries?: Entry[] }, broken = () => false, agent = pane.agent): (seconds: number, recording: string, status?: Pane["status"], mark?: string) => Promise<Pane> {
     let screen = "";
     const entries = [{ ...asked, at: start }, { ...said, at: start }];
     const rests = new Rests({ screen: async () => { if (broken()) throw new Error("Not now"); return screen; } } as unknown as Runtime, { last: async () => ({ entries, ...record }) } as unknown as Chats);
     return async (seconds, recording, status = "done", mark = "2") => {
       setSystemTime(start + seconds * 1_000);
       screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings", recording)).text();
-      const [told] = await rests.of([{ ...pane, status }], new Map([["p", mark]]));
+      const [told] = await rests.of([{ ...pane, agent, status }], new Map([["p", mark]]));
       // only a first look is waited for
       await Bun.sleep(1);
       return told!;
@@ -85,6 +85,14 @@ describe("an agent that ends its turn while a command it started goes on", () =>
     for (const [second, screen] of [[0, running], [5, running], [20, dialog], [40, over], [49, over]] as const) expect((await after(second, screen)).background).toBe(true);
     await after(50, over);
     expect((await after(51, over)).status).toBe("done");
+  });
+
+  it("has not finished by its record alone, where neither its screen nor its runtime tells it", async () => {
+    const record: Parameters<typeof follow>[0] = { background: true }, after = follow(record, undefined, { id: "opencode", name: "OpenCode" });
+    for (const second of [0, 5, 100]) expect((await after(second, over)).background).toBe(true);
+    record.background = false;
+    await after(105, over);
+    expect((await after(116, over)).status).toBe("done");
   });
 
   it("has not finished while it is to go on by itself at a time it set", async () => {
