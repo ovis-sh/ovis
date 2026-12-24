@@ -2498,6 +2498,76 @@ export const WAYS: Ways = {
     await starts(mini, { agent: "codex", permission: "readOnly", model: "gpt" });
   } },
 
+  "new work: a new project gets its folder from a phone, a hidden folder is found, and so is every recent one": { async walk({ page, pc, open }) {
+    pc.files.set("/home/me/.config/app/a.md", "");
+    pc.files.set("/home/me/shop/old/a.md", "");
+    pc.locked.add("/home/me");
+    await open("/next/");
+    // today's Ovis keeps them too
+    await page.evaluate("localStorage.setItem('ovis:recent-directories:local', JSON.stringify(Array.from({ length: 9 }, (_, n) => `/srv/work${n}`)))");
+    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    const folder = page.getByRole("textbox", { name: "Folder", exact: true }), recent = page.getByRole("list", { name: "Recent folders" }).getByRole("button"), name = page.getByRole("textbox", { name: "New folder" });
+    await see(recent);
+    const shown = await recent.count();
+    await page.getByRole("button", { name: /^Show more \+/ }).tap();
+    await page.getByRole("button", { name: "work8" }).tap();
+    equal(await folder.inputValue(), "/srv/work8");
+    ok(await recent.count() > shown);
+    await folder.fill("/home/me/shop");
+    await page.getByRole("button", { name: "Browse" }).tap();
+    await page.getByRole("button", { name: "Folder above" }).tap();
+    await see(page.getByRole("button", { name: "shop", exact: true }));
+    ok(!await page.getByRole("button", { name: ".config" }).isVisible());
+    // this one takes nothing
+    equal(await page.getByRole("button", { name: "New folder" }).count(), 0);
+    await page.getByRole("button", { name: "Show hidden files" }).tap();
+    await see(page.getByRole("button", { name: ".config" }));
+    await page.getByRole("button", { name: "shop", exact: true }).tap();
+    await see(page.getByRole("button", { name: "old", exact: true }));
+    await page.getByRole("button", { name: "New folder" }).tap();
+    await name.fill("old");
+    await name.press("Enter");
+    await see(page.getByText("Something of this name is there already."));
+    // nothing begins beside a folder that has only its name yet
+    const begin = page.getByRole("button", { name: "Start", exact: true });
+    ok(await begin.isDisabled());
+    await see(page.getByText("Make the new folder first, or cancel it."));
+    // whoever thinks better of it while it is made stays where they are, and so does who goes elsewhere
+    const { promise: slow, resolve: answer } = Promise.withResolvers<void>();
+    pc.making = slow;
+    for (const leave of [() => name.press("Escape"), () => page.getByRole("button", { name: "Cancel" }).tap(), () => page.getByRole("button", { name: "Browse" }).tap()]) {
+      if (await name.count() === 0) await page.getByRole("button", { name: "New folder" }).tap();
+      await name.fill(`left${pc.made}`);
+      await page.getByRole("button", { name: "Make", exact: true }).tap();
+      await until(() => page.getByRole("button", { name: "Make", exact: true }).isDisabled());
+      ok(await begin.isDisabled());
+      await leave();
+      await gone(name);
+    }
+    ok(await begin.isEnabled());
+    await page.getByRole("button", { name: "Browse" }).tap();
+    await page.getByRole("button", { name: "New folder" }).tap();
+    await name.fill("left4");
+    await page.getByRole("button", { name: "Make", exact: true }).tap();
+    await until(() => pc.made === 5);
+    await page.getByRole("button", { name: "old", exact: true }).tap();
+    answer();
+    await page.waitForTimeout(300);
+    equal(await folder.inputValue(), "/home/me/shop/old");
+    await page.getByRole("button", { name: "Folder above" }).tap();
+    await see(page.getByRole("button", { name: "left4", exact: true }));
+    // Enter there begins nothing, and what was made is the folder that is meant
+    await name.fill("새 가게/api");
+    await name.press("Enter");
+    await until(async () => await folder.inputValue() === "/home/me/shop/새 가게/api");
+    ok(pc.files.has("/home/me/shop/새 가게/api/.made"));
+    await see(page.getByText("No folders here."));
+    equal(pc.layouts.length, 0);
+    await page.getByRole("button", { name: "Codex" }).tap();
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder: "/home/me/shop/새 가게/api", start: { agent: "codex" } }));
+  } },
+
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {
     await open("/next/");
     await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
