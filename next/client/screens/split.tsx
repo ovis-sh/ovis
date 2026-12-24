@@ -56,7 +56,7 @@ export function Panes({ pc, tab, shown, layout, head, face }: { pc: PcView; tab:
         const pane = paneOf(pc, id);
         return pane ? [<Frame key={id} pc={pc} pane={pane} on={pane === shown} area={area} head={head?.(pane)}>{face(pane)}</Frame>] : [];
       })}
-      {layout.may && !tab?.fixed && dividers.map((divider) => <Handle key={`${divider.path.map(Number).join("")} ${divider.between}`} {...divider} canvas={canvas} onDraw={(to) => setDrawn(to === null ? null : { of: tab!.shape, path: divider.path, share: to })} onDone={(to) => void share(divider.path, to)} />)}
+      {layout.may && !tab?.fixed && dividers.map((divider) => <Handle key={divider.path.map(Number).join("")} {...divider} canvas={canvas} onDraw={(to) => setDrawn(to === null ? null : { of: tab!.shape, path: divider.path, share: to })} onDone={(to) => void share(divider.path, to)} />)}
     </div>
   );
 }
@@ -72,9 +72,15 @@ function Frame({ pc, pane, on, area, head, children }: { pc: PcView; pane: Pane;
 }
 
 /** What is taken to draw the line of a split aside, by a pointer or with the arrow keys. */
-function Handle({ across, share, area, canvas, onDraw, onDone }: Divider & { canvas: { current: HTMLDivElement | null }; onDraw: (share: number | null) => void; onDone: (share: number) => void }) {
+function Handle({ across, share, area, between, canvas, onDraw, onDone }: Divider & { canvas: { current: HTMLDivElement | null }; onDraw: (share: number | null) => void; onDone: (share: number) => void }) {
   const to = useRef<number | null>(null), rests = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(rests.current), []);
+  // what the PC has not been told yet when the line is gone, or is one between other panes, is not to be seen here alone
+  useEffect(() => () => {
+    if (rests.current === undefined) return;
+    clearTimeout(rests.current);
+    rests.current = undefined;
+    onDraw(null);
+  }, [between]);
   const move = (event: PointerEvent): void => {
     if (to.current === null) return;
     const box = canvas.current!.getBoundingClientRect();
@@ -89,14 +95,14 @@ function Handle({ across, share, area, canvas, onDraw, onDone }: Divider & { can
     const next = fair(share + by);
     onDraw(next);
     clearTimeout(rests.current);
-    rests.current = setTimeout(() => onDone(next), RESTS_MS);
+    rests.current = setTimeout(() => { rests.current = undefined; onDone(next); }, RESTS_MS);
   };
   const at = css(across ? { ...area, left: area.left + area.width * share } : { ...area, top: area.top + area.height * share });
   return (
     <div role="separator" tabIndex={0} aria-label={t.resizeSplit} aria-orientation={across ? "vertical" : "horizontal"} aria-valuenow={Math.round(share * 100)} aria-valuemin={10} aria-valuemax={90}
       style={across ? { left: at.left, top: at.top, height: at.height } : { left: at.left, top: at.top, width: at.width }}
       className={`group absolute z-10 grid touch-none place-items-center outline-none ${across ? "w-2 -translate-x-1/2 cursor-col-resize touch:w-5" : "h-2 -translate-y-1/2 cursor-row-resize touch:h-5"}`}
-      onPointerDown={(event) => { if (event.button === 0) { event.preventDefault(); clearTimeout(rests.current); event.currentTarget.setPointerCapture(event.pointerId); to.current = share; } }}
+      onPointerDown={(event) => { if (event.button === 0) { event.preventDefault(); clearTimeout(rests.current); rests.current = undefined; event.currentTarget.setPointerCapture(event.pointerId); to.current = share; } }}
       onPointerMove={move} onPointerCancel={() => { to.current = null; onDraw(null); }} onKeyDown={step}
       onPointerUp={() => { const share = to.current; to.current = null; if (share !== null) onDone(share); }}>
       <i className={`rounded-full bg-accent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 group-active:opacity-100 ${across ? "h-9 w-1" : "h-1 w-9"}`} />
