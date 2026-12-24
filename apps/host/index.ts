@@ -60,6 +60,7 @@ import { herdrCoreFacts, rediscoverHc } from "./herdr-core/discovery.ts";
 import { HC_RELEASE, hcInstallTarget, installHc } from "./herdr-core/install.ts";
 import { userHome } from "../../packages/protocol/user-home.ts";
 import { LOCAL_MACHINE, type RuntimeFallback } from "../../packages/protocol/machines.ts";
+import { paneAlertsMuted } from "../../packages/protocol/notify-policy.ts";
 import { defaultStateDir } from "./services/notify/push.ts";
 import { mergeSiblingState, recordedLegacyCredential, siblingStateDir } from "./services/state-merge.ts";
 import { mergeTailnetNodes, TailnetNodes } from "./services/access/tailnet-nodes.ts";
@@ -99,6 +100,7 @@ import { defaultCodexHome } from "./agents/codex/codex-home.ts";
 import { holdOpenCodeNative } from "./panes/opencode-native.ts";
 import { holdCommandHistory } from "./agents/claude/claude-command-history.ts";
 import { holdFilePool } from "./platform/file-pool.ts";
+import { alertAccess } from "./routes/next-routes.ts";
 import { handleRequest, type RequestServices, type ServerContext } from "./routes/dispatch.ts";
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
@@ -705,6 +707,8 @@ export function createServer(
         const saved: unknown = preferences.get().settings.usageOrder;
         return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : [];
       },
+      access: alertAccess(devices),
+      muted: (pane) => paneAlertsMuted(preferences.get().muted_panes, LOCAL_MACHINE, pane),
     }),
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({
